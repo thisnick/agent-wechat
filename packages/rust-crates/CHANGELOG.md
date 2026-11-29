@@ -1,5 +1,11 @@
 # @agent-wechat/rust-crates
 
+## 3.4.0
+
+### Patch Changes
+
+- [#778](https://github.com/thisnick/agent-wechat/pull/778) [`13c63f3`](https://github.com/thisnick/agent-wechat/commit/13c63f3f371e4279bbbf4cd72247e8b0ea05f7ff) Thanks [@teest114514](https://github.com/teest114514)! - `OwnedAccount` caches the SHA-256 digest of the owner's stored credentials, excluding the cookie, so `begin`, `check`, `check_logout`, and `accept_*` do not re-hash the stored account state on every protocol exchange. `accept_cookie` still hashes and validates the worker-returned state.
+
 ## 3.3.0
 
 ### Minor Changes

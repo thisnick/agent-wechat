@@ -1,5 +1,21 @@
 # @agent-wechat/cli
 
+## 3.4.0
+
+### Minor Changes
+
+- [#791](https://github.com/thisnick/agent-wechat/pull/791) [`2fd87b7`](https://github.com/thisnick/agent-wechat/commit/2fd87b7d4395e7e31446d6fdfa9c7bd03381b226) Thanks [@thisnick](https://github.com/thisnick)! - Add a typed `summary` (`MessageSummary`) field to messages, embedded quotes, and thread previews, with localized read-only UI cards and OpenClaw formatting while keeping plain-text `body` fallbacks.
+
+### Patch Changes
+
+- [#787](https://github.com/thisnick/agent-wechat/pull/787) [`f2bf146`](https://github.com/thisnick/agent-wechat/commit/f2bf14659bcd64394983a2461433610d7c107621) Thanks [@thisnick](https://github.com/thisnick)! - Use macOS VideoToolbox hardware encoding (`hevc_videotoolbox` / `h264_videotoolbox`) for outgoing call video when available with automatic runtime fallback to `libx265`/`libx264` (and `WX_CALL_SW_ENCODE=1` opt-out), and cache FFmpeg camera listings with fresh enumeration before opening macOS cameras.
+
+- [#781](https://github.com/thisnick/agent-wechat/pull/781) [`478a7e3`](https://github.com/thisnick/agent-wechat/commit/478a7e396e30dbd26922692bbfa4e8bf2a465efb) Thanks [@teest114514](https://github.com/teest114514)! - Parse shared contact cards across message types `42` (personal, Official Account, Photo Account), `66` (WeCom / OpenIM), and `67` (WeCom Customer Support) into structured `MessageSummary::ContactCard` payloads, including `@chatroom` / `@im.chatroom` prefix handling, verified Official Account metadata, WeCom organization labels (`openimdesc`), and quoted `42` / `66` cards.
+
+- [#778](https://github.com/thisnick/agent-wechat/pull/778) [`13c63f3`](https://github.com/thisnick/agent-wechat/commit/13c63f3f371e4279bbbf4cd72247e8b0ea05f7ff) Thanks [@teest114514](https://github.com/teest114514)! - `OwnedAccount` caches the SHA-256 digest of the owner's stored credentials, excluding the cookie, so `begin`, `check`, `check_logout`, and `accept_*` do not re-hash the stored account state on every protocol exchange. `accept_cookie` still hashes and validates the worker-returned state.
+
+- [#784](https://github.com/thisnick/agent-wechat/pull/784) [`f338dfa`](https://github.com/thisnick/agent-wechat/commit/f338dface9314c5ee2696a845238489afc8eb53a) Thanks [@teest114514](https://github.com/teest114514)! - Parse stored VoIP call records (type `50`) and read-only AppMsg subtypes (`24` notes, `33`/`36` Mini Programs, `63` Channels Live, `2000` WeChat Transfers with status/amount/memo, and `2001` Red Packets and group Split Bills) into structured `MessageSummary` payloads while omitting private transport IDs, payment tokens, and upgrade links.
+
 ## 3.3.0
 
 ### Minor Changes
