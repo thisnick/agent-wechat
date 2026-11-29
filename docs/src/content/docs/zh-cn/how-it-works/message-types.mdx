@@ -1,7 +1,7 @@
 ---
 title: 消息类型
 description: 文本、媒体、引用回复、合并转发、链接分享卡片及撤回消息的处理方式。
-sourceHash: 71109ef55fc8
+sourceHash: "51ece34460a9"
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -18,7 +18,10 @@ import { Aside } from '@astrojs/starlight/components';
 | 合并转发聊天记录 | 可读的发言人与内容列表 | 同样的文本 |
 | 链接卡片（文章、音乐、视频） | 标题、描述、URL、来源、可选缩略图 | 卡片文字和缩略图 |
 | 静态位置 | `location` 坐标、附带的地名/地址，以及可读的 `body` | 位置文本 |
-| 位置共享通知（49/17） | 附带的标题文字 | 被动通知；不会加入共享 |
+| 联系人名片（42） | 带显示名和用户名的类型化 `summary`（`kind: "contact_card"`），以及纯文本 `body` | 仅在历史记录工具和引用中只读显示；不会开启新的智能体轮次 |
+| 位置共享通知（49/17） | 带类型的 `summary`（`kind: "location_sharing"`）和附带的标题文字 | 被动通知；不会加入共享 |
+| 文件上传通知（49/74） | 带类型的 `summary`（`kind: "file_upload"`）和附带的文件名 | 被动通知；不会开启新的智能体轮次 |
+| 群公告（49/87） | 带类型的 `summary`（`kind: "group_announcement"`）和纯文本公告内容 | 公告文字 |
 | 普通系统通知 | 附带的文字，无消息作者 | 不会开启新的智能体轮次 |
 | 已撤回的消息 | `[Message recalled]` | 从待处理工作中移除 |
 | 其他 | 标记为不支持 | 不发送给智能体 |
