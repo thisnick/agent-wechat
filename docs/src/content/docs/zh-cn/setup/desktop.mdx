@@ -1,7 +1,7 @@
 ---
 title: 桌面应用
 description: 使用本地 agent-wechat Hub 或将桌面端连接到其他 Hub 节点。
-sourceHash: fa9febf339f5
+sourceHash: "cf4328ef53d5"
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -20,7 +20,7 @@ import { Aside } from '@astrojs/starlight/components';
 3. 添加微信 Profile 并按照提示完成登录。
 4. 打开 **设置 (Settings)** 配置网络访问权限、安装全局 `wx` 命令，或导出访问密钥供其他客户端使用。
 
-该应用在当前用户权限下运行，使用系统原生凭据管理和文件对话框；网络访问权限和开机自启均为可选配置。如果需要允许外部局域网设备连接，可能需要在系统防火墙中放行相应端口。
+该应用在当前用户权限下运行，使用系统原生凭据管理和文件对话框；网络访问权限和开机自启均为可选配置。开启其他设备的访问后，可能需要允许 Hub 通过系统防火墙。
 
 ## 本地 Hub 何时运行 \{#when-the-local-hub-runs}
 
@@ -32,8 +32,9 @@ import { Aside } from '@astrojs/starlight/components';
 | 选择了其他 Hub | 停止，除非开启了 **设置 → 保持此设备的 Hub 运行** |
 | 退出 AgentWechat：菜单、⌘Q、程序坞、注销 | 停止 |
 | 应用崩溃或被强制退出 | 片刻后自行停止 |
+| 本地 Hub 停止或崩溃，而应用仍保持打开 | 保持停止。选择了 **使用此设备** 时，会话中会显示 **故障排查** 链接；**设置 → 故障排查** 始终会显示状态，而不会静默重启 |
 
-如果希望在窗口显示其他 Hub 时，`wx` 命令或其他应用仍能连接此设备的 Hub，请开启 **保持此设备的 Hub 运行**。如果之前的会话留下了仍在运行的 Hub，应用会提示并提供 **停止遗留的 Hub**。它只会停止使用此应用数据和访问密钥的 Hub。
+如果希望在窗口显示其他 Hub 时，`wx` 命令或其他应用仍能连接此设备的 Hub，请开启 **保持此设备的 Hub 运行**。打开 **设置 → 故障排查**，可以检查此设备的 Hub 为何停止、手动启动、重启或停止它、取消较慢的启动，或报告崩溃。如果之前的会话留下了仍在运行的 Hub，应用会提示并提供 **停止遗留的 Hub**（它只会停止使用此应用数据和访问密钥的 Hub）。如果其他 Hub（例如通过 `wx daemon install` 安装的）已占用端口 6174，应用会保持其不变，你可以选择其他端口，或改为连接该 Hub。
 
 ## 连接命令行工具 (CLI) \{#connect-the-cli}
 
@@ -48,7 +49,7 @@ wx --server-name desktop status
 
 ## 开启局域网或远程访问 \{#allow-network-access}
 
-网络访问采用 HTTPS 协议。桌面端会自动生成自签名证书，无需手动提供 TLS 证书文件。独立的 `wx serve` 同样支持 `--tls-cert-file` 与 `--tls-key-file`，方便接入已有证书（例如为局域网主机名签发的证书）。受公共信任的 HTTPS 地址（包括 Tailscale Serve 等）无需额外配置证书。若 Hub 使用自签名私有证书，可从该 Hub 的桌面端设置中复制证书内容，并在客户端桌面端的 **高级 (Advanced) → 私有证书 (Private certificate，可选)** 中粘贴配置。浏览器会遵循系统证书信任规则，而 CLI 可以在单次调用中显式指定受信任证书：
+网络访问采用 HTTPS 协议。桌面端会自动生成自签名证书，无需手动提供 TLS 证书文件。独立的 `wx serve` 同样支持 `--tls-cert-file` 与 `--tls-key-file`，方便接入已有证书（例如为局域网主机名签发的证书）。受公共信任的 HTTPS 地址（包括 Tailscale Serve 等）无需额外配置证书。若 Hub 使用私有证书，可从该 Hub 的桌面端设置中复制证书内容，并在客户端桌面端的 **高级 (Advanced) → 私有证书 (Private certificate，可选)** 中粘贴配置。浏览器使用其自身的证书信任设置，而 CLI 可以在单次调用中显式指定受信任证书：
 
 ```bash
 wx --server-name desktop --ca-cert-file /path/to/certificate.pem status
