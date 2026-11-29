@@ -1,7 +1,7 @@
-use crate::Desktop;
+use crate::{Active, Desktop};
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
-use std::{borrow::Cow, collections::BTreeMap};
+use std::{borrow::Cow, collections::BTreeMap, future::Future, sync::Arc, time::Duration};
 use tauri::{http::HeaderValue, ipc::Channel, State};
 use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 use tokio_util::{io::ReaderStream, sync::CancellationToken};
@@ -69,6 +69,84 @@ fn forward_headers(
     }
     builder
 }
+fn request_builder(
+    active: &Active,
+    request: &Request,
+    url: reqwest::Url,
+) -> reqwest::RequestBuilder {
+    let builder = active
+        .http
+        .request(
+            reqwest::Method::from_bytes(request.method.as_bytes()).unwrap(),
+            url,
+        )
+        .bearer_auth(active.key.as_str());
+    forward_headers(builder, &request.headers)
+}
+
+const UNREACHABLE: &str = "Cannot reach the hub; check its connection and certificate";
+
+fn is_retryable_transport_error(error: &reqwest::Error) -> bool {
+    !(error.is_timeout() || error.is_builder() || error.is_redirect())
+        && (error.is_connect() || error.is_request() || error.is_body())
+}
+
+async fn send_request(
+    builder: reqwest::RequestBuilder,
+    active: Arc<Active>,
+    request: &Request,
+    url: reqwest::Url,
+    cancel: &CancellationToken,
+    refresh_local: impl Future<Output = Result<Arc<Active>>>,
+) -> Result<reqwest::Response, String> {
+    let response = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => return Err("Request cancelled".into()),
+        response = builder.send() => response,
+    };
+    match response {
+        Ok(response) => return Ok(response),
+        Err(error)
+            if matches!(request.method.as_str(), "GET" | "HEAD")
+                && !request.body
+                && is_retryable_transport_error(&error) => {}
+        Err(_) => return Err(UNREACHABLE.into()),
+    }
+
+    let active = if active.connection.local {
+        // Don't send the key again unless recovery confirmed the selected hub.
+        let refreshed = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err("Request cancelled".into()),
+            result = refresh_local => result.map_err(|error| error.to_string())?,
+        };
+        if !refreshed.connection.local
+            || refreshed.connection.server_id.is_none()
+            || refreshed.connection.id != active.connection.id
+            || refreshed.connection.endpoint != active.connection.endpoint
+            || refreshed.connection.server_id != active.connection.server_id
+        {
+            return Err("Reconnect to the selected hub".into());
+        }
+        refreshed
+    } else {
+        active
+    };
+
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => return Err("Request cancelled".into()),
+        _ = tokio::time::sleep(Duration::from_millis(100)) => {},
+    }
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => Err("Request cancelled".into()),
+        response = request_builder(&active, request, url).send() => {
+            response.map_err(|_| UNREACHABLE.into())
+        }
+    }
+}
+
 fn request_id(id: &str) -> Result<()> {
     uuid::Uuid::parse_str(id)?;
     Ok(())
@@ -218,14 +296,7 @@ pub async fn http_request(
     if url.origin() != base.origin() {
         return Err("Invalid API origin".into());
     }
-    let builder = active
-        .http
-        .request(
-            reqwest::Method::from_bytes(request.method.as_bytes()).unwrap(),
-            url,
-        )
-        .bearer_auth(active.key.as_str());
-    let mut builder = forward_headers(builder, &request.headers);
+    let mut builder = request_builder(&active, &request, url.clone());
     let mut uploaded = state.uploads.lock().await.remove(&request.id);
     if request.body {
         let upload = uploaded.as_mut().ok_or("Upload was cancelled")?;
@@ -263,17 +334,20 @@ pub async fn http_request(
             },
         );
     }
-    let response = tokio::select! {
-        _ = cancel.cancelled() => Err("Request cancelled"),
-        response = builder.send() => {
-            response.map_err(|_| "Cannot reach the hub; check its connection and certificate")
-        }
-    };
+    let response = send_request(
+        builder,
+        active,
+        &request,
+        url,
+        &cancel,
+        state.ensure_local_hub_running(),
+    )
+    .await;
     let mut response = match response {
         Ok(value) => value,
         Err(error) => {
             state.requests.lock().await.remove(&request.id);
-            return Err(error.into());
+            return Err(error);
         }
     };
     let head = Head {
@@ -326,8 +400,228 @@ pub async fn http_request(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::{
+        io::{AsyncBufReadExt, BufReader},
+        net::{TcpListener, TcpStream},
+        task::JoinHandle,
+        time::timeout,
+    };
+    use zeroize::Zeroizing;
 
     const UPLOAD_ID: &str = "c4bea3cb-06bc-4e78-b4ec-608ece103b2a";
+    const TEST_TIMEOUT: Duration = Duration::from_secs(5);
+
+    async fn accept_request(listener: &TcpListener) -> (TcpStream, String) {
+        let (socket, _) = listener.accept().await.unwrap();
+        let mut reader = BufReader::new(socket);
+        let mut headers = String::new();
+        loop {
+            let bytes = reader.read_line(&mut headers).await.unwrap();
+            assert_ne!(bytes, 0, "socket closed before the request headers");
+            if bytes == 2 && headers.ends_with("\r\n") {
+                return (reader.into_inner(), headers);
+            }
+        }
+    }
+
+    fn fixture_active(listener: &TcpListener, local: bool) -> Arc<Active> {
+        let connection = crate::config::Connection {
+            id: "fixture".into(),
+            name: "Test hub".into(),
+            endpoint: format!("http://{}", listener.local_addr().unwrap()),
+            local,
+            server_id: Some("fixture-server".into()),
+            certificate: None,
+        };
+        Arc::new(Active {
+            http: crate::hub::http(&connection).unwrap(),
+            connection,
+            key: Zeroizing::new("fixture-key".into()),
+        })
+    }
+
+    async fn disconnected_hub(local: bool) -> (Arc<Active>, JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let active = fixture_active(&listener, local);
+        let server = tokio::spawn(async move {
+            // Accept the first request but close the socket without a response.
+            drop(accept_request(&listener).await);
+            let (mut socket, headers) = accept_request(&listener).await;
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .await
+                .unwrap();
+            headers
+        });
+        (active, server)
+    }
+
+    async fn send_fixture_request(
+        method: &str,
+        body: bool,
+        active: Arc<Active>,
+        cancel: &CancellationToken,
+        refresh_local: impl Future<Output = Result<Arc<Active>>>,
+    ) -> Result<reqwest::Response, String> {
+        let request = Request {
+            id: UPLOAD_ID.into(),
+            connection_id: active.connection.id.clone(),
+            path: "/v1/status".into(),
+            method: method.into(),
+            headers: BTreeMap::from([("Accept".into(), "application/json".into())]),
+            body,
+        };
+        let url = crate::config::endpoint(&active.connection.endpoint)
+            .unwrap()
+            .join(&request.path)
+            .unwrap();
+        let mut builder = request_builder(&active, &request, url.clone());
+        if body {
+            builder = builder.body("fixture body");
+        }
+        timeout(
+            TEST_TIMEOUT,
+            send_request(builder, active, &request, url, cancel, refresh_local),
+        )
+        .await
+        .expect("request did not complete")
+    }
+
+    async fn assert_no_retry(mut server: JoinHandle<String>) {
+        assert!(
+            timeout(Duration::from_millis(200), &mut server)
+                .await
+                .is_err(),
+            "the hub received a second request"
+        );
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn disconnected_socket_is_retried_only_for_bodyless_reads() {
+        for (method, body, retry) in [
+            ("GET", false, true),
+            ("HEAD", false, true),
+            ("POST", false, false),
+            ("PUT", false, false),
+            ("PATCH", false, false),
+            ("DELETE", false, false),
+            ("GET", true, false),
+        ] {
+            let (active, server) = disconnected_hub(false).await;
+            let response =
+                send_fixture_request(method, body, active, &CancellationToken::new(), async {
+                    panic!("remote requests must not poll local recovery")
+                })
+                .await;
+            if retry {
+                assert_eq!(response.unwrap().status(), reqwest::StatusCode::OK);
+                let headers = timeout(TEST_TIMEOUT, server).await.unwrap().unwrap();
+                assert!(headers.starts_with(&format!("{method} /v1/status HTTP/1.1\r\n")));
+                assert!(headers.contains("accept: application/json\r\n"));
+                assert!(headers.contains("authorization: Bearer fixture-key\r\n"));
+            } else {
+                assert_eq!(response.unwrap_err(), UNREACHABLE);
+                assert_no_retry(server).await;
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn disconnected_socket_client_timeout_is_not_retried() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut active = fixture_active(&listener, true);
+        Arc::get_mut(&mut active).unwrap().http = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_millis(300))
+            .build()
+            .unwrap();
+        let server = tokio::spawn(async move {
+            // Keep both requests open without sending response headers.
+            let (_probe, _) = accept_request(&listener).await;
+            let (_request, _) = accept_request(&listener).await;
+            accept_request(&listener).await.1
+        });
+
+        let error = active
+            .http
+            .get(format!("{}/v1/status", active.connection.endpoint))
+            .send()
+            .await
+            .unwrap_err();
+        assert!(error.is_timeout());
+        assert!(!is_retryable_transport_error(&error));
+        let response =
+            send_fixture_request("GET", false, active, &CancellationToken::new(), async {
+                panic!("a client timeout must not trigger local recovery")
+            })
+            .await;
+        assert_eq!(response.unwrap_err(), UNREACHABLE);
+        assert_no_retry(server).await;
+    }
+
+    #[tokio::test]
+    async fn local_retry_requires_matching_refreshed_hub_and_stops_on_failed_recovery() {
+        let cancel = CancellationToken::new();
+        let (active, server) = disconnected_hub(true).await;
+        let connection = active.connection.clone();
+        let refreshed = Arc::new(Active {
+            http: crate::hub::http(&connection).unwrap(),
+            connection,
+            key: Zeroizing::new("refreshed-key".into()),
+        });
+        let response =
+            send_fixture_request("GET", false, active, &cancel, async { Ok(refreshed) }).await;
+        assert_eq!(response.unwrap().status(), reqwest::StatusCode::OK);
+        let headers = timeout(TEST_TIMEOUT, server).await.unwrap().unwrap();
+        assert!(headers.contains("authorization: Bearer refreshed-key\r\n"));
+
+        let (active, server) = disconnected_hub(true).await;
+        let response = send_fixture_request("GET", false, active, &cancel, async {
+            bail!("Local recovery failed")
+        })
+        .await;
+        assert_eq!(response.unwrap_err(), "Local recovery failed");
+        assert_no_retry(server).await;
+
+        for (local, original_id, refreshed_id) in [
+            (true, Some("fixture-server"), Some("different-server")),
+            (true, None, None),
+            (false, Some("fixture-server"), Some("fixture-server")),
+        ] {
+            let (mut active, server) = disconnected_hub(true).await;
+            Arc::get_mut(&mut active).unwrap().connection.server_id =
+                original_id.map(str::to_owned);
+            let mut connection = active.connection.clone();
+            connection.local = local;
+            connection.server_id = refreshed_id.map(str::to_owned);
+            let response = send_fixture_request("GET", false, active, &cancel, async {
+                Ok(Arc::new(Active {
+                    http: crate::hub::http(&connection).unwrap(),
+                    connection,
+                    key: Zeroizing::new("different-key".into()),
+                }))
+            })
+            .await;
+            assert_eq!(response.unwrap_err(), "Reconnect to the selected hub");
+            assert_no_retry(server).await;
+        }
+
+        let (active, server) = disconnected_hub(true).await;
+        let (started, recovering) = tokio::sync::oneshot::channel();
+        let (response, ()) = tokio::join!(
+            send_fixture_request("GET", false, active, &cancel, async {
+                started.send(()).unwrap();
+                std::future::pending().await
+            }),
+            async {
+                recovering.await.unwrap();
+                cancel.cancel();
+            }
+        );
+        assert_eq!(response.unwrap_err(), "Request cancelled");
+        assert_no_retry(server).await;
+    }
 
     #[test]
     fn data_frames_prefix_the_binary_payload() {

@@ -99,6 +99,19 @@ pub fn executable(resource: &Path, name: &str) -> Result<PathBuf> {
 }
 /// How long a hub that is still running may take to start listening.
 const STARTUP_LIMIT: Duration = Duration::from_secs(10 * 60);
+
+// A cancelled startup drops the child before Desktop can record it as owned.
+// Clear the shutdown PID before the child is dropped and can be reaped.
+struct StartingPid<'a>(Option<&'a AtomicU32>);
+
+impl Drop for StartingPid<'_> {
+    fn drop(&mut self) {
+        if let Some(pid) = self.0 {
+            pid.store(0, Ordering::Release);
+        }
+    }
+}
+
 /// Starts this device's hub as a child of the app. `pid` holds the child's
 /// process ID from the moment it is spawned, so the app can stop it while it
 /// is still starting; the caller clears it once the child has stopped.
@@ -169,6 +182,7 @@ pub async fn start(
     command.creation_flags(0x08000000); // CREATE_NO_WINDOW, independent of signature status.
     let mut child = command.spawn().context("Cannot start the bundled hub")?;
     pid.store(child.id().unwrap_or(0), Ordering::Release);
+    let mut starting_pid = StartingPid(Some(pid));
     let mut input = child
         .stdin
         .take()
@@ -190,6 +204,7 @@ pub async fn start(
             {
                 bail!("The listener belongs to a different hub; it was not adopted");
             }
+            starting_pid.0 = None;
             return Ok(OwnedHub {
                 child,
                 connection,
@@ -291,6 +306,39 @@ mod tests {
             .unwrap()
             .port()
     }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cancelled_local_start_clears_the_shutdown_pid() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        let binary = directory.path().join("wx");
+        std::fs::write(&binary, "#!/bin/sh\nexec /bin/sleep 30\n").unwrap();
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let data = directory.path().join("hub");
+        let config = Config {
+            local_port: port(),
+            ..Config::default()
+        };
+        let pid = AtomicU32::new(0);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::select! {
+                result = start(&config, &data, directory.path(), fresh_key(), &pid) => {
+                    panic!("startup finished before cancellation: {:?}", result.err());
+                }
+                _ = async {
+                    while pid.load(Ordering::Acquire) == 0 {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                } => {}
+            }
+        })
+        .await
+        .expect("the fixture child did not start");
+        assert_eq!(pid.load(Ordering::Acquire), 0);
+    }
+
     #[tokio::test]
     #[ignore = "requires the freshly built wx executable through WX_BINARY"]
     async fn private_pipe_tls_shutdown_and_independent_client_keys() {
