@@ -5,6 +5,7 @@ import { CallController } from "../src/calls/call-controller.ts";
 import {
   DesktopCallTransport,
   decodeBase64Bytes,
+  decodeBinaryCallVideoFrame,
 } from "../src/calls/desktop-transport.ts";
 
 class FakeChannel {
@@ -80,7 +81,9 @@ test("DesktopCallTransport bridges Tauri IPC commands, channels, base64 JPEG fra
   const transport = new DesktopCallTransport("conn-1", "acct-1", client, {
     invoke,
     createCallChannel: () => new FakeChannel(),
+    createVideoChannel: () => new FakeChannel(),
     createPreviewChannel: () => new FakeChannel(),
+    createPreviewVideoChannel: () => new FakeChannel(),
   });
 
   const received = {
@@ -175,6 +178,128 @@ test("DesktopCallTransport bridges Tauri IPC commands, channels, base64 JPEG fra
   );
 });
 
+test("decodeBinaryCallVideoFrame reads offset views and rejects malformed headers", () => {
+  // The participant is three UTF-8 bytes, not one JS character.
+  const packet = [1, 3, 0x78, 0x56, 0x34, 0x12, 3, 0, 0xe6, 0x9d, 0x8e, 0xff, 0xd8];
+  const offset = Uint8Array.of(99, ...packet, 99).subarray(1, -1);
+  const expected = {
+    type: "remoteFrame",
+    frame: {
+      trackId: 0x12345678,
+      participantId: "李",
+      rotationDegrees: 270,
+      jpegBytes: Uint8Array.of(0xff, 0xd8),
+    },
+  };
+  for (const input of [packet, offset, Uint8Array.from(packet).buffer]) {
+    assert.deepEqual(decodeBinaryCallVideoFrame(input), expected);
+  }
+  const decoded = decodeBinaryCallVideoFrame(offset);
+  assert.equal(decoded.frame.jpegBytes.buffer, offset.buffer);
+  assert.equal(decoded.frame.jpegBytes.byteOffset, offset.byteOffset + 11);
+
+  const local = Uint8Array.of(2, 0xff, 0xd8);
+  assert.equal(decodeBinaryCallVideoFrame(local).jpegBytes.buffer, local.buffer);
+  for (const malformed of [
+    [], [2], [3, 0], packet.slice(0, 7), packet.slice(0, 11),
+    [1, 4, ...packet.slice(2)],
+    [...packet.slice(0, 6), 255, 255, ...packet.slice(8)],
+    [...packet.slice(0, 8), 0xff, ...packet.slice(9)],
+  ]) {
+    assert.equal(decodeBinaryCallVideoFrame(malformed), undefined);
+  }
+});
+
+test("DesktopCallTransport delivers binary call and preview JPEGs, ignoring late frames", async () => {
+  let callArgs;
+  let previewArgs;
+  const invokes = [];
+  const transport = new DesktopCallTransport("conn-raw", "acct-raw", {}, {
+    invoke: async (cmd, args) => {
+      invokes.push({ cmd, args });
+      if (cmd === "call_connect") {
+        callArgs = args;
+        return { sessionId: 7, hello: HELLO };
+      }
+      if (cmd === "call_preview_start") {
+        previewArgs = args;
+        return 8;
+      }
+    },
+    createCallChannel: () => new FakeChannel(),
+    createVideoChannel: () => new FakeChannel(),
+    createPreviewChannel: () => new FakeChannel(),
+    createPreviewVideoChannel: () => new FakeChannel(),
+  });
+  const remote = [];
+  const local = [];
+  await transport.connect({
+    onRemoteFrame: (frame) => remote.push(frame),
+    onLocalJpeg: (jpeg) => local.push(jpeg),
+    onTrackCleared: () => {},
+  });
+
+  const jpeg = Uint8Array.of(0xff, 0xd8, 0xff, 0xd9);
+  const remotePacket = [1, 2, 4, 3, 2, 1, 0, 0, ...jpeg];
+  const localPacket = Uint8Array.of(2, ...jpeg).buffer;
+  callArgs.videoChannel.onmessage(remotePacket);
+  callArgs.videoChannel.onmessage(localPacket);
+  await Promise.resolve();
+  assert.deepEqual(remote, [{ trackId: 0x01020304, rotationDegrees: 180, jpegBytes: jpeg }]);
+  assert.deepEqual(local, [jpeg]);
+  assert.equal(local[0].buffer, localPacket);
+  assert.equal(invokes.filter(({ cmd }) => cmd === "call_video_ack").length, 1);
+  callArgs.channel.onmessage({ type: "trackCleared", trackId: 0x01020304 });
+  callArgs.videoChannel.onmessage(remotePacket);
+  assert.equal(remote.length, 1, "discard frames queued before track removal");
+  transport.stopMedia();
+  callArgs.videoChannel.onmessage(localPacket);
+  assert.equal(local.length, 1, "discard frames after stopMedia");
+  transport.disconnect();
+  callArgs.videoChannel.onmessage(remotePacket);
+  assert.equal(remote.length, 1, "discard frames after disconnect");
+
+  const preview = await transport.startLocalPreview("0");
+  const previews = [];
+  preview.subscribeJpeg((frame) => previews.push(frame));
+  previewArgs.videoChannel.onmessage(jpeg.buffer);
+  previewArgs.videoChannel.onmessage(jpeg);
+  previewArgs.videoChannel.onmessage([...jpeg]);
+  previewArgs.channel.onmessage({ type: "ended" });
+  previewArgs.videoChannel.onmessage(jpeg);
+  assert.deepEqual(previews, [jpeg, jpeg, jpeg]);
+  assert.equal(previews[0].buffer, jpeg.buffer);
+  assert.equal(previews[1], jpeg);
+});
+
+test("DesktopCallTransport forwards the optional device selection on explicit call actions", async () => {
+  const calls = [];
+  const transport = new DesktopCallTransport("conn-1", "acct-1", {}, {
+    invoke: async (cmd, args) => {
+      calls.push({ cmd, args });
+      return { callId: "c1" };
+    },
+  });
+  const selected = { inputDeviceId: "mic-1", outputDeviceId: "spk-1", cameraDeviceId: "0" };
+  await transport.dialDirect("r1", "alice", { callType: "video" }, selected);
+  await transport.startConference("r2", "group", ["alice"], { callType: "video" }, selected);
+  await transport.joinConference("r3", "invitation", 1, {}, selected);
+  await transport.answer("r4", "c1", 1, "video", {}, selected);
+  await transport.dialDirect("r5", "alice", { callType: "voice" });
+  await transport.answer("r6", "c1", 1, "voice", {});
+  assert.deepEqual(
+    calls.map(({ cmd, args }) => [cmd, args.devices]),
+    [
+      ["call_dial", selected],
+      ["call_conference_start", selected],
+      ["call_conference_join", selected],
+      ["call_answer", selected],
+      ["call_dial", {}],
+      ["call_answer", {}],
+    ],
+  );
+});
+
 test("DesktopCallTransport maps forbidden and outcome_unknown errors into NativeCallError", async () => {
   const client = { async callSnapshot() { throw new Error("unused"); } };
   const forbiddenTransport = new DesktopCallTransport("conn-1", "acct-1", client, {
@@ -182,6 +307,7 @@ test("DesktopCallTransport maps forbidden and outcome_unknown errors into Native
       throw "forbidden";
     },
     createCallChannel: () => new FakeChannel(),
+    createVideoChannel: () => new FakeChannel(),
   });
   await assert.rejects(
     () =>
@@ -204,6 +330,7 @@ test("DesktopCallTransport maps forbidden and outcome_unknown errors into Native
       throw "outcome_unknown";
     },
     createCallChannel: () => new FakeChannel(),
+    createVideoChannel: () => new FakeChannel(),
   });
   await assert.rejects(
     () => unknownTransport.dialDirect("req-1", "alice", { callType: "voice" }),
@@ -243,6 +370,7 @@ test("DesktopCallTransport scopes preview stop by generation so a stale start ca
   const transport = new DesktopCallTransport("conn-1", "acct-1", client, {
     invoke,
     createPreviewChannel: () => new FakeChannel(),
+    createPreviewVideoChannel: () => new FakeChannel(),
   });
 
   // Start preview A (still booting), then switch camera to start preview B.
@@ -383,6 +511,43 @@ test("CallController suppresses Web Audio ringtone on Desktop only while Rust co
   controller.close();
 });
 
+test("DesktopCallTransport reports attach IPC failures only for the active media session", async () => {
+  let rejectAttach;
+  const transport = new DesktopCallTransport("conn-1", "acct-1", {}, {
+    invoke: async (cmd) => {
+      if (cmd === "call_connect") return { sessionId: 7, hello: HELLO };
+      if (cmd === "call_attach_media") {
+        return new Promise((_, reject) => { rejectAttach = reject; });
+      }
+      return null;
+    },
+    createCallChannel: () => new FakeChannel(),
+    createVideoChannel: () => new FakeChannel(),
+  });
+  const errors = [];
+  const callbacks = { onMediaError: (code) => errors.push(code) };
+  await transport.connect(callbacks);
+  const attach = () => transport.attachConnectedMedia("call-1", "video", false, true, {}, false);
+
+  const active = attach();
+  rejectAttach("closed");
+  await active;
+  assert.deepEqual(errors, ["closed"], "still report an unexpected failure during active media");
+
+  const stopped = attach();
+  transport.stopMedia();
+  rejectAttach("closed");
+  await stopped;
+  assert.deepEqual(errors, ["closed"], "ignore a rejection after stopMedia");
+
+  const replaced = attach();
+  await transport.connect(callbacks);
+  rejectAttach("closed");
+  await replaced;
+  assert.deepEqual(errors, ["closed"], "ignore a rejection from an old session");
+  transport.disconnect();
+});
+
 test("DesktopCallTransport coalesces video frame acks per animation frame and cancels on stopMedia", async () => {
   const invoked = [];
   let activeChannel = null;
@@ -414,7 +579,9 @@ test("DesktopCallTransport coalesces video frame acks per animation frame and ca
           return null;
         },
         createCallChannel: () => new FakeChannel(),
+        createVideoChannel: () => new FakeChannel(),
         createPreviewChannel: () => new FakeChannel(),
+        createPreviewVideoChannel: () => new FakeChannel(),
       },
     );
 

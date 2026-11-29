@@ -19,3 +19,6 @@ uuid.workspace = true
 wechat-audio = { path = "../wechat-audio", features = ["native-audio"] }
 wechat-call-contracts = { path = "../wechat-call-contracts" }
 wechat-calls = { path = "../wechat-calls", default-features = false }
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true

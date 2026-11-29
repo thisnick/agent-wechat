@@ -48,6 +48,10 @@ pub struct FfmpegVideoCapabilities {
     pub ffmpeg_path: Option<PathBuf>,
     pub h265_encode: bool,
     pub h264_encode: bool,
+    /// Whether FFmpeg exposes the macOS VideoToolbox HEVC encoder.
+    pub hevc_videotoolbox: bool,
+    /// Whether FFmpeg exposes the macOS VideoToolbox H.264 encoder.
+    pub h264_videotoolbox: bool,
     pub jpeg_encode: bool,
 }
 
@@ -109,6 +113,8 @@ pub fn probe_ffmpeg_capabilities(override_path: Option<&Path>) -> FfmpegVideoCap
                 ffmpeg_path: Some(ffmpeg.clone()),
                 h265_encode: has_codec(&encoders, "libx265"),
                 h264_encode: has_codec(&encoders, "libx264"),
+                hevc_videotoolbox: has_codec(&encoders, "hevc_videotoolbox"),
+                h264_videotoolbox: has_codec(&encoders, "h264_videotoolbox"),
                 jpeg_encode: has_codec(&encoders, "mjpeg"),
             }
         }
@@ -279,21 +285,65 @@ pub fn list_cameras() -> Vec<CameraDevice> {
     list_cameras_with_ffmpeg(None)
 }
 
-/// Enumerate local camera devices using an optional explicit `ffmpeg` binary path
-/// (used by the desktop app to point at its bundled sidecar).
+type CameraCache = Mutex<BTreeMap<PathBuf, (Instant, Vec<CameraDevice>)>>;
+static CAMERAS: OnceLock<CameraCache> = OnceLock::new();
+const CAMERA_CACHE_TTL: Duration = Duration::from_secs(15);
+const EMPTY_CAMERA_CACHE_TTL: Duration = Duration::from_secs(2);
+
+/// Enumerate local camera devices, reusing a recent list for the resolved FFmpeg binary.
 pub fn list_cameras_with_ffmpeg(override_ffmpeg: Option<&Path>) -> Vec<CameraDevice> {
+    let resolved = find_ffmpeg(override_ffmpeg);
+    if let Some(ffmpeg) = &resolved {
+        if let Ok(cache) = CAMERAS.get_or_init(CameraCache::default).lock() {
+            if let Some((updated, cameras)) = cache.get(ffmpeg) {
+                let ttl = if cameras.is_empty() {
+                    EMPTY_CAMERA_CACHE_TTL
+                } else {
+                    CAMERA_CACHE_TTL
+                };
+                if updated.elapsed() < ttl {
+                    return cameras.clone();
+                }
+            }
+        }
+    }
+    refresh_cameras(resolved)
+}
+
+/// Bypass the camera-list cache and store the result of a fresh enumeration.
+pub fn list_cameras_fresh_with_ffmpeg(override_ffmpeg: Option<&Path>) -> Vec<CameraDevice> {
+    refresh_cameras(find_ffmpeg(override_ffmpeg))
+}
+
+fn refresh_cameras(ffmpeg: Option<PathBuf>) -> Vec<CameraDevice> {
+    let cameras = query_cameras(ffmpeg.as_deref());
+    if let Some(ffmpeg) = ffmpeg {
+        if let Ok(mut cache) = CAMERAS.get_or_init(CameraCache::default).lock() {
+            if cache.len() >= 8 && !cache.contains_key(&ffmpeg) {
+                if let Some(oldest) = cache.iter().min_by_key(|(_, (updated, _))| *updated) {
+                    let oldest = oldest.0.clone();
+                    cache.remove(&oldest);
+                }
+            }
+            cache.insert(ffmpeg, (Instant::now(), cameras.clone()));
+        }
+    }
+    cameras
+}
+
+fn query_cameras(ffmpeg: Option<&Path>) -> Vec<CameraDevice> {
     #[cfg(target_os = "linux")]
     {
-        let _ = override_ffmpeg;
+        let _ = ffmpeg;
         list_linux_v4l2_cameras()
     }
     #[cfg(target_os = "macos")]
     {
-        let Some(ffmpeg) = find_ffmpeg(override_ffmpeg) else {
+        let Some(ffmpeg) = ffmpeg else {
             return Vec::new();
         };
         let output = run_ffmpeg_text(
-            &ffmpeg,
+            ffmpeg,
             &[
                 "-hide_banner",
                 "-f",
@@ -308,11 +358,11 @@ pub fn list_cameras_with_ffmpeg(override_ffmpeg: Option<&Path>) -> Vec<CameraDev
     }
     #[cfg(target_os = "windows")]
     {
-        let Some(ffmpeg) = find_ffmpeg(override_ffmpeg) else {
+        let Some(ffmpeg) = ffmpeg else {
             return Vec::new();
         };
         let output = run_ffmpeg_text(
-            &ffmpeg,
+            ffmpeg,
             &[
                 "-hide_banner",
                 "-list_devices",
@@ -327,7 +377,7 @@ pub fn list_cameras_with_ffmpeg(override_ffmpeg: Option<&Path>) -> Vec<CameraDev
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
-        let _ = override_ffmpeg;
+        let _ = ffmpeg;
         Vec::new()
     }
 }
@@ -477,6 +527,10 @@ pub fn client_video_capabilities(
     client_video_capabilities_with_receive(daemon_supports_video, override_ffmpeg, None)
 }
 
+fn videotoolbox_enabled() -> bool {
+    cfg!(target_os = "macos") && std::env::var("WX_CALL_SW_ENCODE").as_deref() != Ok("1")
+}
+
 /// Compute video capabilities this client should advertise in `call.ready`, with
 /// an optional receive-codec preference override (defaulting to standalone JPEG).
 pub fn client_video_capabilities_with_receive(
@@ -490,10 +544,11 @@ pub fn client_video_capabilities_with_receive(
     let host = probe_ffmpeg_capabilities(override_ffmpeg);
     let mut send_codecs = Vec::new();
     if host.ffmpeg_path.is_some() {
-        if host.h265_encode {
+        let hardware = videotoolbox_enabled();
+        if host.h265_encode || (hardware && host.hevc_videotoolbox) {
             send_codecs.push(CallVideoCodec::H265);
         }
-        if host.h264_encode {
+        if host.h264_encode || (hardware && host.h264_videotoolbox) {
             send_codecs.push(CallVideoCodec::H264);
         }
         if host.jpeg_encode {
@@ -508,7 +563,7 @@ pub fn client_video_capabilities_with_receive(
         receive_codecs,
         max_width: Some(640),
         max_height: Some(480),
-        max_fps: Some(15),
+        max_fps: Some(24),
     })
 }
 
@@ -573,12 +628,18 @@ impl LatestJpegSlot {
     }
 }
 
+struct SelfViewWorker {
+    self_view_jpeg: Arc<LatestJpegSlot>,
+    reader: JoinHandle<()>,
+}
+
 struct CaptureWorker {
     child: Child,
     stop: Arc<AtomicBool>,
     reader: JoinHandle<()>,
     frames: mpsc::Receiver<CapturedVideoFrame>,
     latest_jpeg: Option<Arc<LatestJpegSlot>>,
+    self_view: Option<SelfViewWorker>,
 }
 
 /// Live FFmpeg camera capture and encoder subprocess.
@@ -589,11 +650,13 @@ pub struct LocalVideoCapture {
     source: CameraSource,
     format: CallVideoFormat,
     ffmpeg_path: PathBuf,
+    enable_self_view: bool,
     child: Option<Child>,
     stop: Arc<AtomicBool>,
     reader: Option<JoinHandle<()>>,
     frames: mpsc::Receiver<CapturedVideoFrame>,
     latest_jpeg: Option<Arc<LatestJpegSlot>>,
+    self_view: Option<SelfViewWorker>,
     buffered: VecDeque<CapturedVideoFrame>,
     wait_for_keyframe: bool,
     started_at: Instant,
@@ -609,21 +672,34 @@ impl LocalVideoCapture {
         format: CallVideoFormat,
         override_ffmpeg: Option<&Path>,
     ) -> Result<Self> {
+        Self::start_with_self_view(source, format, override_ffmpeg, false)
+    }
+
+    /// Start capture and, for H.26x on Unix, optionally publish an unrotated
+    /// local JPEG preview from the same FFmpeg process.
+    pub fn start_with_self_view(
+        source: &CameraSource,
+        format: CallVideoFormat,
+        override_ffmpeg: Option<&Path>,
+        enable_self_view: bool,
+    ) -> Result<Self> {
         ensure!(!source.is_off(), "camera source is set to off");
         let ffmpeg = find_ffmpeg(override_ffmpeg).context(
             "ffmpeg is required for outgoing camera capture; install ffmpeg or pass --camera-off",
         )?;
         let started_at = Instant::now();
-        let worker = spawn_capture(&ffmpeg, source, format, started_at)?;
+        let worker = spawn_capture(&ffmpeg, source, format, started_at, enable_self_view)?;
         Ok(Self {
             source: source.clone(),
             format,
             ffmpeg_path: ffmpeg,
+            enable_self_view,
             child: Some(worker.child),
             stop: worker.stop,
             reader: Some(worker.reader),
             frames: worker.frames,
             latest_jpeg: worker.latest_jpeg,
+            self_view: worker.self_view,
             buffered: VecDeque::with_capacity(16),
             wait_for_keyframe: false,
             started_at,
@@ -647,6 +723,16 @@ impl LocalVideoCapture {
             bitrate_kbps: None,
         };
         Self::start_with_ffmpeg(source, format, override_ffmpeg)
+    }
+
+    /// Take the latest unrotated self-view JPEG without waiting for a new frame.
+    pub fn try_recv_self_view(&self) -> Option<Vec<u8>> {
+        Some(self.self_view.as_ref()?.self_view_jpeg.try_take()?.bytes)
+    }
+
+    /// Whether capture is configured with a second output for local self-view.
+    pub fn has_native_self_view(&self) -> bool {
+        self.self_view.is_some()
     }
 
     /// Await the freshest available captured frame without fixed-interval polling.
@@ -717,17 +803,34 @@ impl LocalVideoCapture {
             return Ok(());
         }
         self.stop_worker();
+        // Never forward reference frames from the old encoder after a restart.
+        self.buffered.clear();
+        self.wait_for_keyframe = true;
+        #[cfg(target_os = "macos")]
+        if let CameraSource::Device(id) = &self.source {
+            if id.bytes().all(|byte| byte.is_ascii_digit()) {
+                // A previously verified numeric camera can now refer to a screen.
+                ensure!(
+                    list_cameras_fresh_with_ffmpeg(Some(&self.ffmpeg_path))
+                        .iter()
+                        .any(|camera| camera.id == *id),
+                    "camera_unavailable"
+                );
+            }
+        }
         let worker = spawn_capture(
             &self.ffmpeg_path,
             &self.source,
             self.format,
             self.started_at,
+            self.enable_self_view,
         )?;
         self.child = Some(worker.child);
         self.stop = worker.stop;
         self.reader = Some(worker.reader);
         self.frames = worker.frames;
         self.latest_jpeg = worker.latest_jpeg;
+        self.self_view = worker.self_view;
         Ok(())
     }
 
@@ -739,6 +842,9 @@ impl LocalVideoCapture {
         }
         if let Some(handle) = self.reader.take() {
             let _ = handle.join();
+        }
+        if let Some(self_view) = self.self_view.take() {
+            let _ = self_view.reader.join();
         }
     }
 }
@@ -753,6 +859,10 @@ fn resolve_device_input(source: &CameraSource, ffmpeg: &Path) -> Result<String> 
     match source {
         CameraSource::Device(device) => Ok(device.clone()),
         CameraSource::Auto => {
+            // AVFoundation camera indices can shift into the screen-capture range.
+            #[cfg(target_os = "macos")]
+            let cameras = list_cameras_fresh_with_ffmpeg(Some(ffmpeg));
+            #[cfg(not(target_os = "macos"))]
             let cameras = list_cameras_with_ffmpeg(Some(ffmpeg));
             if let Some(first) = cameras.into_iter().next() {
                 return Ok(first.id);
@@ -784,18 +894,60 @@ fn resolve_device_input(source: &CameraSource, ffmpeg: &Path) -> Result<String> 
     }
 }
 
+#[cfg(unix)]
+fn retry_fcntl(op: impl Fn() -> i32) -> std::io::Result<i32> {
+    loop {
+        let result = op();
+        if result != -1 {
+            return Ok(result);
+        }
+        let error = std::io::Error::last_os_error();
+        if error.raw_os_error() != Some(libc::EINTR) {
+            return Err(error);
+        }
+    }
+}
+
+#[cfg(unix)]
+fn self_view_pipe(
+    cmd: &mut Command,
+) -> std::io::Result<(std::io::PipeReader, std::os::fd::OwnedFd, i32)> {
+    use std::os::{
+        fd::{AsRawFd, FromRawFd, OwnedFd},
+        unix::process::CommandExt,
+    };
+
+    let (read, write) = std::io::pipe()?;
+    let mut write = OwnedFd::from(write);
+    if write.as_raw_fd() < 3 {
+        // SAFETY: The pipe writer is live; fcntl returns a new owned descriptor.
+        write = unsafe {
+            let fd = retry_fcntl(|| libc::fcntl(write.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 3))?;
+            OwnedFd::from_raw_fd(fd)
+        };
+    }
+    let write_fd = write.as_raw_fd();
+    // SAFETY: Holding the writer through spawn reserves its descriptor. The child
+    // only clears close-on-exec for that descriptor, without replacing another fd.
+    unsafe {
+        cmd.pre_exec(move || retry_fcntl(|| libc::fcntl(write_fd, libc::F_SETFD, 0)).map(|_| ()));
+    }
+    Ok((read, write, write_fd))
+}
+
 fn spawn_capture(
     ffmpeg: &Path,
     source: &CameraSource,
     format: CallVideoFormat,
     started_at: Instant,
+    enable_self_view: bool,
 ) -> Result<CaptureWorker> {
     let width = format.max_width.clamp(160, 640) & !1;
     let height = format.max_height.clamp(120, 480) & !1;
     let max_fps = if format.codec == CallVideoCodec::Jpeg {
         30
     } else {
-        15
+        24
     };
     let fps = format.max_fps.clamp(1, max_fps);
     let mut cmd = Command::new(ffmpeg);
@@ -882,15 +1034,24 @@ fn spawn_capture(
     // (which apply +90° CW display rotation). Keep JPEG unrotated for local pre-call previews
     // and daemon-side transcoded TX.
     let pre_rotate_ccw = matches!(format.codec, CallVideoCodec::H265 | CallVideoCodec::H264);
-    let scale = match format.codec {
-        CallVideoCodec::H265 | CallVideoCodec::H264 => format!(
-            "fps={fps},scale=w='min(iw,{width})':h='min(ih,{height})':force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2,transpose=2"
-        ),
-        CallVideoCodec::Jpeg => format!(
-            "fps={fps},scale=w='min(iw,{width})':h='min(ih,{height})':force_original_aspect_ratio=decrease:out_range=full,scale=trunc(iw/2)*2:trunc(ih/2)*2:out_range=full"
-        ),
-    };
-    cmd.args(["-vf", &scale, "-an", "-sn", "-dn"]);
+    let dual_output = cfg!(unix) && enable_self_view && pre_rotate_ccw;
+    let scale = format!(
+        "fps={fps},scale=w='min(iw,{width})':h='min(ih,{height})':force_original_aspect_ratio=decrease"
+    );
+    if dual_output {
+        let filter = format!(
+            "[0:v]{scale},scale=trunc(iw/2)*2:trunc(ih/2)*2,split=2[v_enc][v_prev];[v_enc]transpose=2[v_wire];[v_prev]scale=out_range=full[v_mjpeg]"
+        );
+        cmd.args(["-filter_complex", &filter, "-map", "[v_wire]"]);
+    } else {
+        let filter = if pre_rotate_ccw {
+            format!("{scale},scale=trunc(iw/2)*2:trunc(ih/2)*2,transpose=2")
+        } else {
+            format!("{scale}:out_range=full,scale=trunc(iw/2)*2:trunc(ih/2)*2:out_range=full")
+        };
+        cmd.args(["-vf", &filter]);
+    }
+    cmd.args(["-an", "-sn", "-dn"]);
 
     let gop = u32::from(fps).max(1);
     let kbps = format.bitrate_kbps.unwrap_or(350).clamp(120, 1500);
@@ -898,8 +1059,46 @@ fn spawn_capture(
     let maxrate = format!("{}k", kbps.saturating_mul(3) / 2);
     let bufsize = format!("{kbps}k");
 
-    match format.codec {
-        CallVideoCodec::H265 => {
+    let videotoolbox = if pre_rotate_ccw && videotoolbox_enabled() {
+        let caps = probe_ffmpeg_capabilities(Some(ffmpeg));
+        match format.codec {
+            CallVideoCodec::H265 if caps.hevc_videotoolbox => Some(("hevc_videotoolbox", "hevc")),
+            CallVideoCodec::H264 if caps.h264_videotoolbox => Some(("h264_videotoolbox", "h264")),
+            _ => None,
+        }
+    } else {
+        None
+    };
+
+    match (format.codec, videotoolbox) {
+        (_, Some((encoder, muxer))) => {
+            cmd.args([
+                "-c:v",
+                encoder,
+                "-realtime",
+                "true",
+                "-prio_speed",
+                "true",
+                "-allow_sw",
+                "1",
+                "-bf",
+                "0",
+                "-g",
+                &gop.to_string(),
+                "-b:v",
+                &bitrate,
+                "-maxrate",
+                &maxrate,
+                "-pix_fmt",
+                "yuv420p",
+                "-flush_packets",
+                "1",
+                "-f",
+                muxer,
+                "pipe:1",
+            ]);
+        }
+        (CallVideoCodec::H265, None) => {
             let x265_params = format!(
                 "repeat-headers=1:bframes=0:frame-threads=1:keyint={gop}:min-keyint=1:scenecut=0:rc-lookahead=0:log-level=error"
             );
@@ -927,7 +1126,7 @@ fn spawn_capture(
                 "pipe:1",
             ]);
         }
-        CallVideoCodec::H264 => {
+        (CallVideoCodec::H264, None) => {
             cmd.args([
                 "-c:v",
                 "libx264",
@@ -960,39 +1159,41 @@ fn spawn_capture(
                 "pipe:1",
             ]);
         }
-        CallVideoCodec::Jpeg => {
-            cmd.args([
-                "-strict",
-                "unofficial",
-                "-c:v",
-                "mjpeg",
-                "-pix_fmt",
-                "yuv420p",
-                "-color_range",
-                "pc",
-                "-q:v",
-                "7",
-                "-flush_packets",
-                "1",
-                "-f",
-                "mjpeg",
-                "pipe:1",
-            ]);
-        }
+        (CallVideoCodec::Jpeg, None) => mjpeg_output(&mut cmd, "7", "pipe:1"),
     }
+
+    #[cfg(unix)]
+    let preview_pipe = if dual_output {
+        let (read, write, write_fd) =
+            self_view_pipe(&mut cmd).context("failed to create ffmpeg self-view pipe")?;
+        cmd.args(["-map", "[v_mjpeg]", "-an", "-sn", "-dn"]);
+        mjpeg_output(&mut cmd, "6", &format!("pipe:{write_fd}"));
+        Some((read, write))
+    } else {
+        None
+    };
 
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
     }
-    let mut child = cmd
+    let child = cmd
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .spawn()
-        .context("failed to start ffmpeg camera capture")?;
-    let stdout = child.stdout.take().context("missing ffmpeg video stdout")?;
+        .spawn();
+    #[cfg(unix)]
+    let preview_read = preview_pipe.map(|(read, write)| {
+        drop(write);
+        read
+    });
+    let mut child = child.context("failed to start ffmpeg camera capture")?;
+    let Some(stdout) = child.stdout.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        bail!("missing ffmpeg video stdout");
+    };
     let stop = Arc::new(AtomicBool::new(false));
     let worker_stop = stop.clone();
     let codec = format.codec;
@@ -1003,16 +1204,11 @@ fn spawn_capture(
     let reader = match thread::Builder::new()
         .name("wx-call-video-cap".into())
         .spawn(move || {
-            let rotation_flags = if pre_rotate_ccw { FLAG_ROTATE_90 } else { 0 };
-            read_captured_stream(
-                stdout,
-                codec,
-                rotation_flags,
-                worker_stop,
-                started_at,
-                tx,
-                worker_jpeg,
-            )
+            if let Some(slot) = worker_jpeg {
+                read_jpeg_stream(stdout, &worker_stop, started_at, &slot);
+            } else {
+                read_captured_stream(stdout, codec, FLAG_ROTATE_90, worker_stop, started_at, tx);
+            }
         }) {
         Ok(reader) => reader,
         Err(error) => {
@@ -1021,13 +1217,89 @@ fn spawn_capture(
             return Err(error).context("failed to spawn video capture reader");
         }
     };
+    #[cfg(unix)]
+    let self_view = if let Some(preview_read) = preview_read {
+        let self_view_jpeg = Arc::new(LatestJpegSlot::new());
+        let slot = self_view_jpeg.clone();
+        let worker_stop = stop.clone();
+        match thread::Builder::new()
+            .name("wx-call-selfview".into())
+            .spawn(move || read_jpeg_stream(preview_read, &worker_stop, started_at, &slot))
+        {
+            Ok(reader) => Some(SelfViewWorker {
+                self_view_jpeg,
+                reader,
+            }),
+            Err(error) => {
+                stop.store(true, Ordering::Release);
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = reader.join();
+                return Err(error).context("failed to spawn self-view reader");
+            }
+        }
+    } else {
+        None
+    };
+    #[cfg(not(unix))]
+    let self_view = None;
     Ok(CaptureWorker {
         child,
         stop,
         reader,
         frames: rx,
         latest_jpeg,
+        self_view,
     })
+}
+
+fn mjpeg_output(cmd: &mut Command, quality: &str, output: &str) {
+    cmd.args([
+        "-strict",
+        "unofficial",
+        "-c:v",
+        "mjpeg",
+        "-pix_fmt",
+        "yuv420p",
+        "-color_range",
+        "pc",
+        "-q:v",
+        quality,
+        "-flush_packets",
+        "1",
+        "-f",
+        "mjpeg",
+        output,
+    ]);
+}
+
+fn read_jpeg_stream(
+    mut input: impl Read,
+    stop: &AtomicBool,
+    started_at: Instant,
+    slot: &LatestJpegSlot,
+) {
+    let mut buf = Vec::with_capacity(64 * 1024);
+    let mut chunk = [0u8; 8192];
+    while !stop.load(Ordering::Acquire) {
+        let n = match input.read(&mut chunk) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => n,
+        };
+        buf.extend_from_slice(&chunk[..n]);
+        let timestamp_micros = started_at.elapsed().as_micros() as u64;
+        while let Some(bytes) = extract_jpeg_frame(&mut buf) {
+            if bytes.len() <= MAX_VIDEO_PAYLOAD_BYTES {
+                slot.publish(CapturedVideoFrame {
+                    codec: CallVideoCodec::Jpeg,
+                    flags: FLAG_KEYFRAME,
+                    timestamp_micros,
+                    bytes,
+                });
+            }
+        }
+    }
+    slot.close();
 }
 
 fn read_captured_stream(
@@ -1037,7 +1309,6 @@ fn read_captured_stream(
     stop: Arc<AtomicBool>,
     started_at: Instant,
     tx: mpsc::Sender<CapturedVideoFrame>,
-    latest_jpeg: Option<Arc<LatestJpegSlot>>,
 ) {
     let mut buf = Vec::with_capacity(64 * 1024);
     let mut chunk = [0u8; 8192];
@@ -1055,42 +1326,18 @@ fn read_captured_stream(
         };
         buf.extend_from_slice(&chunk[..n]);
         let ts = started_at.elapsed().as_micros() as u64;
-        match codec {
-            CallVideoCodec::Jpeg => {
-                while let Some(frame) = extract_jpeg_frame(&mut buf) {
-                    if frame.len() <= MAX_VIDEO_PAYLOAD_BYTES {
-                        let captured = CapturedVideoFrame {
-                            codec: CallVideoCodec::Jpeg,
-                            flags: FLAG_KEYFRAME,
-                            timestamp_micros: ts,
-                            bytes: frame,
-                        };
-                        if let Some(slot) = &latest_jpeg {
-                            slot.publish(captured);
-                        } else {
-                            let _ = tx.try_send(captured);
-                        }
-                    }
-                }
-            }
-            CallVideoCodec::H265 | CallVideoCodec::H264 => {
-                drain_annexb_frames(
-                    &mut buf,
-                    codec,
-                    rotation_flags,
-                    &mut pending_au,
-                    &mut pending_has_slice,
-                    &mut pending_is_keyframe,
-                    &mut pending_has_config,
-                    &mut wait_for_keyframe,
-                    ts,
-                    &tx,
-                );
-            }
-        }
-    }
-    if let Some(slot) = &latest_jpeg {
-        slot.close();
+        drain_annexb_frames(
+            &mut buf,
+            codec,
+            rotation_flags,
+            &mut pending_au,
+            &mut pending_has_slice,
+            &mut pending_is_keyframe,
+            &mut pending_has_config,
+            &mut wait_for_keyframe,
+            ts,
+            &tx,
+        );
     }
 }
 
@@ -1969,6 +2216,82 @@ mod tests {
         let extracted = extract_jpeg_frame(&mut frame).unwrap();
         assert_eq!(extracted, expected);
         assert_eq!(frame, vec![0xff, 0xd8, 0x01]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn single_ffmpeg_capture_produces_wire_frames_and_unrotated_self_view() {
+        let Some(ffmpeg) = find_ffmpeg(None) else {
+            eprintln!("skipping dual-output capture test: ffmpeg not installed");
+            return;
+        };
+        let caps = probe_ffmpeg_capabilities(Some(&ffmpeg));
+        let hardware = videotoolbox_enabled();
+        for (codec, supported) in [
+            (
+                CallVideoCodec::H265,
+                caps.h265_encode || (hardware && caps.hevc_videotoolbox),
+            ),
+            (
+                CallVideoCodec::H264,
+                caps.h264_encode || (hardware && caps.h264_videotoolbox),
+            ),
+        ] {
+            if !supported || !caps.jpeg_encode {
+                eprintln!(
+                    "skipping {codec:?} dual-output capture: required encoders not installed"
+                );
+                continue;
+            }
+            let mut capture = LocalVideoCapture::start_with_self_view(
+                &CameraSource::Test,
+                CallVideoFormat {
+                    codec,
+                    mode: CallVideoMode::Passthrough,
+                    max_width: 160,
+                    max_height: 120,
+                    max_fps: 24,
+                    bitrate_kbps: Some(350),
+                },
+                Some(&ffmpeg),
+                true,
+            )
+            .unwrap();
+            assert!(capture.has_native_self_view());
+            let assert_outputs = |capture: &mut LocalVideoCapture| {
+                let deadline = Instant::now() + Duration::from_secs(5);
+                let mut wire = false;
+                let mut preview = false;
+                while Instant::now() < deadline {
+                    if let Some(frame) = capture.try_recv() {
+                        assert_eq!(frame.codec, codec);
+                        assert_ne!(frame.flags & FLAG_ROTATE_90, 0);
+                        wire |= frame.flags & (FLAG_KEYFRAME | FLAG_CODEC_CONFIG)
+                            == FLAG_KEYFRAME | FLAG_CODEC_CONFIG;
+                    }
+                    if let Some(jpeg) = capture.try_recv_self_view() {
+                        let image =
+                            image::load_from_memory_with_format(&jpeg, image::ImageFormat::Jpeg)
+                                .expect("valid self-view JPEG");
+                        assert_eq!((image.width(), image.height()), (160, 120));
+                        preview = true;
+                    }
+                    if wire && preview {
+                        return;
+                    }
+                    thread::sleep(Duration::from_millis(10));
+                }
+                panic!("{codec:?}: wire keyframe with config={wire}, JPEG preview={preview}");
+            };
+            assert_outputs(&mut capture);
+            // A child failure should not switch the restarted capture back to a single output.
+            let child = capture.child.as_mut().unwrap();
+            child.kill().unwrap();
+            child.wait().unwrap();
+            capture.request_keyframe().unwrap();
+            assert!(capture.has_native_self_view());
+            assert_outputs(&mut capture);
+        }
     }
 
     #[test]

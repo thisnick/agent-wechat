@@ -17,6 +17,7 @@ import type {
   CallSessionTransport,
   CallTransportCallbacks,
   LocalPreviewSurface,
+  RemoteVideoFrame,
 } from "./media-backend.ts";
 
 export type DesktopCallPacket =
@@ -64,6 +65,47 @@ function normalizeRotation(degrees: number): NativeCallVideoRotationDegrees {
   return 0;
 }
 
+type RawVideoPayload = ArrayBuffer | Uint8Array | number[];
+type BinaryCallVideoFrame =
+  | { type: "remoteFrame"; frame: RemoteVideoFrame }
+  | { type: "localJpeg"; jpegBytes: Uint8Array };
+
+const participantDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+function rawVideoBytes(raw: RawVideoPayload): Uint8Array | undefined {
+  if (raw instanceof Uint8Array) return raw;
+  if (raw instanceof ArrayBuffer) return new Uint8Array(raw);
+  if (Array.isArray(raw)) return Uint8Array.from(raw);
+}
+
+/** Decode the little-endian desktop video header without copying its JPEG payload. */
+export function decodeBinaryCallVideoFrame(raw: RawVideoPayload): BinaryCallVideoFrame | undefined {
+  const bytes = rawVideoBytes(raw);
+  if (!bytes || bytes.length < 2) return;
+  if (bytes[0] === 2) return { type: "localJpeg", jpegBytes: bytes.subarray(1) };
+  if (bytes[0] !== 1 || bytes.length <= 8) return;
+  const rotationCode = bytes[1];
+  if (rotationCode > 3) return;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const jpegOffset = 8 + view.getUint16(6, true);
+  if (jpegOffset >= bytes.length) return;
+  let participantId: string;
+  try {
+    participantId = participantDecoder.decode(bytes.subarray(8, jpegOffset));
+  } catch {
+    return;
+  }
+  return {
+    type: "remoteFrame",
+    frame: {
+      trackId: view.getUint32(2, true),
+      ...(participantId ? { participantId } : {}),
+      rotationDegrees: normalizeRotation(rotationCode * 90),
+      jpegBytes: bytes.subarray(jpegOffset),
+    },
+  };
+}
+
 function toCallError(error: unknown): NativeCallError {
   if (error instanceof NativeCallError) return error;
   const raw = typeof error === "string" ? error : error instanceof Error ? error.message : String(error);
@@ -86,6 +128,9 @@ export class DesktopCallTransport implements CallSessionTransport {
   private readonly invokeFn: DesktopInvokeFn;
   private readonly createCallChannel: DesktopChannelFactory<DesktopCallPacket>;
   private readonly createPreviewChannel: DesktopChannelFactory<DesktopPreviewPacket>;
+  private readonly createVideoChannel: DesktopChannelFactory<RawVideoPayload>;
+  private readonly createPreviewVideoChannel: DesktopChannelFactory<RawVideoPayload>;
+  private videoFramesEnabled = true;
   private sessionSeq = 0;
   private activeSession = 0;
   private nativeSessionId: number | null = null;
@@ -103,6 +148,8 @@ export class DesktopCallTransport implements CallSessionTransport {
       invoke?: DesktopInvokeFn;
       createCallChannel?: DesktopChannelFactory<DesktopCallPacket>;
       createPreviewChannel?: DesktopChannelFactory<DesktopPreviewPacket>;
+      createVideoChannel?: DesktopChannelFactory<RawVideoPayload>;
+      createPreviewVideoChannel?: DesktopChannelFactory<RawVideoPayload>;
     },
   ) {
     this.connectionId = connectionId;
@@ -112,6 +159,9 @@ export class DesktopCallTransport implements CallSessionTransport {
     this.createCallChannel = options?.createCallChannel ?? (() => new Channel<DesktopCallPacket>());
     this.createPreviewChannel =
       options?.createPreviewChannel ?? (() => new Channel<DesktopPreviewPacket>());
+    this.createVideoChannel = options?.createVideoChannel ?? (() => new Channel<RawVideoPayload>());
+    this.createPreviewVideoChannel =
+      options?.createPreviewVideoChannel ?? (() => new Channel<RawVideoPayload>());
   }
 
   probe(signal?: AbortSignal): Promise<CallSnapshot> {
@@ -123,15 +173,34 @@ export class DesktopCallTransport implements CallSessionTransport {
     const session = ++this.sessionSeq;
     this.activeSession = session;
     this.callbacks = callbacks;
+    this.videoFramesEnabled = true;
 
+    // Binary and control messages ride different channels and can arrive out of order.
+    const clearedTracks = new Set<number>();
+    const videoChannel = this.createVideoChannel();
+    videoChannel.onmessage = (raw) => {
+      if (this.activeSession !== session || this.callbacks !== callbacks || !this.videoFramesEnabled) return;
+      const packet = decodeBinaryCallVideoFrame(raw);
+      if (!packet) return;
+      if (packet.type === "remoteFrame") {
+        if (!clearedTracks.has(packet.frame.trackId)) callbacks.onRemoteFrame(packet.frame);
+      } else {
+        callbacks.onLocalJpeg(packet.jpegBytes);
+      }
+      this.scheduleVideoAck(session);
+    };
     const channel = this.createCallChannel();
     channel.onmessage = (packet) => {
       if (this.activeSession !== session || this.callbacks !== callbacks) return;
       switch (packet.type) {
         case "event":
+          if (packet.event.type === "track.added" || packet.event.type === "track.updated") {
+            clearedTracks.delete(packet.event.track.id);
+          }
           callbacks.onEvent(packet.event);
           break;
         case "tracksSynced":
+          clearedTracks.clear();
           callbacks.onTracksSynced(packet.tracks);
           break;
         case "remoteFrame":
@@ -148,6 +217,7 @@ export class DesktopCallTransport implements CallSessionTransport {
           this.scheduleVideoAck(session);
           break;
         case "trackCleared":
+          clearedTracks.add(packet.trackId);
           callbacks.onTrackCleared(packet.trackId);
           break;
         case "levels":
@@ -182,6 +252,7 @@ export class DesktopCallTransport implements CallSessionTransport {
         connectionId: this.connectionId,
         accountId: this.account,
         channel,
+        videoChannel,
       });
       if (this.activeSession !== session) {
         void this.invokeFn("call_disconnect", {
@@ -237,19 +308,30 @@ export class DesktopCallTransport implements CallSessionTransport {
   async startLocalPreview(cameraId?: string): Promise<LocalPreviewSurface> {
     const listeners = new Set<(jpegBytes: Uint8Array) => void>();
     let stopped = false;
+    const deliver = (bytes: Uint8Array) => {
+      if (stopped || bytes.byteLength === 0) return;
+      for (const listener of listeners) listener(bytes);
+    };
     const channel = this.createPreviewChannel();
+    const videoChannel = this.createPreviewVideoChannel();
     channel.onmessage = (packet) => {
-      if (stopped || packet.type !== "frame") return;
-      const bytes = decodeBase64Bytes(packet.jpeg);
-      for (const listener of listeners) {
-        listener(bytes);
+      if (packet.type === "ended") {
+        stopped = true;
+        listeners.clear();
+      } else if (!stopped) {
+        deliver(decodeBase64Bytes(packet.jpeg));
       }
+    };
+    videoChannel.onmessage = (raw) => {
+      const bytes = rawVideoBytes(raw);
+      if (bytes) deliver(bytes);
     };
     let generation: number;
     try {
       generation = await this.invokeFn<number>("call_preview_start", {
         cameraId: cameraId ?? null,
         channel,
+        videoChannel,
       });
     } catch (error) {
       stopped = true;
@@ -257,7 +339,7 @@ export class DesktopCallTransport implements CallSessionTransport {
     }
     return {
       subscribeJpeg: (listener) => {
-        listeners.add(listener);
+        if (!stopped) listeners.add(listener);
         return () => {
           listeners.delete(listener);
         };
@@ -275,6 +357,7 @@ export class DesktopCallTransport implements CallSessionTransport {
     requestId: string,
     contactId: string,
     options: NativeCallDialOptions,
+    devices?: CallDeviceSelection,
   ): Promise<{ callId: string }> {
     try {
       return await this.invokeFn<{ callId: string }>("call_dial", {
@@ -283,6 +366,7 @@ export class DesktopCallTransport implements CallSessionTransport {
         requestId,
         contactId,
         options,
+        devices: devices ?? {},
       });
     } catch (error) {
       throw toCallError(error);
@@ -294,6 +378,7 @@ export class DesktopCallTransport implements CallSessionTransport {
     groupId: string,
     invitees: string[],
     options: NativeCallDialOptions,
+    devices?: CallDeviceSelection,
   ): Promise<{ callId: string }> {
     try {
       return await this.invokeFn<{ callId: string }>("call_conference_start", {
@@ -303,6 +388,7 @@ export class DesktopCallTransport implements CallSessionTransport {
         groupId,
         invitees,
         options,
+        devices: devices ?? {},
       });
     } catch (error) {
       throw toCallError(error);
@@ -314,6 +400,7 @@ export class DesktopCallTransport implements CallSessionTransport {
     invitationId: string,
     invitationRevision: number,
     options: NativeCallJoinOptions,
+    devices?: CallDeviceSelection,
   ): Promise<{ callId: string }> {
     try {
       return await this.invokeFn<{ callId: string }>("call_conference_join", {
@@ -323,6 +410,7 @@ export class DesktopCallTransport implements CallSessionTransport {
         invitationId,
         invitationRevision,
         options,
+        devices: devices ?? {},
       });
     } catch (error) {
       throw toCallError(error);
@@ -335,6 +423,7 @@ export class DesktopCallTransport implements CallSessionTransport {
     expectedRevision: number,
     _callType: CallType,
     options: NativeCallAnswerOptions,
+    devices?: CallDeviceSelection,
   ): Promise<void> {
     try {
       await this.invokeFn("call_answer", {
@@ -344,6 +433,7 @@ export class DesktopCallTransport implements CallSessionTransport {
         callId,
         expectedRevision,
         options,
+        devices: devices ?? {},
       });
     } catch (error) {
       throw toCallError(error);
@@ -358,6 +448,8 @@ export class DesktopCallTransport implements CallSessionTransport {
     devices: CallDeviceSelection,
     speakerMuted: boolean,
   ): Promise<void> {
+    const session = this.activeSession;
+    this.videoFramesEnabled = true;
     try {
       await this.invokeFn("call_attach_media", {
         connectionId: this.connectionId,
@@ -370,6 +462,7 @@ export class DesktopCallTransport implements CallSessionTransport {
         speakerMuted,
       });
     } catch (error) {
+      if (!this.videoFramesEnabled || this.activeSession !== session) return;
       // Rust emits a structured `mediaError` packet before rejecting AttachMedia; only
       // emit a fallback here for IPC/pre-actor rejections so we don't clobber the code.
       const callError = toCallError(error);
@@ -480,6 +573,7 @@ export class DesktopCallTransport implements CallSessionTransport {
   }
 
   stopLocalMedia(): void {
+    this.videoFramesEnabled = false;
     void this.invokeFn("call_stop_local_media", {
       connectionId: this.connectionId,
       accountId: this.account,
@@ -487,6 +581,7 @@ export class DesktopCallTransport implements CallSessionTransport {
   }
 
   stopMedia(): void {
+    this.videoFramesEnabled = false;
     this.cancelVideoAck();
     this.exitHostFullscreenIfOwned();
     void this.invokeFn("call_stop_media", {
