@@ -208,6 +208,12 @@ can be built without OpenSSL and for WebAssembly (`wasm32`).
 
 Upgrading an older installation? Follow the [migration guide](https://thisnick.github.io/agent-wechat/setup/migrate/) and retain your profiles and backups.
 
+## Related projects
+
+- [LiteTalk (小而美)](https://github.com/teest114514/LiteTalk) is an independent
+  SwiftUI client for iPhone built on Agent WeChat and `agent-wechat-alpha`.
+  It connects directly to WeChat without an always-on desktop service or Hub.
+
 ## Explore and contribute
 
 Try the client with synthetic accounts and media, without connecting to WeChat:
