@@ -1440,18 +1440,25 @@ async fn run_account_actor(
                                         if let Some(state) = active_media.as_mut().filter(|s| {
                                             !s.local_media_stopped && s.camera_enabled
                                         }) {
-                                            if let Some(mut capture) = state.local_video.take() {
-                                                let target_call_id = state.call_id.clone();
-                                                let target_video_gen = state.video_gen;
-                                                let handle = tokio::task::spawn_blocking(move || {
-                                                    let result = capture.request_keyframe_verified();
-                                                    (capture, result)
-                                                });
-                                                keyframe_task = Some(PendingKeyframeTask {
-                                                    call_id: target_call_id,
-                                                    video_gen: target_video_gen,
-                                                    handle,
-                                                });
+                                            if state
+                                                .local_video
+                                                .as_mut()
+                                                .is_some_and(LocalVideoCapture::has_exited)
+                                            {
+                                                if let Some(mut capture) = state.local_video.take() {
+                                                    let target_call_id = state.call_id.clone();
+                                                    let target_video_gen = state.video_gen;
+                                                    let handle =
+                                                        tokio::task::spawn_blocking(move || {
+                                                            let result = capture.request_keyframe();
+                                                            (capture, result)
+                                                        });
+                                                    keyframe_task = Some(PendingKeyframeTask {
+                                                        call_id: target_call_id,
+                                                        video_gen: target_video_gen,
+                                                        handle,
+                                                    });
+                                                }
                                             }
                                         }
                                     }

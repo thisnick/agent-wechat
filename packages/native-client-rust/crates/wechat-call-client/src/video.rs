@@ -910,28 +910,26 @@ impl LocalVideoCapture {
         None
     }
 
-    /// Recover an exited capture subprocess without running a blocking OS camera
-    /// enumeration on the caller's audio/media loop.
-    pub fn request_keyframe(&mut self) -> Result<()> {
-        self.request_keyframe_inner(false)
-    }
-
-    /// Recover an exited capture subprocess, allowing a fresh OS camera check on
-    /// macOS (call only from a blocking background task, never on an audio loop).
-    pub fn request_keyframe_verified(&mut self) -> Result<()> {
-        self.request_keyframe_inner(true)
-    }
-
-    fn request_keyframe_inner(&mut self, allow_fresh_probe: bool) -> Result<()> {
-        // Capture pipelines already emit inline-header IDR keyframes every 1.0 s.
-        // Avoid killing and respawning FFmpeg on routine keyframe requests because
-        // doing so blocks the 20 ms audio loop and resets camera/testsrc2 state;
-        // only restart if the child process has unexpectedly exited.
-        let exited = self
-            .child
+    /// Returns whether the capture subprocess is no longer running.
+    ///
+    /// Non-blocking (`try_wait`); latency-sensitive audio loops can check this
+    /// before offloading [`Self::request_keyframe`] to a blocking worker thread.
+    pub fn has_exited(&mut self) -> bool {
+        self.child
             .as_mut()
-            .is_none_or(|child| matches!(child.try_wait(), Ok(Some(_)) | Err(_)));
-        if !exited {
+            .is_none_or(|child| matches!(child.try_wait(), Ok(Some(_)) | Err(_)))
+    }
+
+    /// Recover an exited capture subprocess.
+    ///
+    /// Capture pipelines already emit inline-header IDR keyframes every 1.0 s, so
+    /// this returns immediately without spawning anything while the subprocess is
+    /// still running. When it has unexpectedly exited, recovery may re-enumerate
+    /// OS cameras (to verify macOS AVFoundation indices against shifted screen
+    /// captures); callers on latency-sensitive audio loops should check
+    /// [`Self::has_exited`] and invoke this from a blocking background task.
+    pub fn request_keyframe(&mut self) -> Result<()> {
+        if !self.has_exited() {
             return Ok(());
         }
         if self.using_videotoolbox && !self.received_any_frame {
@@ -947,20 +945,12 @@ impl LocalVideoCapture {
         self.buffered.clear();
         self.wait_for_keyframe = true;
         self.fallback_pending_latch = false;
-        #[cfg(any(target_os = "macos", target_os = "windows"))]
-        if matches!(self.source, CameraSource::Auto) {
-            // Re-resolving `Auto` on macOS/Windows may spawn FFmpeg for up to 3 s
-            // or reuse a stale macOS AVFoundation index that now points to a screen.
-            ensure!(allow_fresh_probe, "camera_unavailable");
-        }
         #[cfg(target_os = "macos")]
         if let CameraSource::Device(id) = &self.source {
             if id.bytes().all(|byte| byte.is_ascii_digit()) {
                 // A previously verified numeric AVFoundation index can shift onto a
-                // screen-capture source if a camera was unplugged. Never block an
-                // audio loop for up to 3 s to re-list devices, and never reopen an
-                // unverified numeric index after an unexpected exit.
-                ensure!(allow_fresh_probe, "camera_unavailable");
+                // screen-capture source if a camera was unplugged. Re-verify against
+                // a fresh camera list before reopening.
                 ensure!(
                     list_cameras_fresh_with_ffmpeg(Some(&self.ffmpeg_path))
                         .iter()
@@ -976,7 +966,7 @@ impl LocalVideoCapture {
             self.format,
             self.started_at,
             self.allow_videotoolbox,
-            allow_fresh_probe,
+            true,
         )?;
         self.install_worker(worker);
         Ok(())
