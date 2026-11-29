@@ -467,14 +467,15 @@ Each scene runs against a fresh simulator hub with a fixed account, a simulator
 clock that never advances on its own, a fixed browser clock, locale and time zone,
 frozen animations and no network beyond loopback. Screenshots are named
 `<scene>@<viewport>`; `desktop` is 1280x800, `narrow` is 390x844 and
-`compact` is a 320x700 touch viewport. After the English capture, each scene
-switches to every translation in place and is captured again as
-`<scene>@<viewport>@<language>`, for example `chat-list@desktop@zh-CN`.
+`compact` is a 320x700 touch viewport. Each scene is captured in English at every
+viewport it lists. At desktop size (or its first viewport if it has no desktop one) it
+then switches to every translation in place and is captured again as
+`<scene>@<viewport>@<language>`, for example `chat-list@desktop@zh-CN`; layout at the
+smaller sizes is reviewed in English.
 
 ```sh
 pnpm --filter @agent-wechat/client-ui scenes                  # run every scene
 pnpm --filter @agent-wechat/client-ui scenes --grep chat-list
-pnpm --filter @agent-wechat/client-ui scenes:list             # rewrite interfaces/ui/scenes.txt
 ```
 
 The run prints its duration and leaves the PNGs in `packages/client-ui/.scenes/screenshots/`
@@ -487,9 +488,18 @@ pinned `@playwright/test`: `npx playwright install chromium`. A copy already in
 In CI, `.github/workflows/ui-screenshots.yml` uploads the screenshots to Argos with
 GitHub Actions OIDC. Argos compares a pull request with the latest `main` build and
 adds a check the owner approves; builds on `main` become the baselines. To add a
-scene, add it to `scenes/scenes.mjs` and run `scenes:list`. Wait for what the screen
-needs by role and text, never by sleeping, and mask what is random (the QR code, the
-hub address). The tests fail when a route has no scene.
+scene, add it to `scenes/scenes.mjs`; `scenes/check.mjs` checks its name, route,
+viewports and one-sentence description in the unit tests and before each run. Wait for
+what the screen needs by role and text, never by sleeping, and mask what is random (the
+QR code, the hub address). The tests fail when a route has no scene.
+
+A scene that checks behavior (a retry, a sync, a second way to open the same card) and
+ends on a screen another scene already captures takes no screenshot: give it
+`coveredBy: "<scene>"`, naming the scene whose screenshot shows that screen at every
+viewport it uses. "That screen" means the same layout and components; values the
+scene's own checks assert, such as a switch state or a name, may differ. It still runs
+its setup, actions and checks. Don't use it for a scene whose point is how a state
+looks, such as a label that appears only for some contacts.
 
 ## Videos of the UI
 

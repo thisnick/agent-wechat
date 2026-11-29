@@ -1,14 +1,22 @@
 // The scenes the visual review captures: a name, the simulator data it needs, the
 // route it opens and what to wait for. Plain data and functions with no browser
-// dependency, so scripts/scene-listing.mjs can list them without Playwright.
+// dependency, so scenes/check.mjs can validate them without Playwright.
 //
 // A scene opens `route` (a name from routeTable) with the parameters `target`
 // returns, once `setup` has seeded the simulator. `ready` waits for the screen to be
 // complete using roles and text; `actions` reaches states no address expresses.
 // Screenshots are named `<scene>@<viewport>`, which is how Argos matches them to the
 // baseline, so renaming a scene or a viewport shows up as removed plus added. Each
-// scene is also captured in every translation as `<scene>@<viewport>@<language>`
-// (see capture.spec.mjs); `ready` and `actions` stay in English.
+// scene is also captured in every translation at desktop size (its first viewport if it
+// has no desktop one) as `<scene>@<viewport>@<language>` (see capture.spec.mjs);
+// `ready` and `actions` stay in English.
+//
+// `coveredBy: "<scene>"` marks a scene that takes no screenshot because the named
+// scene's screenshot already shows its screen: the same layout and components,
+// differing at most in values its own checks assert (a switch state, a name, one more
+// item in a list). It still runs its setup, actions and checks. Use it for a scene that
+// exists to check behavior, such as a retry or a sync, never for one whose point is how
+// a state looks.
 import { ACCOUNT, SPARE } from "./accounts.mjs";
 import {
   CRASHED_HUB_SETTINGS,
@@ -369,6 +377,8 @@ export const scenes = [
     route: "chat",
     description: "A group conversation where each message names its sender, ending in a photo.",
     viewports: ["desktop"],
+    // chat-list opens the newest conversation, this group, beside the list.
+    coveredBy: "chat-list",
     setup: standardWorld,
     target: (world) => ({ account: ACCOUNT.id, thread: world.group }),
     ready: async ({ page, expect }) => {
@@ -951,6 +961,7 @@ export const scenes = [
     name: "contact-privacy-cached", route: "contacts",
     description: "Contact details reopen with prefetched canonical privacy and no per-contact lookup.",
     viewports: ["desktop", "compact"], setup: standardWorld, target: () => ({ account: ACCOUNT.id }),
+    coveredBy: "contact-details",
     prepare: async ({ page }) => {
       await prepareContactScenes({ page });
       await page.route(/\/v1\/accounts\/[^/]+\/contacts\?/, async route => {
@@ -984,6 +995,8 @@ export const scenes = [
     name, route: "contacts",
     description: ({ "contact-details": "A saved contact card reached from the contact list by its keyboard-accessible Details action.", "contact-details-search": "Saved-contact search offers separate Message and Details actions; Details opens the shared card.", "contact-privacy-unavailable": "A contact card omits privacy controls when the hub has no settings.", "contact-privacy-refresh": "Refreshing a contact updates the displayed name and privacy together.", "contact-privacy-retry": "An uncertain privacy save locks edits and retries only the same inspected intent.", "contact-privacy-syncing": "One accepted PATCH waits through pending canonical GETs before showing saved settings, without another mutation." })[name],
     viewports: name === "contact-privacy-retry" ? ["desktop"] : ["desktop", "compact"],
+    // The same contact card as these scenes, with only switch states or a focus ring changed.
+    coveredBy: { "contact-details-search": "contact-details", "contact-privacy-refresh": "contact-details", "contact-privacy-retry": "contact-privacy-saved", "contact-privacy-syncing": "contact-privacy-saved" }[name],
     setup: standardWorld, target: () => ({ account: ACCOUNT.id }),
     prepare: async ({ page }) => {
       await prepareContactScenes({ page });
@@ -1625,6 +1638,8 @@ for (const mode of ['picker', 'edit', 'dragging', 'packs', 'pack-detail', 'impor
     route: 'chat',
     description: { loading: 'Added pack contents show loading until the response arrives, with empty state only after an empty response.', 'lazy-loading': 'Missing Saved originals and pack thumbnails load on visibility, including after scrolling.', picker: 'Composer-anchored Saved picker with labeled added-pack tabs.', edit: 'Saved edit mode stays inside the composer tray with removal, visible drag feedback, Escape cancellation and keyboard placement.', dragging: 'Holding a Saved sticker shows its existing image under the pointer, dims the source and marks its drop position without staging a send.', packs: 'Official pack browser shows added and available packs in one dialog.', 'pack-detail': 'Official pack detail has complete contents, captions, membership and a copyable ID.', import: 'Add to Saved shows each prepared file with its size, bytes and length, a size slider with a phone-size mark, a note when an image is shrunk to 1024 px, and smoothness, start and length for video, with one primary Add action.', 'import-adjust': 'Moving a slider prepares again after a pause, returns to an earlier setting without preparing it again, keeps Add off until the row matches its controls, and explains a result too large to send.','import-saved': 'A completed asynchronous import closes the dialog and selects Saved without reopening the picker or resubmitting the item.', 'import-retry': 'A partial import keeps its per-file results open; retry submits only the remaining item before returning to Saved.' }[mode],
     viewports: ['desktop', 'narrow', 'compact'],
+    // These imports end on the Saved picker with one more sticker in it.
+    coveredBy: { 'import-saved': 'stickers-picker', 'import-retry': 'stickers-picker' }[mode],
     preservePointer: mode === 'dragging',
     setup: standardWorld,
     target: world => ({ account: ACCOUNT.id, thread: world.mei }),

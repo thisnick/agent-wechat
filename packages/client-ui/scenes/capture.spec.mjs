@@ -16,9 +16,19 @@ import { startStack } from "./stack.mjs";
 /**
  * Translations captured after English. Each scene runs and is checked in English,
  * then switches language in place (as another window changing the setting would)
- * and is captured again as `<scene>@<viewport>@<language>`.
+ * and is captured again as `<scene>@<viewport>@<language>`, at one viewport only:
+ * see translationViewport.
  */
 const TRANSLATIONS = ["zh-CN"];
+
+/**
+ * The one viewport a scene is captured at in each translation: desktop, which shows
+ * the most text at once, or the scene's first viewport if it has no desktop one.
+ * Layout at the smaller sizes is reviewed in English.
+ */
+function translationViewport(scene) {
+  return scene.viewports.includes("desktop") ? "desktop" : scene.viewports[0];
+}
 
 /** Gitignored, next to the Playwright results; see playwright.config.mjs. */
 const outputRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../.scenes");
@@ -131,9 +141,11 @@ for (const scene of scenes) {
             await copyFile(png.path, join(outputRoot, "screenshots", `${name}.png`));
           }
         };
+        // A covered scene only runs its checks; the scene it names takes the screenshot.
         const name = `${scene.name}@${viewport}`;
-        await capture(name);
-        for (const language of TRANSLATIONS) {
+        if (!scene.coveredBy) await capture(name);
+        const translations = scene.coveredBy || viewport !== translationViewport(scene) ? [] : TRANSLATIONS;
+        for (const language of translations) {
           await page.evaluate((language) => {
             localStorage.setItem("agentwechat-lang", language);
             dispatchEvent(new StorageEvent("storage", { key: "agentwechat-lang", newValue: language }));

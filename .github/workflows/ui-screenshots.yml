@@ -12,11 +12,15 @@ name: UI screenshots
 # then commits the videos under refs/ui-videos/pr-<number> and keeps one PR comment
 # that shows them (scripts/ci/ui-videos-comment.mjs). Record locally with
 # `pnpm --filter @agent-wechat/client-ui videos <name>`.
+#
+# Only packages/desktop/media-assets.json, which pins the FFmpeg the journeys use, is a
+# trigger from packages/desktop: the scenes stand in for the desktop app's native side
+# (scenes/desktop.mjs), so no other desktop package file affects them.
 on:
   pull_request:
     paths:
       - 'packages/client-ui/**'
-      - 'packages/desktop/**'
+      - 'packages/desktop/media-assets.json'
       - 'packages/shared/**'
       - 'packages/native-client-rust/crates/wechat-simulator/**'
       - 'pnpm-lock.yaml'
@@ -28,7 +32,7 @@ on:
     branches: [main]
     paths:
       - 'packages/client-ui/**'
-      - 'packages/desktop/**'
+      - 'packages/desktop/media-assets.json'
       - 'packages/shared/**'
       - 'packages/native-client-rust/crates/wechat-simulator/**'
       - 'pnpm-lock.yaml'
@@ -53,6 +57,9 @@ env:
 jobs:
   scenes:
     name: UI screenshots
+    # The release pull request only bumps versions and changelogs; its screenshots
+    # would repeat main's. Its merge to main still captures the new baseline.
+    if: github.head_ref != 'changeset-release/main'
     runs-on: ubuntu-24.04
     # Two isolated Playwright workers capture all scenes. Keep room for cold
     # Rust builds and failure diagnostics rather than trimming visual coverage.

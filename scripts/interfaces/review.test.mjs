@@ -324,8 +324,8 @@ test('HTTP rows with several SDK types and longer untyped markers are read corre
   assert.deepEqual(added.gaps.map(g => g.item), ['route GET /v1/new']);
 });
 
-test('removed scenes are coverage warnings, not breaking changes', () => {
+test('the retired scenes listing reports removed scenes as warnings, not breaking changes', () => {
   const scenes = compare('scenes', ['scene chat/direct | route /{server}/{account}/chats/{thread}, viewports desktop | A chat'], []);
   assert.deepEqual(scenes.breaking, []);
-  assert.deepEqual(scenes.notes.map(n => n.reason), ['scene removed: Argos no longer captures this screen']);
+  assert.deepEqual(scenes.notes.map(n => n.reason), ['scenes are no longer listed under interfaces/; screenshots are still reviewed visually']);
 });

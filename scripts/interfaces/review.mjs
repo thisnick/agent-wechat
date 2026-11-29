@@ -24,8 +24,9 @@ export function surface(file) {
   if (file === 'interfaces/storage/registry.txt') return { kind: 'sql', title: 'Registry schema', packages: ['@agent-wechat/cli'] };
   if (file === 'interfaces/http/routes.txt') return { kind: 'http', title: 'HTTP API', packages: ['@agent-wechat/cli'] };
   if (file === 'interfaces/http/calls-websocket.txt') return { kind: 'ws', title: 'Calls WebSocket', packages: ['@agent-wechat/cli'] };
-  if (file === 'interfaces/ui/scenes.txt') return { kind: 'scenes', title: 'UI scenes', packages: ['@agent-wechat/desktop'] };
   if (file === 'interfaces/ui/routes.txt') return { kind: 'routes', title: 'UI routes', packages: ['@agent-wechat/desktop'] };
+  // Retired listing, kept so the PR that deletes it (and PRs based before that) report warnings, not breaking changes.
+  if (file === 'interfaces/ui/scenes.txt') return { kind: 'scenes', title: 'UI scenes (retired listing)', packages: [] };
   return { kind: 'other', title: file, packages: [] };
 }
 
@@ -241,9 +242,9 @@ export function compareListing(kind, base, head) {
   for (const item of base?.keys() ?? []) {
     if (head.has(item)) continue;
     result.removed.push(item);
-    // Scenes are review coverage, not an interface callers use: removing one is a warning.
+    // Scenes are review coverage, not an interface callers use, and are no longer listed.
     if (kind === 'scenes') {
-      result.notes.push({ item, reason: 'scene removed: Argos no longer captures this screen' });
+      result.notes.push({ item, reason: 'scenes are no longer listed under interfaces/; screenshots are still reviewed visually' });
       continue;
     }
     const row = base.get(item);
