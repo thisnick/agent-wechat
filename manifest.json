@@ -1,0 +1,30 @@
+[
+  {
+    "name": "video-call-ringing-self-view",
+    "description": "Dialing a video call opens full-stage local self-view while ringing, lets you toggle the camera before connect, and moves self-view to the corner once connected.",
+    "viewport": "desktop",
+    "seconds": 18.6,
+    "chapters": [
+      {
+        "title": "Dialing a video call",
+        "at": 0.71
+      },
+      {
+        "title": "Toggle camera while ringing",
+        "at": 6.541
+      },
+      {
+        "title": "Call connects",
+        "at": 12.633
+      }
+    ],
+    "width": 720,
+    "files": {
+      "preview": "video-call-ringing-self-view.gif",
+      "mp4": "video-call-ringing-self-view.mp4",
+      "frames": "video-call-ringing-self-view-frames.png"
+    },
+    "commit": "56081bae7879b4cbb8b293632f633dc7191986ef",
+    "run": "https://github.com/thisnick/agent-wechat/actions/runs/46250592707"
+  }
+]
