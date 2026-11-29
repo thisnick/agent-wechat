@@ -124,6 +124,7 @@
   "calls.passiveBusyDescription": {"source":"8d4396a693e6","machine":"7d687bfb0d9b"},
   "calls.passiveBusyTitle": {"source":"0bb967db1a51","machine":"7e738ea48f6b"},
   "calls.pipLabel": {"source":"c4526ef43051","machine":"2b8c4279a78c"},
+  "calls.previewNotSentBadge": {"source":"1da524d4e591","machine":"196f9d4a844f"},
   "calls.remoteStateUnknown": {"source":"74c6ae37fdb2","machine":"5784cd424370"},
   "calls.ringtoneMutedByBrowser": {"source":"9bed0d1cdb4e","machine":"d388afde67a3"},
   "calls.searchMembers": {"source":"2c9c4b585d86","machine":"a2070d8dffd5"},

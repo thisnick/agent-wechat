@@ -133,6 +133,7 @@
     "passiveBusyDescription": "另一个客户端（例如 wx 命令行工具或其他窗口）正在占用此账号的通话。",
     "passiveBusyTitle": "通话正在其他客户端进行",
     "pipLabel": "与 {{name}} 的通话进行中",
+    "previewNotSentBadge": "仅预览 · 连接后才会发送",
     "remoteStateUnknown": "对方设备状态未知",
     "ringtoneMutedByBrowser": "点击任意位置以开启铃声",
     "searchMembers": "搜索群成员",
