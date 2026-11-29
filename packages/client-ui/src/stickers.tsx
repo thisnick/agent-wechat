@@ -7,26 +7,20 @@ import { readableError } from "./session.ts";
 import { t } from "./i18n.ts";
 import { Button, Icon } from "./ui.tsx";
 import { StickerJobError, waitStickerJob } from "./sticker-jobs.ts";
+import { loadStickerPreview, loadStickerTileAsset } from "./sticker-tile-media.ts";
 import { FPS_STOPS, MAX_STICKER_EDGE, PHONE_STICKER_EDGE, defaultOptions, sourceKind, exceedsStickerEdge, maxLength, readStickerSource, requestKey, sizeStops, stickerRequest, stopPosition, trimRange, withLength, withStart, type StickerOptions, type StickerRequestOptions, type StickerSource } from "./sticker-options.ts";
 import "./stickers.css";
 export { waitStickerJob } from "./sticker-jobs.ts";
 
 export type StickerDraft = { source: StickerSendSource; asset: MediaAsset; label: string; key: string; jobId?: string; busy?: boolean; error?: string };
 
-let previewTransfers = 0;
-const previewQueue: Array<() => void> = [];
-async function previewTransfer<T>(action: () => Promise<T>, signal: AbortSignal): Promise<T> {
-  if (previewTransfers >= 4) await new Promise<void>(resolve => previewQueue.push(resolve));
-  else previewTransfers++;
-  try { signal.throwIfAborted(); return await action(); }
-  finally { const next=previewQueue.shift(); if(next) next(); else previewTransfers--; }
-}
-
 /** Authenticated bytes become a local image URL, never a token-bearing URL. */
-export function StickerImage({ client, account, asset, label, acquire = false }: { client: NativeWeChatClient; account: string; asset?: MediaAsset | null; label: string; acquire?: boolean }) {
+export function StickerImage({ client, account, asset, label, acquire = false, onPreviewError }: { client: NativeWeChatClient; account: string; asset?: MediaAsset | null; label: string; acquire?: boolean; onPreviewError?: () => void }) {
   const [url, setUrl] = useState("");
   const element = useRef<HTMLElement | null>(null);
   const [visible, setVisible] = useState(false);
+  const onPreviewErrorRef = useRef(onPreviewError);
+  onPreviewErrorRef.current = onPreviewError;
   useEffect(() => {
     const observer = new IntersectionObserver(entries => {
       if (entries.some(entry => entry.isIntersecting)) { setVisible(true); observer.disconnect(); }
@@ -38,14 +32,11 @@ export function StickerImage({ client, account, asset, label, acquire = false }:
     if (!visible) return;
     const abort = new AbortController(); let owned = "";
     setUrl("");
+    const isPreview = asset?.id.startsWith("sticker_preview_");
     void (async () => {
-      let current=asset;
-      if (current && current.state!=="available" && acquire && current.id.startsWith("sticker_preview_")) {
-        const id=current.id;
-        current=await previewTransfer(async()=> {
-          await waitStickerJob(client,account,await client.downloadSticker(account,{assetId:id},crypto.randomUUID(),abort.signal),abort.signal);
-          abort.signal.throwIfAborted();return client.mediaAsset(account,id);
-        },abort.signal);
+      let current = asset;
+      if (current && current.state !== "available" && acquire && isPreview) {
+        current = await loadStickerPreview(client, account, current.id, abort.signal);
       }
       if (current?.state!=="available") return;
       abort.signal.throwIfAborted();
@@ -53,7 +44,9 @@ export function StickerImage({ client, account, asset, label, acquire = false }:
       const content=await client.mediaContent(account, current.id, { maxBytes: 16 * 1024 * 1024, signal: abort.signal, representation: preview && current.preview ? "preview" : "original" });
       abort.signal.throwIfAborted();
       owned = URL.createObjectURL(new Blob([new Uint8Array(content.bytes)], { type: content.contentType })); setUrl(owned);
-    })().catch(()=>{});
+    })().catch(() => {
+      if (!abort.signal.aborted && isPreview) onPreviewErrorRef.current?.();
+    });
     return () => { abort.abort(); if (owned) URL.revokeObjectURL(owned); };
   }, [client, account, asset?.id, asset?.sha256, asset?.state, acquire, visible]);
   return url ? <img ref={node => { element.current = node; }} src={url} alt={label} draggable={false} /> : <span ref={node => { element.current = node; }} className="sticker-unloaded" aria-label={label}><Icon name="smile" /></span>;
@@ -64,6 +57,7 @@ function StickerTileImage({ client, account, item, pack }: { client: NativeWeCha
   const root = useRef<HTMLSpanElement>(null);
   const [visible, setVisible] = useState(false);
   const [asset, setAsset] = useState<MediaAsset | null | undefined>(item.original);
+  const [previewFailed, setPreviewFailed] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
     const observer = new IntersectionObserver(entries => {
@@ -75,26 +69,21 @@ function StickerTileImage({ client, account, item, pack }: { client: NativeWeCha
   useEffect(() => {
     if (!visible) return;
     const abort = new AbortController();
-    void previewTransfer(async () => {
-      let current: CustomSticker | StickerPackSticker = pack ? item : await client.customSticker(account, item.id, abort.signal);
-      let media = current.original;
-      // Pack thumbnails are much smaller than the full animation archive.
-      if (media?.state !== "available" && pack && (current as StickerPackSticker).thumbnail) {
-        media = (current as StickerPackSticker).thumbnail;
-      } else if (media?.state !== "available") {
-        await waitStickerJob(client, account, await client.downloadSticker(account,
-          { stickerId: item.id, ...(pack ? { packId: pack } : {}) }, crypto.randomUUID(), abort.signal), abort.signal);
-        current = pack ? await client.stickerPackItem(account, pack, item.id, "en", abort.signal)
-          : await client.customSticker(account, item.id, abort.signal);
-        media = current.original;
-      }
+    void loadStickerTileAsset(client, account, item, pack, previewFailed, abort.signal).then(media => {
       abort.signal.throwIfAborted();
       setAsset(media);
-    }, abort.signal).catch(error => { if (!abort.signal.aborted) setError(readableError(error)); });
+    }).catch(error => { if (!abort.signal.aborted) setError(readableError(error)); });
     return () => abort.abort();
-  }, [client, account, item.id, pack, visible]);
+  }, [client, account, item.id, pack, visible, previewFailed]);
   return <span ref={root} className="sticker-tile-image" title={error || undefined}>
-    <StickerImage client={client} account={account} asset={visible ? asset : null} label={item.caption || t("stickers.sticker")} acquire={visible} />
+    <StickerImage
+      client={client}
+      account={account}
+      asset={visible ? asset : null}
+      label={item.caption || t("stickers.sticker")}
+      acquire={visible}
+      onPreviewError={pack && !previewFailed ? () => setPreviewFailed(true) : undefined}
+    />
   </span>;
 }
 
@@ -433,7 +422,8 @@ export function StickerPicker({ connection, account, enabled, stage }: Props) {
               if(placement) void move(drag.id,placement.afterId);
             }} onPointerCancel={clearDrag} onLostPointerCapture={clearDrag} onPointerLeave={()=>clearTimeout(hold.current)}
             onClick={() => void choose(item, tab === "saved" ? undefined : tab)}>
-            <StickerTileImage key={`${account}:${tab}:${item.id}`} client={client} account={account} item={item} pack={tab === "saved" ? undefined : tab} />
+            {/* Reset the tile's preview failure, asset and error on identity changes. */}
+            <StickerTileImage key={JSON.stringify([account, tab, item.id])} client={client} account={account} item={item} pack={tab === "saved" ? undefined : tab} />
           </button>
           {edit && <><button className="sticker-remove" aria-label={t("stickers.removeItem", { index: index + 1 })} disabled={busy} onClick={() => void remove(item.id)}>×</button>
             <div className="sticker-keyboard-move"><button disabled={busy || index === 0} aria-label={t("stickers.moveEarlier", { index: index + 1 })} onClick={() => void move(item.id, index > 1 ? saved.items[index - 2].id : null)}>←</button><button disabled={busy || index === saved.items.length - 1} aria-label={t("stickers.moveLater", { index: index + 1 })} onClick={() => void move(item.id, saved.items[index + 1].id)}>→</button></div></>}
