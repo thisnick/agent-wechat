@@ -703,54 +703,7 @@ pub(crate) fn strip_group_sender_prefix<'a>(
 }
 
 pub(crate) fn parse_basic_contact_card(content: &str) -> Option<MessageSummary> {
-    if content.len() > 128 * 1024
-        || content.to_ascii_uppercase().contains("<!DOCTYPE")
-        || content.to_ascii_uppercase().contains("<!ENTITY")
-    {
-        return None;
-    }
-    let content = content.trim_start();
-    let doc = roxmltree::Document::parse_with_options(
-        content,
-        roxmltree::ParsingOptions {
-            allow_dtd: false,
-            nodes_limit: 4096,
-            ..Default::default()
-        },
-    )
-    .ok()?;
-    let root = doc.root_element();
-    if root.tag_name().name() != "msg"
-        || root.tag_name().namespace().is_some()
-        || root
-            .children()
-            .any(|n| n.is_element() || n.text().is_some_and(|s| !s.trim().is_empty()))
-        || root.attributes().any(|a| a.namespace().is_some())
-    {
-        return None;
-    }
-    let username = root.attribute("username")?;
-    if username.is_empty()
-        || username.len() > 256
-        || username
-            .chars()
-            .any(|c| c.is_control() || c.is_whitespace())
-    {
-        return None;
-    }
-    let nickname = root.attribute("nickname").unwrap_or("");
-    if nickname.len() > 4096 || nickname.chars().any(char::is_control) {
-        return None;
-    }
-    Some(MessageSummary::ContactCard {
-        card_kind: ContactCardKind::Personal,
-        nickname: (!nickname.trim().is_empty()).then(|| nickname.to_owned()),
-        username: Some(username.to_owned()),
-        alias: None,
-        organization: None,
-        verified: None,
-        cert_info: None,
-    })
+    crate::contact_cards::parse_contact_card(42, content)
 }
 
 pub(crate) fn parse_app_notice_summary(
@@ -774,17 +727,14 @@ pub(crate) fn parse_app_notice_summary(
     }
 }
 
-/// Contact-card parser hook (`42`, expanded to `66`/`67` in contact-card support).
+/// Contact-card parser hook (`42`, `66`, and `67`).
 pub(crate) fn parse_contact_card_summary(kind: i64, content: &str) -> Option<MessageSummary> {
-    if kind == 42 {
-        return parse_basic_contact_card(content);
-    }
-    None
+    crate::contact_cards::parse_contact_card(kind, content)
 }
 
-/// Quotable contact-card message types (`42`, expanded to `66` in contact-card support).
+/// Quotable contact-card message types (`42` and `66`; type `67` is not quotable).
 pub(crate) fn is_supported_quoted_contact_card_type(kind: i32) -> bool {
-    kind == 42
+    matches!(kind, 42 | 66)
 }
 
 /// Extension point for non-app message summaries (`42`/`66`/`67` contact cards and `50` calls).
@@ -798,7 +748,7 @@ pub(crate) fn parse_non_app_message_summary(
         .or_else(|| parse_call_message_summary(msg.message_type, content))
 }
 
-/// Extension point for quoted non-app message summaries (`42`, and later `66`).
+/// Extension point for quoted non-app message summaries (`42` and `66`).
 pub(crate) fn parse_quoted_non_app_summary(kind: i32, content: &str) -> Option<MessageSummary> {
     if is_supported_quoted_contact_card_type(kind) {
         return parse_contact_card_summary(i64::from(kind), content);

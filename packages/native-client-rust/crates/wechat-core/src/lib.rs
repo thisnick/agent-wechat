@@ -5,6 +5,7 @@ mod business_contacts;
 pub mod call_types;
 
 pub mod calls;
+mod contact_cards;
 mod format;
 mod forwarded;
 mod links;
