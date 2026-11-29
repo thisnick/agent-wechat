@@ -34,6 +34,9 @@ scene contact-search-without-reference | route /{server}/{account}/contacts, vie
 scene contacts | route /{server}/{account}/contacts, viewports desktop | The contact list of an account.
 scene desktop-leftover-hub | route /servers, viewports desktop+narrow | The desktop app's first screen when a hub left running by an earlier session holds the local port.
 scene desktop-settings | route /servers, viewports desktop+narrow | Desktop settings, including whether this device's hub keeps running while another hub is used.
+scene desktop-troubleshoot-crashed | route /servers, viewports desktop+narrow | Desktop settings Troubleshoot section after this device's hub exited unexpectedly.
+scene desktop-troubleshoot-official-conflict | route /servers, viewports desktop+narrow | Desktop settings Troubleshoot section when official WeChat is open on this device.
+scene desktop-troubleshoot-stopped | route /servers, viewports desktop+narrow | Desktop settings Troubleshoot section after the user stopped this device's hub.
 scene direct-chat | route /{server}/{account}/chats/{thread}, viewports desktop+narrow | A direct conversation with text from both sides and a photo.
 scene existing-contact-search | route /{server}/{account}/contacts, viewports desktop+compact | A server match without a verification ticket opens the saved contact with Message.
 scene friend-request-delete-history | route /{server}/{account}/contacts/requests, viewports desktop | Delete local history removes the request conversation without presenting it as a server decline.

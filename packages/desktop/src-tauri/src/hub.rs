@@ -9,13 +9,17 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    io::AsyncWriteExt,
+    io::{AsyncReadExt, AsyncWriteExt},
     process::{Child, Command},
 };
 use zeroize::Zeroizing;
 
+/// Maximum stderr bytes retained from the bundled hub for crash diagnostics.
+const STDERR_TAIL_LIMIT: usize = 4096;
+
 pub struct OwnedHub {
     pub child: Child,
+    pub stderr_tail: tokio::task::JoinHandle<String>,
     pub connection: Connection,
     pub key: Zeroizing<String>,
     pub identity: Value,
@@ -101,15 +105,279 @@ pub fn executable(resource: &Path, name: &str) -> Result<PathBuf> {
 const STARTUP_LIMIT: Duration = Duration::from_secs(10 * 60);
 
 // A cancelled startup drops the child before Desktop can record it as owned.
-// Clear the shutdown PID before the child is dropped and can be reaped.
-struct StartingPid<'a>(Option<&'a AtomicU32>);
+// Clear only this child's shutdown PID before the child is dropped and can be
+// reaped, so a cancelled attempt never zeroes a newer hub's PID.
+struct StartingPid<'a>(Option<(&'a AtomicU32, u32)>);
+
+impl StartingPid<'_> {
+    fn clear_now(&mut self) {
+        if let Some((slot, expected)) = self.0.take() {
+            if expected != 0 {
+                let _ = slot.compare_exchange(expected, 0, Ordering::AcqRel, Ordering::Acquire);
+            }
+        }
+    }
+}
 
 impl Drop for StartingPid<'_> {
     fn drop(&mut self) {
-        if let Some(pid) = self.0 {
-            pid.store(0, Ordering::Release);
+        self.clear_now();
+    }
+}
+
+/// Reads up to the trailing [`STDERR_TAIL_LIMIT`] bytes from a child's stderr
+/// while draining the pipe so the child never blocks on stderr writes.
+fn spawn_stderr_collector(
+    stderr: Option<tokio::process::ChildStderr>,
+) -> tokio::task::JoinHandle<String> {
+    tokio::spawn(async move {
+        let Some(mut reader) = stderr else {
+            return String::new();
+        };
+        let mut tail = std::collections::VecDeque::with_capacity(STDERR_TAIL_LIMIT);
+        let mut chunk = [0u8; 1024];
+        loop {
+            match reader.read(&mut chunk).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    for &byte in &chunk[..n] {
+                        if tail.len() == STDERR_TAIL_LIMIT {
+                            tail.pop_front();
+                        }
+                        tail.push_back(byte);
+                    }
+                }
+            }
+        }
+        let bytes: Vec<u8> = tail.into_iter().collect();
+        String::from_utf8_lossy(&bytes).into_owned()
+    })
+}
+
+/// Strips ANSI CSI escape sequences (`ESC [ ... final-byte`) from a log line.
+fn strip_ansi_csi(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut chars = line.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\x1b' && chars.peek() == Some(&'[') {
+            chars.next();
+            while let Some(&next) = chars.peek() {
+                chars.next();
+                if ('@'..='~').contains(&next) {
+                    break;
+                }
+            }
+            continue;
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// Extracts the last non-empty diagnostic line from captured stderr, stripping
+/// ANSI CSI escapes and control characters and capping length for safe UI display.
+pub fn sanitize_stderr_line(stderr: &str) -> Option<String> {
+    stderr.lines().rev().find_map(|raw| {
+        let stripped = strip_ansi_csi(raw);
+        let cleaned: String = stripped
+            .chars()
+            .filter(|ch| !ch.is_control())
+            .take(200)
+            .collect();
+        let trimmed = cleaned.trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_owned())
+    })
+}
+
+/// Returns whether a child exit status represents an intentional clean stop
+/// (exit code 0, or SIGTERM/SIGINT on Unix) rather than an unexpected crash.
+pub fn is_clean_exit(status: Option<std::process::ExitStatus>) -> bool {
+    let Some(status) = status else {
+        return false;
+    };
+    if status.success() {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        matches!(status.signal(), Some(libc::SIGTERM | libc::SIGINT))
+    }
+    #[cfg(not(unix))]
+    {
+        false
+    }
+}
+
+/// Formats a concise user-facing reason for an unexpected hub exit.
+pub fn format_exit_reason(status: Option<std::process::ExitStatus>, stderr_tail: &str) -> String {
+    let detail = sanitize_stderr_line(stderr_tail);
+    let summary = match status {
+        Some(status) => {
+            if let Some(code) = status.code() {
+                format!("The local hub exited unexpectedly (exit code {code})")
+            } else {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::process::ExitStatusExt;
+                    if let Some(signal) = status.signal() {
+                        format!("The local hub exited unexpectedly (signal {signal})")
+                    } else {
+                        "The local hub exited unexpectedly".into()
+                    }
+                }
+                #[cfg(not(unix))]
+                {
+                    "The local hub exited unexpectedly".into()
+                }
+            }
+        }
+        None => "The local hub exited unexpectedly".into(),
+    };
+    match detail {
+        Some(line) => format!("{summary}: {line}. Existing profiles were preserved."),
+        None => format!("{summary}. Existing profiles were preserved."),
+    }
+}
+
+/// Best-effort read-only check for whether an official WeChat desktop process
+/// appears to be running on this device.
+pub fn official_wechat_running() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        let Ok(entries) = std::fs::read_dir("/proc") else {
+            return false;
+        };
+        let my_pid = std::process::id();
+        for entry in entries.flatten() {
+            let Some(pid) = entry
+                .file_name()
+                .to_str()
+                .and_then(|name| name.parse::<u32>().ok())
+            else {
+                continue;
+            };
+            if pid == my_pid {
+                continue;
+            }
+            if let Ok(cmdline) = std::fs::read(format!("/proc/{pid}/cmdline")) {
+                if let Some(first) = cmdline.split(|&b| b == 0).next() {
+                    let arg0 = String::from_utf8_lossy(first);
+                    let basename = arg0
+                        .rsplit(['/', '\\'])
+                        .next()
+                        .unwrap_or("")
+                        .trim()
+                        .to_ascii_lowercase();
+                    if matches!(
+                        basename.as_str(),
+                        "wechat"
+                            | "wechat-universal"
+                            | "wechat.exe"
+                            | "weixin"
+                            | "weixin.exe"
+                            | "wechatappex"
+                    ) {
+                        return true;
+                    }
+                }
+            }
+            if let Ok(comm) = std::fs::read_to_string(format!("/proc/{pid}/comm")) {
+                let lower = comm.trim().to_ascii_lowercase();
+                if matches!(
+                    lower.as_str(),
+                    "wechat"
+                        | "wechat-universa"
+                        | "wechat.exe"
+                        | "weixin"
+                        | "weixin.exe"
+                        | "wechatappex"
+                ) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("pgrep")
+            .args(["-x", "WeChat"])
+            .output()
+            .is_ok_and(|output| output.status.success())
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        for image in ["WeChat.exe", "Weixin.exe"] {
+            let found = std::process::Command::new("tasklist")
+                .args(["/FI", &format!("IMAGENAME eq {image}"), "/NH"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .is_ok_and(|output| {
+                    output.status.success()
+                        && String::from_utf8_lossy(&output.stdout)
+                            .to_ascii_lowercase()
+                            .contains(&image.to_ascii_lowercase())
+                });
+            if found {
+                return true;
+            }
+        }
+        false
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    {
+        false
+    }
+}
+
+/// Read-only unauthenticated check for whether another agent-wechat hub (such
+/// as a `wx daemon install` user service) appears to be listening on the local
+/// port. Never sends credentials and never stops the listener.
+pub async fn other_native_hub_on_port(config: &Config) -> bool {
+    let connection = local_connection(config);
+    let Ok(client) = http(&connection) else {
+        return false;
+    };
+    let Ok(mut response) = client
+        .get(format!(
+            "{}/health",
+            connection.endpoint.trim_end_matches('/')
+        ))
+        .timeout(Duration::from_millis(500))
+        .send()
+        .await
+    else {
+        return false;
+    };
+    if !response.status().is_success() {
+        return false;
+    }
+    const MAX_HEALTH_BODY: usize = 16 * 1024;
+    if response
+        .content_length()
+        .is_some_and(|len| len > MAX_HEALTH_BODY as u64)
+    {
+        return false;
+    }
+    let mut bytes = Vec::new();
+    loop {
+        match response.chunk().await {
+            Ok(Some(chunk)) => {
+                if bytes.len().saturating_add(chunk.len()) > MAX_HEALTH_BODY {
+                    return false;
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            Ok(None) => break,
+            Err(_) => return false,
         }
     }
+    serde_json::from_slice::<Value>(&bytes).is_ok_and(|value| {
+        value["ok"] == true || value["status"] == "ok" || value["backend"] == "native"
+    })
 }
 
 /// Starts this device's hub as a child of the app. `pid` holds the child's
@@ -151,7 +419,7 @@ pub async fn start(
         .arg("--token-stdin")
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .kill_on_drop(true);
     // Use only this package's media helpers before inherited system tools.
     let mut paths = vec![binaries.to_owned()];
@@ -181,8 +449,10 @@ pub async fn start(
     #[cfg(windows)]
     command.creation_flags(0x08000000); // CREATE_NO_WINDOW, independent of signature status.
     let mut child = command.spawn().context("Cannot start the bundled hub")?;
-    pid.store(child.id().unwrap_or(0), Ordering::Release);
-    let mut starting_pid = StartingPid(Some(pid));
+    let child_pid = child.id().unwrap_or(0);
+    pid.store(child_pid, Ordering::Release);
+    let mut starting_pid = StartingPid(Some((pid, child_pid)));
+    let stderr_tail = spawn_stderr_collector(child.stderr.take());
     let mut input = child
         .stdin
         .take()
@@ -195,7 +465,19 @@ pub async fn start(
     // start repeat that work, so keep waiting while the process is alive.
     let deadline = tokio::time::Instant::now() + STARTUP_LIMIT;
     loop {
-        if child.try_wait()?.is_some() {
+        if let Some(status) = child.try_wait()? {
+            starting_pid.clear_now();
+            let tail = tokio::time::timeout(Duration::from_millis(500), stderr_tail)
+                .await
+                .ok()
+                .and_then(|res| res.ok())
+                .unwrap_or_default();
+            if let Some(line) = sanitize_stderr_line(&tail) {
+                bail!(
+                    "The local hub stopped during startup ({}): {line}; existing profiles were preserved",
+                    status
+                );
+            }
             bail!("The local hub stopped during startup; existing profiles were preserved");
         }
         if let Ok(value) = identity(&connection, &key).await {
@@ -207,6 +489,7 @@ pub async fn start(
             starting_pid.0 = None;
             return Ok(OwnedHub {
                 child,
+                stderr_tail,
                 connection,
                 key,
                 identity: value,
@@ -218,16 +501,28 @@ pub async fn start(
         tokio::time::sleep(Duration::from_millis(150)).await;
     }
 }
+pub async fn send_shutdown(connection: &Connection, key: &str, identity: &Value) -> Result<()> {
+    let response = http(connection)?
+        .post(format!("{}/v1/daemon/shutdown", connection.endpoint))
+        .bearer_auth(key)
+        .json(&json!({
+            "pid": identity["pid"],
+            "serverId": identity["serverId"],
+            "ownershipGeneration": identity["ownershipGeneration"]
+        }))
+        .timeout(Duration::from_secs(5))
+        .send()
+        .await?;
+    if !response.status().is_success() {
+        bail!("The local hub refused the shutdown request");
+    }
+    Ok(())
+}
 pub async fn stop(hub: &mut OwnedHub) -> Result<()> {
     if hub.child.try_wait()?.is_some() {
         return Ok(());
     }
-    let response = http(&hub.connection)?.post(format!("{}/v1/daemon/shutdown", hub.connection.endpoint))
-        .bearer_auth(hub.key.as_str()).json(&json!({"pid":hub.identity["pid"],"serverId":hub.identity["serverId"],"ownershipGeneration":hub.identity["ownershipGeneration"]}))
-        .timeout(Duration::from_secs(5)).send().await?;
-    if !response.status().is_success() {
-        bail!("The local hub refused the shutdown request");
-    }
+    send_shutdown(&hub.connection, hub.key.as_str(), &hub.identity).await?;
     tokio::time::timeout(Duration::from_secs(35), hub.child.wait())
         .await
         .context("The hub is still stopping; wait before trying again")??;
@@ -461,6 +756,43 @@ mod tests {
         assert!(hub.child.try_wait().unwrap().is_some());
         assert!(std::net::TcpListener::bind(("127.0.0.1", config.local_port)).is_ok());
     }
+    #[test]
+    fn stderr_sanitization_returns_last_clean_line() {
+        assert_eq!(sanitize_stderr_line(""), None);
+        assert_eq!(sanitize_stderr_line("\n  \n"), None);
+        assert_eq!(
+            sanitize_stderr_line("first line\n\x1b[31mfatal: db locked\x1b[0m\x07\n\x07\x1b[0m\n"),
+            Some("fatal: db locked".into())
+        );
+        let long = "a".repeat(300);
+        assert_eq!(sanitize_stderr_line(&long).unwrap().len(), 200);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn clean_exit_distinguishes_sigterm_and_zero_from_crash_signals() {
+        use std::os::unix::process::ExitStatusExt;
+        assert!(is_clean_exit(Some(std::process::ExitStatus::from_raw(0))));
+        assert!(is_clean_exit(Some(std::process::ExitStatus::from_raw(
+            libc::SIGTERM
+        ))));
+        assert!(is_clean_exit(Some(std::process::ExitStatus::from_raw(
+            libc::SIGINT
+        ))));
+        assert!(!is_clean_exit(Some(std::process::ExitStatus::from_raw(
+            libc::SIGKILL
+        ))));
+        assert!(!is_clean_exit(Some(std::process::ExitStatus::from_raw(
+            1 << 8
+        ))));
+        let reason = format_exit_reason(
+            Some(std::process::ExitStatus::from_raw(libc::SIGKILL)),
+            "panic: out of memory\n",
+        );
+        assert!(reason.contains("signal 9"));
+        assert!(reason.contains("panic: out of memory"));
+    }
+
     #[tokio::test]
     async fn occupied_listener_is_never_adopted() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

@@ -1,9 +1,18 @@
 use crate::{Active, Desktop};
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
-use std::{borrow::Cow, collections::BTreeMap, future::Future, sync::Arc, time::Duration};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, HashMap},
+    future::Future,
+    sync::Arc,
+    time::Duration,
+};
 use tauri::{http::HeaderValue, ipc::Channel, State};
-use tokio::io::{AsyncSeekExt, AsyncWriteExt};
+use tokio::{
+    io::{AsyncSeekExt, AsyncWriteExt},
+    sync::Mutex,
+};
 use tokio_util::{io::ReaderStream, sync::CancellationToken};
 
 const STREAM_CHUNK_BYTES: usize = 128 * 1024;
@@ -97,7 +106,7 @@ async fn send_request(
     request: &Request,
     url: reqwest::Url,
     cancel: &CancellationToken,
-    refresh_local: impl Future<Output = Result<Arc<Active>>>,
+    local_still_running: impl Future<Output = Result<(), String>>,
 ) -> Result<reqwest::Response, String> {
     let response = tokio::select! {
         biased;
@@ -113,31 +122,21 @@ async fn send_request(
         Err(_) => return Err(UNREACHABLE.into()),
     }
 
-    let active = if active.connection.local {
-        // Don't send the key again unless recovery confirmed the selected hub.
-        let refreshed = tokio::select! {
-            biased;
-            _ = cancel.cancelled() => return Err("Request cancelled".into()),
-            result = refresh_local => result.map_err(|error| error.to_string())?,
-        };
-        if !refreshed.connection.local
-            || refreshed.connection.server_id.is_none()
-            || refreshed.connection.id != active.connection.id
-            || refreshed.connection.endpoint != active.connection.endpoint
-            || refreshed.connection.server_id != active.connection.server_id
-        {
-            return Err("Reconnect to the selected hub".into());
-        }
-        refreshed
-    } else {
-        active
-    };
-
     tokio::select! {
         biased;
         _ = cancel.cancelled() => return Err("Request cancelled".into()),
         _ = tokio::time::sleep(Duration::from_millis(100)) => {},
     }
+
+    if active.connection.local {
+        // Never retry against a local hub that has already exited or been stopped.
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err("Request cancelled".into()),
+            result = local_still_running => result?,
+        }
+    }
+
     tokio::select! {
         biased;
         _ = cancel.cancelled() => Err("Request cancelled".into()),
@@ -282,43 +281,8 @@ pub async fn http_request(
     ) {
         return Err("Invalid API method".into());
     }
-    let active = {
-        let inner = state.inner.lock().await;
-        inner
-            .active
-            .clone()
-            .filter(|active| active.connection.id == request.connection_id)
-            .ok_or("Reconnect to the selected hub")?
-    };
-    let base =
-        crate::config::endpoint(&active.connection.endpoint).map_err(|_| "Invalid hub address")?;
-    let url = base.join(&request.path).map_err(|_| "Invalid API path")?;
-    if url.origin() != base.origin() {
-        return Err("Invalid API origin".into());
-    }
-    let mut builder = request_builder(&active, &request, url.clone());
-    let mut uploaded = state.uploads.lock().await.remove(&request.id);
-    if request.body {
-        let upload = uploaded.as_mut().ok_or("Upload was cancelled")?;
-        upload
-            .file
-            .flush()
-            .await
-            .map_err(|_| "Cannot prepare upload")?;
-        upload
-            .file
-            .rewind()
-            .await
-            .map_err(|_| "Cannot prepare upload")?;
-        let file = upload
-            .file
-            .try_clone()
-            .await
-            .map_err(|_| "Cannot prepare upload")?;
-        builder = builder.body(reqwest::Body::wrap_stream(ReaderStream::new(file)));
-    } else if uploaded.is_some() {
-        return Err("Unexpected request body".into());
-    }
+    // Register cancellation before locking inner so an early http_cancel
+    // always finds and cancels this request.
     let cancel = CancellationToken::new();
     let credits = std::sync::Arc::new(tokio::sync::Semaphore::new(STREAM_CREDITS));
     {
@@ -334,19 +298,111 @@ pub async fn http_request(
             },
         );
     }
+    http_request_registered(&state, request, channel, cancel, credits).await
+}
+
+async fn http_request_registered(
+    state: &Desktop,
+    request: Request,
+    channel: Channel<tauri::ipc::InvokeResponseBody>,
+    cancel: CancellationToken,
+    credits: std::sync::Arc<tokio::sync::Semaphore>,
+) -> Result<Head, String> {
+    let cleanup = |requests: Arc<Mutex<HashMap<String, Control>>>, id: String| async move {
+        requests.lock().await.remove(&id);
+    };
+    let active = {
+        let inner = state.inner.lock().await;
+        let active = match inner
+            .active
+            .clone()
+            .filter(|active| active.connection.id == request.connection_id)
+        {
+            Some(active) => active,
+            None => {
+                drop(inner);
+                cleanup(state.requests.clone(), request.id).await;
+                return Err("Reconnect to the selected hub".into());
+            }
+        };
+        if active.connection.local {
+            if let Err(reason) = state.check_local_hub_running(&inner) {
+                drop(inner);
+                cleanup(state.requests.clone(), request.id).await;
+                return Err(reason);
+            }
+        }
+        active
+    };
+    let base = match crate::config::endpoint(&active.connection.endpoint) {
+        Ok(base) => base,
+        Err(_) => {
+            cleanup(state.requests.clone(), request.id).await;
+            return Err("Invalid hub address".into());
+        }
+    };
+    if cancel.is_cancelled() {
+        cleanup(state.requests.clone(), request.id).await;
+        return Err("Request cancelled".into());
+    }
+    let url = match base.join(&request.path) {
+        Ok(url) => url,
+        Err(_) => {
+            cleanup(state.requests.clone(), request.id).await;
+            return Err("Invalid API path".into());
+        }
+    };
+    if url.origin() != base.origin() {
+        cleanup(state.requests.clone(), request.id).await;
+        return Err("Invalid API origin".into());
+    }
+    let mut builder = request_builder(&active, &request, url.clone());
+    let mut uploaded = state.uploads.lock().await.remove(&request.id);
+    if request.body {
+        let prepared = async {
+            let upload = uploaded.as_mut().ok_or("Upload was cancelled")?;
+            upload
+                .file
+                .flush()
+                .await
+                .map_err(|_| "Cannot prepare upload")?;
+            upload
+                .file
+                .rewind()
+                .await
+                .map_err(|_| "Cannot prepare upload")?;
+            let file = upload
+                .file
+                .try_clone()
+                .await
+                .map_err(|_| "Cannot prepare upload")?;
+            Ok::<_, &'static str>(reqwest::Body::wrap_stream(ReaderStream::new(file)))
+        }
+        .await;
+        match prepared {
+            Ok(body) => builder = builder.body(body),
+            Err(error) => {
+                cleanup(state.requests.clone(), request.id).await;
+                return Err(error.into());
+            }
+        }
+    } else if uploaded.is_some() {
+        cleanup(state.requests.clone(), request.id).await;
+        return Err("Unexpected request body".into());
+    }
     let response = send_request(
         builder,
         active,
         &request,
         url,
         &cancel,
-        state.ensure_local_hub_running(),
+        state.local_hub_ready_for_retry(),
     )
     .await;
     let mut response = match response {
         Ok(value) => value,
         Err(error) => {
-            state.requests.lock().await.remove(&request.id);
+            cleanup(state.requests.clone(), request.id).await;
             return Err(error);
         }
     };
@@ -461,7 +517,7 @@ mod tests {
         body: bool,
         active: Arc<Active>,
         cancel: &CancellationToken,
-        refresh_local: impl Future<Output = Result<Arc<Active>>>,
+        local_still_running: impl Future<Output = Result<(), String>>,
     ) -> Result<reqwest::Response, String> {
         let request = Request {
             id: UPLOAD_ID.into(),
@@ -481,7 +537,7 @@ mod tests {
         }
         timeout(
             TEST_TIMEOUT,
-            send_request(builder, active, &request, url, cancel, refresh_local),
+            send_request(builder, active, &request, url, cancel, local_still_running),
         )
         .await
         .expect("request did not complete")
@@ -561,61 +617,31 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn local_retry_requires_matching_refreshed_hub_and_stops_on_failed_recovery() {
+    async fn local_retry_proceeds_while_running_and_fails_fast_when_stopped() {
         let cancel = CancellationToken::new();
         let (active, server) = disconnected_hub(true).await;
-        let connection = active.connection.clone();
-        let refreshed = Arc::new(Active {
-            http: crate::hub::http(&connection).unwrap(),
-            connection,
-            key: Zeroizing::new("refreshed-key".into()),
-        });
-        let response =
-            send_fixture_request("GET", false, active, &cancel, async { Ok(refreshed) }).await;
+        let response = send_fixture_request("GET", false, active, &cancel, async { Ok(()) }).await;
         assert_eq!(response.unwrap().status(), reqwest::StatusCode::OK);
         let headers = timeout(TEST_TIMEOUT, server).await.unwrap().unwrap();
-        assert!(headers.contains("authorization: Bearer refreshed-key\r\n"));
+        assert!(headers.contains("authorization: Bearer fixture-key\r\n"));
 
         let (active, server) = disconnected_hub(true).await;
         let response = send_fixture_request("GET", false, active, &cancel, async {
-            bail!("Local recovery failed")
+            Err("This device's hub isn't running".into())
         })
         .await;
-        assert_eq!(response.unwrap_err(), "Local recovery failed");
+        assert_eq!(response.unwrap_err(), "This device's hub isn't running");
         assert_no_retry(server).await;
 
-        for (local, original_id, refreshed_id) in [
-            (true, Some("fixture-server"), Some("different-server")),
-            (true, None, None),
-            (false, Some("fixture-server"), Some("fixture-server")),
-        ] {
-            let (mut active, server) = disconnected_hub(true).await;
-            Arc::get_mut(&mut active).unwrap().connection.server_id =
-                original_id.map(str::to_owned);
-            let mut connection = active.connection.clone();
-            connection.local = local;
-            connection.server_id = refreshed_id.map(str::to_owned);
-            let response = send_fixture_request("GET", false, active, &cancel, async {
-                Ok(Arc::new(Active {
-                    http: crate::hub::http(&connection).unwrap(),
-                    connection,
-                    key: Zeroizing::new("different-key".into()),
-                }))
-            })
-            .await;
-            assert_eq!(response.unwrap_err(), "Reconnect to the selected hub");
-            assert_no_retry(server).await;
-        }
-
         let (active, server) = disconnected_hub(true).await;
-        let (started, recovering) = tokio::sync::oneshot::channel();
+        let (started, checking) = tokio::sync::oneshot::channel();
         let (response, ()) = tokio::join!(
             send_fixture_request("GET", false, active, &cancel, async {
                 started.send(()).unwrap();
                 std::future::pending().await
             }),
             async {
-                recovering.await.unwrap();
+                checking.await.unwrap();
                 cancel.cancel();
             }
         );

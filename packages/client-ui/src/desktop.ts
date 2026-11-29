@@ -8,6 +8,20 @@ import type { Route } from "./routes.ts";
 import { t } from "./i18n.ts";
 export const desktop = isTauri();
 export type DesktopSession = { id: string; endpoint: string; local: boolean; status?: NativeStatus };
+export type LocalHubState =
+  | "idle"
+  | "starting"
+  | "running"
+  | "stopped"
+  | "crashed"
+  | "failed"
+  | "official_conflict";
+export type LocalHubStatus = {
+  state: LocalHubState;
+  reason: string | null;
+  leftover: boolean;
+  portInUseByOther: boolean;
+};
 export type DesktopSettings = {
   connections: { id: string; name: string; endpoint: string; local: boolean }[];
   active: string | null;
@@ -26,7 +40,45 @@ export type DesktopSettings = {
   localHubError: string | null;
   /** A hub from an earlier run of the app holds the local port and can be stopped. */
   leftoverHub: boolean;
+  /** Live lifecycle state of this device's bundled hub. */
+  localHubStatus?: LocalHubStatus;
 };
+/** Derives a structured local hub status from `DesktopSettings`, including older stubs. */
+export function resolveLocalHubStatus(settings: DesktopSettings | null): LocalHubStatus {
+  if (settings?.localHubStatus) return settings.localHubStatus;
+  if (settings?.localHubError) {
+    return {
+      state: "failed",
+      reason: settings.localHubError,
+      leftover: !!settings.leftoverHub,
+      portInUseByOther: false,
+    };
+  }
+  return { state: "idle", reason: null, leftover: false, portInUseByOther: false };
+}
+/** Subscribes to live `desktop-hub-status` updates from the native desktop host. */
+export function desktopHubStatus(onChange: (status: LocalHubStatus) => void): () => void {
+  let stopped = false;
+  let eventReceived = false;
+  const listening = listen<LocalHubStatus>("desktop-hub-status", (event) => {
+    if (!stopped && event.payload) {
+      eventReceived = true;
+      onChange(event.payload);
+    }
+  });
+  void listening
+    .then(() => invoke<DesktopSettings>("desktop_settings"))
+    .then((settings) => {
+      if (!stopped && !eventReceived && settings) {
+        onChange(resolveLocalHubStatus(settings));
+      }
+    })
+    .catch(() => {});
+  return () => {
+    stopped = true;
+    void listening.then((unlisten) => unlisten());
+  };
+}
 export async function desktopConnect(
   session: DesktopSession,
 ): Promise<Connection> {

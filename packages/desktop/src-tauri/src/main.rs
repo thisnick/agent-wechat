@@ -25,10 +25,11 @@ use std::{
         Arc,
     },
 };
-use tauri::{Manager, State};
+use tauri::{Emitter, Manager, State};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_dialog::DialogExt;
 use tokio::sync::{watch, Mutex};
+use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
 pub struct Active {
@@ -36,30 +37,141 @@ pub struct Active {
     key: Zeroizing<String>,
     http: reqwest::Client,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalHubStatus {
+    /// One of: "idle", "starting", "running", "stopped", "crashed", "failed", "official_conflict".
+    pub state: &'static str,
+    /// Human-readable reason for stopped / crashed / failed / official_conflict states.
+    pub reason: Option<String>,
+    /// True when an earlier run of this app left its hub running on the local port.
+    pub leftover: bool,
+    /// True when the local port appears to be held by another agent-wechat hub (e.g. `wx daemon install`).
+    pub port_in_use_by_other: bool,
+}
+
+impl LocalHubStatus {
+    fn idle() -> Self {
+        Self {
+            state: "idle",
+            reason: None,
+            leftover: false,
+            port_in_use_by_other: false,
+        }
+    }
+    fn starting() -> Self {
+        Self {
+            state: "starting",
+            reason: None,
+            leftover: false,
+            port_in_use_by_other: false,
+        }
+    }
+    fn running() -> Self {
+        Self {
+            state: "running",
+            reason: None,
+            leftover: false,
+            port_in_use_by_other: false,
+        }
+    }
+    fn stopped(reason: impl Into<String>) -> Self {
+        Self {
+            state: "stopped",
+            reason: Some(reason.into()),
+            leftover: false,
+            port_in_use_by_other: false,
+        }
+    }
+    fn crashed(reason: impl Into<String>) -> Self {
+        Self {
+            state: "crashed",
+            reason: Some(reason.into()),
+            leftover: false,
+            port_in_use_by_other: false,
+        }
+    }
+    fn failed(reason: impl Into<String>, leftover: bool, port_in_use_by_other: bool) -> Self {
+        Self {
+            state: "failed",
+            reason: Some(reason.into()),
+            leftover,
+            port_in_use_by_other,
+        }
+    }
+    fn official_conflict() -> Self {
+        Self {
+            state: "official_conflict",
+            reason: Some(
+                "Official WeChat is running on this device. Quit official WeChat before starting this device's hub so only one app writes to your profile."
+                    .into(),
+            ),
+            leftover: false,
+            port_in_use_by_other: false,
+        }
+    }
+    fn local_error_message(&self) -> Option<String> {
+        matches!(self.state, "crashed" | "failed" | "official_conflict")
+            .then(|| self.reason.clone())
+            .flatten()
+    }
+    pub(crate) fn unavailable_message(&self) -> String {
+        match self.state {
+            "starting" => "This device's hub is starting; wait a moment and try again".into(),
+            "stopped" => self
+                .reason
+                .clone()
+                .unwrap_or_else(|| "This device's hub is stopped".into()),
+            "official_conflict" => self
+                .reason
+                .clone()
+                .unwrap_or_else(|| "Official WeChat is running on this device".into()),
+            "crashed" | "failed" => self
+                .reason
+                .clone()
+                .unwrap_or_else(|| "This device's hub isn't running".into()),
+            _ => "This device's hub isn't running".into(),
+        }
+    }
+}
+
+const STOP_NONE: u8 = 0;
+const STOP_USER: u8 = 1;
+const STOP_IDLE: u8 = 2;
+
+struct RunningHub {
+    generation: u64,
+    pid: u32,
+    connection: Connection,
+    key: Zeroizing<String>,
+    identity: serde_json::Value,
+    stop_intent: Arc<AtomicU8>,
+    exited: watch::Receiver<bool>,
+}
+
+struct StartingHub {
+    generation: u64,
+    cancel: CancellationToken,
+    done: watch::Receiver<bool>,
+}
+
 pub struct Inner {
     config: Config,
-    hub: Option<hub::OwnedHub>,
+    hub: Option<RunningHub>,
+    starting: Option<StartingHub>,
     active: Option<Arc<Active>>,
-    /// Why this device's hub last failed to start, until it starts.
-    local_error: Option<LocalHubError>,
+    local_status: LocalHubStatus,
+    hub_generation: u64,
 }
-#[derive(Clone)]
-struct LocalHubError {
-    message: String,
-    /// A hub from an earlier run of this app holds the local port.
-    leftover: bool,
-}
-type RecoveryResult = std::result::Result<Arc<Active>, String>;
-type RecoveryWaiter = watch::Receiver<Option<RecoveryResult>>;
 
-// Tauri still manages Desktop directly; recovery can own a clone without
-// borrowing a command's State or tying startup to the request's lifetime.
 #[derive(Clone)]
 pub struct Desktop(Arc<DesktopState>);
 
 pub struct DesktopState {
+    app: Option<tauri::AppHandle>,
+    /// Short-lived state lock. Never held across hub startup/shutdown or network I/O.
     inner: Mutex<Inner>,
-    recovery: Mutex<Option<RecoveryWaiter>>,
     config_file: PathBuf,
     data: PathBuf,
     binaries: PathBuf,
@@ -72,8 +184,6 @@ pub struct DesktopState {
     notifications: notifications::Notifications,
     calls: calls::CallManager,
     updates: updates::Updates,
-    #[cfg(all(test, unix))]
-    recovery_fixture: Option<tests::RecoveryFixture>,
 }
 
 impl Deref for Desktop {
@@ -91,6 +201,35 @@ const EXIT_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 fn local_wanted(config: &Config) -> bool {
     config.connections.iter().any(|connection| connection.local)
         && (config.active.as_deref() == Some("local") || config.keep_local_hub_running)
+}
+fn stderr_indicates_profile_conflict(stderr_tail: &str) -> bool {
+    let lower = stderr_tail.to_ascii_lowercase();
+    [
+        "database is locked",
+        "sqlite_busy",
+        "profile lock",
+        "official wechat",
+        "another writer",
+        "takeover",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+}
+fn classify_unexpected_exit(
+    status: Option<std::process::ExitStatus>,
+    stderr_tail: &str,
+    official_running: bool,
+) -> LocalHubStatus {
+    let clean = hub::is_clean_exit(status);
+    if official_running && (clean || stderr_indicates_profile_conflict(stderr_tail)) {
+        return LocalHubStatus::official_conflict();
+    }
+    if clean {
+        return LocalHubStatus::stopped(
+            "This device's hub was stopped and will not restart automatically.",
+        );
+    }
+    LocalHubStatus::crashed(hub::format_exit_reason(status, stderr_tail))
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -127,17 +266,26 @@ struct Settings {
     keep_local_hub_running: bool,
     local_hub_error: Option<String>,
     leftover_hub: bool,
+    local_hub_status: LocalHubStatus,
 }
 impl Desktop {
-    fn new(config: Config, config_file: PathBuf, data: PathBuf, binaries: PathBuf) -> Self {
+    fn new(
+        app: Option<tauri::AppHandle>,
+        config: Config,
+        config_file: PathBuf,
+        data: PathBuf,
+        binaries: PathBuf,
+    ) -> Self {
         Self(Arc::new(DesktopState {
+            app,
             inner: Mutex::new(Inner {
                 config,
                 hub: None,
+                starting: None,
                 active: None,
-                local_error: None,
+                local_status: LocalHubStatus::idle(),
+                hub_generation: 0,
             }),
-            recovery: Mutex::new(None),
             config_file,
             data,
             binaries,
@@ -148,186 +296,497 @@ impl Desktop {
             notifications: notifications::Notifications::default(),
             calls: calls::CallManager::default(),
             updates: updates::Updates::default(),
-            #[cfg(all(test, unix))]
-            recovery_fixture: None,
         }))
     }
-    async fn start_local(&self, inner: &mut Inner, key: Zeroizing<String>) -> Result<()> {
-        // An automatic recovery must not probe a listener after startup failed.
-        self.start_local_with_diagnostics(inner, key, false).await
+    fn clear_hub_pid(&self, expected: u32) {
+        if expected != 0 {
+            let _ = self
+                .hub_pid
+                .compare_exchange(expected, 0, Ordering::AcqRel, Ordering::Acquire);
+        }
     }
-    async fn start_local_with_diagnostics(
+    fn emit_hub_status(&self, status: &LocalHubStatus) {
+        if let Some(app) = &self.app {
+            let _ = app.emit("desktop-hub-status", status);
+        }
+    }
+    pub(crate) fn check_local_hub_running(&self, inner: &Inner) -> std::result::Result<(), String> {
+        if inner.hub.is_some() && inner.local_status.state == "running" {
+            Ok(())
+        } else {
+            Err(inner.local_status.unavailable_message())
+        }
+    }
+    pub(crate) async fn local_hub_ready_for_retry(&self) -> std::result::Result<(), String> {
+        if self.quit.load(Ordering::Acquire) != 0 {
+            return Err("The desktop app is shutting down".into());
+        }
+        let inner = self.inner.lock().await;
+        if inner
+            .active
+            .as_ref()
+            .is_none_or(|active| !active.connection.local)
+        {
+            return Err("Reconnect to the selected hub".into());
+        }
+        self.check_local_hub_running(&inner)
+    }
+    async fn handle_local_hub_exit(
         &self,
-        inner: &mut Inner,
+        generation: u64,
+        pid: u32,
+        exit_status: std::io::Result<std::process::ExitStatus>,
+        stderr_tail: String,
+        stop_intent: Arc<AtomicU8>,
+    ) {
+        let intent_status = {
+            let mut inner = self.inner.lock().await;
+            if inner
+                .hub
+                .as_ref()
+                .is_none_or(|hub| hub.generation != generation)
+            {
+                return;
+            }
+            inner.hub = None;
+            self.clear_hub_pid(pid);
+            if self.quit.load(Ordering::Acquire) != 0 {
+                return;
+            }
+            let intent = stop_intent.load(Ordering::Acquire);
+            if intent != STOP_NONE {
+                let next_status = if intent == STOP_USER {
+                    LocalHubStatus::stopped(
+                        "This device's hub was stopped and will not restart automatically.",
+                    )
+                } else {
+                    LocalHubStatus::idle()
+                };
+                if inner.starting.is_none()
+                    && inner.hub_generation == generation
+                    && inner.local_status != next_status
+                {
+                    inner.local_status = next_status.clone();
+                    Some(Some(next_status))
+                } else {
+                    Some(None)
+                }
+            } else {
+                None
+            }
+        };
+        if let Some(maybe_status) = intent_status {
+            if let Some(status) = maybe_status {
+                self.emit_hub_status(&status);
+            }
+            return;
+        }
+        let official = tokio::task::spawn_blocking(hub::official_wechat_running)
+            .await
+            .unwrap_or(false);
+        let next_status = classify_unexpected_exit(exit_status.ok(), &stderr_tail, official);
+        let emitted = {
+            let mut inner = self.inner.lock().await;
+            if inner.hub.is_none() && inner.starting.is_none() && inner.hub_generation == generation
+            {
+                inner.local_status = next_status.clone();
+                true
+            } else {
+                false
+            }
+        };
+        if emitted {
+            self.emit_hub_status(&next_status);
+        }
+    }
+    /// Starts this device's hub without holding `inner` across startup I/O, so
+    /// Settings, hub switching, and Quit stay responsive during slow starts.
+    async fn start_local_unlocked(
+        &self,
         key: Zeroizing<String>,
         check_leftover: bool,
-    ) -> Result<()> {
-        // Bootstrap may be queued by a WebView reload while Quit drains the hub.
-        // Check under the same inner lock used by shutdown before starting it again.
-        if self.quit.load(Ordering::Acquire) != 0 {
-            bail!("The desktop app is shutting down");
-        }
-        if inner
-            .hub
-            .as_mut()
-            .is_some_and(|owned| owned.child.try_wait().ok().flatten().is_some())
-        {
-            inner.hub = None;
-            self.hub_pid.store(0, Ordering::Release);
-        }
-        if inner.hub.is_none() {
-            let started = hub::start(
-                &inner.config,
+    ) -> Result<serde_json::Value> {
+        let (generation, config, cancel, done_tx) = loop {
+            let mut inner = self.inner.lock().await;
+            if self.quit.load(Ordering::Acquire) != 0 {
+                bail!("The desktop app is shutting down");
+            }
+            if let Some(hub) = &inner.hub {
+                return Ok(hub.identity.clone());
+            }
+            if let Some(starting) = &inner.starting {
+                let was_cancelled = starting.cancel.is_cancelled();
+                let mut done = starting.done.clone();
+                drop(inner);
+                let _ = done.wait_for(|finished| *finished).await;
+                if was_cancelled {
+                    // Previous start was being cancelled; wait for its teardown, then start fresh.
+                    continue;
+                }
+                let inner = self.inner.lock().await;
+                if let Some(hub) = &inner.hub {
+                    return Ok(hub.identity.clone());
+                }
+                bail!("{}", inner.local_status.unavailable_message());
+            }
+            inner.hub_generation += 1;
+            let generation = inner.hub_generation;
+            let cancel = CancellationToken::new();
+            let (done_tx, done_rx) = watch::channel(false);
+            inner.starting = Some(StartingHub {
+                generation,
+                cancel: cancel.clone(),
+                done: done_rx,
+            });
+            inner.local_status = LocalHubStatus::starting();
+            let config = inner.config.clone();
+            let status = inner.local_status.clone();
+            drop(inner);
+            self.emit_hub_status(&status);
+            break (generation, config, cancel, done_tx);
+        };
+
+        let start_result = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => None,
+            result = hub::start(
+                &config,
                 &self.data,
                 &self.binaries,
                 Zeroizing::new(key.to_string()),
                 &self.hub_pid,
-            )
-            .await;
-            match started {
-                Ok(owned) => {
-                    inner.hub = Some(owned);
-                    inner.local_error = None;
-                }
-                Err(error) => {
-                    self.hub_pid.store(0, Ordering::Release);
-                    let leftover = check_leftover
-                        && hub::leftover(&inner.config, &self.data, &key)
-                            .await
-                            .is_some();
-                    // The port error alone suggests choosing another port, but
-                    // the fix here is to stop the hub an earlier run left behind.
-                    let error = if leftover {
-                        anyhow::anyhow!(
-                            "An earlier AgentWechat session left its hub running on port {}",
-                            inner.config.local_port
-                        )
-                    } else {
-                        error
-                    };
-                    inner.local_error = Some(LocalHubError {
-                        message: error.to_string(),
-                        leftover,
-                    });
-                    return Err(error);
-                }
-            }
-        }
-        Ok(())
-    }
-    pub(crate) async fn ensure_local_hub_running(&self) -> Result<Arc<Active>> {
-        let mut receiver = {
-            // Join before waiting on inner: a recovery holds inner through
-            // startup, including on failure. Don't queue a restart behind it.
-            let mut recovery = self.recovery.lock().await;
-            self.check_not_quitting()?;
-            if let Some(receiver) = recovery.as_ref().filter(|rx| rx.has_changed().is_ok()) {
-                receiver.clone()
-            } else {
-                let mut inner = self.inner.lock().await;
-                let active = self.selected_local(&inner)?;
-                if self.local_hub_running(&mut inner)? {
-                    return Ok(active);
-                }
-                let (sender, receiver) = watch::channel(None);
-                *recovery = Some(receiver.clone());
-                let desktop = self.clone();
-                tokio::spawn(async move {
-                    let result = desktop
-                        .recover_local_hub()
-                        .await
-                        .map_err(|error| error.to_string());
-                    // recover_local_hub has released inner. Publish before
-                    // clearing the slot so every joined caller sees this result.
-                    let mut recovery = desktop.recovery.lock().await;
-                    sender.send_replace(Some(result));
-                    *recovery = None;
-                });
-                receiver
-            }
+            ) => Some(result),
         };
-        let result = receiver
-            .wait_for(Option::is_some)
-            .await
-            .context("Local hub recovery stopped before reporting a result")?;
-        result.as_ref().unwrap().clone().map_err(anyhow::Error::msg)
-    }
-    fn check_not_quitting(&self) -> Result<()> {
-        if self.quit.load(Ordering::Acquire) != 0 {
-            bail!("The desktop app is shutting down");
-        }
-        Ok(())
-    }
-    fn selected_local(&self, inner: &Inner) -> Result<Arc<Active>> {
-        self.check_not_quitting()?;
-        inner
-            .active
-            .clone()
-            .filter(|active| active.connection.local)
-            .context("This device's hub is no longer selected")
-    }
-    fn local_hub_running(&self, inner: &mut Inner) -> Result<bool> {
-        if let Some(owned) = inner.hub.as_mut() {
-            if owned.child.try_wait()?.is_none() {
-                return Ok(true);
+
+        match start_result {
+            Some(Ok(owned)) => {
+                let child_pid = owned.child.id().unwrap_or(0);
+                let install = {
+                    let mut inner = self.inner.lock().await;
+                    if self.quit.load(Ordering::Acquire) != 0
+                        || cancel.is_cancelled()
+                        || inner.hub_generation != generation
+                    {
+                        // Keep `inner.starting` populated until `owned` finishes stopping so
+                        // a concurrent Start waits for teardown and never collides on port/PID.
+                        Err(owned)
+                    } else {
+                        let stop_intent = Arc::new(AtomicU8::new(STOP_NONE));
+                        let (exited_tx, exited_rx) = watch::channel(false);
+                        let identity = owned.identity.clone();
+                        let child = owned.child;
+                        let stderr_tail = owned.stderr_tail;
+                        inner.hub = Some(RunningHub {
+                            generation,
+                            pid: child_pid,
+                            connection: owned.connection,
+                            key: owned.key,
+                            identity: identity.clone(),
+                            stop_intent: stop_intent.clone(),
+                            exited: exited_rx,
+                        });
+                        inner.starting = None;
+                        inner.local_status = LocalHubStatus::running();
+                        let status = inner.local_status.clone();
+                        Ok((identity, status, child, stderr_tail, stop_intent, exited_tx))
+                    }
+                };
+                match install {
+                    Ok((identity, status, child, stderr_tail, stop_intent, exited_tx)) => {
+                        self.emit_hub_status(&status);
+                        let desktop = self.clone();
+                        tokio::spawn(async move {
+                            let mut child = child;
+                            let exit_status = child.wait().await;
+                            // Clear the shutdown PID immediately once the child is reaped so
+                            // stop_hub_now() can never signal a reused PID while stderr drains.
+                            desktop.clear_hub_pid(child_pid);
+                            let tail = tokio::time::timeout(
+                                std::time::Duration::from_millis(500),
+                                stderr_tail,
+                            )
+                            .await
+                            .ok()
+                            .and_then(|res| res.ok())
+                            .unwrap_or_default();
+                            desktop
+                                .handle_local_hub_exit(
+                                    generation,
+                                    child_pid,
+                                    exit_status,
+                                    tail,
+                                    stop_intent,
+                                )
+                                .await;
+                            let _ = exited_tx.send_replace(true);
+                        });
+                        let _ = done_tx.send_replace(true);
+                        Ok(identity)
+                    }
+                    Err(mut owned) => {
+                        let _ = hub::stop(&mut owned).await;
+                        self.clear_hub_pid(child_pid);
+                        let emitted = {
+                            let mut inner = self.inner.lock().await;
+                            if inner
+                                .starting
+                                .as_ref()
+                                .is_some_and(|s| s.generation == generation)
+                            {
+                                inner.starting = None;
+                            }
+                            if inner.hub_generation == generation
+                                && inner.local_status.state == "starting"
+                            {
+                                inner.local_status = LocalHubStatus::idle();
+                                Some(inner.local_status.clone())
+                            } else {
+                                None
+                            }
+                        };
+                        if let Some(status) = emitted {
+                            self.emit_hub_status(&status);
+                        }
+                        let _ = done_tx.send_replace(true);
+                        if self.quit.load(Ordering::Acquire) != 0 {
+                            bail!("The desktop app is shutting down");
+                        }
+                        bail!("Local hub startup was cancelled");
+                    }
+                }
             }
-            inner.hub = None;
-            self.hub_pid.store(0, Ordering::Release);
+            Some(Err(error)) => {
+                if cancel.is_cancelled() || self.quit.load(Ordering::Acquire) != 0 {
+                    let emitted = {
+                        let mut inner = self.inner.lock().await;
+                        if inner
+                            .starting
+                            .as_ref()
+                            .is_some_and(|s| s.generation == generation)
+                        {
+                            inner.starting = None;
+                        }
+                        if inner.hub_generation == generation
+                            && inner.local_status.state == "starting"
+                        {
+                            inner.local_status = LocalHubStatus::idle();
+                            Some(inner.local_status.clone())
+                        } else {
+                            None
+                        }
+                    };
+                    if let Some(status) = emitted {
+                        self.emit_hub_status(&status);
+                    }
+                    let _ = done_tx.send_replace(true);
+                    if self.quit.load(Ordering::Acquire) != 0 {
+                        bail!("The desktop app is shutting down");
+                    }
+                    bail!("Local hub startup was cancelled");
+                }
+                let port_busy = error.to_string().contains("local port is already in use");
+                let other_native_hub = port_busy && hub::other_native_hub_on_port(&config).await;
+                let leftover = check_leftover
+                    && other_native_hub
+                    && hub::leftover(&config, &self.data, &key).await.is_some();
+                let port_in_use_by_other = other_native_hub && !leftover;
+                let error = if leftover {
+                    anyhow::anyhow!(
+                        "An earlier AgentWechat session left its hub running on port {}",
+                        config.local_port
+                    )
+                } else if port_in_use_by_other {
+                    anyhow::anyhow!(
+                        "Port {} is already in use by another agent-wechat hub (such as wx daemon install). Change this device's port in Settings, or connect to that hub instead.",
+                        config.local_port
+                    )
+                } else {
+                    error
+                };
+                let failed_status =
+                    LocalHubStatus::failed(error.to_string(), leftover, port_in_use_by_other);
+                let emitted = {
+                    let mut inner = self.inner.lock().await;
+                    if inner
+                        .starting
+                        .as_ref()
+                        .is_some_and(|s| s.generation == generation)
+                    {
+                        inner.starting = None;
+                    }
+                    if !cancel.is_cancelled()
+                        && self.quit.load(Ordering::Acquire) == 0
+                        && inner.hub_generation == generation
+                    {
+                        inner.local_status = failed_status.clone();
+                        true
+                    } else {
+                        false
+                    }
+                };
+                if emitted {
+                    self.emit_hub_status(&failed_status);
+                }
+                let _ = done_tx.send_replace(true);
+                Err(error)
+            }
+            None => {
+                let emitted = {
+                    let mut inner = self.inner.lock().await;
+                    if inner
+                        .starting
+                        .as_ref()
+                        .is_some_and(|s| s.generation == generation)
+                    {
+                        inner.starting = None;
+                    }
+                    if inner.hub_generation == generation && inner.local_status.state == "starting"
+                    {
+                        inner.local_status = LocalHubStatus::idle();
+                        Some(inner.local_status.clone())
+                    } else {
+                        None
+                    }
+                };
+                if let Some(status) = emitted {
+                    self.emit_hub_status(&status);
+                }
+                let _ = done_tx.send_replace(true);
+                if self.quit.load(Ordering::Acquire) != 0 {
+                    bail!("The desktop app is shutting down");
+                }
+                bail!("Local hub startup was cancelled");
+            }
         }
-        Ok(false)
-    }
-    async fn start_local_recovery(&self, inner: &mut Inner, id: &str) -> Result<()> {
-        #[cfg(all(test, unix))]
-        if let Some(fixture) = &self.recovery_fixture {
-            return fixture.start(inner, &self.hub_pid).await;
-        }
-        let key = credentials::read(&inner.config.installation_id, id)?
-            .context("The local hub access key is missing; restore it before starting this hub")?;
-        self.start_local(inner, key).await
-    }
-    async fn recover_local_hub(&self) -> Result<Arc<Active>> {
-        let mut inner = self.inner.lock().await;
-        let active = self.selected_local(&inner)?;
-        if self.local_hub_running(&mut inner)? {
-            return Ok(active);
-        }
-        self.start_local_recovery(&mut inner, &active.connection.id)
-            .await?;
-        let owned = inner.hub.as_ref().context("The local hub is not running")?;
-        let mut connection = owned.connection.clone();
-        connection.server_id = Some(
-            owned.identity["serverId"]
-                .as_str()
-                .context("Missing hub identity")?
-                .into(),
-        );
-        let active = Arc::new(Active {
-            http: hub::http(&connection)?,
-            connection,
-            key: owned.key.clone(),
-        });
-        inner.active = Some(active.clone());
-        Ok(active)
     }
     /// Starts this device's hub if the user keeps it running while another hub
     /// is selected. Selecting "This device" starts it through `activate`.
     async fn resume_local(&self) -> Result<()> {
-        let mut inner = self.inner.lock().await;
-        if !local_wanted(&inner.config) {
-            return Ok(());
-        }
-        let key = credentials::read(&inner.config.installation_id, "local")?
-            .context("The local hub access key is missing; restore it before starting this hub")?;
-        self.start_local_with_diagnostics(&mut inner, key, true)
-            .await
+        let key = {
+            let inner = self.inner.lock().await;
+            if !local_wanted(&inner.config) {
+                return Ok(());
+            }
+            credentials::read(&inner.config.installation_id, "local")?.context(
+                "The local hub access key is missing; restore it before starting this hub",
+            )?
+        };
+        self.start_local_unlocked(key, true).await?;
+        Ok(())
     }
-    /// Stops this device's hub if it runs. Callers cancel open requests first.
-    async fn stop_local(&self, inner: &mut Inner) -> Result<()> {
-        if let Some(owned) = inner.hub.as_mut() {
-            hub::stop(owned).await?;
+    /// Cancels any in-flight startup and stops this device's hub if running,
+    /// without holding `inner` across shutdown I/O.
+    async fn stop_local_unlocked(&self, mark_user_stopped: bool) -> Result<()> {
+        let in_flight = {
+            let mut inner = self.inner.lock().await;
+            if let Some(starting) = inner.starting.as_ref() {
+                starting.cancel.cancel();
+                let done = starting.done.clone();
+                if mark_user_stopped {
+                    inner.local_status = LocalHubStatus::stopped(
+                        "This device's hub was stopped and will not restart automatically.",
+                    );
+                } else {
+                    inner.local_status = LocalHubStatus::idle();
+                }
+                let status = inner.local_status.clone();
+                Some((done, status))
+            } else {
+                None
+            }
+        };
+        if let Some((mut done, status)) = in_flight {
+            self.emit_hub_status(&status);
+            let _ = tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                done.wait_for(|finished| *finished),
+            )
+            .await;
         }
-        inner.hub = None;
-        self.hub_pid.store(0, Ordering::Release);
+
+        let desired_intent = if mark_user_stopped {
+            STOP_USER
+        } else {
+            STOP_IDLE
+        };
+        let target = {
+            let mut inner = self.inner.lock().await;
+            if let Some(hub) = inner.hub.as_ref() {
+                hub.stop_intent.store(desired_intent, Ordering::Release);
+                Some((
+                    hub.generation,
+                    hub.pid,
+                    hub.connection.clone(),
+                    hub.key.clone(),
+                    hub.identity.clone(),
+                    hub.stop_intent.clone(),
+                    hub.exited.clone(),
+                ))
+            } else {
+                if mark_user_stopped {
+                    let next_status = LocalHubStatus::stopped(
+                        "This device's hub was stopped and will not restart automatically.",
+                    );
+                    if inner.local_status != next_status {
+                        inner.local_status = next_status.clone();
+                        drop(inner);
+                        self.emit_hub_status(&next_status);
+                    }
+                }
+                None
+            }
+        };
+        let Some((generation, pid, connection, key, identity, stop_intent, mut exited)) = target
+        else {
+            return Ok(());
+        };
+        if !*exited.borrow() {
+            let shutdown = hub::send_shutdown(&connection, key.as_str(), &identity).await;
+            if let Err(error) = shutdown {
+                if !*exited.borrow() {
+                    stop_intent.store(STOP_NONE, Ordering::Release);
+                    return Err(error);
+                }
+            }
+            tokio::time::timeout(
+                std::time::Duration::from_secs(35),
+                exited.wait_for(|done| *done),
+            )
+            .await
+            .context("The hub is still stopping; wait before trying again")??;
+        }
+        let emitted = {
+            let mut inner = self.inner.lock().await;
+            if inner
+                .hub
+                .as_ref()
+                .is_some_and(|h| h.generation == generation)
+            {
+                inner.hub = None;
+                self.clear_hub_pid(pid);
+            }
+            if inner.hub.is_none() && inner.starting.is_none() && inner.hub_generation == generation
+            {
+                let next_status = if mark_user_stopped {
+                    LocalHubStatus::stopped(
+                        "This device's hub was stopped and will not restart automatically.",
+                    )
+                } else {
+                    LocalHubStatus::idle()
+                };
+                if inner.local_status != next_status {
+                    inner.local_status = next_status.clone();
+                    Some(next_status)
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        };
+        if let Some(status) = emitted {
+            self.emit_hub_status(&status);
+        }
         Ok(())
     }
     /// Stops this device's hub once nothing needs it, such as after switching
@@ -335,16 +794,19 @@ impl Desktop {
     async fn stop_unused_local(&self) {
         {
             let inner = self.inner.lock().await;
-            if inner.hub.is_none() || local_wanted(&inner.config) {
+            if (inner.hub.is_none() && inner.starting.is_none()) || local_wanted(&inner.config) {
                 return;
             }
         }
         for control in self.requests.lock().await.values() {
             control.cancel.cancel();
         }
-        let mut inner = self.inner.lock().await;
-        if inner.hub.is_some() && !local_wanted(&inner.config) {
-            let _ = self.stop_local(&mut inner).await;
+        let should_stop = {
+            let inner = self.inner.lock().await;
+            (inner.hub.is_some() || inner.starting.is_some()) && !local_wanted(&inner.config)
+        };
+        if should_stop {
+            let _ = self.stop_local_unlocked(false).await;
         }
     }
     /// Signals this device's hub to stop and waits briefly, for an app the
@@ -362,12 +824,16 @@ impl Desktop {
             // The process is this app's unreaped child, so its ID is not reused.
             unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
             tauri::async_runtime::block_on(async {
-                let _ = tokio::time::timeout(EXIT_WAIT, async {
-                    if let Some(owned) = self.inner.lock().await.hub.as_mut() {
-                        let _ = owned.child.wait().await;
-                    }
-                })
-                .await;
+                let exited = self
+                    .inner
+                    .lock()
+                    .await
+                    .hub
+                    .as_ref()
+                    .map(|h| h.exited.clone());
+                if let Some(mut exited) = exited {
+                    let _ = tokio::time::timeout(EXIT_WAIT, exited.wait_for(|done| *done)).await;
+                }
             });
         }
     }
@@ -377,12 +843,18 @@ impl Desktop {
             // A kept-running local hub must not stop the selected hub from
             // opening. Its error stays in settings, with a fix when there is one.
             if let Err(error) = self.resume_local().await {
-                let mut inner = self.inner.lock().await;
-                if inner.local_error.is_none() {
-                    inner.local_error = Some(LocalHubError {
-                        message: error.to_string(),
-                        leftover: false,
-                    });
+                let emitted = {
+                    let mut inner = self.inner.lock().await;
+                    if inner.local_status.local_error_message().is_none() {
+                        inner.local_status =
+                            LocalHubStatus::failed(error.to_string(), false, false);
+                        Some(inner.local_status.clone())
+                    } else {
+                        None
+                    }
+                };
+                if let Some(status) = emitted {
+                    self.emit_hub_status(&status);
                 }
             }
         }
@@ -392,25 +864,27 @@ impl Desktop {
         }
     }
     async fn activate(&self, id: &str) -> Result<Session> {
-        let mut inner = self.inner.lock().await;
-        let connection = inner
-            .config
-            .connections
-            .iter()
-            .find(|connection| connection.id == id)
-            .context("Saved hub was not found")?
-            .clone();
-        let key = credentials::read(&inner.config.installation_id, id)?
-            .context("The saved access key is missing; reconnect to this hub")?;
-        let mut connection = if connection.local {
-            hub::local_connection(&inner.config)
-        } else {
-            connection
+        let (mut connection, key) = {
+            let inner = self.inner.lock().await;
+            let connection = inner
+                .config
+                .connections
+                .iter()
+                .find(|connection| connection.id == id)
+                .context("Saved hub was not found")?
+                .clone();
+            let key = credentials::read(&inner.config.installation_id, id)?
+                .context("The saved access key is missing; reconnect to this hub")?;
+            let connection = if connection.local {
+                hub::local_connection(&inner.config)
+            } else {
+                connection
+            };
+            (connection, key)
         };
         let identity = if connection.local {
-            self.start_local_with_diagnostics(&mut inner, Zeroizing::new(key.to_string()), true)
-                .await?;
-            inner.hub.as_ref().unwrap().identity.clone()
+            self.start_local_unlocked(Zeroizing::new(key.to_string()), true)
+                .await?
         } else {
             hub::identity(&connection, &key).await?
         };
@@ -428,16 +902,19 @@ impl Desktop {
         let mut session = Session::from(&connection);
         session.status = Some(identity);
         let local = connection.local;
-        let switching_hub = inner
-            .active
-            .as_ref()
-            .is_some_and(|prior| prior.connection.id != id);
-        inner.config.connections.retain(|value| value.id != id);
-        inner.config.connections.push(connection);
-        inner.config.active = Some(id.into());
-        inner.config.save(&self.config_file)?;
-        inner.active = Some(active);
-        drop(inner);
+        let switching_hub = {
+            let mut inner = self.inner.lock().await;
+            let switching_hub = inner
+                .active
+                .as_ref()
+                .is_some_and(|prior| prior.connection.id != id);
+            inner.config.connections.retain(|value| value.id != id);
+            inner.config.connections.push(connection);
+            inner.config.active = Some(id.into());
+            inner.config.save(&self.config_file)?;
+            inner.active = Some(active);
+            switching_hub
+        };
         if switching_hub {
             self.calls.shutdown_all().await;
         }
@@ -451,10 +928,7 @@ impl Desktop {
         for control in self.requests.lock().await.values() {
             control.cancel.cancel();
         }
-        // Quit is set by the caller before draining. Recovery either already
-        // holds inner until it hands off the child, or sees quit and cannot start.
-        let mut inner = self.inner.lock().await;
-        self.stop_local(&mut inner).await
+        self.stop_local_unlocked(false).await
     }
     async fn stop(&self) -> Result<()> {
         self.stop_hub().await?;
@@ -538,8 +1012,10 @@ async fn desktop_select(state: State<'_, Desktop>, id: String) -> Result<Session
 }
 #[tauri::command]
 async fn desktop_settings(state: State<'_, Desktop>) -> Result<Settings, String> {
-    let inner = state.inner.lock().await;
-    let config = &inner.config;
+    let (config, local_status) = {
+        let inner = state.inner.lock().await;
+        (inner.config.clone(), inner.local_status.clone())
+    };
     let certificate = std::fs::read_to_string(state.data.join("network/certificate.pem")).ok();
     let addresses = if config.network_enabled {
         wechat_platform::local_ipv4_addresses()
@@ -551,8 +1027,8 @@ async fn desktop_settings(state: State<'_, Desktop>) -> Result<Settings, String>
         Vec::new()
     };
     Ok(Settings {
-        connections: config.connections.clone(),
-        active: config.active.clone(),
+        connections: config.connections,
+        active: config.active,
         local_port: config.local_port,
         network_port: config.network_port,
         network_enabled: config.network_enabled,
@@ -566,15 +1042,93 @@ async fn desktop_settings(state: State<'_, Desktop>) -> Result<Settings, String>
         notification_sound_enabled: config.notification_sound_enabled,
         notification_status: notifications::status(&state).await,
         keep_local_hub_running: config.keep_local_hub_running,
-        local_hub_error: inner
-            .local_error
-            .as_ref()
-            .map(|error| error.message.clone()),
-        leftover_hub: inner
-            .local_error
-            .as_ref()
-            .is_some_and(|error| error.leftover),
+        local_hub_error: local_status.local_error_message(),
+        leftover_hub: local_status.leftover,
+        local_hub_status: local_status,
     })
+}
+/// Explicitly starts or restarts this device's hub from Settings → Troubleshoot.
+/// Returns the refreshed session when "This device" is selected.
+#[tauri::command]
+async fn desktop_restart_local(state: State<'_, Desktop>) -> Result<Option<Session>, String> {
+    let result = async {
+        let active_is_local = {
+            let inner = state.inner.lock().await;
+            if !inner.config.connections.iter().any(|c| c.local) {
+                bail!("This device's hub is not configured yet");
+            }
+            inner.config.active.as_deref() == Some("local")
+        };
+        if active_is_local {
+            state.calls.shutdown_all().await;
+            for control in state.requests.lock().await.values() {
+                control.cancel.cancel();
+            }
+        }
+        state.stop_local_unlocked(false).await?;
+        if active_is_local {
+            return state.activate("local").await.map(Some);
+        }
+        let key = {
+            let inner = state.inner.lock().await;
+            credentials::read(&inner.config.installation_id, "local")?.context(
+                "The local hub access key is missing; restore it before starting this hub",
+            )?
+        };
+        state.start_local_unlocked(key, true).await?;
+        Ok(None)
+    }
+    .await;
+    result.map_err(|error: anyhow::Error| error.to_string())
+}
+/// Explicitly stops this device's hub from Settings → Troubleshoot without
+/// switching hubs or deleting profiles. It will stay stopped until started again.
+#[tauri::command]
+async fn desktop_stop_local(state: State<'_, Desktop>) -> Result<(), String> {
+    let result = async {
+        let active_is_local = state
+            .inner
+            .lock()
+            .await
+            .active
+            .as_ref()
+            .is_some_and(|active| active.connection.local);
+        if active_is_local {
+            state.calls.shutdown_all().await;
+            for control in state.requests.lock().await.values() {
+                control.cancel.cancel();
+            }
+        }
+        state.stop_local_unlocked(true).await
+    }
+    .await;
+    result.map_err(|error: anyhow::Error| error.to_string())
+}
+/// Cancels an in-flight startup of this device's hub.
+#[tauri::command]
+async fn desktop_cancel_local_start(state: State<'_, Desktop>) -> Result<(), String> {
+    let in_flight = {
+        let mut inner = state.inner.lock().await;
+        if let Some(starting) = inner.starting.as_ref() {
+            starting.cancel.cancel();
+            let done = starting.done.clone();
+            inner.local_status = LocalHubStatus::stopped(
+                "Local hub startup was cancelled. Start it again when you are ready.",
+            );
+            Some((done, inner.local_status.clone()))
+        } else {
+            None
+        }
+    };
+    if let Some((mut done, status)) = in_flight {
+        state.emit_hub_status(&status);
+        let _ = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            done.wait_for(|finished| *finished),
+        )
+        .await;
+    }
+    Ok(())
 }
 /// Keeps this device's hub running while another hub is selected, or lets it
 /// stop then. The hub stops when the app quits either way.
@@ -608,7 +1162,11 @@ async fn desktop_stop_leftover_hub(state: State<'_, Desktop>) -> Result<Option<S
         let key = credentials::read(&config.installation_id, "local")?
             .context("The local hub access key is missing; restore it before starting this hub")?;
         hub::stop_leftover(&config, &state.data, &key).await?;
-        state.inner.lock().await.local_error = None;
+        {
+            let mut inner = state.inner.lock().await;
+            inner.local_status = LocalHubStatus::idle();
+        }
+        state.emit_hub_status(&LocalHubStatus::idle());
         if config.active.as_deref() == Some("local") {
             return state.activate("local").await.map(Some);
         }
@@ -631,35 +1189,42 @@ async fn desktop_save_local(
     settings: LocalSettings,
 ) -> Result<Option<Session>, String> {
     let result = async {
-        let mut inner = state.inner.lock().await;
-        let previous = inner.config.clone();
-        let mut next = previous.clone();
-        next.local_port = settings.local_port;
-        next.network_port = settings.network_port;
-        next.network_enabled = settings.network_enabled;
-        next.validate()?;
-        if !next.connections.iter().any(|connection| connection.local) {
-            next.save(&state.config_file)?;
-            inner.config = next;
-            return Ok(None);
-        }
+        let (previous, next) = {
+            let mut inner = state.inner.lock().await;
+            let previous = inner.config.clone();
+            let mut next = previous.clone();
+            next.local_port = settings.local_port;
+            next.network_port = settings.network_port;
+            next.network_enabled = settings.network_enabled;
+            next.validate()?;
+            if !next.connections.iter().any(|connection| connection.local) {
+                next.save(&state.config_file)?;
+                inner.config = next;
+                return Ok(None);
+            }
+            (previous, next)
+        };
         if next.network_enabled {
             hub::tls_files(&state.data)?;
         }
-        drop(inner);
         state.calls.shutdown_all().await;
-        let mut inner = state.inner.lock().await;
-        state.stop_local(&mut inner).await?;
-        inner.active = None;
-        inner.config = next;
-        drop(inner);
+        for control in state.requests.lock().await.values() {
+            control.cancel.cancel();
+        }
+        state.stop_local_unlocked(false).await?;
+        {
+            let mut inner = state.inner.lock().await;
+            inner.active = None;
+            inner.config = next;
+        }
         match state.activate("local").await {
             Ok(session) => Ok(Some(session)),
             Err(error) => {
-                let mut inner = state.inner.lock().await;
-                inner.config = previous;
-                inner.config.save(&state.config_file)?;
-                drop(inner);
+                {
+                    let mut inner = state.inner.lock().await;
+                    inner.config = previous;
+                    inner.config.save(&state.config_file)?;
+                }
                 let _ = state.activate("local").await;
                 Err(error)
             }
@@ -943,7 +1508,13 @@ fn main() {
                 .parent()
                 .context("Missing executable folder")?
                 .to_owned();
-            app.manage(Desktop::new(config, config_file, data, binaries));
+            app.manage(Desktop::new(
+                Some(app.handle().clone()),
+                config,
+                config_file,
+                data,
+                binaries,
+            ));
             notifications::start(app.handle().clone())?;
             updates::start(app.handle().clone());
             let show = tauri::menu::MenuItem::with_id(
@@ -1014,6 +1585,9 @@ fn main() {
             desktop_save_local,
             desktop_keep_local_hub,
             desktop_stop_leftover_hub,
+            desktop_restart_local,
+            desktop_stop_local,
+            desktop_cancel_local_start,
             desktop_reveal,
             desktop_copy_key,
             desktop_forget,
@@ -1086,6 +1660,7 @@ mod tests {
 
     fn fixture(directory: &std::path::Path, config: Config) -> Desktop {
         Desktop::new(
+            None,
             config,
             directory.join("desktop.json"),
             directory.join("hub"),
@@ -1118,18 +1693,105 @@ mod tests {
         })
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn unexpected_exit_classification_handles_official_clean_and_crash_states() {
+        use std::os::unix::process::ExitStatusExt;
+        let official_lock = classify_unexpected_exit(
+            Some(std::process::ExitStatus::from_raw(1 << 8)),
+            "error: database is locked\n",
+            true,
+        );
+        assert_eq!(official_lock.state, "official_conflict");
+
+        let official_clean =
+            classify_unexpected_exit(Some(std::process::ExitStatus::from_raw(0)), "", true);
+        assert_eq!(official_clean.state, "official_conflict");
+
+        // An unrelated crash while official WeChat happens to be open keeps its crash reason.
+        let unrelated_crash = classify_unexpected_exit(
+            Some(std::process::ExitStatus::from_raw(libc::SIGKILL)),
+            "panic: unexpected nil\n",
+            true,
+        );
+        assert_eq!(unrelated_crash.state, "crashed");
+        assert!(unrelated_crash
+            .reason
+            .as_deref()
+            .unwrap()
+            .contains("unexpected nil"));
+
+        let clean = classify_unexpected_exit(
+            Some(std::process::ExitStatus::from_raw(libc::SIGTERM)),
+            "",
+            false,
+        );
+        assert_eq!(clean.state, "stopped");
+
+        let crashed = classify_unexpected_exit(
+            Some(std::process::ExitStatus::from_raw(1 << 8)),
+            "error: database check failed\n",
+            false,
+        );
+        assert_eq!(crashed.state, "crashed");
+        assert!(crashed
+            .reason
+            .as_deref()
+            .unwrap()
+            .contains("database check failed"));
+    }
+
     #[tokio::test]
-    async fn recovery_rejects_no_selection_remote_selection_and_quit() {
+    async fn delayed_exit_after_stop_intent_still_transitions_status() {
+        let temporary = tempfile::tempdir().unwrap();
+        let desktop = fixture(temporary.path(), Config::default());
+        let stop_intent = Arc::new(AtomicU8::new(STOP_USER));
+        let (_exited_tx, exited_rx) = watch::channel(false);
+        {
+            let mut inner = desktop.inner.lock().await;
+            inner.hub_generation = 1;
+            inner.local_status = LocalHubStatus::running();
+            inner.hub = Some(RunningHub {
+                generation: 1,
+                pid: 42424,
+                connection: hub::local_connection(&Config::default()),
+                key: hub::fresh_key(),
+                identity: serde_json::json!({"serverId": "fixture"}),
+                stop_intent: stop_intent.clone(),
+                exited: exited_rx,
+            });
+        }
+        desktop.hub_pid.store(42424, Ordering::Release);
+        #[cfg(unix)]
+        let status = {
+            use std::os::unix::process::ExitStatusExt;
+            Ok(std::process::ExitStatus::from_raw(0))
+        };
+        #[cfg(not(unix))]
+        let status = Err(std::io::Error::other("fixture"));
+        desktop
+            .handle_local_hub_exit(1, 42424, status, String::new(), stop_intent)
+            .await;
+        let inner = desktop.inner.lock().await;
+        assert!(inner.hub.is_none());
+        assert_eq!(inner.local_status.state, "stopped");
+        assert_eq!(desktop.hub_pid.load(Ordering::Acquire), 0);
+    }
+
+    #[tokio::test]
+    async fn local_retry_gate_fails_fast_when_not_running_and_never_starts_hub() {
         let temporary = tempfile::tempdir().unwrap();
         let desktop = fixture(temporary.path(), remote_selected_with_local_saved());
+
+        // No selection / remote selection / quitting are rejected immediately.
         for (active, quit, expected) in [
-            (None, 0, "This device's hub is no longer selected"),
+            (None, 0, "Reconnect to the selected hub"),
             (
                 Some(active_fixture(
                     remote_selected_with_local_saved().connections.remove(1),
                 )),
                 0,
-                "This device's hub is no longer selected",
+                "Reconnect to the selected hub",
             ),
             (
                 Some(active_fixture(hub::local_connection(&Config::default()))),
@@ -1139,161 +1801,166 @@ mod tests {
         ] {
             desktop.inner.lock().await.active = active;
             desktop.quit.store(quit, Ordering::Release);
-            let mut ensure = std::pin::pin!(desktop.ensure_local_hub_running());
-            let std::task::Poll::Ready(Err(error)) = futures_util::poll!(&mut ensure) else {
-                panic!("recovery did not immediately reject an ineligible request");
-            };
-            assert_eq!(error.to_string(), expected);
-            assert!(desktop.recovery.lock().await.is_none());
+            let error = desktop.local_hub_ready_for_retry().await.unwrap_err();
+            assert_eq!(error, expected);
         }
+
+        // Stopped/crashed/starting local hub fails fast without launching a process.
+        desktop.quit.store(0, Ordering::Release);
+        desktop.inner.lock().await.active =
+            Some(active_fixture(hub::local_connection(&Config::default())));
+        desktop.inner.lock().await.local_status = LocalHubStatus::starting();
+        assert!(desktop
+            .local_hub_ready_for_retry()
+            .await
+            .unwrap_err()
+            .contains("starting"));
+        desktop.inner.lock().await.local_status = LocalHubStatus::crashed("crashed fixture");
+        assert_eq!(
+            desktop.local_hub_ready_for_retry().await.unwrap_err(),
+            "crashed fixture"
+        );
         assert!(!desktop.data.exists());
     }
 
     #[cfg(unix)]
-    fn owned_fixture(config: &Config) -> hub::OwnedHub {
-        hub::OwnedHub {
-            child: tokio::process::Command::new("/bin/sleep")
-                .arg("30")
-                .kill_on_drop(true)
-                .spawn()
-                .unwrap(),
-            connection: hub::local_connection(config),
-            key: hub::fresh_key(),
-            identity: serde_json::json!({"serverId": "fixture"}),
-        }
-    }
-
-    #[cfg(unix)]
     #[tokio::test]
-    async fn recovery_returns_the_existing_active_for_a_running_hub() {
+    async fn slow_local_start_keeps_inner_unlocked_and_cancels_on_quit() {
+        use std::os::unix::fs::PermissionsExt;
         let temporary = tempfile::tempdir().unwrap();
-        let desktop = fixture(temporary.path(), Config::default());
-        let active = {
-            let mut inner = desktop.inner.lock().await;
-            let owned = owned_fixture(&inner.config);
-            let active = active_fixture(owned.connection.clone());
-            inner.active = Some(active.clone());
-            inner.hub = Some(owned);
-            active
-        };
-        let mut ensure = std::pin::pin!(desktop.ensure_local_hub_running());
-        let std::task::Poll::Ready(Ok(returned)) = futures_util::poll!(&mut ensure) else {
-            panic!("a running hub did not take the fast path");
-        };
-        assert!(Arc::ptr_eq(&returned, &active));
-        assert!(desktop.recovery.lock().await.is_none());
-    }
+        let executable = temporary.path().join("wx");
+        std::fs::write(&executable, "#!/bin/sh\nexec /bin/sleep 30\n").unwrap();
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let desktop = fixture(
+            temporary.path(),
+            Config {
+                local_port: port,
+                ..Config::default()
+            },
+        );
 
-    // Gate startup without using the system keyring or binding a socket. The
-    // recovery task still owns inner and installs an actual owned child.
-    #[cfg(unix)]
-    pub(super) struct RecoveryFixture {
-        started: tokio::sync::Semaphore,
-        finish: tokio::sync::Semaphore,
-        fail: bool,
-    }
-
-    #[cfg(unix)]
-    impl RecoveryFixture {
-        pub(super) async fn start(&self, inner: &mut Inner, pid: &AtomicU32) -> Result<()> {
-            self.started.add_permits(1);
-            if self.fail {
-                self.finish.acquire().await.unwrap().forget();
-                bail!("fixture startup failed");
-            }
-            let owned = owned_fixture(&inner.config);
-            pid.store(owned.child.id().unwrap(), Ordering::Release);
-            self.finish.acquire().await.unwrap().forget();
-            inner.hub = Some(owned);
-            Ok(())
-        }
-    }
-
-    #[cfg(unix)]
-    async fn recovery_fixture(directory: &std::path::Path, fail: bool) -> Desktop {
-        let config = Config::default();
-        let active = active_fixture(hub::local_connection(&config));
-        let mut desktop = fixture(directory, config);
-        Arc::get_mut(&mut desktop.0).unwrap().recovery_fixture = Some(RecoveryFixture {
-            started: tokio::sync::Semaphore::new(0),
-            finish: tokio::sync::Semaphore::new(0),
-            fail,
+        let start_desktop = desktop.clone();
+        let start_task = tokio::spawn(async move {
+            start_desktop
+                .start_local_unlocked(hub::fresh_key(), false)
+                .await
         });
-        desktop.inner.lock().await.active = Some(active);
-        desktop
-    }
 
-    #[cfg(unix)]
-    const RECOVERY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn recovery_survives_a_cancelled_waiter_and_refreshes_the_sibling() {
-        let temporary = tempfile::tempdir().unwrap();
-        let desktop = recovery_fixture(temporary.path(), false).await;
-        let fixture = desktop.recovery_fixture.as_ref().unwrap();
-        let mut first = Box::pin(desktop.ensure_local_hub_running());
-        assert!(futures_util::poll!(&mut first).is_pending());
-        tokio::time::timeout(RECOVERY_TIMEOUT, fixture.started.acquire())
-            .await
-            .unwrap()
-            .unwrap()
-            .forget();
-        let pid = desktop.hub_pid.load(Ordering::Acquire);
-        assert_ne!(pid, 0);
-        // Drop the only request waiting at this point, as send_request does on cancellation.
-        drop(first);
-        let mut sibling = std::pin::pin!(desktop.ensure_local_hub_running());
-        assert!(futures_util::poll!(&mut sibling).is_pending());
-        fixture.finish.add_permits(1);
-        let active = tokio::time::timeout(RECOVERY_TIMEOUT, sibling)
-            .await
-            .unwrap()
-            .unwrap();
-        let mut inner = desktop.inner.lock().await;
-        assert!(Arc::ptr_eq(inner.active.as_ref().unwrap(), &active));
-        assert_eq!(active.connection.server_id.as_deref(), Some("fixture"));
-        let child = &mut inner.hub.as_mut().unwrap().child;
-        assert_eq!(child.id(), Some(pid));
-        assert!(child.try_wait().unwrap().is_none());
-        assert_eq!(fixture.started.available_permits(), 0);
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn recovery_shares_failure_and_allows_a_later_attempt() {
-        let temporary = tempfile::tempdir().unwrap();
-        let desktop = recovery_fixture(temporary.path(), true).await;
-        let fixture = desktop.recovery_fixture.as_ref().unwrap();
-        tokio::time::timeout(RECOVERY_TIMEOUT, async {
-            let mut first = std::pin::pin!(desktop.ensure_local_hub_running());
-            assert!(futures_util::poll!(&mut first).is_pending());
-            fixture.started.acquire().await.unwrap().forget();
-            let mut sibling = std::pin::pin!(desktop.ensure_local_hub_running());
-            assert!(futures_util::poll!(&mut sibling).is_pending());
-            fixture.finish.add_permits(1);
-            let (first, sibling) = tokio::join!(first, sibling);
-            for result in [first, sibling] {
-                assert_eq!(result.err().unwrap().to_string(), "fixture startup failed");
+        // Wait until the slow child is actually spawned.
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while desktop.hub_pid.load(Ordering::Acquire) == 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
             }
-            assert_eq!(fixture.started.available_permits(), 0);
-            assert!(desktop.recovery.lock().await.is_none());
-
-            let mut next = std::pin::pin!(desktop.ensure_local_hub_running());
-            assert!(futures_util::poll!(&mut next).is_pending());
-            fixture.started.acquire().await.unwrap().forget();
-            // A quit must not finish while recovery still holds inner.
-            desktop.quit.store(1, Ordering::Release);
-            let mut stop = std::pin::pin!(desktop.stop_hub());
-            assert!(futures_util::poll!(&mut stop).is_pending());
-            fixture.finish.add_permits(1);
-            let (next, stop) = tokio::join!(next, stop);
-            assert_eq!(next.err().unwrap().to_string(), "fixture startup failed");
-            stop.unwrap();
-            assert!(desktop.inner.lock().await.hub.is_none());
         })
         .await
-        .expect("recovery waiters did not share the attempt");
+        .expect("slow fixture child did not spawn");
+
+        // `inner` must be immediately acquirable while hub::start is waiting (Settings never freezes).
+        let status = tokio::time::timeout(std::time::Duration::from_millis(250), async {
+            desktop.inner.lock().await.local_status.clone()
+        })
+        .await
+        .expect("inner lock was held across slow startup");
+        assert_eq!(status.state, "starting");
+
+        // Quit cancels the slow startup immediately and clears hub_pid.
+        desktop.quit.store(1, Ordering::Release);
+        tokio::time::timeout(std::time::Duration::from_secs(5), desktop.stop_hub())
+            .await
+            .expect("Quit hung waiting on slow local start")
+            .unwrap();
+        assert_eq!(desktop.hub_pid.load(Ordering::Acquire), 0);
+        assert!(start_task.await.unwrap().is_err());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn failed_local_start_records_stderr_and_does_not_loop() {
+        use std::os::unix::fs::PermissionsExt;
+        let temporary = tempfile::tempdir().unwrap();
+        let executable = temporary.path().join("wx");
+        std::fs::write(
+            &executable,
+            "#!/bin/sh\necho 'profile lock busy' >&2\nexit 1\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let desktop = fixture(
+            temporary.path(),
+            Config {
+                local_port: port,
+                ..Config::default()
+            },
+        );
+        let err = desktop
+            .start_local_unlocked(hub::fresh_key(), false)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("profile lock busy"));
+        let inner = desktop.inner.lock().await;
+        assert_eq!(inner.local_status.state, "failed");
+        assert!(inner
+            .local_status
+            .reason
+            .as_deref()
+            .unwrap()
+            .contains("profile lock busy"));
+        assert!(inner.hub.is_none());
+        assert_eq!(desktop.hub_pid.load(Ordering::Acquire), 0);
+    }
+
+    #[tokio::test]
+    async fn occupied_port_by_other_native_hub_is_classified_without_adopting() {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let temporary = tempfile::tempdir().unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut reader = BufReader::new(socket);
+            let mut headers = String::new();
+            loop {
+                let n = reader.read_line(&mut headers).await.unwrap();
+                if n <= 2 {
+                    break;
+                }
+            }
+            assert!(
+                !headers.to_ascii_lowercase().contains("authorization:"),
+                "health probe must not send credentials"
+            );
+            let mut socket = reader.into_inner();
+            let body = r#"{"ok":true}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            socket.write_all(resp.as_bytes()).await.unwrap();
+        });
+        let desktop = fixture(
+            temporary.path(),
+            Config {
+                local_port: port,
+                ..Config::default()
+            },
+        );
+        let err = desktop
+            .start_local_unlocked(hub::fresh_key(), false)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("wx daemon install"));
+        let status = desktop.inner.lock().await.local_status.clone();
+        assert_eq!(status.state, "failed");
+        assert!(!status.leftover);
+        assert!(status.port_in_use_by_other);
+        server.await.unwrap();
     }
 
     #[test]
@@ -1327,28 +1994,13 @@ mod tests {
         let desktop = fixture(temporary.path(), remote_selected_with_local_saved());
         desktop.resume_local().await.unwrap();
         assert!(!marker.exists(), "the local hub started while unused");
-        assert!(desktop.inner.lock().await.local_error.is_none());
-    }
-
-    #[tokio::test]
-    async fn automatic_local_start_does_not_probe_an_occupied_port() {
-        let temporary = tempfile::tempdir().unwrap();
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let config = Config {
-            local_port: listener.local_addr().unwrap().port(),
-            ..Config::default()
-        };
-        let desktop = fixture(temporary.path(), config);
-        let mut inner = desktop.inner.lock().await;
-        tokio::select! {
-            biased;
-            accepted = listener.accept() => panic!("startup probed the occupied port: {accepted:?}"),
-            result = desktop.start_local(&mut inner, hub::fresh_key()) => {
-                assert!(result.unwrap_err().to_string().contains("local port is already in use"));
-            }
-        }
-        assert!(inner.hub.is_none());
-        assert_eq!(desktop.hub_pid.load(Ordering::Acquire), 0);
+        assert!(desktop
+            .inner
+            .lock()
+            .await
+            .local_status
+            .local_error_message()
+            .is_none());
     }
 
     #[cfg(unix)]
@@ -1394,9 +2046,8 @@ mod tests {
                 },
             );
             desktop.quit.store(quit, Ordering::Release);
-            let mut inner = desktop.inner.lock().await;
             assert!(desktop
-                .start_local(&mut inner, hub::fresh_key())
+                .start_local_unlocked(hub::fresh_key(), false)
                 .await
                 .is_err());
             assert!(
@@ -1404,7 +2055,7 @@ mod tests {
                 "a queued bootstrap launched a hub during quit"
             );
             assert!(!desktop.data.exists(), "shutdown must not create hub state");
-            assert!(inner.hub.is_none());
+            assert!(desktop.inner.lock().await.hub.is_none());
         }
     }
 
@@ -1438,6 +2089,7 @@ mod tests {
         let config_file = temporary.path().join("desktop.json");
         config.save(&config_file).unwrap();
         let desktop = Desktop::new(
+            None,
             config,
             config_file,
             temporary.path().join("hub"),
