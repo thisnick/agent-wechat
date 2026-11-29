@@ -2,11 +2,11 @@
 //
 // Everything that could make two runs differ is pinned here or in capture.spec.mjs:
 // isolated workers, one fixed locale, time zone, colour scheme, pixel ratio and motion
-// setting, and no network beyond loopback. Screenshots upload to Argos only in CI.
+// setting, and no network beyond loopback. Nothing is uploaded: CI compares the
+// screenshots with main's (see .github/workflows/ui-screenshots.yml).
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "@playwright/test";
-import { createArgosReporterOptions } from "@argos-ci/playwright/reporter";
 
 const here = dirname(fileURLToPath(import.meta.url));
 /** Gitignored: results, the HTML report and the PNGs kept for local debugging. */
@@ -24,7 +24,6 @@ export default defineConfig({
   reporter: [
     [process.env.CI ? "dot" : "list"],
     ["html", { open: "never", outputFolder: join(outputRoot, "report") }],
-    ["@argos-ci/playwright/reporter", createArgosReporterOptions({ uploadToArgos: !!process.env.CI })],
   ],
   use: {
     locale: "en-US",

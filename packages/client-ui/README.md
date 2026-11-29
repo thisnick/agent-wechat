@@ -485,9 +485,15 @@ pinned `@playwright/test`: `npx playwright install chromium`. A copy already in
 `~/.cache/ms-playwright` is used when its revision matches. Install `fonts-noto-cjk` and
 `fonts-noto-color-emoji` to render text as CI does.
 
-In CI, `.github/workflows/ui-screenshots.yml` uploads the screenshots to Argos with
-GitHub Actions OIDC. Argos compares a pull request with the latest `main` build and
-adds a check the owner approves; builds on `main` become the baselines. To add a
+In CI, `.github/workflows/ui-screenshots.yml` compares a pull request's screenshots
+with those of the `main` commit it is built on, and posts what changed in one PR
+comment: each changed screenshot's changed area, zoomed, as before, after and the
+changed pixels, plus a link to GitHub's image diff. The "Visual approval" status passes
+when nothing changed or once the owner adds the `visual-approved` label; a push that
+changes the screenshots removes the label. Each push to `main` stores its screenshots
+under `refs/ui-baselines/<commit>`, with a README that shows them by scene. To compare
+two local runs, copy `.scenes/screenshots` aside before the second and run
+`node scripts/compare-screenshots.mjs <before> .scenes/screenshots .scenes/review`. To add a
 scene, add it to `scenes/scenes.mjs`; `scenes/check.mjs` checks its name, route,
 viewports and one-sentence description in the unit tests and before each run. Wait for
 what the screen needs by role and text, never by sleeping, and mask what is random (the

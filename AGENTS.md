@@ -41,7 +41,7 @@ Native routes/contracts live in `packages/native-client-rust/crates/wechat-api/`
 - Give every new command, flag, public item, tool parameter and config key help text, a doc comment or a description. A new `MISSING` row fails the Interface docs check.
 - Change the account or registry schema only through a new migration and schema version. Never edit an existing migration.
 - In the PR description, name the interface changes and anything the review comment flags as breaking.
-- UI changes are reviewed visually: CI uploads the scenes' screenshots to Argos, and the owner approves the changes there. Add or update a scene in `packages/client-ui/scenes/` when you add or change a screen. Never approve Argos changes yourself.
+- UI changes are reviewed visually: CI compares the scenes' screenshots with main's and shows what changed in one PR comment, and the owner approves with the `visual-approved` label, which the "Visual approval" status checks. Add or update a scene in `packages/client-ui/scenes/` when you add or change a screen. Never add the `visual-approved` label yourself.
 - A PR that changes `interfaces/` needs the owner's `interfaces-approved` label. Never add that label yourself, and never merge while the Interface approval check is pending or failing.
 
 ## Pull request review
@@ -51,13 +51,13 @@ An independent Claude reviewer posts inline comments and one summary comment, wi
 - Before opening a PR, have a fresh agent review the diff, one with none of your session's context: in Claude Code, run `/code-review` on the branch; with other agents, start a new session or subagent given only the diff and this guide. Fix what it finds, or say in the PR why not.
 - Answer every finding from the Claude review: fix it or reply with the reason, then resolve the thread. Fix a Pre-existing finding if it's small; otherwise open an issue for it.
 - After pushing fixes, add the `claude-review` label once to have the new commits reviewed, not after every push. On a fork's PR, it takes someone with write access to the repository.
-- After you push a PR, stay with it while its workflows run, if your environment can watch them (a fork's PR needs approval before its workflows run). Wait for the checks and the Claude review, fix CI failures, and answer the review as above. If no review starts on its own (draft, bot-opened and fork PRs), add the `claude-review` label if you can; otherwise ask the maintainer in a PR comment. Interface approval and Argos wait for the owner, so list them in your summary instead of trying to fix them. The first review is round one, and each push of fixes plus one `claude-review` label starts the next. Stop after three rounds and summarize any open findings in a PR comment for the maintainer.
+- After you push a PR, stay with it while its workflows run, if your environment can watch them (a fork's PR needs approval before its workflows run). Wait for the checks and the Claude review, fix CI failures, and answer the review as above. If no review starts on its own (draft, bot-opened and fork PRs), add the `claude-review` label if you can; otherwise ask the maintainer in a PR comment. Interface approval and Visual approval wait for the owner, so list them in your summary instead of trying to fix them. The first review is round one, and each push of fixes plus one `claude-review` label starts the next. Stop after three rounds and summarize any open findings in a PR comment for the maintainer.
 - Fill in the template's "Risk and rollback" section. Say plainly when installing the previous version would not undo the change, for example after a new migration or a changed stored format.
 - When a bug gets past review and turns up later, in a lab test, from a user or in production, add what the reviewer would have needed to know to this guide or to the review instructions.
 
 ## Videos of UI changes
 
-Make a video of the client UI only when the user asks for one, or when the task is to build or fix a specific use case in the UI. A video shows the flow over time against the simulator; it does not replace the Argos scenes.
+Make a video of the client UI only when the user asks for one, or when the task is to build or fix a specific use case in the UI. A video shows the flow over time against the simulator; it does not replace the scenes.
 
 1. Copy `packages/client-ui/journeys/reply-in-chat.journey.mjs` to `journeys/<name>.journey.mjs` and script the use case: what to seed, which screen to open, the clicks and typing, and any simulator events. "Videos of the UI" in `packages/client-ui/README.md` lists the fields and helpers.
 2. Record it with `pnpm --filter @agent-wechat/client-ui videos <name>`. Check the `-frames.png` contact sheet to confirm it shows the use case, and fix the journey until it does. Give the user the MP4 if your environment can send files.
