@@ -146,6 +146,7 @@ export class DesktopCallTransport implements CallSessionTransport {
   private videoAckScheduled = false;
   private videoAckRafId: number | null = null;
   private videoAckGen = 0;
+  private videoVisibilitySeq = 0;
   private detachVisibilityListener: (() => void) | null = null;
 
   constructor(
@@ -180,6 +181,7 @@ export class DesktopCallTransport implements CallSessionTransport {
     this.disconnect();
     const session = ++this.sessionSeq;
     this.activeSession = session;
+    this.videoVisibilitySeq = 0;
     this.callbacks = callbacks;
     this.videoFramesEnabled = true;
     const clearedTracks = new Set<number>();
@@ -330,10 +332,12 @@ export class DesktopCallTransport implements CallSessionTransport {
     if (!visible) {
       this.cancelVideoAck();
     }
+    const seq = ++this.videoVisibilitySeq;
     void this.invokeFn("call_set_video_visible", {
       connectionId: this.connectionId,
       accountId: this.account,
       visible,
+      seq,
     }).catch(() => {});
   }
 
@@ -469,13 +473,16 @@ export class DesktopCallTransport implements CallSessionTransport {
       typeof document.addEventListener === "function"
     ) {
       const targetGeneration = generation;
+      let previewVisibilitySeq = 0;
       const pushPreviewVisible = (visible: boolean) => {
         if (!visible) {
           cancelPreviewAck();
         }
+        const seq = ++previewVisibilitySeq;
         void this.invokeFn("call_preview_set_visible", {
           generation: targetGeneration,
           visible,
+          seq,
         }).catch(() => {});
       };
       const onVisibilityChange = () => {

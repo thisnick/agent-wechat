@@ -809,9 +809,24 @@ test("DesktopCallTransport syncs visibility flips during connect/preview boot an
     assert.deepEqual(
       invokes
         .filter((c) => c.cmd === "call_set_video_visible")
-        .map((c) => c.args.visible),
-      [true],
-      "visibility flip while call_connect was in flight must immediately sync to Rust",
+        .map((c) => [c.args.visible, c.args.seq]),
+      [[true, 1]],
+      "visibility flip while call_connect was in flight must immediately sync to Rust with seq=1",
+    );
+    globalThis.document.hidden = true;
+    for (const fn of docListeners.get("visibilitychange") ?? []) fn();
+    globalThis.document.hidden = false;
+    for (const fn of docListeners.get("visibilitychange") ?? []) fn();
+    assert.deepEqual(
+      invokes
+        .filter((c) => c.cmd === "call_set_video_visible")
+        .map((c) => [c.args.visible, c.args.seq]),
+      [
+        [true, 1],
+        [false, 2],
+        [true, 3],
+      ],
+      "visibility updates must carry strictly increasing sequence numbers",
     );
     transport.disconnect();
 
@@ -831,9 +846,9 @@ test("DesktopCallTransport syncs visibility flips during connect/preview boot an
     assert.deepEqual(
       invokes
         .filter((c) => c.cmd === "call_preview_set_visible")
-        .map((c) => [c.args.generation, c.args.visible]),
-      [[12, true]],
-      "visibility flip while call_preview_start was in flight must sync to Rust",
+        .map((c) => [c.args.generation, c.args.visible, c.args.seq]),
+      [[12, true, 1]],
+      "visibility flip while call_preview_start was in flight must sync to Rust with seq=1",
     );
 
     // Flushing rAF sends one call_preview_ack for generation 12.
@@ -855,6 +870,17 @@ test("DesktopCallTransport syncs visibility flips during connect/preview boot an
 
     globalThis.document.hidden = false;
     for (const fn of docListeners.get("visibilitychange") ?? []) fn();
+    assert.deepEqual(
+      invokes
+        .filter((c) => c.cmd === "call_preview_set_visible")
+        .map((c) => [c.args.generation, c.args.visible, c.args.seq]),
+      [
+        [12, true, 1],
+        [12, false, 2],
+        [12, true, 3],
+      ],
+      "preview visibility updates must carry strictly increasing sequence numbers",
+    );
     previewArgs.videoChannel.onmessage(jpeg);
     assert.equal(rafQueue.size, 1);
     preview.stop();

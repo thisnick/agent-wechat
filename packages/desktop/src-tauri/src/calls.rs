@@ -211,8 +211,41 @@ struct PreviewSession {
     task: tauri::async_runtime::JoinHandle<()>,
 }
 
-struct PreviewFlowState {
+struct VisibilityTracker {
     visible: bool,
+    last_seq: u64,
+}
+
+impl VisibilityTracker {
+    fn new(visible: bool) -> Self {
+        Self {
+            visible,
+            last_seq: 0,
+        }
+    }
+
+    fn is_visible(&self) -> bool {
+        self.visible
+    }
+
+    /// Apply a visibility update. When `seq` is provided, stale updates (`seq <= last_seq`)
+    /// are ignored so out-of-order async Tauri invokes cannot leave video stuck hidden.
+    /// Returns `Some(became_visible)` if applied, or `None` if ignored as stale.
+    fn apply(&mut self, visible: bool, seq: Option<u64>) -> Option<bool> {
+        if let Some(seq) = seq {
+            if seq <= self.last_seq {
+                return None;
+            }
+            self.last_seq = seq;
+        }
+        let became_visible = !self.visible && visible;
+        self.visible = visible;
+        Some(became_visible)
+    }
+}
+
+struct PreviewFlowState {
+    visibility: VisibilityTracker,
     in_flight_since: Option<Instant>,
 }
 
@@ -226,7 +259,7 @@ impl PreviewFlowControl {
     fn new(visible: bool) -> Self {
         Self {
             state: std::sync::Mutex::new(PreviewFlowState {
-                visible,
+                visibility: VisibilityTracker::new(visible),
                 in_flight_since: None,
             }),
             notify: Notify::new(),
@@ -240,14 +273,15 @@ impl PreviewFlowControl {
         self.notify.notify_one();
     }
 
-    fn set_visible(&self, visible: bool) {
+    fn set_visible(&self, visible: bool, seq: Option<u64>) {
         let should_wake = if let Ok(mut guard) = self.state.lock() {
-            let became_visible = !guard.visible && visible;
-            guard.visible = visible;
-            if became_visible {
-                guard.in_flight_since = None;
+            match guard.visibility.apply(visible, seq) {
+                Some(true) => {
+                    guard.in_flight_since = None;
+                    true
+                }
+                Some(false) | None => false,
             }
-            became_visible
         } else {
             false
         };
@@ -262,7 +296,7 @@ impl PreviewFlowControl {
         let Ok(mut guard) = self.state.lock() else {
             return false;
         };
-        if !can_dispatch_video_batch(guard.visible, guard.in_flight_since, now) {
+        if !can_dispatch_video_batch(guard.visibility.is_visible(), guard.in_flight_since, now) {
             return false;
         }
         guard.in_flight_since = Some(now);
@@ -279,10 +313,11 @@ impl PreviewFlowControl {
                     return;
                 };
                 let now = Instant::now();
-                if can_dispatch_video_batch(guard.visible, guard.in_flight_since, now) {
+                let visible = guard.visibility.is_visible();
+                if can_dispatch_video_batch(visible, guard.in_flight_since, now) {
                     return;
                 }
-                if guard.visible {
+                if visible {
                     guard.in_flight_since.map(|since| {
                         VIDEO_ACK_TIMEOUT.saturating_sub(now.saturating_duration_since(since))
                     })
@@ -335,6 +370,7 @@ enum ActorRequest {
     VideoFrameAck,
     SetVideoVisible {
         visible: bool,
+        seq: Option<u64>,
     },
 }
 
@@ -931,7 +967,7 @@ async fn run_account_actor(
     let mut owner_tokens: HashMap<String, String> = HashMap::new();
     let mut active_media: Option<ActiveMediaState> = None;
     let mut keyframe_task: Option<PendingKeyframeTask> = None;
-    let mut video_visible = initial_video_visible;
+    let mut video_visibility = VisibilityTracker::new(initial_video_visible);
 
     let mut last_sounding_call_id = sounding_rx
         .borrow_and_update()
@@ -1085,7 +1121,7 @@ async fn run_account_actor(
                                     last_sent_levels: None,
                                     last_local_jpeg: None,
                                     pending_local_jpeg: None,
-                                    video_visible,
+                                    video_visible: video_visibility.is_visible(),
                                     video_in_flight_since: None,
                                 };
                                 if state.camera_enabled && state.video_track_is_active() {
@@ -1254,10 +1290,11 @@ async fn run_account_actor(
                             state.flush_video_frames(&channel, video_channel.as_ref());
                         }
                     }
-                    ActorRequest::SetVideoVisible { visible } => {
-                        video_visible = visible;
+                    ActorRequest::SetVideoVisible { visible, seq } => {
+                        let Some(became_visible) = video_visibility.apply(visible, seq) else {
+                            continue;
+                        };
                         if let Some(state) = active_media.as_mut() {
-                            let became_visible = !state.video_visible && visible;
                             state.video_visible = visible;
                             if became_visible {
                                 state.video_in_flight_since = None;
@@ -1946,10 +1983,11 @@ pub async fn call_preview_set_visible(
     state: State<'_, Desktop>,
     generation: u64,
     visible: bool,
+    seq: Option<u64>,
 ) -> Result<(), String> {
     let guard = state.calls.preview.lock().await;
     if let Some(session) = guard.as_ref().filter(|s| s.generation == generation) {
-        session.flow.set_visible(visible);
+        session.flow.set_visible(visible, seq);
     }
     Ok(())
 }
@@ -2372,10 +2410,11 @@ pub async fn call_set_video_visible(
     connection_id: String,
     account_id: String,
     visible: bool,
+    seq: Option<u64>,
 ) -> Result<(), String> {
     validate_account_id(&account_id)?;
     if let Ok(tx) = state.calls.sender(&connection_id, &account_id).await {
-        let _ = tx.send(ActorRequest::SetVideoVisible { visible });
+        let _ = tx.send(ActorRequest::SetVideoVisible { visible, seq });
     }
     Ok(())
 }
@@ -2771,7 +2810,7 @@ mod tests {
             .unwrap();
 
         // Hiding pauses indefinitely until visible again.
-        flow.set_visible(false);
+        flow.set_visible(false, Some(1));
         assert!(!flow.try_claim_slot(Instant::now()));
         let hidden_waiter = {
             let flow = flow.clone();
@@ -2782,11 +2821,37 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(40)).await;
         assert!(!hidden_waiter.is_finished());
 
-        flow.set_visible(true);
+        flow.set_visible(true, Some(2));
         timeout(Duration::from_millis(200), hidden_waiter)
             .await
             .expect("set_visible(true) should resume preview")
             .unwrap();
         assert!(flow.try_claim_slot(Instant::now()));
+
+        // Out-of-order hide with an older sequence number must be ignored so video cannot freeze.
+        flow.set_visible(false, Some(1));
+        flow.ack();
+        assert!(flow.try_claim_slot(Instant::now()));
+    }
+
+    #[test]
+    fn visibility_tracker_ignores_stale_out_of_order_updates() {
+        let mut tracker = VisibilityTracker::new(true);
+        // Simulate rapid hide (seq=1) -> show (seq=2) arriving in reverse order (seq=2 then seq=1).
+        assert_eq!(tracker.apply(true, Some(2)), Some(false));
+        assert!(tracker.is_visible());
+        assert_eq!(tracker.apply(false, Some(1)), None);
+        assert!(
+            tracker.is_visible(),
+            "stale hide must not overwrite newer show"
+        );
+        // Duplicate seq is also ignored.
+        assert_eq!(tracker.apply(false, Some(2)), None);
+        assert!(tracker.is_visible());
+        // Newer seq=3 applies normally and flips hidden -> visible cleanly on seq=4.
+        assert_eq!(tracker.apply(false, Some(3)), Some(false));
+        assert!(!tracker.is_visible());
+        assert_eq!(tracker.apply(true, Some(4)), Some(true));
+        assert!(tracker.is_visible());
     }
 }

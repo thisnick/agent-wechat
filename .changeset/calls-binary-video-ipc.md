@@ -3,4 +3,4 @@
 "@agent-wechat/client-ui": patch
 ---
 
-Switch desktop call and local preview JPEG IPC to raw binary Tauri channels (`InvokeResponseBody::Raw`) with `document.visibilitychange` pause, strict 1-batch `requestAnimationFrame` ack credit (1500 ms visible stall net), and per-attach generation error gating.
+Reduce desktop video call and camera preview CPU and memory usage by streaming frames over binary IPC and pausing video rendering while the window is hidden or minimized while audio continues playing.
