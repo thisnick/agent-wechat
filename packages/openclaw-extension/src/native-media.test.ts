@@ -415,6 +415,31 @@ test("temporary incoming status GET failures retain the existing download job wi
     assert.ok(!JSON.stringify(result).includes("synthetic"));
   }
 });
+test("a failed download the hub can renew starts one fresh transfer; an old hub's failure stays final", async () => {
+  const failedJob = { id: "failed-download", accountId: "a", kind: "download", state: "failed", phase: "downloading", attempts: 1, cancelRequested: false,
+    retryable: false, reason: "sticker_source_dns_not_public", assetId: "asset", sourceId: null, threadId: null, serverMessageId: null,
+    completedBytes: 0, totalBytes: null, result: null, createdAt: "2026-11-29T12:00:00Z", updatedAt: "2026-11-29T12:00:01Z" } as MediaJob;
+  for (const renewable of [true, false]) {
+    let transfers = 0, downloaded = false;
+    const failed = asset({ kind: "sticker", state: "failed", actualVariant: null, byteLength: null, sha256: null, contentType: null,
+      reason: "sticker_source_dns_not_public", retryable: renewable, jobId: failedJob.id });
+    const client = { mediaAssets: async () => ({ items: [downloaded ? asset({ kind: "sticker", jobId: "fresh-download" }) : failed] }),
+      job: async (_account: string, id: string) => id === failedJob.id ? failedJob : { ...failedJob, id, state: "available", reason: null },
+      transferMedia: async (_account: string, request: any) => {
+        transfers++; assert.equal(request.messageId, "m"); downloaded = true;
+        return { ...failedJob, id: "fresh-download", state: "available", reason: null };
+      },
+      mediaContent: async () => ({ bytes, contentType: "image/gif" }) } as unknown as NativeWeChatClient;
+    const result = await prepareNativeAttachment({ client, account, message: { ...message, type: 47 },
+      core: { channel: { media: { saveMediaBuffer: async () => ({ path: "/managed/sticker.gif" }) } } } });
+    if (renewable) {
+      assert.equal(transfers, 1); assert.equal(result.pending, false); assert.equal(result.mediaPath, "/managed/sticker.gif");
+    } else {
+      assert.equal(transfers, 0); assert.equal(result.pending, false); assert.equal(result.retryable, false);
+      assert.equal(result.reason, "sticker_source_dns_not_public"); assert.equal(result.jobId, failedJob.id);
+    }
+  }
+});
 test("incoming status recovery preserves permanent errors, identity checks and caller scope invalidation", async () => {
   const permanent = new NativeApiError(403, "auth_required", false), unexpected = Error("unexpected status decoder failure");
   for (const failure of [permanent, unexpected]) {

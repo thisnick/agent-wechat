@@ -1664,7 +1664,7 @@
             ]
           },
           "retryable": {
-            "description": "True when asking for the download again can still succeed.",
+            "description": "True when asking for the download again can still succeed. A failed image, voice note or\nsticker is retryable: a new transfer request starts a fresh download.",
             "type": "boolean"
           },
           "sha256": {
@@ -1675,7 +1675,7 @@
             ]
           },
           "state": {
-            "description": "`pending` (not downloaded yet), `available` (downloaded and checked), `expired` (WeChat no\nlonger has it) or `unsupported`.",
+            "description": "`pending` (not downloaded yet, or its download is queued or running), `available`\n(downloaded and checked), `failed` or `cancelled` (its last download ended without bytes),\n`expired` (WeChat no longer has it) or `unsupported`.",
             "type": "string"
           },
           "variant": {

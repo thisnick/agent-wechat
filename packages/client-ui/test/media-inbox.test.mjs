@@ -238,3 +238,29 @@ test("Retry runs a cancelled download again when the hub returns the ended job",
   assert.deepEqual(calls, ["transfer", "retry:job"]);
   assert.equal(model.snapshot().jobs.original.state, "available");
 });
+
+test("an automatic request never reruns a job the hub reports as cancelled", async (t) => {
+  const calls = [];
+  const model = new IncomingMedia(
+    {
+      transferMedia: async () => {
+        calls.push("transfer");
+        return { id: "job", state: "cancelled", retryable: true };
+      },
+      retryJob: async () => {
+        calls.push("retry");
+        return { id: "job", state: "queued" };
+      },
+      mediaAssets: async () => ({ items: [] }),
+    },
+    "a",
+    "m",
+    0,
+  );
+  t.after(() => model.close());
+  // The saved list still says pending, but the job was cancelled meanwhile.
+  model.ensure({ ...asset("standard"), autoDownloadAllowed: true });
+  await tick();
+  await tick();
+  assert.deepEqual(calls, ["transfer"]);
+});

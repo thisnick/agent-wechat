@@ -293,9 +293,9 @@ response CustomSticker.original.preview.filename | string, required | File name 
 response CustomSticker.original.preview.sha256 | string, required | SHA-256 of the preview bytes, as lowercase hex.
 response CustomSticker.original.preview.sourceSha256 | string, required | SHA-256 of the original image bytes this preview was made from.
 response CustomSticker.original.reason | string, required, nullable | Machine-readable code explaining the state, such as `media_expired`. Null when there is nothing to explain.
-response CustomSticker.original.retryable | boolean, required | True when asking for the download again can still succeed.
+response CustomSticker.original.retryable | boolean, required | True when asking for the download again can still succeed. A failed image, voice note or sticker is retryable: a new transfer request starts a fresh download.
 response CustomSticker.original.sha256 | string, required, nullable | SHA-256 of the cached bytes, as lowercase hex. Null until they are cached.
-response CustomSticker.original.state | string, required | `pending` (not downloaded yet), `available` (downloaded and checked), `expired` (WeChat no longer has it) or `unsupported`.
+response CustomSticker.original.state | string, required | `pending` (not downloaded yet, or its download is queued or running), `available` (downloaded and checked), `failed` or `cancelled` (its last download ended without bytes), `expired` (WeChat no longer has it) or `unsupported`.
 response CustomSticker.original.variant | string, required, values best|thumbnail|standard|original|normal|encoded | Which copy this is, as advertised by the message.
 response CustomStickerList | object | Saved membership and order read from one profile snapshot.
 response CustomStickerList.freshness | string, required | Origin of the observation, currently `profile`.
@@ -327,9 +327,9 @@ response CustomStickerList.items[].original.preview.filename | string, required 
 response CustomStickerList.items[].original.preview.sha256 | string, required | SHA-256 of the preview bytes, as lowercase hex.
 response CustomStickerList.items[].original.preview.sourceSha256 | string, required | SHA-256 of the original image bytes this preview was made from.
 response CustomStickerList.items[].original.reason | string, required, nullable | Machine-readable code explaining the state, such as `media_expired`. Null when there is nothing to explain.
-response CustomStickerList.items[].original.retryable | boolean, required | True when asking for the download again can still succeed.
+response CustomStickerList.items[].original.retryable | boolean, required | True when asking for the download again can still succeed. A failed image, voice note or sticker is retryable: a new transfer request starts a fresh download.
 response CustomStickerList.items[].original.sha256 | string, required, nullable | SHA-256 of the cached bytes, as lowercase hex. Null until they are cached.
-response CustomStickerList.items[].original.state | string, required | `pending` (not downloaded yet), `available` (downloaded and checked), `expired` (WeChat no longer has it) or `unsupported`.
+response CustomStickerList.items[].original.state | string, required | `pending` (not downloaded yet, or its download is queued or running), `available` (downloaded and checked), `failed` or `cancelled` (its last download ended without bytes), `expired` (WeChat no longer has it) or `unsupported`.
 response CustomStickerList.items[].original.variant | string, required, values best|thumbnail|standard|original|normal|encoded | Which copy this is, as advertised by the message.
 response CustomStickerList.revision | string, required | Ordered-identity digest, returned as the HTTP entity tag.
 response MediaAsset | object | One copy of a message's attachment, and whether its bytes have been downloaded and checked.
@@ -356,9 +356,9 @@ response MediaAsset.preview.filename | string, required | File name of the previ
 response MediaAsset.preview.sha256 | string, required | SHA-256 of the preview bytes, as lowercase hex.
 response MediaAsset.preview.sourceSha256 | string, required | SHA-256 of the original image bytes this preview was made from.
 response MediaAsset.reason | string, required, nullable | Machine-readable code explaining the state, such as `media_expired`. Null when there is nothing to explain.
-response MediaAsset.retryable | boolean, required | True when asking for the download again can still succeed.
+response MediaAsset.retryable | boolean, required | True when asking for the download again can still succeed. A failed image, voice note or sticker is retryable: a new transfer request starts a fresh download.
 response MediaAsset.sha256 | string, required, nullable | SHA-256 of the cached bytes, as lowercase hex. Null until they are cached.
-response MediaAsset.state | string, required | `pending` (not downloaded yet), `available` (downloaded and checked), `expired` (WeChat no longer has it) or `unsupported`.
+response MediaAsset.state | string, required | `pending` (not downloaded yet, or its download is queued or running), `available` (downloaded and checked), `failed` or `cancelled` (its last download ended without bytes), `expired` (WeChat no longer has it) or `unsupported`.
 response MediaAsset.variant | string, required, values best|thumbnail|standard|original|normal|encoded | Which copy this is, as advertised by the message.
 response MediaJob | object | A background media or sticker operation, with its progress and outcome.
 response MediaJob.accountId | string, required | ID of the account the job belongs to.
@@ -704,9 +704,9 @@ response NativeMediaBatch.items[].assets[].preview.filename | string, required |
 response NativeMediaBatch.items[].assets[].preview.sha256 | string, required | SHA-256 of the preview bytes, as lowercase hex.
 response NativeMediaBatch.items[].assets[].preview.sourceSha256 | string, required | SHA-256 of the original image bytes this preview was made from.
 response NativeMediaBatch.items[].assets[].reason | string, required, nullable | Machine-readable code explaining the state, such as `media_expired`. Null when there is nothing to explain.
-response NativeMediaBatch.items[].assets[].retryable | boolean, required | True when asking for the download again can still succeed.
+response NativeMediaBatch.items[].assets[].retryable | boolean, required | True when asking for the download again can still succeed. A failed image, voice note or sticker is retryable: a new transfer request starts a fresh download.
 response NativeMediaBatch.items[].assets[].sha256 | string, required, nullable | SHA-256 of the cached bytes, as lowercase hex. Null until they are cached.
-response NativeMediaBatch.items[].assets[].state | string, required | `pending` (not downloaded yet), `available` (downloaded and checked), `expired` (WeChat no longer has it) or `unsupported`.
+response NativeMediaBatch.items[].assets[].state | string, required | `pending` (not downloaded yet, or its download is queued or running), `available` (downloaded and checked), `failed` or `cancelled` (its last download ended without bytes), `expired` (WeChat no longer has it) or `unsupported`.
 response NativeMediaBatch.items[].assets[].variant | string, required, values best|thumbnail|standard|original|normal|encoded | Which copy this is, as advertised by the message.
 response NativeMediaBatch.items[].error | string, required, nullable | Error code when this message's attachments could not be listed, otherwise null.
 response NativeMediaBatch.items[].messageId | string, required | ID of the message that was looked up.
@@ -1228,9 +1228,9 @@ response StickerPack.cover.preview.filename | string, required | File name of th
 response StickerPack.cover.preview.sha256 | string, required | SHA-256 of the preview bytes, as lowercase hex.
 response StickerPack.cover.preview.sourceSha256 | string, required | SHA-256 of the original image bytes this preview was made from.
 response StickerPack.cover.reason | string, required, nullable | Machine-readable code explaining the state, such as `media_expired`. Null when there is nothing to explain.
-response StickerPack.cover.retryable | boolean, required | True when asking for the download again can still succeed.
+response StickerPack.cover.retryable | boolean, required | True when asking for the download again can still succeed. A failed image, voice note or sticker is retryable: a new transfer request starts a fresh download.
 response StickerPack.cover.sha256 | string, required, nullable | SHA-256 of the cached bytes, as lowercase hex. Null until they are cached.
-response StickerPack.cover.state | string, required | `pending` (not downloaded yet), `available` (downloaded and checked), `expired` (WeChat no longer has it) or `unsupported`.
+response StickerPack.cover.state | string, required | `pending` (not downloaded yet, or its download is queued or running), `available` (downloaded and checked), `failed` or `cancelled` (its last download ended without bytes), `expired` (WeChat no longer has it) or `unsupported`.
 response StickerPack.cover.variant | string, required, values best|thumbnail|standard|original|normal|encoded | Which copy this is, as advertised by the message.
 response StickerPack.description | string, required, nullable | Optional official display description.
 response StickerPack.eligible | boolean, required, nullable | Whether this remote observation is in the validated eligible-free class. Null means eligibility has not been established by this view.
@@ -1258,9 +1258,9 @@ response StickerPack.icon.preview.filename | string, required | File name of the
 response StickerPack.icon.preview.sha256 | string, required | SHA-256 of the preview bytes, as lowercase hex.
 response StickerPack.icon.preview.sourceSha256 | string, required | SHA-256 of the original image bytes this preview was made from.
 response StickerPack.icon.reason | string, required, nullable | Machine-readable code explaining the state, such as `media_expired`. Null when there is nothing to explain.
-response StickerPack.icon.retryable | boolean, required | True when asking for the download again can still succeed.
+response StickerPack.icon.retryable | boolean, required | True when asking for the download again can still succeed. A failed image, voice note or sticker is retryable: a new transfer request starts a fresh download.
 response StickerPack.icon.sha256 | string, required, nullable | SHA-256 of the cached bytes, as lowercase hex. Null until they are cached.
-response StickerPack.icon.state | string, required | `pending` (not downloaded yet), `available` (downloaded and checked), `expired` (WeChat no longer has it) or `unsupported`.
+response StickerPack.icon.state | string, required | `pending` (not downloaded yet, or its download is queued or running), `available` (downloaded and checked), `failed` or `cancelled` (its last download ended without bytes), `expired` (WeChat no longer has it) or `unsupported`.
 response StickerPack.icon.variant | string, required, values best|thumbnail|standard|original|normal|encoded | Which copy this is, as advertised by the message.
 response StickerPack.id | string, required | Official product identity.
 response StickerPack.membership | string, required | `added` or `not_added`, derived from the canonical account profile.
@@ -1295,9 +1295,9 @@ response StickerPackList.items[].cover.preview.filename | string, required | Fil
 response StickerPackList.items[].cover.preview.sha256 | string, required | SHA-256 of the preview bytes, as lowercase hex.
 response StickerPackList.items[].cover.preview.sourceSha256 | string, required | SHA-256 of the original image bytes this preview was made from.
 response StickerPackList.items[].cover.reason | string, required, nullable | Machine-readable code explaining the state, such as `media_expired`. Null when there is nothing to explain.
-response StickerPackList.items[].cover.retryable | boolean, required | True when asking for the download again can still succeed.
+response StickerPackList.items[].cover.retryable | boolean, required | True when asking for the download again can still succeed. A failed image, voice note or sticker is retryable: a new transfer request starts a fresh download.
 response StickerPackList.items[].cover.sha256 | string, required, nullable | SHA-256 of the cached bytes, as lowercase hex. Null until they are cached.
-response StickerPackList.items[].cover.state | string, required | `pending` (not downloaded yet), `available` (downloaded and checked), `expired` (WeChat no longer has it) or `unsupported`.
+response StickerPackList.items[].cover.state | string, required | `pending` (not downloaded yet, or its download is queued or running), `available` (downloaded and checked), `failed` or `cancelled` (its last download ended without bytes), `expired` (WeChat no longer has it) or `unsupported`.
 response StickerPackList.items[].cover.variant | string, required, values best|thumbnail|standard|original|normal|encoded | Which copy this is, as advertised by the message.
 response StickerPackList.items[].description | string, required, nullable | Optional official display description.
 response StickerPackList.items[].eligible | boolean, required, nullable | Whether this remote observation is in the validated eligible-free class. Null means eligibility has not been established by this view.
@@ -1325,9 +1325,9 @@ response StickerPackList.items[].icon.preview.filename | string, required | File
 response StickerPackList.items[].icon.preview.sha256 | string, required | SHA-256 of the preview bytes, as lowercase hex.
 response StickerPackList.items[].icon.preview.sourceSha256 | string, required | SHA-256 of the original image bytes this preview was made from.
 response StickerPackList.items[].icon.reason | string, required, nullable | Machine-readable code explaining the state, such as `media_expired`. Null when there is nothing to explain.
-response StickerPackList.items[].icon.retryable | boolean, required | True when asking for the download again can still succeed.
+response StickerPackList.items[].icon.retryable | boolean, required | True when asking for the download again can still succeed. A failed image, voice note or sticker is retryable: a new transfer request starts a fresh download.
 response StickerPackList.items[].icon.sha256 | string, required, nullable | SHA-256 of the cached bytes, as lowercase hex. Null until they are cached.
-response StickerPackList.items[].icon.state | string, required | `pending` (not downloaded yet), `available` (downloaded and checked), `expired` (WeChat no longer has it) or `unsupported`.
+response StickerPackList.items[].icon.state | string, required | `pending` (not downloaded yet, or its download is queued or running), `available` (downloaded and checked), `failed` or `cancelled` (its last download ended without bytes), `expired` (WeChat no longer has it) or `unsupported`.
 response StickerPackList.items[].icon.variant | string, required, values best|thumbnail|standard|original|normal|encoded | Which copy this is, as advertised by the message.
 response StickerPackList.items[].id | string, required | Official product identity.
 response StickerPackList.items[].membership | string, required | `added` or `not_added`, derived from the canonical account profile.
@@ -1363,9 +1363,9 @@ response StickerPackSticker.original.preview.filename | string, required | File 
 response StickerPackSticker.original.preview.sha256 | string, required | SHA-256 of the preview bytes, as lowercase hex.
 response StickerPackSticker.original.preview.sourceSha256 | string, required | SHA-256 of the original image bytes this preview was made from.
 response StickerPackSticker.original.reason | string, required, nullable | Machine-readable code explaining the state, such as `media_expired`. Null when there is nothing to explain.
-response StickerPackSticker.original.retryable | boolean, required | True when asking for the download again can still succeed.
+response StickerPackSticker.original.retryable | boolean, required | True when asking for the download again can still succeed. A failed image, voice note or sticker is retryable: a new transfer request starts a fresh download.
 response StickerPackSticker.original.sha256 | string, required, nullable | SHA-256 of the cached bytes, as lowercase hex. Null until they are cached.
-response StickerPackSticker.original.state | string, required | `pending` (not downloaded yet), `available` (downloaded and checked), `expired` (WeChat no longer has it) or `unsupported`.
+response StickerPackSticker.original.state | string, required | `pending` (not downloaded yet, or its download is queued or running), `available` (downloaded and checked), `failed` or `cancelled` (its last download ended without bytes), `expired` (WeChat no longer has it) or `unsupported`.
 response StickerPackSticker.original.variant | string, required, values best|thumbnail|standard|original|normal|encoded | Which copy this is, as advertised by the message.
 response StickerPackSticker.packId | string, required | Product identity.
 response StickerPackSticker.thumbnail | object, required, nullable | Thumbnail metadata and authenticated media reference, when indexed.
@@ -1392,9 +1392,9 @@ response StickerPackSticker.thumbnail.preview.filename | string, required | File
 response StickerPackSticker.thumbnail.preview.sha256 | string, required | SHA-256 of the preview bytes, as lowercase hex.
 response StickerPackSticker.thumbnail.preview.sourceSha256 | string, required | SHA-256 of the original image bytes this preview was made from.
 response StickerPackSticker.thumbnail.reason | string, required, nullable | Machine-readable code explaining the state, such as `media_expired`. Null when there is nothing to explain.
-response StickerPackSticker.thumbnail.retryable | boolean, required | True when asking for the download again can still succeed.
+response StickerPackSticker.thumbnail.retryable | boolean, required | True when asking for the download again can still succeed. A failed image, voice note or sticker is retryable: a new transfer request starts a fresh download.
 response StickerPackSticker.thumbnail.sha256 | string, required, nullable | SHA-256 of the cached bytes, as lowercase hex. Null until they are cached.
-response StickerPackSticker.thumbnail.state | string, required | `pending` (not downloaded yet), `available` (downloaded and checked), `expired` (WeChat no longer has it) or `unsupported`.
+response StickerPackSticker.thumbnail.state | string, required | `pending` (not downloaded yet, or its download is queued or running), `available` (downloaded and checked), `failed` or `cancelled` (its last download ended without bytes), `expired` (WeChat no longer has it) or `unsupported`.
 response StickerPackSticker.thumbnail.variant | string, required, values best|thumbnail|standard|original|normal|encoded | Which copy this is, as advertised by the message.
 response StickerPackStickers | object | Complete supplied pack items, with no acquisition started by the read.
 response StickerPackStickers.items | array of object, required | Ordered pack contents.
@@ -1427,9 +1427,9 @@ response StickerPackStickers.items[].original.preview.filename | string, require
 response StickerPackStickers.items[].original.preview.sha256 | string, required | SHA-256 of the preview bytes, as lowercase hex.
 response StickerPackStickers.items[].original.preview.sourceSha256 | string, required | SHA-256 of the original image bytes this preview was made from.
 response StickerPackStickers.items[].original.reason | string, required, nullable | Machine-readable code explaining the state, such as `media_expired`. Null when there is nothing to explain.
-response StickerPackStickers.items[].original.retryable | boolean, required | True when asking for the download again can still succeed.
+response StickerPackStickers.items[].original.retryable | boolean, required | True when asking for the download again can still succeed. A failed image, voice note or sticker is retryable: a new transfer request starts a fresh download.
 response StickerPackStickers.items[].original.sha256 | string, required, nullable | SHA-256 of the cached bytes, as lowercase hex. Null until they are cached.
-response StickerPackStickers.items[].original.state | string, required | `pending` (not downloaded yet), `available` (downloaded and checked), `expired` (WeChat no longer has it) or `unsupported`.
+response StickerPackStickers.items[].original.state | string, required | `pending` (not downloaded yet, or its download is queued or running), `available` (downloaded and checked), `failed` or `cancelled` (its last download ended without bytes), `expired` (WeChat no longer has it) or `unsupported`.
 response StickerPackStickers.items[].original.variant | string, required, values best|thumbnail|standard|original|normal|encoded | Which copy this is, as advertised by the message.
 response StickerPackStickers.items[].packId | string, required | Product identity.
 response StickerPackStickers.items[].thumbnail | object, required, nullable | Thumbnail metadata and authenticated media reference, when indexed.
@@ -1456,9 +1456,9 @@ response StickerPackStickers.items[].thumbnail.preview.filename | string, requir
 response StickerPackStickers.items[].thumbnail.preview.sha256 | string, required | SHA-256 of the preview bytes, as lowercase hex.
 response StickerPackStickers.items[].thumbnail.preview.sourceSha256 | string, required | SHA-256 of the original image bytes this preview was made from.
 response StickerPackStickers.items[].thumbnail.reason | string, required, nullable | Machine-readable code explaining the state, such as `media_expired`. Null when there is nothing to explain.
-response StickerPackStickers.items[].thumbnail.retryable | boolean, required | True when asking for the download again can still succeed.
+response StickerPackStickers.items[].thumbnail.retryable | boolean, required | True when asking for the download again can still succeed. A failed image, voice note or sticker is retryable: a new transfer request starts a fresh download.
 response StickerPackStickers.items[].thumbnail.sha256 | string, required, nullable | SHA-256 of the cached bytes, as lowercase hex. Null until they are cached.
-response StickerPackStickers.items[].thumbnail.state | string, required | `pending` (not downloaded yet), `available` (downloaded and checked), `expired` (WeChat no longer has it) or `unsupported`.
+response StickerPackStickers.items[].thumbnail.state | string, required | `pending` (not downloaded yet, or its download is queued or running), `available` (downloaded and checked), `failed` or `cancelled` (its last download ended without bytes), `expired` (WeChat no longer has it) or `unsupported`.
 response StickerPackStickers.items[].thumbnail.variant | string, required, values best|thumbnail|standard|original|normal|encoded | Which copy this is, as advertised by the message.
 response StickerPackStickers.packId | string, required | Product identity.
 response StorageUsage | object | Size of an account sidecar and the unresolved work that keeps records whole.

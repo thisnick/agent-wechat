@@ -244,6 +244,10 @@ async function prepareNativeAttachmentInput(params: NativePrepareMediaParams): P
     assets = await scopedAssets(); asset = select(assets, message.type, quality);
     if (!asset && transferCandidate()?.state === "recalled") return { body: "[Message recalled]", pending: false, retryable: false, reason: "message_recalled" };
     if (!asset && ["queued", "running"].includes(job.state)) return { body: `[${attachmentKind} pending]`, pending: true, jobId: job.id, retryable: true };
+    // The hub marks a failed download it can renew as a retryable asset; a new
+    // transfer request below starts a fresh attempt instead of reporting the old job.
+    const known = assets.find(value => value.id === initialCandidate.id);
+    if (!asset && job.state === "failed" && known?.state === "failed" && known.retryable) job = undefined;
   }
   if (!asset && !job && params.download !== false && !["expired", "unsupported", "recalled"].includes(transferCandidate()?.state ?? "")) {
     await authorize();
