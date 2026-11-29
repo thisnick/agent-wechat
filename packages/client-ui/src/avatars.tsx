@@ -1,9 +1,30 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { memo, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Connection } from "./connection.ts";
 import type { NativeThreadAvatarMember } from "@agent-wechat/shared";
 import { Avatar, Icon } from "./ui.tsx";
 
-export function ConversationAvatar({
+const visibilityListeners = new WeakMap<Element, (visible: boolean) => void>();
+let visibilityObserver: IntersectionObserver | undefined;
+
+function observeAvatar(target: Element, listener: (visible: boolean) => void) {
+  // Also expand nested scroll clips on browsers that support scrollMargin.
+  const margins = { rootMargin: "160px 0px", scrollMargin: "160px 0px" };
+  const observer = (visibilityObserver ??= new IntersectionObserver(
+    (entries) => {
+      for (const { target, isIntersecting, intersectionRatio } of entries)
+        visibilityListeners.get(target)?.(isIntersecting && intersectionRatio > 0);
+    },
+    margins,
+  ));
+  visibilityListeners.set(target, listener);
+  observer.observe(target);
+  return () => {
+    visibilityListeners.delete(target);
+    observer.unobserve(target);
+  };
+}
+
+export const ConversationAvatar = memo(function ConversationAvatar({
   connection,
   account,
   username,
@@ -59,7 +80,7 @@ export function ConversationAvatar({
       )}
     </span>
   );
-}
+});
 
 function RoomAvatar({
   connection,
@@ -82,7 +103,7 @@ function RoomAvatar({
   );
 }
 
-export function HubAvatar({
+export const HubAvatar = memo(function HubAvatar({
   connection,
   account,
   username,
@@ -95,7 +116,7 @@ export function HubAvatar({
 }) {
   const { element, url } = useHubAvatar(connection, account, username);
   return <Avatar ref={element} name={name} src={url} />;
-}
+});
 
 function useHubAvatar(
   connection: Connection,
@@ -105,30 +126,38 @@ function useHubAvatar(
   const cache = connection.avatars;
   const opening = useSyncExternalStore(
     connection.session.subscribe,
-    connection.session.snapshot,
-  ).opening;
+    () => connection.session.snapshot().opening,
+  );
   const [visible, setVisible] = useState(false);
   const element = useRef<HTMLSpanElement>(null);
-  const url = useSyncExternalStore(cache.subscribe, () =>
+  const openingWhilePinned = useRef(false);
+  const subscribe = useCallback(
+    (listener: () => void) => cache.subscribeKey(account, username ?? "", listener),
+    [cache, account, username],
+  );
+  const url = useSyncExternalStore(subscribe, () =>
     cache.get(account, username ?? ""),
   );
+  const hasUsername = !!username;
   useEffect(() => {
-    if (!username) return;
+    if (!hasUsername) {
+      setVisible(false);
+      return;
+    }
     const target = element.current;
-    if (!target) return;
-    const observer = new IntersectionObserver((entries) => {
-      setVisible(
-        entries.some(
-          (entry) => entry.isIntersecting && entry.intersectionRatio > 0,
-        ),
-      );
-    });
-    observer.observe(target);
-    return () => observer.disconnect();
-  }, [cache, account, username]);
+    if (target) return observeAvatar(target, setVisible);
+  }, [hasUsername]);
   useEffect(() => {
     if (!username || !visible) return;
+    openingWhilePinned.current = false;
     return cache.show(account, username);
+  }, [cache, account, username, visible]);
+  useEffect(() => {
+    if (!username || !visible) return;
+    // show() already ensures on a new pin; retry only when an existing pin's opening ends.
+    if (openingWhilePinned.current && !opening)
+      void cache.ensure(account, username, true);
+    openingWhilePinned.current = opening;
   }, [cache, account, username, visible, opening]);
   return { element, url };
 }

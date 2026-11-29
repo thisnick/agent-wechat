@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { resolveObjectURL } from "node:buffer";
+import { IDBFactory } from "fake-indexeddb";
 import { AvatarCache } from "../src/avatar-cache.ts";
+import { BrowserCache } from "../src/browser-cache.ts";
 import { NativeApiError } from "@agent-wechat/shared";
 const response = (text) => ({
   bytes: new TextEncoder().encode(text),
@@ -12,6 +15,14 @@ const deferred = () => {
     resolve = done;
   });
   return { promise, resolve };
+};
+const persistentAvatarStore = (t) => {
+  const cache = new BrowserCache("https://hub.test", "hub", {
+    factory: new IDBFactory(),
+    broadcast: false,
+  });
+  t.after(() => cache.close());
+  return cache;
 };
 test("avatar cache shares requests within an account and keeps account bytes separate", async (t) => {
   let calls = 0;
@@ -229,4 +240,144 @@ test("read-open admission pauses avatar refreshes while retaining visible cached
   await cache.ensure("a", "member", true);
   assert.equal(downloads, 1);
   hide();
+});
+
+test("temporary cached-avatar failure retries after the short backoff", async (t) => {
+  let now = 100_000;
+  let reads = 0;
+  const cache = new AvatarCache({
+    avatar: async () => {
+      if (++reads === 1) throw new Error("transient");
+      return response("photo");
+    },
+  }, () => now);
+  t.after(() => cache.close());
+  await cache.ensure("a", "peer");
+  await cache.ensure("a", "peer");
+  assert.equal(reads, 1);
+  now += 10_000;
+  await cache.ensure("a", "peer");
+  assert.equal(reads, 2);
+  assert.ok(cache.get("a", "peer"));
+});
+
+test("idle avatar URLs are evicted while visible avatars stay pinned", async (t) => {
+  const cache = new AvatarCache({
+    avatar: async (_account, username) => response(username),
+  }, undefined, undefined, undefined, 2);
+  t.after(() => cache.close());
+  await cache.load("a", "visible");
+  const release = cache.show("a", "visible");
+  const visibleUrl = cache.get("a", "visible");
+  await cache.load("a", "idle-1");
+  await cache.load("a", "idle-2");
+  assert.equal(cache.get("a", "visible"), visibleUrl);
+  assert.equal(cache.get("a", "idle-1"), "");
+  assert.ok(cache.get("a", "idle-2"));
+  release();
+});
+
+test("avatar key listeners see only their key's changes and their account's clear", async (t) => {
+  const cache = new AvatarCache({
+    avatar: async (_account, username) => response(username),
+  }, undefined, undefined, undefined, 2);
+  t.after(() => cache.close());
+  const notifications = [];
+  const listen = (account, user) => cache.subscribeKey(account, user, () => {
+    notifications.push([account, user, Boolean(cache.get(account, user))]);
+  });
+  const stopMei = listen("a", "mei");
+  const stopOther = listen("a", "other");
+  const stopOtherAccount = listen("b", "mei");
+  const unsubscribed = t.mock.fn();
+  cache.subscribeKey("a", "mei", unsubscribed)();
+
+  await cache.load("a", "mei");
+  assert.deepEqual(notifications.splice(0), [["a", "mei", true]]);
+  await cache.load("a", "other");
+  assert.deepEqual(notifications.splice(0), [["a", "other", true]]);
+  await cache.load("b", "mei");
+  assert.deepEqual(notifications.splice(0), [["a", "mei", false], ["b", "mei", true]]);
+
+  stopMei();
+  cache.clear("a");
+  assert.deepEqual(notifications.splice(0), [["a", "other", false]]);
+  assert.ok(cache.get("b", "mei"));
+
+  stopOther();
+  stopOtherAccount();
+  await cache.load("a", "mei");
+  cache.clear("a");
+  cache.clear("b");
+  assert.deepEqual(notifications, []);
+  assert.equal(unsubscribed.mock.callCount(), 0);
+});
+
+test("releasing a visible avatar evicts and revokes its URL, and return reloads it immediately", async (t) => {
+  const reads = [];
+  const cache = new AvatarCache({
+    avatar: async (_account, username) => {
+      reads.push(username);
+      return response(username);
+    },
+  }, () => 1000, undefined, persistentAvatarStore(t), 1);
+  t.after(() => cache.close());
+
+  const releasePrevious = cache.show("a", "previous");
+  await cache.ensure("a", "previous", true);
+  const previousUrl = cache.get("a", "previous");
+  const releaseCurrent = cache.show("a", "current");
+  await cache.ensure("a", "current", true);
+  const currentUrl = cache.get("a", "current");
+  assert.ok(currentUrl);
+  assert.equal(cache.get("a", "previous"), previousUrl);
+  assert.ok(resolveObjectURL(previousUrl));
+
+  releasePrevious();
+  assert.equal(cache.get("a", "previous"), "");
+  assert.equal(resolveObjectURL(previousUrl), undefined);
+  assert.equal(cache.get("a", "current"), currentUrl);
+
+  const releaseReturned = cache.show("a", "previous");
+  await cache.ensure("a", "previous", true);
+  const returnedUrl = cache.get("a", "previous");
+  assert.notEqual(returnedUrl, previousUrl);
+  assert.equal(await resolveObjectURL(returnedUrl)?.text(), "previous");
+  assert.deepEqual(reads, ["previous", "current"]);
+  releaseCurrent();
+  releaseReturned();
+});
+
+test("evicting a stale avatar preserves the cooldown after a failed refresh", async (t) => {
+  const hour = 3_600_000;
+  let now = hour + 1000;
+  let refreshes = 0;
+  const persistent = persistentAvatarStore(t);
+  persistent.saveBlob("avatars", "a", "stale", {
+    blob: new Blob(["stale"], { type: "image/png" }),
+    checkedAt: 1,
+    refreshedAt: 1,
+  });
+  const cache = new AvatarCache({
+    avatar: async (_account, username) => response(username),
+    refreshAvatar: async () => {
+      refreshes++;
+      return { id: "refresh" };
+    },
+    operation: async () => ({ state: "failed" }),
+  }, () => now, undefined, persistent, 1);
+  t.after(() => cache.close());
+
+  await cache.ensure("a", "stale");
+  assert.equal(refreshes, 1);
+  await cache.load("a", "other");
+  assert.equal(cache.get("a", "stale"), "");
+
+  now += hour - 1;
+  await cache.ensure("a", "stale");
+  assert.ok(cache.get("a", "stale"));
+  assert.equal(refreshes, 1);
+  now++;
+  await cache.ensure("a", "stale");
+  assert.equal(refreshes, 2);
 });
