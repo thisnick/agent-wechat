@@ -649,6 +649,7 @@ impl Core {
                 .account_settings(account)?
                 .auto_download_max_bytes,
         ));
+        report_renewal(&mut asset);
         Ok(asset)
     }
     pub fn media_content(&self, account: &str, id: &str) -> Result<MediaContent> {
@@ -1284,6 +1285,7 @@ impl Core {
             self.authorize_media_record(account, &self.store.media_asset(account, &id)?)?;
             asset.advertised_byte_length = automatic::advertised_length(&plan);
             asset.auto_download_allowed = Some(automatic::allowed(&asset, limit));
+            report_renewal(&mut asset);
             out.push(asset);
         }
         Ok(out)
@@ -1399,7 +1401,7 @@ impl Core {
                 )?;
             }
         }
-        if is_channels || matches!(asset.kind, MediaKind::Voice | MediaKind::Image) {
+        if is_channels || renews_failed_download(asset.kind) {
             while let Ok(previous) = self.store.media_job_by_key(account, &key) {
                 let renewable = if is_channels {
                     match previous.state.as_str() {
@@ -1408,10 +1410,10 @@ impl Core {
                         _ => false,
                     }
                 } else {
-                    // Explicit voice or image re-download starts a fresh job when the prior
-                    // attempt failed (e.g. after upgrading past a strict HEIC original failure
-                    // or transient server drift), while keeping cancelled jobs respected so
-                    // automatic downloads do not restart them.
+                    // Explicit voice, image or sticker re-download starts a fresh job when the
+                    // prior attempt failed (e.g. after upgrading past a strict HEIC original
+                    // failure, a DNS fix or transient server drift), while keeping cancelled
+                    // jobs respected so automatic downloads do not restart them.
                     previous.state == "failed"
                 };
                 if !renewable {
@@ -3206,6 +3208,21 @@ fn received_video_variant(
     (ordinary || observed_normal).then_some(variant)
 }
 
+/// Kinds whose failed download is replaced by a fresh job when the download is requested again
+/// (see `start_media_transfer`). A failed asset of these kinds reports `retryable`.
+fn renews_failed_download(kind: MediaKind) -> bool {
+    matches!(
+        kind,
+        MediaKind::Image | MediaKind::Voice | MediaKind::Sticker
+    )
+}
+/// The stored asset mirrors its job's retryability. A new request can still renew a failed
+/// download of a renewable kind, so the API reports it as retryable.
+fn report_renewal(asset: &mut MediaAsset) {
+    if asset.state == "failed" && renews_failed_download(asset.kind) {
+        asset.retryable = true;
+    }
+}
 fn select_asset(mut assets: Vec<MediaAsset>, quality: MediaVariant) -> Result<MediaAsset> {
     if quality != MediaVariant::Best {
         return assets

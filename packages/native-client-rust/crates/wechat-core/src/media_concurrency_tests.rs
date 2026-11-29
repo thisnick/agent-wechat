@@ -12,6 +12,10 @@ pub(super) struct PausedDownloads {
     channels_replies: Mutex<Vec<std::result::Result<Vec<u8>, String>>>,
     /// Open unless a test holds Channels fetches to observe an in-flight job.
     channels_open: (Mutex<bool>, Condvar),
+    sticker_count: AtomicUsize,
+    /// Replies for type-47 sticker fetches, last first. An empty list returns
+    /// a valid one-frame GIF.
+    sticker_replies: Mutex<Vec<std::result::Result<(), String>>>,
 }
 impl PausedDownloads {
     /// Keep the next Channels fetch running until `release_channels`, so a
@@ -72,6 +76,23 @@ impl Upstream for Arc<PausedDownloads> {
             },
             bytes,
         })
+    }
+    fn download_sticker(
+        &self,
+        _: &mut wechat_protocol::AccountState,
+        _: &StickerDescriptor,
+        progress: crate::upstream::media::Progress<'_>,
+    ) -> Result<(Vec<u8>, wechat_protocol::media::ImageInspection)> {
+        self.sticker_count.fetch_add(1, Ordering::SeqCst);
+        if let Some(reply) = self.sticker_replies.lock().unwrap().pop() {
+            reply.map_err(|code| anyhow::anyhow!(code))?;
+        }
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(2, 2).write_to(&mut bytes, image::ImageFormat::Gif)?;
+        let bytes = bytes.into_inner();
+        progress(bytes.len() as u64, Some(bytes.len() as u64))?;
+        let inspection = wechat_protocol::media::inspect_image(&bytes)?;
+        Ok((bytes, inspection))
     }
 }
 impl MediaTransport for PausedCdn {
@@ -158,6 +179,8 @@ pub(super) fn fixture() -> (
         channels_count: AtomicUsize::new(0),
         channels_replies: Mutex::new(Vec::new()),
         channels_open: (Mutex::new(true), Condvar::new()),
+        sticker_count: AtomicUsize::new(0),
+        sticker_replies: Mutex::new(Vec::new()),
     });
     Arc::get_mut(&mut Arc::get_mut(&mut core).unwrap().shared)
         .unwrap()
@@ -702,4 +725,216 @@ async fn channels_failures_publish_nothing_and_a_new_request_resolves_again() {
     assert_eq!(wait_for_job(&core, &again.id).await, "available");
     assert_eq!(upstream.channels_count.load(Ordering::SeqCst), 4);
     assert_eq!(core.media_content("one", &video.id).unwrap().bytes, bytes);
+}
+
+/// Store one received type-47 sticker in a group, as a personal WeChat user sends it.
+fn insert_sticker(tmp: &tempfile::TempDir) -> String {
+    use md5::Digest;
+    let db = rusqlite::Connection::open(tmp.path().join("account/db_storage/message/message_0.db"))
+        .unwrap();
+    let password = [42u8; 32];
+    assert_eq!(
+        unsafe { rusqlite::ffi::sqlite3_key(db.handle(), password.as_ptr().cast(), 32) },
+        0
+    );
+    db.execute_batch("PRAGMA cipher_compatibility=4;PRAGMA cipher_page_size=4096;PRAGMA kdf_iter=256000; INSERT INTO Name2Id(rowid,user_name,is_session)VALUES(1,'room@chatroom',1),(2,'sender',0);").unwrap();
+    let table = format!("Msg_{:x}", md5::Md5::digest(b"room@chatroom"));
+    db.execute_batch(&format!("CREATE TABLE {table}(local_id INTEGER PRIMARY KEY,server_id INTEGER,local_type INTEGER,create_time INTEGER,real_sender_id INTEGER,message_content TEXT,source TEXT,WCDB_CT_message_content INTEGER,WCDB_CT_source INTEGER)")).unwrap();
+    let xml = "sender:\n<msg><emoji fromusername=\"sender\" tousername=\"room@chatroom\" type=\"2\" md5=\"0123456789abcdef0123456789abcdef\" len=\"4843\" cdnurl=\"http://wxapp.tc.qq.com/262/20304/stodownload?m=0123456789abcdef0123456789abcdef\" width=\"96\" height=\"96\"></emoji></msg>";
+    db.execute(
+        &format!("INSERT INTO {table} VALUES(1,1,47,1,2,?1,'',0,0)"),
+        rusqlite::params![xml],
+    )
+    .unwrap();
+    crate::message_id(&wechat_profile::SourceMessageId {
+        database: "message/message_0.db".into(),
+        table,
+        local_id: "1".into(),
+    })
+    .unwrap()
+}
+
+/// Issue #800: a type-47 sticker reads as `pending` with `actualVariant: null`
+/// and no `reason` for as long as its job waits for a download slot. Each
+/// account runs at most two downloads at once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sticker_stays_pending_while_both_download_slots_are_busy() {
+    let (tmp, core, upstream, received) = fixture();
+    let message = insert_sticker(&tmp);
+    let assets = core.media_assets("one", &message).unwrap();
+    assert_eq!(assets.len(), 1, "a type-47 sticker has one asset");
+    assert_eq!(assets[0].kind, MediaKind::Sticker);
+    assert_eq!(assets[0].variant, MediaVariant::Original);
+    let sticker = assets[0].id.clone();
+    for quality in [MediaVariant::Standard, MediaVariant::Thumbnail] {
+        let error = core
+            .start_media_transfer(
+                "one",
+                MediaTransferRequest {
+                    message_id: message.clone(),
+                    asset_id: None,
+                    quality,
+                },
+            )
+            .unwrap_err();
+        assert!(error.to_string().contains("unsupported_media_variant"));
+    }
+
+    // Two long downloads take both of the account's download slots.
+    let busy: Vec<_> = (0..2).map(|n| queue(&core, n)).collect();
+    let mut workers = Vec::new();
+    for id in &busy {
+        let local = core.clone();
+        let id = id.clone();
+        workers.push(tokio::spawn(async move {
+            local.run_media_worker("one", &id).await
+        }));
+    }
+    tokio::task::spawn_blocking(move || {
+        received.recv_timeout(Duration::from_secs(5)).unwrap();
+        received.recv_timeout(Duration::from_secs(5)).unwrap();
+    })
+    .await
+    .unwrap();
+
+    let request = || MediaTransferRequest {
+        message_id: message.clone(),
+        asset_id: None,
+        quality: MediaVariant::Original,
+    };
+    let job = core.start_media_transfer("one", request()).unwrap();
+    tokio::time::sleep(Duration::from_millis(750)).await;
+    let row = core.store.media_job("one", &job.id).unwrap();
+    assert_eq!(row.state, "queued");
+    assert_eq!(row.attempts, 0);
+    let asset = core.media_asset("one", &sticker).unwrap();
+    assert_eq!(asset.state, "pending");
+    assert_eq!(asset.actual_variant, None);
+    assert_eq!(asset.reason, None);
+    assert_eq!(asset.job_id.as_deref(), Some(job.id.as_str()));
+    assert!(asset.content_url.is_none());
+    // Asking again returns the same queued job; it does not jump the queue.
+    assert_eq!(
+        core.start_media_transfer("one", request()).unwrap().id,
+        job.id
+    );
+    assert_eq!(upstream.sticker_count.load(Ordering::SeqCst), 0);
+
+    release(&upstream);
+    for worker in workers {
+        worker.await.unwrap().unwrap();
+    }
+    assert_eq!(wait_for_job(&core, &job.id).await, "available");
+    let asset = core.media_asset("one", &sticker).unwrap();
+    assert_eq!(asset.state, "available");
+    assert_eq!(asset.actual_variant, Some(MediaVariant::Original));
+    assert_eq!(upstream.sticker_count.load(Ordering::SeqCst), 1);
+}
+
+/// Issue #800: after a failed sticker download, the asset reports `retryable`
+/// and asking again starts one fresh job, as for images and voice notes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn failed_sticker_download_restarts_on_a_new_request() {
+    let (tmp, core, upstream, _received) = fixture();
+    let message = insert_sticker(&tmp);
+    let sticker = core.media_assets("one", &message).unwrap()[0].id.clone();
+    let request = || MediaTransferRequest {
+        message_id: message.clone(),
+        asset_id: Some(sticker.clone()),
+        quality: MediaVariant::Original,
+    };
+    upstream
+        .sticker_replies
+        .lock()
+        .unwrap()
+        .push(Err("sticker_source_dns_not_public".into()));
+    let failed = core.start_media_transfer("one", request()).unwrap();
+    assert_eq!(wait_for_job(&core, &failed.id).await, "failed");
+    let row = core.store.media_job("one", &failed.id).unwrap();
+    assert_eq!(
+        row.error_code.as_deref(),
+        Some("sticker_source_dns_not_public")
+    );
+    // The job itself is not retryable, but the asset is: a new request renews it.
+    assert!(!row.retryable);
+    for asset in [
+        core.media_asset("one", &sticker).unwrap(),
+        core.media_assets("one", &message).unwrap().remove(0),
+    ] {
+        assert_eq!(asset.state, "failed");
+        assert_eq!(
+            asset.reason.as_deref(),
+            Some("sticker_source_dns_not_public")
+        );
+        assert!(asset.retryable);
+        assert_eq!(asset.job_id.as_deref(), Some(failed.id.as_str()));
+    }
+
+    let again = core.start_media_transfer("one", request()).unwrap();
+    assert_ne!(again.id, failed.id);
+    // While the new job runs, asking again returns it rather than a third job.
+    assert_eq!(
+        core.start_media_transfer("one", request()).unwrap().id,
+        again.id
+    );
+    assert_eq!(wait_for_job(&core, &again.id).await, "available");
+    let asset = core.media_asset("one", &sticker).unwrap();
+    assert_eq!(asset.state, "available");
+    assert_eq!(asset.actual_variant, Some(MediaVariant::Original));
+    assert!(!asset.retryable);
+    assert_eq!(upstream.sticker_count.load(Ordering::SeqCst), 2);
+    // The failed job keeps its own record and is not run again.
+    assert_eq!(
+        core.store.media_job("one", &failed.id).unwrap().state,
+        "failed"
+    );
+}
+
+/// A cancelled sticker download is not restarted by a new request (automatic
+/// downloads must not undo a cancel); retrying the cancelled job runs it again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancelled_sticker_download_is_retried_not_renewed() {
+    let (tmp, core, upstream, received) = fixture();
+    let message = insert_sticker(&tmp);
+    let sticker = core.media_assets("one", &message).unwrap()[0].id.clone();
+    // Hold both download slots so the sticker job stays queued until cancelled.
+    let busy: Vec<_> = (0..2).map(|n| queue(&core, n)).collect();
+    let mut workers = Vec::new();
+    for id in &busy {
+        let local = core.clone();
+        let id = id.clone();
+        workers.push(tokio::spawn(async move {
+            local.run_media_worker("one", &id).await
+        }));
+    }
+    tokio::task::spawn_blocking(move || {
+        received.recv_timeout(Duration::from_secs(5)).unwrap();
+        received.recv_timeout(Duration::from_secs(5)).unwrap();
+    })
+    .await
+    .unwrap();
+    let request = || MediaTransferRequest {
+        message_id: message.clone(),
+        asset_id: Some(sticker.clone()),
+        quality: MediaVariant::Original,
+    };
+    let job = core.start_media_transfer("one", request()).unwrap();
+    let cancelled = core.cancel_media_job("one", &job.id).unwrap();
+    assert_eq!(cancelled.state, "cancelled");
+    assert!(cancelled.retryable);
+    let asset = core.media_asset("one", &sticker).unwrap();
+    assert_eq!(asset.state, "cancelled");
+    assert!(asset.retryable);
+    assert_eq!(
+        core.start_media_transfer("one", request()).unwrap().id,
+        job.id
+    );
+
+    release(&upstream);
+    for worker in workers {
+        worker.await.unwrap().unwrap();
+    }
+    assert_eq!(core.retry_media_job("one", &job.id).unwrap().id, job.id);
+    assert_eq!(wait_for_job(&core, &job.id).await, "available");
+    assert_eq!(upstream.sticker_count.load(Ordering::SeqCst), 1);
 }

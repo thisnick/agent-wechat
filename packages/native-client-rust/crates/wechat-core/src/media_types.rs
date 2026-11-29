@@ -161,8 +161,9 @@ pub struct MediaAsset {
     pub variant: MediaVariant,
     /// Which copy the cached bytes really are, once checked. Null until bytes are cached.
     pub actual_variant: Option<MediaVariant>,
-    /// `pending` (not downloaded yet), `available` (downloaded and checked), `expired` (WeChat no
-    /// longer has it) or `unsupported`.
+    /// `pending` (not downloaded yet, or its download is queued or running), `available`
+    /// (downloaded and checked), `failed` or `cancelled` (its last download ended without bytes),
+    /// `expired` (WeChat no longer has it) or `unsupported`.
     pub state: String,
     /// MIME type of the cached bytes. Null until they are cached.
     pub content_type: Option<String>,
@@ -189,7 +190,8 @@ pub struct MediaAsset {
     /// Machine-readable code explaining the state, such as `media_expired`. Null when there is
     /// nothing to explain.
     pub reason: Option<String>,
-    /// True when asking for the download again can still succeed.
+    /// True when asking for the download again can still succeed. A failed image, voice note or
+    /// sticker is retryable: a new transfer request starts a fresh download.
     pub retryable: bool,
     /// ID of the job downloading or sending this attachment. Null when there is none.
     pub job_id: Option<String>,
