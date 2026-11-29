@@ -12,6 +12,11 @@ pub use links::{LinkCard, ShareSendRequest};
 mod locations;
 pub use locations::{LocationCard, LocationCoordinateSystem};
 mod media;
+mod message_summary;
+pub use message_summary::{
+    CallMedia, CallOutcome, ChannelsLiveStatus, ContactCardKind, MessageSummary, RedPacketScene,
+    RedPacketStatus, SplitBillInvolvement, TransferStatus,
+};
 mod mention_send;
 pub use mention_send::{TextMentionPosition, TextMentions};
 pub mod media_types;

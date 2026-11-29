@@ -77,6 +77,27 @@ test("upload progress notices do not start model work before a final attachment"
   assert.equal(value.runs.length, 0);
   assert.equal(value.state.readPending(value.message.threadId), false);
 });
+test("transfers and red packets do not auto-start model work, while rich summaries reach the model", async t => {
+  for (const [appMessageType, summary] of [
+    [2000, { kind: "transfer", status: "pending", amountText: "¥0.01", isGroup: false }],
+    [2001, { kind: "red_packet", scene: "ordinary", status: "unknown", greeting: "Best wishes" }],
+  ] as const) {
+    const value = fixture(t);
+    Object.assign(value.message, { type: 49, appMessageType, body: null, summary });
+    assert.equal(await dispatchNativeMessage(value), "ignored");
+    assert.equal(value.runs.length, 0);
+  }
+  const mp = fixture(t, { readPolicy: "on_model_dispatch" });
+  const summary = { kind: "mini_program" as const, appName: "Coffee Express", title: "Group order", isProfileCard: false };
+  Object.assign(mp.message, { type: 49, appMessageType: 33, body: "[Mini Program]\nCoffee Express\nGroup order", summary });
+  assert.equal(await dispatchNativeMessage(mp), "completed");
+  assert.match(mp.runs[0].ctx.BodyForAgent, /\[Mini Program · Coffee Express\]/);
+  assert.equal(mp.state.readPending(mp.message.threadId), true);
+  const stale = fixture(t);
+  Object.assign(stale.message, { type: 49, appMessageType: 33, body: "[Mini Program]\nCoffee Express\nGroup order", summary });
+  stale.client.message = async () => ({ ...stale.message, summary: { ...summary, title: "Changed" } });
+  assert.equal(await dispatchNativeMessage(stale), "needs_review");
+});
 
 test("location context respects mention gates, read policy and source rechecks", async t => {
   const location = { latitude: 12.5, longitude: -45.25, name: "Example park", address: null, scale: null, mapType: null, poiId: null, coordinateSystem: "unknown" as const };

@@ -65,6 +65,7 @@ import {
   recallText,
   textMessageLink,
 } from "./message-presentation.ts";
+import { MessageSummaryCard } from "./message-summary.tsx";
 import { AccountSettings, ProfileDialog } from "./account-settings.tsx";
 import { NewChat } from "./new-chat.tsx";
 import { QuotedReply } from "./quoted-reply.tsx";
@@ -2690,6 +2691,8 @@ function Message({
               <SharedLink message={m} connection={connection} />
             ) : presentation === "location" && m.location ? (
               <LocationMessage location={m.location} />
+            ) : presentation === "summary" && m.summary ? (
+              <MessageSummaryCard summary={m.summary} direction={m.direction} />
             ) : presentation === "media" ? (
               <MediaCard message={m} connection={connection} />
             ) : (

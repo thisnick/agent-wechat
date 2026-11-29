@@ -6,6 +6,7 @@ import type {
 } from "@agent-wechat/shared";
 import { t } from "./i18n.ts";
 import { messagePresentation, recallText } from "./message-presentation.ts";
+import { formatSummaryPreview, isKnownSummaryKind } from "./message-summary-text.ts";
 import { emojiText } from "./emoji-text.ts";
 
 export function conversationName(
@@ -45,6 +46,8 @@ export function messageSummary(
       ? recallText(message)
       : kind === "system"
       ? message.body || t("threadPreview.systemMessage")
+      : kind === "summary" && message.summary
+      ? formatSummaryPreview(message.summary, message.direction)
       : kind === "forwarded"
       ? message.body?.trim() || t("threadPreview.forwardedMessages")
       : ["text", "reply"].includes(kind)
@@ -59,8 +62,10 @@ export function messageSummary(
       ? message.location.name ||
         message.location.address ||
         t("threadPreview.location")
-      : message.type === 42
+      : [42, 66, 67].includes(message.type)
       ? t("threadPreview.sharedContact")
+      : message.type === 50
+      ? t("threadPreview.call")
       : message.type === 49 && message.appMessageType === 8
       ? t("threadPreview.sticker")
       : (
@@ -81,6 +86,7 @@ export function messageSummary(
     direction: kind === "system" ? null : message.direction,
     type: kind === "recalled" ? 10000 : message.type,
     text: text.replace(/\s+/g, " ").slice(0, 240),
+    ...(kind === "summary" && message.summary ? { summary: message.summary } : {}),
     createdAt: message.createdAt,
   };
 }
@@ -102,6 +108,15 @@ const PREVIEW_LABELS: Record<string, () => string> = {
   Video: () => t("threadPreview.labelVideo"),
   File: () => t("threadPreview.labelFile"),
   Attachment: () => t("threadPreview.labelAttachment"),
+  Call: () => t("threadPreview.labelCall"),
+  "Video call": () => t("threadPreview.labelVideoCall"),
+  "Voice call": () => t("threadPreview.labelVoiceCall"),
+  Note: () => t("threadPreview.labelNote"),
+  "Mini Program": () => t("threadPreview.labelMiniProgram"),
+  "Channels Live": () => t("threadPreview.labelChannelsLive"),
+  Transfer: () => t("threadPreview.labelTransfer"),
+  "Red Packet": () => t("threadPreview.labelRedPacket"),
+  "Split Bill": () => t("threadPreview.labelSplitBill"),
   "Unsupported message": () => t("threadPreview.labelUnsupportedMessage"),
 };
 
@@ -109,10 +124,17 @@ export function threadPreview(thread: NativeThread): string {
   const message = thread.lastMessage;
   if (message === null) return t("threadPreview.noMessagesYet");
   if (!message) return t("threadPreview.previewUnavailable");
-  const normalized = message.text.replace(/\s+/g, " ").trim();
-  const translated = Object.hasOwn(PREVIEW_LABELS, normalized)
-    ? PREVIEW_LABELS[normalized]()
-    : normalized;
+  const hasSummary = isKnownSummaryKind(message.summary);
+  const normalized = hasSummary
+    ? formatSummaryPreview(message.summary!, message.direction)
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 240)
+    : message.text.replace(/\s+/g, " ").trim();
+  const translated =
+    !hasSummary && Object.hasOwn(PREVIEW_LABELS, normalized)
+      ? PREVIEW_LABELS[normalized]()
+      : normalized;
   const text = emojiText(translated);
   if (message.type === 10000 || message.type === 10002) return text;
   if (message.direction === "outgoing") return t("threadPreview.ownMessage", { text });

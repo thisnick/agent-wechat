@@ -1,6 +1,7 @@
 import type { NativeMessage } from "@agent-wechat/shared";
 import { t } from "./i18n.ts";
 import { messagePresentation } from "./message-presentation.ts";
+import { formatSummaryQuote, isKnownSummaryKind } from "./message-summary-text.ts";
 
 export function localQuote(
   parent: NativeMessage,
@@ -59,6 +60,8 @@ export function embeddedQuotePreview(
       : undefined;
   const text = recalled
     ? t("quotePreview.messageRecalled")
+    : valid && state !== "missing" && isKnownSummaryKind(quote?.embeddedSummary)
+    ? formatSummaryQuote(quote!.embeddedSummary!, quote?.direction)
     : valid && state !== "missing" && quote?.embeddedText
     ? quote.embeddedText
     : quote?.type === 3
@@ -73,7 +76,7 @@ export function embeddedQuotePreview(
     ? t("quotePreview.fileUnavailable")
     : quote?.type === 48
     ? t("quotePreview.locationUnavailable")
-    : quote?.type === 42
+    : [42, 66, 67].includes(quote?.type ?? 0)
     ? t("quotePreview.sharedContactUnavailable")
     : quote?.type === 49 && quote.appMessageType === 19
     ? t("quotePreview.forwardedMessagesUnavailable")
@@ -104,6 +107,8 @@ export function embeddedQuotePreview(
 export function quotedText(message: NativeMessage): string {
   const kind = messagePresentation(message);
   if (kind === "recalled") return t("quotePreview.messageRecalled");
+  if (kind === "summary" && message.summary)
+    return formatSummaryQuote(message.summary, message.direction);
   if (kind === "forwarded")
     return (
       message.body
@@ -120,7 +125,7 @@ export function quotedText(message: NativeMessage): string {
       message.location.address ||
       t("quotePreview.location")
     );
-  if (message.type === 42) return t("quotePreview.sharedContact");
+  if ([42, 66, 67].includes(message.type)) return t("quotePreview.sharedContact");
   if (message.type === 49 && message.appMessageType === 8)
     return t("quotePreview.sticker");
   return (

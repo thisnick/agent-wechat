@@ -7,6 +7,7 @@ import { resolveWeChatIngress, resolveWeChatPolicyContext } from "./access-contr
 import { ensureNativeHost } from "./native-host.ts";
 import { prepareNativeAttachment, type NativePrepareMediaParams } from "./native-media.ts";
 import { renderEmbeddedQuote } from "./native-quote.ts";
+import { formatNativeSummary, isKnownNativeSummary } from "./native-summary.ts";
 import { getWeChatRuntime } from "./runtime.ts";
 import { resolveWeChatAccount } from "./types.ts";
 import { nativeRecallInfo } from "./native-recall-state.ts";
@@ -36,13 +37,14 @@ function messageResult(message: NativeMessage, retrievalTool = "wechat_media", q
   const isForward = message.type === 49 && message.appMessageType === 19;
   const isLink = message.type === 49 && [3, 4, 5].includes(message.appMessageType ?? 0) && !!message.link;
   const isChannels = message.type === 49 && message.appMessageType === 51 && !!message.link;
-  const kind = isQuote ? "quote" : isForward ? "forwarded_history" : isLink ? "link_preview" : isChannels ? "channels_video" : message.type === 3 ? "image" : message.type === 47 ? "sticker" : message.type === 34 ? "voice" : message.type === 43 ? "video" : message.type === 49 && (message.appMessageType == null || message.appMessageType === 6) ? "file" : "unsupported";
-  const body = message.type === 1 || isForward || isLink || isChannels ? message.body ?? "" : isQuote ? renderEmbeddedQuote(message, quotePermitted).body : `[WeChat ${kind} message; attachment content has not been retrieved by this tool]`;
+  const isSummary = isKnownNativeSummary(message.summary);
+  const kind = isQuote ? "quote" : isForward ? "forwarded_history" : isLink ? "link_preview" : isChannels ? "channels_video" : isSummary ? message.summary!.kind : message.type === 3 ? "image" : message.type === 47 ? "sticker" : message.type === 34 ? "voice" : message.type === 43 ? "video" : message.type === 49 && (message.appMessageType == null || message.appMessageType === 6) ? "file" : "unsupported";
+  const body = message.type === 1 || isForward || isLink || isChannels ? message.body ?? "" : isQuote ? renderEmbeddedQuote(message, quotePermitted).body : isSummary ? formatNativeSummary(message.summary!, message.body) : `[WeChat ${kind} message; attachment content has not been retrieved by this tool]`;
   const quote = message.quote && { serverId: message.quote.serverId, type: message.quote.type, state: quotePermitted ? message.quote.state : "not permitted",
     senderId: message.quote.senderId, appMessageType: message.quote.appMessageType, embeddedImage: quotePermitted ? message.quote.embeddedImage : undefined };
   return { id: message.id, threadId: message.threadId, serverId: message.serverId, senderId: message.senderId,
-    direction: message.direction, type: message.type, appMessageType: message.appMessageType, quote, link: isLink || isChannels ? message.link : undefined, createdAt: message.createdAt, body: body.slice(0, 4000), bodyTruncated: body.length > 4000,
-    attachment: message.type !== 1 && !isForward && kind !== "unsupported" ? { kind, retrievalTool, messageId: message.id } : undefined };
+    direction: message.direction, type: message.type, appMessageType: message.appMessageType, quote, link: isLink || isChannels ? message.link : undefined, summary: isSummary ? message.summary : undefined, createdAt: message.createdAt, body: body.slice(0, 4000), bodyTruncated: body.length > 4000,
+    attachment: message.type !== 1 && !isForward && !isSummary && kind !== "unsupported" ? { kind, retrievalTool, messageId: message.id } : undefined };
 }
 
 /** `saveMediaStream` replaces OpenClaw's streamed media store, for tests. */

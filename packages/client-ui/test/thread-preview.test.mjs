@@ -83,6 +83,45 @@ test("reply and thread excerpts for stickers and location pins never expose tran
   }
   assert.equal(messageSummary({ type: 48, body: raw }, "Peer").text, "Location");
   assert.equal(messageSummary({ type: 42, body: raw }, "Peer").text, "Shared contact");
+  assert.equal(
+    messageSummary(
+      {
+        type: 66,
+        body: "[Shared contact]\nChen",
+        summary: { kind: "contact_card", cardKind: "wecom", nickname: "Chen" },
+      },
+      "Peer",
+    ).text,
+    "[WeCom contact card] Chen",
+  );
+  assert.equal(
+    threadPreview({
+      id: "peer",
+      kind: "direct",
+      lastMessage: {
+        id: "t1",
+        type: 49,
+        direction: "incoming",
+        text: "Transfer",
+        summary: { kind: "transfer", status: "pending", amountText: "¥0.01", isGroup: false },
+      },
+    }),
+    "[Transfer] ¥0.01 · Pending confirmation",
+  );
+  assert.equal(
+    threadPreview({
+      id: "peer",
+      kind: "direct",
+      lastMessage: {
+        id: "c1",
+        type: 50,
+        direction: "incoming",
+        text: "Video call",
+        summary: { kind: "call", media: "video", outcome: "connected", durationSeconds: 95 },
+      },
+    }),
+    "[Video call]",
+  );
   assert.equal(messageSummary({ type: 49, appMessageType: 19, body: null }, "Peer").text, "Forwarded messages");
   assert.equal(messageSummary({ type: 49, appMessageType: 19, body: "[Forwarded messages]\nShared summary" }, "Peer").text, "[Forwarded messages] Shared summary");
 });

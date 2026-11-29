@@ -48,3 +48,14 @@ test("quote rendering uses a supplied name while retaining the actual author ID"
   const malformed = renderEmbeddedQuote({ ...message, quote: { ...message.quote, senderName: "Invalid\nName" } });
   assert.match(malformed.body, /from 200001@openim;/);
 });
+
+test("embeddedSummary is additive for queued quotes and renders passive labels", () => {
+  const stored = { serverId: "42", type: 49, appMessageType: 2000, state: "embedded", senderId: "u", embeddedText: "[Transfer]\n¥0.01 · Pending", embeddedImage: false } as any;
+  const embeddedSummary = { kind: "transfer", status: "pending", amountText: "¥0.01", memo: "Lunch", isGroup: false } as const;
+  const current = { ...stored, embeddedSummary };
+  assert.equal(sameEmbeddedQuote(stored, current), true);
+  assert.equal(sameEmbeddedQuote(current, { ...current, embeddedSummary: { ...embeddedSummary, status: "accepted" } }), false);
+  const rendered = renderEmbeddedQuote({ body: "Thanks", quote: current } as any);
+  assert.match(rendered.body, /\[Quoted transfer from u; embedded in reply\]/);
+  assert.match(rendered.body, /WeChat Transfer \(pending\): ¥0\.01 — Lunch; read-only/);
+});

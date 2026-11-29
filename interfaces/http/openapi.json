@@ -296,6 +296,26 @@
           }
         ]
       },
+      "CallMedia": {
+        "description": "Media type of a stored VoIP call record.",
+        "oneOf": [
+          {
+            "const": "video",
+            "description": "Video call record.",
+            "type": "string"
+          },
+          {
+            "const": "voice",
+            "description": "Voice-only call record.",
+            "type": "string"
+          },
+          {
+            "const": "unknown",
+            "description": "Call record whose media type could not be established.",
+            "type": "string"
+          }
+        ]
+      },
       "CallMembership": {
         "description": "Whether a participant is in a conference call.",
         "oneOf": [
@@ -356,6 +376,86 @@
           "callerId"
         ],
         "type": "object"
+      },
+      "CallOutcome": {
+        "description": "Outcome recorded on a stored VoIP call record.",
+        "oneOf": [
+          {
+            "const": "connected",
+            "description": "Call connected and recorded a duration.",
+            "type": "string"
+          },
+          {
+            "const": "not_connected",
+            "description": "Call did not connect.",
+            "type": "string"
+          },
+          {
+            "const": "canceled",
+            "description": "Caller canceled before pickup.",
+            "type": "string"
+          },
+          {
+            "const": "canceled_by_peer",
+            "description": "Other user canceled before pickup.",
+            "type": "string"
+          },
+          {
+            "const": "declined",
+            "description": "Call was declined locally.",
+            "type": "string"
+          },
+          {
+            "const": "declined_by_peer",
+            "description": "Call was declined by the other user.",
+            "type": "string"
+          },
+          {
+            "const": "busy",
+            "description": "Local line was busy.",
+            "type": "string"
+          },
+          {
+            "const": "busy_peer",
+            "description": "Other user's line was busy.",
+            "type": "string"
+          },
+          {
+            "const": "not_answered",
+            "description": "Call was not answered locally.",
+            "type": "string"
+          },
+          {
+            "const": "not_answered_by_peer",
+            "description": "Other user did not answer.",
+            "type": "string"
+          },
+          {
+            "const": "answered_elsewhere",
+            "description": "Call was already answered on another device.",
+            "type": "string"
+          },
+          {
+            "const": "declined_elsewhere",
+            "description": "Call was declined on another device.",
+            "type": "string"
+          },
+          {
+            "const": "ended",
+            "description": "Call ended or disconnected.",
+            "type": "string"
+          },
+          {
+            "const": "unsupported_by_peer",
+            "description": "Other user's client cannot accept calls.",
+            "type": "string"
+          },
+          {
+            "const": "unknown",
+            "description": "Outcome could not be determined from stored metadata.",
+            "type": "string"
+          }
+        ]
       },
       "CallParticipant": {
         "additionalProperties": false,
@@ -934,6 +1034,56 @@
           "ownedByThisClient"
         ],
         "type": "object"
+      },
+      "ChannelsLiveStatus": {
+        "description": "Live-stream status carried on a Channels Live share card.",
+        "oneOf": [
+          {
+            "const": "live",
+            "description": "Stream was reported live when the card was stored.",
+            "type": "string"
+          },
+          {
+            "const": "ended",
+            "description": "Stream was reported ended when the card was stored.",
+            "type": "string"
+          },
+          {
+            "const": "unknown",
+            "description": "Live status was absent or unrecognized.",
+            "type": "string"
+          }
+        ]
+      },
+      "ContactCardKind": {
+        "description": "Category of a shared WeChat contact card.",
+        "oneOf": [
+          {
+            "const": "personal",
+            "description": "Ordinary personal WeChat contact card.",
+            "type": "string"
+          },
+          {
+            "const": "official_account",
+            "description": "Official Account or Service Account card.",
+            "type": "string"
+          },
+          {
+            "const": "wecom",
+            "description": "WeCom (OpenIM) business contact card.",
+            "type": "string"
+          },
+          {
+            "const": "customer_support",
+            "description": "WeCom Customer Support contact card.",
+            "type": "string"
+          },
+          {
+            "const": "photo_account",
+            "description": "Photo Account contact card.",
+            "type": "string"
+          }
+        ]
       },
       "ContactLookupRequest": {
         "additionalProperties": false,
@@ -1896,6 +2046,398 @@
             "const": "encoded",
             "description": "A voice note in its original encoded form.",
             "type": "string"
+          }
+        ]
+      },
+      "MessageSummary": {
+        "description": "Structured read-only summary for a rich message type.",
+        "oneOf": [
+          {
+            "description": "Shared contact card (personal, Official Account, WeCom, Customer Support or Photo Account).",
+            "properties": {
+              "alias": {
+                "description": "Public WeChat alias carried on the card. Omitted when absent.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "cardKind": {
+                "$ref": "#/components/schemas/ContactCardKind",
+                "description": "Category of the shared contact card."
+              },
+              "certInfo": {
+                "description": "Certification description carried on an Official Account card. Omitted when absent.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "const": "contact_card",
+                "type": "string"
+              },
+              "nickname": {
+                "description": "Display name on the contact card. Omitted when absent.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "organization": {
+                "description": "Organization or company description for a WeCom contact card. Omitted when absent.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "username": {
+                "description": "Contact username carried on the card. Omitted when absent.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "verified": {
+                "description": "True when Official Account verification flags are set on the card. Omitted otherwise.",
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "cardKind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Stored voice or video call record (type 50).",
+            "properties": {
+              "displayText": {
+                "description": "Server-supplied or locally saved call bubble text. When present, official clients show this verbatim.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "durationSeconds": {
+                "description": "Call duration in whole seconds when recorded and greater than zero.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "kind": {
+                "const": "call",
+                "type": "string"
+              },
+              "media": {
+                "$ref": "#/components/schemas/CallMedia",
+                "description": "Whether the call record represents a video or voice call."
+              },
+              "outcome": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/CallOutcome"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Structured call outcome parsed from local wording metadata, when available."
+              }
+            },
+            "required": [
+              "kind",
+              "media"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Shared WeChat favorite note (type 49, subtype 24).",
+            "properties": {
+              "excerpt": {
+                "description": "Short plain-text excerpt of the note when present.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "const": "note",
+                "type": "string"
+              },
+              "title": {
+                "description": "Note title when present.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Shared Mini Program card or Mini Program profile card (type 49, subtypes 33 and 36).",
+            "properties": {
+              "appName": {
+                "description": "Mini Program display name when present.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "description": {
+                "description": "Card description when present and distinct from the title.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "isProfileCard": {
+                "description": "True when subtype 33 carries a Mini Program profile card instead of a page share.",
+                "type": "boolean"
+              },
+              "kind": {
+                "const": "mini_program",
+                "type": "string"
+              },
+              "title": {
+                "description": "Card title when present.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "isProfileCard"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Shared WeChat Channels live stream card (type 49, subtype 63).",
+            "properties": {
+              "hostName": {
+                "description": "Host or channel display name when present.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "const": "channels_live",
+                "type": "string"
+              },
+              "liveStatus": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ChannelsLiveStatus"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Live status reported on the card when known."
+              },
+              "title": {
+                "description": "Stream title or description when present.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Read-only WeChat Transfer record (type 49, subtype 2000).",
+            "properties": {
+              "amountText": {
+                "description": "Formatted transfer amount text as stored by WeChat, such as `￥0.01`. Omitted when absent.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "isGroup": {
+                "description": "True when the transfer belongs to a group chat.",
+                "type": "boolean"
+              },
+              "kind": {
+                "const": "transfer",
+                "type": "string"
+              },
+              "memo": {
+                "description": "Transfer note or memo supplied by the sender. Omitted when empty.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "payerId": {
+                "description": "Payer username when explicitly carried on the transfer payload.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "recipientId": {
+                "description": "Targeted recipient username when explicitly carried on the transfer payload.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "status": {
+                "$ref": "#/components/schemas/TransferStatus",
+                "description": "Status recorded on this transfer message row."
+              }
+            },
+            "required": [
+              "kind",
+              "status",
+              "isGroup"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Read-only WeChat Red Packet record (type 49, subtype 2001 with non-split-bill scene).",
+            "properties": {
+              "description": {
+                "description": "Secondary prompt text carried on the red packet. Omitted when absent.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "greeting": {
+                "description": "Greeting or title displayed on the red packet. Omitted when absent.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "const": "red_packet",
+                "type": "string"
+              },
+              "recipientId": {
+                "description": "Exclusive recipient username for targeted group red packets. Omitted when absent.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "scene": {
+                "$ref": "#/components/schemas/RedPacketScene",
+                "description": "Scene category of the red packet."
+              },
+              "status": {
+                "$ref": "#/components/schemas/RedPacketStatus",
+                "description": "Known status of the red packet; `unknown` when the stored row does not establish claim state."
+              }
+            },
+            "required": [
+              "kind",
+              "scene",
+              "status"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Read-only group split-bill request (type 49, subtype 2001 with scene 1001).",
+            "properties": {
+              "involvement": {
+                "$ref": "#/components/schemas/SplitBillInvolvement",
+                "description": "Whether this account created or owes payment on the split bill."
+              },
+              "kind": {
+                "const": "split_bill",
+                "type": "string"
+              },
+              "title": {
+                "description": "Split-bill title or note when present.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "involvement"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Passive live-location sharing notice (type 49, subtype 17).",
+            "properties": {
+              "kind": {
+                "const": "location_sharing",
+                "type": "string"
+              },
+              "title": {
+                "description": "Supplied notice title when present.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Passive file-upload placeholder notice (type 49, subtype 74).",
+            "properties": {
+              "filename": {
+                "description": "Supplied filename when present.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "const": "file_upload",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Plain-text group announcement notice (type 49, subtype 87).",
+            "properties": {
+              "kind": {
+                "const": "group_announcement",
+                "type": "string"
+              },
+              "text": {
+                "description": "Plain-text announcement body.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "text"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -3202,6 +3744,17 @@
               "null"
             ]
           },
+          "summary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MessageSummary"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Structured read-only summary when the message is a contact card, call record, transfer,\nred packet, split bill, Mini Program, note, Channels live share or passive notice. Omitted\nfor other messages."
+          },
           "threadId": {
             "description": "ID of the chat the message is in.",
             "type": "string"
@@ -3430,6 +3983,17 @@
               "boolean",
               "null"
             ]
+          },
+          "embeddedSummary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MessageSummary"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Structured read-only summary of the quoted message when carried inside the reply. Omitted\notherwise."
           },
           "embeddedText": {
             "default": null,
@@ -3843,6 +4407,17 @@
               "string",
               "null"
             ]
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MessageSummary"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Structured read-only summary of the latest message when available. Omitted otherwise."
           },
           "text": {
             "description": "Plain-text preview of up to 160 characters. Media messages use labels such as Photo and\nSticker, and a recalled message shows its recall notice.",
@@ -4413,6 +4988,56 @@
         ],
         "type": "object"
       },
+      "RedPacketScene": {
+        "description": "Red-packet scene category carried on subtype 2001 messages.",
+        "oneOf": [
+          {
+            "const": "ordinary",
+            "description": "Ordinary direct or group red packet.",
+            "type": "string"
+          },
+          {
+            "const": "enterprise",
+            "description": "Enterprise or OpenIM red packet.",
+            "type": "string"
+          },
+          {
+            "const": "other",
+            "description": "Other red-packet scene.",
+            "type": "string"
+          }
+        ]
+      },
+      "RedPacketStatus": {
+        "description": "Claim status of a red packet when known from canonical evidence.",
+        "oneOf": [
+          {
+            "const": "unopened",
+            "description": "Red packet is unopened.",
+            "type": "string"
+          },
+          {
+            "const": "opened",
+            "description": "Red packet has been opened.",
+            "type": "string"
+          },
+          {
+            "const": "all_opened",
+            "description": "All shares of the red packet have been claimed.",
+            "type": "string"
+          },
+          {
+            "const": "expired",
+            "description": "Red packet expired before being claimed.",
+            "type": "string"
+          },
+          {
+            "const": "unknown",
+            "description": "Status is not established from the stored message row alone.",
+            "type": "string"
+          }
+        ]
+      },
       "RefreshAvatarRequest": {
         "additionalProperties": false,
         "description": "Optional group context for an OpenIM member's avatar lookup.",
@@ -4577,6 +5202,31 @@
           "batches"
         ],
         "type": "object"
+      },
+      "SplitBillInvolvement": {
+        "description": "Whether this account created or owes payment on a group split-bill request.",
+        "oneOf": [
+          {
+            "const": "creator",
+            "description": "This account created the split-bill request.",
+            "type": "string"
+          },
+          {
+            "const": "payer",
+            "description": "This account is listed as a payer.",
+            "type": "string"
+          },
+          {
+            "const": "not_involved",
+            "description": "This account does not need to pay.",
+            "type": "string"
+          },
+          {
+            "const": "unknown",
+            "description": "Involvement could not be determined from the stored message.",
+            "type": "string"
+          }
+        ]
       },
       "StickerCollection": {
         "description": "A derived composer collection; only Saved supports individual mutations.",
@@ -5290,6 +5940,46 @@
           "scopes"
         ],
         "type": "object"
+      },
+      "TransferStatus": {
+        "description": "Status carried inside a WeChat Transfer message row.",
+        "oneOf": [
+          {
+            "const": "pending",
+            "description": "Transfer is awaiting recipient confirmation.",
+            "type": "string"
+          },
+          {
+            "const": "pending_delayed",
+            "description": "Delayed-arrival transfer is awaiting recipient confirmation.",
+            "type": "string"
+          },
+          {
+            "const": "accepted",
+            "description": "Transfer was accepted and settled.",
+            "type": "string"
+          },
+          {
+            "const": "accepted_delayed",
+            "description": "Delayed-arrival transfer was accepted and awaits deposit.",
+            "type": "string"
+          },
+          {
+            "const": "rejected",
+            "description": "Transfer was rejected or refunded.",
+            "type": "string"
+          },
+          {
+            "const": "expired",
+            "description": "Transfer expired before acceptance.",
+            "type": "string"
+          },
+          {
+            "const": "unknown",
+            "description": "Transfer status was absent or unrecognized.",
+            "type": "string"
+          }
+        ]
       },
       "UpdateAccountRequest": {
         "additionalProperties": false,

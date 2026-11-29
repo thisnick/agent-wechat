@@ -68,7 +68,9 @@ type NativeIntakeOptions = {
 /** A message of a kind that can start a turn. */
 function nativeTriggerEligible(message: NativeMessage): boolean {
   return message.direction === "incoming" && !!message.senderId && [1, 3, 34, 43, 47, 48, 49].includes(message.type)
-    && !(message.type === 49 && message.appMessageType === 74) && !(message.type === 1 && !message.body)
+    && !(message.type === 49 && [74, 2000, 2001].includes(message.appMessageType ?? 0))
+    && !(message.summary && ["transfer", "red_packet", "split_bill", "file_upload"].includes(message.summary.kind))
+    && !(message.type === 1 && !message.body)
     && !(message.type === 48 && (!message.location || !message.body));
 }
 /** The admission decision dispatch makes for a message under the current sender, group and mention policy. */
@@ -151,6 +153,9 @@ async function recheckNativeInput(client: NativeWeChatClient, state: NativeConsu
   }
   if (message.type === 48 && (current.type !== 48 || current.body !== message.body || JSON.stringify(current.location) !== JSON.stringify(message.location))) {
     throw Error("Native location changed; delivery held for review");
+  }
+  if (message.summary && JSON.stringify(current.summary ?? null) !== JSON.stringify(message.summary)) {
+    throw Error("Native message summary changed; delivery held for review");
   }
   if (!available()) throw new NativeInputInvalidated();
 }
@@ -284,7 +289,7 @@ async function dispatchNativeMessageInput(params: NativeDispatchParams, revision
   state.beginDispatch(message.id, dispatchManifest, { revision, boundary: contextual ? { createdAt: message.createdAt } : undefined,
     inputServerIds: [message.quote?.serverId, ...admitted.flatMap(item => [item.serverId, item.quote?.serverId])].filter((id): id is string => !!id) });
   const callback = readPolicy !== "on_inbound"
-    && (message.type === 1 || (message.type === 48 && !!message.location && !!message.body) || (message.type === 49 && [1, 17, 19, 87].includes(message.appMessageType ?? 0) && !!message.body)
+    && (message.type === 1 || !!message.summary || (message.type === 48 && !!message.location && !!message.body) || (message.type === 49 && [1, 17, 19, 87].includes(message.appMessageType ?? 0) && !!message.body)
       || (message.type === 49 && [3, 4, 5, 51].includes(message.appMessageType ?? 0) && !!message.link)
       || (preparedMedia.quote && [1, 49].includes(preparedMedia.quote.type ?? 0) && ["resolved", "embedded"].includes(preparedMedia.quote.state))
       || (preparedMedia.attachment?.status === "ready" && preparedMedia.suppliedAssets?.length))
