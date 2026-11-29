@@ -21,6 +21,12 @@ import { Aside } from '@astrojs/starlight/components';
 | Location-sharing notice (49/17) | Typed `summary` (`kind: "location_sharing"`) and supplied title text | Passive notice; does not join sharing |
 | File-upload notice (49/74) | Typed `summary` (`kind: "file_upload"`) and supplied filename | Passive notice; does not start a turn |
 | Group announcement (49/87) | Typed `summary` (`kind: "group_announcement"`) and plain announcement text | Announcement text |
+| Call record (50) | Typed `summary` (`kind: "call"`) with voice/video media, server display text or outcome and duration, plus plain-text `body` | Read-only in history tools; does not start a turn |
+| Note (49/24) | Typed `summary` (`kind: "note"`) with title and excerpt, plus plain-text `body` | Note text |
+| Mini Program (49/33, 36) | Typed `summary` (`kind: "mini_program"`) with app name, title and description, plus plain-text `body` | Passive Mini Program summary |
+| Channels Live (49/63) | Typed `summary` (`kind: "channels_live"`) with host and stream title, plus plain-text `body` | Passive Channels Live summary |
+| Transfer (49/2000) | Typed `summary` (`kind: "transfer"`) with status, amount text and memo, plus plain-text `body` | Read-only in history tools and quotes; does not start a turn or accept/reject |
+| Red Packet & Split Bill (49/2001) | Typed `summary` (`kind: "red_packet"` or `"split_bill"`) with greeting/title, status or involvement, plus plain-text `body` | Read-only in history tools and quotes; does not start a turn or open |
 | Plain system notice | Supplied text without a message author | Not a new agent turn |
 | Recalled message | `[Message recalled]` | Removed from pending work |
 | Anything else | Marked unsupported | Not sent to the agent |
