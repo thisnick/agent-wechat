@@ -17,6 +17,7 @@ import type {
   CallSessionTransport,
   CallTransportCallbacks,
   LocalPreviewSurface,
+  RemoteVideoFrame,
 } from "./media-backend.ts";
 
 export type DesktopCallPacket =
@@ -64,6 +65,52 @@ function normalizeRotation(degrees: number): NativeCallVideoRotationDegrees {
   return 0;
 }
 
+export type RawVideoPayload = ArrayBuffer | Uint8Array | number[];
+export type BinaryCallVideoFrame =
+  | { type: "remoteFrame"; frame: RemoteVideoFrame }
+  | { type: "localJpeg"; jpegBytes: Uint8Array };
+
+const participantDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+function rawVideoBytes(raw: RawVideoPayload): Uint8Array | undefined {
+  if (raw instanceof Uint8Array) return raw;
+  if (raw instanceof ArrayBuffer) return new Uint8Array(raw);
+  if (Array.isArray(raw)) return Uint8Array.from(raw);
+  return undefined;
+}
+
+function isDocumentVisible(): boolean {
+  return typeof document === "undefined" ? true : !document.hidden;
+}
+
+/** Decode the little-endian desktop video header without copying its JPEG payload. */
+export function decodeBinaryCallVideoFrame(raw: RawVideoPayload): BinaryCallVideoFrame | undefined {
+  const bytes = rawVideoBytes(raw);
+  if (!bytes || bytes.length < 2) return undefined;
+  if (bytes[0] === 2) return { type: "localJpeg", jpegBytes: bytes.subarray(1) };
+  if (bytes[0] !== 1 || bytes.length <= 8) return undefined;
+  const rotationCode = bytes[1];
+  if (rotationCode > 3) return undefined;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const jpegOffset = 8 + view.getUint16(6, true);
+  if (jpegOffset >= bytes.length) return undefined;
+  let participantId: string;
+  try {
+    participantId = participantDecoder.decode(bytes.subarray(8, jpegOffset));
+  } catch {
+    return undefined;
+  }
+  return {
+    type: "remoteFrame",
+    frame: {
+      trackId: view.getUint32(2, true),
+      ...(participantId ? { participantId } : {}),
+      rotationDegrees: normalizeRotation(rotationCode * 90),
+      jpegBytes: bytes.subarray(jpegOffset),
+    },
+  };
+}
+
 function toCallError(error: unknown): NativeCallError {
   if (error instanceof NativeCallError) return error;
   const raw = typeof error === "string" ? error : error instanceof Error ? error.message : String(error);
@@ -86,14 +133,20 @@ export class DesktopCallTransport implements CallSessionTransport {
   private readonly invokeFn: DesktopInvokeFn;
   private readonly createCallChannel: DesktopChannelFactory<DesktopCallPacket>;
   private readonly createPreviewChannel: DesktopChannelFactory<DesktopPreviewPacket>;
+  private readonly createVideoChannel: DesktopChannelFactory<RawVideoPayload>;
+  private readonly createPreviewVideoChannel: DesktopChannelFactory<RawVideoPayload>;
+  private videoFramesEnabled = true;
+  private clearedTracks = new Set<number>();
   private sessionSeq = 0;
   private activeSession = 0;
+  private attachSeq = 0;
   private nativeSessionId: number | null = null;
   private callbacks: CallTransportCallbacks | null = null;
   private hostFullscreenActive = false;
   private videoAckScheduled = false;
   private videoAckRafId: number | null = null;
   private videoAckGen = 0;
+  private detachVisibilityListener: (() => void) | null = null;
 
   constructor(
     connectionId: string,
@@ -103,6 +156,8 @@ export class DesktopCallTransport implements CallSessionTransport {
       invoke?: DesktopInvokeFn;
       createCallChannel?: DesktopChannelFactory<DesktopCallPacket>;
       createPreviewChannel?: DesktopChannelFactory<DesktopPreviewPacket>;
+      createVideoChannel?: DesktopChannelFactory<RawVideoPayload>;
+      createPreviewVideoChannel?: DesktopChannelFactory<RawVideoPayload>;
     },
   ) {
     this.connectionId = connectionId;
@@ -112,6 +167,9 @@ export class DesktopCallTransport implements CallSessionTransport {
     this.createCallChannel = options?.createCallChannel ?? (() => new Channel<DesktopCallPacket>());
     this.createPreviewChannel =
       options?.createPreviewChannel ?? (() => new Channel<DesktopPreviewPacket>());
+    this.createVideoChannel = options?.createVideoChannel ?? (() => new Channel<RawVideoPayload>());
+    this.createPreviewVideoChannel =
+      options?.createPreviewVideoChannel ?? (() => new Channel<RawVideoPayload>());
   }
 
   probe(signal?: AbortSignal): Promise<CallSnapshot> {
@@ -123,31 +181,63 @@ export class DesktopCallTransport implements CallSessionTransport {
     const session = ++this.sessionSeq;
     this.activeSession = session;
     this.callbacks = callbacks;
+    this.videoFramesEnabled = true;
+    const clearedTracks = new Set<number>();
+    this.clearedTracks = clearedTracks;
+
+    // Binary and control messages ride separate Tauri channels and can arrive out of order.
+    const videoChannel = this.createVideoChannel();
+    videoChannel.onmessage = (raw) => {
+      if (this.activeSession !== session || this.callbacks !== callbacks || !this.videoFramesEnabled) {
+        return;
+      }
+      const packet = decodeBinaryCallVideoFrame(raw);
+      if (!packet) return;
+      if (packet.type === "remoteFrame") {
+        if (!clearedTracks.has(packet.frame.trackId)) {
+          callbacks.onRemoteFrame(packet.frame);
+        }
+      } else {
+        callbacks.onLocalJpeg(packet.jpegBytes);
+      }
+      this.scheduleVideoAck(session);
+    };
 
     const channel = this.createCallChannel();
     channel.onmessage = (packet) => {
       if (this.activeSession !== session || this.callbacks !== callbacks) return;
       switch (packet.type) {
         case "event":
+          if (packet.event.type === "track.added" || packet.event.type === "track.updated") {
+            clearedTracks.delete(packet.event.track.id);
+          }
           callbacks.onEvent(packet.event);
           break;
         case "tracksSynced":
+          for (const track of packet.tracks) {
+            clearedTracks.delete(track.id);
+          }
           callbacks.onTracksSynced(packet.tracks);
           break;
         case "remoteFrame":
-          callbacks.onRemoteFrame({
-            trackId: packet.trackId,
-            ...(packet.participantId ? { participantId: packet.participantId } : {}),
-            rotationDegrees: normalizeRotation(packet.rotationDegrees),
-            jpegBytes: decodeBase64Bytes(packet.jpeg),
-          });
+          if (!this.videoFramesEnabled) break;
+          if (!clearedTracks.has(packet.trackId)) {
+            callbacks.onRemoteFrame({
+              trackId: packet.trackId,
+              ...(packet.participantId ? { participantId: packet.participantId } : {}),
+              rotationDegrees: normalizeRotation(packet.rotationDegrees),
+              jpegBytes: decodeBase64Bytes(packet.jpeg),
+            });
+          }
           this.scheduleVideoAck(session);
           break;
         case "localJpeg":
+          if (!this.videoFramesEnabled) break;
           callbacks.onLocalJpeg(decodeBase64Bytes(packet.jpeg));
           this.scheduleVideoAck(session);
           break;
         case "trackCleared":
+          clearedTracks.add(packet.trackId);
           callbacks.onTrackCleared(packet.trackId);
           break;
         case "levels":
@@ -165,6 +255,9 @@ export class DesktopCallTransport implements CallSessionTransport {
           break;
         case "disconnected":
           this.cancelVideoAck();
+          this.cleanupVisibilityListener();
+          this.attachSeq += 1;
+          this.videoFramesEnabled = false;
           this.activeSession = 0;
           this.nativeSessionId = null;
           this.callbacks = null;
@@ -174,6 +267,7 @@ export class DesktopCallTransport implements CallSessionTransport {
       }
     };
 
+    const initialVisible = isDocumentVisible();
     try {
       const response = await this.invokeFn<{
         sessionId: number;
@@ -182,6 +276,8 @@ export class DesktopCallTransport implements CallSessionTransport {
         connectionId: this.connectionId,
         accountId: this.account,
         channel,
+        videoChannel,
+        videoVisible: initialVisible,
       });
       if (this.activeSession !== session) {
         void this.invokeFn("call_disconnect", {
@@ -192,9 +288,15 @@ export class DesktopCallTransport implements CallSessionTransport {
         throw new NativeCallError("closed");
       }
       this.nativeSessionId = response.sessionId;
+      this.installVisibilityListener(session);
+      const currentVisible = isDocumentVisible();
+      if (currentVisible !== initialVisible) {
+        this.setVideoVisible(currentVisible);
+      }
       return response.hello;
     } catch (error) {
       if (this.activeSession === session) {
+        this.cleanupVisibilityListener();
         this.activeSession = 0;
         this.nativeSessionId = null;
         this.callbacks = null;
@@ -205,6 +307,9 @@ export class DesktopCallTransport implements CallSessionTransport {
 
   disconnect(): void {
     this.cancelVideoAck();
+    this.cleanupVisibilityListener();
+    this.attachSeq += 1;
+    this.videoFramesEnabled = false;
     const wasActive = this.activeSession !== 0;
     const sessionId = this.nativeSessionId;
     this.activeSession = 0;
@@ -218,6 +323,38 @@ export class DesktopCallTransport implements CallSessionTransport {
         sessionId,
       }).catch(() => {});
     }
+  }
+
+  setVideoVisible(visible: boolean): void {
+    if (this.activeSession === 0) return;
+    if (!visible) {
+      this.cancelVideoAck();
+    }
+    void this.invokeFn("call_set_video_visible", {
+      connectionId: this.connectionId,
+      accountId: this.account,
+      visible,
+    }).catch(() => {});
+  }
+
+  private installVisibilityListener(session: number): void {
+    this.cleanupVisibilityListener();
+    if (typeof document === "undefined" || typeof document.addEventListener !== "function") {
+      return;
+    }
+    const onVisibilityChange = () => {
+      if (this.activeSession !== session) return;
+      this.setVideoVisible(!document.hidden);
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    this.detachVisibilityListener = () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }
+
+  private cleanupVisibilityListener(): void {
+    this.detachVisibilityListener?.();
+    this.detachVisibilityListener = null;
   }
 
   async listDevices(): Promise<CallDevicesSnapshot> {
@@ -237,36 +374,136 @@ export class DesktopCallTransport implements CallSessionTransport {
   async startLocalPreview(cameraId?: string): Promise<LocalPreviewSurface> {
     const listeners = new Set<(jpegBytes: Uint8Array) => void>();
     let stopped = false;
-    const channel = this.createPreviewChannel();
-    channel.onmessage = (packet) => {
-      if (stopped || packet.type !== "frame") return;
-      const bytes = decodeBase64Bytes(packet.jpeg);
+    let generation: number | null = null;
+    let previewAckScheduled = false;
+    let previewAckPending = false;
+    let previewAckRafId: number | null = null;
+    let previewAckGen = 0;
+    let detachPreviewVisibility: (() => void) | null = null;
+
+    const cancelPreviewAck = () => {
+      previewAckGen += 1;
+      previewAckPending = false;
+      previewAckScheduled = false;
+      if (previewAckRafId !== null && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(previewAckRafId);
+      }
+      previewAckRafId = null;
+    };
+
+    const cleanupPreview = () => {
+      stopped = true;
+      listeners.clear();
+      cancelPreviewAck();
+      detachPreviewVisibility?.();
+      detachPreviewVisibility = null;
+    };
+
+    const schedulePreviewAck = () => {
+      if (stopped) return;
+      if (generation === null) {
+        previewAckPending = true;
+        return;
+      }
+      if (previewAckScheduled) return;
+      previewAckScheduled = true;
+      const ackGen = previewAckGen;
+      const targetGeneration = generation;
+      const sendAck = () => {
+        if (previewAckGen !== ackGen || stopped) return;
+        previewAckScheduled = false;
+        previewAckRafId = null;
+        void this.invokeFn("call_preview_ack", { generation: targetGeneration }).catch(() => {});
+      };
+      if (typeof requestAnimationFrame === "function") {
+        previewAckRafId = requestAnimationFrame(sendAck);
+      } else {
+        queueMicrotask(sendAck);
+      }
+    };
+
+    const deliver = (bytes: Uint8Array) => {
+      if (stopped) return;
       for (const listener of listeners) {
         listener(bytes);
       }
+      schedulePreviewAck();
     };
-    let generation: number;
+
+    const channel = this.createPreviewChannel();
+    const videoChannel = this.createPreviewVideoChannel();
+    channel.onmessage = (packet) => {
+      if (packet.type === "ended") {
+        cleanupPreview();
+      } else if (!stopped) {
+        deliver(decodeBase64Bytes(packet.jpeg));
+      }
+    };
+    videoChannel.onmessage = (raw) => {
+      if (stopped) return;
+      const bytes = rawVideoBytes(raw);
+      if (bytes && bytes.length > 0) deliver(bytes);
+    };
+
+    const initialVisible = isDocumentVisible();
     try {
       generation = await this.invokeFn<number>("call_preview_start", {
         cameraId: cameraId ?? null,
         channel,
+        videoChannel,
+        visible: initialVisible,
       });
     } catch (error) {
-      stopped = true;
+      cleanupPreview();
       throw toCallError(error);
     }
+
+    if (!stopped && previewAckPending) {
+      previewAckPending = false;
+      schedulePreviewAck();
+    }
+
+    if (
+      !stopped &&
+      typeof document !== "undefined" &&
+      typeof document.addEventListener === "function"
+    ) {
+      const targetGeneration = generation;
+      const pushPreviewVisible = (visible: boolean) => {
+        if (!visible) {
+          cancelPreviewAck();
+        }
+        void this.invokeFn("call_preview_set_visible", {
+          generation: targetGeneration,
+          visible,
+        }).catch(() => {});
+      };
+      const onVisibilityChange = () => {
+        if (stopped) return;
+        pushPreviewVisible(!document.hidden);
+      };
+      document.addEventListener("visibilitychange", onVisibilityChange);
+      detachPreviewVisibility = () => {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+      };
+      const currentVisible = isDocumentVisible();
+      if (currentVisible !== initialVisible) {
+        pushPreviewVisible(currentVisible);
+      }
+    }
+
+    const activeGeneration = generation;
     return {
       subscribeJpeg: (listener) => {
-        listeners.add(listener);
+        if (!stopped) listeners.add(listener);
         return () => {
           listeners.delete(listener);
         };
       },
       stop: () => {
         if (stopped) return;
-        stopped = true;
-        listeners.clear();
-        void this.invokeFn("call_preview_stop", { generation }).catch(() => {});
+        cleanupPreview();
+        void this.invokeFn("call_preview_stop", { generation: activeGeneration }).catch(() => {});
       },
     };
   }
@@ -358,6 +595,10 @@ export class DesktopCallTransport implements CallSessionTransport {
     devices: CallDeviceSelection,
     speakerMuted: boolean,
   ): Promise<void> {
+    const session = this.activeSession;
+    const attachId = ++this.attachSeq;
+    this.videoFramesEnabled = true;
+    this.clearedTracks.clear();
     try {
       await this.invokeFn("call_attach_media", {
         connectionId: this.connectionId,
@@ -370,6 +611,7 @@ export class DesktopCallTransport implements CallSessionTransport {
         speakerMuted,
       });
     } catch (error) {
+      if (this.activeSession !== session || this.attachSeq !== attachId) return;
       // Rust emits a structured `mediaError` packet before rejecting AttachMedia; only
       // emit a fallback here for IPC/pre-actor rejections so we don't clobber the code.
       const callError = toCallError(error);
@@ -480,6 +722,8 @@ export class DesktopCallTransport implements CallSessionTransport {
   }
 
   stopLocalMedia(): void {
+    this.videoFramesEnabled = false;
+    this.cancelVideoAck();
     void this.invokeFn("call_stop_local_media", {
       connectionId: this.connectionId,
       accountId: this.account,
@@ -487,6 +731,8 @@ export class DesktopCallTransport implements CallSessionTransport {
   }
 
   stopMedia(): void {
+    this.attachSeq += 1;
+    this.videoFramesEnabled = false;
     this.cancelVideoAck();
     this.exitHostFullscreenIfOwned();
     void this.invokeFn("call_stop_media", {

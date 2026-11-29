@@ -13,12 +13,18 @@ use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
     time::{Duration, Instant},
 };
-use tauri::{ipc::Channel, State};
+use tauri::{
+    ipc::{Channel, InvokeResponseBody, JavaScriptChannelId},
+    State, Webview,
+};
 use tokio::{
-    sync::{mpsc, oneshot, watch, Mutex},
+    sync::{mpsc, oneshot, watch, Mutex, Notify},
     time::{interval, timeout, MissedTickBehavior},
 };
 use tokio_tungstenite::tungstenite::Message;
@@ -49,8 +55,10 @@ const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 const ATTACH_TIMEOUT: Duration = Duration::from_secs(30);
 const TEARDOWN_TIMEOUT: Duration = Duration::from_secs(3);
 const SELF_VIEW_MIN_INTERVAL: Duration = Duration::from_millis(66);
-const VIDEO_ACK_TIMEOUT: Duration = Duration::from_millis(200);
+const VIDEO_ACK_TIMEOUT: Duration = Duration::from_millis(1500);
 const LEVEL_INTERVAL: Duration = Duration::from_millis(80);
+const BINARY_FRAME_REMOTE: u8 = 1;
+const BINARY_FRAME_LOCAL: u8 = 2;
 
 /// Packet pushed from an account's native call actor to the WebView.
 #[derive(Clone, Serialize)]
@@ -199,7 +207,99 @@ struct AccountHandle {
 struct PreviewSession {
     generation: u64,
     cancel: CancellationToken,
+    flow: Arc<PreviewFlowControl>,
     task: tauri::async_runtime::JoinHandle<()>,
+}
+
+struct PreviewFlowState {
+    visible: bool,
+    in_flight_since: Option<Instant>,
+}
+
+/// Flow-control state shared between the local preview task and Tauri IPC ack/visibility commands.
+struct PreviewFlowControl {
+    state: std::sync::Mutex<PreviewFlowState>,
+    notify: Notify,
+}
+
+impl PreviewFlowControl {
+    fn new(visible: bool) -> Self {
+        Self {
+            state: std::sync::Mutex::new(PreviewFlowState {
+                visible,
+                in_flight_since: None,
+            }),
+            notify: Notify::new(),
+        }
+    }
+
+    fn ack(&self) {
+        if let Ok(mut guard) = self.state.lock() {
+            guard.in_flight_since = None;
+        }
+        self.notify.notify_one();
+    }
+
+    fn set_visible(&self, visible: bool) {
+        let should_wake = if let Ok(mut guard) = self.state.lock() {
+            let became_visible = !guard.visible && visible;
+            guard.visible = visible;
+            if became_visible {
+                guard.in_flight_since = None;
+            }
+            became_visible
+        } else {
+            false
+        };
+        if should_wake {
+            self.notify.notify_one();
+        }
+    }
+
+    /// Re-check visibility/credit right before sending a freshly captured frame so
+    /// a `set_visible(false)` arriving while awaiting the camera cannot slip a frame through.
+    fn try_claim_slot(&self, now: Instant) -> bool {
+        let Ok(mut guard) = self.state.lock() else {
+            return false;
+        };
+        if !can_dispatch_video_batch(guard.visible, guard.in_flight_since, now) {
+            return false;
+        }
+        guard.in_flight_since = Some(now);
+        true
+    }
+
+    async fn wait_for_slot(&self) {
+        loop {
+            let notified = self.notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            let wait_dur = {
+                let Ok(guard) = self.state.lock() else {
+                    return;
+                };
+                let now = Instant::now();
+                if can_dispatch_video_batch(guard.visible, guard.in_flight_since, now) {
+                    return;
+                }
+                if guard.visible {
+                    guard.in_flight_since.map(|since| {
+                        VIDEO_ACK_TIMEOUT.saturating_sub(now.saturating_duration_since(since))
+                    })
+                } else {
+                    None
+                }
+            };
+            match wait_dur {
+                Some(dur) => {
+                    let _ = timeout(dur, notified).await;
+                }
+                None => {
+                    notified.await;
+                }
+            }
+        }
+    }
 }
 
 enum ActorRequest {
@@ -233,6 +333,9 @@ enum ActorRequest {
     StopLocalMedia,
     StopMedia,
     VideoFrameAck,
+    SetVideoVisible {
+        visible: bool,
+    },
 }
 
 impl CallManager {
@@ -517,7 +620,48 @@ impl QuantizedLevels {
     }
 }
 
-fn can_dispatch_video_batch(in_flight_since: Option<Instant>, now: Instant) -> bool {
+fn encode_binary_remote_frame(
+    track_id: u32,
+    participant_id: Option<&str>,
+    rotation_degrees: u16,
+    jpeg: &[u8],
+) -> Option<Vec<u8>> {
+    if jpeg.is_empty() {
+        return None;
+    }
+    let participant = participant_id.unwrap_or("").as_bytes();
+    let participant_len = u16::try_from(participant.len()).ok()?;
+    let rotation_code: u8 = match rotation_degrees {
+        90 => 1,
+        180 => 2,
+        270 => 3,
+        _ => 0,
+    };
+    let mut out = Vec::with_capacity(8 + participant.len() + jpeg.len());
+    out.push(BINARY_FRAME_REMOTE);
+    out.push(rotation_code);
+    out.extend_from_slice(&track_id.to_le_bytes());
+    out.extend_from_slice(&participant_len.to_le_bytes());
+    out.extend_from_slice(participant);
+    out.extend_from_slice(jpeg);
+    Some(out)
+}
+
+fn encode_binary_local_jpeg(jpeg: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(1 + jpeg.len());
+    out.push(BINARY_FRAME_LOCAL);
+    out.extend_from_slice(jpeg);
+    out
+}
+
+fn can_dispatch_video_batch(
+    video_visible: bool,
+    in_flight_since: Option<Instant>,
+    now: Instant,
+) -> bool {
+    if !video_visible {
+        return false;
+    }
     in_flight_since.is_none_or(|since| now.saturating_duration_since(since) >= VIDEO_ACK_TIMEOUT)
 }
 
@@ -542,6 +686,7 @@ struct ActiveMediaState {
     last_sent_levels: Option<QuantizedLevels>,
     last_local_jpeg: Option<Instant>,
     pending_local_jpeg: Option<Vec<u8>>,
+    video_visible: bool,
     video_in_flight_since: Option<Instant>,
 }
 
@@ -555,9 +700,13 @@ impl ActiveMediaState {
         stop_video_handle(video).await;
     }
 
-    fn flush_video_frames(&mut self, channel: &Channel<DesktopCallPacket>) {
+    fn flush_video_frames(
+        &mut self,
+        channel: &Channel<DesktopCallPacket>,
+        video_channel: Option<&Channel<InvokeResponseBody>>,
+    ) {
         let now = Instant::now();
-        if !can_dispatch_video_batch(self.video_in_flight_since, now) {
+        if !can_dispatch_video_batch(self.video_visible, self.video_in_flight_since, now) {
             return;
         }
         let remote_frames = self.media.receive_video.drain_raw_frames();
@@ -576,6 +725,17 @@ impl ActiveMediaState {
         }
         self.video_in_flight_since = Some(now);
         for frame in remote_frames {
+            if let Some(vch) = video_channel {
+                if let Some(raw) = encode_binary_remote_frame(
+                    frame.track_id,
+                    frame.participant_id.as_deref(),
+                    frame.rotation_degrees,
+                    &frame.jpeg,
+                ) {
+                    let _ = vch.send(InvokeResponseBody::Raw(raw));
+                    continue;
+                }
+            }
             let _ = channel.send(DesktopCallPacket::RemoteFrame {
                 track_id: frame.track_id,
                 participant_id: frame.participant_id,
@@ -584,9 +744,13 @@ impl ActiveMediaState {
             });
         }
         if let Some(jpeg) = local_jpeg {
-            let _ = channel.send(DesktopCallPacket::LocalJpeg {
-                jpeg: STANDARD.encode(&jpeg),
-            });
+            if let Some(vch) = video_channel {
+                let _ = vch.send(InvokeResponseBody::Raw(encode_binary_local_jpeg(&jpeg)));
+            } else {
+                let _ = channel.send(DesktopCallPacket::LocalJpeg {
+                    jpeg: STANDARD.encode(&jpeg),
+                });
+            }
         }
     }
 
@@ -751,12 +915,15 @@ async fn drain_keyframe_task(keyframe_task: &mut Option<PendingKeyframeTask>) {
 
 /// Runs one account's persistent Calls Protocol v3 control socket, pending command
 /// correlations, and optional connected media loop.
+#[allow(clippy::too_many_arguments)]
 async fn run_account_actor(
     endpoint: CallEndpoint,
     ffmpeg: Option<PathBuf>,
     mut control: ControlClient,
     mut requests: mpsc::UnboundedReceiver<ActorRequest>,
     channel: Channel<DesktopCallPacket>,
+    video_channel: Option<Channel<InvokeResponseBody>>,
+    initial_video_visible: bool,
     mut sounding_rx: watch::Receiver<HashMap<String, String>>,
     cancel: CancellationToken,
 ) {
@@ -764,6 +931,7 @@ async fn run_account_actor(
     let mut owner_tokens: HashMap<String, String> = HashMap::new();
     let mut active_media: Option<ActiveMediaState> = None;
     let mut keyframe_task: Option<PendingKeyframeTask> = None;
+    let mut video_visible = initial_video_visible;
 
     let mut last_sounding_call_id = sounding_rx
         .borrow_and_update()
@@ -917,6 +1085,7 @@ async fn run_account_actor(
                                     last_sent_levels: None,
                                     last_local_jpeg: None,
                                     pending_local_jpeg: None,
+                                    video_visible,
                                     video_in_flight_since: None,
                                 };
                                 if state.camera_enabled && state.video_track_is_active() {
@@ -1082,7 +1251,18 @@ async fn run_account_actor(
                     ActorRequest::VideoFrameAck => {
                         if let Some(state) = active_media.as_mut() {
                             state.video_in_flight_since = None;
-                            state.flush_video_frames(&channel);
+                            state.flush_video_frames(&channel, video_channel.as_ref());
+                        }
+                    }
+                    ActorRequest::SetVideoVisible { visible } => {
+                        video_visible = visible;
+                        if let Some(state) = active_media.as_mut() {
+                            let became_visible = !state.video_visible && visible;
+                            state.video_visible = visible;
+                            if became_visible {
+                                state.video_in_flight_since = None;
+                                state.flush_video_frames(&channel, video_channel.as_ref());
+                            }
                         }
                     }
                 }
@@ -1247,7 +1427,10 @@ async fn run_account_actor(
                                     }
                                     MediaPayloadKind::Jpeg => {
                                         if state.media.receive_video.binary_frame(&wire) {
-                                            state.flush_video_frames(&channel);
+                                            state.flush_video_frames(
+                                                &channel,
+                                                video_channel.as_ref(),
+                                            );
                                         }
                                     }
                                     MediaPayloadKind::H265AnnexB | MediaPayloadKind::H264AnnexB => {}
@@ -1392,7 +1575,7 @@ async fn run_account_actor(
                             {
                                 state.pending_local_jpeg = Some(jpeg);
                             }
-                            state.flush_video_frames(&channel);
+                            state.flush_video_frames(&channel, video_channel.as_ref());
                         }
                     }
                 }
@@ -1485,13 +1668,19 @@ async fn run_account_actor(
     }
 }
 
+// Tauri binds Channel directly as a command argument, but Option<Channel<_>>
+// cannot deserialize. Resolve the optional channel ID on the invoking WebView.
 #[tauri::command]
 pub async fn call_connect(
     state: State<'_, Desktop>,
     connection_id: String,
     account_id: String,
     channel: Channel<DesktopCallPacket>,
+    video_channel: Option<JavaScriptChannelId>,
+    video_visible: Option<bool>,
+    webview: Webview,
 ) -> Result<CallConnectResponse, String> {
+    let video_channel = video_channel.map(|id| id.channel_on(webview));
     let endpoint = resolve_active_endpoint(&state, &connection_id, &account_id).await?;
     let ffmpeg = resolve_ffmpeg(&state.binaries);
     let session_id = state.calls.next_session.fetch_add(1, Ordering::AcqRel) + 1;
@@ -1541,6 +1730,8 @@ pub async fn call_connect(
             control,
             rx,
             channel,
+            video_channel,
+            video_visible.unwrap_or(true),
             sounding_rx,
             actor_cancel,
         ));
@@ -1656,7 +1847,11 @@ pub async fn call_preview_start(
     state: State<'_, Desktop>,
     camera_id: Option<String>,
     channel: Channel<DesktopPreviewPacket>,
+    video_channel: Option<JavaScriptChannelId>,
+    visible: Option<bool>,
+    webview: Webview,
 ) -> Result<u64, String> {
+    let video_channel = video_channel.map(|id| id.channel_on(webview));
     let _ = validate_camera_id_syntax(camera_id.as_deref())?;
     let ffmpeg = resolve_ffmpeg(&state.binaries);
     let gen = state.calls.preview_gen.fetch_add(1, Ordering::AcqRel) + 1;
@@ -1680,21 +1875,35 @@ pub async fn call_preview_start(
 
     let cancel = state.calls.root_cancel.child_token();
     let loop_cancel = cancel.clone();
+    let flow = Arc::new(PreviewFlowControl::new(visible.unwrap_or(true)));
+    let task_flow = flow.clone();
     let task = tauri::async_runtime::spawn(async move {
         loop {
             tokio::select! {
                 _ = loop_cancel.cancelled() => break,
+                _ = task_flow.wait_for_slot() => {}
+            }
+            let bytes = tokio::select! {
+                _ = loop_cancel.cancelled() => break,
                 frame = capture.recv_latest_self_view() => {
                     let Some(bytes) = frame else { break };
-                    if channel
-                        .send(DesktopPreviewPacket::Frame {
-                            jpeg: STANDARD.encode(&bytes),
-                        })
-                        .is_err()
-                    {
-                        break;
-                    }
+                    bytes
                 }
+            };
+            if !task_flow.try_claim_slot(Instant::now()) {
+                continue;
+            }
+            let send_ok = if let Some(vch) = &video_channel {
+                vch.send(InvokeResponseBody::Raw(bytes)).is_ok()
+            } else {
+                channel
+                    .send(DesktopPreviewPacket::Frame {
+                        jpeg: STANDARD.encode(&bytes),
+                    })
+                    .is_ok()
+            };
+            if !send_ok {
+                break;
             }
         }
         stop_video_handle(Some(capture)).await;
@@ -1712,6 +1921,7 @@ pub async fn call_preview_start(
         guard.replace(PreviewSession {
             generation: gen,
             cancel,
+            flow,
             task,
         })
     };
@@ -1720,6 +1930,28 @@ pub async fn call_preview_start(
         let _ = timeout(TEARDOWN_TIMEOUT, old.task).await;
     }
     Ok(gen)
+}
+
+#[tauri::command]
+pub async fn call_preview_ack(state: State<'_, Desktop>, generation: u64) -> Result<(), String> {
+    let guard = state.calls.preview.lock().await;
+    if let Some(session) = guard.as_ref().filter(|s| s.generation == generation) {
+        session.flow.ack();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn call_preview_set_visible(
+    state: State<'_, Desktop>,
+    generation: u64,
+    visible: bool,
+) -> Result<(), String> {
+    let guard = state.calls.preview.lock().await;
+    if let Some(session) = guard.as_ref().filter(|s| s.generation == generation) {
+        session.flow.set_visible(visible);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -2135,6 +2367,20 @@ pub async fn call_video_ack(
 }
 
 #[tauri::command]
+pub async fn call_set_video_visible(
+    state: State<'_, Desktop>,
+    connection_id: String,
+    account_id: String,
+    visible: bool,
+) -> Result<(), String> {
+    validate_account_id(&account_id)?;
+    if let Ok(tx) = state.calls.sender(&connection_id, &account_id).await {
+        let _ = tx.send(ActorRequest::SetVideoVisible { visible });
+    }
+    Ok(())
+}
+
+#[tauri::command]
 pub fn call_set_fullscreen(window: tauri::WebviewWindow, enabled: bool) -> Result<bool, String> {
     window
         .set_fullscreen(enabled)
@@ -2146,7 +2392,6 @@ pub fn call_set_fullscreen(window: tauri::WebviewWindow, enabled: bool) -> Resul
 mod tests {
     use super::*;
     use futures_util::{SinkExt, StreamExt};
-    use std::sync::Arc;
     use wechat_call_contracts::call_types::{
         CallAudioFormat, CallCapabilities, CallDirection, CallKind, CallState, CallView,
         CallsAvailability, CALL_PROTOCOL_VERSION,
@@ -2337,6 +2582,8 @@ mod tests {
             control,
             rx,
             channel,
+            None,
+            true,
             sounding_rx,
             cancel.clone(),
         ));
@@ -2407,6 +2654,7 @@ mod tests {
         *manager.preview.lock().await = Some(PreviewSession {
             generation: gen2,
             cancel: cancel.clone(),
+            flow: Arc::new(PreviewFlowControl::new(true)),
             task,
         });
 
@@ -2443,13 +2691,102 @@ mod tests {
     }
 
     #[test]
-    fn video_batch_pacing_gates_while_in_flight_until_ack_or_timeout() {
+    fn video_batch_pacing_gates_on_visibility_ack_and_stall_timeout() {
         let t0 = Instant::now();
-        assert!(can_dispatch_video_batch(None, t0));
+        assert!(can_dispatch_video_batch(true, None, t0));
         assert!(!can_dispatch_video_batch(
+            true,
             Some(t0),
-            t0 + Duration::from_millis(50)
+            t0 + Duration::from_millis(500)
         ));
-        assert!(can_dispatch_video_batch(Some(t0), t0 + VIDEO_ACK_TIMEOUT));
+        assert!(can_dispatch_video_batch(
+            true,
+            Some(t0),
+            t0 + VIDEO_ACK_TIMEOUT
+        ));
+
+        // While hidden, neither a free slot nor an elapsed stall timeout may push frames.
+        assert!(!can_dispatch_video_batch(false, None, t0));
+        assert!(!can_dispatch_video_batch(
+            false,
+            Some(t0),
+            t0 + VIDEO_ACK_TIMEOUT * 4
+        ));
+    }
+
+    #[test]
+    fn binary_video_frame_encoders_pack_little_endian_headers_and_validate_bounds() {
+        let jpeg = [0xff, 0xd8, 0xff, 0xd9];
+        let remote = encode_binary_remote_frame(0x1234_5678, Some("李"), 270, &jpeg).unwrap();
+        assert_eq!(
+            remote,
+            vec![
+                BINARY_FRAME_REMOTE,
+                3,
+                0x78,
+                0x56,
+                0x34,
+                0x12,
+                3,
+                0,
+                0xe6,
+                0x9d,
+                0x8e,
+                0xff,
+                0xd8,
+                0xff,
+                0xd9,
+            ]
+        );
+        assert!(encode_binary_remote_frame(1, None, 0, &[]).is_none());
+        let oversized = "x".repeat(usize::from(u16::MAX) + 1);
+        assert!(encode_binary_remote_frame(1, Some(&oversized), 0, &jpeg).is_none());
+
+        let local = encode_binary_local_jpeg(&jpeg);
+        assert_eq!(local, vec![BINARY_FRAME_LOCAL, 0xff, 0xd8, 0xff, 0xd9]);
+    }
+
+    #[tokio::test]
+    async fn preview_flow_control_pauses_while_hidden_and_gates_single_in_flight_frame() {
+        let flow = Arc::new(PreviewFlowControl::new(true));
+        let now = Instant::now();
+        assert!(flow.try_claim_slot(now));
+        assert!(
+            !flow.try_claim_slot(now + Duration::from_millis(50)),
+            "second frame must wait for ack while visible"
+        );
+
+        // Ack wakes wait_for_slot immediately.
+        let waiter = {
+            let flow = flow.clone();
+            tokio::spawn(async move {
+                flow.wait_for_slot().await;
+            })
+        };
+        tokio::task::yield_now().await;
+        flow.ack();
+        timeout(Duration::from_millis(200), waiter)
+            .await
+            .expect("ack should wake preview waiter")
+            .unwrap();
+
+        // Hiding pauses indefinitely until visible again.
+        flow.set_visible(false);
+        assert!(!flow.try_claim_slot(Instant::now()));
+        let hidden_waiter = {
+            let flow = flow.clone();
+            tokio::spawn(async move {
+                flow.wait_for_slot().await;
+            })
+        };
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        assert!(!hidden_waiter.is_finished());
+
+        flow.set_visible(true);
+        timeout(Duration::from_millis(200), hidden_waiter)
+            .await
+            .expect("set_visible(true) should resume preview")
+            .unwrap();
+        assert!(flow.try_claim_slot(Instant::now()));
     }
 }
