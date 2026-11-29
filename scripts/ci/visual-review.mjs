@@ -35,6 +35,7 @@ const HASH = /^[0-9a-f]{64}$/;
 const FINGERPRINT = /^(?:[0-9a-f]{64}|none)$/;
 const STATUSES = ['changed', 'added', 'removed', 'unchanged'];
 const MAX_ENTRIES = 2000;
+const MAX_DUPLICATES = 500;
 const MAX_FILE = 20 * 1024 * 1024;
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 /** How many changed screenshots the comment shows with images, how many of them open, and how many other names it lists. */
@@ -72,11 +73,43 @@ export function readReport(value) {
     }
     return entry;
   });
+  const duplicates = readDuplicates(value.duplicates ?? [], names);
   const count = status => entries.filter(entry => entry.status === status).length;
   const counts = Object.fromEntries(STATUSES.map(status => [status, count(status)]));
   if (STATUSES.some(status => value.counts?.[status] !== counts[status])) throw new Error('Report counts do not match its entries');
   if ((value.fingerprint === 'none') !== (counts.changed + counts.added + counts.removed === 0)) throw new Error('Report fingerprint does not match its entries');
-  return { base, head, counts, fingerprint: value.fingerprint, entries };
+  return { base, head, counts, fingerprint: value.fingerprint, entries, duplicates };
+}
+
+/** Checks the report's possible duplicates: groups of `{ scene, like, shots: [{ name, of, ratio }] }`. */
+function readDuplicates(value, names) {
+  if (!Array.isArray(value) || value.length > MAX_DUPLICATES) throw new Error('Invalid duplicates');
+  const scene = name => name.split('@')[0];
+  return value.map(group => {
+    if (!Array.isArray(group?.shots) || !group.shots.length || group.shots.length > 50) throw new Error('Invalid duplicate group');
+    const shots = group.shots.map(shot => {
+      if (!names.has(shot?.name) || !names.has(shot?.of) || typeof shot.ratio !== 'number' || !(shot.ratio >= 0 && shot.ratio <= 1)) throw new Error('Invalid duplicate');
+      return { name: shot.name, of: shot.of, ratio: shot.ratio };
+    });
+    if (shots.some(shot => scene(shot.name) !== group.scene || scene(shot.of) !== group.like) || group.scene === group.like) throw new Error('Invalid duplicate group');
+    return { scene: group.scene, like: group.like, shots };
+  });
+}
+
+/** "at desktop and desktop·zh-CN (0.03–0.12% of pixels differ)", as compare-screenshots.mjs words it. */
+export function describeGroup(group) {
+  const variants = group.shots.map(shot => shot.name.split('@').slice(1).join('·')).sort();
+  const where = variants.length > 1 ? `${variants.slice(0, -1).join(', ')} and ${variants.at(-1)}` : variants[0];
+  const pct = value => (value === 0 ? '0' : (value * 100).toFixed(2));
+  const ratios = group.shots.map(shot => shot.ratio);
+  const [low, high] = [pct(Math.min(...ratios)), pct(Math.max(...ratios))];
+  return `at ${where} (${high === '0' ? 'identical' : `${low === high ? low : `${low}–${high}`}% of pixels differ`})`;
+}
+
+/** Markdown lines listing possible duplicates, or none. */
+function duplicateLines(duplicates, intro) {
+  if (!duplicates.length) return [];
+  return [intro, '', ...duplicates.map(group => `- \`${group.scene}\` looks like \`${group.like}\` ${describeGroup(group)}.`), ''];
 }
 
 /** The files each entry needs in the review folder, relative to it. */
@@ -215,6 +248,8 @@ export function commentBody({ report, urls, runUrl, shown = SHOWN, listed = LIST
   if (removedEntries.length) {
     lines.push('#### Removed', '', `${names(removedEntries, urls.before)}.`, '');
   }
+  lines.push(...duplicateLines(report.duplicates, '#### Possible duplicates\n\nThese new or changed screenshots look like another scene\'s, at most 1% of their pixels apart. ' +
+    'If one of these scenes only checks behavior, give it `coveredBy: "<scene>"` so it runs its checks without a screenshot (packages/client-ui/README.md).'));
   lines.push(...footer);
   const body = `${lines.join('\n')}\n`;
   if (body.length <= COMMENT_LIMIT) return body;
@@ -270,6 +305,7 @@ export function galleryReadme({ report, sha, repository, runUrl }) {
       `([workflow run](${runUrl})). Pull requests are compared with these screenshots.`,
     '',
   ];
+  lines.push(...duplicateLines(report.duplicates, '## Possible duplicates\n\nScenes whose screenshots look alike, at most 1% of their pixels apart. A scene that only checks behavior can take `coveredBy` instead of a screenshot.'));
   const byScene = new Map();
   for (const entry of report.entries.filter(entry => entry.status !== 'removed')) {
     if (!byScene.has(entry.scene)) byScene.set(entry.scene, []);

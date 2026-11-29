@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { APPROVAL_LABEL, REVIEW_MARKER, STATUS_CONTEXT, readReviewMarker } from './visual-approval.mjs';
-import { commentBody, galleryReadme, publishBaseline, publishReview, readReport, readReview, reviewUrls } from './visual-review.mjs';
+import { commentBody, describeGroup, galleryReadme, publishBaseline, publishReview, readReport, readReview, reviewUrls } from './visual-review.mjs';
 
 const HEAD = 'abcdef0123456789abcdef0123456789abcdef01';
 const BASE = '1111111111111111111111111111111111111111';
@@ -217,4 +217,29 @@ test('a main push stores every screenshot with a gallery README', async () => {
   assert.match(readme, /^# UI screenshots of `2222222`/);
   assert.match(readme, /## chat-list\n\nA new screen\.\n\n<img src="chat-list%40desktop\.png" alt="chat-list@desktop" title="chat-list@desktop" width="480">/);
   assert.equal(readme, galleryReadme({ report: readReport(value), sha, repository: 'o/r', runUrl: 'https://run' }).trim());
+});
+
+test('possible duplicates are checked, listed in the comment and audited in the baseline README', () => {
+  const entries = [added('contact-cached@desktop'), added('contact-cached@desktop@zh-CN'), unchanged('contact-details@desktop'), unchanged('contact-details@desktop@zh-CN')];
+  const duplicates = [{ scene: 'contact-cached', like: 'contact-details', shots: [
+    { name: 'contact-cached@desktop@zh-CN', of: 'contact-details@desktop@zh-CN', ratio: 0.0012 },
+    { name: 'contact-cached@desktop', of: 'contact-details@desktop', ratio: 0 },
+  ] }];
+  const value = readReport(report(entries, { duplicates }));
+  assert.equal(describeGroup(value.duplicates[0]), 'at desktop and desktop·zh-CN (0–0.12% of pixels differ)');
+  const urls = reviewUrls({ repository: 'o/r', commits: { before: 'a'.repeat(40), after: 'b'.repeat(40), review: 'c'.repeat(40) } });
+  const body = commentBody({ report: value, urls, runUrl: 'https://run' });
+  assert.match(body, /#### Possible duplicates\n\nThese new or changed screenshots look like another scene's[^\n]*`coveredBy: "<scene>"`[^\n]*\n\n- `contact-cached` looks like `contact-details` at desktop and desktop·zh-CN \(0–0\.12% of pixels differ\)\./);
+  assert.ok(body.indexOf('#### Possible duplicates') < body.indexOf('Images are kept'), 'before the footer');
+  const readme = galleryReadme({ report: value, sha: '2'.repeat(40), repository: 'o/r', runUrl: 'https://run' });
+  assert.match(readme, /## Possible duplicates\n\n[^\n]+\n\n- `contact-cached` looks like `contact-details`/);
+  assert.doesNotMatch(commentBody({ report: readReport(report(entries)), urls, runUrl: 'https://run' }), /Possible duplicates/);
+
+  for (const bad of [
+    [{ scene: 'contact-cached', like: 'contact-details', shots: [] }],
+    [{ scene: 'contact-cached', like: 'contact-details', shots: [{ name: 'missing@desktop', of: 'contact-details@desktop', ratio: 0 }] }],
+    [{ scene: 'contact-cached', like: 'contact-details', shots: [{ name: 'contact-cached@desktop', of: 'contact-details@desktop', ratio: 2 }] }],
+    [{ scene: 'other', like: 'contact-details', shots: [{ name: 'contact-cached@desktop', of: 'contact-details@desktop', ratio: 0 }] }],
+    'nope',
+  ]) assert.throws(() => readReport(report(entries, { duplicates: bad })), /duplicate/i, JSON.stringify(bad));
 });

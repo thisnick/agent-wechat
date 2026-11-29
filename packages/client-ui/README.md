@@ -507,6 +507,12 @@ scene's own checks assert, such as a switch state or a name, may differ. It stil
 its setup, actions and checks. Don't use it for a scene whose point is how a state
 looks, such as a label that appears only for some contacts.
 
+The UI screenshots comment lists possible duplicates: a new or changed screenshot
+that looks like another scene's at the same viewport and language, at most 1% of
+its pixels apart. A pair that was already that close on `main` isn't listed again,
+and each baseline's README lists every close pair. It's a warning, not a failed
+check.
+
 ## Videos of the UI
 
 `journeys/` holds short scripted walkthroughs that are recorded as videos for review:

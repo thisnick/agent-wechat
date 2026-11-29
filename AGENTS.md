@@ -41,7 +41,7 @@ Native routes/contracts live in `packages/native-client-rust/crates/wechat-api/`
 - Give every new command, flag, public item, tool parameter and config key help text, a doc comment or a description. A new `MISSING` row fails the Interface docs check.
 - Change the account or registry schema only through a new migration and schema version. Never edit an existing migration.
 - In the PR description, name the interface changes and anything the review comment flags as breaking.
-- UI changes are reviewed visually: CI compares the scenes' screenshots with main's and shows what changed in one PR comment, and the owner approves with the `visual-approved` label, which the "Visual approval" status checks. Add or update a scene in `packages/client-ui/scenes/` when you add or change a screen. Never add the `visual-approved` label yourself.
+- UI changes are reviewed visually: CI compares the scenes' screenshots with main's and shows what changed in one PR comment, and the owner approves with the `visual-approved` label, which the "Visual approval" status checks. Add or update a scene in `packages/client-ui/scenes/` when you add or change a screen. If the comment lists a scene you added as a possible duplicate, give it `coveredBy` or say in the PR why its screen differs. Never add the `visual-approved` label yourself.
 - A PR that changes `interfaces/` needs the owner's `interfaces-approved` label. Never add that label yourself, and never merge while the Interface approval check is pending or failing.
 
 ## Pull request review

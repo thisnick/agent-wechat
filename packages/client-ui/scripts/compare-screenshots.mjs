@@ -13,6 +13,11 @@
 // unchanged too. The report's fingerprint names the exact set of changes, so an
 // approval can cover one set and lapse when it changes (scripts/ci/visual-approval.mjs).
 //
+// The report also lists possible duplicates: a new or changed screenshot that looks
+// like another scene's at the same size, at most DUPLICATE_RATIO of its pixels apart.
+// A pair that was already that close in the before folder isn't listed again. With an
+// empty before folder (a main baseline) every close pair is listed.
+//
 // Usage: node scripts/compare-screenshots.mjs <before-dir> <after-dir> <out-dir>
 //          [--base-sha SHA] [--base-source baseline|captured] [--head-sha SHA]
 // CI runs it after capturing a pull request (.github/workflows/ui-screenshots.yml).
@@ -34,6 +39,14 @@ const MIN_CROP = { width: 240, height: 140 };
 const SIDE_BY_SIDE_MAX = 520;
 const GAP = 12;
 const GAP_COLOR = [208, 215, 222];
+/** The largest share of differing pixels at which two scenes' screenshots count as possible duplicates. */
+export const DUPLICATE_RATIO = 0.01;
+/** A pixel differs when a channel differs by more than this. */
+const CHANNEL_TOLERANCE = 16;
+/** Thumbnails for the duplicate search: GRID × GRID blocks of mean luminance. */
+const GRID = 32;
+/** Decoded screenshots kept while checking pairs. */
+const CACHE_SIZE = 48;
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
@@ -137,6 +150,133 @@ async function sceneDescriptions() {
   }
 }
 
+/** Mean luminance of each of GRID × GRID blocks. */
+export function thumbnail(png) {
+  const { width, height, data } = png;
+  const sums = new Float64Array(GRID * GRID);
+  const counts = new Uint32Array(GRID * GRID);
+  for (let y = 0; y < height; y++) {
+    const row = Math.min(GRID - 1, Math.floor((y * GRID) / height)) * GRID;
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4;
+      const block = row + Math.min(GRID - 1, Math.floor((x * GRID) / width));
+      sums[block] += 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+      counts[block] += 1;
+    }
+  }
+  return Float32Array.from(sums, (sum, block) => (counts[block] ? sum / counts[block] : 0));
+}
+
+/**
+ * The share of pixels that differ between two same-size images, or a value above
+ * `limit` as soon as more than `limit` of them differ.
+ */
+export function differingShare(a, b, limit = 1) {
+  const total = a.width * a.height;
+  const allowed = Math.floor(limit * total);
+  let count = 0;
+  for (let i = 0; i < a.data.length; i += 4) {
+    if (Math.abs(a.data[i] - b.data[i]) > CHANNEL_TOLERANCE || Math.abs(a.data[i + 1] - b.data[i + 1]) > CHANNEL_TOLERANCE ||
+      Math.abs(a.data[i + 2] - b.data[i + 2]) > CHANNEL_TOLERANCE || Math.abs(a.data[i + 3] - b.data[i + 3]) > CHANNEL_TOLERANCE) {
+      count += 1;
+      if (count > allowed) return count / total;
+    }
+  }
+  return count / total;
+}
+
+/** Decodes the screenshots of `dir` on demand, keeping the most recent few. */
+function decoder(dir) {
+  const cache = new Map();
+  return async (name) => {
+    if (cache.has(name)) {
+      const png = cache.get(name);
+      cache.delete(name);
+      cache.set(name, png);
+      return png;
+    }
+    const png = PNG.sync.read(await readFile(join(dir, `${name}.png`)));
+    cache.set(name, png);
+    if (cache.size > CACHE_SIZE) cache.delete(cache.keys().next().value);
+    return png;
+  };
+}
+
+/**
+ * Possible duplicates among the screenshots `names` in `dir`: pairs of different
+ * scenes at the same viewport, language and size, at least one of them in `candidates`, whose pixels differ
+ * in at most `ratio`. A pair already that close in `base` (`{ dir, names }`) is left
+ * out. Each result is `{ name, of, ratio }`, closest first.
+ */
+export async function findDuplicates({ dir, names, candidates, base = null, ratio = DUPLICATE_RATIO }) {
+  const read = decoder(dir);
+  const info = new Map();
+  for (const name of names) {
+    const png = await read(name);
+    const [scene, ...variant] = name.split("@");
+    info.set(name, { scene, variant: variant.join("@"), width: png.width, height: png.height, thumb: thumbnail(png) });
+  }
+  // Pixels that don't count as differing differ by at most CHANNEL_TOLERANCE, so two
+  // images within `ratio` have thumbnails at most this far apart on average.
+  const bound = ratio * 255 + CHANNEL_TOLERANCE;
+  const close = (a, b) => {
+    let sum = 0;
+    for (let i = 0; i < a.length; i++) sum += Math.abs(a[i] - b[i]);
+    return sum / a.length <= bound;
+  };
+  const readBase = base ? decoder(base.dir) : null;
+  const found = [];
+  const seen = new Set();
+  for (const name of [...candidates].sort()) {
+    const a = info.get(name);
+    if (!a) continue;
+    for (const [other, b] of info) {
+      // Only another scene at the same viewport, in the same language.
+      if (b.scene === a.scene || b.variant !== a.variant || b.width !== a.width || b.height !== a.height) continue;
+      const key = [name, other].sort().join("\n");
+      if (seen.has(key) || !close(a.thumb, b.thumb)) continue;
+      seen.add(key);
+      const share = differingShare(await read(name), await read(other), ratio);
+      if (share > ratio) continue;
+      if (readBase && base.names.has(name) && base.names.has(other)) {
+        const [oldA, oldB] = [await readBase(name), await readBase(other)];
+        if (oldA.width === oldB.width && oldA.height === oldB.height && differingShare(oldA, oldB, ratio) <= ratio) continue;
+      }
+      found.push({ name, of: other, ratio: share });
+    }
+  }
+  return found.sort((x, y) => x.ratio - y.ratio || x.name.localeCompare(y.name));
+}
+
+/**
+ * Groups duplicate pairs by scene, since `coveredBy` applies to a whole scene:
+ * `{ scene, like, shots: [{ name, of, ratio }] }`, closest first. `scene` is the
+ * new or changed one.
+ */
+export function groupDuplicates(pairs) {
+  const groups = new Map();
+  for (const pair of pairs) {
+    const scene = pair.name.split("@")[0];
+    const like = pair.of.split("@")[0];
+    const key = `${scene}\n${like}`;
+    if (!groups.has(key)) groups.set(key, { scene, like, shots: [] });
+    groups.get(key).shots.push(pair);
+  }
+  const closest = (group) => Math.min(...group.shots.map((shot) => shot.ratio));
+  return [...groups.values()].sort((a, b) => closest(a) - closest(b) || a.scene.localeCompare(b.scene));
+}
+
+/** "desktop, compact and desktop·zh-CN (0.03–0.12% of pixels differ)" for a group. */
+export function describeGroup(group) {
+  const variants = group.shots.map((shot) => shot.name.split("@").slice(1).join("·")).sort();
+  const where = variants.length > 1 ? `${variants.slice(0, -1).join(", ")} and ${variants.at(-1)}` : variants[0];
+  const ratios = group.shots.map((shot) => shot.ratio);
+  const pct = (value) => (value === 0 ? "0" : `${(value * 100).toFixed(2)}`);
+  const [low, high] = [pct(Math.min(...ratios)), pct(Math.max(...ratios))];
+  const how = high === "0" ? "identical" : `${low === high ? low : `${low}–${high}`}% of pixels differ`;
+  return `at ${where} (${how})`;
+}
+
 /**
  * The fingerprint of a set of changes: a hash of each changed, added or removed
  * screenshot's name, status and resulting image. "none" when nothing changed.
@@ -201,6 +341,13 @@ export async function compare({ beforeDir, afterDir, outDir, baseSha = null, bas
     entries.push(entry);
   }
   const count = (status) => entries.filter((entry) => entry.status === status).length;
+  const current = entries.filter((entry) => entry.after).map((entry) => entry.name);
+  const duplicates = groupDuplicates(await findDuplicates({
+    dir: afterDir,
+    names: current,
+    candidates: entries.filter((entry) => entry.status === "added" || entry.status === "changed").map((entry) => entry.name),
+    base: before.size ? { dir: beforeDir, names: before } : null,
+  }));
   const report = {
     version: 1,
     base: { sha: baseSha, source: baseSource },
@@ -208,6 +355,7 @@ export async function compare({ beforeDir, afterDir, outDir, baseSha = null, bas
     counts: { changed: count("changed"), added: count("added"), removed: count("removed"), unchanged: count("unchanged") },
     fingerprint: fingerprint(entries),
     entries,
+    duplicates,
   };
   await writeFile(join(outDir, "report.json"), `${JSON.stringify(report, null, 2)}\n`);
   return report;
@@ -225,6 +373,10 @@ export function summary(report) {
   ];
   for (const entry of report.entries.filter((e) => e.status !== "unchanged")) {
     lines.push(`- \`${entry.name}\` ${entry.status}${entry.status === "changed" ? `: ${entry.diffPixels} pixels (${(entry.ratio * 100).toFixed(2)}%)` : ""}`);
+  }
+  if (report.duplicates?.length) {
+    lines.push("", "Possible duplicates (a scene that only checks behavior can use `coveredBy`):", "");
+    for (const group of report.duplicates) lines.push(`- \`${group.scene}\` looks like \`${group.like}\` ${describeGroup(group)}`);
   }
   return `${lines.join("\n")}\n`;
 }

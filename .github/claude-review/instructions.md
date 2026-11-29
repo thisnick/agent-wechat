@@ -176,6 +176,7 @@ What a failure looks like differs by kind of file:
 | Migrations | They lose or misread existing data, can't be rolled back without saying so, or edit an existing migration |
 | Workflows and CI scripts | They run pull request code with secrets or write access, leak a secret, or skip a check without saying so |
 | Changesets | Missing for a user-facing change, or the wrong package or bump |
+| UI scenes (`packages/client-ui/scenes/`) | A new scene, or a variant added to a `.map()` list, ends on a screen another scene already captures (the UI screenshots comment lists possible duplicates) and takes its own screenshot instead of `coveredBy`; or `coveredBy` hides a scene whose point is how a state looks |
 | Protocol code | A field number, wire type or presence rule without independent evidence |
 
 Check any change that touches these invariants (all from `AGENTS.md`):
