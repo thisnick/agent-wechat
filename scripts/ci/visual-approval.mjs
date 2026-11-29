@@ -107,9 +107,10 @@ export async function onLabel({ github, context, core }) {
   const review = await findComment({ github, context, issue: pr.number, marker: REVIEW_MARKER });
   const marker = readReviewMarker(review?.body);
   let fingerprint = marker?.head === pr.head.sha ? marker.fingerprint : null;
-  if (!review) {
-    // No comparison ever: the workflow doesn't run for a PR that changes no file it
-    // triggers on, and then there is nothing to approve.
+  if (fingerprint === null) {
+    // The head isn't compared. The workflow's path filter matches the whole PR, so it
+    // doesn't run for a PR that changes no file it triggers on (never did, or a later
+    // push reverted them), and then there is nothing to approve.
     const files = await github.paginate(github.rest.pulls.listFiles, { ...context.repo, pull_number: pr.number, per_page: 100 });
     if (!files.some(file => matchesPaths(file.filename) || (file.previous_filename && matchesPaths(file.previous_filename)))) fingerprint = 'none';
   }

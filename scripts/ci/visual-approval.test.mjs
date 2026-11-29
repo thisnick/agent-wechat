@@ -110,6 +110,12 @@ test('a PR that touches no screenshot input needs no approval', async () => {
   assert.equal(outcome.state, 'success');
   assert.equal(statuses(github)[0].description, 'No screenshot changed; no approval needed.');
 
+  // A later push that reverted the UI changes leaves only an older commit's comparison.
+  const older = { id: 3, user: bot, body: `${reviewMarker({ head: OLD, fingerprint: PRINT, changes: 2 })}\n### UI screenshots` };
+  github = fakeGitHub({ comments: [older], files: ['docs/index.md'] });
+  outcome = await onLabel({ github, core, context: labeled });
+  assert.deepEqual([outcome.state, outcome.action], ['success', 'none']);
+
   // One that does but has no comparison yet is waiting for it.
   github = fakeGitHub({ files: ['packages/client-ui/src/main.tsx'] });
   outcome = await onLabel({ github, core, context: labeled });
