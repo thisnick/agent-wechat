@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { memo } from "react";
 import type { Connection } from "./connection.ts";
 import type { NativeThreadAvatarMember } from "@agent-wechat/shared";
+import { useHubAvatar } from "./avatar-hook.ts";
 import { Avatar, Icon } from "./ui.tsx";
 
-export function ConversationAvatar({
+export const ConversationAvatar = memo(function ConversationAvatar({
   connection,
   account,
   username,
@@ -59,7 +60,7 @@ export function ConversationAvatar({
       )}
     </span>
   );
-}
+});
 
 function RoomAvatar({
   connection,
@@ -82,7 +83,7 @@ function RoomAvatar({
   );
 }
 
-export function HubAvatar({
+export const HubAvatar = memo(function HubAvatar({
   connection,
   account,
   username,
@@ -95,40 +96,4 @@ export function HubAvatar({
 }) {
   const { element, url } = useHubAvatar(connection, account, username);
   return <Avatar ref={element} name={name} src={url} />;
-}
-
-function useHubAvatar(
-  connection: Connection,
-  account: string,
-  username?: string | null,
-) {
-  const cache = connection.avatars;
-  const opening = useSyncExternalStore(
-    connection.session.subscribe,
-    connection.session.snapshot,
-  ).opening;
-  const [visible, setVisible] = useState(false);
-  const element = useRef<HTMLSpanElement>(null);
-  const url = useSyncExternalStore(cache.subscribe, () =>
-    cache.get(account, username ?? ""),
-  );
-  useEffect(() => {
-    if (!username) return;
-    const target = element.current;
-    if (!target) return;
-    const observer = new IntersectionObserver((entries) => {
-      setVisible(
-        entries.some(
-          (entry) => entry.isIntersecting && entry.intersectionRatio > 0,
-        ),
-      );
-    });
-    observer.observe(target);
-    return () => observer.disconnect();
-  }, [cache, account, username]);
-  useEffect(() => {
-    if (!username || !visible) return;
-    return cache.show(account, username);
-  }, [cache, account, username, visible, opening]);
-  return { element, url };
-}
+});
