@@ -431,6 +431,9 @@ export const scenes = [
     ready: async ({ page, expect }) => {
       await expect(row(page, "Mei Chen")).toBeVisible();
       await expect(row(page, "Neighborhood group")).toHaveCount(0);
+      // Mei Chen's conversation opens beside the list and is marked read. Wait for
+      // that before the group arrives, or the screenshot can catch its unread count.
+      await expect(row(page, "Mei Chen").locator(".count")).toHaveCount(0);
     },
     actions: async ({ page, expect, world }) => {
       await page.route(/\/threads(?:\?.*)?$/, async (route) => {
