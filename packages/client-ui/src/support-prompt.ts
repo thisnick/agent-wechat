@@ -297,7 +297,7 @@ export function hasBlockingOverlay(doc: DocumentLike | undefined = globalThis.do
 }
 
 /**
- * Simulator-only visual preview hook used by Argos scenes. Ignored in all real hubs.
+ * Simulator-only visual preview hook used by the UI scenes. Ignored in all real hubs.
  */
 export function readSupportPromptPreview(simulator: boolean): SupportPromptStep | null {
   if (!simulator) return null;

@@ -5,8 +5,8 @@
 // A scene opens `route` (a name from routeTable) with the parameters `target`
 // returns, once `setup` has seeded the simulator. `ready` waits for the screen to be
 // complete using roles and text; `actions` reaches states no address expresses.
-// Screenshots are named `<scene>@<viewport>`, which is how Argos matches them to the
-// baseline, so renaming a scene or a viewport shows up as removed plus added. Each
+// Screenshots are named `<scene>@<viewport>`, which is how the visual review matches
+// them to main's, so renaming a scene or a viewport shows up as removed plus added. Each
 // scene is also captured in every translation at desktop size (its first viewport if it
 // has no desktop one) as `<scene>@<viewport>@<language>` (see capture.spec.mjs);
 // `ready` and `actions` stay in English.
@@ -431,6 +431,9 @@ export const scenes = [
     ready: async ({ page, expect }) => {
       await expect(row(page, "Mei Chen")).toBeVisible();
       await expect(row(page, "Neighborhood group")).toHaveCount(0);
+      // Mei Chen's conversation opens beside the list and is marked read. Wait for
+      // that before the group arrives, or the screenshot can catch its unread count.
+      await expect(row(page, "Mei Chen").locator(".count")).toHaveCount(0);
     },
     actions: async ({ page, expect, world }) => {
       await page.route(/\/threads(?:\?.*)?$/, async (route) => {
@@ -1719,7 +1722,7 @@ for (const mode of ['picker', 'edit', 'dragging', 'packs', 'pack-detail', 'impor
         expect(vibesPreviewAttempts.length).toBeGreaterThan(3);
         expect(vibesFallbackDownloads).toEqual([{ packId: 'pack.vibes' }]);
         // Switch tabs before unrouting so remaining Good vibes tiles unmount cleanly
-        // and reset .sticker-tabs scrollLeft so narrow/compact Argos captures stay unchanged.
+        // and reset .sticker-tabs scrollLeft so narrow/compact captures stay unchanged.
         await page.getByRole('tab',{name:'Cozy cats'}).click();
         await page.locator('.sticker-tabs').evaluate(el => { el.scrollLeft = 0; });
         await page.unroute(/\/sticker-packs\/pack\.vibes\/stickers(?:\?.*)?$/, vibesListRoute);

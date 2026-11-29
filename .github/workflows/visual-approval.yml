@@ -1,0 +1,40 @@
+name: Visual approval
+
+# Records or withdraws the owner's visual-approved label against the screenshot changes
+# the UI screenshots workflow found for the PR's head commit, and sets the "Visual
+# approval" commit status. That workflow sets the same status after each comparison.
+# See scripts/ci/visual-approval.mjs.
+on:
+  pull_request:
+    types: [labeled, unlabeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: visual-approval-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  approval:
+    name: Record visual approval
+    # Branches of this repository only: a fork's token can't set statuses or comment.
+    if: github.event.label.name == 'visual-approved' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+      statuses: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+      - name: Record the approval and set the status
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const { onLabel } = await import(`${process.env.GITHUB_WORKSPACE}/scripts/ci/visual-approval.mjs`);
+            await onLabel({ github, context, core });

@@ -1,11 +1,22 @@
 name: UI screenshots
 
-# Captures the UI scenes in packages/client-ui/scenes with Playwright and uploads them
-# to Argos. Argos compares a pull request's screenshots with the latest main build and
-# adds a check the owner approves; builds on main become the baselines. Screenshots are
-# not committed and not made in Docker. Upload uses GitHub Actions OIDC: do not set
-# ARGOS_TOKEN, which would take precedence and skip it. Run the scenes locally with
-# `pnpm --filter @agent-wechat/client-ui scenes`; nothing is uploaded outside CI.
+# Captures the UI scenes in packages/client-ui/scenes with Playwright and reviews them
+# without a hosted service:
+#
+# - A push to main stores its screenshots as the baseline, under
+#   refs/ui-baselines/<commit> (scripts/ci/visual-review.mjs publishBaseline).
+# - A pull request is compared with the baseline of the main commit it is built on
+#   (scripts/ci/ui-baseline.mjs). When none fits, the scenes job captures that commit
+#   too, in a worktree. packages/client-ui/scripts/compare-screenshots.mjs writes the
+#   changes; the review job publishes them under refs/ui-screenshots/pr-<number>, keeps
+#   one PR comment that shows them, and sets the "Visual approval" status, which the
+#   owner's visual-approved label satisfies (visual-approval.yml).
+#
+# Screenshots are not committed and not made in Docker. Run the scenes locally with
+# `pnpm --filter @agent-wechat/client-ui scenes`, and compare two runs with
+# `node packages/client-ui/scripts/compare-screenshots.mjs <before> <after> <out>`.
+# A fork's pull request gets the comparison in the run summary and the ui-review
+# artifact only: its token can't push refs, comment or set statuses.
 #
 # The same job also records the UI journeys (packages/client-ui/journeys) that a pull
 # request adds or changes, reusing its simulator build and Chromium. The videos job
@@ -61,19 +72,24 @@ jobs:
     # would repeat main's. Its merge to main still captures the new baseline.
     if: github.head_ref != 'changeset-release/main'
     runs-on: ubuntu-24.04
-    # Two isolated Playwright workers capture all scenes. Keep room for cold
-    # Rust builds and failure diagnostics rather than trimming visual coverage.
-    timeout-minutes: 30
+    # Two isolated Playwright workers capture all scenes, twice when the base has no
+    # stored baseline. Keep room for cold Rust builds and failure diagnostics rather
+    # than trimming visual coverage.
+    timeout-minutes: 60
     permissions:
       contents: read
-      id-token: write
       pull-requests: read
     outputs:
       # The journeys this pull request adds or changes, and whether any was recorded.
       journeys: ${{ steps.journeys.outputs.names }}
       recorded: ${{ steps.recorded.outputs.any }}
+      # Whether the screenshot review was written for the review job.
+      review: ${{ steps.review.outcome == 'success' }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          # Enough of the base's history to find a stored baseline (ui-baseline.mjs).
+          fetch-depth: 50
       - name: Find the journeys this pull request adds or changes
         id: journeys
         if: github.event_name == 'pull_request'
@@ -116,8 +132,7 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: Build the UI and the SDK it uses
         run: pnpm --filter "@agent-wechat/client-ui..." build
-      - name: Capture the scenes and upload them to Argos
-        # No ARGOS_TOKEN: the upload authenticates with the job's OIDC token.
+      - name: Capture the scenes
         run: pnpm --filter @agent-wechat/client-ui scenes
         env:
           WX_DEV_BINARY: ${{ github.workspace }}/packages/native-client-rust/target/debug/wx-dev
@@ -173,6 +188,93 @@ jobs:
           include-hidden-files: true
           if-no-files-found: ignore
           retention-days: 7
+      # Screenshot review. Runs after the journeys: capturing the base rebuilds wx-dev.
+      - name: Find the stored screenshots of the base
+        id: baseline
+        if: github.event_name == 'pull_request'
+        # CI builds the PR merged into its base, so the merge's first parent is the base.
+        run: node scripts/ci/ui-baseline.mjs HEAD^1 "$RUNNER_TEMP/ui-before"
+      - name: Capture the base
+        if: github.event_name == 'pull_request' && steps.baseline.outputs.found != 'true'
+        # The base's own scenes, built in a worktree with the same Rust target folder.
+        # CI is unset so that a base from before this workflow doesn't try to upload
+        # anywhere; --retries=1 keeps CI's retry.
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/ui-base" HEAD^1
+          cd "$RUNNER_TEMP/ui-base"
+          pnpm install --frozen-lockfile
+          cargo build --profile test --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-simulator
+          (cd packages/client-ui && npx playwright install chromium)
+          pnpm --filter "@agent-wechat/client-ui..." build
+          env -u CI pnpm --filter @agent-wechat/client-ui scenes --retries=1
+          mkdir -p "$RUNNER_TEMP/ui-before"
+          cp packages/client-ui/.scenes/screenshots/*.png "$RUNNER_TEMP/ui-before/"
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/packages/native-client-rust/target
+          WX_DEV_BINARY: ${{ github.workspace }}/packages/native-client-rust/target/debug/wx-dev
+      - name: Compare with the base
+        id: compare
+        if: github.event_name == 'pull_request'
+        working-directory: packages/client-ui
+        run: |
+          base="${BASELINE_SHA:-$(git rev-parse HEAD^1)}"
+          node scripts/compare-screenshots.mjs "$RUNNER_TEMP/ui-before" .scenes/screenshots .scenes/review \
+            --base-sha "$base" --base-source "$SOURCE" --head-sha "$HEAD_SHA"
+        env:
+          BASELINE_SHA: ${{ steps.baseline.outputs.sha }}
+          SOURCE: ${{ steps.baseline.outputs.found == 'true' && 'baseline' || 'captured' }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      - name: Prepare the baseline
+        id: prepare
+        if: github.event_name == 'push'
+        # Every screenshot as "added" against nothing, with the scene descriptions.
+        working-directory: packages/client-ui
+        run: node scripts/compare-screenshots.mjs "$RUNNER_TEMP/no-baseline" .scenes/screenshots .scenes/review
+      - name: Keep the screenshot review
+        id: review
+        if: steps.compare.outcome == 'success' || steps.prepare.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ui-review
+          path: packages/client-ui/.scenes/review
+          include-hidden-files: true
+          retention-days: 14
+
+  review:
+    name: UI screenshot review
+    needs: scenes
+    # Main pushes, and pull requests from branches of this repository: publishing
+    # pushes refs, comments and sets a status, which a fork's token can't.
+    if: >-
+      !cancelled() && needs.scenes.outputs.review == 'true' &&
+      (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      statuses: write
+    steps:
+      # Its credentials stay configured: visual-review.mjs pushes the review refs with git.
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/ci
+      - uses: actions/download-artifact@v8
+        with:
+          name: ui-review
+          path: ${{ runner.temp }}/ui-review
+      - name: Publish the screenshots
+        uses: actions/github-script@v8
+        env:
+          REVIEW_DIR: ${{ runner.temp }}/ui-review
+        with:
+          script: |
+            const review = await import(`${process.env.GITHUB_WORKSPACE}/scripts/ci/visual-review.mjs`);
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const dir = process.env.REVIEW_DIR;
+            if (context.eventName === 'push') await review.publishBaseline({ context, core, dir, runUrl });
+            else await review.publishReview({ github, context, core, dir, runUrl });
 
   videos:
     name: UI videos

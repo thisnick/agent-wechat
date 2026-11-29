@@ -16,7 +16,7 @@ These files list every public interface of agent-wechat, one item per line, gene
 | `ui/routes.txt` | Every URL the web and desktop UI can open | `packages/client-ui/scripts/interface-listing.mjs` |
 | `storage/registry.txt` | The SQL schema of the daemon's `registry.sqlite`, plus a hash of every migration file | `packages/native-client-rust/crates/wechat-store/src/schema_interface_tests.rs` |
 
-Official WeChat profile databases belong to WeChat, not to this project, so they aren't listed. The event stream's per-kind payloads aren't listed yet. The UI's screens aren't listed here, and screenshots aren't committed: CI captures every scene in `packages/client-ui/scenes/scenes.mjs` and uploads it to [Argos](https://app.argos-ci.com/thisnick/agent-wechat), which compares it with the latest `main` build and adds a check to the PR. Approving the changes in Argos is the visual sign-off; the merged `main` build becomes the next baseline. Their request and response types are checked separately by `scripts/generate-types.sh --check`.
+Official WeChat profile databases belong to WeChat, not to this project, so they aren't listed. The event stream's per-kind payloads aren't listed yet. The UI's screens aren't listed here, and screenshots aren't committed: CI captures every scene in `packages/client-ui/scenes/scenes.mjs`, compares it with the `main` commit the PR is built on and shows what changed in a PR comment. The owner's `visual-approved` label is the visual sign-off; each push to `main` stores the next baseline. Their request and response types are checked separately by `scripts/generate-types.sh --check`.
 
 ## Update the listings
 
