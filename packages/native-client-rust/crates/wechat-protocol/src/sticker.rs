@@ -29,19 +29,37 @@ pub(crate) fn public_ip(ip: IpAddr) -> bool {
         }
     }
 }
-const VWEIXINF_STICKER_HOST: &str = "vweixinf.tc.qq.com";
+/// Tencent CDN hosts accepted for received sticker downloads regardless of path: the SNS
+/// storage hosts (overseas, Hong Kong and mainland names) and the `wxapp` sticker hosts with
+/// their thumbnail and `.com.cn` names. Each appears in the official client's approved CDN
+/// host list. Callers must use `validate_sticker_url` for the full policy, which also accepts
+/// [`STODOWNLOAD_STICKER_HOSTS`] for their numeric `/stodownload` endpoint.
+pub const STICKER_HOSTS: &[&str] = &[
+    "snsvideo.c2c.wechat.com",
+    "snsvideo.hk.wechat.com",
+    "snsvideo.c2c.qq.com.cn",
+    "wxapp.tc.qq.com",
+    "wxapp.tc.qq.com.cn",
+    "wxappthumb.tc.qq.com",
+    "wxappthumb.tc.qq.com.cn",
+];
 
-/// Tencent CDN hosts accepted for received sticker downloads regardless of path.
-/// Callers must use `validate_sticker_url` for the full policy, which also accepts
-/// `vweixinf.tc.qq.com` for its numeric `/stodownload` endpoint.
-pub const STICKER_HOSTS: &[&str] = &["snsvideo.c2c.wechat.com", "wxapp.tc.qq.com"];
+/// Tencent CDN hosts that also serve other media, so they are accepted for received stickers
+/// only on their numeric `/<region>/<id>/stodownload` endpoint.
+pub const STODOWNLOAD_STICKER_HOSTS: &[&str] = &[
+    "vweixinf.tc.qq.com",
+    "weixinf.tc.qq.com",
+    "weixinf.tc.qq.com.cn",
+    "vweixinthumb.tc.qq.com",
+    "vweixinthumb.tc.qq.com.cn",
+];
 
-/// Restricts the vweixinf CDN to its numeric sticker download endpoint.
+/// Restricts the `STODOWNLOAD_STICKER_HOSTS` to their numeric sticker download endpoint.
 fn allowed_sticker_source(url: &url::Url) -> bool {
     let Some(host) = url.host_str() else {
         return false;
     };
-    if host == VWEIXINF_STICKER_HOST {
+    if STODOWNLOAD_STICKER_HOSTS.contains(&host) {
         return url
             .path()
             .strip_prefix('/')
@@ -57,9 +75,9 @@ fn allowed_sticker_source(url: &url::Url) -> bool {
     STICKER_HOSTS.contains(&host)
 }
 
-/// Validates a sticker source URL before download: HTTP or HTTPS on `STICKER_HOSTS` or
-/// `vweixinf.tc.qq.com/<region>/<id>/stodownload`, default port only, with no credentials or
-/// fragment.
+/// Validates a sticker source URL before download: HTTP or HTTPS on `STICKER_HOSTS`, or
+/// `<region>/<id>/stodownload` on `STODOWNLOAD_STICKER_HOSTS`, default port only, with no
+/// credentials or fragment.
 pub fn validate_sticker_url(value: &str) -> Result<url::Url> {
     ensure!(
         value.len() <= 8192 && !value.chars().any(|c| c.is_control()),
@@ -330,7 +348,7 @@ mod tests {
         }
         for u in [
             "http://wxapp.tc.qq.com.evil/x",
-            "https://wxapp.tc.qq.com.cn/x",
+            "https://wxapp.tc.qq.com.cn.evil/x",
             "http://evil.tc.qq.com/x",
             "http://wxapp.tc.qq.com:8080/x",
         ] {
@@ -339,8 +357,51 @@ mod tests {
     }
 
     #[test]
+    fn approved_sticker_cdn_hosts_are_allowed() {
+        for host in STICKER_HOSTS {
+            for scheme in ["http", "https"] {
+                let url = format!("{scheme}://{host}/275/20304/stodownload?m=synthetic");
+                assert!(validate_sticker_url(&url).is_ok(), "{url}");
+                let url = format!("{scheme}://{host}/opaque/path");
+                assert!(validate_sticker_url(&url).is_ok(), "{url}");
+            }
+            for url in [
+                format!("http://{host}.evil/x"),
+                format!("http://evil.{host}/x"),
+                format!("http://{host}:8080/x"),
+                format!("http://user@{host}/x"),
+            ] {
+                assert!(validate_sticker_url(&url).is_err(), "{url}");
+            }
+        }
+        for host in STODOWNLOAD_STICKER_HOSTS {
+            assert!(!STICKER_HOSTS.contains(host));
+            for scheme in ["http", "https"] {
+                let url = format!("{scheme}://{host}/275/20304/stodownload?m=synthetic");
+                assert!(validate_sticker_url(&url).is_ok(), "{url}");
+            }
+            for url in [
+                format!("http://{host}/x"),
+                format!("http://{host}/275/20304/other"),
+                format!("http://{host}.evil/275/20304/stodownload"),
+            ] {
+                assert!(validate_sticker_url(&url).is_err(), "{url}");
+            }
+        }
+        // Tencent hosts outside the approved sticker CDN list stay refused.
+        for url in [
+            "http://emoji.qpic.cn/wx_emoji/synthetic/",
+            "http://mmbiz.qpic.cn/mmemoticon/synthetic/0",
+            "http://finder.video.qq.com/251/20302/stodownload",
+            "http://szwbwxsns.video.qq.com/102/20202/stodownload",
+        ] {
+            assert!(validate_sticker_url(url).is_err(), "{url}");
+        }
+    }
+
+    #[test]
     fn vweixinf_requires_the_exact_sticker_download_path() {
-        assert!(!STICKER_HOSTS.contains(&VWEIXINF_STICKER_HOST));
+        assert!(!STICKER_HOSTS.contains(&"vweixinf.tc.qq.com"));
         for url in [
             "http://vweixinf.tc.qq.com/275/20304/stodownload?m=synthetic&filekey=synthetic",
             "https://vweixinf.tc.qq.com/1/42/stodownload",
