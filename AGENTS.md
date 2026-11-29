@@ -41,7 +41,7 @@ Native routes/contracts live in `packages/native-client-rust/crates/wechat-api/`
 - Give every new command, flag, public item, tool parameter and config key help text, a doc comment or a description. A new `MISSING` row fails the Interface docs check.
 - Change the account or registry schema only through a new migration and schema version. Never edit an existing migration.
 - In the PR description, name the interface changes and anything the review comment flags as breaking.
-- UI changes are reviewed visually: CI uploads every scene to Argos, and the owner approves the changes there. Add or update a scene in `packages/client-ui/scenes/` when you add or change a screen. Never approve Argos changes yourself.
+- UI changes are reviewed visually: CI uploads the scenes' screenshots to Argos, and the owner approves the changes there. Add or update a scene in `packages/client-ui/scenes/` when you add or change a screen. Never approve Argos changes yourself.
 - A PR that changes `interfaces/` needs the owner's `interfaces-approved` label. Never add that label yourself, and never merge while the Interface approval check is pending or failing.
 
 ## Pull request review
@@ -63,6 +63,22 @@ Make a video of the client UI only when the user asks for one, or when the task 
 2. Record it with `pnpm --filter @agent-wechat/client-ui videos <name>`. Check the `-frames.png` contact sheet to confirm it shows the use case, and fix the journey until it does. Give the user the MP4 if your environment can send files.
 3. Commit and push the journey. The UI screenshots workflow records it after the scenes, reusing its simulator build, and posts it in a PR comment.
 4. Once the comment shows the video, delete the journey file in a new commit. Journeys are not kept in the repository unless the user asks; the comment keeps working without the file. To refresh the video after later changes, add the journey back the same way.
+
+## Images and videos in pull requests
+
+To show other images or videos in a PR for review (a CLI recording, a demo, before/after captures), publish them under `refs/pr-media/pr-<number>` once the PR exists, not in the PR's commits. That ref is not a branch, so clones don't fetch it, and the weekly Prune hidden refs workflow deletes it 30 days after the PR closes. CI publishes UI journey videos under `refs/ui-videos/` itself; don't write there or invent other namespaces. Images the docs or a README use belong in the repository as usual.
+
+- Publish only synthetic data: the simulator, a test account, or a page with no account data. The repository is public, and so are these files.
+- Each push replaces the ref with one parentless commit, so include every file the PR still links. Keep each file under 25 MB.
+- Link files by commit: `https://raw.githubusercontent.com/thisnick/agent-wechat/<commit>/<file>`. GitHub shows PNG, JPEG and GIF inline but doesn't play a linked MP4, so show a GIF or PNG preview that links to the MP4.
+
+```bash
+files=(after.png demo.gif demo.mp4)   # paths of the files to publish
+tree=$(for f in "${files[@]}"; do printf '100644 blob %s\t%s\n' "$(git hash-object -w "$f")" "$(basename "$f")"; done | git mktree)
+commit=$(git commit-tree "$tree" -m "Media for #<number>")
+git push --force origin "$commit:refs/pr-media/pr-<number>"
+echo "https://raw.githubusercontent.com/thisnick/agent-wechat/$commit/"
+```
 
 ## Documentation site
 

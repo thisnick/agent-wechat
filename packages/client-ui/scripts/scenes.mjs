@@ -5,11 +5,19 @@
 // Prerequisites are in scripts/harness.mjs.
 import { join } from "node:path";
 import { elapsed, packageDir, playwright, prepare } from "./harness.mjs";
+import { sceneProblems } from "../scenes/check.mjs";
 
 const started = Date.now();
 // `pnpm scenes -- --grep x` forwards the separator too.
 const args = process.argv.slice(2);
 if (args[0] === "--") args.shift();
+
+// Fail on a malformed scene before building anything.
+const problems = sceneProblems();
+if (problems.length) {
+  console.error(`Scene problems:\n${problems.map((problem) => `- ${problem}`).join("\n")}`);
+  process.exit(1);
+}
 
 const prepared = await prepare();
 if (prepared !== 0) process.exit(prepared);

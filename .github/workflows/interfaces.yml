@@ -51,7 +51,7 @@ jobs:
       - name: Skip unchanged listings
         if: steps.affected.outputs.listings == ''
         run: echo "No listing checked here has changed sources."
-      # UI routes and scenes need only Node.
+      # UI routes need only Node.
       - if: steps.affected.outputs.rust == 'true'
         name: Identify native build dependencies
         id: cache-key

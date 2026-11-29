@@ -9,7 +9,8 @@
 // new recordings, plus earlier videos of journeys this run didn't record (a journey
 // deleted before merge keeps its video), reused from the previous commit without
 // uploading them again. Superseded videos are left unreachable, so the ref holds
-// only what the comment shows.
+// only what the comment shows. prune-refs.mjs deletes the ref PULL_REQUEST_DAYS after
+// the pull request closes, and the comment says so.
 //
 // ui-screenshots.yml runs this with actions/github-script, for pull requests from
 // branches of this repository only. Their authors can already push to it, and the
@@ -18,6 +19,7 @@
 // The files are published only as files and one comment.
 import { lstat, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { PULL_REQUEST_DAYS } from './prune-refs.mjs';
 
 export const MARKER = '<!-- agent-wechat-ui-videos -->';
 export const REF_PREFIX = 'ui-videos/pr-';
@@ -157,7 +159,8 @@ export function commentBody({ journeys, failed = [], headSha, base, runUrl, url 
     '### UI videos',
     '',
     `Journeys from \`packages/client-ui/journeys/\`, recorded against the synthetic simulator hub, each on its commit merged with \`${plain(base, 100)}\`. `
-      + 'Each preview links to its MP4, which downloads. Delete the journey files before merging; the videos here stay.',
+      + 'Each preview links to its MP4, which downloads. Delete the journey files before merging; '
+      + `the videos here stay until ${PULL_REQUEST_DAYS} days after this pull request closes.`,
     '',
   ];
   if (failed.length) lines.push(`> **Not recorded at \`${headSha.slice(0, 7)}\`:** ${failed.join(', ')}. See the [workflow run](${runUrl}).`, '');

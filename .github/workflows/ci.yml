@@ -18,6 +18,7 @@ on:
       - '.github/workflows/native-image.yml'
       - '.github/workflows/native-distribution.yml'
       - '.github/workflows/desktop.yml'
+      - '.github/workflows/prune-refs.yml'
       - '.github/actions/apt-install/**'
       - 'scripts/i18n/**'
       - 'scripts/ci/**'
@@ -59,6 +60,7 @@ jobs:
               - '.github/workflows/ci.yml'
               - '.github/workflows/native-*.yml'
               - '.github/workflows/desktop.yml'
+              - '.github/workflows/prune-refs.yml'
             release:
               - 'scripts/release/crates*'
               - 'scripts/release/sync-version*'
@@ -179,7 +181,7 @@ jobs:
           python3 scripts/ci/apt-reuse.test.py
           python3 scripts/ci/build.test.py
           python3 scripts/release/build.test.py
-          node --test scripts/ci/artifact.test.mjs scripts/ci/wait-artifact.test.mjs scripts/ci/claude-review-comment.test.mjs scripts/ci/ui-videos-comment.test.mjs scripts/boat/run.test.mjs scripts/smoke/media-assertions.test.mjs scripts/release/preflight.test.mjs scripts/release/merge.test.mjs
+          node --test scripts/ci/artifact.test.mjs scripts/ci/wait-artifact.test.mjs scripts/ci/claude-review-comment.test.mjs scripts/ci/ui-videos-comment.test.mjs scripts/ci/prune-refs.test.mjs scripts/boat/run.test.mjs scripts/smoke/media-assertions.test.mjs scripts/release/preflight.test.mjs scripts/release/merge.test.mjs
           node --test scripts/release/image.test.mjs
 
   docs:
