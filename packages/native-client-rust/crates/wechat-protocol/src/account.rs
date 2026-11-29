@@ -330,8 +330,53 @@ pub(super) struct OwnedAccount {
     short_link: Arc<crate::mmtls::ShortLinkCache>,
 }
 
+mod owned_state {
+    use super::{non_cookie_digest, AccountState};
+    use anyhow::Result;
+
+    /// Owned credentials paired with their non-cookie SHA-256 digest.
+    ///
+    /// Keeping both fields private to this submodule ensures no code in
+    /// `mod account` can mutate a non-cookie field in place and leave the
+    /// cached digest stale; credential changes must go through [`Self::new`].
+    pub(super) struct OwnedState {
+        state: AccountState,
+        non_cookie_digest: [u8; 32],
+    }
+
+    impl OwnedState {
+        pub(super) fn new(state: AccountState) -> Result<Self> {
+            let non_cookie_digest = non_cookie_digest(&state)?;
+            Ok(Self {
+                state,
+                non_cookie_digest,
+            })
+        }
+
+        pub(super) fn state(&self) -> &AccountState {
+            &self.state
+        }
+
+        pub(super) fn non_cookie_digest(&self) -> [u8; 32] {
+            self.non_cookie_digest
+        }
+
+        /// Cookie-only updates preserve `non_cookie_digest` by definition.
+        pub(super) fn set_cookie(&mut self, cookie: &[u8]) {
+            zeroize::Zeroize::zeroize(&mut self.state.cookie);
+            self.state.cookie.clear();
+            self.state.cookie.extend_from_slice(cookie);
+        }
+
+        pub(super) fn into_state(self) -> AccountState {
+            self.state
+        }
+    }
+}
+use owned_state::OwnedState;
+
 struct AccountData {
-    state: Option<AccountState>,
+    owned: Option<OwnedState>,
     revision: u64,
     credential_generation: u64,
     lifecycle: AccountLifecycle,
@@ -411,10 +456,13 @@ where
 
 impl OwnedAccount {
     #[cfg_attr(target_arch = "wasm32", allow(clippy::arc_with_non_send_sync))]
-    fn new(state: AccountState, persistence: Option<Arc<dyn AccountPersistence>>) -> Arc<Self> {
-        Arc::new(Self {
+    fn new(
+        state: AccountState,
+        persistence: Option<Arc<dyn AccountPersistence>>,
+    ) -> Result<Arc<Self>> {
+        Ok(Arc::new(Self {
             data: Mutex::new(AccountData {
-                state: Some(state),
+                owned: Some(OwnedState::new(state)?),
                 revision: 0,
                 credential_generation: 0,
                 lifecycle: AccountLifecycle::Active,
@@ -431,7 +479,7 @@ impl OwnedAccount {
             #[cfg(not(target_arch = "wasm32"))]
             components: components::AccountComponents::default(),
             short_link: Arc::default(),
-        })
+        }))
     }
 
     fn lock(&self) -> Result<MutexGuard<'_, AccountData>> {
@@ -457,8 +505,9 @@ impl OwnedAccount {
             return Err(data.interruption().because("Account is stopped"));
         }
         data.ensure_active("Account is stopped")?;
-        let state = data.state.as_ref().ok_or_else(transferred)?.clone();
-        let non_cookie = non_cookie_digest(&state)?;
+        let owned = data.owned.as_ref().ok_or_else(transferred)?;
+        let state = owned.state().clone();
+        let non_cookie = owned.non_cookie_digest();
         data.in_flight = data
             .in_flight
             .checked_add(1)
@@ -553,10 +602,10 @@ impl Exchange {
             data.lifecycle == AccountLifecycle::Stopped && data.in_flight == 1,
             "Logout is not the exclusive account operation"
         );
-        let current = data.state.as_ref().ok_or_else(transferred)?;
+        let owned = data.owned.as_ref().ok_or_else(transferred)?;
         ensure!(
             data.credential_generation == self.credential_generation
-                && non_cookie_digest(current)? == self.non_cookie,
+                && owned.non_cookie_digest() == self.non_cookie,
             "Account authentication superseded logout"
         );
         Ok(())
@@ -566,9 +615,9 @@ impl Exchange {
     fn check(&self) -> Result<()> {
         let data = self.account.lock()?;
         data.ensure_active("Account stopped during request")?;
-        let current = data.state.as_ref().ok_or_else(transferred)?;
+        let owned = data.owned.as_ref().ok_or_else(transferred)?;
         if data.credential_generation != self.credential_generation
-            || non_cookie_digest(current)? != self.non_cookie
+            || owned.non_cookie_digest() != self.non_cookie
         {
             return Err(AccountInterrupted::CredentialsSuperseded
                 .because("Account credentials changed during request"));
@@ -582,32 +631,29 @@ impl Exchange {
             non_cookie_digest(returned)? == self.non_cookie,
             "Unexpected account credential change"
         );
-        let mut data = self.account.lock()?;
+        let mut guard = self.account.lock()?;
+        let data = &mut *guard;
         data.ensure_active("Account stopped during request")?;
-        let current = data.state.as_ref().ok_or_else(transferred)?;
+        let owned = data.owned.as_mut().ok_or_else(transferred)?;
         if data.credential_generation != self.credential_generation
-            || non_cookie_digest(current)? != self.non_cookie
+            || owned.non_cookie_digest() != self.non_cookie
         {
             return Err(AccountInterrupted::CredentialsSuperseded
                 .because("Account credentials changed during request"));
         }
         // A concurrent response already adopted a newer cookie. Preserve that
         // whole accepted state rather than overwriting it with a stale snapshot.
-        if data.revision == self.revision && current.cookie != returned.cookie {
+        if data.revision == self.revision && owned.state().cookie != returned.cookie {
             let revision = data
                 .revision
                 .checked_add(1)
                 .context("Account revision exhausted")?;
             if let Some(storage) = &data.persistence {
                 storage
-                    .persist(current, returned)
+                    .persist(owned.state(), returned)
                     .map_err(|error| error.context(AccountPersistenceFailed))?;
             }
-            data.state
-                .as_mut()
-                .ok_or_else(transferred)?
-                .cookie
-                .clone_from(&returned.cookie);
+            owned.set_cookie(&returned.cookie);
             data.revision = revision;
         }
         Ok(())
@@ -615,21 +661,24 @@ impl Exchange {
 
     fn accept_credentials(&self, returned: AccountState) -> Result<()> {
         returned.validate()?;
+        let accepted = OwnedState::new(returned)?;
         let mut data = self.account.lock()?;
         data.ensure_active("Account stopped during authentication")?;
-        let current = data.state.as_ref().ok_or_else(transferred)?;
+        let owned = data.owned.as_ref().ok_or_else(transferred)?;
         if data.credential_generation != self.credential_generation
-            || non_cookie_digest(current)? != self.non_cookie
+            || owned.non_cookie_digest() != self.non_cookie
         {
             return Err(AccountInterrupted::CredentialsSuperseded
                 .because("Account authentication superseded"));
         }
+        let current = owned.state();
+        let next = accepted.state();
         ensure!(
-            current.uin == returned.uin
-                && current.own_username == returned.own_username
-                && current.device.device_id == returned.device.device_id
-                && current.device.device_type == returned.device.device_type
-                && current.device.client_version == returned.device.client_version,
+            current.uin == next.uin
+                && current.own_username == next.own_username
+                && current.device.device_id == next.device.device_id
+                && current.device.device_type == next.device.device_type
+                && current.device.client_version == next.device.client_version,
             "Account authentication identity mismatch"
         );
         let revision = data
@@ -642,10 +691,10 @@ impl Exchange {
             .context("Account credential generation exhausted")?;
         if let Some(storage) = &data.persistence {
             storage
-                .persist(current, &returned)
+                .persist(current, next)
                 .map_err(|error| error.context(AccountPersistenceFailed))?;
         }
-        data.state = Some(returned);
+        data.owned = Some(accepted);
         data.revision = revision;
         data.credential_generation = generation;
         self.account
@@ -711,7 +760,7 @@ impl NativeClient {
     pub fn from_account(state: AccountState, options: NativeOptions) -> Result<Self> {
         state.validate()?;
         let mut client = Self::new(options)?;
-        client.account = Some(OwnedAccount::new(state, None));
+        client.account = Some(OwnedAccount::new(state, None)?);
         Ok(client)
     }
 
@@ -745,7 +794,7 @@ impl NativeClient {
     ) -> Result<Self> {
         state.validate()?;
         let mut client = Self::with_transport(options, transport)?;
-        client.account = Some(OwnedAccount::new(state, None));
+        client.account = Some(OwnedAccount::new(state, None)?);
         Ok(client)
     }
 
@@ -760,7 +809,7 @@ impl NativeClient {
     ) -> Result<Self> {
         state.validate()?;
         let mut client = Self::with_transport(options, transport)?;
-        client.account = Some(OwnedAccount::new(state, Some(persistence)));
+        client.account = Some(OwnedAccount::new(state, Some(persistence))?);
         Ok(client)
     }
 
@@ -791,7 +840,7 @@ impl NativeClient {
 
     pub fn account_identity(&self) -> Result<AccountIdentity> {
         let data = self.owned_account()?.lock()?;
-        let state = data.state.as_ref().ok_or_else(transferred)?;
+        let state = data.owned.as_ref().ok_or_else(transferred)?.state();
         Ok(AccountIdentity {
             uin: state.uin,
             own_username: state.own_username.clone(),
@@ -816,9 +865,9 @@ impl NativeClient {
     pub fn export_account_state(&self) -> Result<AccountState> {
         self.owned_account()?
             .lock()?
-            .state
+            .owned
             .as_ref()
-            .cloned()
+            .map(|owned| owned.state().clone())
             .ok_or_else(transferred)
     }
 
@@ -862,12 +911,12 @@ impl NativeClient {
         let account = self.owned_account()?;
         account.stop_and_drain().await?;
         let mut data = account.lock()?;
-        let state = data
-            .state
+        let owned = data
+            .owned
             .take()
             .context("Account state already transferred")?;
         data.lifecycle = AccountLifecycle::Transferred;
-        Ok(state)
+        Ok(owned.into_state())
     }
 
     async fn async_short_session(
