@@ -807,25 +807,27 @@ pub(crate) fn parse_quoted_non_app_summary(kind: i32, content: &str) -> Option<M
 }
 
 /// Extension point for VoIP call message summaries (type `50`).
-pub(crate) fn parse_call_message_summary(_kind: i64, _content: &str) -> Option<MessageSummary> {
-    None
+pub(crate) fn parse_call_message_summary(kind: i64, content: &str) -> Option<MessageSummary> {
+    crate::readonly_summaries::parse_call_message(kind, content)
 }
 
 /// Quotable extended app-message subtypes (`24`, `33`, `36`, `63`, `2000`, `2001`).
-pub(crate) fn is_supported_extended_quoted_app_subtype(_subtype: i32) -> bool {
-    false
+pub(crate) fn is_supported_extended_quoted_app_subtype(subtype: i32) -> bool {
+    crate::readonly_summaries::is_supported_quoted_subtype(subtype)
 }
 
 /// Extension point for additional app-message subtypes (`24`, `33`, `36`, `63`, `2000`, `2001`).
 pub(crate) fn parse_extended_app_summary(
-    _app: roxmltree::Node<'_, '_>,
-    _subtype: i32,
-    _title: Option<&str>,
-    _own: Option<&str>,
-    _outgoing: Option<bool>,
-    _is_group: bool,
+    app: roxmltree::Node<'_, '_>,
+    subtype: i32,
+    title: Option<&str>,
+    own: Option<&str>,
+    outgoing: Option<bool>,
+    is_group: bool,
 ) -> Option<MessageSummary> {
-    None
+    crate::readonly_summaries::parse_extended_app_message(
+        app, subtype, title, own, outgoing, is_group,
+    )
 }
 
 #[cfg(test)]
