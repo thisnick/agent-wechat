@@ -14,8 +14,13 @@
 // prune-refs.yml runs this weekly with actions/github-script and `apply` set; a manual
 // run only reports what it would delete unless its `apply` input is ticked.
 
-/** Namespaces of refs that belong to one pull request, named `pr-<number>`. */
-export const PULL_REQUEST_NAMESPACES = ['ui-videos', 'ui-screenshots', 'demo-videos', 'cli-videos', 'ui-captures'];
+/**
+ * Namespaces of refs that belong to one pull request, named `pr-<number>`: CI's UI
+ * videos and screenshots, `pr-media` for images and videos published by hand (see
+ * "Images and videos in pull requests" in AGENTS.md), and older hand-published names
+ * kept so their refs are cleaned up too.
+ */
+export const PULL_REQUEST_NAMESPACES = ['ui-videos', 'ui-screenshots', 'pr-media', 'demo-videos', 'cli-videos', 'ui-captures'];
 /** Namespace of UI screenshot baselines, named by the main commit they were captured from. */
 export const BASELINE_NAMESPACE = 'ui-baselines';
 /** Days after a pull request closes that its refs are kept. */

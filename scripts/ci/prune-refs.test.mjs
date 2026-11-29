@@ -10,6 +10,7 @@ const sha = digit => String(digit).repeat(40);
 test('refs are classified by namespace and name', () => {
   assert.deepEqual(classify('refs/ui-videos/pr-608'), { kind: 'pull', number: 608 });
   assert.deepEqual(classify('refs/demo-videos/pr-7'), { kind: 'pull', number: 7 });
+  assert.deepEqual(classify('refs/pr-media/pr-123'), { kind: 'pull', number: 123 });
   assert.deepEqual(classify(`refs/ui-baselines/${sha(1)}`), { kind: 'baseline' });
   for (const ref of ['refs/heads/main', 'refs/tags/v1.0.0', 'refs/pull/608/head', 'refs/ui-videos/pr-0', 'refs/ui-videos/pr-08',
     'refs/ui-videos/latest', 'refs/ui-videos/pr-1/extra', 'refs/ui-baselines/main', `refs/ui-baselines/${'A'.repeat(40)}`, 'ui-videos/pr-1'])

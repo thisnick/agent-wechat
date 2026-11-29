@@ -64,6 +64,22 @@ Make a video of the client UI only when the user asks for one, or when the task 
 3. Commit and push the journey. The UI screenshots workflow records it after the scenes, reusing its simulator build, and posts it in a PR comment.
 4. Once the comment shows the video, delete the journey file in a new commit. Journeys are not kept in the repository unless the user asks; the comment keeps working without the file. To refresh the video after later changes, add the journey back the same way.
 
+## Images and videos in pull requests
+
+To show other images or videos in a PR for review (a CLI recording, a demo, before/after captures), publish them under `refs/pr-media/pr-<number>` once the PR exists, not in the PR's commits. That ref is not a branch, so clones don't fetch it, and the weekly Prune hidden refs workflow deletes it 30 days after the PR closes. CI publishes UI journey videos under `refs/ui-videos/` itself; don't write there or invent other namespaces. Images the docs or a README use belong in the repository as usual.
+
+- Publish only synthetic data: the simulator, a test account, or a page with no account data. The repository is public, and so are these files.
+- Each push replaces the ref with one parentless commit, so include every file the PR still links. Keep each file under 25 MB.
+- Link files by commit: `https://raw.githubusercontent.com/thisnick/agent-wechat/<commit>/<file>`. GitHub shows PNG, JPEG and GIF inline but doesn't play a linked MP4, so show a GIF or PNG preview that links to the MP4.
+
+```bash
+files=(after.png demo.gif demo.mp4)   # paths of the files to publish
+tree=$(for f in "${files[@]}"; do printf '100644 blob %s\t%s\n' "$(git hash-object -w "$f")" "$(basename "$f")"; done | git mktree)
+commit=$(git commit-tree "$tree" -m "Media for #<number>")
+git push --force origin "$commit:refs/pr-media/pr-<number>"
+echo "https://raw.githubusercontent.com/thisnick/agent-wechat/$commit/"
+```
+
 ## Documentation site
 
 `docs/` is for people setting it up, people using it from the CLI, OpenClaw or their own code, and people who want to know how it works. When a change affects users, update the one page that owns the topic; don't append a paragraph to whichever page is nearest.
