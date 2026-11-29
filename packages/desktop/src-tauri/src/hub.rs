@@ -333,9 +333,10 @@ pub fn official_wechat_running() -> bool {
     }
 }
 
-/// Read-only unauthenticated check for whether another agent-wechat hub (such
-/// as a `wx daemon install` user service) appears to be listening on the local
-/// port. Never sends credentials and never stops the listener.
+/// Read-only unauthenticated `/health` pre-check for whether a local service
+/// returning a healthy JSON payload (such as another agent-wechat hub from
+/// `wx daemon install` or a leftover session) is listening on the local port.
+/// Never sends credentials and never stops the listener.
 pub async fn other_native_hub_on_port(config: &Config) -> bool {
     let connection = local_connection(config);
     let Ok(client) = http(&connection) else {
@@ -375,9 +376,8 @@ pub async fn other_native_hub_on_port(config: &Config) -> bool {
             Err(_) => return false,
         }
     }
-    serde_json::from_slice::<Value>(&bytes).is_ok_and(|value| {
-        value["ok"] == true || value["status"] == "ok" || value["backend"] == "native"
-    })
+    serde_json::from_slice::<Value>(&bytes)
+        .is_ok_and(|value| value["status"] == "ok" || value["ok"] == true)
 }
 
 /// Starts this device's hub as a child of the app. `pid` holds the child's
