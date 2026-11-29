@@ -716,6 +716,21 @@ dialog.call-theater-dialog:fullscreen {
   font-variant-numeric: tabular-nums;
 }
 
+.call-preview-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  margin-left: 8px;
+  border-radius: 999px;
+  border: 1px solid #ffffff24;
+  background: #ffffff14;
+  color: #e4e4ea;
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 .call-theater-top-actions {
   display: inline-flex;
   align-items: center;
@@ -767,6 +782,51 @@ dialog.call-theater-dialog:fullscreen {
   border-radius: 14px;
   overflow: hidden;
   background: #0d0d0f;
+}
+
+.call-direct-stage.is-ringing-self-view {
+  position: relative;
+}
+
+.call-ringing-self-view {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scaleX(-1);
+  display: block;
+}
+
+.call-ringing-overlay {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 22px 30px;
+  border-radius: 18px;
+  background: #1414189e;
+  backdrop-filter: blur(16px);
+  border: 1px solid #ffffff24;
+  box-shadow: 0 20px 50px #0000005c;
+  color: #f4f4f6;
+}
+
+.call-ringing-overlay .avatar {
+  width: 72px;
+  height: 72px;
+  font-size: 24px;
+}
+
+.call-ringing-overlay strong {
+  font-size: 17px;
+}
+
+.call-ringing-overlay span {
+  font-size: 13px;
+  color: #d4d4dc;
 }
 
 /* Portrait-safe canvas framing: never stretches or crops portrait mobile video */
@@ -1187,6 +1247,29 @@ dialog.call-theater-dialog:fullscreen {
     height: 100dvh;
     border-radius: 0;
     border: 0;
+  }
+
+  .call-theater-header {
+    flex-wrap: wrap;
+    row-gap: 8px;
+    padding: 12px 14px;
+  }
+
+  .call-theater-title {
+    flex: 1 1 auto;
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+
+  .call-theater-title > div {
+    min-width: 0;
+  }
+
+  .call-preview-status-pill {
+    margin-left: 0;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .call-stage {

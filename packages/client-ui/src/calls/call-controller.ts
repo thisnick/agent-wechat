@@ -257,6 +257,12 @@ export class BrowserCallTransport implements CallSessionTransport {
   private audioFormat: CallAudioFormat = { sampleRate: 16000, channels: 1, frameMs: 20 };
   private callbacks: CallTransportCallbacks | null = null;
   private tracks: CallTrack[] = [];
+  private earlyPreview: LocalPreviewSurface | null = null;
+  private earlyPreviewUnsub: (() => void) | null = null;
+  private earlyPreviewCallId: string | null = null;
+  private earlyPreviewCameraId: string | undefined = undefined;
+  private earlyPreviewSeq = 0;
+  private stoppedEarlyCallIds = new Set<string>();
 
   constructor(
     client: NativeWeChatClient,
@@ -346,6 +352,7 @@ export class BrowserCallTransport implements CallSessionTransport {
 
   disconnect(): void {
     this.stopMedia();
+    this.stoppedEarlyCallIds.clear();
     const existing = this.callsClient;
     this.callsClient = null;
     existing?.close();
@@ -364,11 +371,21 @@ export class BrowserCallTransport implements CallSessionTransport {
     requestId: string,
     contactId: string,
     options: NativeCallDialOptions,
+    devices?: CallDeviceSelection,
   ): Promise<{ callId: string }> {
     const calls = this.requireConnected();
+    const earlyGen = this.earlyPreviewSeq;
     const res = await calls.dial(requestId, contactId, options);
     const callId = res.callId;
     if (!callId) throw new NativeCallError("invalid_event");
+    if (
+      options.callType === "video" &&
+      options.cameraEnabled !== false &&
+      this.earlyPreviewSeq === earlyGen &&
+      !this.stoppedEarlyCallIds.has(callId)
+    ) {
+      this.startEarlyPreview(callId, devices?.cameraDeviceId);
+    }
     return { callId };
   }
 
@@ -377,11 +394,21 @@ export class BrowserCallTransport implements CallSessionTransport {
     groupId: string,
     invitees: string[],
     options: NativeCallDialOptions,
+    devices?: CallDeviceSelection,
   ): Promise<{ callId: string }> {
     const calls = this.requireConnected();
+    const earlyGen = this.earlyPreviewSeq;
     const res = await calls.startConference(requestId, groupId, invitees, options);
     const callId = res.callId;
     if (!callId) throw new NativeCallError("invalid_event");
+    if (
+      options.callType === "video" &&
+      options.cameraEnabled !== false &&
+      this.earlyPreviewSeq === earlyGen &&
+      !this.stoppedEarlyCallIds.has(callId)
+    ) {
+      this.startEarlyPreview(callId, devices?.cameraDeviceId);
+    }
     return { callId };
   }
 
@@ -390,11 +417,20 @@ export class BrowserCallTransport implements CallSessionTransport {
     invitationId: string,
     invitationRevision: number,
     options: NativeCallJoinOptions,
+    devices?: CallDeviceSelection,
   ): Promise<{ callId: string }> {
     const calls = this.requireConnected();
+    const earlyGen = this.earlyPreviewSeq;
     const res = await calls.joinConference(requestId, invitationId, invitationRevision, options);
     const callId = res.callId;
     if (!callId) throw new NativeCallError("invalid_event");
+    if (
+      options.cameraEnabled === true &&
+      this.earlyPreviewSeq === earlyGen &&
+      !this.stoppedEarlyCallIds.has(callId)
+    ) {
+      this.startEarlyPreview(callId, devices?.cameraDeviceId);
+    }
     return { callId };
   }
 
@@ -402,11 +438,21 @@ export class BrowserCallTransport implements CallSessionTransport {
     requestId: string,
     callId: string,
     expectedRevision: number,
-    _callType: CallType,
+    callType: CallType,
     options: NativeCallAnswerOptions,
+    devices?: CallDeviceSelection,
   ): Promise<void> {
     const calls = this.requireConnected();
+    const earlyGen = this.earlyPreviewSeq;
     await calls.answer(requestId, callId, expectedRevision, options);
+    if (
+      callType === "video" &&
+      options.cameraEnabled !== false &&
+      this.earlyPreviewSeq === earlyGen &&
+      !this.stoppedEarlyCallIds.has(callId)
+    ) {
+      this.startEarlyPreview(callId, devices?.cameraDeviceId);
+    }
   }
 
   async attachConnectedMedia(
@@ -498,12 +544,35 @@ export class BrowserCallTransport implements CallSessionTransport {
     await this.mediaHandle?.setCameraEnabled(enabled);
   }
 
+  async setPreConnectCamera(
+    callId: string,
+    enabled: boolean,
+    devices: CallDeviceSelection,
+  ): Promise<void> {
+    if (enabled) {
+      this.stoppedEarlyCallIds.delete(callId);
+      this.startEarlyPreview(callId, devices.cameraDeviceId);
+    } else {
+      this.markEarlyCallStopped(callId);
+      if (!this.earlyPreviewCallId || this.earlyPreviewCallId === callId) {
+        this.stopEarlyPreview();
+      }
+    }
+  }
+
   setSpeakerMuted(muted: boolean): void {
     this.mediaHandle?.setSpeakerMuted(muted);
   }
 
   async switchDevices(selection: CallDeviceSelection): Promise<void> {
-    await this.mediaHandle?.switchDevices(selection);
+    if (this.mediaHandle) {
+      await this.mediaHandle.switchDevices(selection);
+    } else if (
+      this.earlyPreviewCallId &&
+      selection.cameraDeviceId !== this.earlyPreviewCameraId
+    ) {
+      this.startEarlyPreview(this.earlyPreviewCallId, selection.cameraDeviceId);
+    }
   }
 
   async end(
@@ -516,19 +585,88 @@ export class BrowserCallTransport implements CallSessionTransport {
     await calls.end(type, requestId, callId, expectedRevision);
   }
 
-  stopLocalMedia(): void {
-    this.attachingCallId = null;
+  stopLocalMedia(callId?: string): void {
+    if (callId) {
+      this.markEarlyCallStopped(callId);
+    }
+    if (!callId || !this.earlyPreviewCallId || this.earlyPreviewCallId === callId) {
+      this.stopEarlyPreview();
+    }
+    if (callId && this.attachingCallId && this.attachingCallId !== callId) {
+      // Leave a newer call's pending attach intact.
+    } else {
+      this.attachingCallId = null;
+    }
+    if (callId && this.attachedMediaCallId && this.attachedMediaCallId !== callId) {
+      return;
+    }
     this.mediaHandle?.stop();
     this.mediaHandle = null;
     this.mediaClient?.stopAudio();
   }
 
-  stopMedia(): void {
-    this.stopLocalMedia();
+  stopMedia(callId?: string): void {
+    this.stopLocalMedia(callId);
+    if (callId && this.attachedMediaCallId && this.attachedMediaCallId !== callId) {
+      return;
+    }
     this.tracks = [];
     this.attachedMediaCallId = null;
     this.mediaClient?.close();
     this.mediaClient = null;
+  }
+
+  private markEarlyCallStopped(callId: string): void {
+    if (this.stoppedEarlyCallIds.size >= 32) {
+      this.stoppedEarlyCallIds.clear();
+    }
+    this.stoppedEarlyCallIds.add(callId);
+  }
+
+  private startEarlyPreview(callId: string, cameraDeviceId?: string): void {
+    if (this.mediaHandle || this.attachingCallId) return;
+    if (typeof this.backend.startLocalPreview !== "function") return;
+    this.stopEarlyPreview();
+    this.earlyPreviewCallId = callId;
+    this.earlyPreviewCameraId = cameraDeviceId;
+    const seq = ++this.earlyPreviewSeq;
+    void this.backend
+      .startLocalPreview(cameraDeviceId)
+      .then((surface) => {
+        if (this.earlyPreviewSeq !== seq || this.mediaHandle || this.attachingCallId) {
+          surface.stop();
+          return;
+        }
+        this.earlyPreview = surface;
+        if (surface.stream) {
+          this.callbacks?.onLocalStream(surface.stream);
+        } else if (surface.subscribeJpeg) {
+          this.earlyPreviewUnsub = surface.subscribeJpeg((bytes) => {
+            if (this.earlyPreviewSeq === seq) {
+              this.callbacks?.onLocalJpeg(bytes);
+            }
+          });
+        }
+      })
+      .catch(() => {
+        // Early ringing preview is best-effort; connected attach surfaces real camera errors.
+      });
+  }
+
+  private stopEarlyPreview(): void {
+    this.earlyPreviewSeq += 1;
+    this.earlyPreviewCallId = null;
+    this.earlyPreviewCameraId = undefined;
+    this.earlyPreviewUnsub?.();
+    this.earlyPreviewUnsub = null;
+    const prev = this.earlyPreview;
+    this.earlyPreview = null;
+    if (prev) {
+      prev.stop();
+      if (!this.mediaHandle) {
+        this.callbacks?.onLocalStream(null);
+      }
+    }
   }
 
   private requireConnected(): NativeCallsClient {
@@ -580,6 +718,7 @@ export class CallController {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectDelayMs = 1000;
   private durationTimer: ReturnType<typeof setInterval> | null = null;
+  private preConnectCameraDirty = false;
 
   constructor(options: CallControllerOptions) {
     this.transport = options.disabled ? null : (options.transport ?? null);
@@ -763,6 +902,7 @@ export class CallController {
     const callType: CallType = options.callType ?? "voice";
     const initialCamera = callType === "video" && options.cameraEnabled !== false;
     const initialMuted = options.muted === true;
+    this.preConnectCameraDirty = false;
     this.ringtone.stop();
     this.update({
       actionPending: true,
@@ -797,6 +937,7 @@ export class CallController {
     const callType: CallType = options.callType ?? "voice";
     const initialCamera = callType === "video" && options.cameraEnabled !== false;
     const initialMuted = options.muted === true;
+    this.preConnectCameraDirty = false;
     this.ringtone.stop();
     this.update({
       actionPending: true,
@@ -830,6 +971,7 @@ export class CallController {
     if (!this.transport || this.state.actionPending) return;
     const initialCamera = options.cameraEnabled === true;
     const initialMuted = options.muted === true;
+    this.preConnectCameraDirty = false;
     this.ringtone.stop();
     this.update({
       actionPending: true,
@@ -861,6 +1003,7 @@ export class CallController {
     if (!this.transport || !offer || this.state.actionPending) return;
     const initialCamera = offer.callType === "video" && options.cameraEnabled !== false;
     const initialMuted = options.muted === true;
+    this.preConnectCameraDirty = false;
     this.ringtone.stop();
     this.update({
       actionPending: true,
@@ -943,17 +1086,38 @@ export class CallController {
 
   async toggleCamera(): Promise<void> {
     const call = this.state.currentCall;
+    const isPreConnected =
+      call?.state === "dialing" || call?.state === "ringing" || call?.state === "connecting";
     if (
       !this.transport ||
       !call ||
       !call.ownedByThisClient ||
       call.callType !== "video" ||
-      call.state !== "connected"
+      (call.state !== "connected" && !isPreConnected)
     ) {
       return;
     }
     const next = !this.state.localCamera;
-    this.update({ localCamera: next, lastError: null, mediaWarning: null });
+    this.update({
+      localCamera: next,
+      ...(!next ? { localStream: null } : {}),
+      lastError: null,
+      mediaWarning: null,
+    });
+    if (isPreConnected) {
+      this.preConnectCameraDirty = true;
+      try {
+        await this.transport.setPreConnectCamera?.(
+          call.callId,
+          next,
+          this.state.selectedDevices,
+        );
+      } catch (error) {
+        this.update({ localCamera: !next });
+        this.handleActionFailure(error);
+      }
+      return;
+    }
     try {
       await this.transport.setCamera(crypto.randomUUID(), call.callId, next);
     } catch (error) {
@@ -1168,19 +1332,25 @@ export class CallController {
       }
       case "call.state": {
         const call = event.call;
-        if (
-          this.state.currentCall?.callId === call.callId &&
-          call.revision < this.state.currentCall.revision
-        ) {
+        const current = this.state.currentCall;
+        if (current?.callId === call.callId && call.revision < current.revision) {
           break;
         }
         const terminal = isTerminalCallState(call.state);
+        if (
+          (terminal || !call.ownedByThisClient) &&
+          ((current && current.callId !== call.callId) || (!current && this.state.actionPending))
+        ) {
+          // Ignore stale terminal or unowned state events for an earlier call once a newer call is active or dialing.
+          break;
+        }
         if (terminal || !call.ownedByThisClient) {
-          this.transport?.stopMedia();
+          this.preConnectCameraDirty = false;
+          this.transport?.stopMedia(call.callId);
           this.clearAllRemoteFrames();
         } else if (call.state === "ending") {
           // Stop local capture/playout immediately while retaining the media socket until terminal state.
-          this.transport?.stopLocalMedia();
+          this.transport?.stopLocalMedia(call.callId);
           this.clearAllRemoteFrames();
         }
         let notice = this.state.notice;
@@ -1220,14 +1390,22 @@ export class CallController {
           notice,
         });
         if (call.state === "connected" && call.ownedByThisClient) {
+          const syncCameraAfterConnect = this.preConnectCameraDirty && call.callType === "video";
+          this.preConnectCameraDirty = false;
+          const desiredCamera = this.state.localCamera;
           void this.transport?.attachConnectedMedia(
             call.callId,
             call.callType,
             this.state.localMuted,
-            this.state.localCamera,
+            desiredCamera,
             this.state.selectedDevices,
             this.state.speakerMuted,
           );
+          if (syncCameraAfterConnect) {
+            void this.transport
+              ?.setCamera(crypto.randomUUID(), call.callId, desiredCamera)
+              .catch(() => {});
+          }
         }
         this.syncDurationTimer(nextCall);
         this.syncRingtone();
