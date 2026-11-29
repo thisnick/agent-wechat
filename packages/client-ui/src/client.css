@@ -1949,6 +1949,15 @@ input:focus-visible {
 .desktop-form summary { cursor: pointer; }
 .desktop-port-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 16px; }
 .desktop-preferences > .desktop-form, .desktop-preferences > .desktop-connection-details { padding: 20px 0; border-bottom: 1px solid var(--line); }
+.desktop-troubleshoot { padding: 12px 0 16px; border-bottom: 1px solid var(--line); display: grid; gap: 12px; }
+.desktop-troubleshoot .setting { padding: 4px 0; border-bottom: 0; gap: 12px; }
+.troubleshoot-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.troubleshoot-report { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.troubleshoot-report .desktop-help { margin: 0; flex: 1 1 200px; }
+.troubleshoot-report-link { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line); font-size: 13px; color: inherit; }
+.troubleshoot-report-link:hover { background: var(--canvas); }
+.side-footer-action { display: inline-flex; align-items: center; padding: 0; font-size: inherit; color: inherit; text-align: left; }
+.side-footer-action:hover { text-decoration: underline; }
 .desktop-access-key { flex-wrap: wrap; }
 .desktop-preferences > .notice { margin-top: 16px; }
 .onboarding-center > .notice { margin: 16px 0; }

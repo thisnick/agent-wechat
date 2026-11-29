@@ -14,7 +14,17 @@ import {
   useSupportIssueUrl,
   useSupportPrompt,
 } from "./support-prompt.tsx";
-import { desktop, desktopCallActions, desktopConnect, desktopInvoke, desktopNotifications, installDesktopLinks, type DesktopSession } from "./desktop.ts";
+import {
+  desktop,
+  desktopCallActions,
+  desktopConnect,
+  desktopHubStatus,
+  desktopInvoke,
+  desktopNotifications,
+  installDesktopLinks,
+  type DesktopSession,
+  type LocalHubStatus,
+} from "./desktop.ts";
 import { DesktopWelcome, DesktopPreferences } from "./desktop-ui.tsx";
 import { LocalCacheSettings } from "./local-cache-settings.tsx";
 import { GroupSettings } from "./group-settings.tsx";
@@ -179,6 +189,7 @@ function App() {
   // Choosing a hub is a view of the address, so Back returns from it.
   const changingHub = useRoute()?.name === "servers";
   const [error, setError] = useState("");
+  const [welcomeSettings, setWelcomeSettings] = useState(false);
   const [theme, setTheme] = useTheme();
   useEffect(() => {
     let cancelled = false;
@@ -217,8 +228,10 @@ function App() {
       !connection || changingHub,
     );
   }, [connection, changingHub]);
+  const [connectionEpoch, setConnectionEpoch] = useState(0);
   function connected(value: Connection) {
     setConnection(value);
+    setConnectionEpoch((epoch) => epoch + 1);
     const current = parseRoute(router.hash());
     // Switching hubs on purpose leaves the old hub's address; a link for another hub keeps it.
     if (current?.name === "servers" || (connection && current && "server" in current && current.server !== value.serverId))
@@ -232,7 +245,14 @@ function App() {
     );
   if (!connection || changingHub)
     return desktop ? (
-      <DesktopWelcome error={error} onConnect={connected} />
+      <DesktopWelcome
+        error={error}
+        initialMode={welcomeSettings ? "settings" : "choose"}
+        onConnect={(value) => {
+          setWelcomeSettings(false);
+          connected(value);
+        }}
+      />
     ) : (
       <ConnectionForm
         error={error}
@@ -247,12 +267,13 @@ function App() {
     );
   return (
     <Client
-      key={connection.endpoint}
+      key={`${connection.endpoint}#${connectionEpoch}`}
       connection={connection}
       theme={theme}
       setTheme={setTheme}
       onConnect={connected}
-      disconnect={() => {
+      disconnect={(openSettings = false) => {
+        setWelcomeSettings(openSettings);
         router.push({ name: "servers" });
         if (desktop) setConnection(null);
       }}
@@ -390,10 +411,29 @@ function Client({
   connection: Connection;
   theme: string;
   setTheme: (t: string) => void;
-  disconnect: () => void;
+  disconnect: (openSettings?: boolean) => void;
   onConnect: (connection: Connection) => void;
 }) {
   const { session, simulator, serverId } = connection;
+  const [localHubStatus, setLocalHubStatus] = useState<LocalHubStatus | null>(null);
+  useEffect(() => {
+    if (!desktop) return;
+    return desktopHubStatus(setLocalHubStatus);
+  }, [connection]);
+  const isLocalActive = desktop && connection.desktopId === "local";
+  const localHubBanner = !isLocalActive
+    ? null
+    : localHubStatus?.state === "crashed"
+      ? t("main.localHubCrashedBanner")
+      : localHubStatus?.state === "failed"
+        ? t("main.localHubFailedBanner")
+        : localHubStatus?.state === "stopped"
+          ? t("main.localHubStoppedBanner")
+          : localHubStatus?.state === "official_conflict"
+            ? t("main.localHubOfficialBanner")
+            : localHubStatus?.state === "starting"
+              ? t("main.localHubStartingBanner")
+              : null;
   const state = useSyncExternalStore(session.subscribe, session.snapshot);
   // The address says what the user wants to see; account state decides what can
   // be shown. A link for another hub, or no usable link, opens this hub's home.
@@ -526,7 +566,7 @@ function Client({
       router.replace({ name: "chats", server: serverId, account: intent.account });
   }, [hash, screen]);
   const wanted = screen === "chats" && account ? account.id : null;
-  const activation = useRef<string | null>(null);
+  const activation = useRef<{ connection: Connection; account: string } | null>(null);
   useEffect(() => {
     if (!wanted) {
       activation.current = null;
@@ -536,13 +576,17 @@ function Client({
       if (connection.cache.lastAccount() !== wanted) connection.cache.rememberAccount(wanted);
       return;
     }
-    if (activation.current === wanted) return;
-    activation.current = wanted;
+    if (
+      activation.current?.connection === connection &&
+      activation.current.account === wanted
+    )
+      return;
+    activation.current = { connection, account: wanted };
     void session.activate(wanted, "thread" in intent ? intent.thread : undefined).catch((e) => {
       setError(readableError(e));
       fallBack(null);
     });
-  }, [wanted, state.account]);
+  }, [connection, wanted, state.account]);
   const showing = screen === "chats" && !!state.account;
   useEffect(() => {
     document.body.classList.toggle("onboarding-active", !showing);
@@ -647,6 +691,18 @@ function Client({
             {t("main.wechatSignedOutSignAgain")}
           </ErrorNotice>
         )}
+        {localHubBanner && (
+          <ErrorNotice>
+            {localHubBanner}{" "}
+            <button
+              type="button"
+              className="text-button"
+              onClick={() => disconnect(true)}
+            >
+              {t("main.troubleshoot")}
+            </button>
+          </ErrorNotice>
+        )}
         {shown && <ErrorNotice>{shown}</ErrorNotice>}
         <div className="login-accounts">
           {state.accounts.map((a) => (
@@ -716,7 +772,7 @@ function Client({
             : t("main.addWechatAccount")}{" "}
           <Icon name="plus" />
         </button>
-        <button className="quiet-button" onClick={disconnect}>
+        <button className="quiet-button" onClick={() => disconnect(false)}>
           {t("main.connectDifferentAgentWechatHub")}
         </button>
       </Welcome>
@@ -737,6 +793,9 @@ function Client({
       addingAccount={busy}
       onConnect={onConnect}
       disconnect={disconnect}
+      isLocalActive={isLocalActive}
+      localHubStatus={localHubStatus}
+      localHubBanner={localHubBanner}
     />
   );
 }
@@ -1131,6 +1190,9 @@ function Chats({
   addingAccount,
   onConnect,
   disconnect,
+  isLocalActive,
+  localHubStatus,
+  localHubBanner,
 }: {
   connection: Connection;
   route: ChatsRoute;
@@ -1144,10 +1206,14 @@ function Chats({
   addAccount: () => void;
   addingAccount: boolean;
   onConnect: (connection: Connection) => void;
-  disconnect: () => void;
+  disconnect: (openSettings?: boolean) => void;
+  isLocalActive: boolean;
+  localHubStatus: LocalHubStatus | null;
+  localHubBanner: string | null;
 }) {
   const { session, simulator } = connection,
     state = useSyncExternalStore(session.subscribe, session.snapshot);
+  const [focusTroubleshoot, setFocusTroubleshoot] = useState(false);
   const savedView = state.account ? connection.cache.view(state.account) : {};
   const [query] = useState("");
   const [omniScope,setOmniScope]=useState<string|null>(null);
@@ -1188,6 +1254,9 @@ function Chats({
   const mobile = routeThread !== null || view.name === "friend-requests";
   const details = view.name === "info";
   const settings = route.name === "settings";
+  useEffect(() => {
+    if (!settings) setFocusTroubleshoot(false);
+  }, [settings]);
   const newChat = route.name === "new-chat";
   const synced = route.account === state.account;
   // Back, Forward and links change the conversation; clicking one opens it
@@ -1692,14 +1761,32 @@ function Chats({
             )}
         </div>
         <div className="side-footer">
-          <span>
-            <i className={`status-dot ${!state.connected ? "off" : ""}`} />
-            {state.connected
-              ? t("main.agentWechatHubConnected")
-              : state.reconnecting
-              ? t("main.reconnectingLiveUpdates")
-              : t("main.connectingAgentWechatHub")}
-          </span>
+          {localHubBanner ? (
+            <button
+              type="button"
+              className="side-footer-action"
+              onClick={() => {
+                setFocusTroubleshoot(true);
+                router.push({ name: "settings", ...here });
+              }}
+            >
+              <i className="status-dot off" />
+              {localHubStatus?.state === "starting"
+                ? t("main.localHubFooterStarting")
+                : localHubStatus?.state === "official_conflict"
+                  ? t("main.localHubFooterOfficial")
+                  : t("main.localHubFooterStopped")}
+            </button>
+          ) : (
+            <span>
+              <i className={`status-dot ${!state.connected ? "off" : ""}`} />
+              {state.connected
+                ? t("main.agentWechatHubConnected")
+                : state.reconnecting
+                ? t("main.reconnectingLiveUpdates")
+                : t("main.connectingAgentWechatHub")}
+            </span>
+          )}
           {simulator && (
             <span className="sim-label">{t("main.simulator")}</span>
           )}
@@ -1799,7 +1886,20 @@ function Chats({
             resolveName={name}
           />
         )}
-        {state.error && (
+        {localHubBanner ? (
+          <div className="banner" role="alert">
+            {localHubBanner}
+            <button
+              type="button"
+              onClick={() => {
+                setFocusTroubleshoot(true);
+                router.push({ name: "settings", ...here });
+              }}
+            >
+              {t("main.troubleshoot")}
+            </button>
+          </div>
+        ) : state.error ? (
           <div className="banner" role="alert">
             {state.error}
             <button
@@ -1811,7 +1911,7 @@ function Chats({
               {t("main.refresh")}
             </button>
           </div>
-        )}
+        ) : null}
         {shownNotice && routeThread && (
           <div className="banner route-notice" role="status">
             {shownNotice}
@@ -2326,12 +2426,32 @@ function Chats({
                 </span>
                 {simulator
                   ? t("main.simulator2")
-                  : t("main.connected")}
+                  : isLocalActive && localHubStatus?.state === "starting"
+                    ? t("desktopUi.localHubStarting")
+                    : isLocalActive && localHubStatus?.state === "official_conflict"
+                      ? t("desktopUi.localHubPaused")
+                      : isLocalActive &&
+                          (localHubStatus?.state === "stopped" ||
+                            localHubStatus?.state === "crashed" ||
+                            localHubStatus?.state === "failed")
+                        ? t("desktopUi.localHubStopped")
+                        : state.connected
+                          ? t("main.connected")
+                          : state.reconnecting
+                            ? t("main.reconnecting")
+                            : state.error
+                              ? t("main.unreachable")
+                              : t("main.connecting")}
               </div>
               {desktop && (
                 <>
-                  <DesktopPreferences onConnection={onConnect} onDisconnect={disconnect} />
-                  <button className="secondary" onClick={disconnect}>{t("main.switchHub")}</button>
+                  <DesktopPreferences
+                    onConnection={onConnect}
+                    onDisconnect={() => disconnect(false)}
+                    focusTroubleshoot={focusTroubleshoot}
+                    issueUrl={supportIssueUrl}
+                  />
+                  <button className="secondary" onClick={() => disconnect(false)}>{t("main.switchHub")}</button>
                 </>
               )}
               {state.account && (

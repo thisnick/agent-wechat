@@ -31,8 +31,9 @@ The local hub runs only while the app is open and needs it:
 | Another hub is selected | Stopped, unless **Settings → Keep this device’s hub running** is on |
 | You quit AgentWechat: menu, ⌘Q, Dock, logging out | Stops |
 | The app crashes or is forced to quit | Stops by itself a moment later |
+| The local hub stops or crashes while the app stays open | Stays stopped; chat shows a **Troubleshoot** link while **This device** is selected, and **Settings → Troubleshoot** always shows the status instead of restarting silently |
 
-Turn on **Keep this device’s hub running** if the `wx` command or another app should reach this device's hub while the window shows another hub. If an earlier session left its hub running, the app says so and offers **Stop leftover hub**. It stops only a hub that uses this app's data and access key.
+Turn on **Keep this device’s hub running** if the `wx` command or another app should reach this device's hub while the window shows another hub. Open **Settings → Troubleshoot** to check why this device's hub stopped, start, restart or stop it manually, cancel a slow startup, or report a crash. If an earlier session left its hub running, the app says so and offers **Stop leftover hub** (it stops only a hub that uses this app's data and access key). If another hub such as `wx daemon install` already uses port 6174, the app leaves it alone so you can pick a different port or connect to that hub instead.
 
 ## Connect the CLI
 

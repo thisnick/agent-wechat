@@ -7,6 +7,7 @@ import https from "node:https";
 import { notificationsAcceptance } from "./notifications.mjs";
 import { pinningAcceptance } from "./pinning.mjs";
 import { interfaceAcceptance } from "./interface.mjs";
+import { hubRecoveryAcceptance } from "./hub-recovery.mjs";
 const application = process.env.DESKTOP_BINARY;
 if (!application) throw new Error("DESKTOP_BINARY is required");
 const driver = spawn(
@@ -304,6 +305,7 @@ try {
       ? async (name) => writeFile(name ? process.env.DESKTOP_PINNING_SCREENSHOT.replace(/\.png$/, `-${name}.png`) : process.env.DESKTOP_PINNING_SCREENSHOT, Buffer.from(await call(`/session/${session}/screenshot`), "base64"))
       : undefined,
   });
+  await hubRecoveryAcceptance({ script, invoke: invokeNative, until });
   try {
     await script(
       "window.__TAURI_INTERNALS__.invoke('desktop_quit'); return true"

@@ -10,7 +10,13 @@
 // scene is also captured in every translation as `<scene>@<viewport>@<language>`
 // (see capture.spec.mjs); `ready` and `actions` stay in English.
 import { ACCOUNT, SPARE } from "./accounts.mjs";
-import { desktopBridge, LEFTOVER_HUB_SETTINGS } from "./desktop.mjs";
+import {
+  CRASHED_HUB_SETTINGS,
+  LEFTOVER_HUB_SETTINGS,
+  OFFICIAL_CONFLICT_HUB_SETTINGS,
+  STOPPED_HUB_SETTINGS,
+  desktopBridge,
+} from "./desktop.mjs";
 import { readFile } from "node:fs/promises";
 
 /** Desktop, phone and compact phone sizes for visual review. */
@@ -1424,6 +1430,72 @@ export const scenes = [
       await expect(page.getByRole("heading", { name: "Desktop settings" })).toBeVisible();
       await expect(page.getByRole("checkbox", { name: "Keep this device’s hub running" })).toBeVisible();
       await expect(page.getByRole("button", { name: "Stop leftover hub" })).toBeVisible();
+    },
+  },
+  {
+    name: "desktop-troubleshoot-crashed",
+    route: "servers",
+    description: "Desktop settings Troubleshoot section after this device's hub exited unexpectedly.",
+    viewports: ["desktop", "narrow"],
+    setup: async () => ({}),
+    prepare: ({ page }) =>
+      desktopBridge(page, {
+        bootstrapError: CRASHED_HUB_SETTINGS.localHubError,
+        settings: CRASHED_HUB_SETTINGS,
+      }),
+    target: () => ({}),
+    ready: async ({ page, expect }) => {
+      await expect(page.getByRole("heading", { name: "Welcome to AgentWechat" })).toBeVisible();
+    },
+    actions: async ({ page, expect }) => {
+      await page.getByRole("button", { name: "Desktop settings" }).click();
+      await expect(page.getByRole("region", { name: "Troubleshoot" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Restart hub" })).toBeVisible();
+      await expect(page.getByRole("link", { name: "Report issue" })).toBeVisible();
+    },
+  },
+  {
+    name: "desktop-troubleshoot-official-conflict",
+    route: "servers",
+    description: "Desktop settings Troubleshoot section when official WeChat is open on this device.",
+    viewports: ["desktop", "narrow"],
+    setup: async () => ({}),
+    prepare: ({ page }) =>
+      desktopBridge(page, {
+        bootstrapError: OFFICIAL_CONFLICT_HUB_SETTINGS.localHubError,
+        settings: OFFICIAL_CONFLICT_HUB_SETTINGS,
+      }),
+    target: () => ({}),
+    ready: async ({ page, expect }) => {
+      await expect(page.getByRole("heading", { name: "Welcome to AgentWechat" })).toBeVisible();
+    },
+    actions: async ({ page, expect }) => {
+      await page.getByRole("button", { name: "Desktop settings" }).click();
+      await expect(page.getByRole("region", { name: "Troubleshoot" })).toBeVisible();
+      await expect(page.getByText("Official WeChat is open on this device").first()).toBeVisible();
+      await expect(page.getByRole("button", { name: "Start hub" })).toBeVisible();
+    },
+  },
+  {
+    name: "desktop-troubleshoot-stopped",
+    route: "servers",
+    description: "Desktop settings Troubleshoot section after the user stopped this device's hub.",
+    viewports: ["desktop", "narrow"],
+    setup: async () => ({}),
+    prepare: ({ page }) =>
+      desktopBridge(page, {
+        bootstrapError: null,
+        settings: STOPPED_HUB_SETTINGS,
+      }),
+    target: () => ({}),
+    ready: async ({ page, expect }) => {
+      await expect(page.getByRole("heading", { name: "Welcome to AgentWechat" })).toBeVisible();
+    },
+    actions: async ({ page, expect }) => {
+      await page.getByRole("button", { name: "Desktop settings" }).click();
+      await expect(page.getByRole("region", { name: "Troubleshoot" })).toBeVisible();
+      await expect(page.getByText("This device’s hub is stopped")).toBeVisible();
+      await expect(page.getByRole("button", { name: "Start hub" })).toBeVisible();
     },
   },
 ];

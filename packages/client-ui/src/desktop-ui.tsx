@@ -1,13 +1,17 @@
 import { DesktopUpdates } from "./desktop-updates.tsx";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   desktopConnect,
+  desktopHubStatus,
   desktopInvoke,
+  resolveLocalHubStatus,
   type DesktopSession,
   type DesktopSettings,
+  type LocalHubStatus,
 } from "./desktop.ts";
 import type { Connection } from "./connection.ts";
 import { richText, t } from "./i18n.ts";
+import { useSupportIssueUrl } from "./support-prompt.tsx";
 import {
   Icon,
   Notice,
@@ -22,24 +26,62 @@ const message = (error: unknown) =>
     : error instanceof Error
     ? error.message
     : t("desktopUi.operationCouldNotCompleted");
+function localHubNoticeTitle(state: LocalHubStatus["state"]): string {
+  switch (state) {
+    case "crashed":
+      return t("desktopUi.localHubCrashed");
+    case "failed":
+      return t("desktopUi.localHubNotRunning");
+    case "stopped":
+      return t("desktopUi.localHubStoppedByUser");
+    case "official_conflict":
+      return t("desktopUi.localHubOfficialConflict");
+    case "starting":
+      return t("desktopUi.localHubStarting");
+    default:
+      return t("desktopUi.localHubNotRunning");
+  }
+}
+function localHubSummary(status: LocalHubStatus, port: number): string {
+  switch (status.state) {
+    case "running":
+      return t("desktopUi.localHubRunningOnPort", { port });
+    case "starting":
+      return t("desktopUi.localHubStarting");
+    case "crashed":
+      return t("desktopUi.localHubCrashed");
+    case "failed":
+      return t("desktopUi.localHubFailed");
+    case "official_conflict":
+      return t("desktopUi.localHubOfficialConflict");
+    case "stopped":
+    case "idle":
+    default:
+      return t("desktopUi.localHubStopped");
+  }
+}
 /**
  * Says why this device's hub isn't running. When a hub that an earlier run of
  * the app left behind holds the local port, the notice offers to stop it.
  */
 function LocalHubNotice({
+  title,
   error,
+  tone = "error",
   leftover,
   busy,
   onStop,
 }: {
+  title?: string;
   error: string;
+  tone?: "neutral" | "error";
   leftover: boolean;
   busy: boolean;
   onStop: () => void;
 }) {
   return (
-    <Notice tone="error">
-      <NoticeTitle>{t("desktopUi.localHubNotRunning")}</NoticeTitle>
+    <Notice tone={tone}>
+      <NoticeTitle>{title ?? t("desktopUi.localHubNotRunning")}</NoticeTitle>
       <NoticeDescription>{error}</NoticeDescription>
       {leftover && (
         <NoticeAction>
@@ -72,12 +114,14 @@ function translateNotificationStatus(status?: string): string {
 export function DesktopWelcome({
   onConnect,
   error: initialError,
+  initialMode = "choose",
 }: {
   onConnect: (connection: Connection) => void;
   error: string;
+  initialMode?: "choose" | "remote" | "settings";
 }) {
   const [settings, setSettings] = useState<DesktopSettings | null>(null);
-  const [mode, setMode] = useState<"choose" | "remote" | "settings">("choose");
+  const [mode, setMode] = useState<"choose" | "remote" | "settings">(initialMode);
   const [error, setError] = useState(initialError),
     [busy, setBusy] = useState(false);
   const [name, setName] = useState(""),
@@ -146,7 +190,11 @@ export function DesktopWelcome({
         <div className="welcome-heading">
           <h1>{t("desktopUi.desktopSettings")}</h1>
         </div>
-        <DesktopPreferences onConnection={onConnect} manageLocal />
+        <DesktopPreferences
+          onConnection={onConnect}
+          manageLocal
+          focusTroubleshoot={initialMode === "settings"}
+        />
       </Welcome>
     );
   return (
@@ -284,14 +332,21 @@ export function DesktopPreferences({
   onConnection,
   onDisconnect,
   manageLocal = false,
+  focusTroubleshoot = false,
+  issueUrl: suppliedIssueUrl,
 }: {
   onConnection?: (connection: Connection) => void;
   onDisconnect?: () => void;
   manageLocal?: boolean;
+  focusTroubleshoot?: boolean;
+  issueUrl?: string;
 }) {
   const [settings, setSettings] = useState<DesktopSettings | null>(null),
+    [liveStatus, setLiveStatus] = useState<LocalHubStatus | null>(null),
     [error, setError] = useState("");
   const [busy, setBusy] = useState(false),
+    [hubAction, setHubAction] = useState<"start" | "restart" | "stop" | null>(null),
+    [cancelling, setCancelling] = useState(false),
     [notice, setNotice] = useState("");
   const [localPort, setLocalPort] = useState(6174),
     [networkPort, setNetworkPort] = useState(6175),
@@ -299,9 +354,13 @@ export function DesktopPreferences({
   const [revealed, setRevealed] = useState<string | null>(null),
     [showCertificate, setShowCertificate] = useState(false),
     [autostart, setAutostart] = useState(false);
+  const troubleshootRef = useRef<HTMLElement | null>(null);
+  const fallbackIssueUrl = useSupportIssueUrl(null);
+  const issueUrl = suppliedIssueUrl ?? fallbackIssueUrl;
   async function refresh() {
     const value = await desktopInvoke<DesktopSettings>("desktop_settings");
     setSettings(value);
+    setLiveStatus(resolveLocalHubStatus(value));
     setLocalPort(value.localPort);
     setNetworkPort(value.networkPort);
     setNetwork(value.networkEnabled);
@@ -311,7 +370,33 @@ export function DesktopPreferences({
     void desktopInvoke<boolean>("plugin:autostart|is_enabled")
       .then(setAutostart)
       .catch(() => {});
+    return desktopHubStatus((status) => {
+      setLiveStatus(status);
+      setSettings((prev) =>
+        prev
+          ? {
+              ...prev,
+              localHubStatus: status,
+              localHubError:
+                status.state === "crashed" ||
+                status.state === "failed" ||
+                status.state === "official_conflict"
+                  ? status.reason
+                  : null,
+              leftoverHub: status.leftover,
+            }
+          : prev,
+      );
+    });
   }, []);
+  useEffect(() => {
+    if (focusTroubleshoot && troubleshootRef.current) {
+      troubleshootRef.current.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+    }
+  }, [focusTroubleshoot, settings !== null]);
   async function action(operation: () => Promise<void>) {
     setBusy(true);
     setError("");
@@ -346,7 +431,57 @@ export function DesktopPreferences({
       if (session && onConnection) onConnection(await desktopConnect(session));
     });
   }
+  async function restartLocal(mode: "start" | "restart" = "restart") {
+    setHubAction(mode);
+    try {
+      await action(async () => {
+        const session = await desktopInvoke<DesktopSession | null>(
+          "desktop_restart_local",
+        );
+        await refresh();
+        setNotice(t("desktopUi.localHubRestarted"));
+        if (session && onConnection) onConnection(await desktopConnect(session));
+      });
+    } finally {
+      setHubAction(null);
+    }
+  }
+  async function stopLocal() {
+    setHubAction("stop");
+    try {
+      await action(async () => {
+        await desktopInvoke("desktop_stop_local");
+        await refresh();
+        setNotice(t("desktopUi.localHubStoppedNotice"));
+      });
+    } finally {
+      setHubAction(null);
+    }
+  }
+  async function cancelStart() {
+    setCancelling(true);
+    setError("");
+    setNotice("");
+    try {
+      await desktopInvoke("desktop_cancel_local_start");
+      await refresh();
+    } catch (error) {
+      setError(message(error));
+    } finally {
+      setCancelling(false);
+    }
+  }
   const hasLocal = settings?.connections.some((connection) => connection.local);
+  const localStatus = liveStatus ?? resolveLocalHubStatus(settings);
+  const showTroubleshootNotice =
+    localStatus.state === "crashed" ||
+    localStatus.state === "failed" ||
+    localStatus.state === "official_conflict" ||
+    localStatus.state === "stopped" ||
+    localStatus.state === "starting";
+  const showReport =
+    localStatus.state === "crashed" ||
+    (localStatus.state === "failed" && !localStatus.leftover);
   const localSettings =
     manageLocal || !settings?.active || settings.active === "local";
   const credentialId = manageLocal
@@ -434,13 +569,114 @@ export function DesktopPreferences({
           />
         </div>
       )}
-      {settings?.localHubError && (
-        <LocalHubNotice
-          error={settings.localHubError}
-          leftover={settings.leftoverHub}
-          busy={busy}
-          onStop={() => void stopLeftover()}
-        />
+      {(hasLocal || showTroubleshootNotice) && (
+        <section
+          id="desktop-troubleshoot"
+          ref={troubleshootRef}
+          className="desktop-troubleshoot"
+          aria-label={t("desktopUi.troubleshoot")}
+        >
+          <div className="setting">
+            <span>
+              <strong>{t("desktopUi.troubleshoot")}</strong>
+              <small>
+                {localHubSummary(localStatus, settings?.localPort ?? localPort)}
+              </small>
+            </span>
+            <div className="troubleshoot-actions">
+              {localStatus.state === "starting" ? (
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={cancelling}
+                  onClick={() => void cancelStart()}
+                >
+                  {t("desktopUi.cancelStart")}
+                </button>
+              ) : localStatus.state === "running" ? (
+                <>
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={busy}
+                    onClick={() => void restartLocal("restart")}
+                  >
+                    {hubAction === "restart"
+                      ? t("desktopUi.restartingHub")
+                      : t("desktopUi.restartHub")}
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={busy}
+                    onClick={() => void stopLocal()}
+                  >
+                    {hubAction === "stop"
+                      ? t("desktopUi.stoppingHub")
+                      : t("desktopUi.stopHub")}
+                  </button>
+                </>
+              ) : !localStatus.leftover && hasLocal ? (
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={busy}
+                  onClick={() =>
+                    void restartLocal(
+                      localStatus.state === "crashed" || localStatus.state === "failed"
+                        ? "restart"
+                        : "start",
+                    )
+                  }
+                >
+                  {hubAction === "start"
+                    ? t("desktopUi.startingHub")
+                    : hubAction === "restart"
+                      ? t("desktopUi.restartingHub")
+                      : localStatus.state === "crashed" || localStatus.state === "failed"
+                        ? t("desktopUi.restartHub")
+                        : t("desktopUi.startHub")}
+                </button>
+              ) : null}
+            </div>
+          </div>
+          {showTroubleshootNotice && (
+            <LocalHubNotice
+              title={localHubNoticeTitle(localStatus.state)}
+              error={
+                localStatus.reason ??
+                (localStatus.state === "starting"
+                  ? t("desktopUi.localHubStartingHelp")
+                  : t("desktopUi.troubleshootHelp"))
+              }
+              tone={
+                localStatus.state === "stopped" || localStatus.state === "starting"
+                  ? "neutral"
+                  : "error"
+              }
+              leftover={localStatus.leftover}
+              busy={busy}
+              onStop={() => void stopLeftover()}
+            />
+          )}
+          {showReport && (
+            <div className="troubleshoot-report">
+              <p className="desktop-help">
+                {richText("desktopUi.reportFeedbackHelp", {
+                  command: <code>wx feedback</code>,
+                })}
+              </p>
+              <a
+                className="secondary troubleshoot-report-link"
+                href={issueUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {t("desktopUi.reportIssue")}
+              </a>
+            </div>
+          )}
+        </section>
       )}
       {localSettings && (
         <form className="desktop-form" onSubmit={save}>
