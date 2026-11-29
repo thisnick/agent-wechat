@@ -1,0 +1,30 @@
+[
+  {
+    "name": "message-summaries",
+    "description": "Browse typed message summary cards (payments, contact cards, call records, Mini Programs, notes, Channels Live) plus sidebar and quote previews.",
+    "viewport": "desktop",
+    "seconds": 14.5,
+    "chapters": [
+      {
+        "title": "Typed message summaries",
+        "at": 0.712
+      },
+      {
+        "title": "Payments, notes and Channels Live",
+        "at": 4.436
+      },
+      {
+        "title": "Official accounts, calls and split bills",
+        "at": 8.386
+      }
+    ],
+    "width": 720,
+    "files": {
+      "preview": "message-summaries.gif",
+      "mp4": "message-summaries.mp4",
+      "frames": "message-summaries-frames.png"
+    },
+    "commit": "2fd87b7d4395e7e31446d6fdfa9c7bd03381b226",
+    "run": "https://github.com/thisnick/agent-wechat/actions/runs/46243270785"
+  }
+]
