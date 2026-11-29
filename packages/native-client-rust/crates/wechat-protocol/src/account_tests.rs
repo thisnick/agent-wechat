@@ -143,6 +143,51 @@ fn cookie_exchange_cannot_replace_credentials() {
 }
 
 #[test]
+fn account_digest_cache_tracks_credentials_not_cookies() {
+    let client = client();
+    let account = client.owned_account().unwrap();
+    let cached_digest = || {
+        account
+            .lock()
+            .unwrap()
+            .owned
+            .as_ref()
+            .unwrap()
+            .non_cookie_digest
+    };
+    let (old, mut returned) = account.begin().unwrap();
+    let initial_digest = non_cookie_digest(&returned).unwrap();
+    assert_eq!(cached_digest(), initial_digest);
+
+    returned.cookie = vec![7];
+    old.accept_cookie(&returned).unwrap();
+    assert_eq!(client.export_account_state().unwrap().cookie, vec![7]);
+    assert_eq!(cached_digest(), initial_digest);
+    old.check().unwrap();
+
+    let (renewal, mut renewed) = account.begin().unwrap();
+    renewed.session_key = vec![9; 16];
+    let renewed_digest = non_cookie_digest(&renewed).unwrap();
+    assert_ne!(renewed_digest, initial_digest);
+    renewal.accept_credentials(renewed).unwrap();
+    assert_eq!(cached_digest(), renewed_digest);
+
+    for error in [
+        old.check().unwrap_err(),
+        old.accept_cookie(&returned).unwrap_err(),
+        old.accept_credentials(returned).unwrap_err(),
+    ] {
+        assert_eq!(
+            AccountInterrupted::find(&error),
+            Some(AccountInterrupted::CredentialsSuperseded)
+        );
+    }
+    let (next, _) = account.begin().unwrap();
+    assert_eq!(next.non_cookie, renewed_digest);
+    next.check().unwrap();
+}
+
+#[test]
 fn renewal_fences_old_requests_even_when_key_bytes_do_not_change() {
     let client = client();
     let (old, mut old_state) = client.owned_account().unwrap().begin().unwrap();
@@ -220,31 +265,40 @@ fn storage_failure_prevents_cookie_and_credential_adoption_without_retry() {
         cookies: Mutex::new(vec![]),
     });
     let initial = client().export_account_state().unwrap();
+    let initial_state = serde_json::to_vec(&initial).unwrap();
     let client = NativeClient::from_account_with_persistence(
         initial,
         NativeOptions::default(),
         storage.clone(),
     )
     .unwrap();
-    let (cookie, mut returned) = client.owned_account().unwrap().begin().unwrap();
+    let account = client.owned_account().unwrap();
+    let initial_digest = account
+        .lock()
+        .unwrap()
+        .owned
+        .as_ref()
+        .unwrap()
+        .non_cookie_digest;
+    let (cookie, mut returned) = account.begin().unwrap();
     returned.cookie = vec![7];
     assert!(cookie
         .accept_cookie(&returned)
         .unwrap_err()
         .is::<AccountPersistenceFailed>());
-    let (renewal, mut renewed) = client.owned_account().unwrap().begin().unwrap();
+    let (renewal, mut renewed) = account.begin().unwrap();
     renewed.session_key = vec![9; 16];
+    assert_ne!(non_cookie_digest(&renewed).unwrap(), initial_digest);
     assert!(renewal
         .accept_credentials(renewed)
         .unwrap_err()
         .is::<AccountPersistenceFailed>());
     let status = client.account_status().unwrap();
     assert_eq!((status.revision, status.credential_generation), (0, 0));
-    assert!(client.export_account_state().unwrap().cookie.is_empty());
-    assert_eq!(
-        client.export_account_state().unwrap().session_key,
-        vec![1; 16]
-    );
+    let data = account.lock().unwrap();
+    let owned = data.owned.as_ref().unwrap();
+    assert_eq!(serde_json::to_vec(&owned.state).unwrap(), initial_state);
+    assert_eq!(owned.non_cookie_digest, initial_digest);
     assert!(storage.cookies.lock().unwrap().is_empty());
 }
 
@@ -402,14 +456,15 @@ fn snapshot_bridge_cannot_bypass_the_bound_clients_account_owner() {
 #[tokio::test]
 async fn stopped_account_fences_handoff_and_late_reply_then_transfers_once() {
     let client = client();
-    let (exchange, mut returned) = client.owned_account().unwrap().begin().unwrap();
+    let account = client.owned_account().unwrap();
+    let (exchange, mut returned) = account.begin().unwrap();
     let shutdown_client = client.clone();
     let shutdown = tokio::spawn(async move { shutdown_client.shutdown().await });
     while client.account_status().unwrap().lifecycle == AccountLifecycle::Active {
         tokio::task::yield_now().await;
     }
     assert!(!shutdown.is_finished());
-    assert!(client.owned_account().unwrap().begin().is_err());
+    assert!(account.begin().is_err());
     assert!(exchange.check().is_err());
     returned.cookie = vec![8];
     assert!(exchange.accept_cookie(&returned).is_err());
@@ -417,6 +472,7 @@ async fn stopped_account_fences_handoff_and_late_reply_then_transfers_once() {
     shutdown.await.unwrap().unwrap();
     let state = client.quiesce_and_export().await.unwrap();
     assert!(state.cookie.is_empty());
+    assert!(account.lock().unwrap().owned.is_none());
     assert!(client.clone().export_account_state().is_err());
     assert!(client.quiesce_and_export().await.is_err());
 }
