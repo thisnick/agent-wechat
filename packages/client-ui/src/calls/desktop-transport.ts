@@ -140,6 +140,7 @@ export class DesktopCallTransport implements CallSessionTransport {
   private sessionSeq = 0;
   private activeSession = 0;
   private attachSeq = 0;
+  private activeCallId: string | null = null;
   private nativeSessionId: number | null = null;
   private callbacks: CallTransportCallbacks | null = null;
   private hostFullscreenActive = false;
@@ -181,6 +182,7 @@ export class DesktopCallTransport implements CallSessionTransport {
     this.disconnect();
     const session = ++this.sessionSeq;
     this.activeSession = session;
+    this.activeCallId = null;
     this.videoVisibilitySeq = 0;
     this.callbacks = callbacks;
     this.videoFramesEnabled = true;
@@ -212,6 +214,16 @@ export class DesktopCallTransport implements CallSessionTransport {
         case "event":
           if (packet.event.type === "track.added" || packet.event.type === "track.updated") {
             clearedTracks.delete(packet.event.track.id);
+          } else if (
+            packet.event.type === "call.state" &&
+            packet.event.call.ownedByThisClient &&
+            packet.event.call.state !== "ended" &&
+            packet.event.call.state !== "uncertain"
+          ) {
+            this.activeCallId = packet.event.call.callId;
+            if (packet.event.call.callType === "video" && packet.event.call.state !== "ending") {
+              this.videoFramesEnabled = true;
+            }
           }
           callbacks.onEvent(packet.event);
           break;
@@ -261,6 +273,7 @@ export class DesktopCallTransport implements CallSessionTransport {
           this.attachSeq += 1;
           this.videoFramesEnabled = false;
           this.activeSession = 0;
+          this.activeCallId = null;
           this.nativeSessionId = null;
           this.callbacks = null;
           this.exitHostFullscreenIfOwned();
@@ -315,6 +328,7 @@ export class DesktopCallTransport implements CallSessionTransport {
     const wasActive = this.activeSession !== 0;
     const sessionId = this.nativeSessionId;
     this.activeSession = 0;
+    this.activeCallId = null;
     this.nativeSessionId = null;
     this.callbacks = null;
     this.exitHostFullscreenIfOwned();
@@ -519,15 +533,22 @@ export class DesktopCallTransport implements CallSessionTransport {
     requestId: string,
     contactId: string,
     options: NativeCallDialOptions,
+    devices?: CallDeviceSelection,
   ): Promise<{ callId: string }> {
+    if (options.callType === "video" && options.cameraEnabled !== false) {
+      this.videoFramesEnabled = true;
+    }
     try {
-      return await this.invokeFn<{ callId: string }>("call_dial", {
+      const res = await this.invokeFn<{ callId: string }>("call_dial", {
         connectionId: this.connectionId,
         accountId: this.account,
         requestId,
         contactId,
         options,
+        devices: devices ?? {},
       });
+      this.activeCallId = res.callId;
+      return res;
     } catch (error) {
       throw toCallError(error);
     }
@@ -538,16 +559,23 @@ export class DesktopCallTransport implements CallSessionTransport {
     groupId: string,
     invitees: string[],
     options: NativeCallDialOptions,
+    devices?: CallDeviceSelection,
   ): Promise<{ callId: string }> {
+    if (options.callType === "video" && options.cameraEnabled !== false) {
+      this.videoFramesEnabled = true;
+    }
     try {
-      return await this.invokeFn<{ callId: string }>("call_conference_start", {
+      const res = await this.invokeFn<{ callId: string }>("call_conference_start", {
         connectionId: this.connectionId,
         accountId: this.account,
         requestId,
         groupId,
         invitees,
         options,
+        devices: devices ?? {},
       });
+      this.activeCallId = res.callId;
+      return res;
     } catch (error) {
       throw toCallError(error);
     }
@@ -558,16 +586,23 @@ export class DesktopCallTransport implements CallSessionTransport {
     invitationId: string,
     invitationRevision: number,
     options: NativeCallJoinOptions,
+    devices?: CallDeviceSelection,
   ): Promise<{ callId: string }> {
+    if (options.cameraEnabled === true) {
+      this.videoFramesEnabled = true;
+    }
     try {
-      return await this.invokeFn<{ callId: string }>("call_conference_join", {
+      const res = await this.invokeFn<{ callId: string }>("call_conference_join", {
         connectionId: this.connectionId,
         accountId: this.account,
         requestId,
         invitationId,
         invitationRevision,
         options,
+        devices: devices ?? {},
       });
+      this.activeCallId = res.callId;
+      return res;
     } catch (error) {
       throw toCallError(error);
     }
@@ -577,9 +612,14 @@ export class DesktopCallTransport implements CallSessionTransport {
     requestId: string,
     callId: string,
     expectedRevision: number,
-    _callType: CallType,
+    callType: CallType,
     options: NativeCallAnswerOptions,
+    devices?: CallDeviceSelection,
   ): Promise<void> {
+    this.activeCallId = callId;
+    if (callType === "video" && options.cameraEnabled !== false) {
+      this.videoFramesEnabled = true;
+    }
     try {
       await this.invokeFn("call_answer", {
         connectionId: this.connectionId,
@@ -588,6 +628,7 @@ export class DesktopCallTransport implements CallSessionTransport {
         callId,
         expectedRevision,
         options,
+        devices: devices ?? {},
       });
     } catch (error) {
       throw toCallError(error);
@@ -604,6 +645,7 @@ export class DesktopCallTransport implements CallSessionTransport {
   ): Promise<void> {
     const session = this.activeSession;
     const attachId = ++this.attachSeq;
+    this.activeCallId = callId;
     this.videoFramesEnabled = true;
     this.clearedTracks.clear();
     try {
@@ -688,6 +730,27 @@ export class DesktopCallTransport implements CallSessionTransport {
     }
   }
 
+  async setPreConnectCamera(
+    callId: string,
+    enabled: boolean,
+    devices: CallDeviceSelection,
+  ): Promise<void> {
+    if (enabled) {
+      this.videoFramesEnabled = true;
+    }
+    try {
+      await this.invokeFn("call_set_early_camera", {
+        connectionId: this.connectionId,
+        accountId: this.account,
+        callId,
+        enabled,
+        devices,
+      });
+    } catch (error) {
+      throw toCallError(error);
+    }
+  }
+
   setSpeakerMuted(muted: boolean): void {
     void this.invokeFn("call_set_speaker_muted", {
       connectionId: this.connectionId,
@@ -728,23 +791,32 @@ export class DesktopCallTransport implements CallSessionTransport {
     }
   }
 
-  stopLocalMedia(): void {
-    this.videoFramesEnabled = false;
-    this.cancelVideoAck();
+  stopLocalMedia(callId?: string): void {
+    const matchesActive = !callId || !this.activeCallId || callId === this.activeCallId;
+    if (matchesActive) {
+      this.videoFramesEnabled = false;
+      this.cancelVideoAck();
+    }
     void this.invokeFn("call_stop_local_media", {
       connectionId: this.connectionId,
       accountId: this.account,
+      ...(callId ? { callId } : {}),
     }).catch(() => {});
   }
 
-  stopMedia(): void {
-    this.attachSeq += 1;
-    this.videoFramesEnabled = false;
-    this.cancelVideoAck();
-    this.exitHostFullscreenIfOwned();
+  stopMedia(callId?: string): void {
+    const matchesActive = !callId || !this.activeCallId || callId === this.activeCallId;
+    if (matchesActive) {
+      this.attachSeq += 1;
+      this.videoFramesEnabled = false;
+      this.activeCallId = null;
+      this.cancelVideoAck();
+      this.exitHostFullscreenIfOwned();
+    }
     void this.invokeFn("call_stop_media", {
       connectionId: this.connectionId,
       accountId: this.account,
+      ...(callId ? { callId } : {}),
     }).catch(() => {});
   }
 

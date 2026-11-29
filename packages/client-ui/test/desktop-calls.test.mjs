@@ -895,3 +895,80 @@ test("DesktopCallTransport syncs visibility flips during connect/preview boot an
     globalThis.cancelAnimationFrame = prevCancelRaf;
   }
 });
+
+test("DesktopCallTransport forwards devices on dial/answer/join, setPreConnectCamera, and scoped callId on stop", async () => {
+  const invokes = [];
+  const localJpegs = [];
+  let videoChannelRef = null;
+  const transportWithCh = new DesktopCallTransport(
+    "conn-1",
+    "acc-1",
+    { callSnapshot: async () => ({}) },
+    {
+      invoke: async (cmd, args) => {
+        invokes.push({ cmd, args });
+        if (cmd === "call_connect") return { sessionId: 5, hello: HELLO };
+        if (cmd === "call_dial" || cmd === "call_conference_start" || cmd === "call_conference_join") {
+          return { callId: "call-early-1" };
+        }
+        return null;
+      },
+      createCallChannel: () => new FakeChannel(),
+      createVideoChannel: () => {
+        videoChannelRef = new FakeChannel();
+        return videoChannelRef;
+      },
+      createPreviewChannel: () => new FakeChannel(),
+      createPreviewVideoChannel: () => new FakeChannel(),
+    },
+  );
+
+  await transportWithCh.connect({
+    onEvent: () => {},
+    onDisconnected: () => {},
+    onTracksSynced: () => {},
+    onLocalStream: () => {},
+    onLocalJpeg: (bytes) => localJpegs.push(bytes),
+    onRemoteFrame: () => {},
+    onTrackCleared: () => {},
+    onLevels: () => {},
+    onMediaError: () => {},
+  });
+
+  // Stopping local media disables video frames, then dialing a new video call re-enables them for early self-view.
+  transportWithCh.stopLocalMedia("call-old");
+  const devices = { inputDeviceId: "mic-1", outputDeviceId: "spk-1", cameraDeviceId: "cam-2" };
+  await transportWithCh.dialDirect("req-1", "alice", { callType: "video", cameraEnabled: true }, devices);
+  // A stale stopMedia for an older call must NOT disable video frames for active call-early-1.
+  transportWithCh.stopMedia("call-old");
+  videoChannelRef.onmessage(Uint8Array.of(2, 0xff, 0xd8, 0xff, 0xd9));
+  assert.equal(localJpegs.length, 1, "early ringing self-view binary JPEG must flow after dialDirect even after stale stopMedia");
+
+  await transportWithCh.setPreConnectCamera("call-early-1", false, devices);
+  await transportWithCh.startConference("req-2", "grp-1", ["alice"], { callType: "video" }, devices);
+  await transportWithCh.joinConference("req-3", "inv-1", 1, { cameraEnabled: true }, devices);
+  await transportWithCh.answer("req-4", "call-early-1", 2, "video", { cameraEnabled: true }, devices);
+  transportWithCh.stopMedia("call-early-1");
+
+  assert.deepEqual(
+    invokes.find((c) => c.cmd === "call_stop_local_media")?.args.callId,
+    "call-old",
+  );
+  assert.deepEqual(invokes.find((c) => c.cmd === "call_dial")?.args.devices, devices);
+  assert.deepEqual(invokes.find((c) => c.cmd === "call_conference_start")?.args.devices, devices);
+  assert.deepEqual(invokes.find((c) => c.cmd === "call_conference_join")?.args.devices, devices);
+  assert.deepEqual(invokes.find((c) => c.cmd === "call_answer")?.args.devices, devices);
+  assert.deepEqual(invokes.find((c) => c.cmd === "call_set_early_camera")?.args, {
+    connectionId: "conn-1",
+    accountId: "acc-1",
+    callId: "call-early-1",
+    enabled: false,
+    devices,
+  });
+  assert.deepEqual(
+    invokes.filter((c) => c.cmd === "call_stop_media").map((c) => c.args.callId),
+    ["call-old", "call-early-1"],
+  );
+
+  transportWithCh.disconnect();
+});

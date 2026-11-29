@@ -192,13 +192,19 @@ export interface CallSessionTransport {
   invite(requestId: string, callId: string, contactIds: string[]): Promise<void>;
   setMute(requestId: string, callId: string, muted: boolean): Promise<void>;
   setCamera(requestId: string, callId: string, enabled: boolean): Promise<void>;
+  /** Toggle early local self-view camera capture while dialing/ringing/connecting (never sent on wire). */
+  setPreConnectCamera?(
+    callId: string,
+    enabled: boolean,
+    devices: CallDeviceSelection,
+  ): Promise<void>;
   setSpeakerMuted(muted: boolean): void;
   switchDevices(selection: CallDeviceSelection): Promise<void>;
   end(type: "call.cancel" | "call.hangup", requestId: string, callId: string, expectedRevision: number): Promise<void>;
   /** Stop local devices/audio on `ending` while retaining the media socket until terminal state. */
-  stopLocalMedia(): void;
+  stopLocalMedia(callId?: string): void;
   /** Tear down local media and close the media socket on terminal state or ownership loss. */
-  stopMedia(): void;
+  stopMedia(callId?: string): void;
   /** Optional host fullscreen toggle (e.g. Tauri window fullscreen fallback). */
   setFullscreen?(enabled: boolean): Promise<boolean>;
 }

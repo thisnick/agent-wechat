@@ -907,6 +907,7 @@ fn main() {
             calls::call_invite,
             calls::call_set_mute,
             calls::call_set_camera,
+            calls::call_set_early_camera,
             calls::call_set_speaker_muted,
             calls::call_switch_devices,
             calls::call_end,

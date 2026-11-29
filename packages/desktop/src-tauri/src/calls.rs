@@ -11,7 +11,7 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, VecDeque},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -28,15 +28,15 @@ use tokio::{
     time::{interval, timeout, MissedTickBehavior},
 };
 use tokio_tungstenite::tungstenite::Message;
-use tokio_util::sync::CancellationToken;
+use tokio_util::{sync::CancellationToken, task::AbortOnDropHandle};
 use wechat_call_client::{
-    audio::{AudioDeviceOptions, LocalAudio, SignalLevel},
+    audio::{AudioDeviceOptions, LocalAudio, ReceiveAudio, SignalLevel},
     media::MediaClient,
     transport::{
         debug_call, event_json, send_json, CallClientError, CallEndpoint, ControlClient,
         OwnerResult,
     },
-    video::{self, CameraSource, LocalCameraCapture},
+    video::{self, CameraSource, LocalCameraCapture, ReceiveVideo},
 };
 use wechat_call_contracts::{
     call_types::{
@@ -54,6 +54,8 @@ const MAX_INVITEES: usize = 100;
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 const ATTACH_TIMEOUT: Duration = Duration::from_secs(30);
 const TEARDOWN_TIMEOUT: Duration = Duration::from_secs(3);
+const PREWARM_DEADLINE: Duration = Duration::from_secs(8);
+const MAX_PENDING_TRACK_EVENTS: usize = 64;
 const SELF_VIEW_MIN_INTERVAL: Duration = Duration::from_millis(66);
 const VIDEO_ACK_TIMEOUT: Duration = Duration::from_millis(1500);
 const LEVEL_INTERVAL: Duration = Duration::from_millis(80);
@@ -193,7 +195,7 @@ pub struct CallManager {
     preview_gen: AtomicU64,
     root_cancel: CancellationToken,
     accounts: Mutex<HashMap<String, AccountHandle>>,
-    preview: Mutex<Option<PreviewSession>>,
+    preview: Arc<Mutex<PreviewState>>,
 }
 
 struct AccountHandle {
@@ -209,6 +211,12 @@ struct PreviewSession {
     cancel: CancellationToken,
     flow: Arc<PreviewFlowControl>,
     task: tauri::async_runtime::JoinHandle<()>,
+}
+
+#[derive(Default)]
+struct PreviewState {
+    current: Option<PreviewSession>,
+    retiring: Option<(u64, watch::Receiver<bool>)>,
 }
 
 struct VisibilityTracker {
@@ -337,20 +345,32 @@ impl PreviewFlowControl {
     }
 }
 
+type MediaReply = oneshot::Sender<Result<(), String>>;
+
+struct AttachMediaRequest {
+    call_id: String,
+    call_type: CallType,
+    initial_muted: bool,
+    initial_camera_enabled: bool,
+    devices: DeviceSelection,
+    speaker_muted: bool,
+    reply: MediaReply,
+}
+
+#[derive(Clone)]
+struct EarlyOpenSpec {
+    prewarm_audio: bool,
+    early_camera: bool,
+    devices: DeviceSelection,
+}
+
 enum ActorRequest {
     Command {
         command: CallCommand,
+        early_open: Option<EarlyOpenSpec>,
         reply: oneshot::Sender<Result<OwnerResult, String>>,
     },
-    AttachMedia {
-        call_id: String,
-        call_type: CallType,
-        initial_muted: bool,
-        initial_camera_enabled: bool,
-        devices: DeviceSelection,
-        speaker_muted: bool,
-        reply: oneshot::Sender<Result<(), String>>,
-    },
+    AttachMedia(Box<AttachMediaRequest>),
     SetLocalMute {
         muted: bool,
     },
@@ -359,14 +379,24 @@ enum ActorRequest {
     },
     SetLocalCamera {
         enabled: bool,
-        reply: oneshot::Sender<Result<(), String>>,
+        reply: MediaReply,
+    },
+    SetEarlyCamera {
+        call_id: String,
+        enabled: bool,
+        devices: DeviceSelection,
+        reply: MediaReply,
     },
     SwitchDevices {
         selection: DeviceSelection,
-        reply: oneshot::Sender<Result<(), String>>,
+        reply: MediaReply,
     },
-    StopLocalMedia,
-    StopMedia,
+    StopLocalMedia {
+        call_id: Option<String>,
+    },
+    StopMedia {
+        call_id: Option<String>,
+    },
     VideoFrameAck,
     SetVideoVisible {
         visible: bool,
@@ -380,52 +410,64 @@ impl CallManager {
     }
 
     pub async fn stop_preview_if(&self, expected_generation: Option<u64>) {
-        let taken = {
-            let mut guard = self.preview.lock().await;
-            match expected_generation {
-                Some(gen) => {
-                    let _ = self.preview_gen.compare_exchange(
-                        gen,
-                        gen.wrapping_add(1),
-                        Ordering::AcqRel,
-                        Ordering::Acquire,
-                    );
-                    if guard
-                        .as_ref()
-                        .is_some_and(|preview| preview.generation == gen)
-                    {
-                        guard.take()
-                    } else {
-                        None
-                    }
-                }
-                None => {
-                    self.preview_gen.fetch_add(1, Ordering::AcqRel);
-                    guard.take()
-                }
+        match expected_generation {
+            Some(gen) => {
+                let _ = self.preview_gen.compare_exchange(
+                    gen,
+                    gen.wrapping_add(1),
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                );
             }
-        };
-        if let Some(preview) = taken {
-            preview.cancel.cancel();
-            let _ = timeout(TEARDOWN_TIMEOUT, preview.task).await;
+            None => {
+                self.preview_gen.fetch_add(1, Ordering::AcqRel);
+            }
         }
+        self.stop_preview_matching(|gen| {
+            expected_generation.is_none_or(|expected| gen == expected)
+        })
+        .await;
     }
 
     async fn stop_preview_older_than(&self, min_generation: u64) {
-        let taken = {
+        self.stop_preview_matching(|gen| gen < min_generation).await;
+    }
+
+    /// Cancel any matching preview session and wait (bounded by `TEARDOWN_TIMEOUT`)
+    /// for FFmpeg teardown without holding the `preview` mutex across the wait.
+    async fn stop_preview_matching(&self, matches: impl FnOnce(u64) -> bool) {
+        let wait_done = {
             let mut guard = self.preview.lock().await;
             if guard
+                .current
                 .as_ref()
-                .is_some_and(|preview| preview.generation < min_generation)
+                .is_some_and(|preview| matches(preview.generation))
             {
-                guard.take()
+                let preview = guard.current.take().expect("checked above");
+                let gen = preview.generation;
+                preview.cancel.cancel();
+                let prev_retiring = guard.retiring.as_ref().map(|(_, rx)| rx.clone());
+                let (done_tx, done_rx) = watch::channel(false);
+                guard.retiring = Some((gen, done_rx.clone()));
+                let preview_slot = self.preview.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Some(mut prev) = prev_retiring {
+                        let _ = timeout(TEARDOWN_TIMEOUT, prev.wait_for(|&done| done)).await;
+                    }
+                    let _ = timeout(TEARDOWN_TIMEOUT, preview.task).await;
+                    let _ = done_tx.send(true);
+                    let mut state = preview_slot.lock().await;
+                    if state.retiring.as_ref().is_some_and(|(id, _)| *id == gen) {
+                        state.retiring = None;
+                    }
+                });
+                Some(done_rx)
             } else {
-                None
+                guard.retiring.as_ref().map(|(_, rx)| rx.clone())
             }
         };
-        if let Some(preview) = taken {
-            preview.cancel.cancel();
-            let _ = timeout(TEARDOWN_TIMEOUT, preview.task).await;
+        if let Some(mut done_rx) = wait_done {
+            let _ = timeout(TEARDOWN_TIMEOUT, done_rx.wait_for(|&done| done)).await;
         }
     }
 
@@ -727,15 +769,6 @@ struct ActiveMediaState {
 }
 
 impl ActiveMediaState {
-    async fn stop_video(&mut self) {
-        self.video_gen = self.video_gen.wrapping_add(1);
-        self.active_camera_id = None;
-        self.active_video_format = None;
-        self.pending_local_jpeg = None;
-        let video = self.local_video.take();
-        stop_video_handle(video).await;
-    }
-
     fn flush_video_frames(
         &mut self,
         channel: &Channel<DesktopCallPacket>,
@@ -790,86 +823,11 @@ impl ActiveMediaState {
         }
     }
 
-    async fn stop_local_devices(&mut self) {
+    fn stop_local_audio(&mut self, audio_tasks: &mut AudioTasks) {
         self.local_media_stopped = true;
-        self.stop_video().await;
-        if let Some(mut audio) = self.local_audio.take() {
-            let _ = audio.stop().await;
-        }
+        audio_tasks.retire_audio(self.local_audio.take());
         self.mic_level.reset();
         self.speaker_level.reset();
-    }
-
-    async fn start_camera(&mut self, ffmpeg: Option<PathBuf>) -> Result<()> {
-        if self.local_media_stopped {
-            self.stop_video().await;
-            return Ok(());
-        }
-        let Some(video_track) = self.media.video_send_track.as_ref() else {
-            self.stop_video().await;
-            return Ok(());
-        };
-        if matches!(video_track, CallTrack::Video { active: false, .. }) {
-            self.stop_video().await;
-            return Ok(());
-        }
-        let Some(video_format) = video_track.video_format() else {
-            self.stop_video().await;
-            return Ok(());
-        };
-
-        // If Stage 1 is already running on the same camera, only swap Stage 2's
-        // wire encoder so mid-call format renegotiations never reopen the webcam.
-        let same_camera = self.active_camera_id == self.devices.camera_device_id;
-        if same_camera
-            && self
-                .local_video
-                .as_mut()
-                .is_some_and(LocalCameraCapture::is_camera_alive)
-        {
-            self.video_gen = self.video_gen.wrapping_add(1);
-            let mut capture = self.local_video.take().expect("checked above");
-            let reattach = tokio::task::spawn_blocking(move || {
-                let res = capture.attach_encoder(video_format);
-                (capture, res)
-            })
-            .await
-            .context("camera encoder attach task panicked")?;
-            match reattach {
-                (capture, Ok(())) => {
-                    self.local_video = Some(capture);
-                    self.active_video_format = Some(video_format);
-                    return Ok(());
-                }
-                (capture, Err(error)) => {
-                    self.active_camera_id = None;
-                    self.active_video_format = None;
-                    self.pending_local_jpeg = None;
-                    stop_video_handle(Some(capture)).await;
-                    return Err(error);
-                }
-            }
-        }
-
-        self.stop_video().await;
-        let camera_id = self.devices.camera_device_id.clone();
-        let selected_camera_id = camera_id.clone();
-        let ffmpeg_for_capture = ffmpeg.clone();
-        let capture = tokio::task::spawn_blocking(move || -> Result<LocalCameraCapture> {
-            let source =
-                resolve_verified_camera_source(camera_id.as_deref(), ffmpeg_for_capture.as_deref())
-                    .map_err(|message| anyhow::anyhow!(message))?;
-            let mut capture =
-                LocalCameraCapture::start(&source, 640, 480, 15, ffmpeg_for_capture.as_deref())?;
-            capture.attach_encoder(video_format)?;
-            Ok(capture)
-        })
-        .await
-        .context("camera capture task panicked")??;
-        self.local_video = Some(capture);
-        self.active_camera_id = selected_camera_id;
-        self.active_video_format = Some(video_format);
-        Ok(())
     }
 
     fn video_track_is_active(&self) -> bool {
@@ -879,9 +837,15 @@ impl ActiveMediaState {
         )
     }
 
-    async fn close(mut self) {
-        self.stop_local_devices().await;
-        let _ = timeout(Duration::from_secs(2), self.media.socket.close(None)).await;
+    fn close(mut self, audio_tasks: &mut AudioTasks) {
+        self.stop_local_audio(audio_tasks);
+        if let Some(video) = self.local_video.take() {
+            tokio::spawn(stop_video_handle(Some(video)));
+        }
+        let mut socket = self.media.socket;
+        tokio::spawn(async move {
+            let _ = timeout(Duration::from_secs(2), socket.close(None)).await;
+        });
     }
 }
 
@@ -913,9 +877,18 @@ async fn send_actor_command(
     tx: &mpsc::UnboundedSender<ActorRequest>,
     command: CallCommand,
 ) -> Result<OwnerResult, String> {
+    send_actor_command_with_early_open(tx, command, None).await
+}
+
+async fn send_actor_command_with_early_open(
+    tx: &mpsc::UnboundedSender<ActorRequest>,
+    command: CallCommand,
+    early_open: Option<EarlyOpenSpec>,
+) -> Result<OwnerResult, String> {
     let (reply_tx, reply_rx) = oneshot::channel();
     tx.send(ActorRequest::Command {
         command,
+        early_open,
         reply: reply_tx,
     })
     .map_err(|_| "not_connected".to_string())?;
@@ -926,31 +899,884 @@ async fn send_actor_command(
     }
 }
 
+fn audio_options(devices: &DeviceSelection) -> AudioDeviceOptions {
+    AudioDeviceOptions {
+        input_device: sanitize_device_id(devices.input_device_id.as_deref()),
+        output_device: sanitize_device_id(devices.output_device_id.as_deref()),
+    }
+}
+
 struct PendingKeyframeTask {
     call_id: String,
     video_gen: u64,
     handle: tokio::task::JoinHandle<(LocalCameraCapture, Result<()>)>,
 }
 
-fn keyframe_matches(task: &Option<PendingKeyframeTask>, state: &ActiveMediaState) -> bool {
-    task.as_ref().is_some_and(|pending| {
-        pending.call_id == state.call_id && pending.video_gen == state.video_gen
-    })
+struct PendingCameraStartTask {
+    call_id: String,
+    video_gen: u64,
+    camera_device_id: Option<String>,
+    format: CallVideoFormat,
+    cancel: CancellationToken,
+    handle: tokio::task::JoinHandle<Result<LocalCameraCapture>>,
+    replies: Vec<MediaReply>,
 }
 
-async fn drain_keyframe_task(keyframe_task: &mut Option<PendingKeyframeTask>) {
-    if let Some(task) = keyframe_task.take() {
-        // Give a fresh macOS camera probe (up to 3 s) headroom to finish cleanly.
-        if let Ok(Ok((capture, _))) =
-            timeout(TEARDOWN_TIMEOUT + Duration::from_secs(1), task.handle).await
+enum EarlyCameraState {
+    Opening {
+        cancel: CancellationToken,
+        handle: tokio::task::JoinHandle<Result<LocalCameraCapture>>,
+    },
+    Ready(Box<LocalCameraCapture>),
+}
+
+struct EarlyCamera {
+    request_id: Option<String>,
+    call_id: Option<String>,
+    camera_device_id: Option<String>,
+    deadline: Option<tokio::time::Instant>,
+    state: EarlyCameraState,
+    last_local_jpeg: Option<Instant>,
+    pending_local_jpeg: Option<Vec<u8>>,
+    video_in_flight_since: Option<Instant>,
+}
+
+impl EarlyCamera {
+    fn flush_self_view(
+        &mut self,
+        video_visible: bool,
+        channel: &Channel<DesktopCallPacket>,
+        video_channel: Option<&Channel<InvokeResponseBody>>,
+    ) {
+        if let EarlyCameraState::Ready(capture) = &self.state {
+            if let Some(jpeg) = capture.try_recv_self_view() {
+                self.pending_local_jpeg = Some(jpeg);
+            }
+        }
+        let now = Instant::now();
+        if !can_dispatch_video_batch(video_visible, self.video_in_flight_since, now) {
+            return;
+        }
+        let local_jpeg = if self.pending_local_jpeg.is_some()
+            && self
+                .last_local_jpeg
+                .is_none_or(|prev| now.saturating_duration_since(prev) >= SELF_VIEW_MIN_INTERVAL)
         {
-            stop_video_handle(Some(capture)).await;
+            self.last_local_jpeg = Some(now);
+            self.pending_local_jpeg.take()
+        } else {
+            None
+        };
+        if let Some(jpeg) = local_jpeg {
+            self.video_in_flight_since = Some(now);
+            if let Some(vch) = video_channel {
+                let _ = vch.send(InvokeResponseBody::Raw(encode_binary_local_jpeg(&jpeg)));
+            } else {
+                let _ = channel.send(DesktopCallPacket::LocalJpeg {
+                    jpeg: STANDARD.encode(&jpeg),
+                });
+            }
         }
     }
 }
 
+fn spawn_stage1_camera(
+    camera_id: Option<String>,
+    ffmpeg: Option<PathBuf>,
+    retire: Option<tokio::task::JoinHandle<()>>,
+    cancel: CancellationToken,
+) -> tokio::task::JoinHandle<Result<LocalCameraCapture>> {
+    tokio::spawn(async move {
+        if let Some(retire) = retire {
+            let _ = retire.await;
+        }
+        tokio::task::spawn_blocking(move || {
+            anyhow::ensure!(!cancel.is_cancelled(), "camera startup superseded");
+            let source = resolve_verified_camera_source(camera_id.as_deref(), ffmpeg.as_deref())
+                .map_err(|message| anyhow::anyhow!(message))?;
+            anyhow::ensure!(!cancel.is_cancelled(), "camera startup superseded");
+            LocalCameraCapture::start(&source, 640, 480, 15, ffmpeg.as_deref())
+        })
+        .await
+        .context("camera capture task panicked")?
+    })
+}
+
+fn spawn_stage1_and_encoder(
+    camera_id: Option<String>,
+    format: CallVideoFormat,
+    ffmpeg: Option<PathBuf>,
+    retire: Option<tokio::task::JoinHandle<()>>,
+    cancel: CancellationToken,
+) -> tokio::task::JoinHandle<Result<LocalCameraCapture>> {
+    tokio::spawn(async move {
+        if let Some(retire) = retire {
+            let _ = retire.await;
+        }
+        tokio::task::spawn_blocking(move || {
+            anyhow::ensure!(!cancel.is_cancelled(), "camera startup superseded");
+            let source = resolve_verified_camera_source(camera_id.as_deref(), ffmpeg.as_deref())
+                .map_err(|message| anyhow::anyhow!(message))?;
+            anyhow::ensure!(!cancel.is_cancelled(), "camera startup superseded");
+            let mut capture = LocalCameraCapture::start(&source, 640, 480, 15, ffmpeg.as_deref())?;
+            if cancel.is_cancelled() {
+                drop(capture);
+                anyhow::bail!("camera startup superseded");
+            }
+            capture.attach_encoder(format)?;
+            Ok(capture)
+        })
+        .await
+        .context("camera capture task panicked")?
+    })
+}
+
+fn spawn_attach_encoder_on_capture(
+    mut capture: LocalCameraCapture,
+    format: CallVideoFormat,
+    cancel: CancellationToken,
+) -> tokio::task::JoinHandle<Result<LocalCameraCapture>> {
+    tokio::spawn(async move {
+        tokio::task::spawn_blocking(move || {
+            if cancel.is_cancelled() {
+                drop(capture);
+                anyhow::bail!("camera startup superseded");
+            }
+            match capture.attach_encoder(format) {
+                Ok(()) => Ok(capture),
+                Err(error) => {
+                    drop(capture);
+                    Err(error)
+                }
+            }
+        })
+        .await
+        .context("camera encoder attach task panicked")?
+    })
+}
+
+fn spawn_attach_encoder_on_opening(
+    opening: tokio::task::JoinHandle<Result<LocalCameraCapture>>,
+    format: CallVideoFormat,
+    cancel: CancellationToken,
+) -> tokio::task::JoinHandle<Result<LocalCameraCapture>> {
+    tokio::spawn(async move {
+        let mut capture = opening.await.context("early camera startup panicked")??;
+        tokio::task::spawn_blocking(move || {
+            if cancel.is_cancelled() {
+                drop(capture);
+                anyhow::bail!("camera startup superseded");
+            }
+            match capture.attach_encoder(format) {
+                Ok(()) => Ok(capture),
+                Err(error) => {
+                    drop(capture);
+                    Err(error)
+                }
+            }
+        })
+        .await
+        .context("camera encoder attach task panicked")?
+    })
+}
+
+#[derive(Default)]
+struct CameraTasks {
+    starting: Option<PendingCameraStartTask>,
+    keyframe: Option<PendingKeyframeTask>,
+    retiring: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl CameraTasks {
+    fn retire_capture(&mut self, capture: Option<LocalCameraCapture>) {
+        let Some(capture) = capture else {
+            return;
+        };
+        let prev = self.retiring.take();
+        self.retiring = Some(tokio::spawn(async move {
+            if let Some(prev) = prev {
+                let _ = prev.await;
+            }
+            stop_video_handle(Some(capture)).await;
+        }));
+    }
+
+    fn retire_early(&mut self, early: Option<EarlyCamera>) {
+        let Some(early) = early else {
+            return;
+        };
+        match early.state {
+            EarlyCameraState::Ready(capture) => self.retire_capture(Some(*capture)),
+            EarlyCameraState::Opening { cancel, handle } => {
+                cancel.cancel();
+                let prev = self.retiring.take();
+                self.retiring = Some(tokio::spawn(async move {
+                    if let Some(prev) = prev {
+                        let _ = prev.await;
+                    }
+                    if let Ok(Ok(capture)) = handle.await {
+                        stop_video_handle(Some(capture)).await;
+                    }
+                }));
+            }
+        }
+    }
+
+    fn start_early(
+        &mut self,
+        request_id: Option<String>,
+        call_id: Option<String>,
+        camera_device_id: Option<String>,
+        deadline: Option<tokio::time::Instant>,
+        ffmpeg: Option<PathBuf>,
+    ) -> EarlyCamera {
+        let cancel = CancellationToken::new();
+        let handle = spawn_stage1_camera(
+            camera_device_id.clone(),
+            ffmpeg,
+            self.retiring.take(),
+            cancel.clone(),
+        );
+        EarlyCamera {
+            request_id,
+            call_id,
+            camera_device_id,
+            deadline,
+            state: EarlyCameraState::Opening { cancel, handle },
+            last_local_jpeg: None,
+            pending_local_jpeg: None,
+            video_in_flight_since: None,
+        }
+    }
+
+    fn stop(&mut self, state: Option<&mut ActiveMediaState>) {
+        let mut capture = if let Some(state) = state {
+            state.video_gen = state.video_gen.wrapping_add(1);
+            state.active_camera_id = None;
+            state.active_video_format = None;
+            state.pending_local_jpeg = None;
+            state.local_video.take()
+        } else {
+            None
+        };
+        let starting = self.starting.take().map(|task| {
+            task.cancel.cancel();
+            for reply in task.replies {
+                let _ = reply.send(Err("superseded".into()));
+            }
+            task.handle
+        });
+        let keyframe = self.keyframe.take();
+        if starting.is_none() && keyframe.is_none() && capture.is_none() {
+            return;
+        }
+
+        // Never abort a running blocking task and lose its camera handle. Retire
+        // it off the actor, and let the next startup wait for the device there.
+        let retiring = self.retiring.take();
+        self.retiring = Some(tokio::spawn(async move {
+            if let Some(retiring) = retiring {
+                let _ = retiring.await;
+            }
+            if let Some(handle) = starting {
+                if let Ok(Ok(video)) = handle.await {
+                    capture = Some(video);
+                }
+            }
+            if let Some(task) = keyframe {
+                if let Ok((video, _)) = task.handle.await {
+                    capture = Some(video);
+                }
+            }
+            stop_video_handle(capture).await;
+        }));
+    }
+
+    fn start(
+        &mut self,
+        state: &mut ActiveMediaState,
+        ffmpeg: Option<PathBuf>,
+        replacing_device: bool,
+        reply: Option<MediaReply>,
+    ) {
+        let format = state
+            .media
+            .video_send_track
+            .as_ref()
+            .filter(|_| {
+                !state.local_media_stopped && state.camera_enabled && state.video_track_is_active()
+            })
+            .and_then(CallTrack::video_format);
+        let Some(format) = format else {
+            self.stop(Some(state));
+            if let Some(reply) = reply {
+                let _ = reply.send(Ok(()));
+            }
+            return;
+        };
+        let desired_camera_id = state.devices.camera_device_id.clone();
+        if !replacing_device {
+            if let Some(task) = self.starting.as_mut().filter(|task| {
+                task.call_id == state.call_id
+                    && task.format == format
+                    && task.camera_device_id == desired_camera_id
+            }) {
+                task.replies.retain(|r| !r.is_closed());
+                if let Some(reply) = reply {
+                    task.replies.push(reply);
+                }
+                return;
+            }
+            if state.active_video_format == Some(format)
+                && state.active_camera_id == desired_camera_id
+                && (state.local_video.is_some()
+                    || self.keyframe.as_ref().is_some_and(|k| {
+                        k.call_id == state.call_id && k.video_gen == state.video_gen
+                    }))
+            {
+                if let Some(reply) = reply {
+                    let _ = reply.send(Ok(()));
+                }
+                return;
+            }
+            // If Stage 1 is already alive on the same camera, swap only Stage 2's
+            // wire encoder off the actor thread so mid-call renegotiations never reopen the webcam.
+            if state.active_camera_id == desired_camera_id
+                && state
+                    .local_video
+                    .as_mut()
+                    .is_some_and(LocalCameraCapture::is_camera_alive)
+            {
+                let capture = state.local_video.take().expect("checked above");
+                self.stop(Some(state));
+                let cancel = CancellationToken::new();
+                let handle = spawn_attach_encoder_on_capture(capture, format, cancel.clone());
+                self.starting = Some(PendingCameraStartTask {
+                    call_id: state.call_id.clone(),
+                    video_gen: state.video_gen,
+                    camera_device_id: desired_camera_id,
+                    format,
+                    cancel,
+                    handle,
+                    replies: reply.into_iter().collect(),
+                });
+                return;
+            }
+        }
+        self.stop(Some(state));
+        let cancel = CancellationToken::new();
+        let handle = spawn_stage1_and_encoder(
+            desired_camera_id.clone(),
+            format,
+            ffmpeg,
+            self.retiring.take(),
+            cancel.clone(),
+        );
+        self.starting = Some(PendingCameraStartTask {
+            call_id: state.call_id.clone(),
+            video_gen: state.video_gen,
+            camera_device_id: desired_camera_id,
+            format,
+            cancel,
+            handle,
+            replies: reply.into_iter().collect(),
+        });
+    }
+
+    /// Seamlessly hand off an active or booting Stage 1 `EarlyCamera` into a newly
+    /// attached connected call, attaching Stage 2 without reopening the webcam.
+    fn adopt_early_or_start(
+        &mut self,
+        state: &mut ActiveMediaState,
+        early: Option<EarlyCamera>,
+        ffmpeg: Option<PathBuf>,
+    ) {
+        let format = state
+            .media
+            .video_send_track
+            .as_ref()
+            .filter(|_| {
+                !state.local_media_stopped && state.camera_enabled && state.video_track_is_active()
+            })
+            .and_then(CallTrack::video_format);
+        let Some(format) = format else {
+            self.retire_early(early);
+            self.stop(Some(state));
+            return;
+        };
+        let Some(early) = early else {
+            self.start(state, ffmpeg, false, None);
+            return;
+        };
+        let matches_call = early
+            .call_id
+            .as_deref()
+            .is_none_or(|id| id == state.call_id);
+        let matches_device = early.camera_device_id == state.devices.camera_device_id;
+        if !matches_call || !matches_device {
+            self.retire_early(Some(early));
+            self.start(state, ffmpeg, false, None);
+            return;
+        }
+        match early.state {
+            EarlyCameraState::Ready(mut capture) => {
+                if capture.is_camera_alive() {
+                    state.local_video = Some(*capture);
+                    state.active_camera_id = early.camera_device_id;
+                    state.last_local_jpeg = early.last_local_jpeg;
+                    self.start(state, ffmpeg, false, None);
+                } else {
+                    self.retire_capture(Some(*capture));
+                    self.start(state, ffmpeg, false, None);
+                }
+            }
+            EarlyCameraState::Opening { cancel, handle } => {
+                self.stop(Some(state));
+                let attach_handle = spawn_attach_encoder_on_opening(handle, format, cancel.clone());
+                self.starting = Some(PendingCameraStartTask {
+                    call_id: state.call_id.clone(),
+                    video_gen: state.video_gen,
+                    camera_device_id: early.camera_device_id,
+                    format,
+                    cancel,
+                    handle: attach_handle,
+                    replies: Vec::new(),
+                });
+            }
+        }
+    }
+}
+
+struct PendingAudioSwitchTask {
+    cancel: CancellationToken,
+    handle: tokio::task::JoinHandle<Result<LocalAudio>>,
+    reply: MediaReply,
+}
+
+#[derive(Default)]
+struct AudioTasks {
+    switching: Option<PendingAudioSwitchTask>,
+    retiring: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl AudioTasks {
+    fn retire_audio(&mut self, audio: Option<LocalAudio>) {
+        let Some(mut audio) = audio else {
+            return;
+        };
+        let prev = self.retiring.take();
+        self.retiring = Some(tokio::spawn(async move {
+            if let Some(prev) = prev {
+                let _ = prev.await;
+            }
+            let _ = timeout(TEARDOWN_TIMEOUT, audio.stop()).await;
+        }));
+    }
+
+    fn retire_opening(&mut self, handle: tokio::task::JoinHandle<Result<LocalAudio>>) {
+        let prev = self.retiring.take();
+        self.retiring = Some(tokio::spawn(async move {
+            if let Some(prev) = prev {
+                let _ = prev.await;
+            }
+            // Do not apply the short 3 s teardown cap to LocalAudio::open, which has its own
+            // 12 s startup bound; otherwise a slow Bluetooth handoff could overlap the next open.
+            if let Ok(Ok(mut audio)) = handle.await {
+                let _ = timeout(TEARDOWN_TIMEOUT, audio.stop()).await;
+            }
+        }));
+    }
+
+    fn cancel_switch(&mut self, err: &str) {
+        let Some(task) = self.switching.take() else {
+            return;
+        };
+        task.cancel.cancel();
+        let _ = task.reply.send(Err(err.into()));
+        self.retire_opening(task.handle);
+    }
+
+    fn start_switch(
+        &mut self,
+        old_audio: Option<LocalAudio>,
+        opts: AudioDeviceOptions,
+        reply: MediaReply,
+    ) {
+        self.cancel_switch("superseded");
+        self.retire_audio(old_audio);
+        let prev = self.retiring.take();
+        let cancel = CancellationToken::new();
+        let task_cancel = cancel.clone();
+        let handle = tokio::spawn(async move {
+            if let Some(prev) = prev {
+                let _ = prev.await;
+            }
+            anyhow::ensure!(!task_cancel.is_cancelled(), "audio switch superseded");
+            let mut audio = LocalAudio::open(&opts).await?;
+            if task_cancel.is_cancelled() {
+                let _ = timeout(TEARDOWN_TIMEOUT, audio.stop()).await;
+                anyhow::bail!("audio switch superseded");
+            }
+            Ok(audio)
+        });
+        self.switching = Some(PendingAudioSwitchTask {
+            cancel,
+            handle,
+            reply,
+        });
+    }
+
+    async fn wait_retiring(&mut self) {
+        if let Some(retiring) = self.retiring.take() {
+            let _ = timeout(TEARDOWN_TIMEOUT, retiring).await;
+        }
+    }
+}
+
+enum WarmAudio {
+    Opening {
+        cancel: CancellationToken,
+        handle: tokio::task::JoinHandle<Result<LocalAudio>>,
+    },
+    Ready(LocalAudio),
+}
+
+struct PrewarmAudio {
+    request_id: String,
+    call_id: Option<String>,
+    deadline: Option<tokio::time::Instant>,
+    opts: AudioDeviceOptions,
+    audio: WarmAudio,
+}
+
+impl PrewarmAudio {
+    fn start(
+        request_id: String,
+        call_id: Option<String>,
+        opts: AudioDeviceOptions,
+        deadline: Option<tokio::time::Instant>,
+        audio_tasks: &mut AudioTasks,
+    ) -> Self {
+        let prev = audio_tasks.retiring.take();
+        let cancel = CancellationToken::new();
+        let task_cancel = cancel.clone();
+        let open_opts = opts.clone();
+        let handle = tokio::spawn(async move {
+            if let Some(prev) = prev {
+                let _ = prev.await;
+            }
+            anyhow::ensure!(!task_cancel.is_cancelled(), "audio prewarm cancelled");
+            let mut audio = LocalAudio::open(&open_opts).await?;
+            if task_cancel.is_cancelled() {
+                let _ = timeout(TEARDOWN_TIMEOUT, audio.stop()).await;
+                anyhow::bail!("audio prewarm cancelled");
+            }
+            Ok(audio)
+        });
+        Self {
+            request_id,
+            call_id,
+            deadline,
+            opts,
+            audio: WarmAudio::Opening { cancel, handle },
+        }
+    }
+
+    fn stop(warm: Option<Self>, audio_tasks: &mut AudioTasks) {
+        let Some(warm) = warm else {
+            return;
+        };
+        match warm.audio {
+            WarmAudio::Ready(audio) => audio_tasks.retire_audio(Some(audio)),
+            WarmAudio::Opening { cancel, handle } => {
+                cancel.cancel();
+                audio_tasks.retire_opening(handle);
+            }
+        }
+    }
+
+    fn take_matching(
+        slot: &mut Option<Self>,
+        call_id: &str,
+        opts: &AudioDeviceOptions,
+        audio_tasks: &mut AudioTasks,
+    ) -> Option<WarmAudio> {
+        let warm = slot.take()?;
+        if warm.opts == *opts && warm.call_id.as_deref().is_none_or(|id| id == call_id) {
+            return Some(warm.audio);
+        }
+        Self::stop(Some(warm), audio_tasks);
+        None
+    }
+}
+
+struct AttachAudioStartup {
+    cancel: CancellationToken,
+    handle: Option<tokio::task::JoinHandle<Result<LocalAudio>>>,
+    result: Option<Result<LocalAudio>>,
+}
+
+fn spawn_attach_audio(
+    warm: Option<WarmAudio>,
+    prev_retiring: Option<tokio::task::JoinHandle<()>>,
+    opts: AudioDeviceOptions,
+) -> AttachAudioStartup {
+    match warm {
+        Some(WarmAudio::Ready(audio)) => {
+            if let Some(prev) = prev_retiring {
+                let cancel = CancellationToken::new();
+                let task_cancel = cancel.clone();
+                let handle = tokio::spawn(async move {
+                    let _ = prev.await;
+                    if task_cancel.is_cancelled() {
+                        let mut audio = audio;
+                        let _ = timeout(TEARDOWN_TIMEOUT, audio.stop()).await;
+                        anyhow::bail!("audio attach cancelled");
+                    }
+                    Ok(audio)
+                });
+                AttachAudioStartup {
+                    cancel,
+                    handle: Some(handle),
+                    result: None,
+                }
+            } else {
+                AttachAudioStartup {
+                    cancel: CancellationToken::new(),
+                    handle: None,
+                    result: Some(Ok(audio)),
+                }
+            }
+        }
+        Some(WarmAudio::Opening { cancel, handle }) => {
+            if let Some(prev) = prev_retiring {
+                let task_cancel = cancel.clone();
+                let chained = tokio::spawn(async move {
+                    let _ = prev.await;
+                    let mut audio = handle.await.context("audio startup task panicked")??;
+                    if task_cancel.is_cancelled() {
+                        let _ = timeout(TEARDOWN_TIMEOUT, audio.stop()).await;
+                        anyhow::bail!("audio attach cancelled");
+                    }
+                    Ok(audio)
+                });
+                AttachAudioStartup {
+                    cancel,
+                    handle: Some(chained),
+                    result: None,
+                }
+            } else {
+                AttachAudioStartup {
+                    cancel,
+                    handle: Some(handle),
+                    result: None,
+                }
+            }
+        }
+        None => {
+            let cancel = CancellationToken::new();
+            let task_cancel = cancel.clone();
+            let handle = tokio::spawn(async move {
+                if let Some(prev) = prev_retiring {
+                    let _ = prev.await;
+                }
+                anyhow::ensure!(!task_cancel.is_cancelled(), "audio attach cancelled");
+                let mut audio = LocalAudio::open(&opts).await?;
+                if task_cancel.is_cancelled() {
+                    let _ = timeout(TEARDOWN_TIMEOUT, audio.stop()).await;
+                    anyhow::bail!("audio attach cancelled");
+                }
+                Ok(audio)
+            });
+            AttachAudioStartup {
+                cancel,
+                handle: Some(handle),
+                result: None,
+            }
+        }
+    }
+}
+
+enum AttachStep {
+    Media(Box<Result<MediaClient>>),
+    Audio(Result<LocalAudio>),
+}
+
+struct PendingAttachTask {
+    request: Box<AttachMediaRequest>,
+    audio_format: AudioFormat,
+    media_handle: Option<AbortOnDropHandle<Result<MediaClient>>>,
+    media_result: Option<Result<MediaClient>>,
+    audio_cancel: CancellationToken,
+    audio_handle: Option<tokio::task::JoinHandle<Result<LocalAudio>>>,
+    audio_result: Option<Result<LocalAudio>>,
+    switch: Option<(DeviceSelection, MediaReply)>,
+    additional_replies: Vec<MediaReply>,
+    pending_track_events: VecDeque<CallEvent>,
+}
+
+impl PendingAttachTask {
+    fn has_pending_work(&self) -> bool {
+        self.media_handle.is_some() || self.audio_handle.is_some()
+    }
+
+    async fn next_step(&mut self) -> AttachStep {
+        tokio::select! {
+            res = async { self.media_handle.as_mut().expect("checked").await }, if self.media_handle.is_some() => {
+                self.media_handle = None;
+                AttachStep::Media(Box::new(res.context("media attach task failed").and_then(|r| r)))
+            }
+            res = async { self.audio_handle.as_mut().expect("checked").await }, if self.audio_handle.is_some() => {
+                self.audio_handle = None;
+                AttachStep::Audio(res.context("audio attach task failed").and_then(|r| r))
+            }
+        }
+    }
+
+    fn buffer_track_event(&mut self, event: &CallEvent) {
+        match event {
+            CallEvent::TrackAdded { call_id, .. }
+            | CallEvent::TrackUpdated { call_id, .. }
+            | CallEvent::TrackRemoved { call_id, .. }
+                if *call_id == self.request.call_id =>
+            {
+                if self.pending_track_events.len() == MAX_PENDING_TRACK_EVENTS {
+                    self.pending_track_events.pop_front();
+                }
+                self.pending_track_events.push_back(event.clone());
+            }
+            _ => {}
+        }
+    }
+}
+
+fn cancel_attach(
+    attaching: &mut Option<PendingAttachTask>,
+    audio_tasks: &mut AudioTasks,
+    outcome: Result<(), String>,
+) {
+    if let Some(task) = attaching.take() {
+        drop(task.media_handle);
+        if let Some(Ok(mut media)) = task.media_result {
+            tokio::spawn(async move {
+                let _ = timeout(Duration::from_secs(2), media.socket.close(None)).await;
+            });
+        }
+        task.audio_cancel.cancel();
+        if let Some(Ok(audio)) = task.audio_result {
+            audio_tasks.retire_audio(Some(audio));
+        }
+        if let Some(handle) = task.audio_handle {
+            audio_tasks.retire_opening(handle);
+        }
+        let replies = std::iter::once(task.request.reply)
+            .chain(task.additional_replies)
+            .chain(task.switch.map(|(_, reply)| reply));
+        for reply in replies {
+            let _ = reply.send(outcome.clone());
+        }
+    }
+}
+
+fn apply_receive_event(
+    audio: &mut ReceiveAudio,
+    video: &mut ReceiveVideo,
+    call_id: &str,
+    event: &CallEvent,
+    channel: &Channel<DesktopCallPacket>,
+) -> Option<u32> {
+    let _ = audio.event(event, call_id);
+    let video_changed = video.event(event, call_id);
+    if let CallEvent::TrackRemoved {
+        call_id: id,
+        track_id,
+        ..
+    } = event
+    {
+        if id == call_id {
+            if video_changed {
+                let _ = channel.send(DesktopCallPacket::TrackCleared {
+                    track_id: *track_id,
+                });
+            }
+            return Some(*track_id);
+        }
+    }
+    None
+}
+
+fn replay_pending_track_events(
+    events: VecDeque<CallEvent>,
+    audio: &mut ReceiveAudio,
+    video: &mut ReceiveVideo,
+    call_id: &str,
+    channel: &Channel<DesktopCallPacket>,
+) {
+    for event in events {
+        let _ = apply_receive_event(audio, video, call_id, &event, channel);
+    }
+}
+
+struct PendingCommand {
+    reply: oneshot::Sender<Result<OwnerResult, String>>,
+    can_acquire_media: bool,
+    target_call_id: Option<String>,
+}
+
+fn switch_media_devices(
+    state: &mut ActiveMediaState,
+    selection: DeviceSelection,
+    reply: MediaReply,
+    audio_tasks: &mut AudioTasks,
+    camera: &mut CameraTasks,
+    ffmpeg: Option<PathBuf>,
+) {
+    let opts = audio_options(&selection);
+    let old_opts = audio_options(&state.devices);
+    let audio_changed = opts != old_opts;
+    let camera_changed = state.devices.camera_device_id != selection.camera_device_id;
+    state.devices = selection;
+    if state.local_media_stopped {
+        let _ = reply.send(Ok(()));
+        return;
+    }
+
+    let (audio_reply, audio_done) = oneshot::channel();
+    let (camera_reply, camera_done) = oneshot::channel();
+    if audio_changed {
+        if state
+            .local_audio
+            .as_ref()
+            .is_some_and(|audio| audio.options == opts)
+        {
+            audio_tasks.cancel_switch("superseded");
+            let _ = audio_reply.send(Ok(()));
+        } else {
+            // Stop the old session before opening the replacement so two audio
+            // sessions never contend for the same OS device.
+            let old_audio = state.local_audio.take();
+            audio_tasks.start_switch(old_audio, opts, audio_reply);
+        }
+    } else {
+        let _ = audio_reply.send(Ok(()));
+    }
+    if camera_changed {
+        camera.start(state, ffmpeg, true, Some(camera_reply));
+    } else {
+        let _ = camera_reply.send(Ok(()));
+    }
+    tokio::spawn(async move {
+        let (audio, camera) = tokio::join!(audio_done, camera_done);
+        let result = audio
+            .unwrap_or_else(|_| Err("closed".into()))
+            .and(camera.unwrap_or_else(|_| Err("closed".into())));
+        let _ = reply.send(result);
+    });
+}
+
 /// Runs one account's persistent Calls Protocol v3 control socket, pending command
-/// correlations, and optional connected media loop.
+/// correlations, early pre-connect media (audio pre-warm + Stage 1 ringing self-view),
+/// and non-blocking connected media loop.
 #[allow(clippy::too_many_arguments)]
 async fn run_account_actor(
     endpoint: CallEndpoint,
@@ -963,10 +1789,14 @@ async fn run_account_actor(
     mut sounding_rx: watch::Receiver<HashMap<String, String>>,
     cancel: CancellationToken,
 ) {
-    let mut pending: HashMap<String, oneshot::Sender<Result<OwnerResult, String>>> = HashMap::new();
+    let mut pending: HashMap<String, PendingCommand> = HashMap::new();
     let mut owner_tokens: HashMap<String, String> = HashMap::new();
     let mut active_media: Option<ActiveMediaState> = None;
-    let mut keyframe_task: Option<PendingKeyframeTask> = None;
+    let mut attaching: Option<PendingAttachTask> = None;
+    let mut audio_tasks = AudioTasks::default();
+    let mut prewarm: Option<PrewarmAudio> = None;
+    let mut early_camera: Option<EarlyCamera> = None;
+    let mut camera = CameraTasks::default();
     let mut video_visibility = VisibilityTracker::new(initial_video_visible);
 
     let mut last_sounding_call_id = sounding_rx
@@ -985,11 +1815,36 @@ async fn run_account_actor(
     level_tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
 
     let disconnect_code = loop {
+        if cancel.is_cancelled() {
+            break None;
+        }
         let has_media = active_media.is_some();
-        let has_keyframe_task = keyframe_task.is_some();
+        let has_keyframe_task = camera.keyframe.is_some();
+        let has_camera_start = camera.starting.is_some();
+        let has_attach = attaching.is_some();
+        let has_audio_switch = audio_tasks.switching.is_some();
+        let has_prewarm_opening = matches!(
+            prewarm.as_ref().map(|w| &w.audio),
+            Some(WarmAudio::Opening { .. })
+        );
+        let has_early_camera_opening = matches!(
+            early_camera.as_ref().map(|e| &e.state),
+            Some(EarlyCameraState::Opening { .. })
+        );
+        let has_early_camera_ready = matches!(
+            early_camera.as_ref().map(|e| &e.state),
+            Some(EarlyCameraState::Ready(_))
+        );
+        let prewarm_deadline = prewarm
+            .as_ref()
+            .and_then(|w| w.deadline)
+            .into_iter()
+            .chain(early_camera.as_ref().and_then(|e| e.deadline))
+            .min();
         let should_tick_media = active_media
             .as_ref()
-            .is_some_and(|state| !state.local_media_stopped);
+            .is_some_and(|state| !state.local_media_stopped)
+            || (active_media.is_none() && has_early_camera_ready);
 
         tokio::select! {
             _ = cancel.cancelled() => {
@@ -1000,157 +1855,220 @@ async fn run_account_actor(
                     break None;
                 };
                 match req {
-                    ActorRequest::Command { command, reply } => {
+                    ActorRequest::Command {
+                        command,
+                        early_open,
+                        reply,
+                    } => {
                         let req_id = command.request_id().to_owned();
-                        if pending.len() >= 64 {
-                            let _ = reply.send(Err("too_many_pending_commands".into()));
+                        pending.retain(|_, cmd| !cmd.reply.is_closed());
+                        if reply.is_closed() {
                             continue;
                         }
+                        if pending.len() >= 64 || pending.contains_key(&req_id) {
+                            let code = if pending.contains_key(&req_id) {
+                                "duplicate_request"
+                            } else {
+                                "too_many_pending_commands"
+                            };
+                            let _ = reply.send(Err(code.into()));
+                            continue;
+                        }
+
+                        // Scope teardown on Cancel/Hangup/Reject strictly to `call_id` so
+                        // ending a previous call cannot wipe a newer call's owner token.
+                        let ending_call = match &command {
+                            CallCommand::Cancel { call_id, .. }
+                            | CallCommand::Hangup { call_id, .. }
+                            | CallCommand::Reject { call_id, .. } => Some(call_id.as_str()),
+                            _ => None,
+                        };
+                        if let Some(call_id) = ending_call {
+                            if prewarm
+                                .as_ref()
+                                .is_some_and(|w| w.call_id.as_deref() == Some(call_id))
+                            {
+                                PrewarmAudio::stop(prewarm.take(), &mut audio_tasks);
+                            }
+                            if early_camera
+                                .as_ref()
+                                .is_some_and(|e| e.call_id.as_deref() == Some(call_id))
+                            {
+                                camera.retire_early(early_camera.take());
+                            }
+                            if attaching
+                                .as_ref()
+                                .is_some_and(|task| task.request.call_id == call_id)
+                            {
+                                cancel_attach(&mut attaching, &mut audio_tasks, Ok(()));
+                            }
+                            owner_tokens.remove(call_id);
+                            for waiter in pending.values_mut() {
+                                if waiter.target_call_id.as_deref() == Some(call_id) {
+                                    waiter.can_acquire_media = false;
+                                }
+                            }
+                        }
+
+                        let target_call_id = match &command {
+                            CallCommand::Answer { call_id, .. } => Some(call_id.clone()),
+                            _ => None,
+                        };
+                        let can_acquire_media = early_open.is_some();
+
+                        if let Some(spec) = early_open.filter(|_| active_media.is_none() && attaching.is_none()) {
+                            if spec.prewarm_audio {
+                                let opts = audio_options(&spec.devices);
+                                let keep_existing = prewarm
+                                    .as_ref()
+                                    .is_some_and(|w| w.opts == opts && w.call_id == target_call_id);
+                                if keep_existing {
+                                    if let Some(w) = prewarm.as_mut() {
+                                        w.request_id = req_id.clone();
+                                        w.deadline = Some(tokio::time::Instant::now() + PREWARM_DEADLINE);
+                                    }
+                                } else {
+                                    PrewarmAudio::stop(prewarm.take(), &mut audio_tasks);
+                                    prewarm = Some(PrewarmAudio::start(
+                                        req_id.clone(),
+                                        target_call_id.clone(),
+                                        opts,
+                                        Some(tokio::time::Instant::now() + PREWARM_DEADLINE),
+                                        &mut audio_tasks,
+                                    ));
+                                }
+                            } else {
+                                PrewarmAudio::stop(prewarm.take(), &mut audio_tasks);
+                            }
+
+                            if spec.early_camera {
+                                let keep_existing = early_camera.as_ref().is_some_and(|e| {
+                                    e.camera_device_id == spec.devices.camera_device_id
+                                        && e.call_id == target_call_id
+                                });
+                                if keep_existing {
+                                    if let Some(e) = early_camera.as_mut() {
+                                        e.request_id = Some(req_id.clone());
+                                        e.deadline = Some(tokio::time::Instant::now() + PREWARM_DEADLINE);
+                                    }
+                                } else {
+                                    camera.retire_early(early_camera.take());
+                                    early_camera = Some(camera.start_early(
+                                        Some(req_id.clone()),
+                                        target_call_id.clone(),
+                                        spec.devices.camera_device_id.clone(),
+                                        Some(tokio::time::Instant::now() + PREWARM_DEADLINE),
+                                        ffmpeg.clone(),
+                                    ));
+                                }
+                            } else {
+                                camera.retire_early(early_camera.take());
+                            }
+                        }
+
                         if let Err(error) = send_json(&mut control.socket, &command).await {
+                            if prewarm.as_ref().is_some_and(|w| w.request_id == req_id) {
+                                PrewarmAudio::stop(prewarm.take(), &mut audio_tasks);
+                            }
+                            if early_camera
+                                .as_ref()
+                                .is_some_and(|e| e.request_id.as_deref() == Some(req_id.as_str()))
+                            {
+                                camera.retire_early(early_camera.take());
+                            }
                             let _ = reply.send(Err(error.to_string()));
                             break Some("closed".to_string());
                         }
-                        pending.insert(req_id, reply);
+                        pending.insert(
+                            req_id,
+                            PendingCommand {
+                                reply,
+                                can_acquire_media,
+                                target_call_id,
+                            },
+                        );
                     }
-                    ActorRequest::AttachMedia {
-                        call_id,
-                        call_type,
-                        initial_muted,
-                        initial_camera_enabled,
-                        devices,
-                        speaker_muted,
-                        reply,
-                    } => {
+                    ActorRequest::AttachMedia(request) => {
+                        let call_id = request.call_id.clone();
                         if active_media.as_ref().is_some_and(|m| m.call_id == call_id) {
-                            let _ = reply.send(Ok(()));
+                            let _ = request.reply.send(Ok(()));
                             continue;
                         }
-                        drain_keyframe_task(&mut keyframe_task).await;
+                        if let Some(task) = attaching
+                            .as_mut()
+                            .filter(|task| task.request.call_id == call_id)
+                        {
+                            task.additional_replies.push(request.reply);
+                            continue;
+                        }
+                        cancel_attach(&mut attaching, &mut audio_tasks, Err("superseded".into()));
+                        audio_tasks.cancel_switch("superseded");
+                        camera.stop(active_media.as_mut());
                         if let Some(old) = active_media.take() {
-                            old.close().await;
+                            old.close(&mut audio_tasks);
                         }
                         let Some(owner_token) = owner_tokens.get(&call_id).cloned() else {
                             let _ = channel.send(DesktopCallPacket::MediaError {
                                 code: "media_attach_failed".into(),
                                 message: Some("missing_owner_token".into()),
                             });
-                            let _ = reply.send(Err("missing_owner_token".into()));
+                            let _ = request.reply.send(Err("missing_owner_token".into()));
                             continue;
                         };
-                        let client_id = control.client_id.clone();
-                        let control_format = control.format;
-                        let attached = tokio::select! {
-                            _ = cancel.cancelled() => {
-                                let _ = reply.send(Err("closed".into()));
-                                break None;
-                            }
-                            res = MediaClient::attach_passthrough_parts(
-                                &endpoint,
-                                &client_id,
-                                control_format,
-                                &call_id,
-                                &owner_token,
-                            ) => res,
-                        };
-                        match attached {
-                            Ok(mut media) => {
-                                let _ = media.synchronize_tracks(&control, &call_id);
-                                if let Some(call) = control.call.as_ref().filter(|c| c.call_id == call_id) {
-                                    let _ = media.receive.roster(call);
-                                    media.receive_video.roster(call);
-                                }
-                                let _ = channel.send(DesktopCallPacket::TracksSynced {
-                                    tracks: all_media_tracks(&media),
-                                });
-                                let audio_format = match AudioFormat::new(
-                                    control.format.sample_rate,
-                                    control.format.channels,
-                                    control.format.frame_ms,
-                                ) {
-                                    Ok(fmt) => fmt,
-                                    Err(error) => {
-                                        let _ = timeout(Duration::from_secs(2), media.socket.close(None)).await;
-                                        let _ = channel.send(DesktopCallPacket::MediaError {
-                                            code: "unsupported".into(),
-                                            message: Some(error.to_string()),
-                                        });
-                                        let _ = reply.send(Err("unsupported".into()));
-                                        continue;
-                                    }
-                                };
-                                let audio_opts = AudioDeviceOptions {
-                                    input_device: sanitize_device_id(devices.input_device_id.as_deref()),
-                                    output_device: sanitize_device_id(devices.output_device_id.as_deref()),
-                                };
-                                let opened_audio = tokio::select! {
-                                    _ = cancel.cancelled() => {
-                                        let _ = timeout(Duration::from_secs(2), media.socket.close(None)).await;
-                                        let _ = reply.send(Err("closed".into()));
-                                        break None;
-                                    }
-                                    res = LocalAudio::open(&audio_opts) => res,
-                                };
-                                let local_audio = match opened_audio {
-                                    Ok(audio) => Some(audio),
-                                    Err(error) => {
-                                        let _ = channel.send(DesktopCallPacket::MediaError {
-                                            code: "microphone_unavailable".into(),
-                                            message: Some(error.to_string()),
-                                        });
-                                        None
-                                    }
-                                };
-                                let mut state = ActiveMediaState {
-                                    call_id,
-                                    call_type,
-                                    media,
-                                    audio_format,
-                                    local_audio,
-                                    local_video: None,
-                                    video_gen: 0,
-                                    active_camera_id: None,
-                                    active_video_format: None,
-                                    devices,
-                                    muted: initial_muted,
-                                    camera_enabled: initial_camera_enabled && call_type == CallType::Video,
-                                    speaker_muted,
-                                    local_media_stopped: false,
-                                    mic_level: SignalLevel::default(),
-                                    speaker_level: SignalLevel::default(),
-                                    track_levels: BTreeMap::new(),
-                                    last_sent_levels: None,
-                                    last_local_jpeg: None,
-                                    pending_local_jpeg: None,
-                                    video_visible: video_visibility.is_visible(),
-                                    video_in_flight_since: None,
-                                };
-                                if state.camera_enabled && state.video_track_is_active() {
-                                    let cam_res = tokio::select! {
-                                        _ = cancel.cancelled() => {
-                                            state.close().await;
-                                            let _ = reply.send(Err("closed".into()));
-                                            break None;
-                                        }
-                                        res = state.start_camera(ffmpeg.clone()) => res,
-                                    };
-                                    if let Err(error) = cam_res {
-                                        let _ = channel.send(DesktopCallPacket::MediaError {
-                                            code: "camera_unavailable".into(),
-                                            message: Some(error.to_string()),
-                                        });
-                                    }
-                                }
-                                active_media = Some(state);
-                                let _ = reply.send(Ok(()));
-                            }
+                        let audio_format = match AudioFormat::new(
+                            control.format.sample_rate,
+                            control.format.channels,
+                            control.format.frame_ms,
+                        ) {
+                            Ok(fmt) => fmt,
                             Err(error) => {
                                 let _ = channel.send(DesktopCallPacket::MediaError {
-                                    code: "media_attach_failed".into(),
+                                    code: "unsupported".into(),
                                     message: Some(error.to_string()),
                                 });
-                                let _ = reply.send(Err("media_attach_failed".into()));
+                                let _ = request.reply.send(Err("unsupported".into()));
+                                continue;
                             }
-                        }
+                        };
+                        let audio_opts = audio_options(&request.devices);
+                        let warm = PrewarmAudio::take_matching(
+                            &mut prewarm,
+                            &call_id,
+                            &audio_opts,
+                            &mut audio_tasks,
+                        );
+                        let prev_audio_retiring = audio_tasks.retiring.take();
+                        let AttachAudioStartup {
+                            cancel: audio_cancel,
+                            handle: audio_handle,
+                            result: audio_result,
+                        } = spawn_attach_audio(warm, prev_audio_retiring, audio_opts);
+                        let client_id = control.client_id.clone();
+                        let control_format = control.format;
+                        let endpoint_clone = endpoint.clone();
+                        let attach_call_id = call_id.clone();
+                        let media_handle = AbortOnDropHandle::new(tokio::spawn(async move {
+                            MediaClient::attach_passthrough_parts(
+                                &endpoint_clone,
+                                &client_id,
+                                control_format,
+                                &attach_call_id,
+                                &owner_token,
+                            )
+                            .await
+                        }));
+                        attaching = Some(PendingAttachTask {
+                            request,
+                            audio_format,
+                            media_handle: Some(media_handle),
+                            media_result: None,
+                            audio_cancel,
+                            audio_handle,
+                            audio_result,
+                            switch: None,
+                            additional_replies: Vec::new(),
+                            pending_track_events: VecDeque::new(),
+                        });
                     }
                     ActorRequest::SetLocalMute { muted } => {
                         if let Some(state) = active_media.as_mut() {
@@ -1158,6 +2076,8 @@ async fn run_account_actor(
                             if muted {
                                 state.mic_level.reset();
                             }
+                        } else if let Some(task) = attaching.as_mut() {
+                            task.request.initial_muted = muted;
                         }
                     }
                     ActorRequest::SetSpeakerMuted { muted } => {
@@ -1171,123 +2091,227 @@ async fn run_account_actor(
                                     }
                                 }
                             }
+                        } else if let Some(task) = attaching.as_mut() {
+                            task.request.speaker_muted = muted;
                         }
                     }
                     ActorRequest::SetLocalCamera { enabled, reply } => {
-                        let Some(state) = active_media.as_mut() else {
-                            let _ = reply.send(Ok(()));
-                            continue;
-                        };
-                        state.camera_enabled = enabled && state.call_type == CallType::Video;
-                        if !state.camera_enabled {
-                            drain_keyframe_task(&mut keyframe_task).await;
-                            state.stop_video().await;
-                            let _ = reply.send(Ok(()));
-                        } else if state.video_track_is_active() {
-                            let has_capture =
-                                state.local_video.is_some() || keyframe_matches(&keyframe_task, state);
-                            if has_capture
-                                && state.active_video_format
-                                    == state
-                                        .media
-                                        .video_send_track
-                                        .as_ref()
-                                        .and_then(|t| t.video_format())
-                            {
+                        if let Some(state) = active_media.as_mut() {
+                            state.camera_enabled = enabled && state.call_type == CallType::Video;
+                            if !state.camera_enabled {
+                                camera.stop(Some(state));
                                 let _ = reply.send(Ok(()));
-                                continue;
+                            } else {
+                                camera.start(state, ffmpeg.clone(), false, Some(reply));
                             }
-                            drain_keyframe_task(&mut keyframe_task).await;
-                            match state.start_camera(ffmpeg.clone()).await {
-                                Ok(()) => {
-                                    let _ = reply.send(Ok(()));
-                                }
-                                Err(error) => {
-                                    let _ = channel.send(DesktopCallPacket::MediaError {
-                                        code: "camera_unavailable".into(),
-                                        message: Some(error.to_string()),
-                                    });
-                                    let _ = reply.send(Err("camera_unavailable".into()));
-                                }
+                        } else if let Some(task) = attaching.as_mut() {
+                            task.request.initial_camera_enabled =
+                                enabled && task.request.call_type == CallType::Video;
+                            if !task.request.initial_camera_enabled {
+                                camera.retire_early(early_camera.take());
                             }
+                            let _ = reply.send(Ok(()));
                         } else {
                             let _ = reply.send(Ok(()));
                         }
                     }
-                    ActorRequest::SwitchDevices { selection, reply } => {
-                        let Some(state) = active_media.as_mut() else {
+                    ActorRequest::SetEarlyCamera {
+                        call_id,
+                        enabled,
+                        devices,
+                        reply,
+                    } => {
+                        if active_media.as_ref().is_some_and(|s| s.call_id == call_id) {
                             let _ = reply.send(Ok(()));
                             continue;
-                        };
-                        let audio_changed = state.devices.input_device_id != selection.input_device_id
-                            || state.devices.output_device_id != selection.output_device_id;
-                        let camera_changed = state.devices.camera_device_id != selection.camera_device_id;
-                        state.devices = selection;
-                        let mut first_err: Option<String> = None;
-
-                        if audio_changed && !state.local_media_stopped {
-                            if let Some(mut old) = state.local_audio.take() {
-                                let _ = old.stop().await;
-                            }
-                            let audio_opts = AudioDeviceOptions {
-                                input_device: sanitize_device_id(state.devices.input_device_id.as_deref()),
-                                output_device: sanitize_device_id(state.devices.output_device_id.as_deref()),
-                            };
-                            let reopened = tokio::select! {
-                                _ = cancel.cancelled() => {
-                                    let _ = reply.send(Err("closed".into()));
-                                    break None;
-                                }
-                                res = LocalAudio::open(&audio_opts) => res,
-                            };
-                            match reopened {
-                                Ok(audio) => state.local_audio = Some(audio),
-                                Err(error) => {
-                                    let _ = channel.send(DesktopCallPacket::MediaError {
-                                        code: "microphone_unavailable".into(),
-                                        message: Some(error.to_string()),
-                                    });
-                                    first_err = Some("microphone_unavailable".into());
-                                }
-                            }
                         }
-                        if camera_changed
-                            && !state.local_media_stopped
-                            && state.camera_enabled
-                            && state.video_track_is_active()
+                        if let Some(task) = attaching
+                            .as_mut()
+                            .filter(|t| t.request.call_id == call_id)
                         {
-                            drain_keyframe_task(&mut keyframe_task).await;
-                            if let Err(error) = state.start_camera(ffmpeg.clone()).await {
-                                let _ = channel.send(DesktopCallPacket::MediaError {
-                                    code: "camera_unavailable".into(),
-                                    message: Some(error.to_string()),
+                            task.request.initial_camera_enabled =
+                                enabled && task.request.call_type == CallType::Video;
+                        }
+                        if !enabled {
+                            if early_camera
+                                .as_ref()
+                                .is_some_and(|e| e.call_id.as_deref().is_none_or(|id| id == call_id))
+                            {
+                                camera.retire_early(early_camera.take());
+                            }
+                            let _ = reply.send(Ok(()));
+                        } else {
+                            // Refuse stale enable requests once the call has ended, lost ownership,
+                            // or another call owns active media so the webcam can never leak open.
+                            let call_is_preconnected_video = active_media.is_none()
+                                && attaching.as_ref().is_none_or(|t| {
+                                    t.request.call_id == call_id
+                                        && t.request.call_type == CallType::Video
+                                })
+                                && control.call.as_ref().is_some_and(|c| {
+                                    c.call_id == call_id
+                                        && c.owned_by_this_client
+                                        && c.call_type == CallType::Video
+                                        && matches!(
+                                            c.state,
+                                            CallState::Dialing
+                                                | CallState::Ringing
+                                                | CallState::Connecting
+                                        )
                                 });
-                                if first_err.is_none() {
-                                    first_err = Some("camera_unavailable".into());
+                            if !call_is_preconnected_video {
+                                let _ = reply.send(Ok(()));
+                                continue;
+                            }
+                            let already_matching = early_camera.as_ref().is_some_and(|e| {
+                                e.call_id.as_deref() == Some(call_id.as_str())
+                                    && e.camera_device_id == devices.camera_device_id
+                            });
+                            if !already_matching {
+                                camera.retire_early(early_camera.take());
+                                early_camera = Some(camera.start_early(
+                                    None,
+                                    Some(call_id),
+                                    devices.camera_device_id,
+                                    None,
+                                    ffmpeg.clone(),
+                                ));
+                            }
+                            let _ = reply.send(Ok(()));
+                        }
+                    }
+                    ActorRequest::SwitchDevices { selection, reply } => {
+                        if let Some(state) = active_media.as_mut() {
+                            switch_media_devices(
+                                state,
+                                selection,
+                                reply,
+                                &mut audio_tasks,
+                                &mut camera,
+                                ffmpeg.clone(),
+                            );
+                        } else if let Some(task) = attaching.as_mut() {
+                            if let Some((_, old_reply)) =
+                                task.switch.replace((selection, reply))
+                            {
+                                let _ = old_reply.send(Err("superseded".into()));
+                            }
+                        } else {
+                            // Update early camera / audio pre-warm if user switches devices while ringing.
+                            if let Some(early) = early_camera.as_ref() {
+                                if early.camera_device_id != selection.camera_device_id {
+                                    let req_id = early.request_id.clone();
+                                    let cid = early.call_id.clone();
+                                    let deadline = early.deadline;
+                                    camera.retire_early(early_camera.take());
+                                    early_camera = Some(camera.start_early(
+                                        req_id,
+                                        cid,
+                                        selection.camera_device_id.clone(),
+                                        deadline,
+                                        ffmpeg.clone(),
+                                    ));
                                 }
                             }
+                            if let Some(warm) = prewarm.as_ref() {
+                                let opts = audio_options(&selection);
+                                if warm.opts != opts {
+                                    let req_id = warm.request_id.clone();
+                                    let cid = warm.call_id.clone();
+                                    let deadline = warm.deadline;
+                                    PrewarmAudio::stop(prewarm.take(), &mut audio_tasks);
+                                    prewarm = Some(PrewarmAudio::start(
+                                        req_id,
+                                        cid,
+                                        opts,
+                                        deadline,
+                                        &mut audio_tasks,
+                                    ));
+                                }
+                            }
+                            let _ = reply.send(Ok(()));
                         }
-                        let _ = reply.send(match first_err {
-                            Some(err) => Err(err),
-                            None => Ok(()),
-                        });
                     }
-                    ActorRequest::StopLocalMedia => {
-                        drain_keyframe_task(&mut keyframe_task).await;
-                        if let Some(state) = active_media.as_mut() {
-                            state.stop_local_devices().await;
+                    ActorRequest::StopLocalMedia { call_id } => {
+                        let scope_matches = |cid: Option<&str>| {
+                            call_id.is_none() || call_id.as_deref() == cid
+                        };
+                        if let Some(cid) = call_id.as_deref() {
+                            if prewarm.as_ref().is_some_and(|w| w.call_id.as_deref() == Some(cid)) {
+                                PrewarmAudio::stop(prewarm.take(), &mut audio_tasks);
+                            }
+                            if early_camera.as_ref().is_some_and(|e| e.call_id.as_deref() == Some(cid)) {
+                                camera.retire_early(early_camera.take());
+                            }
+                            if attaching.as_ref().is_some_and(|t| t.request.call_id == cid) {
+                                cancel_attach(&mut attaching, &mut audio_tasks, Ok(()));
+                            }
+                        } else {
+                            PrewarmAudio::stop(prewarm.take(), &mut audio_tasks);
+                            camera.retire_early(early_camera.take());
+                            cancel_attach(&mut attaching, &mut audio_tasks, Ok(()));
+                        }
+                        if active_media
+                            .as_ref()
+                            .is_some_and(|s| scope_matches(Some(s.call_id.as_str())))
+                        {
+                            audio_tasks.cancel_switch("closed");
+                            camera.stop(active_media.as_mut());
+                            if let Some(state) = active_media.as_mut() {
+                                state.stop_local_audio(&mut audio_tasks);
+                            }
                         }
                     }
-                    ActorRequest::StopMedia => {
-                        drain_keyframe_task(&mut keyframe_task).await;
-                        if let Some(old) = active_media.take() {
-                            old.close().await;
+                    ActorRequest::StopMedia { call_id } => {
+                        if let Some(cid) = call_id.as_deref() {
+                            if prewarm.as_ref().is_some_and(|w| w.call_id.as_deref() == Some(cid)) {
+                                PrewarmAudio::stop(prewarm.take(), &mut audio_tasks);
+                            }
+                            if early_camera.as_ref().is_some_and(|e| e.call_id.as_deref() == Some(cid)) {
+                                camera.retire_early(early_camera.take());
+                            }
+                            if attaching.as_ref().is_some_and(|t| t.request.call_id == cid) {
+                                cancel_attach(&mut attaching, &mut audio_tasks, Ok(()));
+                            }
+                            owner_tokens.remove(cid);
+                            for waiter in pending.values_mut() {
+                                if waiter.target_call_id.as_deref() == Some(cid) {
+                                    waiter.can_acquire_media = false;
+                                }
+                            }
+                            if active_media.as_ref().is_some_and(|s| s.call_id == cid) {
+                                audio_tasks.cancel_switch("closed");
+                                camera.stop(active_media.as_mut());
+                                if let Some(old) = active_media.take() {
+                                    old.close(&mut audio_tasks);
+                                }
+                            }
+                        } else {
+                            PrewarmAudio::stop(prewarm.take(), &mut audio_tasks);
+                            camera.retire_early(early_camera.take());
+                            cancel_attach(&mut attaching, &mut audio_tasks, Ok(()));
+                            audio_tasks.cancel_switch("closed");
+                            owner_tokens.clear();
+                            for waiter in pending.values_mut() {
+                                waiter.can_acquire_media = false;
+                            }
+                            camera.stop(active_media.as_mut());
+                            if let Some(old) = active_media.take() {
+                                old.close(&mut audio_tasks);
+                            }
                         }
                     }
                     ActorRequest::VideoFrameAck => {
                         if let Some(state) = active_media.as_mut() {
                             state.video_in_flight_since = None;
                             state.flush_video_frames(&channel, video_channel.as_ref());
+                        } else if let Some(early) = early_camera.as_mut() {
+                            early.video_in_flight_since = None;
+                            early.flush_self_view(
+                                video_visibility.is_visible(),
+                                &channel,
+                                video_channel.as_ref(),
+                            );
                         }
                     }
                     ActorRequest::SetVideoVisible { visible, seq } => {
@@ -1299,6 +2323,15 @@ async fn run_account_actor(
                             if became_visible {
                                 state.video_in_flight_since = None;
                                 state.flush_video_frames(&channel, video_channel.as_ref());
+                            }
+                        } else if let Some(early) = early_camera.as_mut() {
+                            if became_visible {
+                                early.video_in_flight_since = None;
+                                early.flush_self_view(
+                                    video_visibility.is_visible(),
+                                    &channel,
+                                    video_channel.as_ref(),
+                                );
                             }
                         }
                     }
@@ -1316,80 +2349,138 @@ async fn run_account_actor(
                             code,
                         } = &event
                         {
-                            if matches!(
+                            let waiter = pending.remove(request_id);
+                            let accepted = matches!(
                                 status,
                                 CallCommandStatus::Accepted | CallCommandStatus::Replayed
-                            ) {
-                                if let (Some(cid), Some(token)) = (call_id.as_ref(), owner_token.as_ref()) {
+                            );
+                            let can_acquire_media = waiter.as_ref().is_some_and(|w| {
+                                w.can_acquire_media && !w.reply.is_closed()
+                            });
+                            if accepted && can_acquire_media {
+                                if let (Some(cid), Some(token)) =
+                                    (call_id.as_ref(), owner_token.as_ref())
+                                {
                                     owner_tokens.insert(cid.clone(), token.clone());
                                 }
                             }
-                            if let Some(waiter) = pending.remove(request_id) {
-                                if *status == CallCommandStatus::Error {
+                            if let Some(warm) =
+                                prewarm.as_mut().filter(|w| w.request_id == *request_id)
+                            {
+                                if accepted
+                                    && can_acquire_media
+                                    && call_id.is_some()
+                                    && owner_token.is_some()
+                                {
+                                    warm.call_id.clone_from(call_id);
+                                    warm.deadline = None;
+                                } else {
+                                    PrewarmAudio::stop(prewarm.take(), &mut audio_tasks);
+                                }
+                            }
+                            if let Some(early) = early_camera
+                                .as_mut()
+                                .filter(|e| e.request_id.as_deref() == Some(request_id.as_str()))
+                            {
+                                if accepted
+                                    && can_acquire_media
+                                    && call_id.is_some()
+                                    && owner_token.is_some()
+                                {
+                                    early.call_id.clone_from(call_id);
+                                    early.deadline = None;
+                                } else {
+                                    camera.retire_early(early_camera.take());
+                                }
+                            }
+                            if let Some(PendingCommand { reply, .. }) = waiter {
+                                if !accepted {
                                     let err_code = serde_json::to_value(code)
                                         .ok()
                                         .and_then(|v| v.as_str().map(str::to_owned))
                                         .unwrap_or_else(|| "request_failed".into());
-                                    let _ = waiter.send(Err(err_code));
+                                    let _ = reply.send(Err(err_code));
                                 } else {
-                                    let _ = waiter.send(Ok(OwnerResult {
+                                    let _ = reply.send(Ok(OwnerResult {
                                         call_id: call_id.clone(),
                                         owner_token: owner_token.clone(),
                                     }));
                                 }
                             }
                         }
-                        // Enforce hardware and media teardown directly in Rust so a throttled or
-                        // reloading WebView never leaves mic/camera open on a dead or unowned call.
+                        // Enforce hardware and media teardown directly in Rust, scoped to call_id
+                        // so a stale event for an older call never kills a newer call's pre-warm.
                         match &event {
-                            CallEvent::State { call } => {
-                                if matches!(call.state, CallState::Ended | CallState::Uncertain)
-                                    || !call.owned_by_this_client
+                            CallEvent::State { call }
+                                if !call.owned_by_this_client
+                                    || matches!(
+                                        call.state,
+                                        CallState::Ending | CallState::Ended | CallState::Uncertain
+                                    ) =>
+                            {
+                                if prewarm
+                                    .as_ref()
+                                    .is_some_and(|w| w.call_id.as_deref() == Some(call.call_id.as_str()))
                                 {
+                                    PrewarmAudio::stop(prewarm.take(), &mut audio_tasks);
+                                }
+                                if early_camera
+                                    .as_ref()
+                                    .is_some_and(|e| e.call_id.as_deref() == Some(call.call_id.as_str()))
+                                {
+                                    camera.retire_early(early_camera.take());
+                                }
+                                if !call.owned_by_this_client || call.state != CallState::Ending {
                                     owner_tokens.remove(&call.call_id);
-                                    if active_media
-                                        .as_ref()
-                                        .is_some_and(|m| m.call_id == call.call_id)
-                                    {
-                                        drain_keyframe_task(&mut keyframe_task).await;
-                                        if let Some(old) = active_media.take() {
-                                            old.close().await;
-                                        }
+                                }
+                                if attaching
+                                    .as_ref()
+                                    .is_some_and(|task| task.request.call_id == call.call_id)
+                                {
+                                    cancel_attach(&mut attaching, &mut audio_tasks, Ok(()));
+                                }
+                                if active_media
+                                    .as_ref()
+                                    .is_some_and(|m| m.call_id == call.call_id)
+                                {
+                                    audio_tasks.cancel_switch("closed");
+                                    camera.stop(active_media.as_mut());
+                                    if let Some(state) = active_media.as_mut() {
+                                        state.stop_local_audio(&mut audio_tasks);
                                     }
-                                } else if call.state == CallState::Ending {
-                                    if let Some(state) = active_media
-                                        .as_mut()
-                                        .filter(|m| m.call_id == call.call_id)
+                                    if !call.owned_by_this_client || call.state != CallState::Ending
                                     {
-                                        drain_keyframe_task(&mut keyframe_task).await;
-                                        state.stop_local_devices().await;
+                                        if let Some(old) = active_media.take() {
+                                            old.close(&mut audio_tasks);
+                                        }
                                     }
                                 }
                             }
-                            CallEvent::Availability { availability } => {
-                                if !availability.busy || !availability.owned_by_this_client {
-                                    owner_tokens.clear();
-                                    drain_keyframe_task(&mut keyframe_task).await;
-                                    if let Some(old) = active_media.take() {
-                                        old.close().await;
-                                    }
+                            CallEvent::Availability { availability }
+                                if !availability.busy || !availability.owned_by_this_client =>
+                            {
+                                PrewarmAudio::stop(prewarm.take(), &mut audio_tasks);
+                                camera.retire_early(early_camera.take());
+                                owner_tokens.clear();
+                                cancel_attach(&mut attaching, &mut audio_tasks, Ok(()));
+                                audio_tasks.cancel_switch("closed");
+                                camera.stop(active_media.as_mut());
+                                if let Some(old) = active_media.take() {
+                                    old.close(&mut audio_tasks);
                                 }
                             }
                             _ => {}
                         }
                         if let Some(state) = active_media.as_mut() {
                             let call_id = state.call_id.clone();
-                            let _ = state.media.receive.event(&event, &call_id);
-                            let video_changed = state.media.receive_video.event(&event, &call_id);
-                            if let CallEvent::TrackRemoved { call_id: cid, track_id, .. } = &event {
-                                if cid == &call_id {
-                                    state.track_levels.remove(track_id);
-                                    if video_changed {
-                                        let _ = channel.send(DesktopCallPacket::TrackCleared {
-                                            track_id: *track_id,
-                                        });
-                                    }
-                                }
+                            if let Some(track_id) = apply_receive_event(
+                                &mut state.media.receive,
+                                &mut state.media.receive_video,
+                                &call_id,
+                                &event,
+                                &channel,
+                            ) {
+                                state.track_levels.remove(&track_id);
                             }
                             if let CallEvent::State { call } = &event {
                                 if call.call_id == call_id {
@@ -1397,33 +2488,15 @@ async fn run_account_actor(
                                     state.media.receive_video.roster(call);
                                 }
                             }
-                            if let Ok((_, video_send_changed)) = state.media.synchronize_tracks(&control, &call_id) {
+                            if let Ok((_, video_send_changed)) =
+                                state.media.synchronize_tracks(&control, &call_id)
+                            {
                                 if video_send_changed {
-                                    if !state.video_track_is_active() || !state.camera_enabled {
-                                        drain_keyframe_task(&mut keyframe_task).await;
-                                        state.stop_video().await;
-                                    } else {
-                                        let next_fmt = state
-                                            .media
-                                            .video_send_track
-                                            .as_ref()
-                                            .and_then(|t| t.video_format());
-                                        let has_capture = state.local_video.is_some()
-                                            || keyframe_matches(&keyframe_task, state);
-                                        if !has_capture || state.active_video_format != next_fmt {
-                                            // Ensure any in-flight keyframe task has released the
-                                            // exclusive camera device before spawning a new FFmpeg.
-                                            drain_keyframe_task(&mut keyframe_task).await;
-                                            if let Err(error) = state.start_camera(ffmpeg.clone()).await {
-                                                let _ = channel.send(DesktopCallPacket::MediaError {
-                                                    code: "camera_unavailable".into(),
-                                                    message: Some(error.to_string()),
-                                                });
-                                            }
-                                        }
-                                    }
+                                    camera.start(state, ffmpeg.clone(), false, None);
                                 }
                             }
+                        } else if let Some(task) = attaching.as_mut() {
+                            task.buffer_track_event(&event);
                         }
                         if let Ok(value) = sanitized_event_value(&event) {
                             if channel.send(DesktopCallPacket::Event { event: value }).is_err() {
@@ -1432,7 +2505,10 @@ async fn run_account_actor(
                         }
                     }
                     Err(error) => {
-                        debug_call("desktop-control", format_args!("control socket closed: {error:#}"));
+                        debug_call(
+                            "desktop-control",
+                            format_args!("control socket closed: {error:#}"),
+                        );
                         break Some("closed".to_string());
                     }
                 }
@@ -1470,10 +2546,14 @@ async fn run_account_actor(
                                             );
                                         }
                                     }
-                                    MediaPayloadKind::H265AnnexB | MediaPayloadKind::H264AnnexB => {}
+                                    MediaPayloadKind::H265AnnexB | MediaPayloadKind::H264AnnexB => {
+                                    }
                                 },
                                 Err(error) => {
-                                    debug_call("desktop-media", format_args!("dropped malformed media frame: {error:#}"));
+                                    debug_call(
+                                        "desktop-media",
+                                        format_args!("dropped malformed media frame: {error:#}"),
+                                    );
                                 }
                             }
                         }
@@ -1484,7 +2564,7 @@ async fn run_account_actor(
                         {
                             match event {
                                 CallEvent::VideoKeyframeRequested { .. } => {
-                                    if keyframe_task.is_none() {
+                                    if camera.keyframe.is_none() && camera.starting.is_none() {
                                         if let Some(state) = active_media.as_mut().filter(|s| {
                                             !s.local_media_stopped && s.camera_enabled
                                         }) {
@@ -1493,7 +2573,8 @@ async fn run_account_actor(
                                                 .as_mut()
                                                 .is_some_and(LocalCameraCapture::has_exited)
                                             {
-                                                if let Some(mut capture) = state.local_video.take() {
+                                                if let Some(mut capture) = state.local_video.take()
+                                                {
                                                     let target_call_id = state.call_id.clone();
                                                     let target_video_gen = state.video_gen;
                                                     let handle =
@@ -1501,7 +2582,7 @@ async fn run_account_actor(
                                                             let result = capture.request_keyframe();
                                                             (capture, result)
                                                         });
-                                                    keyframe_task = Some(PendingKeyframeTask {
+                                                    camera.keyframe = Some(PendingKeyframeTask {
                                                         call_id: target_call_id,
                                                         video_gen: target_video_gen,
                                                         handle,
@@ -1527,10 +2608,14 @@ async fn run_account_actor(
                     }
                     Ok(_) => {}
                     Err(error) => {
-                        debug_call("desktop-media", format_args!("media socket closed: {error:#}"));
-                        drain_keyframe_task(&mut keyframe_task).await;
+                        debug_call(
+                            "desktop-media",
+                            format_args!("media socket closed: {error:#}"),
+                        );
+                        audio_tasks.cancel_switch("closed");
+                        camera.stop(active_media.as_mut());
                         if let Some(old) = active_media.take() {
-                            old.close().await;
+                            old.close(&mut audio_tasks);
                         }
                         let _ = channel.send(DesktopCallPacket::MediaError {
                             code: "media_closed".into(),
@@ -1540,8 +2625,8 @@ async fn run_account_actor(
                 }
             }
             _ = audio_tick.tick(), if should_tick_media => {
-                let mut media_write_failed: Option<String> = None;
                 if let Some(state) = active_media.as_mut() {
+                    let mut media_write_failed: Option<String> = None;
                     let frame_samples = state.audio_format.samples_per_frame();
                     if let Some(audio) = state.local_audio.as_mut() {
                         match audio.frame(frame_samples, state.muted) {
@@ -1549,8 +2634,13 @@ async fn run_account_actor(
                                 if !state.muted {
                                     state.mic_level.observe_i16(&samples);
                                 }
-                                if let Err(error) = state.media.send_pcm(&samples, state.audio_format).await {
-                                    debug_call("desktop-media", format_args!("pcm send failed: {error:#}"));
+                                if let Err(error) =
+                                    state.media.send_pcm(&samples, state.audio_format).await
+                                {
+                                    debug_call(
+                                        "desktop-media",
+                                        format_args!("pcm send failed: {error:#}"),
+                                    );
                                     media_write_failed = Some(error.to_string());
                                 }
                             }
@@ -1559,9 +2649,7 @@ async fn run_account_actor(
                                     code: "microphone_unavailable".into(),
                                     message: Some(error.to_string()),
                                 });
-                                if let Some(mut failed) = state.local_audio.take() {
-                                    let _ = failed.stop().await;
-                                }
+                                audio_tasks.retire_audio(state.local_audio.take());
                             }
                         }
                     }
@@ -1599,7 +2687,10 @@ async fn run_account_actor(
                                 break;
                             };
                             if let Err(error) = state.media.send_video(&frame).await {
-                                debug_call("desktop-media", format_args!("video send failed: {error:#}"));
+                                debug_call(
+                                    "desktop-media",
+                                    format_args!("video send failed: {error:#}"),
+                                );
                                 media_write_failed = Some(error.to_string());
                                 break;
                             }
@@ -1615,16 +2706,23 @@ async fn run_account_actor(
                             state.flush_video_frames(&channel, video_channel.as_ref());
                         }
                     }
-                }
-                if let Some(message) = media_write_failed {
-                    drain_keyframe_task(&mut keyframe_task).await;
-                    if let Some(old) = active_media.take() {
-                        old.close().await;
+                    if let Some(message) = media_write_failed {
+                        audio_tasks.cancel_switch("closed");
+                        camera.stop(active_media.as_mut());
+                        if let Some(old) = active_media.take() {
+                            old.close(&mut audio_tasks);
+                        }
+                        let _ = channel.send(DesktopCallPacket::MediaError {
+                            code: "media_closed".into(),
+                            message: Some(message),
+                        });
                     }
-                    let _ = channel.send(DesktopCallPacket::MediaError {
-                        code: "media_closed".into(),
-                        message: Some(message),
-                    });
+                } else if let Some(early) = early_camera.as_mut() {
+                    early.flush_self_view(
+                        video_visibility.is_visible(),
+                        &channel,
+                        video_channel.as_ref(),
+                    );
                 }
             }
             Ok(()) = sounding_rx.changed() => {
@@ -1634,13 +2732,321 @@ async fn run_account_actor(
                     let _ = channel.send(DesktopCallPacket::OsCallAlert { call_id: next });
                 }
             }
+            _ = async {
+                if let Some(deadline) = prewarm_deadline {
+                    tokio::time::sleep_until(deadline).await;
+                }
+            }, if prewarm_deadline.is_some() => {
+                let now = tokio::time::Instant::now();
+                if prewarm
+                    .as_ref()
+                    .and_then(|w| w.deadline)
+                    .is_some_and(|d| d <= now)
+                {
+                    PrewarmAudio::stop(prewarm.take(), &mut audio_tasks);
+                }
+                if early_camera
+                    .as_ref()
+                    .and_then(|e| e.deadline)
+                    .is_some_and(|d| d <= now)
+                {
+                    camera.retire_early(early_camera.take());
+                }
+            }
+            opened = async {
+                match prewarm.as_mut().map(|w| &mut w.audio) {
+                    Some(WarmAudio::Opening { handle, .. }) => handle.await,
+                    _ => std::future::pending().await,
+                }
+            }, if has_prewarm_opening => {
+                match opened {
+                    Ok(Ok(audio)) if active_media.is_none() => {
+                        if let Some(warm) = prewarm.as_mut() {
+                            warm.audio = WarmAudio::Ready(audio);
+                        }
+                    }
+                    Ok(Ok(audio)) => {
+                        audio_tasks.retire_audio(Some(audio));
+                        prewarm = None;
+                    }
+                    _ => {
+                        // Attach retries cold if pre-warm could not acquire a device.
+                        prewarm = None;
+                    }
+                }
+            }
+            early_res = async {
+                match early_camera.as_mut().map(|e| &mut e.state) {
+                    Some(EarlyCameraState::Opening { handle, .. }) => handle.await,
+                    _ => std::future::pending().await,
+                }
+            }, if has_early_camera_opening => {
+                match early_res {
+                    Ok(Ok(capture)) if active_media.is_none() => {
+                        if let Some(early) = early_camera.as_mut() {
+                            early.state = EarlyCameraState::Ready(Box::new(capture));
+                        }
+                    }
+                    Ok(Ok(capture)) => {
+                        camera.retire_capture(Some(capture));
+                        early_camera = None;
+                    }
+                    Ok(Err(error)) => {
+                        early_camera = None;
+                        let _ = channel.send(DesktopCallPacket::MediaError {
+                            code: "camera_unavailable".into(),
+                            message: Some(error.to_string()),
+                        });
+                    }
+                    Err(_) => {
+                        early_camera = None;
+                    }
+                }
+            }
+            step = async {
+                match attaching.as_mut() {
+                    Some(task) => task.next_step().await,
+                    None => std::future::pending().await,
+                }
+            }, if has_attach => {
+                if let Some(task) = attaching.as_mut() {
+                    match step {
+                        AttachStep::Media(res) => task.media_result = Some(*res),
+                        AttachStep::Audio(res) => task.audio_result = Some(res),
+                    }
+                    if task.has_pending_work() {
+                        continue;
+                    }
+                }
+                let Some(mut task) = attaching.take() else {
+                    continue;
+                };
+                let media_res = task
+                    .media_result
+                    .take()
+                    .unwrap_or_else(|| Err(anyhow::anyhow!("media attach missing")));
+                let audio_res = task
+                    .audio_result
+                    .take()
+                    .unwrap_or_else(|| Err(anyhow::anyhow!("audio attach missing")));
+                let AttachMediaRequest {
+                    call_id,
+                    call_type,
+                    initial_muted,
+                    initial_camera_enabled,
+                    devices,
+                    speaker_muted,
+                    reply,
+                } = *task.request;
+                if reply.is_closed() && task.additional_replies.iter().all(|r| r.is_closed()) {
+                    if let Ok(mut media) = media_res {
+                        tokio::spawn(async move {
+                            let _ = timeout(Duration::from_secs(2), media.socket.close(None)).await;
+                        });
+                    }
+                    if let Ok(audio) = audio_res {
+                        audio_tasks.retire_audio(Some(audio));
+                    }
+                    continue;
+                }
+                let replies = std::iter::once(reply).chain(task.additional_replies);
+                let mut media = match media_res {
+                    Ok(media) => media,
+                    Err(error) => {
+                        if let Ok(audio) = audio_res {
+                            audio_tasks.retire_audio(Some(audio));
+                        }
+                        let _ = channel.send(DesktopCallPacket::MediaError {
+                            code: "media_attach_failed".into(),
+                            message: Some(error.to_string()),
+                        });
+                        for r in replies {
+                            let _ = r.send(Err("media_attach_failed".into()));
+                        }
+                        if let Some((_, switch_reply)) = task.switch {
+                            let _ = switch_reply.send(Err("media_attach_failed".into()));
+                        }
+                        continue;
+                    }
+                };
+                let local_audio = audio_res;
+                let _ = media.synchronize_tracks(&control, &call_id);
+                replay_pending_track_events(
+                    task.pending_track_events,
+                    &mut media.receive,
+                    &mut media.receive_video,
+                    &call_id,
+                    &channel,
+                );
+                if let Some(call) = control.call.as_ref().filter(|c| c.call_id == call_id) {
+                    let _ = media.receive.roster(call);
+                    media.receive_video.roster(call);
+                }
+                let _ = channel.send(DesktopCallPacket::TracksSynced {
+                    tracks: all_media_tracks(&media),
+                });
+                let local_audio = match local_audio {
+                    Ok(mut audio) => {
+                        // Do not transmit samples captured during signaling or attachment.
+                        audio.discard_capture();
+                        Some(audio)
+                    }
+                    Err(error) => {
+                        let _ = channel.send(DesktopCallPacket::MediaError {
+                            code: "microphone_unavailable".into(),
+                            message: Some(error.to_string()),
+                        });
+                        None
+                    }
+                };
+                let state = active_media.insert(ActiveMediaState {
+                    call_id,
+                    call_type,
+                    media,
+                    audio_format: task.audio_format,
+                    local_audio,
+                    local_video: None,
+                    video_gen: 0,
+                    active_camera_id: None,
+                    active_video_format: None,
+                    devices,
+                    muted: initial_muted,
+                    camera_enabled: initial_camera_enabled && call_type == CallType::Video,
+                    speaker_muted,
+                    local_media_stopped: false,
+                    mic_level: SignalLevel::default(),
+                    speaker_level: SignalLevel::default(),
+                    track_levels: BTreeMap::new(),
+                    last_sent_levels: None,
+                    last_local_jpeg: None,
+                    pending_local_jpeg: None,
+                    video_visible: video_visibility.is_visible(),
+                    video_in_flight_since: None,
+                });
+                for r in replies {
+                    let _ = r.send(Ok(()));
+                }
+                if let Some((selection, switch_reply)) = task.switch {
+                    let camera_changed = state.devices.camera_device_id != selection.camera_device_id;
+                    if camera_changed {
+                        camera.retire_early(early_camera.take());
+                    }
+                    switch_media_devices(
+                        state,
+                        selection,
+                        switch_reply,
+                        &mut audio_tasks,
+                        &mut camera,
+                        ffmpeg.clone(),
+                    );
+                    // If the mid-attach switch only changed audio devices, still adopt/start video.
+                    if !camera_changed {
+                        camera.adopt_early_or_start(state, early_camera.take(), ffmpeg.clone());
+                    }
+                } else {
+                    // Seamlessly hand off ringing Stage 1 camera into connected Stage 2 without reopening.
+                    camera.adopt_early_or_start(state, early_camera.take(), ffmpeg.clone());
+                }
+            }
+            result = async {
+                match audio_tasks.switching.as_mut() {
+                    Some(task) => (&mut task.handle).await,
+                    None => std::future::pending().await,
+                }
+            }, if has_audio_switch => {
+                let Some(task) = audio_tasks.switching.take() else {
+                    continue;
+                };
+                let outcome = match result
+                    .context("audio switch task failed")
+                    .and_then(|res| res)
+                {
+                    Ok(mut audio) => {
+                        if let Some(state) =
+                            active_media.as_mut().filter(|s| !s.local_media_stopped)
+                        {
+                            audio.discard_capture();
+                            let prev = state.local_audio.replace(audio);
+                            audio_tasks.retire_audio(prev);
+                        } else {
+                            audio_tasks.retire_audio(Some(audio));
+                        }
+                        Ok(())
+                    }
+                    Err(error) => {
+                        if let Some(state) = active_media.as_mut() {
+                            // Clear stored audio selection on failure so retrying the same device works.
+                            let old = state.local_audio.as_ref().map(|a| &a.options);
+                            state.devices.input_device_id =
+                                old.and_then(|o| o.input_device.clone());
+                            state.devices.output_device_id =
+                                old.and_then(|o| o.output_device.clone());
+                        }
+                        let _ = channel.send(DesktopCallPacket::MediaError {
+                            code: "microphone_unavailable".into(),
+                            message: Some(error.to_string()),
+                        });
+                        Err("microphone_unavailable".into())
+                    }
+                };
+                let _ = task.reply.send(outcome);
+            }
+            result = async {
+                match camera.starting.as_mut() {
+                    Some(task) => (&mut task.handle).await,
+                    None => std::future::pending().await,
+                }
+            }, if has_camera_start => {
+                let Some(task) = camera.starting.take() else {
+                    continue;
+                };
+                let outcome = match result
+                    .context("camera startup task failed")
+                    .and_then(|res| res)
+                {
+                    Ok(capture) => {
+                        if let Some(state) = active_media.as_mut().filter(|s| {
+                            s.call_id == task.call_id
+                                && s.video_gen == task.video_gen
+                                && !s.local_media_stopped
+                                && s.camera_enabled
+                                && s.video_track_is_active()
+                        }) {
+                            state.local_video = Some(capture);
+                            state.active_camera_id = task.camera_device_id;
+                            state.active_video_format = Some(task.format);
+                            Ok(())
+                        } else {
+                            camera.retire_capture(Some(capture));
+                            Err("superseded".into())
+                        }
+                    }
+                    Err(error) => {
+                        if let Some(state) = active_media.as_mut().filter(|s| {
+                            s.call_id == task.call_id && s.video_gen == task.video_gen
+                        }) {
+                            state.active_camera_id = None;
+                            state.active_video_format = None;
+                            state.pending_local_jpeg = None;
+                        }
+                        let _ = channel.send(DesktopCallPacket::MediaError {
+                            code: "camera_unavailable".into(),
+                            message: Some(error.to_string()),
+                        });
+                        Err("camera_unavailable".into())
+                    }
+                };
+                for reply in task.replies {
+                    let _ = reply.send(outcome.clone());
+                }
+            }
             keyframe_res = async {
-                match keyframe_task.as_mut() {
+                match camera.keyframe.as_mut() {
                     Some(task) => (&mut task.handle).await,
                     None => std::future::pending().await,
                 }
             }, if has_keyframe_task => {
-                if let Some(task) = keyframe_task.take() {
+                if let Some(task) = camera.keyframe.take() {
                     if let Ok((capture, result)) = keyframe_res {
                         let still_valid = active_media.as_ref().is_some_and(|state| {
                             state.call_id == task.call_id
@@ -1661,7 +3067,7 @@ async fn run_account_actor(
                                 state.local_video = Some(capture);
                             }
                         } else {
-                            stop_video_handle(Some(capture)).await;
+                            camera.retire_capture(Some(capture));
                         }
                     }
                 }
@@ -1692,12 +3098,24 @@ async fn run_account_actor(
         }
     };
 
-    drain_keyframe_task(&mut keyframe_task).await;
+    PrewarmAudio::stop(prewarm.take(), &mut audio_tasks);
+    camera.retire_early(early_camera.take());
+    cancel_attach(
+        &mut attaching,
+        &mut audio_tasks,
+        disconnect_code.clone().map_or(Ok(()), Err),
+    );
+    audio_tasks.cancel_switch("closed");
+    camera.stop(active_media.as_mut());
     if let Some(old) = active_media.take() {
-        old.close().await;
+        old.close(&mut audio_tasks);
     }
+    if let Some(retiring) = camera.retiring.take() {
+        let _ = timeout(TEARDOWN_TIMEOUT, retiring).await;
+    }
+    audio_tasks.wait_retiring().await;
     for (_, waiter) in pending.drain() {
-        let _ = waiter.send(Err("closed".into()));
+        let _ = waiter.reply.send(Err("closed".into()));
     }
     control.close().await;
     if let Some(code) = disconnect_code {
@@ -1894,19 +3312,52 @@ pub async fn call_preview_start(
     let gen = state.calls.preview_gen.fetch_add(1, Ordering::AcqRel) + 1;
     state.calls.stop_preview_older_than(gen).await;
 
-    let capture = tokio::task::spawn_blocking(move || -> Result<LocalCameraCapture, String> {
-        let source = resolve_verified_camera_source(camera_id.as_deref(), ffmpeg.as_deref())?;
-        LocalCameraCapture::start(&source, 640, 480, 15, ffmpeg.as_deref())
-            .map_err(|error| error.to_string())
-    })
-    .await
-    .map_err(|_| "Camera preview task failed".to_string())??;
+    // Register this boot in `preview.retiring` before opening the webcam so any concurrent
+    // `call_preview_stop`, `call_preview_start`, or `call_dial` waits for boot/teardown to
+    // finish instead of racing on exclusive camera backends (V4L2 / DirectShow).
+    let boot_done_tx = {
+        let mut guard = state.calls.preview.lock().await;
+        if state.calls.preview_gen.load(Ordering::Acquire) != gen {
+            return Err("preview_superseded".into());
+        }
+        let (tx, rx) = watch::channel(false);
+        guard.retiring = Some((gen, rx));
+        tx
+    };
+    let finish_boot = |preview_slot: Arc<Mutex<PreviewState>>, tx: watch::Sender<bool>| async move {
+        let _ = tx.send(true);
+        let mut guard = preview_slot.lock().await;
+        if guard.retiring.as_ref().is_some_and(|(id, _)| *id == gen) {
+            guard.retiring = None;
+        }
+    };
+
+    let capture =
+        match tokio::task::spawn_blocking(move || -> Result<LocalCameraCapture, String> {
+            let source = resolve_verified_camera_source(camera_id.as_deref(), ffmpeg.as_deref())?;
+            LocalCameraCapture::start(&source, 640, 480, 15, ffmpeg.as_deref())
+                .map_err(|error| error.to_string())
+        })
+        .await
+        .map_err(|_| "Camera preview task failed".to_string())
+        {
+            Ok(Ok(capture)) => capture,
+            Ok(Err(err)) => {
+                finish_boot(state.calls.preview.clone(), boot_done_tx).await;
+                return Err(err);
+            }
+            Err(err) => {
+                finish_boot(state.calls.preview.clone(), boot_done_tx).await;
+                return Err(err);
+            }
+        };
 
     // If another preview start/stop or call start arrived while FFmpeg was booting,
     // immediately dispose this superseded capture off the Tokio worker thread and
     // return an error so stale callers never tear down the newer preview.
     if state.calls.preview_gen.load(Ordering::Acquire) != gen {
         stop_video_handle(Some(capture)).await;
+        finish_boot(state.calls.preview.clone(), boot_done_tx).await;
         return Err("preview_superseded".into());
     }
 
@@ -1953,9 +3404,14 @@ pub async fn call_preview_start(
             cancel.cancel();
             drop(guard);
             let _ = timeout(TEARDOWN_TIMEOUT, task).await;
+            finish_boot(state.calls.preview.clone(), boot_done_tx).await;
             return Err("preview_superseded".into());
         }
-        guard.replace(PreviewSession {
+        if guard.retiring.as_ref().is_some_and(|(id, _)| *id == gen) {
+            guard.retiring = None;
+        }
+        let _ = boot_done_tx.send(true);
+        guard.current.replace(PreviewSession {
             generation: gen,
             cancel,
             flow,
@@ -1972,7 +3428,11 @@ pub async fn call_preview_start(
 #[tauri::command]
 pub async fn call_preview_ack(state: State<'_, Desktop>, generation: u64) -> Result<(), String> {
     let guard = state.calls.preview.lock().await;
-    if let Some(session) = guard.as_ref().filter(|s| s.generation == generation) {
+    if let Some(session) = guard
+        .current
+        .as_ref()
+        .filter(|s| s.generation == generation)
+    {
         session.flow.ack();
     }
     Ok(())
@@ -1986,7 +3446,11 @@ pub async fn call_preview_set_visible(
     seq: Option<u64>,
 ) -> Result<(), String> {
     let guard = state.calls.preview.lock().await;
-    if let Some(session) = guard.as_ref().filter(|s| s.generation == generation) {
+    if let Some(session) = guard
+        .current
+        .as_ref()
+        .filter(|s| s.generation == generation)
+    {
         session.flow.set_visible(visible, seq);
     }
     Ok(())
@@ -2001,7 +3465,16 @@ pub async fn call_preview_stop(
     Ok(())
 }
 
+fn validate_optional_devices(devices: Option<DeviceSelection>) -> Result<DeviceSelection, String> {
+    let devices = devices.unwrap_or_default();
+    if let Some(camera_id) = devices.camera_device_id.as_deref() {
+        let _ = validate_camera_id_syntax(Some(camera_id))?;
+    }
+    Ok(devices)
+}
+
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn call_dial(
     state: State<'_, Desktop>,
     connection_id: String,
@@ -2009,13 +3482,20 @@ pub async fn call_dial(
     request_id: String,
     contact_id: String,
     options: DialOptions,
+    devices: Option<DeviceSelection>,
 ) -> Result<CallStartResponse, String> {
     validate_account_id(&account_id)?;
     validate_non_empty_id(&request_id, "requestId", MAX_REQUEST_ID_LEN)?;
     validate_non_empty_id(&contact_id, "contactId", MAX_ID_LEN)?;
+    let devices = validate_optional_devices(devices)?;
     state.calls.stop_preview().await;
     let tx = state.calls.sender(&connection_id, &account_id).await?;
-    let result = send_actor_command(
+    let early_open = EarlyOpenSpec {
+        prewarm_audio: options.muted != Some(true),
+        early_camera: options.call_type == CallType::Video && options.camera_enabled != Some(false),
+        devices,
+    };
+    let result = send_actor_command_with_early_open(
         &tx,
         CallCommand::Dial {
             request_id,
@@ -2024,6 +3504,7 @@ pub async fn call_dial(
             camera_enabled: options.camera_enabled,
             muted: options.muted,
         },
+        Some(early_open),
     )
     .await?;
     let call_id = result.call_id.ok_or_else(|| "invalid_event".to_string())?;
@@ -2040,6 +3521,7 @@ pub async fn call_conference_start(
     group_id: String,
     invitees: Vec<String>,
     options: DialOptions,
+    devices: Option<DeviceSelection>,
 ) -> Result<CallStartResponse, String> {
     validate_account_id(&account_id)?;
     validate_non_empty_id(&request_id, "requestId", MAX_REQUEST_ID_LEN)?;
@@ -2050,9 +3532,15 @@ pub async fn call_conference_start(
     for invitee in &invitees {
         validate_non_empty_id(invitee, "invitee", MAX_ID_LEN)?;
     }
+    let devices = validate_optional_devices(devices)?;
     state.calls.stop_preview().await;
     let tx = state.calls.sender(&connection_id, &account_id).await?;
-    let result = send_actor_command(
+    let early_open = EarlyOpenSpec {
+        prewarm_audio: options.muted != Some(true),
+        early_camera: options.call_type == CallType::Video && options.camera_enabled != Some(false),
+        devices,
+    };
+    let result = send_actor_command_with_early_open(
         &tx,
         CallCommand::Dial {
             request_id,
@@ -2061,6 +3549,7 @@ pub async fn call_conference_start(
             camera_enabled: options.camera_enabled,
             muted: options.muted,
         },
+        Some(early_open),
     )
     .await?;
     let call_id = result.call_id.ok_or_else(|| "invalid_event".to_string())?;
@@ -2077,13 +3566,20 @@ pub async fn call_conference_join(
     invitation_id: String,
     invitation_revision: u32,
     options: JoinOptions,
+    devices: Option<DeviceSelection>,
 ) -> Result<CallStartResponse, String> {
     validate_account_id(&account_id)?;
     validate_non_empty_id(&request_id, "requestId", MAX_REQUEST_ID_LEN)?;
     validate_non_empty_id(&invitation_id, "invitationId", MAX_ID_LEN)?;
+    let devices = validate_optional_devices(devices)?;
     state.calls.stop_preview().await;
     let tx = state.calls.sender(&connection_id, &account_id).await?;
-    let result = send_actor_command(
+    let early_open = EarlyOpenSpec {
+        prewarm_audio: options.muted != Some(true),
+        early_camera: options.camera_enabled == Some(true),
+        devices,
+    };
+    let result = send_actor_command_with_early_open(
         &tx,
         CallCommand::Join {
             request_id,
@@ -2092,6 +3588,7 @@ pub async fn call_conference_join(
             camera_enabled: options.camera_enabled,
             muted: options.muted,
         },
+        Some(early_open),
     )
     .await?;
     let call_id = result.call_id.ok_or_else(|| "invalid_event".to_string())?;
@@ -2108,13 +3605,20 @@ pub async fn call_answer(
     call_id: String,
     expected_revision: u32,
     options: AnswerOptions,
+    devices: Option<DeviceSelection>,
 ) -> Result<(), String> {
     validate_account_id(&account_id)?;
     validate_non_empty_id(&request_id, "requestId", MAX_REQUEST_ID_LEN)?;
     validate_non_empty_id(&call_id, "callId", MAX_ID_LEN)?;
+    let devices = validate_optional_devices(devices)?;
     state.calls.stop_preview().await;
     let tx = state.calls.sender(&connection_id, &account_id).await?;
-    send_actor_command(
+    let early_open = EarlyOpenSpec {
+        prewarm_audio: options.muted != Some(true),
+        early_camera: options.camera_enabled == Some(true),
+        devices,
+    };
+    send_actor_command_with_early_open(
         &tx,
         CallCommand::Answer {
             request_id,
@@ -2123,6 +3627,7 @@ pub async fn call_answer(
             camera_enabled: options.camera_enabled,
             muted: options.muted,
         },
+        Some(early_open),
     )
     .await?;
     Ok(())
@@ -2260,6 +3765,30 @@ pub async fn call_set_camera(
 }
 
 #[tauri::command]
+pub async fn call_set_early_camera(
+    state: State<'_, Desktop>,
+    connection_id: String,
+    account_id: String,
+    call_id: String,
+    enabled: bool,
+    devices: Option<DeviceSelection>,
+) -> Result<(), String> {
+    validate_account_id(&account_id)?;
+    validate_non_empty_id(&call_id, "callId", MAX_ID_LEN)?;
+    let devices = validate_optional_devices(devices)?;
+    let tx = state.calls.sender(&connection_id, &account_id).await?;
+    let (reply_tx, reply_rx) = oneshot::channel();
+    tx.send(ActorRequest::SetEarlyCamera {
+        call_id,
+        enabled,
+        devices,
+        reply: reply_tx,
+    })
+    .map_err(|_| "not_connected".to_string())?;
+    reply_rx.await.map_err(|_| "closed".to_string())?
+}
+
+#[tauri::command]
 pub async fn call_set_speaker_muted(
     state: State<'_, Desktop>,
     connection_id: String,
@@ -2349,7 +3878,7 @@ pub async fn call_attach_media(
     state.calls.stop_preview().await;
     let tx = state.calls.sender(&connection_id, &account_id).await?;
     let (reply_tx, reply_rx) = oneshot::channel();
-    tx.send(ActorRequest::AttachMedia {
+    tx.send(ActorRequest::AttachMedia(Box::new(AttachMediaRequest {
         call_id,
         call_type,
         initial_muted,
@@ -2357,7 +3886,7 @@ pub async fn call_attach_media(
         devices,
         speaker_muted,
         reply: reply_tx,
-    })
+    })))
     .map_err(|_| "not_connected".to_string())?;
     timeout(ATTACH_TIMEOUT, reply_rx)
         .await
@@ -2370,10 +3899,14 @@ pub async fn call_stop_local_media(
     state: State<'_, Desktop>,
     connection_id: String,
     account_id: String,
+    call_id: Option<String>,
 ) -> Result<(), String> {
     validate_account_id(&account_id)?;
+    if let Some(cid) = call_id.as_deref() {
+        validate_non_empty_id(cid, "callId", MAX_ID_LEN)?;
+    }
     if let Ok(tx) = state.calls.sender(&connection_id, &account_id).await {
-        let _ = tx.send(ActorRequest::StopLocalMedia);
+        let _ = tx.send(ActorRequest::StopLocalMedia { call_id });
     }
     Ok(())
 }
@@ -2383,10 +3916,14 @@ pub async fn call_stop_media(
     state: State<'_, Desktop>,
     connection_id: String,
     account_id: String,
+    call_id: Option<String>,
 ) -> Result<(), String> {
     validate_account_id(&account_id)?;
+    if let Some(cid) = call_id.as_deref() {
+        validate_non_empty_id(cid, "callId", MAX_ID_LEN)?;
+    }
     if let Ok(tx) = state.calls.sender(&connection_id, &account_id).await {
-        let _ = tx.send(ActorRequest::StopMedia);
+        let _ = tx.send(ActorRequest::StopMedia { call_id });
     }
     Ok(())
 }
@@ -2690,7 +4227,7 @@ mod tests {
         let task = tauri::async_runtime::spawn(async move {
             task_cancel.cancelled().await;
         });
-        *manager.preview.lock().await = Some(PreviewSession {
+        manager.preview.lock().await.current = Some(PreviewSession {
             generation: gen2,
             cancel: cancel.clone(),
             flow: Arc::new(PreviewFlowControl::new(true)),
@@ -2700,13 +4237,13 @@ mod tests {
         // A stale stop for generation 1 must leave generation 2 running and untouched.
         manager.stop_preview_if(Some(1)).await;
         assert!(!cancel.is_cancelled());
-        assert!(manager.preview.lock().await.is_some());
+        assert!(manager.preview.lock().await.current.is_some());
         assert_eq!(manager.preview_gen.load(Ordering::Acquire), gen2);
 
         // Stopping generation 2 tears it down cleanly.
         manager.stop_preview_if(Some(gen2)).await;
         assert!(cancel.is_cancelled());
-        assert!(manager.preview.lock().await.is_none());
+        assert!(manager.preview.lock().await.current.is_none());
     }
 
     #[test]
@@ -2853,5 +4390,443 @@ mod tests {
         assert!(!tracker.is_visible());
         assert_eq!(tracker.apply(true, Some(4)), Some(true));
         assert!(tracker.is_visible());
+    }
+
+    #[tokio::test]
+    async fn concurrent_preview_stop_waits_for_teardown_without_holding_mutex() {
+        let manager = Arc::new(CallManager::default());
+        let gen1 = manager.preview_gen.fetch_add(1, Ordering::AcqRel) + 1;
+        let cancel = CancellationToken::new();
+        let (release_tx, release_rx) = oneshot::channel::<()>();
+        let task_cancel = cancel.clone();
+        let task = tauri::async_runtime::spawn(async move {
+            task_cancel.cancelled().await;
+            let _ = release_rx.await;
+        });
+        manager.preview.lock().await.current = Some(PreviewSession {
+            generation: gen1,
+            cancel: cancel.clone(),
+            flow: Arc::new(PreviewFlowControl::new(true)),
+            task,
+        });
+
+        let waiter1 = {
+            let mgr = manager.clone();
+            tokio::spawn(async move { mgr.stop_preview().await })
+        };
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        assert!(cancel.is_cancelled());
+        assert!(!waiter1.is_finished());
+
+        // The preview mutex must NOT be held across teardown wait.
+        assert!(
+            manager.preview.try_lock().is_ok(),
+            "preview mutex must stay unlocked while awaiting teardown"
+        );
+
+        let waiter2 = {
+            let mgr = manager.clone();
+            tokio::spawn(async move { mgr.stop_preview().await })
+        };
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        // Even if waiter 1 is dropped/cancelled, waiter 2 still waits until FFmpeg finishes.
+        waiter1.abort();
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        assert!(!waiter2.is_finished());
+
+        let _ = release_tx.send(());
+        timeout(Duration::from_millis(300), waiter2)
+            .await
+            .expect("second waiter should wake once teardown finishes")
+            .unwrap();
+        assert!(manager.preview.lock().await.current.is_none());
+    }
+
+    #[tokio::test]
+    async fn pending_attach_replays_track_changes_into_receive_state() {
+        use wechat_call_contracts::call_types::{
+            CallTrackDirection, CallVideoCodec, CallVideoMode,
+        };
+        let mut audio =
+            ReceiveAudio::new(AudioFormat::new(16_000, 1, 20).unwrap(), Vec::new()).unwrap();
+        let mut video = ReceiveVideo::new(Vec::new());
+        let cleared = Arc::new(std::sync::Mutex::new(Vec::<u32>::new()));
+        let cleared_clone = cleared.clone();
+        let channel = Channel::new(move |body| {
+            if let InvokeResponseBody::Json(text) = body {
+                if let Ok(value) = serde_json::from_str::<Value>(&text) {
+                    if value["type"] == "trackCleared" {
+                        if let Some(id) = value["trackId"].as_u64() {
+                            cleared_clone.lock().unwrap().push(id as u32);
+                        }
+                    }
+                }
+            }
+            Ok(())
+        });
+
+        let (reply_tx, _reply_rx) = oneshot::channel();
+        let mut pending_attach = PendingAttachTask {
+            request: Box::new(AttachMediaRequest {
+                call_id: "call-1".into(),
+                call_type: CallType::Video,
+                initial_muted: false,
+                initial_camera_enabled: true,
+                devices: DeviceSelection::default(),
+                speaker_muted: false,
+                reply: reply_tx,
+            }),
+            audio_format: AudioFormat::new(16_000, 1, 20).unwrap(),
+            media_handle: Some(AbortOnDropHandle::new(tokio::spawn(std::future::pending()))),
+            media_result: None,
+            audio_cancel: CancellationToken::new(),
+            audio_handle: None,
+            audio_result: None,
+            switch: None,
+            additional_replies: Vec::new(),
+            pending_track_events: VecDeque::new(),
+        };
+
+        let video_track = CallTrack::Video {
+            id: 65538,
+            direction: CallTrackDirection::Receive,
+            active: true,
+            generation: 1,
+            participant_id: Some("peer-1".into()),
+            format: CallVideoFormat {
+                codec: CallVideoCodec::Jpeg,
+                mode: CallVideoMode::Transcoded,
+                max_width: 640,
+                max_height: 480,
+                max_fps: 15,
+                bitrate_kbps: None,
+            },
+        };
+        pending_attach.buffer_track_event(&CallEvent::TrackAdded {
+            call_id: "call-1".into(),
+            track: video_track,
+        });
+        pending_attach.buffer_track_event(&CallEvent::TrackRemoved {
+            call_id: "call-1".into(),
+            track_id: 65538,
+            generation: 1,
+            reason: "ended".into(),
+        });
+        // Events for another call must be ignored.
+        pending_attach.buffer_track_event(&CallEvent::TrackRemoved {
+            call_id: "other-call".into(),
+            track_id: 99999,
+            generation: 1,
+            reason: "ended".into(),
+        });
+        assert_eq!(pending_attach.pending_track_events.len(), 2);
+
+        replay_pending_track_events(
+            pending_attach.pending_track_events,
+            &mut audio,
+            &mut video,
+            "call-1",
+            &channel,
+        );
+        assert_eq!(*cleared.lock().unwrap(), vec![65538]);
+        assert!(video.tracks().is_empty());
+    }
+
+    #[tokio::test]
+    async fn cancelling_pending_attach_resolves_all_replies() {
+        let mut audio_tasks = AudioTasks::default();
+        let (r1, rx1) = oneshot::channel();
+        let (r2, rx2) = oneshot::channel();
+        let (r3, rx3) = oneshot::channel();
+        let audio_cancel = CancellationToken::new();
+        let mut attaching = Some(PendingAttachTask {
+            request: Box::new(AttachMediaRequest {
+                call_id: "call-1".into(),
+                call_type: CallType::Voice,
+                initial_muted: false,
+                initial_camera_enabled: false,
+                devices: DeviceSelection::default(),
+                speaker_muted: false,
+                reply: r1,
+            }),
+            audio_format: AudioFormat::new(16_000, 1, 20).unwrap(),
+            media_handle: Some(AbortOnDropHandle::new(tokio::spawn(std::future::pending()))),
+            media_result: None,
+            audio_cancel: audio_cancel.clone(),
+            audio_handle: Some(tokio::spawn(async { Err(anyhow::anyhow!("cancelled")) })),
+            audio_result: None,
+            switch: Some((DeviceSelection::default(), r3)),
+            additional_replies: vec![r2],
+            pending_track_events: VecDeque::new(),
+        });
+
+        cancel_attach(&mut attaching, &mut audio_tasks, Err("superseded".into()));
+        assert!(attaching.is_none());
+        assert!(audio_cancel.is_cancelled());
+        assert_eq!(rx1.await.unwrap(), Err("superseded".into()));
+        assert_eq!(rx2.await.unwrap(), Err("superseded".into()));
+        assert_eq!(rx3.await.unwrap(), Err("superseded".into()));
+        audio_tasks.wait_retiring().await;
+    }
+
+    #[tokio::test]
+    async fn prewarm_handoff_reuses_matching_task_and_aborts_mismatches() {
+        let mut audio_tasks = AudioTasks::default();
+        let opts_a = AudioDeviceOptions {
+            input_device: Some("mic-a".into()),
+            output_device: Some("spk-a".into()),
+        };
+        let opts_b = AudioDeviceOptions {
+            input_device: Some("mic-b".into()),
+            output_device: Some("spk-a".into()),
+        };
+
+        // Matching device + call ID reuses the in-flight WarmAudio handle.
+        let cancel_a = CancellationToken::new();
+        let mut slot = Some(PrewarmAudio {
+            request_id: "req-1".into(),
+            call_id: Some("call-1".into()),
+            deadline: None,
+            opts: opts_a.clone(),
+            audio: WarmAudio::Opening {
+                cancel: cancel_a.clone(),
+                handle: tokio::spawn(std::future::pending()),
+            },
+        });
+        let matched = PrewarmAudio::take_matching(&mut slot, "call-1", &opts_a, &mut audio_tasks);
+        assert!(matched.is_some());
+        assert!(!cancel_a.is_cancelled());
+        if let Some(WarmAudio::Opening { cancel, handle }) = matched {
+            cancel.cancel();
+            handle.abort();
+        }
+
+        // Mismatched device cancels and drops the pre-warmed audio handle.
+        let cancel_b = CancellationToken::new();
+        let mut slot = Some(PrewarmAudio {
+            request_id: "req-2".into(),
+            call_id: Some("call-1".into()),
+            deadline: None,
+            opts: opts_a,
+            audio: WarmAudio::Opening {
+                cancel: cancel_b.clone(),
+                handle: tokio::spawn(async { Err(anyhow::anyhow!("cancelled")) }),
+            },
+        });
+        let mismatched =
+            PrewarmAudio::take_matching(&mut slot, "call-1", &opts_b, &mut audio_tasks);
+        assert!(mismatched.is_none());
+        assert!(cancel_b.is_cancelled());
+        audio_tasks.wait_retiring().await;
+    }
+
+    #[tokio::test]
+    async fn scoped_stop_media_and_stale_terminal_state_preserve_newer_call_owner_token() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+            let _ = ws.next().await.unwrap().unwrap();
+            let hello = CallEvent::Hello {
+                protocol_version: CALL_PROTOCOL_VERSION,
+                client_id: "desktop-test".into(),
+                capabilities: CallCapabilities::default(),
+                availability: CallsAvailability::default(),
+                current_offer: None,
+                current_pending_offer: None,
+                current_call: None,
+                audio_format: CallAudioFormat {
+                    sample_rate: 16_000,
+                    channels: 1,
+                    frame_ms: 20,
+                },
+                video_capabilities: None,
+                conference_invitations: Vec::new(),
+            };
+            ws.send(Message::Text(serde_json::to_string(&hello).unwrap().into()))
+                .await
+                .unwrap();
+
+            // Receive Dial for call-new; emit a stale ended state for call-old right before CommandResult for call-new.
+            let _ = ws.next().await.unwrap().unwrap();
+            let stale_ended = CallEvent::State {
+                call: CallView {
+                    call_id: "call-old".into(),
+                    kind: CallKind::Direct,
+                    call_type: CallType::Voice,
+                    direction: CallDirection::Outgoing,
+                    state: CallState::Ended,
+                    revision: 2,
+                    owned_by_this_client: true,
+                    group_id: None,
+                    participants: Vec::new(),
+                    controls: Vec::new(),
+                },
+            };
+            ws.send(Message::Text(
+                serde_json::to_string(&stale_ended).unwrap().into(),
+            ))
+            .await
+            .unwrap();
+            let result_new = CallEvent::CommandResult {
+                request_id: "req-new".into(),
+                status: CallCommandStatus::Accepted,
+                call_id: Some("call-new".into()),
+                owner_token: Some("token-for-call-new".into()),
+                code: None,
+            };
+            ws.send(Message::Text(
+                serde_json::to_string(&result_new).unwrap().into(),
+            ))
+            .await
+            .unwrap();
+            let _ = ws.next().await;
+        });
+
+        let endpoint = CallEndpoint {
+            http: reqwest::Client::new(),
+            base: reqwest::Url::parse(&format!("http://{address}/")).unwrap(),
+            token: "synthetic-token".into(),
+            account: "acc".into(),
+        };
+        let (control, _hello) = ControlClient::connect(&endpoint).await.unwrap();
+        let (tx, rx) = mpsc::unbounded_channel();
+        let cancel = CancellationToken::new();
+        let channel = Channel::new(|_| Ok(()));
+        let (_sounding_tx, sounding_rx) = watch::channel(HashMap::new());
+        let actor_task = tokio::spawn(run_account_actor(
+            endpoint,
+            None,
+            control,
+            rx,
+            channel,
+            None,
+            true,
+            sounding_rx,
+            cancel.clone(),
+        ));
+
+        // Send a Dial for call-new AND immediately send a scoped StopMedia for call-old while Dial is pending.
+        let dial_tx = tx.clone();
+        let dial_handle = tokio::spawn(async move {
+            send_actor_command_with_early_open(
+                &dial_tx,
+                CallCommand::Dial {
+                    request_id: "req-new".into(),
+                    target: CallTarget::Direct {
+                        contact_id: "alice".into(),
+                    },
+                    call_type: CallType::Voice,
+                    camera_enabled: Some(false),
+                    muted: Some(true), // muted: skip mic pre-warm
+                },
+                Some(EarlyOpenSpec {
+                    prewarm_audio: false,
+                    early_camera: false,
+                    devices: DeviceSelection::default(),
+                }),
+            )
+            .await
+        });
+        tx.send(ActorRequest::StopMedia {
+            call_id: Some("call-old".into()),
+        })
+        .unwrap();
+
+        let owner = dial_handle.await.unwrap().unwrap();
+        assert_eq!(owner.call_id.as_deref(), Some("call-new"));
+
+        // Verify call-new's owner_token was NOT wiped: AttachMedia must NOT fail with missing_owner_token.
+        let (attach_tx, attach_rx) = oneshot::channel();
+        tx.send(ActorRequest::AttachMedia(Box::new(AttachMediaRequest {
+            call_id: "call-new".into(),
+            call_type: CallType::Voice,
+            initial_muted: true,
+            initial_camera_enabled: false,
+            devices: DeviceSelection::default(),
+            speaker_muted: false,
+            reply: attach_tx,
+        })))
+        .unwrap();
+        let attach_err = attach_rx.await.unwrap().unwrap_err();
+        assert_ne!(
+            attach_err, "missing_owner_token",
+            "scoped StopMedia/stale ended state for call-old must preserve call-new's owner_token"
+        );
+
+        cancel.cancel();
+        actor_task.await.unwrap();
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn audio_tasks_cancel_switch_resolves_reply_and_retires_cleanly() {
+        let mut tasks = AudioTasks::default();
+        let (reply_tx, reply_rx) = oneshot::channel();
+        let cancel = CancellationToken::new();
+        tasks.switching = Some(PendingAudioSwitchTask {
+            cancel: cancel.clone(),
+            handle: tokio::spawn(async { Err(anyhow::anyhow!("cancelled")) }),
+            reply: reply_tx,
+        });
+        tasks.cancel_switch("superseded");
+        assert!(cancel.is_cancelled());
+        assert_eq!(reply_rx.await.unwrap(), Err("superseded".into()));
+        tasks.wait_retiring().await;
+    }
+
+    #[tokio::test]
+    async fn camera_tasks_stop_and_retire_early_cancel_pending_and_resolve_replies() {
+        use wechat_call_client::call_types::{CallVideoCodec, CallVideoMode};
+
+        let mut camera = CameraTasks::default();
+        let (r1, rx1) = oneshot::channel();
+        let (r2, rx2) = oneshot::channel();
+        let cancel = CancellationToken::new();
+        camera.starting = Some(PendingCameraStartTask {
+            call_id: "call-1".into(),
+            video_gen: 1,
+            camera_device_id: Some("0".into()),
+            format: CallVideoFormat {
+                codec: CallVideoCodec::H265,
+                mode: CallVideoMode::Passthrough,
+                max_width: 640,
+                max_height: 480,
+                max_fps: 15,
+                bitrate_kbps: None,
+            },
+            cancel: cancel.clone(),
+            handle: tokio::spawn(async { Err(anyhow::anyhow!("cancelled")) }),
+            replies: vec![r1, r2],
+        });
+
+        camera.stop(None);
+        assert!(cancel.is_cancelled());
+        assert!(camera.starting.is_none());
+        assert_eq!(rx1.await.unwrap(), Err("superseded".into()));
+        assert_eq!(rx2.await.unwrap(), Err("superseded".into()));
+
+        // Retiring an in-flight EarlyCamera cancels its boot task and awaits cleanup off-actor.
+        let early_cancel = CancellationToken::new();
+        let early = EarlyCamera {
+            request_id: Some("req-1".into()),
+            call_id: Some("call-1".into()),
+            deadline: None,
+            camera_device_id: Some("0".into()),
+            video_in_flight_since: None,
+            last_local_jpeg: None,
+            pending_local_jpeg: None,
+            state: EarlyCameraState::Opening {
+                cancel: early_cancel.clone(),
+                handle: tokio::spawn(async { Err(anyhow::anyhow!("cancelled")) }),
+            },
+        };
+        camera.retire_early(Some(early));
+        assert!(early_cancel.is_cancelled());
+        if let Some(retiring) = camera.retiring.take() {
+            let _ = retiring.await;
+        }
     }
 }

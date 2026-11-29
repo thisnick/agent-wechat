@@ -666,3 +666,126 @@ test("localVideoFrameLayout preserves portrait, square, and landscape aspect rat
     aspectRatio: "1778 / 1000",
   });
 });
+
+test("pre-connect camera toggle updates early preview and syncs call.camera once connected", async (t) => {
+  const preConnectCalls = [];
+  const cameraCalls = [];
+  const transport = makeFakeTransport({
+    async dialDirect() {
+      return { callId: "vid-ring-1" };
+    },
+    async setPreConnectCamera(callId, enabled, devices) {
+      preConnectCalls.push({ callId, enabled, devices });
+    },
+    async setCamera(_reqId, callId, enabled) {
+      cameraCalls.push({ callId, enabled });
+    },
+  });
+  const controller = new CallController({ transport, ringtone: makeRingtoneSpy() });
+  t.after(() => controller.close());
+  controller.start();
+  await new Promise((r) => setTimeout(r, 15));
+
+  // Direct video call dialing -> camera starts ON; user toggles camera OFF while ringing.
+  await controller.dialDirect("sim_mei", { callType: "video", cameraEnabled: true });
+  transport.emit({
+    type: "call.state",
+    call: {
+      callId: "vid-ring-1",
+      revision: 1,
+      kind: "direct",
+      callType: "video",
+      direction: "outgoing",
+      state: "ringing",
+      ownedByThisClient: true,
+    },
+  });
+  assert.equal(controller.snapshot().localCamera, true);
+
+  await controller.toggleCamera();
+  assert.equal(controller.snapshot().localCamera, false);
+  assert.equal(cameraCalls.length, 0, "must not send call.camera before connected");
+  assert.equal(preConnectCalls.length, 1);
+  assert.equal(preConnectCalls[0].callId, "vid-ring-1");
+  assert.equal(preConnectCalls[0].enabled, false);
+
+  // When the peer answers and state transitions to connected, controller syncs camera OFF.
+  transport.emit({
+    type: "call.state",
+    call: {
+      callId: "vid-ring-1",
+      revision: 2,
+      kind: "direct",
+      callType: "video",
+      direction: "outgoing",
+      state: "connected",
+      ownedByThisClient: true,
+    },
+  });
+  await new Promise((r) => setTimeout(r, 15));
+  assert.deepEqual(cameraCalls, [{ callId: "vid-ring-1", enabled: false }]);
+});
+
+test("stale terminal call.state for an older call does not stop or clear a newer active call", async (t) => {
+  const stopMediaCalls = [];
+  const transport = makeFakeTransport({
+    stopMedia(callId) {
+      stopMediaCalls.push(callId);
+    },
+  });
+  const controller = new CallController({ transport, ringtone: makeRingtoneSpy() });
+  t.after(() => controller.close());
+  controller.start();
+  await new Promise((r) => setTimeout(r, 15));
+
+  // Newer call B is active.
+  transport.emit({
+    type: "call.state",
+    call: {
+      callId: "call-B",
+      revision: 1,
+      kind: "direct",
+      callType: "video",
+      direction: "outgoing",
+      state: "ringing",
+      ownedByThisClient: true,
+    },
+  });
+  assert.equal(controller.snapshot().currentCall?.callId, "call-B");
+
+  // Late terminal event for older call A arrives.
+  transport.emit({
+    type: "call.state",
+    call: {
+      callId: "call-A",
+      revision: 9,
+      kind: "direct",
+      callType: "voice",
+      direction: "outgoing",
+      state: "ended",
+      ownedByThisClient: true,
+    },
+  });
+  assert.equal(
+    controller.snapshot().currentCall?.callId,
+    "call-B",
+    "late ended event for older call must not clear newer active call",
+  );
+  assert.deepEqual(stopMediaCalls, [], "stale call-A ended event must not stop media for active call-B");
+
+  // Ending active call B stops media scoped to call-B.
+  transport.emit({
+    type: "call.state",
+    call: {
+      callId: "call-B",
+      revision: 2,
+      kind: "direct",
+      callType: "video",
+      direction: "outgoing",
+      state: "ended",
+      ownedByThisClient: true,
+    },
+  });
+  assert.equal(controller.snapshot().currentCall, null);
+  assert.deepEqual(stopMediaCalls, ["call-B"]);
+});

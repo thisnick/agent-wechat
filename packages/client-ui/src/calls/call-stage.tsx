@@ -708,14 +708,20 @@ function CallTheaterDialog({
     [controller],
   );
 
+  const isPreConnected =
+    call.state === "dialing" || call.state === "ringing" || call.state === "connecting";
+  const isPreConnectedVideo = !isConference && call.callType === "video" && isPreConnected;
   const showLocalVideo =
     call.callType === "video" &&
     callState.localCamera &&
     (Boolean(callState.localStream) || hasLocalJpeg);
+  const showRingingFullStageSelfView = isPreConnectedVideo && showLocalVideo;
   const hasSelfTile =
     isConference &&
     visibleParticipants.some((participant) => isSelfParticipant(participant, ownUsername));
-  const showCornerSelfView = showLocalVideo && !hasSelfTile;
+  const showCornerSelfView = showLocalVideo && !hasSelfTile && !showRingingFullStageSelfView;
+  const canToggleCamera =
+    call.ownedByThisClient && (call.state === "connected" || isPreConnected);
   const localVideoLayout = localVideoFrameLayout(localVideoDims);
 
   useEffect(() => {
@@ -777,6 +783,11 @@ function CallTheaterDialog({
                   : ""}
               </p>
             </div>
+            {isPreConnectedVideo && callState.localCamera && (
+              <span className="call-preview-status-pill" role="status">
+                {t("calls.previewNotSentBadge")}
+              </span>
+            )}
           </div>
           <div className="call-theater-top-actions">
             {isConference && callState.capabilities.conferenceInvite && (
@@ -971,7 +982,9 @@ function CallTheaterDialog({
                 )}
               </div>
             ) : (
-              <div className="call-direct-stage">
+              <div
+                className={`call-direct-stage ${showRingingFullStageSelfView ? "is-ringing-self-view" : ""}`}
+              >
                 {singleRemoteVideo && callState.remoteTrackFrames[singleRemoteVideo.id] ? (
                   <RemoteVideoCanvas
                     controller={controller}
@@ -979,6 +992,29 @@ function CallTheaterDialog({
                     label={peerName}
                     className="call-remote-primary"
                   />
+                ) : showRingingFullStageSelfView ? (
+                  <>
+                    <LocalVideoSurface
+                      stream={callState.localStream}
+                      subscribeJpeg={subscribeLocalJpeg}
+                      label={t("calls.selfView")}
+                      className="call-ringing-self-view"
+                    />
+                    <div className="call-ringing-overlay">
+                      {peerId ? (
+                        <HubAvatar
+                          connection={connection}
+                          account={account}
+                          username={peerId}
+                          name={peerName}
+                        />
+                      ) : (
+                        <Icon name="video" />
+                      )}
+                      <strong>{peerName}</strong>
+                      <span>{callStateLabel(call, callState.elapsedSeconds)}</span>
+                    </div>
+                  </>
                 ) : (
                   <div className="call-direct-placeholder">
                     {peerId ? (
@@ -1166,8 +1202,12 @@ function CallTheaterDialog({
                 type="button"
                 className={`call-control-btn ${!callState.localCamera ? "is-off" : ""}`}
                 aria-pressed={callState.localCamera}
-                disabled={call.state !== "connected"}
-                title={call.state !== "connected" ? t("calls.cameraToggleWaitConnected") : undefined}
+                disabled={!canToggleCamera}
+                title={
+                  !canToggleCamera && call.state !== "ending"
+                    ? t("calls.cameraToggleWaitConnected")
+                    : undefined
+                }
                 onClick={() => void controller.toggleCamera()}
               >
                 <Icon name={callState.localCamera ? "video" : "video-off"} />

@@ -1769,7 +1769,7 @@ const CALL_SCENE_CAPABILITIES = {
 };
 const CALL_SCENE_AUDIO_FORMAT = { sampleRate: 16000, channels: 1, frameMs: 20 };
 
-function encodeWxcmJpeg(trackId, generation, jpegBytes, rotationFlag = 0) {
+export function encodeWxcmJpeg(trackId, generation, jpegBytes, rotationFlag = 0) {
   const buf = Buffer.alloc(36 + jpegBytes.length);
   buf.write("WXCM", 0, "ascii");
   buf[4] = 3; // protocol version
@@ -1784,7 +1784,8 @@ function encodeWxcmJpeg(trackId, generation, jpegBytes, rotationFlag = 0) {
   return buf;
 }
 
-async function prepareCallScene(page, options = {}) {
+export async function prepareCallScene(page, options = {}) {
+  let controlWs = null;
   const {
     availability = { busy: false, ownedByThisClient: false },
     currentOffer = null,
@@ -1891,6 +1892,7 @@ async function prepareCallScene(page, options = {}) {
   });
 
   await page.routeWebSocket(/\/v1\/accounts\/[^/]+\/calls\/socket(?:\?.*)?$/, (ws) => {
+    controlWs = ws;
     ws.onMessage((raw) => {
       const msg = JSON.parse(String(raw));
       if (msg.type === "call.hello") {
@@ -2036,6 +2038,12 @@ async function prepareCallScene(page, options = {}) {
       }
     });
   });
+
+  return {
+    sendCallState(call) {
+      controlWs?.send(JSON.stringify({ type: "call.state", call }));
+    },
+  };
 }
 
 async function expectConsistentHeaderActionGaps(page, expect) {
@@ -2106,6 +2114,44 @@ scenes.push(
       const strip = page.getByRole("region", { name: "Active voice call" });
       await expect(strip).toBeVisible();
       await expect(strip.getByText("00:00")).toBeVisible();
+    },
+  },
+  {
+    name: "call-video-ringing",
+    route: "chat",
+    description: "An outgoing direct video call while ringing showing full-stage mirrored self-view behind the peer status card, preview-only notice, and enabled camera toggle.",
+    viewports: ["desktop", "narrow"],
+    setup: standardWorld,
+    target: (world) => ({ account: ACCOUNT.id, thread: world.mei }),
+    prepare: async ({ page }) => {
+      await prepareCallScene(page, {
+        onDial: () => ({
+          callId: "video-ringing-scene-1",
+          revision: 2,
+          kind: "direct",
+          callType: "video",
+          direction: "outgoing",
+          state: "ringing",
+          ownedByThisClient: true,
+          controls: [],
+        }),
+      });
+    },
+    ready: async ({ page, expect }) => {
+      await expect(page.getByRole("button", { name: "Video call", exact: true })).toBeEnabled();
+    },
+    actions: async ({ page, expect }) => {
+      await page.getByRole("button", { name: "Video call", exact: true }).click();
+      await expect(page.getByRole("dialog", { name: "Video call with Mei Chen" })).toBeVisible();
+      await page.getByRole("button", { name: "Start video call" }).click();
+      const dialog = page.getByRole("dialog", { name: "Call with Mei Chen" });
+      await expect(dialog).toBeVisible();
+      await expect(dialog.locator(".call-direct-stage.is-ringing-self-view")).toBeVisible();
+      await expect(dialog.getByText("Preview only · not sent until connected")).toBeVisible();
+      await expect(dialog.getByRole("button", { name: "Camera on" })).toBeEnabled();
+      await expect
+        .poll(() => dialog.locator("video.call-local-video").evaluate((v) => v.readyState))
+        .toBeGreaterThanOrEqual(2);
     },
   },
   {
