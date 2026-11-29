@@ -12,14 +12,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashMap},
-    io::{Read, Write},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
-    sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
-        Arc,
-    },
-    thread::JoinHandle,
+    sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
 };
 use tauri::{ipc::Channel, State};
@@ -36,16 +30,14 @@ use wechat_call_client::{
         debug_call, event_json, send_json, CallClientError, CallEndpoint, ControlClient,
         OwnerResult,
     },
-    video::{self, extract_jpeg_frame, CameraSource, CapturedVideoFrame, LocalVideoCapture},
+    video::{self, CameraSource, LocalCameraCapture},
 };
 use wechat_call_contracts::{
     call_types::{
         CallCommand, CallCommandStatus, CallEvent, CallReadyScope, CallState, CallTarget,
-        CallTrack, CallType, CallVideoCodec, CallVideoFormat,
+        CallTrack, CallType, CallVideoFormat,
     },
-    pcm_envelope::{
-        MediaPayloadKind, WireMediaFrame, FLAG_CODEC_CONFIG, FLAG_KEYFRAME, MAX_VIDEO_PAYLOAD_BYTES,
-    },
+    pcm_envelope::{MediaPayloadKind, WireMediaFrame},
 };
 use wechat_calls::audio::AudioFormat;
 
@@ -59,8 +51,6 @@ const TEARDOWN_TIMEOUT: Duration = Duration::from_secs(3);
 const SELF_VIEW_MIN_INTERVAL: Duration = Duration::from_millis(66);
 const VIDEO_ACK_TIMEOUT: Duration = Duration::from_millis(200);
 const LEVEL_INTERVAL: Duration = Duration::from_millis(80);
-const HEVC_AUD_NALU: &[u8] = &[0, 0, 0, 1, 0x46, 0x01, 0x50];
-const H264_AUD_NALU: &[u8] = &[0, 0, 0, 1, 0x09, 0xf0];
 
 /// Packet pushed from an account's native call actor to the WebView.
 #[derive(Clone, Serialize)]
@@ -495,210 +485,18 @@ fn all_media_tracks(media: &MediaClient) -> Vec<CallTrack> {
     tracks
 }
 
-/// Drop blocking video subprocesses (`LocalVideoCapture` / `SelfViewDecoder`) off Tokio worker threads.
-async fn stop_video_handles(video: Option<LocalVideoCapture>, self_view: Option<SelfViewDecoder>) {
-    if video.is_none() && self_view.is_none() {
+/// Drop blocking video subprocesses (`LocalCameraCapture`) off Tokio worker threads.
+async fn stop_video_handle(video: Option<LocalCameraCapture>) {
+    if video.is_none() {
         return;
     }
     let _ = timeout(
         TEARDOWN_TIMEOUT,
         tokio::task::spawn_blocking(move || {
-            drop(self_view);
             drop(video);
         }),
     )
     .await;
-}
-
-/// Optional secondary FFmpeg decoder that turns outgoing Annex-B H.264/H.265 frames
-/// into low-resolution self-view JPEGs without opening the camera twice.
-struct SelfViewDecoder {
-    child: Option<Child>,
-    stop: Arc<AtomicBool>,
-    input_tx: Option<std::sync::mpsc::SyncSender<Vec<u8>>>,
-    latest_output: Arc<std::sync::Mutex<Option<Vec<u8>>>>,
-    writer: Option<JoinHandle<()>>,
-    reader: Option<JoinHandle<()>>,
-    wait_for_keyframe: bool,
-}
-
-impl SelfViewDecoder {
-    fn start(ffmpeg: &Path, codec: CallVideoCodec) -> Option<Self> {
-        let (input_fmt, aud_nalu) = match codec {
-            CallVideoCodec::H264 => ("h264", H264_AUD_NALU),
-            CallVideoCodec::H265 => ("hevc", HEVC_AUD_NALU),
-            CallVideoCodec::Jpeg => return None,
-        };
-        let mut cmd = Command::new(ffmpeg);
-        cmd.args([
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-fflags",
-            "+genpts",
-            "-flags",
-            "low_delay",
-            "-probesize",
-            "32",
-            "-analyzeduration",
-            "0",
-            "-threads",
-            "1",
-            "-f",
-            input_fmt,
-            "-i",
-            "pipe:0",
-            "-vf",
-            // Outgoing H.264/H.265 frames from LocalVideoCapture are pre-rotated 90° CCW
-            // for mobile/conference WeChat wire compatibility; undo that (+90° CW) for self-view
-            // and convert to full-range YUV so FFmpeg 7.1/8.0 strict MJPEG accepts every frame.
-            "transpose=1,scale=w='min(iw,640)':h='min(ih,480)':force_original_aspect_ratio=decrease:out_range=full,scale=trunc(iw/2)*2:trunc(ih/2)*2:out_range=full",
-            "-strict",
-            "unofficial",
-            "-c:v",
-            "mjpeg",
-            "-pix_fmt",
-            "yuv420p",
-            "-color_range",
-            "pc",
-            "-q:v",
-            "6",
-            "-flush_packets",
-            "1",
-            "-f",
-            "mjpeg",
-            "pipe:1",
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
-        }
-        let mut child = cmd.spawn().ok()?;
-        let kill_child = |mut c: Child| {
-            let _ = c.kill();
-            let _ = c.wait();
-        };
-        let Some(mut stdin) = child.stdin.take() else {
-            kill_child(child);
-            return None;
-        };
-        let Some(mut stdout) = child.stdout.take() else {
-            kill_child(child);
-            return None;
-        };
-        let stop = Arc::new(AtomicBool::new(false));
-        let (input_tx, input_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(8);
-        let latest_output = Arc::new(std::sync::Mutex::new(None));
-        let reader_output = latest_output.clone();
-
-        let writer_stop = stop.clone();
-        let Ok(writer) = std::thread::Builder::new()
-            .name("desktop-selfview-in".into())
-            .spawn(move || {
-                while !writer_stop.load(Ordering::Acquire) {
-                    let Ok(bytes) = input_rx.recv() else {
-                        break;
-                    };
-                    if stdin.write_all(&bytes).is_err()
-                        || stdin.write_all(aud_nalu).is_err()
-                        || stdin.flush().is_err()
-                    {
-                        break;
-                    }
-                }
-            })
-        else {
-            kill_child(child);
-            return None;
-        };
-
-        let reader_stop = stop.clone();
-        let Ok(reader) = std::thread::Builder::new()
-            .name("desktop-selfview-out".into())
-            .spawn(move || {
-                let mut buf = Vec::with_capacity(32 * 1024);
-                let mut chunk = [0u8; 8192];
-                while !reader_stop.load(Ordering::Acquire) {
-                    let n = match stdout.read(&mut chunk) {
-                        Ok(0) | Err(_) => break,
-                        Ok(n) => n,
-                    };
-                    buf.extend_from_slice(&chunk[..n]);
-                    while let Some(frame) = extract_jpeg_frame(&mut buf) {
-                        if frame.len() <= MAX_VIDEO_PAYLOAD_BYTES {
-                            if let Ok(mut guard) = reader_output.lock() {
-                                *guard = Some(frame);
-                            }
-                        }
-                    }
-                }
-            })
-        else {
-            stop.store(true, Ordering::Release);
-            drop(input_tx);
-            kill_child(child);
-            let _ = writer.join();
-            return None;
-        };
-
-        Some(Self {
-            child: Some(child),
-            stop,
-            input_tx: Some(input_tx),
-            latest_output,
-            writer: Some(writer),
-            reader: Some(reader),
-            wait_for_keyframe: true,
-        })
-    }
-
-    fn feed(&mut self, frame: &CapturedVideoFrame) {
-        let is_idr_with_config = frame.flags & (FLAG_KEYFRAME | FLAG_CODEC_CONFIG)
-            == (FLAG_KEYFRAME | FLAG_CODEC_CONFIG);
-        if self.wait_for_keyframe && !is_idr_with_config {
-            return;
-        }
-        let Some(tx) = &self.input_tx else {
-            return;
-        };
-        match tx.try_send(frame.bytes.clone()) {
-            Ok(()) => self.wait_for_keyframe = false,
-            Err(std::sync::mpsc::TrySendError::Full(_)) => {
-                self.wait_for_keyframe = true;
-            }
-            Err(std::sync::mpsc::TrySendError::Disconnected(_)) => {
-                self.input_tx = None;
-            }
-        }
-    }
-
-    fn drain_latest(&mut self) -> Option<Vec<u8>> {
-        self.latest_output
-            .lock()
-            .ok()
-            .and_then(|mut guard| guard.take())
-    }
-}
-
-impl Drop for SelfViewDecoder {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Release);
-        self.input_tx.take();
-        if let Some(mut child) = self.child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-        if let Some(handle) = self.writer.take() {
-            let _ = handle.join();
-        }
-        if let Some(handle) = self.reader.take() {
-            let _ = handle.join();
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -729,10 +527,10 @@ struct ActiveMediaState {
     media: MediaClient,
     audio_format: AudioFormat,
     local_audio: Option<LocalAudio>,
-    local_video: Option<LocalVideoCapture>,
+    local_video: Option<LocalCameraCapture>,
     video_gen: u64,
+    active_camera_id: Option<String>,
     active_video_format: Option<CallVideoFormat>,
-    self_view: Option<SelfViewDecoder>,
     devices: DeviceSelection,
     muted: bool,
     camera_enabled: bool,
@@ -750,11 +548,11 @@ struct ActiveMediaState {
 impl ActiveMediaState {
     async fn stop_video(&mut self) {
         self.video_gen = self.video_gen.wrapping_add(1);
+        self.active_camera_id = None;
         self.active_video_format = None;
         self.pending_local_jpeg = None;
         let video = self.local_video.take();
-        let self_view = self.self_view.take();
-        stop_video_handles(video, self_view).await;
+        stop_video_handle(video).await;
     }
 
     fn flush_video_frames(&mut self, channel: &Channel<DesktopCallPacket>) {
@@ -803,44 +601,74 @@ impl ActiveMediaState {
     }
 
     async fn start_camera(&mut self, ffmpeg: Option<PathBuf>) -> Result<()> {
-        self.stop_video().await;
         if self.local_media_stopped {
+            self.stop_video().await;
             return Ok(());
         }
         let Some(video_track) = self.media.video_send_track.as_ref() else {
+            self.stop_video().await;
             return Ok(());
         };
         if matches!(video_track, CallTrack::Video { active: false, .. }) {
+            self.stop_video().await;
             return Ok(());
         }
         let Some(video_format) = video_track.video_format() else {
+            self.stop_video().await;
             return Ok(());
         };
+
+        // If Stage 1 is already running on the same camera, only swap Stage 2's
+        // wire encoder so mid-call format renegotiations never reopen the webcam.
+        let same_camera = self.active_camera_id == self.devices.camera_device_id;
+        if same_camera
+            && self
+                .local_video
+                .as_mut()
+                .is_some_and(LocalCameraCapture::is_camera_alive)
+        {
+            self.video_gen = self.video_gen.wrapping_add(1);
+            let mut capture = self.local_video.take().expect("checked above");
+            let reattach = tokio::task::spawn_blocking(move || {
+                let res = capture.attach_encoder(video_format);
+                (capture, res)
+            })
+            .await
+            .context("camera encoder attach task panicked")?;
+            match reattach {
+                (capture, Ok(())) => {
+                    self.local_video = Some(capture);
+                    self.active_video_format = Some(video_format);
+                    return Ok(());
+                }
+                (capture, Err(error)) => {
+                    self.active_camera_id = None;
+                    self.active_video_format = None;
+                    self.pending_local_jpeg = None;
+                    stop_video_handle(Some(capture)).await;
+                    return Err(error);
+                }
+            }
+        }
+
+        self.stop_video().await;
         let camera_id = self.devices.camera_device_id.clone();
+        let selected_camera_id = camera_id.clone();
         let ffmpeg_for_capture = ffmpeg.clone();
-        let (capture, self_view) = tokio::task::spawn_blocking(move || -> Result<_> {
+        let capture = tokio::task::spawn_blocking(move || -> Result<LocalCameraCapture> {
             let source =
                 resolve_verified_camera_source(camera_id.as_deref(), ffmpeg_for_capture.as_deref())
                     .map_err(|message| anyhow::anyhow!(message))?;
-            let capture = LocalVideoCapture::start_with_ffmpeg(
-                &source,
-                video_format,
-                ffmpeg_for_capture.as_deref(),
-            )?;
-            let self_view = if video_format.codec != CallVideoCodec::Jpeg {
-                ffmpeg_for_capture
-                    .as_deref()
-                    .and_then(|path| SelfViewDecoder::start(path, video_format.codec))
-            } else {
-                None
-            };
-            Ok((capture, self_view))
+            let mut capture =
+                LocalCameraCapture::start(&source, 640, 480, 15, ffmpeg_for_capture.as_deref())?;
+            capture.attach_encoder(video_format)?;
+            Ok(capture)
         })
         .await
         .context("camera capture task panicked")??;
         self.local_video = Some(capture);
+        self.active_camera_id = selected_camera_id;
         self.active_video_format = Some(video_format);
-        self.self_view = self_view;
         Ok(())
     }
 
@@ -901,7 +729,7 @@ async fn send_actor_command(
 struct PendingKeyframeTask {
     call_id: String,
     video_gen: u64,
-    handle: tokio::task::JoinHandle<(LocalVideoCapture, Result<()>)>,
+    handle: tokio::task::JoinHandle<(LocalCameraCapture, Result<()>)>,
 }
 
 fn keyframe_matches(task: &Option<PendingKeyframeTask>, state: &ActiveMediaState) -> bool {
@@ -916,7 +744,7 @@ async fn drain_keyframe_task(keyframe_task: &mut Option<PendingKeyframeTask>) {
         if let Ok(Ok((capture, _))) =
             timeout(TEARDOWN_TIMEOUT + Duration::from_secs(1), task.handle).await
         {
-            stop_video_handles(Some(capture), None).await;
+            stop_video_handle(Some(capture)).await;
         }
     }
 }
@@ -1076,8 +904,8 @@ async fn run_account_actor(
                                     local_audio,
                                     local_video: None,
                                     video_gen: 0,
+                                    active_camera_id: None,
                                     active_video_format: None,
-                                    self_view: None,
                                     devices,
                                     muted: initial_muted,
                                     camera_enabled: initial_camera_enabled && call_type == CallType::Video,
@@ -1443,7 +1271,7 @@ async fn run_account_actor(
                                             if state
                                                 .local_video
                                                 .as_mut()
-                                                .is_some_and(LocalVideoCapture::has_exited)
+                                                .is_some_and(LocalCameraCapture::has_exited)
                                             {
                                                 if let Some(mut capture) = state.local_video.take() {
                                                     let target_call_id = state.call_id.clone();
@@ -1546,7 +1374,7 @@ async fn run_account_actor(
                             let next_frame = state
                                 .local_video
                                 .as_mut()
-                                .and_then(LocalVideoCapture::try_recv);
+                                .and_then(LocalCameraCapture::try_recv_encoded);
                             let Some(frame) = next_frame else {
                                 break;
                             };
@@ -1555,17 +1383,14 @@ async fn run_account_actor(
                                 media_write_failed = Some(error.to_string());
                                 break;
                             }
-                            if frame.codec == CallVideoCodec::Jpeg {
-                                state.pending_local_jpeg = Some(frame.bytes);
-                            } else if let Some(decoder) = state.self_view.as_mut() {
-                                decoder.feed(&frame);
-                            }
                         }
                         if media_write_failed.is_none() {
-                            if let Some(decoder) = state.self_view.as_mut() {
-                                if let Some(jpeg) = decoder.drain_latest() {
-                                    state.pending_local_jpeg = Some(jpeg);
-                                }
+                            if let Some(jpeg) = state
+                                .local_video
+                                .as_ref()
+                                .and_then(LocalCameraCapture::try_recv_self_view)
+                            {
+                                state.pending_local_jpeg = Some(jpeg);
                             }
                             state.flush_video_frames(&channel);
                         }
@@ -1616,7 +1441,7 @@ async fn run_account_actor(
                                 state.local_video = Some(capture);
                             }
                         } else {
-                            stop_video_handles(Some(capture), None).await;
+                            stop_video_handle(Some(capture)).await;
                         }
                     }
                 }
@@ -1837,9 +1662,9 @@ pub async fn call_preview_start(
     let gen = state.calls.preview_gen.fetch_add(1, Ordering::AcqRel) + 1;
     state.calls.stop_preview_older_than(gen).await;
 
-    let capture = tokio::task::spawn_blocking(move || -> Result<LocalVideoCapture, String> {
+    let capture = tokio::task::spawn_blocking(move || -> Result<LocalCameraCapture, String> {
         let source = resolve_verified_camera_source(camera_id.as_deref(), ffmpeg.as_deref())?;
-        LocalVideoCapture::start_preview(&source, 480, 360, 24, ffmpeg.as_deref())
+        LocalCameraCapture::start(&source, 640, 480, 15, ffmpeg.as_deref())
             .map_err(|error| error.to_string())
     })
     .await
@@ -1849,22 +1674,21 @@ pub async fn call_preview_start(
     // immediately dispose this superseded capture off the Tokio worker thread and
     // return an error so stale callers never tear down the newer preview.
     if state.calls.preview_gen.load(Ordering::Acquire) != gen {
-        stop_video_handles(Some(capture), None).await;
+        stop_video_handle(Some(capture)).await;
         return Err("preview_superseded".into());
     }
 
     let cancel = state.calls.root_cancel.child_token();
     let loop_cancel = cancel.clone();
     let task = tauri::async_runtime::spawn(async move {
-        let mut capture = capture;
         loop {
             tokio::select! {
                 _ = loop_cancel.cancelled() => break,
-                frame = capture.recv_latest() => {
-                    let Some(frame) = frame else { break };
+                frame = capture.recv_latest_self_view() => {
+                    let Some(bytes) = frame else { break };
                     if channel
                         .send(DesktopPreviewPacket::Frame {
-                            jpeg: STANDARD.encode(&frame.bytes),
+                            jpeg: STANDARD.encode(&bytes),
                         })
                         .is_err()
                     {
@@ -1873,7 +1697,7 @@ pub async fn call_preview_start(
                 }
             }
         }
-        stop_video_handles(Some(capture), None).await;
+        stop_video_handle(Some(capture)).await;
         let _ = channel.send(DesktopPreviewPacket::Ended);
     });
 
@@ -2322,6 +2146,7 @@ pub fn call_set_fullscreen(window: tauri::WebviewWindow, enabled: bool) -> Resul
 mod tests {
     use super::*;
     use futures_util::{SinkExt, StreamExt};
+    use std::sync::Arc;
     use wechat_call_contracts::call_types::{
         CallAudioFormat, CallCapabilities, CallDirection, CallKind, CallState, CallView,
         CallsAvailability, CALL_PROTOCOL_VERSION,
