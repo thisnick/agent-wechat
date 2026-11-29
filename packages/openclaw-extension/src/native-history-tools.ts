@@ -165,7 +165,7 @@ function createLookupTools(context: OpenClawPluginToolContext, dependencies: Dep
           };
           let prepared: Awaited<ReturnType<typeof prepareNativeAttachment>>;
           try { prepared = await prepareNativeAttachment({ client, account, message, core, cfg, saveMediaStream: dependencies.saveMediaStream,
-            quality: quality as typeof qualities[number], download: args.download !== false, waitMs: 2000, signal, assertCurrent: guard, channelsVideo: true,
+            quality: quality as typeof qualities[number], download: args.download !== false, waitMs: 2000, signal, assertCurrent: guard, channelsVideo: true, renewFailed: true,
             allowQuotedMessage: async original => original.direction === "outgoing" || await allowed(original.senderId ?? undefined),
             beforeMediaAccess: async () => {
               if (!await allowed(requesterSenderId) || (message.direction !== "outgoing" && !await allowed(message.senderId ?? undefined))) throw Error("WeChat conversation access is no longer allowed");

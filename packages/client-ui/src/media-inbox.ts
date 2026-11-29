@@ -129,16 +129,19 @@ export class IncomingMedia {
   ensure(asset: MediaAsset): void {
     asset =
       this.value.assets.find((current) => current.id === asset.id) ?? asset;
+    // Automatic retrieval never restarts a finished attempt; Retry does.
     if (
+      asset.state !== "pending" ||
       !canAutoRetrieve(asset) ||
       !canRetrieve(asset) ||
       this.requested.has(asset.id)
     )
       return;
     this.requested.add(asset.id);
-    void this.retrieve(asset);
+    void this.retrieve(asset, true);
   }
-  async retrieve(asset: MediaAsset): Promise<void> {
+  /** `automatic` requests never rerun an ended job; only a person's Retry does. */
+  async retrieve(asset: MediaAsset, automatic = false): Promise<void> {
     if (this.working(asset) || this.controller.signal.aborted) return;
     this.publish({ starting: [...this.value.starting, asset.id], error: "" });
     try {
@@ -151,6 +154,14 @@ export class IncomingMedia {
               assetId: asset.id,
               quality: asset.variant,
             });
+      // A cancelled download, or one that failed for a passing reason, comes
+      // back as the same ended job; run it again instead of showing it again.
+      if (
+        !automatic &&
+        job.retryable &&
+        (job.state === "failed" || job.state === "cancelled")
+      )
+        job = await this.client.retryJob(this.account, job.id);
       this.publish({ jobs: { ...this.value.jobs, [asset.id]: job } });
       while (!this.controller.signal.aborted && !mediaJobEnded(job)) {
         await pause(this.interval, this.controller.signal);

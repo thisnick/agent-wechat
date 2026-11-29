@@ -2580,8 +2580,9 @@ variant: MediaVariant,
  */
 actualVariant: MediaVariant | null,
 /**
- * `pending` (not downloaded yet), `available` (downloaded and checked), `expired` (WeChat no
- * longer has it) or `unsupported`.
+ * `pending` (not downloaded yet, or its download is queued or running), `available`
+ * (downloaded and checked), `failed` or `cancelled` (its last download ended without bytes),
+ * `expired` (WeChat no longer has it) or `unsupported`.
  */
 state: string,
 /**
@@ -2620,7 +2621,8 @@ expiresAt: number | null,
  */
 reason: string | null,
 /**
- * True when asking for the download again can still succeed.
+ * True when asking for the download again can still succeed. A failed image, voice note or
+ * sticker is retryable: a new transfer request starts a fresh download.
  */
 retryable: boolean,
 /**

@@ -180,3 +180,87 @@ test("a late discovery cannot restore superseded automatic download permission",
   assert.equal(model.snapshot().loaded, true);
   assert.equal(model.snapshot().assets[0].autoDownloadAllowed, false);
 });
+
+test("a failed download is not restarted automatically, but Retry requests it again", async (t) => {
+  const transfers = [];
+  const model = new IncomingMedia(
+    {
+      transferMedia: async (_account, request) => {
+        transfers.push(request);
+        return { id: "fresh", state: "available" };
+      },
+      mediaAssets: async () => ({ items: [] }),
+    },
+    "a",
+    "m",
+    0,
+  );
+  t.after(() => model.close());
+  const failed = {
+    ...asset("original"),
+    kind: "sticker",
+    state: "failed",
+    reason: "sticker_source_dns_not_public",
+    retryable: true,
+    autoDownloadAllowed: true,
+  };
+  model.ensure(failed);
+  model.ensure({ ...failed, state: "cancelled" });
+  await tick();
+  assert.equal(transfers.length, 0);
+  await model.retrieve(failed);
+  assert.deepEqual(transfers, [
+    { messageId: "m", assetId: "original", quality: "original" },
+  ]);
+});
+
+test("Retry runs a cancelled download again when the hub returns the ended job", async (t) => {
+  const calls = [];
+  const model = new IncomingMedia(
+    {
+      transferMedia: async () => {
+        calls.push("transfer");
+        return { id: "job", state: "cancelled", retryable: true };
+      },
+      retryJob: async (_account, id) => {
+        calls.push(`retry:${id}`);
+        return { id, state: "queued", retryable: false };
+      },
+      job: async (_account, id) => ({ id, state: "available" }),
+      mediaAssets: async () => ({ items: [] }),
+    },
+    "a",
+    "m",
+    0,
+  );
+  t.after(() => model.close());
+  await model.retrieve({ ...asset("original"), state: "cancelled", retryable: true });
+  assert.deepEqual(calls, ["transfer", "retry:job"]);
+  assert.equal(model.snapshot().jobs.original.state, "available");
+});
+
+test("an automatic request never reruns a job the hub reports as cancelled", async (t) => {
+  const calls = [];
+  const model = new IncomingMedia(
+    {
+      transferMedia: async () => {
+        calls.push("transfer");
+        return { id: "job", state: "cancelled", retryable: true };
+      },
+      retryJob: async () => {
+        calls.push("retry");
+        return { id: "job", state: "queued" };
+      },
+      mediaAssets: async () => ({ items: [] }),
+    },
+    "a",
+    "m",
+    0,
+  );
+  t.after(() => model.close());
+  // The saved list still says pending, but the job was cancelled meanwhile.
+  model.ensure({ ...asset("standard"), autoDownloadAllowed: true });
+  await tick();
+  await tick();
+  assert.deepEqual(calls, ["transfer"]);
+});

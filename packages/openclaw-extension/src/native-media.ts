@@ -125,7 +125,10 @@ async function prepareImageRepresentation(bytes: Buffer, mime: string, cfg: any)
 export type NativePreparedMedia = { body: string; attachment?: WeChatAttachment; mediaPath?: string; mediaMime?: string; suppliedAssets?: NativeSuppliedAsset[]; pending: boolean; jobId?: string; retryable?: boolean; reason?: string; variant?: MediaVariant; quote?: { state: string; messageId?: string; senderId?: string; type?: number } };
 export type NativePrepareMediaParams = { client: NativeWeChatClient; account: ResolvedWeChatAccount; message: NativeMessage; core: any; cfg?: any; waitMs?: number; download?: boolean; quality?: MediaVariant; signal?: AbortSignal; assertCurrent?: () => void; beforeMediaAccess?: () => Promise<void>; allowQuotedMessage?: (message: Pick<NativeMessage, "senderId" | "direction">) => Promise<boolean>; saveMediaStream?: typeof saveMediaStream;
   /** The media tools set this to retrieve a Channels card's video instead of its cover. Inbound delivery never does. */
-  channelsVideo?: boolean };
+  channelsVideo?: boolean;
+  /** The media tools set this so a failed download the hub can renew starts one fresh transfer. Inbound delivery never
+   * does: it reports the earlier failure instead of fetching again on every delivery. */
+  renewFailed?: boolean };
 async function prepareNativeLink(params: NativePrepareMediaParams): Promise<NativePreparedMedia> {
   const { message } = params;
   const link = message.link!;
@@ -236,6 +239,8 @@ async function prepareNativeAttachmentInput(params: NativePrepareMediaParams): P
   }
   let job: MediaJob | undefined;
   let transferError: NativeApiError | undefined;
+  // The hub marks a failed download it can renew as a retryable asset.
+  let renewable = false;
   if (!asset && initialCandidate?.jobId && initialCandidate.state !== "recalled") {
     await authorize();
     job = await incomingMediaJobStatus(client, accountId, initialCandidate.jobId, initialCandidate.id, params.signal, guard);
@@ -244,6 +249,11 @@ async function prepareNativeAttachmentInput(params: NativePrepareMediaParams): P
     assets = await scopedAssets(); asset = select(assets, message.type, quality);
     if (!asset && transferCandidate()?.state === "recalled") return { body: "[Message recalled]", pending: false, retryable: false, reason: "message_recalled" };
     if (!asset && ["queued", "running"].includes(job.state)) return { body: `[${attachmentKind} pending]`, pending: true, jobId: job.id, retryable: true };
+    // When a media tool asks, a new transfer request below starts a fresh
+    // attempt instead of reporting the old job.
+    const known = assets.find(value => value.id === initialCandidate.id);
+    renewable = job.state === "failed" && known?.state === "failed" && known.retryable;
+    if (params.renewFailed && params.download !== false && !asset && renewable) job = undefined;
   }
   if (!asset && !job && params.download !== false && !["expired", "unsupported", "recalled"].includes(transferCandidate()?.state ?? "")) {
     await authorize();
@@ -272,7 +282,8 @@ async function prepareNativeAttachmentInput(params: NativePrepareMediaParams): P
     const state = candidate?.state === "expired" ? "expired" : candidate?.state === "unsupported" ? "unsupported" : "unavailable";
     const attachment: WeChatAttachment = { kind: attachmentKind, filename, status: state, expiresAt: candidate?.expiresAt ?? undefined };
     return { body: renderAttachmentBody("", attachment), attachment, pending: false, jobId: job?.id,
-      retryable: state === "expired" || state === "unsupported" ? false : transferError ? false : job?.retryable ?? params.download === false,
+      retryable: state === "expired" || state === "unsupported" ? false : transferError ? false
+        : (params.renewFailed === true && renewable) || (job?.retryable ?? params.download === false),
       reason: transferError?.code ?? (job?.reason && /^[a-z0-9_]{1,80}$/.test(job.reason) ? job.reason : undefined) };
   }
   if (asset.byteLength != null && asset.byteLength > maxBytes) { const attachment: WeChatAttachment = { kind: attachmentKind, filename, status: "too_large" }; return { body: renderAttachmentBody("", attachment), attachment, pending: false }; }
