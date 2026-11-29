@@ -847,6 +847,7 @@ impl Core {
             value["link"] = Value::Null;
             if let Some(object) = value.as_object_mut() {
                 object.remove("location");
+                object.remove("summary");
             }
             value["appMessageType"] = Value::Null;
             value["mentions"] =
@@ -882,5 +883,93 @@ impl Core {
             }
         }
         Ok(false)
+    }
+}
+
+#[cfg(test)]
+mod summary_recall_tests {
+    use super::*;
+    use wechat_profile::{DecodeState, DecodedField, Message, SourceMessageId};
+
+    fn make_message(server_id: &str, message_type: i64, content: &str) -> Message {
+        Message {
+            id: SourceMessageId {
+                database: "message/message_0.db".into(),
+                table: "Msg_synthetic".into(),
+                local_id: server_id.into(),
+            },
+            server_message_id: Some(server_id.into()),
+            server_id_signed: None,
+            peer: Some("peer".into()),
+            sender: Some("peer".into()),
+            outgoing: Some(false),
+            message_type,
+            local_type: message_type.to_string(),
+            create_time: 1_700_000_000,
+            sort_seq: None,
+            content: DecodedField {
+                text: Some(content.into()),
+                state: DecodeState::Utf8,
+                compression_flag: None,
+            },
+            source: DecodedField {
+                text: None,
+                state: DecodeState::Null,
+                compression_flag: None,
+            },
+            raw_fields: Default::default(),
+        }
+    }
+
+    #[test]
+    fn direct_and_quoted_recalls_strip_message_summaries() {
+        let temp = tempfile::tempdir().unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(temp.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let profile = temp.path().join("account");
+        let password = [42u8; 32];
+        let (_, keys, _) = wechat_profile::initialize_profile(&profile, &password).unwrap();
+        let store = std::sync::Arc::new(crate::Store::open(&temp.path().join("data")).unwrap());
+        store.attach("acct", &profile, true).unwrap();
+        let key_path = temp.path().join("keys.json");
+        keys.write_new(&key_path).unwrap();
+        store.set_keys_file("acct", &key_path).unwrap();
+        let core = Core::new(store, None).unwrap();
+        let reader = core.profile_reader("acct").unwrap();
+        core.store
+            .record_recall(
+                "acct",
+                "peer",
+                "501",
+                None,
+                Some(1_700_000_000),
+                None,
+                "profile_import",
+            )
+            .unwrap();
+
+        let card = make_message("501", 42, "<msg username='wxid_card' nickname='Alice'/>");
+        let recalled = core
+            .normalize_recalled("acct", card, Some("self"), &reader)
+            .unwrap();
+        assert_eq!(recalled["body"], RECALLED_BODY);
+        assert!(recalled.get("summary").is_none());
+
+        let quote = make_message(
+            "503",
+            49,
+            "<msg><appmsg><type>57</type><title>Nice</title><refermsg><type>42</type><svrid>501</svrid><fromusr>peer</fromusr><content>&lt;msg username=&quot;wxid_card&quot; nickname=&quot;Alice&quot;/&gt;</content></refermsg></appmsg></msg>",
+        );
+        let with_recalled_quote = core
+            .normalize_recalled("acct", quote, Some("self"), &reader)
+            .unwrap();
+        assert_eq!(with_recalled_quote["quote"]["state"], "recalled");
+        assert!(with_recalled_quote["quote"]
+            .get("embeddedSummary")
+            .is_none());
+        assert!(with_recalled_quote["quote"].get("embeddedText").is_none());
     }
 }

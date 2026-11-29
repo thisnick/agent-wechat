@@ -334,3 +334,72 @@ test("quoted author labels come from the reply and disappear on recall", () => {
   assert.equal(embeddedQuotePreview({ ...reply, quote: { ...reply.quote, state: "recalled" } }).senderName, undefined);
   assert.equal(embeddedQuotePreview({ ...reply, recall: {} }).senderName, undefined);
 });
+
+test("embedded quote summaries render structured labels instead of English body markers", () => {
+  const contactReply = {
+    ...parent,
+    quote: {
+      ...parent.quote,
+      type: 66,
+      state: "embedded",
+      embeddedText: "[Shared contact]\nChen",
+      embeddedSummary: {
+        kind: "contact_card",
+        cardKind: "wecom",
+        nickname: "Chen",
+        organization: "Acme Corp",
+      },
+    },
+  };
+  assert.equal(
+    embeddedQuotePreview(contactReply).text,
+    "[WeCom contact card] Chen (Acme Corp)",
+  );
+  const transferReply = {
+    ...parent,
+    quote: {
+      ...parent.quote,
+      type: 49,
+      appMessageType: 2000,
+      direction: "incoming",
+      state: "embedded",
+      embeddedText: "[Transfer]\n¥0.01 · Pending",
+      embeddedSummary: {
+        kind: "transfer",
+        status: "pending",
+        amountText: "¥0.01",
+        isGroup: false,
+      },
+    },
+  };
+  assert.equal(
+    embeddedQuotePreview(transferReply).text,
+    "[Transfer] ¥0.01 · Pending confirmation",
+  );
+  const liveReply = {
+    ...parent,
+    quote: {
+      ...parent.quote,
+      type: 49,
+      appMessageType: 63,
+      state: "embedded",
+      embeddedSummary: {
+        kind: "channels_live",
+        hostName: "Studio Live",
+        title: "Acoustic set",
+      },
+    },
+  };
+  assert.equal(
+    embeddedQuotePreview(liveReply).text,
+    "[Channels Live] Studio Live’s Live Stream",
+  );
+  assert.equal(
+    quotedText({
+      type: 49,
+      appMessageType: 2001,
+      summary: { kind: "red_packet", scene: "ordinary", status: "unknown", greeting: "Best wishes!" },
+    }),
+    "[Red Packet] Best wishes!",
+  );
+});

@@ -30,7 +30,7 @@ export function MessageActions({
   const composer = useReply();
   const presentation = messagePresentation(message);
   const copyable =
-    ["text", "reply", "forwarded", "link"].includes(presentation) &&
+    ["text", "reply", "forwarded", "link", "summary"].includes(presentation) &&
     !!message.body;
   const photo = [3, 43].includes(message.type) && !message.recall && gallery;
   const sticker = message.type === 47 && !message.recall && connection.session.snapshot().capabilities.stickers===true;

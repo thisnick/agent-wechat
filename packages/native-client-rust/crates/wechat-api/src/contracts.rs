@@ -61,6 +61,12 @@ pub struct NativeMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub location: Option<wechat_core::LocationCard>,
+    /// Structured read-only summary for supported rich message types. Currently emitted for basic
+    /// contact cards (`42`) and passive notices (`49/17`, `49/74`, `49/87`); additional variants
+    /// in `MessageSummary` are reserved for follow-up parsers. Omitted for other messages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub summary: Option<wechat_core::MessageSummary>,
     /// Recall details. Present only when the message was recalled, in which case `body` is
     /// `[Message recalled]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -151,6 +157,11 @@ pub struct NativeQuoteReference {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub embedded_sticker: Option<bool>,
+    /// Structured read-only summary of the quoted message when carried inside the reply. Omitted
+    /// otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub embedded_summary: Option<wechat_core::MessageSummary>,
 }
 /// A chat in the chat list: a direct chat, a group or a built-in chat such as File Transfer.
 /// Summaries come from saved history and are not refreshed from WeChat.
@@ -224,6 +235,10 @@ pub struct NativeThreadMessage {
     /// Plain-text preview of up to 160 characters. Media messages use labels such as Photo and
     /// Sticker, and a recalled message shows its recall notice.
     pub text: String,
+    /// Structured read-only summary of the latest message when available. Omitted otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub summary: Option<wechat_core::MessageSummary>,
     /// When the message was created, as an RFC 3339 time. Null when unknown.
     pub created_at: Option<String>,
 }
@@ -786,6 +801,15 @@ pub fn typescript() -> String {
         wechat_core::LinkCard::decl(),
         wechat_core::LocationCoordinateSystem::decl(),
         wechat_core::LocationCard::decl(),
+        wechat_core::ContactCardKind::decl(),
+        wechat_core::CallMedia::decl(),
+        wechat_core::CallOutcome::decl(),
+        wechat_core::ChannelsLiveStatus::decl(),
+        wechat_core::TransferStatus::decl(),
+        wechat_core::RedPacketScene::decl(),
+        wechat_core::RedPacketStatus::decl(),
+        wechat_core::SplitBillInvolvement::decl(),
+        wechat_core::MessageSummary::decl(),
         NativeRecallInfo::decl(),
         NativeMessage::decl(),
         wechat_core::PeerCategory::decl(),

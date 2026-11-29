@@ -15,6 +15,7 @@ import type { ResolvedWeChatAccount } from "./types.ts";
 import { nativeOutboundDelivery, type NativeOutboundDelivery } from "./native-send.ts";
 import { nativeRecallInfo } from "./native-recall-state.ts";
 import { renderEmbeddedQuote } from "./native-quote.ts";
+import { formatNativeSummary } from "./native-summary.ts";
 
 function kind(type: number): WeChatAttachment["kind"] | undefined {
   return type === 3 || type === 47 ? "image" : type === 34 ? "audio" : type === 43 ? "video" : type === 49 ? "file" : undefined;
@@ -198,6 +199,7 @@ async function prepareNativeAttachmentInput(params: NativePrepareMediaParams): P
   const authorize = async () => { guard(); await params.beforeMediaAccess?.(); guard(); };
   if (message.type === 49 && message.appMessageType === 57) return prepareNativeQuote(params);
   if (message.type === 48) return { body: message.location && message.body ? message.body.slice(0, 32768) : "[Location unavailable]", pending: false };
+  if (message.summary) return { body: formatNativeSummary(message.summary, message.body).slice(0, 32768), pending: false };
   if (message.type === 49 && [1, 17, 74, 87].includes(message.appMessageType ?? 0)) return { body: message.body?.slice(0, 32768) || "[Shared text unavailable]", pending: false };
   if (message.type === 49 && (message.appMessageType === 19 || (message.appMessageType === 40 && message.body?.trim()))) return { body: message.body?.slice(0, 65536) || "[Forwarded chat history unavailable]", pending: false };
   if (message.type === 49 && message.appMessageType === 51 && message.link && params.channelsVideo && (params.quality ?? "best") !== "thumbnail") {

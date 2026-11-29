@@ -6,7 +6,9 @@ pub(crate) struct AppMessage {
     pub subtype: i32,
     pub title: Option<String>,
     pub text: Option<String>,
+    pub summary: Option<crate::MessageSummary>,
     pub reference: Option<(String, i32)>,
+    pub reference_is_group: bool,
     pub embedded: Option<String>,
     pub sender_id: Option<String>,
     pub sender_name: Option<String>,
@@ -38,52 +40,7 @@ pub(crate) fn leaf(node: roxmltree::Node<'_, '_>) -> Option<String> {
 
 /// A small readable view of the supported attribute-only shared-contact form.
 pub(crate) fn contact_card_text(content: &str) -> Option<String> {
-    if content.len() > 128 * 1024
-        || content.to_ascii_uppercase().contains("<!DOCTYPE")
-        || content.to_ascii_uppercase().contains("<!ENTITY")
-    {
-        return None;
-    }
-    let doc = roxmltree::Document::parse_with_options(
-        content,
-        roxmltree::ParsingOptions {
-            allow_dtd: false,
-            nodes_limit: 4096,
-            ..Default::default()
-        },
-    )
-    .ok()?;
-    let root = doc.root_element();
-    if root.tag_name().name() != "msg"
-        || root.tag_name().namespace().is_some()
-        || root
-            .children()
-            .any(|n| n.is_element() || n.text().is_some_and(|s| !s.trim().is_empty()))
-        || root.attributes().any(|a| a.namespace().is_some())
-    {
-        return None;
-    }
-    let username = root.attribute("username")?;
-    if username.is_empty()
-        || username.len() > 256
-        || username
-            .chars()
-            .any(|c| c.is_control() || c.is_whitespace())
-    {
-        return None;
-    }
-    let nickname = root.attribute("nickname").unwrap_or("");
-    if nickname.len() > 4096 || nickname.chars().any(char::is_control) {
-        return None;
-    }
-    Some(format!(
-        "[Shared contact]\n{}",
-        if nickname.trim().is_empty() {
-            username
-        } else {
-            nickname
-        }
-    ))
+    crate::message_summary::parse_basic_contact_card(content).map(|summary| summary.fallback_body())
 }
 
 fn forwarded_summary(app: roxmltree::Node<'_, '_>) -> Option<String> {
@@ -133,12 +90,22 @@ fn forwarded_summary(app: roxmltree::Node<'_, '_>) -> Option<String> {
     summary(doc.root_element()).or_else(|| crate::links::text(app, "des", 16384))
 }
 pub(crate) fn app_message(content: &str) -> Option<AppMessage> {
+    app_message_with_context(content, None, None, false)
+}
+
+pub(crate) fn app_message_with_context(
+    content: &str,
+    own: Option<&str>,
+    outgoing: Option<bool>,
+    is_group: bool,
+) -> Option<AppMessage> {
     if content.len() > 256 * 1024
         || content.to_ascii_uppercase().contains("<!DOCTYPE")
         || content.to_ascii_uppercase().contains("<!ENTITY")
     {
         return None;
     }
+    let content = content.trim_start();
     let doc = roxmltree::Document::parse_with_options(
         content,
         roxmltree::ParsingOptions {
@@ -167,22 +134,21 @@ pub(crate) fn app_message(content: &str) -> Option<AppMessage> {
     let title = child(app, "title")
         .and_then(leaf)
         .filter(|s| s.len() <= 16384 && !s.contains('\0'));
+    let summary = crate::message_summary::parse_app_notice_summary(app, subtype, title.as_deref())
+        .or_else(|| {
+            crate::message_summary::parse_extended_app_summary(
+                app,
+                subtype,
+                title.as_deref(),
+                own,
+                outgoing,
+                is_group,
+            )
+        });
     let text = match subtype {
         1 | 57 => title.clone(),
         19 => forwarded_summary(app),
-        // Supplied notice text only; this does not join live-location sharing.
-        17 => crate::links::text(app, "title", 16384)
-            .map(|title| format!("[Location sharing notice]\n{title}")),
-        // A retained notice does not establish the current transfer state.
-        74 => title
-            .as_ref()
-            .filter(|title| !title.trim().is_empty())
-            .map(|title| format!("[File upload notice]\n{title}")),
-        // The companion announcement field contains editor HTML. Read only
-        // the plain-text field rather than exposing that document as markup.
-        87 => crate::links::text(app, "textannouncement", 16384)
-            .map(|text| format!("[Group announcement]\n{text}")),
-        _ => None,
+        _ => summary.as_ref().map(|item| item.fallback_body()),
     };
     let reference = (|| {
         let reference = child(app, "refermsg")?;
@@ -201,13 +167,18 @@ pub(crate) fn app_message(content: &str) -> Option<AppMessage> {
         }
         Some((id.into(), kind))
     })();
+    let reference_is_group = child(app, "refermsg")
+        .and_then(|r| child(r, "fromusr").and_then(leaf))
+        .is_some_and(|from| from.ends_with("@chatroom") || from.ends_with("@im.chatroom"));
     Some(AppMessage {
         subtype,
         link: crate::links::parse(app, subtype),
         sticker: crate::stickers::parse(app, subtype),
         title,
         text,
+        summary,
         reference,
+        reference_is_group,
         embedded: child(app, "refermsg")
             .and_then(|r| child(r, "content"))
             .and_then(leaf)
@@ -299,11 +270,29 @@ pub(crate) fn embedded_quote(app: &AppMessage, own: Option<&str>) -> Option<Valu
         return None;
     }
     let (server, kind) = app.reference.as_ref()?;
+    let outgoing = app
+        .sender_id
+        .as_deref()
+        .zip(own)
+        .map(|(sender, own)| sender == own);
     let card = (*kind == 49)
-        .then(|| app_message(embedded_content(app)?))
+        .then(|| {
+            app_message_with_context(
+                embedded_content(app)?,
+                own,
+                outgoing,
+                app.reference_is_group,
+            )
+        })
         .flatten();
-    let text = if *kind == 42 {
-        embedded_content(app).and_then(contact_card_text)
+    let non_app_summary = embedded_content(app)
+        .and_then(|content| crate::message_summary::parse_quoted_non_app_summary(*kind, content));
+    let app_summary = card
+        .as_ref()
+        .and_then(|card| (card.subtype != 17).then(|| card.summary.clone()).flatten());
+    let embedded_summary = non_app_summary.or(app_summary);
+    let text = if let Some(summary) = &embedded_summary {
+        Some(summary.fallback_body())
     } else if *kind == 48 {
         embedded_content(app)
             .and_then(crate::locations::parse)
@@ -312,7 +301,7 @@ pub(crate) fn embedded_quote(app: &AppMessage, own: Option<&str>) -> Option<Valu
         app.embedded.clone()
     } else {
         card.as_ref().and_then(|card| match card.subtype {
-            1 | 74 | 87 => card.text.clone(),
+            1 => card.text.clone(),
             3..=5 | 51 => card.link.as_ref().map(|link| link.body()),
             6 | 57 => card.title.clone(),
             19 => card.text.clone(),
@@ -324,21 +313,24 @@ pub(crate) fn embedded_quote(app: &AppMessage, own: Option<&str>) -> Option<Valu
     let sticker = (*kind == 47
         && embedded_content(app).is_some_and(crate::stickers::is_ordinary_or_tp))
         || card.as_ref().is_some_and(|c| c.sticker.is_some());
-    let supported = matches!(*kind, 1 | 3 | 42 | 47 | 48)
+    let supported = matches!(*kind, 1 | 3 | 47 | 48)
+        || crate::message_summary::is_supported_quoted_contact_card_type(*kind)
+        || embedded_summary.is_some()
         || sticker
-        || card
-            .as_ref()
-            .is_some_and(|c| matches!(c.subtype, 1 | 3..=5 | 19 | 51 | 74 | 87));
+        || card.as_ref().is_some_and(|c| {
+            matches!(c.subtype, 1 | 3..=5 | 19 | 51 | 74 | 87)
+                || crate::message_summary::is_supported_extended_quoted_app_subtype(c.subtype)
+        });
     let state = if !supported {
         "unsupported"
-    } else if text.is_some() || image || sticker {
+    } else if text.is_some() || embedded_summary.is_some() || image || sticker {
         "embedded"
     } else {
         "missing"
     };
     let mut quote = json!({"serverId":server,"type":kind,"state":state,
-        "senderId":app.sender_id,"direction":app.sender_id.as_deref().zip(own)
-            .map(|(sender, own)| if sender == own { "outgoing" } else { "incoming" }),
+        "senderId":app.sender_id,"direction":outgoing
+            .map(|out| if out { "outgoing" } else { "incoming" }),
         "appMessageType":card.as_ref().map(|c| c.subtype),
         "embeddedText":text,"embeddedImage":image});
     if let Some(name) = &app.sender_name {
@@ -350,24 +342,33 @@ pub(crate) fn embedded_quote(app: &AppMessage, own: Option<&str>) -> Option<Valu
     if let Some(link) = card.as_ref().and_then(|c| c.link.as_ref()) {
         quote["embeddedLink"] = json!(&link.card);
     }
+    if let Some(summary) = &embedded_summary {
+        quote["embeddedSummary"] = json!(summary);
+    }
     Some(quote)
 }
 
 pub(crate) fn message_app(msg: &wechat_profile::Message) -> Option<AppMessage> {
+    message_app_for(msg, None)
+}
+
+pub(crate) fn message_app_for(
+    msg: &wechat_profile::Message,
+    own: Option<&str>,
+) -> Option<AppMessage> {
     if msg.message_type != 49 {
         return None;
     }
-    let mut text = msg.content.text.as_deref()?;
-    if msg
+    let is_group = msg
         .peer
         .as_deref()
-        .is_some_and(|s| s.ends_with("@chatroom") || s.ends_with("@im.chatroom"))
-    {
-        if let Some(sender) = &msg.sender {
-            text = text.strip_prefix(&format!("{sender}:\n")).unwrap_or(text);
-        }
-    }
-    let parsed = app_message(text)?;
+        .is_some_and(|s| s.ends_with("@chatroom") || s.ends_with("@im.chatroom"));
+    let text = crate::message_summary::strip_group_sender_prefix(
+        msg.peer.as_deref(),
+        msg.sender.as_deref(),
+        msg.content.text.as_deref()?,
+    );
+    let parsed = app_message_with_context(text, own, msg.outgoing, is_group)?;
     let stored = msg.local_type.parse::<u64>().ok()? >> 32;
     (stored == 0 || stored == parsed.subtype as u64).then_some(parsed)
 }
@@ -506,6 +507,10 @@ mod tests {
             assert_eq!(quote["state"], "embedded");
             assert!(quote["embeddedText"].as_str().unwrap().contains(excerpt));
             assert!(!quote["embeddedText"].as_str().unwrap().contains("<msg"));
+            if kind == 42 {
+                assert_eq!(quote["embeddedSummary"]["kind"], "contact_card");
+                assert_eq!(quote["embeddedSummary"]["nickname"], "Shared & contact");
+            }
         }
     }
 
@@ -543,6 +548,14 @@ mod tests {
             assert_eq!(quote["appMessageType"], subtype);
             assert_eq!(quote["state"], "embedded");
             assert_eq!(quote["embeddedText"], expected);
+            assert_eq!(
+                quote["embeddedSummary"]["kind"],
+                if subtype == 74 {
+                    "file_upload"
+                } else {
+                    "group_announcement"
+                }
+            );
             assert!(!quote.to_string().contains("private-"));
         }
         for field in [

@@ -1,0 +1,119 @@
+import type { MessageSummary } from "@agent-wechat/shared";
+
+function formatDuration(seconds: number): string {
+  const whole = Math.max(0, Math.floor(seconds));
+  const hrs = Math.floor(whole / 3600);
+  const mins = Math.floor((whole % 3600) / 60);
+  const secs = whole % 60;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return hrs > 0 ? `${pad(hrs)}:${pad(mins)}:${pad(secs)}` : `${pad(mins)}:${pad(secs)}`;
+}
+
+const CALL_OUTCOMES: Record<string, string> = {
+  connected: "Duration",
+  not_connected: "Not connected",
+  canceled: "Canceled",
+  canceled_by_peer: "Canceled by other user",
+  declined: "Declined",
+  declined_by_peer: "Declined by other user",
+  busy: "Line busy",
+  busy_peer: "Line busy",
+  not_answered: "Not answered",
+  not_answered_by_peer: "Not answered",
+  answered_elsewhere: "Already answered on another device",
+  declined_elsewhere: "Declined on another device",
+  ended: "Call ended",
+  unsupported_by_peer: "Other user cannot accept calls",
+};
+
+const KNOWN_SUMMARY_KINDS = new Set<string>([
+  "contact_card",
+  "call",
+  "note",
+  "mini_program",
+  "channels_live",
+  "transfer",
+  "red_packet",
+  "split_bill",
+  "location_sharing",
+  "file_upload",
+  "group_announcement",
+]);
+
+export function isKnownNativeSummary(summary: MessageSummary | null | undefined): summary is MessageSummary {
+  return !!summary && KNOWN_SUMMARY_KINDS.has(summary.kind);
+}
+
+export function summaryQuoteLabel(summary: MessageSummary): string {
+  switch (summary.kind) {
+    case "contact_card": return "contact card";
+    case "call": return summary.media === "video" ? "video call" : summary.media === "voice" ? "voice call" : "call";
+    case "note": return "note";
+    case "mini_program": return "Mini Program";
+    case "channels_live": return "Channels Live";
+    case "transfer": return "transfer";
+    case "red_packet": return "red packet";
+    case "split_bill": return "split bill";
+    case "location_sharing": return "location sharing notice";
+    case "file_upload": return "file upload notice";
+    case "group_announcement": return "group announcement";
+    default: return "message";
+  }
+}
+
+export function formatNativeSummary(summary: MessageSummary, fallback?: string | null): string {
+  switch (summary.kind) {
+    case "contact_card": {
+      const kindLabel = summary.cardKind === "official_account" ? "Official Account"
+        : summary.cardKind === "wecom" ? "WeCom"
+        : summary.cardKind === "customer_support" ? "Customer Support"
+        : summary.cardKind === "photo_account" ? "Photo Account"
+        : "Personal";
+      const name = summary.nickname?.trim() || summary.username?.trim() || "Unknown";
+      const extra = [summary.organization?.trim(), summary.certInfo?.trim()].filter(Boolean).join(" · ");
+      return `[Contact card (${kindLabel})] ${name}${extra ? ` (${extra})` : ""}`;
+    }
+    case "call": {
+      const header = summary.media === "video" ? "Video call" : summary.media === "voice" ? "Voice call" : "Call";
+      if (summary.displayText?.trim()) return `[${header}] ${summary.displayText.trim()}`;
+      const duration = summary.durationSeconds && summary.durationSeconds > 0 ? formatDuration(summary.durationSeconds) : null;
+      const outcome = summary.outcome ? CALL_OUTCOMES[summary.outcome] : undefined;
+      if (outcome && duration && (summary.outcome === "connected" || summary.outcome === "ended")) {
+        return `[${header}] ${outcome} ${duration}`;
+      }
+      if (outcome) return `[${header}] ${outcome}`;
+      if (duration) return `[${header}] Duration ${duration}`;
+      return `[${header}]`;
+    }
+    case "note":
+      return ["[Note]", summary.title?.trim(), summary.excerpt?.trim()].filter(Boolean).join("\n");
+    case "mini_program": {
+      const tag = summary.isProfileCard ? "[Mini Program card]" : summary.appName?.trim() ? `[Mini Program · ${summary.appName.trim()}]` : "[Mini Program]";
+      return [tag, summary.title?.trim(), summary.description?.trim()].filter(Boolean).join("\n");
+    }
+    case "channels_live": {
+      const tag = summary.hostName?.trim() ? `[Channels Live · ${summary.hostName.trim()}]` : "[Channels Live]";
+      return [tag, summary.title?.trim()].filter(Boolean).join("\n");
+    }
+    case "transfer": {
+      const detail = [summary.amountText?.trim(), summary.memo?.trim()].filter(Boolean).join(" — ");
+      return `[WeChat Transfer (${summary.status})${detail ? `: ${detail}` : ""}; read-only, cannot accept or reject]`;
+    }
+    case "red_packet": {
+      const detail = summary.greeting?.trim();
+      return `[WeChat Red Packet (${summary.status})${detail ? `: ${detail}` : ""}; read-only, cannot open]`;
+    }
+    case "split_bill": {
+      const detail = summary.title?.trim();
+      return `[Split Bill (${summary.involvement})${detail ? `: ${detail}` : ""}; read-only]`;
+    }
+    case "location_sharing":
+      return summary.title?.trim() ? `[Location sharing notice]\n${summary.title.trim()}` : "[Location sharing notice]";
+    case "file_upload":
+      return summary.filename?.trim() ? `[File upload notice]\n${summary.filename.trim()}` : "[File upload notice]";
+    case "group_announcement":
+      return `[Group announcement]\n${summary.text}`;
+    default:
+      return fallback?.trim() || "[Message]";
+  }
+}

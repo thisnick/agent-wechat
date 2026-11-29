@@ -314,19 +314,11 @@ pub(crate) fn normalized_message(
         }
     }
     let created = chrono::DateTime::from_timestamp(msg.create_time, 0).map(|d| d.to_rfc3339());
-    let app = crate::quotes::message_app(&msg);
+    let app = crate::quotes::message_app_for(&msg, own);
     let location = crate::locations::message_location(&msg);
-    if msg.message_type == 42 {
-        let content = msg.content.text.as_deref().unwrap_or("");
-        let content = if thread.as_deref().is_some_and(|s| s.ends_with("@chatroom")) {
-            msg.sender
-                .as_ref()
-                .and_then(|sender| content.strip_prefix(&format!("{sender}:\n")))
-                .unwrap_or(content)
-        } else {
-            content
-        };
-        text = crate::quotes::contact_card_text(content);
+    let mut summary = crate::message_summary::parse_non_app_message_summary(&msg, own);
+    if let Some(item) = &summary {
+        text = Some(item.fallback_body());
     }
     if let Some(location) = &location {
         text = Some(location.body());
@@ -355,6 +347,9 @@ pub(crate) fn normalized_message(
     if let Some(parsed) = parsed_link {
         text = Some(parsed.body());
     }
+    if let Some(app_summary) = app.as_ref().and_then(|a| a.summary.as_ref()) {
+        summary = Some(app_summary.clone());
+    }
     if let Some(body) = app.as_ref().and_then(|a| a.text.as_ref()) {
         text = Some(body.clone());
     }
@@ -374,6 +369,9 @@ pub(crate) fn normalized_message(
     let mut value = json!({"id":message_id(&msg.id)?,"accountId":account,"threadId":thread,"peerId":thread,"serverId":msg.server_message_id,"senderId":sender,"direction":direction,"type":msg.message_type,"appMessageType":app_type,"quote":quote,"link":link,"body":text,"createdAt":created,"mentions":mentions(msg.source.text.as_deref(),own),"media":[],"version":generation,"projection":"official-profile"});
     if let Some(location) = location {
         value["location"] = serde_json::to_value(location)?;
+    }
+    if let Some(summary) = summary {
+        value["summary"] = serde_json::to_value(summary)?;
     }
     Ok(value)
 }
@@ -485,5 +483,49 @@ mod tests {
             local_id: "18446744073709551615".into(),
         };
         assert_eq!(source_message_id(&message_id(&id).unwrap()).unwrap(), id);
+    }
+
+    #[test]
+    fn active_group_contact_cards_emit_summary_and_fallback_body() {
+        use wechat_profile::{DecodeState, DecodedField, Message};
+        for (peer, sender) in [
+            ("room@chatroom", "wxid_sender"),
+            ("room@im.chatroom", "sender@openim"),
+        ] {
+            let msg = Message {
+                id: SourceMessageId {
+                    database: "message/message_0.db".into(),
+                    table: "Msg_synthetic".into(),
+                    local_id: "1".into(),
+                },
+                server_message_id: Some("100".into()),
+                server_id_signed: None,
+                peer: Some(peer.into()),
+                sender: Some(sender.into()),
+                outgoing: Some(false),
+                message_type: 42,
+                local_type: "42".into(),
+                create_time: 1_700_000_000,
+                sort_seq: None,
+                content: DecodedField {
+                    text: Some(format!(
+                        "{sender}:\n<msg username='wxid_card' nickname='Alice'/>"
+                    )),
+                    state: DecodeState::Utf8,
+                    compression_flag: None,
+                },
+                source: DecodedField {
+                    text: None,
+                    state: DecodeState::Null,
+                    compression_flag: None,
+                },
+                raw_fields: Default::default(),
+            };
+            let normalized = normalized_message("acct", msg, Some("wxid_self"), "gen1").unwrap();
+            assert_eq!(normalized["body"], "[Shared contact]\nAlice");
+            assert_eq!(normalized["summary"]["kind"], "contact_card");
+            assert_eq!(normalized["summary"]["nickname"], "Alice");
+            assert_eq!(normalized["summary"]["username"], "wxid_card");
+        }
     }
 }

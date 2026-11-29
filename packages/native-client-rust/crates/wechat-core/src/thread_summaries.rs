@@ -100,11 +100,18 @@ impl Core {
 fn message_summary(message: &Value, sender_name: Option<&str>) -> Value {
     let kind = message["type"].as_i64().unwrap_or(0);
     let app = message["appMessageType"].as_i64();
+    let structured = (!message["recall"].is_object())
+        .then(|| serde_json::from_value::<crate::MessageSummary>(message["summary"].clone()).ok())
+        .flatten();
+    let owned_text: Option<String>;
     let text = if message["recall"].is_object() {
         message["recall"]["replacementText"]
             .as_str()
             .filter(|text| !text.is_empty())
             .unwrap_or("Message recalled")
+    } else if let Some(summary) = &structured {
+        owned_text = Some(summary.fallback_thread_text());
+        owned_text.as_deref().unwrap_or("Message")
     } else {
         match (kind, app) {
             (1, _) | (49, Some(1 | 17 | 57 | 74 | 87)) => {
@@ -112,9 +119,11 @@ fn message_summary(message: &Value, sender_name: Option<&str>) -> Value {
             }
             (3, _) => "Photo",
             (34, _) => "Voice message",
+            (42 | 66 | 67, _) => "Shared contact",
             (43 | 62, _) => "Video",
             (47, _) | (49, Some(8)) => "Sticker",
             (48, _) => "Location",
+            (50, _) => "Call",
             (49, Some(6)) => "File",
             (49, Some(19)) => "Chat history",
             (49, Some(40))
@@ -149,11 +158,17 @@ fn message_summary(message: &Value, sender_name: Option<&str>) -> Value {
         text = "Message".into();
     }
     let sender_name = message["senderId"].as_str().and(sender_name);
-    json!({
+    let mut out = json!({
         "id":message["id"],"senderId":message["senderId"],"senderName":sender_name,
         "direction":message["direction"],"type":message["type"],
         "text":text,"createdAt":message["createdAt"]
-    })
+    });
+    if let Some(summary) = structured {
+        if let Ok(value) = serde_json::to_value(summary.bounded_for_thread_preview()) {
+            out["summary"] = value;
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -299,5 +314,37 @@ mod tests {
             message["type"] = json!(kind);
             assert_eq!(message_summary(&message, None)["text"], expected);
         }
+    }
+
+    #[test]
+    fn recall_omits_summary_and_active_summary_is_bounded_on_thread_previews() {
+        let huge_text = "x".repeat(400);
+        let active = json!({
+            "id": "m87",
+            "type": 49,
+            "appMessageType": 87,
+            "body": format!("[Group announcement]\n{huge_text}"),
+            "summary": { "kind": "group_announcement", "text": huge_text },
+            "senderId": "wxid_alice",
+            "direction": "incoming"
+        });
+        let preview = message_summary(&active, Some("Alice"));
+        assert_eq!(
+            preview["summary"]["text"].as_str().unwrap().chars().count(),
+            240
+        );
+
+        let recalled = json!({
+            "id": "m87",
+            "type": 10000,
+            "body": "[Message recalled]",
+            "summary": { "kind": "group_announcement", "text": "secret" },
+            "recall": { "replacementText": "Alice recalled a message" },
+            "senderId": "wxid_alice",
+            "direction": "incoming"
+        });
+        let recalled_preview = message_summary(&recalled, Some("Alice"));
+        assert_eq!(recalled_preview["text"], "Alice recalled a message");
+        assert!(recalled_preview.get("summary").is_none());
     }
 }

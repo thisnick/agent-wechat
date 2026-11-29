@@ -1206,7 +1206,12 @@ embeddedLink?: LinkCard,
 /**
  * True when the quoted message is a sticker. Omitted otherwise.
  */
-embeddedSticker?: boolean, };
+embeddedSticker?: boolean,
+/**
+ * Structured read-only summary of the quoted message when carried inside the reply. Omitted
+ * otherwise.
+ */
+embeddedSummary?: MessageSummary, };
 export type LinkCard = {
 /**
  * Card title. Null when there is none.
@@ -1266,6 +1271,159 @@ poiId: string | null,
  * as sent.
  */
 coordinateSystem: LocationCoordinateSystem, };
+export type ContactCardKind = "personal" | "official_account" | "wecom" | "customer_support" | "photo_account";
+export type CallMedia = "video" | "voice" | "unknown";
+export type CallOutcome = "connected" | "not_connected" | "canceled" | "canceled_by_peer" | "declined" | "declined_by_peer" | "busy" | "busy_peer" | "not_answered" | "not_answered_by_peer" | "answered_elsewhere" | "declined_elsewhere" | "ended" | "unsupported_by_peer" | "unknown";
+export type ChannelsLiveStatus = "live" | "ended" | "unknown";
+export type TransferStatus = "pending" | "pending_delayed" | "accepted" | "accepted_delayed" | "rejected" | "expired" | "unknown";
+export type RedPacketScene = "ordinary" | "enterprise" | "other";
+export type RedPacketStatus = "unopened" | "opened" | "all_opened" | "expired" | "unknown";
+export type SplitBillInvolvement = "creator" | "payer" | "not_involved" | "unknown";
+export type MessageSummary = { "kind": "contact_card",
+/**
+ * Category of the shared contact card.
+ */
+cardKind: ContactCardKind,
+/**
+ * Display name on the contact card. Omitted when absent.
+ */
+nickname?: string,
+/**
+ * Contact username carried on the card. Omitted when absent.
+ */
+username?: string,
+/**
+ * Public WeChat alias carried on the card. Omitted when absent.
+ */
+alias?: string,
+/**
+ * Organization or company description for a WeCom contact card. Omitted when absent.
+ */
+organization?: string,
+/**
+ * True when Official Account verification flags are set on the card. Omitted otherwise.
+ */
+verified?: boolean,
+/**
+ * Certification description carried on an Official Account card. Omitted when absent.
+ */
+certInfo?: string, } | { "kind": "call",
+/**
+ * Whether the call record represents a video or voice call.
+ */
+media: CallMedia,
+/**
+ * Server-supplied or locally saved call bubble text. When present, official clients show this verbatim.
+ */
+displayText?: string,
+/**
+ * Structured call outcome parsed from local wording metadata, when available.
+ */
+outcome?: CallOutcome,
+/**
+ * Call duration in whole seconds when recorded and greater than zero.
+ */
+durationSeconds?: number, } | { "kind": "note",
+/**
+ * Note title when present.
+ */
+title?: string,
+/**
+ * Short plain-text excerpt of the note when present.
+ */
+excerpt?: string, } | { "kind": "mini_program",
+/**
+ * Card title when present.
+ */
+title?: string,
+/**
+ * Card description when present and distinct from the title.
+ */
+description?: string,
+/**
+ * Mini Program display name when present.
+ */
+appName?: string,
+/**
+ * True when subtype 33 carries a Mini Program profile card instead of a page share.
+ */
+isProfileCard: boolean, } | { "kind": "channels_live",
+/**
+ * Stream title or description when present.
+ */
+title?: string,
+/**
+ * Host or channel display name when present.
+ */
+hostName?: string,
+/**
+ * Live status reported on the card when known.
+ */
+liveStatus?: ChannelsLiveStatus, } | { "kind": "transfer",
+/**
+ * Status recorded on this transfer message row.
+ */
+status: TransferStatus,
+/**
+ * Formatted transfer amount text as stored by WeChat, such as `￥0.01`. Omitted when absent.
+ */
+amountText?: string,
+/**
+ * Transfer note or memo supplied by the sender. Omitted when empty.
+ */
+memo?: string,
+/**
+ * True when the transfer belongs to a group chat.
+ */
+isGroup: boolean,
+/**
+ * Payer username when explicitly carried on the transfer payload.
+ */
+payerId?: string,
+/**
+ * Targeted recipient username when explicitly carried on the transfer payload.
+ */
+recipientId?: string, } | { "kind": "red_packet",
+/**
+ * Scene category of the red packet.
+ */
+scene: RedPacketScene,
+/**
+ * Known status of the red packet; `unknown` when the stored row does not establish claim state.
+ */
+status: RedPacketStatus,
+/**
+ * Greeting or title displayed on the red packet. Omitted when absent.
+ */
+greeting?: string,
+/**
+ * Secondary prompt text carried on the red packet. Omitted when absent.
+ */
+description?: string,
+/**
+ * Exclusive recipient username for targeted group red packets. Omitted when absent.
+ */
+recipientId?: string, } | { "kind": "split_bill",
+/**
+ * Split-bill title or note when present.
+ */
+title?: string,
+/**
+ * Whether this account created or owes payment on the split bill.
+ */
+involvement: SplitBillInvolvement, } | { "kind": "location_sharing",
+/**
+ * Supplied notice title when present.
+ */
+title?: string, } | { "kind": "file_upload",
+/**
+ * Supplied filename when present.
+ */
+filename?: string, } | { "kind": "group_announcement",
+/**
+ * Plain-text announcement body.
+ */
+text: string, };
 export type NativeRecallInfo = {
 /**
  * When the daemon first saw the recall, as an RFC 3339 time.
@@ -1325,6 +1483,12 @@ link?: LinkCard,
  * Pin details when the message is a static location. Omitted for other messages.
  */
 location?: LocationCard,
+/**
+ * Structured read-only summary for supported rich message types. Currently emitted for basic
+ * contact cards (`42`) and passive notices (`49/17`, `49/74`, `49/87`); additional variants
+ * in `MessageSummary` are reserved for follow-up parsers. Omitted for other messages.
+ */
+summary?: MessageSummary,
 /**
  * Recall details. Present only when the message was recalled, in which case `body` is
  * `[Message recalled]`.
@@ -1499,6 +1663,10 @@ type: number,
  * Sticker, and a recalled message shows its recall notice.
  */
 text: string,
+/**
+ * Structured read-only summary of the latest message when available. Omitted otherwise.
+ */
+summary?: MessageSummary,
 /**
  * When the message was created, as an RFC 3339 time. Null when unknown.
  */

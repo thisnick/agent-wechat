@@ -137,6 +137,34 @@ test("recall markers override every body and content renderer", () => {
     }),
     "recalled"
   );
+  assert.equal(
+    messagePresentation({
+      type: 42,
+      body: "[Shared contact]\nAlice",
+      summary: { kind: "contact_card", cardKind: "personal", nickname: "Alice" },
+      recall: { observedAt: "now" },
+    }),
+    "recalled"
+  );
+});
+
+test("typed message summaries render via summary presentation and never linkify", () => {
+  const summaries = [
+    { type: 42, body: "[Shared contact]\nhttps://example.com", summary: { kind: "contact_card", cardKind: "personal", nickname: "https://example.com" } },
+    { type: 66, body: "[Shared contact]\nChen", summary: { kind: "contact_card", cardKind: "wecom", nickname: "Chen", organization: "Acme" } },
+    { type: 50, body: "[Video call]\nDuration 01:02", summary: { kind: "call", media: "video", outcome: "connected", durationSeconds: 62 } },
+    { type: 49, appMessageType: 2000, body: "[Transfer]\n¥0.01 · Pending", summary: { kind: "transfer", status: "pending", amountText: "¥0.01", isGroup: false } },
+    { type: 49, appMessageType: 2001, body: "[Red Packet]\nBest wishes", summary: { kind: "red_packet", scene: "ordinary", status: "unknown", greeting: "Best wishes" } },
+    { type: 49, appMessageType: 33, body: "[Mini Program]\nCoffee", summary: { kind: "mini_program", title: "Coffee", isProfileCard: false } },
+    { type: 49, appMessageType: 24, body: "[Note]\nChecklist", summary: { kind: "note", title: "Checklist" } },
+    { type: 49, appMessageType: 63, body: "[Channels Live]\nHost", summary: { kind: "channels_live", hostName: "Host" } },
+  ];
+  for (const msg of summaries) {
+    assert.equal(messagePresentation(msg), "summary");
+    assert.equal(textMessageLink(msg), null);
+  }
+  assert.equal(messagePresentation({ type: 11000, body: "" }), "unsupported");
+  assert.equal(messagePresentation({ type: 49, appMessageType: 2003, body: null }), "unsupported");
 });
 
 test("recall wording preserves the server notice independently of the original author", () => {

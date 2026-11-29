@@ -17,7 +17,10 @@ import { Aside } from '@astrojs/starlight/components';
 | Forwarded chat | Readable list of who said what | Same text |
 | Link card (article, music, video) | Title, description, URL, source, optional thumbnail | Card text and thumbnail |
 | Static location | `location` coordinates, supplied name/address and readable `body` | Location text |
-| Location-sharing notice (49/17) | Supplied title text | Passive notice; does not join sharing |
+| Contact card (42) | Typed `summary` (`kind: "contact_card"`) with display name and username, plus plain-text `body` | Read-only in history tools and quotes; does not start a turn |
+| Location-sharing notice (49/17) | Typed `summary` (`kind: "location_sharing"`) and supplied title text | Passive notice; does not join sharing |
+| File-upload notice (49/74) | Typed `summary` (`kind: "file_upload"`) and supplied filename | Passive notice; does not start a turn |
+| Group announcement (49/87) | Typed `summary` (`kind: "group_announcement"`) and plain announcement text | Announcement text |
 | Plain system notice | Supplied text without a message author | Not a new agent turn |
 | Recalled message | `[Message recalled]` | Removed from pending work |
 | Anything else | Marked unsupported | Not sent to the agent |
