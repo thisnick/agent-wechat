@@ -3753,7 +3753,7 @@
                 "type": "null"
               }
             ],
-            "description": "Structured read-only summary when the message is a contact card, call record, transfer,\nred packet, split bill, Mini Program, note, Channels live share or passive notice. Omitted\nfor other messages."
+            "description": "Structured read-only summary for supported rich message types. Currently emitted for basic\ncontact cards (`42`) and passive notices (`49/17`, `49/74`, `49/87`); additional variants\nin `MessageSummary` are reserved for follow-up parsers. Omitted for other messages."
           },
           "threadId": {
             "description": "ID of the chat the message is in.",

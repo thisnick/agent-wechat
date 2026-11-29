@@ -1484,9 +1484,9 @@ link?: LinkCard,
  */
 location?: LocationCard,
 /**
- * Structured read-only summary when the message is a contact card, call record, transfer,
- * red packet, split bill, Mini Program, note, Channels live share or passive notice. Omitted
- * for other messages.
+ * Structured read-only summary for supported rich message types. Currently emitted for basic
+ * contact cards (`42`) and passive notices (`49/17`, `49/74`, `49/87`); additional variants
+ * in `MessageSummary` are reserved for follow-up parsers. Omitted for other messages.
  */
 summary?: MessageSummary,
 /**

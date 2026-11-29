@@ -800,7 +800,7 @@ response NativeMessage.recall.recalledAt | string, nullable | When WeChat says t
 response NativeMessage.recall.replacementText | string, nullable | The notice text WeChat saved in place of the message. Omitted or null when there is none.
 response NativeMessage.senderId | string, required, nullable | ID of the sender. Null for system notices and when the sender cannot be determined.
 response NativeMessage.serverId | string, required, nullable | WeChat's own ID for the message, as a string because it can exceed the largest whole number JavaScript holds exactly. Null when the saved message has none.
-response NativeMessage.summary | object, nullable | Structured read-only summary when the message is a contact card, call record, transfer, red packet, split bill, Mini Program, note, Channels live share or passive notice. Omitted for other messages.
+response NativeMessage.summary | object, nullable | Structured read-only summary for supported rich message types. Currently emitted for basic contact cards (`42`) and passive notices (`49/17`, `49/74`, `49/87`); additional variants in `MessageSummary` are reserved for follow-up parsers. Omitted for other messages.
 response NativeMessage.summary.alias | string, nullable, when kind contact_card | Public WeChat alias carried on the card. Omitted when absent.
 response NativeMessage.summary.amountText | string, nullable, when kind transfer | Formatted transfer amount text as stored by WeChat, such as `￥0.01`. Omitted when absent.
 response NativeMessage.summary.appName | string, nullable, when kind mini_program | Mini Program display name when present.
@@ -936,7 +936,7 @@ response NativeMessagePage.items[]<NativeMessage>.recall.recalledAt | string, nu
 response NativeMessagePage.items[]<NativeMessage>.recall.replacementText | string, nullable | The notice text WeChat saved in place of the message. Omitted or null when there is none.
 response NativeMessagePage.items[]<NativeMessage>.senderId | string, required, nullable | ID of the sender. Null for system notices and when the sender cannot be determined.
 response NativeMessagePage.items[]<NativeMessage>.serverId | string, required, nullable | WeChat's own ID for the message, as a string because it can exceed the largest whole number JavaScript holds exactly. Null when the saved message has none.
-response NativeMessagePage.items[]<NativeMessage>.summary | object, nullable | Structured read-only summary when the message is a contact card, call record, transfer, red packet, split bill, Mini Program, note, Channels live share or passive notice. Omitted for other messages.
+response NativeMessagePage.items[]<NativeMessage>.summary | object, nullable | Structured read-only summary for supported rich message types. Currently emitted for basic contact cards (`42`) and passive notices (`49/17`, `49/74`, `49/87`); additional variants in `MessageSummary` are reserved for follow-up parsers. Omitted for other messages.
 response NativeMessagePage.items[]<NativeMessage>.summary.alias | string, nullable, when kind contact_card | Public WeChat alias carried on the card. Omitted when absent.
 response NativeMessagePage.items[]<NativeMessage>.summary.amountText | string, nullable, when kind transfer | Formatted transfer amount text as stored by WeChat, such as `￥0.01`. Omitted when absent.
 response NativeMessagePage.items[]<NativeMessage>.summary.appName | string, nullable, when kind mini_program | Mini Program display name when present.

@@ -507,6 +507,10 @@ mod tests {
             assert_eq!(quote["state"], "embedded");
             assert!(quote["embeddedText"].as_str().unwrap().contains(excerpt));
             assert!(!quote["embeddedText"].as_str().unwrap().contains("<msg"));
+            if kind == 42 {
+                assert_eq!(quote["embeddedSummary"]["kind"], "contact_card");
+                assert_eq!(quote["embeddedSummary"]["nickname"], "Shared & contact");
+            }
         }
     }
 
@@ -544,6 +548,14 @@ mod tests {
             assert_eq!(quote["appMessageType"], subtype);
             assert_eq!(quote["state"], "embedded");
             assert_eq!(quote["embeddedText"], expected);
+            assert_eq!(
+                quote["embeddedSummary"]["kind"],
+                if subtype == 74 {
+                    "file_upload"
+                } else {
+                    "group_announcement"
+                }
+            );
             assert!(!quote.to_string().contains("private-"));
         }
         for field in [

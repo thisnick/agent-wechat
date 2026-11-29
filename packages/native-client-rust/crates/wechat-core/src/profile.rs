@@ -484,4 +484,48 @@ mod tests {
         };
         assert_eq!(source_message_id(&message_id(&id).unwrap()).unwrap(), id);
     }
+
+    #[test]
+    fn active_group_contact_cards_emit_summary_and_fallback_body() {
+        use wechat_profile::{DecodeState, DecodedField, Message};
+        for (peer, sender) in [
+            ("room@chatroom", "wxid_sender"),
+            ("room@im.chatroom", "sender@openim"),
+        ] {
+            let msg = Message {
+                id: SourceMessageId {
+                    database: "message/message_0.db".into(),
+                    table: "Msg_synthetic".into(),
+                    local_id: "1".into(),
+                },
+                server_message_id: Some("100".into()),
+                server_id_signed: None,
+                peer: Some(peer.into()),
+                sender: Some(sender.into()),
+                outgoing: Some(false),
+                message_type: 42,
+                local_type: "42".into(),
+                create_time: 1_700_000_000,
+                sort_seq: None,
+                content: DecodedField {
+                    text: Some(format!(
+                        "{sender}:\n<msg username='wxid_card' nickname='Alice'/>"
+                    )),
+                    state: DecodeState::Utf8,
+                    compression_flag: None,
+                },
+                source: DecodedField {
+                    text: None,
+                    state: DecodeState::Null,
+                    compression_flag: None,
+                },
+                raw_fields: Default::default(),
+            };
+            let normalized = normalized_message("acct", msg, Some("wxid_self"), "gen1").unwrap();
+            assert_eq!(normalized["body"], "[Shared contact]\nAlice");
+            assert_eq!(normalized["summary"]["kind"], "contact_card");
+            assert_eq!(normalized["summary"]["nickname"], "Alice");
+            assert_eq!(normalized["summary"]["username"], "wxid_card");
+        }
+    }
 }
