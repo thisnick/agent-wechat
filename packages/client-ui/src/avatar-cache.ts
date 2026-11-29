@@ -12,6 +12,7 @@ export class AvatarCache {
   private values = new Map<string, { url: string; bytes: number }>();
   private bytes = 0;
   private maxEntries: number;
+  private maxBytes: number;
   private pending = new Map<string, Promise<void>>();
   private missing = new Set<string>();
   private checkedAt = new Map<string, number>();
@@ -26,6 +27,7 @@ export class AvatarCache {
   private reading = 0;
   private reads: (() => void)[] = [];
   private generations = new Map<string, number>();
+  private accountGenerations = new Map<string, number>();
   private listeners = new Set<() => void>();
   private keyListeners = new Map<string, Set<() => void>>();
   private controller = new AbortController();
@@ -35,9 +37,11 @@ export class AvatarCache {
     refreshAllowed = () => true,
     persistent?: BrowserCache,
     maxEntries = 192,
+    maxBytes = IDLE_BYTE_LIMIT,
   ) {
     this.client = client;
     this.maxEntries = maxEntries;
+    this.maxBytes = maxBytes;
     this.persistent = persistent;
     this.now = now;
     this.refreshAllowed = refreshAllowed;
@@ -108,7 +112,7 @@ export class AvatarCache {
   }
   private trim(): void {
     for (const key of this.values.keys()) {
-      if (this.values.size <= this.maxEntries && this.bytes <= IDLE_BYTE_LIMIT) break;
+      if (this.values.size <= this.maxEntries && this.bytes <= this.maxBytes) break;
       if (this.visible.has(key)) continue;
       this.discard(key);
       this.checkedAt.delete(key);
@@ -182,19 +186,23 @@ export class AvatarCache {
         this.notifyKey(key);
       } catch (error) {
         if (
-          !this.controller.signal.aborted &&
-          this.generations.get(key) === generation &&
-          (!visibleOnly || this.visible.has(key))
+          this.controller.signal.aborted ||
+          this.generations.get(key) !== generation
         )
-          this.checkedAt.set(key, this.now() - AVATAR_TTL + RETRY_DELAY);
+          return;
         if (
           error instanceof NativeApiError &&
-          error.code === "media_not_cached" &&
-          this.generations.get(key) === generation &&
-          !this.controller.signal.aborted
+          error.code === "media_not_cached"
         ) {
           this.missing.add(key);
           this.checkedAt.set(key, this.now());
+        } else if (!visibleOnly || this.visible.has(key)) {
+          const temporary =
+            !(error instanceof NativeApiError) || error.status >= 500;
+          this.checkedAt.set(
+            key,
+            temporary ? this.now() - AVATAR_TTL + RETRY_DELAY : this.now(),
+          );
         }
       }
     })();
@@ -234,12 +242,12 @@ export class AvatarCache {
     const key = this.key(account, username);
     const pending = this.refreshing.get(key);
     if (pending) return pending;
-    const generation = this.generations.get(key) ?? 0;
+    const clearGeneration = this.accountGenerations.get(account) ?? 0;
     const request = new Promise<void>((resolve, reject) => {
       this.queue.push(() => {
         if (
           this.controller.signal.aborted ||
-          (this.generations.get(key) ?? 0) !== generation ||
+          (this.accountGenerations.get(account) ?? 0) !== clearGeneration ||
           (visibleOnly && (!this.visible.has(key) || !this.refreshAllowed()))
         ) {
           this.refreshedAt.delete(key);
@@ -247,7 +255,7 @@ export class AvatarCache {
           return;
         }
         this.active++;
-        void this.download(account, username, generation)
+        void this.download(account, username, clearGeneration)
           .then(resolve, reject)
           .finally(() => {
             this.active--;
@@ -287,7 +295,7 @@ export class AvatarCache {
   private async download(
     account: string,
     username: string,
-    generation: number,
+    clearGeneration: number,
   ): Promise<void> {
     const operation = await this.client.refreshAvatar(account, username);
     const deadline = Date.now() + 125000;
@@ -298,10 +306,7 @@ export class AvatarCache {
         this.controller.signal,
       );
       if (current.state === "succeeded") {
-        if (
-          (this.generations.get(this.key(account, username)) ?? 0) ===
-          generation
-        )
+        if ((this.accountGenerations.get(account) ?? 0) === clearGeneration)
           await this.load(account, username, true);
         return;
       }
@@ -315,6 +320,10 @@ export class AvatarCache {
       throw new Error("Avatar refresh is taking longer than expected.");
   }
   clear(account: string): void {
+    this.accountGenerations.set(
+      account,
+      (this.accountGenerations.get(account) ?? 0) + 1,
+    );
     for (const key of new Set([
       ...this.values.keys(),
       ...this.pending.keys(),

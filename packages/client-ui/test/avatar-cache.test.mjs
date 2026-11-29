@@ -255,10 +255,86 @@ test("temporary cached-avatar failure retries after the short backoff", async (t
   await cache.ensure("a", "peer");
   await cache.ensure("a", "peer");
   assert.equal(reads, 1);
-  now += 10_000;
+  now += 9_999;
+  await cache.ensure("a", "peer");
+  assert.equal(reads, 1);
+  now += 1;
   await cache.ensure("a", "peer");
   assert.equal(reads, 2);
   assert.ok(cache.get("a", "peer"));
+});
+
+test("5xx cached-avatar failures retry after the short backoff while 4xx errors keep the full TTL", async (t) => {
+  let now = 100_000;
+  const reads = { serverError: 0, profileUnavailable: 0, forbidden: 0 };
+  const cache = new AvatarCache(
+    {
+      avatar: async (_account, username) => {
+        reads[username]++;
+        if (username === "serverError") {
+          if (reads.serverError === 1)
+            throw new NativeApiError(503, "profile_io_failed", true);
+          return response("recovered");
+        }
+        if (username === "profileUnavailable")
+          throw new NativeApiError(409, "profile_unavailable");
+        throw new NativeApiError(403, "forbidden");
+      },
+    },
+    () => now,
+  );
+  t.after(() => cache.close());
+  const hideServer = cache.show("a", "serverError");
+  const hideUnavailable = cache.show("a", "profileUnavailable");
+  const hideForbidden = cache.show("a", "forbidden");
+  t.after(() => {
+    hideServer();
+    hideUnavailable();
+    hideForbidden();
+  });
+
+  await Promise.all([
+    cache.ensure("a", "serverError", true),
+    cache.ensure("a", "profileUnavailable", true),
+    cache.ensure("a", "forbidden", true),
+  ]);
+  assert.deepEqual(reads, {
+    serverError: 1,
+    profileUnavailable: 1,
+    forbidden: 1,
+  });
+
+  // After 10 seconds, only the 5xx failure retries; 4xx errors stay quiet.
+  now += 10_000;
+  await Promise.all([
+    cache.ensure("a", "serverError", true),
+    cache.ensure("a", "profileUnavailable", true),
+    cache.ensure("a", "forbidden", true),
+  ]);
+  assert.deepEqual(reads, {
+    serverError: 2,
+    profileUnavailable: 1,
+    forbidden: 1,
+  });
+  assert.ok(cache.get("a", "serverError"));
+
+  // Repeated 60-second visible timer ticks must not re-poll 4xx failures before 1 hour.
+  now += 3_589_999;
+  await Promise.all([
+    cache.ensure("a", "profileUnavailable", true),
+    cache.ensure("a", "forbidden", true),
+  ]);
+  assert.equal(reads.profileUnavailable, 1);
+  assert.equal(reads.forbidden, 1);
+
+  // Once the full 1-hour AVATAR_TTL elapses, 4xx entries may check again.
+  now += 1;
+  await Promise.all([
+    cache.ensure("a", "profileUnavailable", true),
+    cache.ensure("a", "forbidden", true),
+  ]);
+  assert.equal(reads.profileUnavailable, 2);
+  assert.equal(reads.forbidden, 2);
 });
 
 test("idle avatar URLs are evicted while visible avatars stay pinned", async (t) => {
@@ -380,4 +456,110 @@ test("evicting a stale avatar preserves the cooldown after a failed refresh", as
   now++;
   await cache.ensure("a", "stale");
   assert.equal(refreshes, 2);
+});
+
+test("reloading an evicted stale avatar from IDB does not cancel its in-flight refresh, while clear() still fences it", async (t) => {
+  const hour = 3_600_000;
+  let now = hour + 1000;
+  const gate = deferred();
+  const clearGate = deferred();
+  const persistent = persistentAvatarStore(t);
+  persistent.saveBlob("avatars", "a", "stale", {
+    blob: new Blob(["old-bytes"], { type: "image/png" }),
+    checkedAt: 1,
+    refreshedAt: 1,
+  });
+  persistent.saveBlob("avatars", "a", "cleared", {
+    blob: new Blob(["old-cleared"], { type: "image/png" }),
+    checkedAt: 1,
+    refreshedAt: 1,
+  });
+
+  const reloaded = deferred();
+  const cache = new AvatarCache(
+    {
+      avatar: async (_account, username) => {
+        if (username === "stale") reloaded.resolve();
+        return response(`fresh-${username}`);
+      },
+      refreshAvatar: async (_account, username) => ({ id: username }),
+      operation: async (_account, id) => {
+        if (id === "stale") await gate.promise;
+        else await clearGate.promise;
+        return { state: "succeeded" };
+      },
+    },
+    () => now,
+    undefined,
+    persistent,
+    1,
+  );
+  t.after(() => cache.close());
+
+  const hideStale = cache.show("a", "stale");
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(await resolveObjectURL(cache.get("a", "stale"))?.text(), "old-bytes");
+
+  // Scroll offscreen, evict stale, then scroll back while refresh is still polling.
+  hideStale();
+  await cache.load("a", "other");
+  assert.equal(cache.get("a", "stale"), "");
+  const showAgain = cache.show("a", "stale");
+  await cache.ensure("a", "stale", true);
+  assert.equal(await resolveObjectURL(cache.get("a", "stale"))?.text(), "old-bytes");
+
+  // Completing the in-flight refresh must still load the fresh hub bytes.
+  gate.resolve();
+  await reloaded.promise;
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(await resolveObjectURL(cache.get("a", "stale"))?.text(), "fresh-stale");
+  showAgain();
+
+  // In contrast, clear(account) must fence an in-flight refresh from reloading.
+  const hideCleared = cache.show("a", "cleared");
+  await new Promise((r) => setTimeout(r, 15));
+  cache.clear("a");
+  clearGate.resolve();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(cache.get("a", "cleared"), "");
+  hideCleared();
+});
+
+test("idle avatar URLs are evicted when retained bytes exceed maxBytes even below maxEntries", async (t) => {
+  const payloads = {
+    visible: "v".repeat(6),
+    "idle-1": "a".repeat(6),
+    "idle-2": "b".repeat(6),
+  };
+  const cache = new AvatarCache(
+    {
+      avatar: async (_account, username) => response(payloads[username]),
+    },
+    undefined,
+    undefined,
+    undefined,
+    10,
+    12,
+  );
+  t.after(() => cache.close());
+
+  await cache.load("a", "visible");
+  const release = cache.show("a", "visible");
+  const visibleUrl = cache.get("a", "visible");
+  await cache.load("a", "idle-1");
+  // 6 + 6 = 12 bytes: within maxBytes (12), both kept.
+  assert.ok(cache.get("a", "idle-1"));
+
+  // Loading idle-2 pushes total to 18 > 12 bytes: idle-1 is evicted, visible stays pinned.
+  await cache.load("a", "idle-2");
+  assert.equal(cache.get("a", "visible"), visibleUrl);
+  assert.equal(cache.get("a", "idle-1"), "");
+  assert.ok(cache.get("a", "idle-2"));
+
+  // Replacing idle-2 with a 10-byte payload (6 + 10 = 16 > 12) evicts idle-2 itself once over budget.
+  payloads["idle-2"] = "c".repeat(10);
+  await cache.load("a", "idle-2", true);
+  assert.equal(cache.get("a", "visible"), visibleUrl);
+  assert.equal(cache.get("a", "idle-2"), "");
+  release();
 });
