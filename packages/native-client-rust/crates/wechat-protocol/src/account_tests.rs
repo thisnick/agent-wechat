@@ -153,7 +153,7 @@ fn account_digest_cache_tracks_credentials_not_cookies() {
             .owned
             .as_ref()
             .unwrap()
-            .non_cookie_digest
+            .non_cookie_digest()
     };
     let (old, mut returned) = account.begin().unwrap();
     let initial_digest = non_cookie_digest(&returned).unwrap();
@@ -182,9 +182,15 @@ fn account_digest_cache_tracks_credentials_not_cookies() {
             Some(AccountInterrupted::CredentialsSuperseded)
         );
     }
-    let (next, _) = account.begin().unwrap();
+    let (next, mut next_state) = account.begin().unwrap();
     assert_eq!(next.non_cookie, renewed_digest);
     next.check().unwrap();
+    next_state.cookie = vec![8];
+    next.accept_cookie(&next_state).unwrap();
+    assert_eq!(client.export_account_state().unwrap().cookie, vec![8]);
+    assert_eq!(cached_digest(), renewed_digest);
+    next_state.session_key = vec![3; 16];
+    assert!(next.accept_cookie(&next_state).is_err());
 }
 
 #[test]
@@ -279,7 +285,7 @@ fn storage_failure_prevents_cookie_and_credential_adoption_without_retry() {
         .owned
         .as_ref()
         .unwrap()
-        .non_cookie_digest;
+        .non_cookie_digest();
     let (cookie, mut returned) = account.begin().unwrap();
     returned.cookie = vec![7];
     assert!(cookie
@@ -297,8 +303,8 @@ fn storage_failure_prevents_cookie_and_credential_adoption_without_retry() {
     assert_eq!((status.revision, status.credential_generation), (0, 0));
     let data = account.lock().unwrap();
     let owned = data.owned.as_ref().unwrap();
-    assert_eq!(serde_json::to_vec(&owned.state).unwrap(), initial_state);
-    assert_eq!(owned.non_cookie_digest, initial_digest);
+    assert_eq!(serde_json::to_vec(owned.state()).unwrap(), initial_state);
+    assert_eq!(owned.non_cookie_digest(), initial_digest);
     assert!(storage.cookies.lock().unwrap().is_empty());
 }
 
