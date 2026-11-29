@@ -1594,7 +1594,51 @@ for (const mode of ['picker', 'edit', 'dragging', 'packs', 'pack-detail', 'impor
         expect(await page.locator('.sticker-cell img').count()).toBeLessThan(25);
         await page.locator('.sticker-cell').nth(24).scrollIntoViewIfNeeded();
         await expect(page.locator('.sticker-cell').nth(24).locator('img')).toBeVisible();
+        // Verify React preview-error wiring on Good vibes: failing thumbnails fire
+        // StickerImage's onPreviewError, rerun StickerTileImage's effect, and share one pack download.
+        let vibesArchiveReady = false;
+        const vibesPreviewAttempts = [], vibesFallbackDownloads = [];
+        const vibesGif = await readFile(new URL(stickerGif, import.meta.url));
+        const vibesAsset = id => ({ id: `sticker-vibes-${id}`, accountId: ACCOUNT.id, messageId: null, kind: 'sticker', variant: 'original', actualVariant: 'original', state: 'available', contentType: 'image/gif', byteLength: vibesGif.length, sha256: 'a'.repeat(64), filename: `${id}.gif`, retryable: false, contentUrl: `/v1/accounts/${ACCOUNT.id}/media/sticker-vibes-${id}/content`, officialWriteback: 'complete' });
+        const vibesIds = Array.from({ length: 12 }, (_, index) => String(index + 1).padStart(32, '0'));
+        const vibesItem = (id, index) => ({ id, packId: 'pack.vibes', ordinal: index + 1, caption: null, captions: [], original: vibesArchiveReady ? vibesAsset(id) : null, thumbnail: { ...vibesAsset(id), id: `sticker_preview_vibes_${id}`, state: 'pending' } });
+        const vibesListRoute = route => route.fulfill({ json: { packId: 'pack.vibes', items: vibesIds.map(vibesItem) } });
+        const vibesItemRoute = route => {
+          const id = new URL(route.request().url()).pathname.split('/').pop();
+          return route.fulfill({ json: vibesItem(id, Math.max(0, vibesIds.indexOf(id))) });
+        };
+        const vibesDownloadRoute = route => {
+          const input = route.request().postDataJSON();
+          if (input.assetId?.startsWith('sticker_preview_vibes_')) {
+            vibesPreviewAttempts.push(input.assetId);
+            const odd = Number(input.assetId.slice(-1)) % 2 === 1;
+            return route.fulfill({ status: 202, json: odd ? { id: 'scene-preview-fail', state: 'failed', reason: 'media_not_cached' } : { id: 'scene-preview-pending', state: 'available' } });
+          }
+          if (input.packId === 'pack.vibes') {
+            vibesFallbackDownloads.push(input);
+            vibesArchiveReady = true;
+            return route.fulfill({ status: 202, json: { id: 'scene-pack-fallback', state: 'available' } });
+          }
+          return route.fallback();
+        };
+        const vibesMediaRoute = route => route.fulfill({ json: { ...vibesAsset('preview'), id: new URL(route.request().url()).pathname.split('/').pop(), state: 'pending' } });
+        await page.route(/\/sticker-packs\/pack\.vibes\/stickers(?:\?.*)?$/, vibesListRoute);
+        await page.route(/\/sticker-packs\/pack\.vibes\/stickers\/[^/?]+(?:\?.*)?$/, vibesItemRoute);
+        await page.route(/\/sticker-downloads$/, vibesDownloadRoute);
+        await page.route(/\/media\/sticker_preview_vibes_[^/]+$/, vibesMediaRoute);
+        await page.getByRole('tab', { name: 'Good vibes' }).click();
+        await expect(page.locator('.sticker-cell img').first()).toBeVisible();
+        await expect.poll(() => page.locator('.sticker-cell img').count()).toBeGreaterThan(3);
+        expect(vibesPreviewAttempts.length).toBeGreaterThan(3);
+        expect(vibesFallbackDownloads).toEqual([{ packId: 'pack.vibes' }]);
+        // Switch tabs before unrouting so remaining Good vibes tiles unmount cleanly
+        // and reset .sticker-tabs scrollLeft so narrow/compact Argos captures stay unchanged.
         await page.getByRole('tab',{name:'Cozy cats'}).click();
+        await page.locator('.sticker-tabs').evaluate(el => { el.scrollLeft = 0; });
+        await page.unroute(/\/sticker-packs\/pack\.vibes\/stickers(?:\?.*)?$/, vibesListRoute);
+        await page.unroute(/\/sticker-packs\/pack\.vibes\/stickers\/[^/?]+(?:\?.*)?$/, vibesItemRoute);
+        await page.unroute(/\/sticker-downloads$/, vibesDownloadRoute);
+        await page.unroute(/\/media\/sticker_preview_vibes_[^/]+$/, vibesMediaRoute);
         await page.locator('.sticker-grid').evaluate(el=>el.scrollTop=0);
         await expect(page.locator('.sticker-cell img').first()).toBeVisible();
         expect(await page.locator('.sticker-cell img').count()).toBeLessThan(48);
