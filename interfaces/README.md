@@ -41,7 +41,7 @@ Each run prints how long each listing took. With warm build caches a full run ta
 
 `pnpm interfaces --check` fails instead of writing. It needs the pinned Rust toolchain, `cmake` and Node. The CLI and storage listings are also checked by `cargo test`.
 
-In CI, the Interfaces up to date job checks each listing only when a PR changes its sources, using the same paths as `pnpm interfaces`. It installs only what those listings need: Node for `ui` and `scenes`, `pnpm install` for `openclaw`, and Rust and `cmake` for the rest. A PR that changes no listing's sources passes without building anything.
+In CI, the Interfaces up to date job checks each listing only when a PR changes its sources, using the same paths as `pnpm interfaces`. It installs only what those listings need: Node for `ui`, `pnpm install` for `openclaw`, and Rust and `cmake` for the rest. A PR that changes no listing's sources passes without building anything.
 
 ## Format
 
@@ -77,7 +77,7 @@ A bot comment on the PR lists the added, changed and removed rows and flags brea
 - **HTTP API:** everything `oasdiff`, the standard OpenAPI compatibility checker, reports as breaking between the base and head `openapi.json`; its report appears in the comment. The route listing adds: a removed route; a changed token scope or payload type; a new required request field; a response field that was removed, retyped or may now be absent or null. A new route with an `untyped` payload fails the Interface docs check, so new routes are typed from the start.
 - **WebSocket:** for messages clients send, a removed type or field, a new required field, or narrowed values or type; for messages the server sends, a removed type or field, a changed type, or a field that may now be absent; a changed socket path or scope; any of these without a protocol version bump. New server message types and new values are listed as warnings, because clients must handle them.
 - **UI routes:** a removed or renamed route, since saved links and notifications use it.
-- **UI scenes:** a removed scene is only a warning, because it reduces visual coverage rather than breaking callers.
+- **UI scenes (retired):** scenes are no longer listed; removed rows of the former `ui/scenes.txt` are only warnings, because scenes are review coverage, not something callers use.
 - **Storage:** a raised schema version (older releases refuse the store, so downgrades stop working); a schema change without a new schema version; an edited or removed migration file; a removed table or column; a changed column type, primary key or default; a column that became `NOT NULL`; a new `NOT NULL` column without a default.
 
 It also warns when a changed listing has no changeset for its package, or a breaking change has a changeset below `major`.
