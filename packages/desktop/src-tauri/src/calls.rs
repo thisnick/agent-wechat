@@ -434,8 +434,14 @@ fn resolve_verified_camera_source(
 ) -> Result<CameraSource, String> {
     let source = validate_camera_id_syntax(camera_id)?;
     if let CameraSource::Device(ref id) = source {
-        let cameras = video::list_cameras_with_ffmpeg(ffmpeg);
-        if !cameras.iter().any(|camera| camera.id == *id) {
+        let contains_id =
+            |cameras: Vec<video::CameraDevice>| cameras.iter().any(|camera| camera.id == *id);
+        #[cfg(target_os = "macos")]
+        let available = contains_id(video::list_cameras_fresh_with_ffmpeg(ffmpeg));
+        #[cfg(not(target_os = "macos"))]
+        let available = contains_id(video::list_cameras_with_ffmpeg(ffmpeg))
+            || contains_id(video::list_cameras_fresh_with_ffmpeg(ffmpeg));
+        if !available {
             return Err("camera_unavailable".into());
         }
     }
@@ -906,7 +912,10 @@ fn keyframe_matches(task: &Option<PendingKeyframeTask>, state: &ActiveMediaState
 
 async fn drain_keyframe_task(keyframe_task: &mut Option<PendingKeyframeTask>) {
     if let Some(task) = keyframe_task.take() {
-        if let Ok(Ok((capture, _))) = timeout(TEARDOWN_TIMEOUT, task.handle).await {
+        // Give a fresh macOS camera probe (up to 3 s) headroom to finish cleanly.
+        if let Ok(Ok((capture, _))) =
+            timeout(TEARDOWN_TIMEOUT + Duration::from_secs(1), task.handle).await
+        {
             stop_video_handles(Some(capture), None).await;
         }
     }
@@ -1435,7 +1444,7 @@ async fn run_account_actor(
                                                 let target_call_id = state.call_id.clone();
                                                 let target_video_gen = state.video_gen;
                                                 let handle = tokio::task::spawn_blocking(move || {
-                                                    let result = capture.request_keyframe();
+                                                    let result = capture.request_keyframe_verified();
                                                     (capture, result)
                                                 });
                                                 keyframe_task = Some(PendingKeyframeTask {
@@ -1789,7 +1798,7 @@ pub async fn call_devices(state: State<'_, Desktop>) -> Result<CallDevicesSnapsh
             }
             Err(_) => "unknown",
         };
-        let video_inputs = video::list_cameras_with_ffmpeg(ffmpeg.as_deref())
+        let video_inputs = video::list_cameras_fresh_with_ffmpeg(ffmpeg.as_deref())
             .into_iter()
             .map(|cam| CallDeviceDto {
                 id: cam.id,

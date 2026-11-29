@@ -160,9 +160,12 @@ participation, not the room. Inspect an uncertain end before another call.
 
 Outgoing camera capture and daemon-side video transcoding require `ffmpeg` on
 `PATH` (or `WX_FFMPEG_BIN`) with HEVC (`hevc`/`libx265`), H.264
-(`h264`/`libx264`) or MJPEG codecs. The CLI displays received video using
-standalone JPEG frames and rotates frames locally when the peer changes
-orientation.
+(`h264`/`libx264`) or MJPEG codecs. On macOS, outgoing capture uses Apple
+VideoToolbox hardware encoding (`hevc_videotoolbox` / `h264_videotoolbox`) by
+default when available, falling back automatically to software encoding if
+hardware startup fails; set `WX_CALL_SW_ENCODE=1` to force software encoding.
+The CLI displays received video using standalone JPEG frames and rotates frames
+locally when the peer changes orientation.
 
 The legacy WeChat relay can reuse an audio nonce across senders. The daemon
 continues the call for compatibility, which weakens audio confidentiality and
