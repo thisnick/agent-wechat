@@ -159,6 +159,10 @@ Rust 编写的 Daemon 负责账号、同步和媒体处理。各客户端共享�
 
 从旧版本升级？请按照[迁移指南](https://thisnick.github.io/agent-wechat/zh-cn/setup/migrate/)操作，并保留你的 Profile 和备份。
 
+## 相关项目
+
+- [LiteTalk（小而美）](https://github.com/teest114514/LiteTalk) 是基于 Agent WeChat 和 `agent-wechat-alpha` 构建的独立 SwiftUI iPhone 客户端，支持直连微信，无需桌面服务或 Hub 常驻。
+
 ## 体验与贡献
 
 无需连接微信，即可使用模拟账号和媒体体验客户端：
