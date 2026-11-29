@@ -1,0 +1,70 @@
+[
+  {
+    "name": "sticker-preview-fallback-repro",
+    "description": "Before PR #780 (main): when pack thumbnail downloads fail, every tile in the sticker picker stays blank.",
+    "viewport": "desktop",
+    "size": {
+      "width": 1280,
+      "height": 800
+    },
+    "seconds": 9.6,
+    "chapters": [
+      {
+        "title": "Before fix (main)",
+        "description": "Pack thumbnail downloads fail in the sticker picker",
+        "atMs": 714
+      }
+    ],
+    "files": {
+      "mp4": {
+        "name": "sticker-preview-fallback-repro.mp4",
+        "bytes": 299164
+      },
+      "preview": {
+        "name": "sticker-preview-fallback-repro.gif",
+        "bytes": 1776126,
+        "width": 960,
+        "fps": 10
+      },
+      "frames": {
+        "name": "sticker-preview-fallback-repro-frames.png",
+        "bytes": 488754
+      }
+    },
+    "commit": "6543195425cebde01a31d8a61f43a57e97c17353"
+  },
+  {
+    "name": "sticker-preview-fallback-fixed",
+    "description": "After PR #780: failing pack thumbnails coalesce into one pack archive download and fill every visible tile.",
+    "viewport": "desktop",
+    "size": {
+      "width": 1280,
+      "height": 800
+    },
+    "seconds": 10.2,
+    "chapters": [
+      {
+        "title": "After fix (PR #780)",
+        "description": "Failing thumbnails fall back to one coalesced pack download",
+        "atMs": 714
+      }
+    ],
+    "files": {
+      "mp4": {
+        "name": "sticker-preview-fallback-fixed.mp4",
+        "bytes": 434789
+      },
+      "preview": {
+        "name": "sticker-preview-fallback-fixed.gif",
+        "bytes": 1999207,
+        "width": 960,
+        "fps": 10
+      },
+      "frames": {
+        "name": "sticker-preview-fallback-fixed-frames.png",
+        "bytes": 568226
+      }
+    },
+    "commit": "59d92e80890f081ac7723013dfd30e2a3f89fc90"
+  }
+]
