@@ -163,6 +163,7 @@ test('commentBody links each preview to its MP4, lists chapters and names failur
   const body = commentBody({ journeys, failed: ['broken'], headSha: HEAD, base: 'main', runUrl: `${RUNS}7`, url: file => `https://raw.example/${file}` });
   assert.ok(body.startsWith(MARKER));
   assert.match(body, /merged with `main`/);
+  assert.match(body, /stay until 30 days after this pull request closes/);
   assert.match(body, /\*\*Not recorded at `abcdef0`:\*\* broken\. See the \[workflow run\]\(https:\/\/github\.com\/o\/r\/actions\/runs\/7\)/);
   assert.match(body, /recorded at \[`abcdef0`\]\(https:\/\/github\.com\/o\/r\/actions\/runs\/7\)/);
   assert.match(body, /<a href="https:\/\/raw\.example\/reply-in-chat\.mp4"><img src="https:\/\/raw\.example\/reply-in-chat\.gif" alt="reply-in-chat" width="720">/);

@@ -562,8 +562,10 @@ static builds into `DIR` (add it to `PATH`); CI uses those. Their FFmpeg has no
 > - Videos are published only for branches of this repository. A fork's pull
 >   request keeps them in the workflow run's `ui-videos` artifact. Each PR's files
 >   stay under `refs/ui-videos/pr-<number>`, a Git ref that is not a branch, so plain
->   clones don't fetch it; delete old ones with
->   `git push origin --delete refs/ui-videos/pr-<number>`.
+>   clones don't fetch it. The weekly Prune hidden refs workflow
+>   (`.github/workflows/prune-refs.yml`) deletes it 30 days after the PR closes, and
+>   the comment's videos stop showing then. A PR reopened after that shows only the
+>   videos recorded since.
 
 ## Verification
 

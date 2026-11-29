@@ -1,0 +1,47 @@
+name: Prune hidden refs
+
+# Deletes the refs outside branches and tags that CI and agent sessions publish once
+# nothing needs them: a pull request's videos and screenshots (refs/<namespace>/pr-<n>)
+# 30 days after it closes, and UI screenshot baselines (refs/ui-baselines/<commit>)
+# 90 days after capture, never the newest. See scripts/ci/prune-refs.mjs.
+#
+# The weekly run deletes. A manual run only lists what it would delete unless `apply`
+# is ticked.
+on:
+  schedule:
+    - cron: '17 11 * * 0'
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: Delete the refs instead of only listing them
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prune-refs
+  cancel-in-progress: false
+
+jobs:
+  prune:
+    name: Prune hidden refs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+      - name: Delete refs nothing needs any more
+        uses: actions/github-script@v8
+        env:
+          APPLY: ${{ github.event_name == 'schedule' || inputs.apply }}
+        with:
+          script: |
+            const { prune } = await import(`${process.env.GITHUB_WORKSPACE}/scripts/ci/prune-refs.mjs`);
+            await prune({ github, context, core, apply: process.env.APPLY === 'true' });
