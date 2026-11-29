@@ -156,8 +156,26 @@ struct RunningHub {
     connection: Connection,
     key: Zeroizing<String>,
     identity: serde_json::Value,
-    stop_intent: Arc<AtomicU8>,
+    stop_intent: Arc<watch::Sender<u8>>,
     exited: watch::Receiver<bool>,
+}
+
+/// Waits for a shutting-down hub to exit, or wakes immediately if the stop is
+/// called off (for example when `send_shutdown` fails while the hub stays alive).
+/// A closed channel also means the stopping hub has already been cleared.
+async fn wait_for_stop_to_settle(
+    exited: &mut watch::Receiver<bool>,
+    stop_intent: &mut watch::Receiver<u8>,
+) -> Result<()> {
+    tokio::time::timeout(std::time::Duration::from_secs(35), async {
+        tokio::select! {
+            _ = exited.wait_for(|done| *done) => {}
+            _ = stop_intent.wait_for(|&intent| intent == STOP_NONE) => {}
+        }
+    })
+    .await
+    .context("The hub is still stopping; wait before trying again")?;
+    Ok(())
 }
 
 struct StartingHub {
@@ -347,7 +365,7 @@ impl Desktop {
         pid: u32,
         exit_status: std::io::Result<std::process::ExitStatus>,
         stderr_tail: String,
-        stop_intent: Arc<AtomicU8>,
+        stop_intent: Arc<watch::Sender<u8>>,
     ) {
         let intent_status = {
             let mut inner = self.inner.lock().await;
@@ -363,7 +381,7 @@ impl Desktop {
             if self.quit.load(Ordering::Acquire) != 0 {
                 return;
             }
-            let intent = stop_intent.load(Ordering::Acquire);
+            let intent = *stop_intent.borrow();
             if intent != STOP_NONE {
                 let next_status = if intent == STOP_USER {
                     LocalHubStatus::stopped(
@@ -422,15 +440,11 @@ impl Desktop {
                 bail!("The desktop app is shutting down");
             }
             if let Some(hub) = &inner.hub {
-                if hub.stop_intent.load(Ordering::Acquire) != STOP_NONE {
+                if *hub.stop_intent.borrow() != STOP_NONE {
                     let mut exited = hub.exited.clone();
+                    let mut stop_intent_rx = hub.stop_intent.subscribe();
                     drop(inner);
-                    tokio::time::timeout(
-                        std::time::Duration::from_secs(35),
-                        exited.wait_for(|done| *done),
-                    )
-                    .await
-                    .context("The hub is still stopping; wait before trying again")??;
+                    wait_for_stop_to_settle(&mut exited, &mut stop_intent_rx).await?;
                     continue;
                 }
                 return Ok(hub.identity.clone());
@@ -446,15 +460,11 @@ impl Desktop {
                 }
                 let inner = self.inner.lock().await;
                 if let Some(hub) = &inner.hub {
-                    if hub.stop_intent.load(Ordering::Acquire) != STOP_NONE {
+                    if *hub.stop_intent.borrow() != STOP_NONE {
                         let mut exited = hub.exited.clone();
+                        let mut stop_intent_rx = hub.stop_intent.subscribe();
                         drop(inner);
-                        tokio::time::timeout(
-                            std::time::Duration::from_secs(35),
-                            exited.wait_for(|done| *done),
-                        )
-                        .await
-                        .context("The hub is still stopping; wait before trying again")??;
+                        wait_for_stop_to_settle(&mut exited, &mut stop_intent_rx).await?;
                         continue;
                     }
                     return Ok(hub.identity.clone());
@@ -503,7 +513,8 @@ impl Desktop {
                         // a concurrent Start waits for teardown and never collides on port/PID.
                         Err(owned)
                     } else {
-                        let stop_intent = Arc::new(AtomicU8::new(STOP_NONE));
+                        let (stop_intent_tx, _) = watch::channel(STOP_NONE);
+                        let stop_intent = Arc::new(stop_intent_tx);
                         let (exited_tx, exited_rx) = watch::channel(false);
                         let identity = owned.identity.clone();
                         let child = owned.child;
@@ -694,24 +705,32 @@ impl Desktop {
     /// Starts this device's hub if the user keeps it running while another hub
     /// is selected. Selecting "This device" starts it through `activate`.
     async fn resume_local(&self) -> Result<()> {
+        self.resume_local_with_key(None).await
+    }
+    async fn resume_local_with_key(&self, key_override: Option<Zeroizing<String>>) -> Result<()> {
         let key = {
             let mut inner = self.inner.lock().await;
             if !local_wanted(&inner.config) {
                 return Ok(());
             }
-            match credentials::read(&inner.config.installation_id, "local").and_then(|value| {
-                value.context(
-                    "The local hub access key is missing; restore it before starting this hub",
-                )
-            }) {
-                Ok(key) => key,
-                Err(error) => {
-                    let failed = LocalHubStatus::failed(error.to_string(), false, false);
-                    inner.local_status = failed.clone();
-                    drop(inner);
-                    self.emit_hub_status(&failed);
-                    return Err(error);
-                }
+            match key_override {
+                Some(key) => key,
+                None => match credentials::read(&inner.config.installation_id, "local").and_then(
+                    |value| {
+                        value.context(
+                            "The local hub access key is missing; restore it before starting this hub",
+                        )
+                    },
+                ) {
+                    Ok(key) => key,
+                    Err(error) => {
+                        let failed = LocalHubStatus::failed(error.to_string(), false, false);
+                        inner.local_status = failed.clone();
+                        drop(inner);
+                        self.emit_hub_status(&failed);
+                        return Err(error);
+                    }
+                },
             }
         };
         self.start_local_unlocked(key, true).await?;
@@ -762,7 +781,7 @@ impl Desktop {
                 return Ok(());
             }
             if let Some(hub) = inner.hub.as_ref() {
-                hub.stop_intent.store(desired_intent, Ordering::Release);
+                let _ = hub.stop_intent.send_replace(desired_intent);
                 Some((
                     hub.generation,
                     hub.pid,
@@ -794,7 +813,7 @@ impl Desktop {
             let shutdown = hub::send_shutdown(&connection, key.as_str(), &identity).await;
             if let Err(error) = shutdown {
                 if !*exited.borrow() {
-                    stop_intent.store(STOP_NONE, Ordering::Release);
+                    let _ = stop_intent.send_replace(STOP_NONE);
                     return Err(error);
                 }
             }
@@ -882,12 +901,18 @@ impl Desktop {
         }
     }
     async fn bootstrap(&self) -> Result<Option<Session>> {
+        self.bootstrap_with_local_key(None).await
+    }
+    async fn bootstrap_with_local_key(
+        &self,
+        local_key_override: Option<Zeroizing<String>>,
+    ) -> Result<Option<Session>> {
         let id = self.inner.lock().await.config.active.clone();
         if id.as_deref() != Some("local") {
             // A kept-running local hub must not stop the selected hub from
             // opening. `resume_local` / `start_local_unlocked` already record
             // its status (including `stopped` if the user cancelled or stopped it).
-            let _ = self.resume_local().await;
+            let _ = self.resume_local_with_key(local_key_override).await;
         }
         match id {
             Some(id) => self.activate(&id).await.map(Some),
@@ -1776,7 +1801,8 @@ mod tests {
     async fn delayed_exit_after_stop_intent_still_transitions_status() {
         let temporary = tempfile::tempdir().unwrap();
         let desktop = fixture(temporary.path(), Config::default());
-        let stop_intent = Arc::new(AtomicU8::new(STOP_USER));
+        let (stop_intent_tx, _) = watch::channel(STOP_USER);
+        let stop_intent = Arc::new(stop_intent_tx);
         let (_exited_tx, exited_rx) = watch::channel(false);
         {
             let mut inner = desktop.inner.lock().await;
@@ -1836,7 +1862,8 @@ mod tests {
             },
         );
 
-        let stop_intent = Arc::new(AtomicU8::new(STOP_IDLE));
+        let (stop_intent_tx, _) = watch::channel(STOP_IDLE);
+        let stop_intent = Arc::new(stop_intent_tx);
         let (exited_tx, exited_rx) = watch::channel(false);
         {
             let mut inner = desktop.inner.lock().await;
@@ -1896,12 +1923,55 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn start_local_wakes_immediately_when_aborted_stop_resets_intent() {
+        let temporary = tempfile::tempdir().unwrap();
+        let desktop = fixture(temporary.path(), Config::default());
+        let (stop_intent_tx, _) = watch::channel(STOP_IDLE);
+        let stop_intent = Arc::new(stop_intent_tx);
+        let (_exited_tx, exited_rx) = watch::channel(false);
+        {
+            let mut inner = desktop.inner.lock().await;
+            inner.hub_generation = 1;
+            inner.local_status = LocalHubStatus::running();
+            inner.hub = Some(RunningHub {
+                generation: 1,
+                pid: 42427,
+                connection: hub::local_connection(&inner.config),
+                key: hub::fresh_key(),
+                identity: serde_json::json!({"serverId": "still-alive-hub"}),
+                stop_intent: stop_intent.clone(),
+                exited: exited_rx,
+            });
+        }
+
+        let start_desktop = desktop.clone();
+        let start_task = tokio::spawn(async move {
+            start_desktop
+                .start_local_unlocked(hub::fresh_key(), false)
+                .await
+        });
+
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(!start_task.is_finished());
+
+        // Calling off the stop (e.g. send_shutdown failed while hub stayed alive) wakes the waiter at once.
+        let _ = stop_intent.send_replace(STOP_NONE);
+        let identity = tokio::time::timeout(std::time::Duration::from_secs(2), start_task)
+            .await
+            .expect("start_local_unlocked hung after stop was called off")
+            .unwrap()
+            .unwrap();
+        assert_eq!(identity["serverId"], "still-alive-hub");
+    }
+
+    #[tokio::test]
     async fn stop_only_if_unused_skips_stop_when_local_is_wanted() {
         let temporary = tempfile::tempdir().unwrap();
         let mut config = remote_selected_with_local_saved();
         config.active = Some("local".into());
         let desktop = fixture(temporary.path(), config);
-        let stop_intent = Arc::new(AtomicU8::new(STOP_NONE));
+        let (stop_intent_tx, _) = watch::channel(STOP_NONE);
+        let stop_intent = Arc::new(stop_intent_tx);
         let (_exited_tx, exited_rx) = watch::channel(false);
         {
             let mut inner = desktop.inner.lock().await;
@@ -1921,7 +1991,7 @@ mod tests {
             .stop_local_unlocked(StopMode::OnlyIfUnused)
             .await
             .unwrap();
-        assert_eq!(stop_intent.load(Ordering::Acquire), STOP_NONE);
+        assert_eq!(*stop_intent.borrow(), STOP_NONE);
         assert!(desktop.inner.lock().await.hub.is_some());
     }
 
@@ -1936,17 +2006,16 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         drop(listener);
-        let desktop = fixture(
-            temporary.path(),
-            Config {
-                local_port: port,
-                ..Config::default()
-            },
-        );
-        let start_desktop = desktop.clone();
-        let start_task = tokio::spawn(async move {
-            start_desktop
-                .start_local_unlocked(hub::fresh_key(), false)
+        let mut config = remote_selected_with_local_saved();
+        config.local_port = port;
+        config.keep_local_hub_running = true;
+        config.active = Some("remote".into());
+        let desktop = fixture(temporary.path(), config);
+
+        let bootstrap_desktop = desktop.clone();
+        let bootstrap_task = tokio::spawn(async move {
+            bootstrap_desktop
+                .bootstrap_with_local_key(Some(hub::fresh_key()))
                 .await
         });
         tokio::time::timeout(std::time::Duration::from_secs(5), async {
@@ -1957,7 +2026,7 @@ mod tests {
         .await
         .expect("slow fixture child did not spawn");
 
-        // User cancels startup -> status becomes `stopped`.
+        // User cancels startup during bootstrap -> status becomes `stopped` and must not be overwritten with `failed`.
         let mut done = {
             let mut inner = desktop.inner.lock().await;
             let done = {
@@ -1971,7 +2040,8 @@ mod tests {
             done
         };
         let _ = done.wait_for(|finished| *finished).await;
-        assert!(start_task.await.unwrap().is_err());
+        // Remote activation fails in this fixture (no remote server/key), which must leave local_status untouched.
+        let _ = bootstrap_task.await.unwrap();
         assert_eq!(desktop.inner.lock().await.local_status.state, "stopped");
     }
 
