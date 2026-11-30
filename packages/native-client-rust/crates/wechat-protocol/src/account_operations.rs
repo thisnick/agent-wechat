@@ -1402,6 +1402,14 @@ impl NativeClient {
                     // official client does, if the caller still admits them. Any
                     // other failure leaves the request uncertain.
                     let renewed = async {
+                        let check = || {
+                            ensure!(
+                                !parts.cancellation.load(Ordering::Acquire),
+                                "Account request cancelled before its ticket was renewed"
+                            );
+                            parts.exchange.check()
+                        };
+                        check()?;
                         let renewed = Self::async_call_short_session(
                             &options,
                             &transport,
@@ -1410,11 +1418,7 @@ impl NativeClient {
                             G::RECOVERS,
                         )
                         .await?;
-                        ensure!(
-                            !parts.cancellation.load(Ordering::Acquire),
-                            "Account request cancelled before its ticket was renewed"
-                        );
-                        parts.exchange.check()?;
+                        check()?;
                         admission.admit()?;
                         Ok(renewed)
                     }
@@ -2005,6 +2009,8 @@ mod tests {
         Status(u16),
         /// The server rejects the ticket.
         Rejected,
+        /// The server rejects the ticket once the test releases its answer.
+        RejectedLater,
         /// The server answers with something the ticket does not authenticate.
         Garbage,
         /// The request is sent and no answer arrives.
@@ -2026,6 +2032,7 @@ mod tests {
         /// The last answer repeats.
         answers: Mutex<Vec<Answer>>,
         sent: tokio::sync::Notify,
+        release: tokio::sync::Notify,
         /// Runs as the next request arrives.
         on_request: Mutex<Option<Box<dyn FnOnce() + Send>>>,
         requests: Mutex<Vec<Request>>,
@@ -2071,6 +2078,10 @@ mod tests {
                     Answer::Dropped => return Err(TransportError::Disconnected.into()),
                     Answer::Timeout => return Err(TransportError::Timeout.into()),
                     Answer::Status(status) => (status, vec![]),
+                    Answer::RejectedLater => {
+                        self.release.notified().await;
+                        (200, hex::decode("15f104000700000003007302").unwrap())
+                    }
                     Answer::Rejected => (200, hex::decode("15f104000700000003007302").unwrap()),
                     Answer::Garbage => (200, vec![0x15; 64]),
                     Answer::Never => std::future::pending().await,
@@ -2114,6 +2125,7 @@ mod tests {
                 reply,
                 answers: Mutex::new(vec![Answer::Reply]),
                 sent: tokio::sync::Notify::new(),
+                release: tokio::sync::Notify::new(),
                 on_request: Mutex::default(),
                 requests: Mutex::default(),
             });
@@ -2330,6 +2342,23 @@ mod tests {
             assert_eq!(stage(&error), CallHostStage::Exchange);
             assert_eq!((call.handshakes(), call.submitted()), (0, 1));
         }
+    }
+
+    #[tokio::test]
+    async fn a_rejected_ticket_is_not_resent_for_a_caller_that_gave_up() {
+        let call = Arc::new(Fixture::new());
+        call.answer(&[Answer::RejectedLater, Answer::Reply]);
+        call.renew_on_request();
+        let worker = call.clone();
+        let request = tokio::spawn(async move { worker.recoverable(|| Ok(())).await });
+        call.http.sent.notified().await;
+        request.abort();
+        let _ = request.await;
+        call.http.release.notify_one();
+        while call.client.account_status().unwrap().in_flight != 0 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!((call.handshakes(), call.submitted()), (0, 1));
     }
 
     #[tokio::test]

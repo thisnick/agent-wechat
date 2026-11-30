@@ -508,8 +508,13 @@ impl AsyncAccountRequest {
     /// Like [`Self::call_rpc`], and recover from a rejected connection ticket:
     /// when the server answers only that the ticket is out of date, the same
     /// request is submitted once more under a new ticket. `before_submit` runs
-    /// right before each submission and can refuse it. Every other failure, and
-    /// any failure of the second submission, is uncertain and not retried.
+    /// right before each submission and can refuse it.
+    ///
+    /// Any other failure after the first submission, including a refused or
+    /// failed recovery, is uncertain: it is reported as an `Exchange` error
+    /// rather than `before_submit`'s own, and not retried. The server's answer
+    /// is not authenticated, so someone controlling the network could make the
+    /// server receive the request twice.
     pub async fn call_rpc_recoverable<F, O>(
         &mut self,
         route: crate::calls::host_policy::CallHostRoute,

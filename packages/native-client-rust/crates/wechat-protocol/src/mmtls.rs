@@ -226,9 +226,9 @@ impl CachedShortLink {
 /// lifetime; short-link requests present it, so a new long-link handshake is
 /// only needed when no ticket is cached for the host, the cached one is near
 /// the end of its lifetime or too old for the request, or a short exchange that
-/// used it failed. A call request that can recover from a rejected ticket uses it
-/// for its whole lifetime; other requests use it for at most an hour. Held only in memory and zeroized with the session when
-/// replaced.
+/// used it failed. A call request that can recover from a rejected ticket uses
+/// it for its whole lifetime; other requests use it for at most an hour. Held
+/// only in memory and zeroized with the session when replaced.
 #[derive(Default)]
 pub(crate) struct ShortLinkCache {
     entry: std::sync::Mutex<Option<CachedShortLink>>,
