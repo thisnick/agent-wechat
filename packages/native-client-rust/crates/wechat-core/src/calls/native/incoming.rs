@@ -96,6 +96,7 @@ pub(super) async fn prepare(
         initial_camera_off_pending: AtomicBool::new(false),
         initial_camera_off_deadlines: Mutex::new(None),
         rx_video_packets_seen: Arc::new(AtomicBool::new(false)),
+        peer_camera_on: AtomicBool::new(true),
         rx_video_keyframe_seen: Arc::new(AtomicBool::new(false)),
         joined_commands_ready: AtomicBool::new(false),
         submission: SendAdmission::default(),
@@ -648,6 +649,7 @@ impl Actor {
                     .as_ref()
                     .and_then(|session| session.peer_camera_enabled()),
             ) {
+                self.worker.peer_camera_on.store(camera, Ordering::Release);
                 let _ = self.transport.runtime.block_on(sink.peer_camera(camera));
             }
         }
@@ -1019,6 +1021,7 @@ impl Actor {
             let _ = self.transport.runtime.block_on(sink.peer_microphone(muted));
         }
         if let Some(camera) = session.peer_camera_enabled() {
+            self.worker.peer_camera_on.store(camera, Ordering::Release);
             let _ = self.transport.runtime.block_on(sink.peer_camera(camera));
         }
         let audio = self

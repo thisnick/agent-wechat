@@ -181,6 +181,8 @@ pub struct NegotiatedMedia {
     pub video_enabled: bool,
     /// Server-intersected peer video decoder capability mask (`Cap11` field 33).
     pub video_dec_cap_mask: u32,
+    /// The peer's video encoder codec mask (`Cap11` field 2); `0` when absent or a voice call.
+    pub video_enc_mask: u32,
 }
 
 /// One generic app session with at most one personal call. It is not Clone and
@@ -973,10 +975,13 @@ impl NativePersonalSession {
             udp_index,
         )?;
         active.media_taken = true;
-        let video_dec_cap_mask = if active.video_mode {
-            engine_video_dec_cap_mask(&active.engine)
+        let (video_dec_cap_mask, video_enc_mask) = if active.video_mode {
+            (
+                engine_video_dec_cap_mask(&active.engine),
+                engine_video_enc_mask(&active.engine),
+            )
         } else {
-            0
+            (0, 0)
         };
         Ok(NegotiatedMedia {
             relay,
@@ -984,6 +989,7 @@ impl NativePersonalSession {
             frames_per_packet: (profile_shape(&active.engine, &active.channel)?[1] >> 8) as u8,
             video_enabled: active.video_mode,
             video_dec_cap_mask,
+            video_enc_mask,
         })
     }
 
@@ -1559,9 +1565,15 @@ fn profile_shape(engine: &[u8], channel: &[u8]) -> Result<[u64; 6]> {
     ])
 }
 fn engine_video_dec_cap_mask(engine: &[u8]) -> u32 {
+    engine_mask(engine, 33)
+}
+fn engine_video_enc_mask(engine: &[u8]) -> u32 {
+    engine_mask(engine, 2)
+}
+fn engine_mask(engine: &[u8], number_: u32) -> u32 {
     fields(engine)
         .ok()
-        .and_then(|ef| number(&ef, 33, Some(0)).ok())
+        .and_then(|ef| number(&ef, number_, Some(0)).ok())
         .and_then(|v| u32::try_from(v).ok())
         .unwrap_or(0)
 }

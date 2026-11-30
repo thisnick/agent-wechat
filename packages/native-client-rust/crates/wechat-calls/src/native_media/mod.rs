@@ -92,6 +92,10 @@ pub trait DirectMediaHost {
     fn video_generation(&self) -> u32 {
         0
     }
+    /// Whether to ask the peer for video: a client takes it and the peer's camera is on.
+    fn wants_peer_video(&self) -> bool {
+        true
+    }
     /// Deliver one reassembled inbound video frame.
     fn receive_video(&self, _frame: ReassembledVideoFrame) -> Result<()> {
         Ok(())

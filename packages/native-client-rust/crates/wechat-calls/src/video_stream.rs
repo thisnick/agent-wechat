@@ -13,11 +13,24 @@ use wechat_protocol::calls::{
     video_packet::{
         p2s_codec_support_for, parse_rsm_packet_header, ReassembledVideoFrame, RsmIngestOutcome,
         RsmPacketHeader, RsmVideoPacketizer, RsmVideoReassembler, VideoP2sReport, VideoWireCodec,
+        P2S_CODEC_SUPPORT_H264_H265, P2S_CODEC_SUPPORT_VCODEC1,
     },
     video_qos::{ScheduledIRequest, VideoKeyframePolicy, VideoNackTracker, VideoP2sAccumulator},
 };
 
 const VF_METADATA_INTERVAL_MS: u64 = 500;
+/// `decode_type` of a P2S report sent before any video packet. Encoded as decoder type 0
+/// (nothing decoded yet), as for any wire codec this client doesn't decode.
+const NO_RX_CODEC: u32 = 0xff;
+
+/// `u8VCodecSupport` before any video arrived: the standard codecs among those the peer can
+/// encode, or Vcodec1 when it names none, as official receivers offer.
+fn startup_codec_support(peer_enc_mask: u32) -> u32 {
+    match peer_enc_mask & P2S_CODEC_SUPPORT_H264_H265 {
+        0 => P2S_CODEC_SUPPORT_VCODEC1,
+        mask => mask,
+    }
+}
 
 /// Result of feeding one authenticated inbound RSM video packet into [`VideoStreamReceiver`].
 pub(crate) struct VideoIngestBatch {
@@ -38,6 +51,7 @@ pub(crate) struct VideoStreamReceiver {
     telemetry: VideoP2sAccumulator,
     keyframe_policy: VideoKeyframePolicy,
     vcodec1: Vcodec1Converter,
+    media_seen: bool,
 }
 
 impl VideoStreamReceiver {
@@ -49,6 +63,7 @@ impl VideoStreamReceiver {
             telemetry: VideoP2sAccumulator::new(now_ms),
             keyframe_policy: VideoKeyframePolicy::new(now_ms),
             vcodec1: Vcodec1Converter::new(),
+            media_seen: false,
         }
     }
 
@@ -67,6 +82,7 @@ impl VideoStreamReceiver {
         self.telemetry.reset(now_ms);
         self.keyframe_policy.reset(now_ms);
         self.vcodec1 = Vcodec1Converter::new();
+        self.media_seen = false;
     }
 
     /// Last video stream ID observed on an authenticated inbound RSM video packet or frame.
@@ -88,6 +104,12 @@ impl VideoStreamReceiver {
     /// Return `true` once an inbound media packet has shown which codec the sender uses.
     pub(crate) fn has_rx_codec(&self) -> bool {
         self.telemetry.rx_codec().is_some()
+    }
+
+    /// Return `true` once a media packet of any codec arrived, even one this client can't
+    /// decode. Probe and orientation packets don't count.
+    pub(crate) fn has_rx_media(&self) -> bool {
+        self.media_seen
     }
 
     /// Return `true` once codec parameter sets and a keyframe have been observed.
@@ -162,6 +184,7 @@ impl VideoStreamReceiver {
             .observe_packet(channel_stream_id, &header);
         let gap_filled = self.nack_tracker.observe_header(&header, now_ms);
         let arq_recovered = arq_response || gap_filled;
+        self.media_seen |= header.pkg_seq.is_some();
         self.telemetry
             .observe_packet(&header, raw.len(), arq_recovered, now_ms);
         self.nack_tracker.set_jitter_ms(self.telemetry.jitter_ms());
@@ -259,6 +282,35 @@ impl VideoStreamReceiver {
     /// Record outbound encoded video bytes (used by direct calls where TX/RX share one report).
     pub(crate) fn observe_tx_frame(&mut self, bytes: usize) {
         self.telemetry.observe_tx_frame(bytes);
+    }
+
+    /// P2S report to send at `now_ms` while no video has arrived. Some senders start their
+    /// video only after the receiver reported, so official receivers send these defaults from
+    /// the start: the requested picture and rate, nothing decoded or played yet, no freeze.
+    pub(crate) fn startup_p2s(
+        &mut self,
+        remote_member: u16,
+        peer_enc_mask: u32,
+        now_ms: u64,
+    ) -> VideoP2sReport {
+        // Keep the window current, so the first live report covers only its own interval.
+        let _ = self.telemetry.snapshot(remote_member, 1, 0, 0, now_ms);
+        VideoP2sReport {
+            remote_member_id: u32::from(remote_member),
+            stream_id: 1,
+            // No link entry: nothing arrived over any connection yet.
+            conn_id: 0,
+            est_bw_kbps: 0,
+            send_kbps: 500,
+            recv_kbps: 500,
+            send_fps: 15,
+            recv_fps: 15,
+            capt_fps: 15,
+            play_fps: 0,
+            codec_support_mask: startup_codec_support(peer_enc_mask),
+            decode_type: NO_RX_CODEC,
+            ..VideoP2sReport::default()
+        }
     }
 
     /// Snapshot the current P2S telemetry window for `remote_member` at `now_ms`.
@@ -394,9 +446,12 @@ impl VideoTxPacer {
 mod tests {
     use super::*;
     use std::sync::mpsc;
-    use wechat_protocol::calls::{
-        video_packet::{parse_rsm_packet_header, VideoWireCodec},
-        video_qos::KeyframeRequestReason,
+    use wechat_protocol::{
+        calls::{
+            video_packet::{encode_p2s_report, parse_rsm_packet_header, VideoWireCodec},
+            video_qos::KeyframeRequestReason,
+        },
+        protobuf as p,
     };
 
     #[test]
@@ -468,6 +523,89 @@ mod tests {
         assert_eq!(rx.last_total_pkg_seq(), None);
         assert!(!rx.is_keyframe_synced());
         assert!(!rx.has_active_video_window());
+    }
+
+    #[test]
+    fn startup_p2s_reports_defaults_and_keeps_the_window_current() {
+        let mut rx = VideoStreamReceiver::new(0);
+        assert!(!rx.has_rx_codec() && !rx.has_rx_media());
+        let report = rx.startup_p2s(7, 0x3f9d, 1_000);
+        let encoded = encode_p2s_report(1, 2, 3, &report).unwrap();
+        let outer = p::decode(&encoded[1..]).unwrap();
+        let inner = p::decode(p::data(&outer, 3).unwrap()).unwrap();
+        // No `video_new_p2s` link entry before anything arrived.
+        assert!(p::optional(&inner, 6).unwrap().is_none());
+        let wrapper = p::decode(p::data(&inner, 3).unwrap()).unwrap();
+        let video = p::decode(p::data(&wrapper, 1).unwrap()).unwrap();
+        for (field, value) in [
+            (1, 7),   // remote member
+            (2, 1),   // stream
+            (7, 0),   // estimated bandwidth
+            (8, 500), // send and received kbps
+            (9, 500),
+            (10, 15), // send, received and captured fps
+            (11, 15),
+            (12, 15),
+            (14, 0),    // loss
+            (16, 8),    // picture size
+            (24, 0x1c), // the peer's standard encoders
+            (29, 0),    // nothing decoded
+            (30, 0),    // nothing played
+            (31, 0),
+            (33, 0), // no freeze
+        ] {
+            assert_eq!(p::scalar(&video, field).unwrap(), value, "field {field}");
+        }
+
+        // A minute of startup reports, then video: the first live report covers only its own
+        // second, not the whole wait.
+        for second in 2..=60u64 {
+            assert_eq!(rx.startup_p2s(7, 0x3f9d, second * 1_000), report);
+        }
+        let mut tx = RsmVideoPacketizer::new(7, 2);
+        let p_frame = vec![0, 0, 0, 1, 0x41, 0x9a, 0x11, 0x22];
+        for frame in 0..15u32 {
+            let at = 60_000 + u64::from(frame) * 66;
+            for pkt in tx
+                .packetize(VideoWireCodec::H264, &p_frame, frame * 66, 15, 300)
+                .unwrap()
+            {
+                let _ = rx.ingest_rsm(2, &pkt, at);
+            }
+        }
+        assert!(rx.has_rx_codec() && rx.has_rx_media());
+        let live = rx.snapshot_p2s(7, 1, 0x1c, 61_000);
+        assert_eq!((live.decode_type, live.codec_support_mask), (9, 0x08));
+        assert_eq!(live.recv_fps, 15);
+    }
+
+    #[test]
+    fn startup_codec_support_offers_what_the_peer_encodes() {
+        assert_eq!(startup_codec_support(0x3f9d), 0x1c);
+        assert_eq!(startup_codec_support(0x3ff2), 0x10);
+        assert_eq!(startup_codec_support(0x09), 0x08);
+        assert_eq!(startup_codec_support(0x02), 0x02);
+        assert_eq!(startup_codec_support(0), 0x02);
+    }
+
+    #[test]
+    fn undecodable_media_ends_startup_but_probes_do_not() {
+        let mut rx = VideoStreamReceiver::new(0);
+        let mut tx = RsmVideoPacketizer::new(7, 2).with_orientation(1);
+        let orientation = tx
+            .build_orientation_metadata_packet(VideoWireCodec::H264, 10, 15)
+            .unwrap();
+        let _ = rx.ingest_rsm(2, &orientation, 10);
+        assert!(!rx.has_rx_media());
+
+        // A codec this client can't decode (`0x11`, MixVcodec1) still ends startup.
+        let mut unknown = tx
+            .packetize(VideoWireCodec::H264, &[0, 0, 0, 1, 0x41, 0x9a], 20, 15, 300)
+            .unwrap()
+            .remove(0);
+        unknown[0] = 0x11;
+        let _ = rx.ingest_rsm(2, &unknown, 20);
+        assert!(rx.has_rx_media() && !rx.has_rx_codec());
     }
 
     #[test]
