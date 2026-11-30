@@ -317,3 +317,22 @@ fn microphone_switch_uses_audio_bit_monotonic_timestamp_and_present_empty_metada
     assert!(switch_microphone(&inputs, room(), true, 0, 7).is_err());
     assert!(switch_microphone(&inputs, room(), true, 1, 0).is_err());
 }
+
+#[test]
+fn video_subscription_lists_members_and_leaves_out_an_empty_list() {
+    let group = hex::decode(GROUP).unwrap();
+    let inputs = media(&group, &[]);
+    let mut prefix = vec![0x0a, 5, 8, 1, 18, 1, b'v', 0x12, group.len() as u8];
+    prefix.extend_from_slice(&group);
+    prefix.extend_from_slice(&[0x18, 1, 0x20, 2, 0x28, 0]);
+
+    let request = subscribe_video(&inputs, room(), &[(3, 640)], 9, 4).unwrap();
+    let mut expected = prefix.clone();
+    expected.extend_from_slice(&[0x32, 7, 0x12, 5, 8, 3, 0x10, 0x80, 5, 0x38, 9]);
+    assert_eq!(request.body(), expected);
+
+    let request = subscribe_video(&inputs, room(), &[], 9, 4).unwrap();
+    let mut expected = prefix;
+    expected.extend_from_slice(&[0x38, 9]);
+    assert_eq!(request.body(), expected);
+}

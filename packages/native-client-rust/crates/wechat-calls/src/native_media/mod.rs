@@ -97,7 +97,7 @@ pub trait DirectMediaHost {
         true
     }
     /// Whether the client watches `member`'s video. While it doesn't, no frame is delivered and
-    /// as little video as possible is asked for.
+    /// the peer of a direct call is asked for a lower bitrate.
     fn watches_video(&self, _member: u16) -> bool {
         true
     }
