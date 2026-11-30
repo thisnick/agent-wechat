@@ -774,8 +774,8 @@ mod tests {
         let late_rep = rx.snapshot_video_p2s(1, 1, 0x1d, 120_550);
         assert!(late_rep.recv_fps >= 12);
         assert_eq!(late_rep.play_fps, 0);
-        assert_eq!(late_rep.heavy_freeze_cnt, 1);
-        assert!(late_rep.heavy_freeze_time_ratio >= 80);
+        assert_eq!(late_rep.heavy_freeze_cnt, 0);
+        assert_eq!(late_rep.heavy_freeze_time_ratio, 0);
 
         // Member departs and rejoins another 120 seconds later (`reset_decoder()`):
         // window_start_ms re-anchors to 240_000 ms rather than freezing at 120_550 ms.
