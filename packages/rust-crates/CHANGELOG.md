@@ -1,5 +1,17 @@
 # @agent-wechat/rust-crates
 
+## 3.6.0
+
+### Minor Changes
+
+- [#836](https://github.com/thisnick/agent-wechat/pull/836) [`a9cbae5`](https://github.com/thisnick/agent-wechat/commit/a9cbae5fc62f4ed7ef8b7e57c1a7fe6287176310) Thanks [@thisnick](https://github.com/thisnick)! - Calls: let a client say whether it watches the incoming video. `call.watch` and `wx calls session watch on|off` turn it off and on during a video call, for everyone or for one participant. While it is off, the daemon doesn't decode or deliver the video, asks for a lower bitrate in direct calls, and unsubscribes from the participant in group calls.
+
+### Patch Changes
+
+- [#835](https://github.com/thisnick/agent-wechat/pull/835) [`979661d`](https://github.com/thisnick/agent-wechat/commit/979661d535a173da9cc3a96857069de177b50d6a) Thanks [@thisnick](https://github.com/thisnick)! - In calls, notice a video frame of which nothing arrived: wait briefly for it, then ask for a full picture instead of showing a damaged one. A lost frame that no later frame needs no longer freezes the picture.
+
+- [#834](https://github.com/thisnick/agent-wechat/pull/834) [`3fe419b`](https://github.com/thisnick/agent-wechat/commit/3fe419b459d9cfd6b7a1feef3ed84a40fa9b2eaa) Thanks [@thisnick](https://github.com/thisnick)! - Report a frozen call video the way official clients do: once, when a picture ends the freeze, and no freeze for the wait before the first picture. A freeze itself no longer lowers the reported bandwidth. In group calls, a freeze that ends while another member's report is sent goes into the member's next report.
+
 ## 3.5.0
 
 ### Minor Changes
