@@ -280,6 +280,11 @@ wx calls session wait --state | takes <STATES>, repeatable, values offered|diali
 wx calls session wait --timeout | takes <TIMEOUT>, default 30 | Seconds to wait before failing with a timeout error
 wx calls session wait --track | takes <TRACK> | Restrict --audio-frames, --min-rms-db, --dominant-hz, or --video-frames to this track ID
 wx calls session wait --video-frames | takes <VIDEO_FRAMES> | Wait until received video frame count reaches at least this value
+wx calls session watch | - | Say whether you watch the other side's video; watching is on when a call starts
+wx calls session watch --dir | takes <DIR> | Explicit private session directory instead of the default runtime directory
+wx calls session watch --session | takes <SESSION>, default default | Named session to target (defaults to "default")
+wx calls session watch --track | takes <TRACK> | Receive video track ID; omit to apply to every track, including later ones
+wx calls session watch <STATE> | position 1, required, values on|off | Desired state: on or off
 wx calls status | - | Read the daemon's current call state and exit
 wx chats | - | Find chats and change their read state and settings
 wx chats find | - | Find chats matching a name or ID

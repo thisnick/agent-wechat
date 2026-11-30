@@ -72,6 +72,11 @@ client CallCommand[call.reject] | message, socket control, rejects unknown field
 client CallCommand[call.reject].callId | string, required | ID of the offered call.
 client CallCommand[call.reject].expectedRevision | integer, required, min 0, format uint32 | The latest offer `revision` you received. A stale revision is rejected.
 client CallCommand[call.reject].requestId | string, required | Your ID for this command. The `command.result` repeats it.
+client CallCommand[call.watch] | message, socket control, rejects unknown fields | Say whether you are watching the video you receive. Watching is on for every call until you turn it off. While it is off, the daemon doesn't decode or deliver video and asks for less of it; audio and your camera are unaffected. Turning it on again asks for a full picture. Daemons older than 3.6.0 don't know this command and close the socket, which ends your call.
+client CallCommand[call.watch].callId | string, required | ID of the call.
+client CallCommand[call.watch].enabled | boolean, required | True to watch, false to stop watching.
+client CallCommand[call.watch].requestId | string, required | Your ID for this command. The `command.result` repeats it.
+client CallCommand[call.watch].trackId | integer, nullable, min 0, format uint32 | The receive video track this applies to. Omitted means every track, including those added later, and replaces what you set for single tracks.
 client CallMediaCommand[media.attach] | message, socket media, rejects unknown fields | Attach the socket to a call you own. Send it first, within five seconds of connecting; the daemon answers `media.ready`.
 client CallMediaCommand[media.attach].clientId | string, required | The `clientId` from the control socket's `hello`.
 client CallMediaCommand[media.attach].ownerToken | string, required | The secret `ownerToken` from the `command.result` that claimed the call. Do not log it.

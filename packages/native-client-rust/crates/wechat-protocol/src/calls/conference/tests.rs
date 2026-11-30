@@ -329,10 +329,10 @@ fn video_subscription_lists_members_and_leaves_out_an_empty_list() {
     let request = subscribe_video(&inputs, room(), &[(3, 640)], 9, 4).unwrap();
     let mut expected = prefix.clone();
     expected.extend_from_slice(&[0x32, 7, 0x12, 5, 8, 3, 0x10, 0x80, 5, 0x38, 9]);
-    assert_eq!(request.body(), expected);
+    assert_eq!(request.body.unwrap(), expected);
 
     let request = subscribe_video(&inputs, room(), &[], 9, 4).unwrap();
     let mut expected = prefix;
     expected.extend_from_slice(&[0x38, 9]);
-    assert_eq!(request.body(), expected);
+    assert_eq!(request.body.unwrap(), expected);
 }
