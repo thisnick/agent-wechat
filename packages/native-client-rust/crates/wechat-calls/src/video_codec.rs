@@ -477,10 +477,8 @@ fn spawn_worker(
             cmd.args([
                 "-format_whitelist",
                 "hevc",
-                "-thread_type",
-                "slice",
                 "-threads",
-                "2",
+                "1",
                 "-f",
                 "hevc",
                 "-i",
@@ -491,10 +489,8 @@ fn spawn_worker(
             cmd.args([
                 "-format_whitelist",
                 "h264",
-                "-thread_type",
-                "slice",
                 "-threads",
-                "2",
+                "1",
                 "-f",
                 "h264",
                 "-i",

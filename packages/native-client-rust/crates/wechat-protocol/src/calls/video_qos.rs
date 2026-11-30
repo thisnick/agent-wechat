@@ -28,9 +28,14 @@ const NACK_MAX_AGE_MS: u64 = 300;
 const NACK_TRACK_MS: u64 = 600;
 const NACK_MIN_DATAGRAM_SPACING_MS: u64 = 40;
 
-/// Maximum duration P-frames are held awaiting a clean recovery IDR after an
-/// unrecovered packet drop (aligned with receive transcoder post-drop IDR hold).
-const TELEMETRY_POST_DROP_IDR_HOLD_MS: u64 = 1200;
+/// Longest time received P-frames are held after an unrecovered frame loss while waiting for a
+/// keyframe. Shared by the receive path, which keeps showing the last good picture, and by
+/// P2S telemetry, so both agree on frames lost in the network. Frames the daemon drops from
+/// its own queue are held by the receive path only.
+///
+/// The limit only keeps a sender that never sends one from freezing video for good. At 15 fps
+/// it covers one keyframe per 64 frames (about 4.3 s), the interval seen from a phone.
+pub const POST_DROP_KEYFRAME_HOLD_MS: u64 = 5000;
 
 const DROP_IREQUEST_COOLDOWN_MS: u64 = 1200;
 const LOCAL_IREQUEST_COOLDOWN_MS: u64 = 1000;
@@ -274,6 +279,8 @@ pub struct VideoP2sAccumulator {
     first_rx_video_ms: Option<u64>,
     last_frame_ms: Option<u64>,
     post_drop_hold_until_ms: Option<u64>,
+    /// The hold ran out and P-frames are shown again; no new hold starts before a keyframe.
+    resumed_without_keyframe: bool,
     freeze_cursor_ms: Option<u64>,
     counted_light_stall: bool,
     counted_heavy_stall: bool,
@@ -308,6 +315,7 @@ impl VideoP2sAccumulator {
             first_rx_video_ms: None,
             last_frame_ms: None,
             post_drop_hold_until_ms: None,
+            resumed_without_keyframe: false,
             freeze_cursor_ms: None,
             counted_light_stall: false,
             counted_heavy_stall: false,
@@ -427,15 +435,17 @@ impl VideoP2sAccumulator {
 
         if frame.is_keyframe {
             self.post_drop_hold_until_ms = None;
-        } else if keyframe_synced && frame.prior_frames_dropped {
+            self.resumed_without_keyframe = false;
+        } else if keyframe_synced && frame.prior_frames_dropped && !self.resumed_without_keyframe {
             self.post_drop_hold_until_ms
-                .get_or_insert_with(|| now_ms.saturating_add(TELEMETRY_POST_DROP_IDR_HOLD_MS));
+                .get_or_insert_with(|| now_ms.saturating_add(POST_DROP_KEYFRAME_HOLD_MS));
         }
 
         let holding_after_drop = match self.post_drop_hold_until_ms {
             Some(until) if now_ms < until => true,
             Some(_) => {
                 self.post_drop_hold_until_ms = None;
+                self.resumed_without_keyframe = true;
                 false
             }
             None => false,
@@ -509,7 +519,8 @@ impl VideoP2sAccumulator {
             // No inbound video packets arrived during this reporting window (either video
             // has not started or the remote camera is off/paused). Report idle instead of
             // 100% loss/heavy freeze, preserve `est_bw_kbps`, and clear per-stream gap
-            // anchors so resuming video does not record a synthetic freeze or loss spike.
+            // anchors so resuming video does not record a synthetic freeze or loss spike. The
+            // post-drop hold is kept, because the receive path keeps holding too.
             self.window_start_ms = now_ms;
             self.rx_pkts_in_window = 0;
             self.rx_bytes_in_window = 0;
@@ -525,7 +536,6 @@ impl VideoP2sAccumulator {
             self.play_frames_in_window = 0;
             self.first_rx_video_ms = None;
             self.last_frame_ms = None;
-            self.post_drop_hold_until_ms = None;
             self.freeze_cursor_ms = None;
             self.counted_light_stall = false;
             self.counted_heavy_stall = false;
