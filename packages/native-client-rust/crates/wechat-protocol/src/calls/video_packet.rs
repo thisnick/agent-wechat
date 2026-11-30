@@ -463,13 +463,13 @@ pub struct VideoP2sReport {
     /// Largest picture size this receiver asks for (`u8MaxSizeFormat`, field 16): `4` = 320,
     /// `6` = 480, `8` = 640 wide. Lowering it makes the sender restart its encoder.
     pub max_size_format: u32,
-    /// Light freeze event count (`200..500 ms` gaps, `field 32`).
+    /// Light freezes ended since the last report (`200..500 ms` between played frames, field 32).
     pub light_freeze_cnt: u32,
-    /// Heavy freeze event count (`>= 500 ms` gaps, `field 33`).
+    /// Heavy freezes ended since the last report (`>= 500 ms` between played frames, field 33).
     pub heavy_freeze_cnt: u32,
-    /// Percentage of the interval spent in light freeze (`0..=100`, `field 34`).
+    /// Length of the light freezes as a percentage of their interval, at most 100 (field 34).
     pub light_freeze_time_ratio: u32,
-    /// Percentage of the interval spent in heavy freeze (`0..=100`, `field 35`).
+    /// Length of the heavy freezes as a percentage of their interval, at most 100 (field 35).
     pub heavy_freeze_time_ratio: u32,
     /// Short-window packet loss percentage (`0..=100`, `field 47`).
     pub short_loss_pct: u32,

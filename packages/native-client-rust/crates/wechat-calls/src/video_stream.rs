@@ -487,12 +487,12 @@ mod tests {
         assert!(!rx.is_keyframe_synced());
         assert_eq!(rx.recommended_p2s_interval_ms(), 550);
 
-        // Pre-sync P2S reports play_fps = 0 and heavy freeze after >= 500 ms.
+        // Pre-sync P2S reports nothing played, and the wait for the first frame is no freeze.
         let rep = rx.snapshot_p2s(7, 1, 0x1d, 600);
         assert_eq!(rep.stream_id, 2);
         assert_eq!(rep.recv_arq_resp_pkgs, 1);
         assert_eq!(rep.play_fps, 0);
-        assert_eq!(rep.heavy_freeze_cnt, 1);
+        assert_eq!(rep.heavy_freeze_cnt, 0);
 
         // Proactive initial IRequest fires at >= 500 ms with force = true.
         let ireqs = rx.poll_due_irequests(3, 7, 600);

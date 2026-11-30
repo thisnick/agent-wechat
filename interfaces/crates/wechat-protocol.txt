@@ -607,10 +607,10 @@ field wechat_protocol::calls::video_packet::VideoP2sReport::decode_type | u32 | 
 field wechat_protocol::calls::video_packet::VideoP2sReport::delay_ms | u32 | Smoothed inter-arrival delay/jitter estimate in milliseconds (`field 6`).
 field wechat_protocol::calls::video_packet::VideoP2sReport::est_bw_kbps | u32 | Estimated receive bandwidth in kbps (`field 7`).
 field wechat_protocol::calls::video_packet::VideoP2sReport::expected_member_num | u32 | Expected active remote member count (`videoLink` field 4).
-field wechat_protocol::calls::video_packet::VideoP2sReport::heavy_freeze_cnt | u32 | Heavy freeze event count (`>= 500 ms` gaps, `field 33`).
-field wechat_protocol::calls::video_packet::VideoP2sReport::heavy_freeze_time_ratio | u32 | Percentage of the interval spent in heavy freeze (`0..=100`, `field 35`).
-field wechat_protocol::calls::video_packet::VideoP2sReport::light_freeze_cnt | u32 | Light freeze event count (`200..500 ms` gaps, `field 32`).
-field wechat_protocol::calls::video_packet::VideoP2sReport::light_freeze_time_ratio | u32 | Percentage of the interval spent in light freeze (`0..=100`, `field 34`).
+field wechat_protocol::calls::video_packet::VideoP2sReport::heavy_freeze_cnt | u32 | Heavy freezes ended since the last report (`>= 500 ms` between played frames, field 33).
+field wechat_protocol::calls::video_packet::VideoP2sReport::heavy_freeze_time_ratio | u32 | Length of the heavy freezes as a percentage of their interval, at most 100 (field 35).
+field wechat_protocol::calls::video_packet::VideoP2sReport::light_freeze_cnt | u32 | Light freezes ended since the last report (`200..500 ms` between played frames, field 32).
+field wechat_protocol::calls::video_packet::VideoP2sReport::light_freeze_time_ratio | u32 | Length of the light freezes as a percentage of their interval, at most 100 (field 34).
 field wechat_protocol::calls::video_packet::VideoP2sReport::long_loss_pct | u32 | Smoothed long-window packet loss percentage (`0..=100`, `field 48`).
 field wechat_protocol::calls::video_packet::VideoP2sReport::loss_pct | u32 | Packet loss percentage (`0..=100`, `field 14`).
 field wechat_protocol::calls::video_packet::VideoP2sReport::loss_pkts | u32 | Lost packet count in the reporting interval (`field 26`).

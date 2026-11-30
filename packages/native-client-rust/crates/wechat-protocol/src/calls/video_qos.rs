@@ -259,8 +259,10 @@ impl VideoNackTracker {
 /// Sliding-window video receive/transmit telemetry accumulator feeding `0x0b` MP P2S QoS reports.
 ///
 /// Separates received frame rate (`recv_fps`) from decodable playback rate (`play_fps`) and
-/// tracks light/heavy freeze ratios so WeChat's QoS server observes receiver stalls prior to
-/// initial or post-drop keyframe synchronization.
+/// tracks light/heavy freezes between played frames. A freeze is reported in the window whose
+/// frame ended it, as official receivers do, so a window in which nothing was played has no
+/// freeze figures. The first played frame, also after a window without any video, ends no freeze:
+/// gaps are measured from it.
 pub struct VideoP2sAccumulator {
     window_start_ms: u64,
     ever_received_video: bool,
@@ -276,14 +278,10 @@ pub struct VideoP2sAccumulator {
     jitter_ms_x16: u32,
     rx_frames_in_window: u32,
     play_frames_in_window: u32,
-    first_rx_video_ms: Option<u64>,
     last_frame_ms: Option<u64>,
     post_drop_hold_until_ms: Option<u64>,
     /// The hold ran out and P-frames are shown again; no new hold starts before a keyframe.
     resumed_without_keyframe: bool,
-    freeze_cursor_ms: Option<u64>,
-    counted_light_stall: bool,
-    counted_heavy_stall: bool,
     light_freeze_cnt: u32,
     heavy_freeze_cnt: u32,
     light_freeze_ms: u32,
@@ -312,13 +310,9 @@ impl VideoP2sAccumulator {
             jitter_ms_x16: 0,
             rx_frames_in_window: 0,
             play_frames_in_window: 0,
-            first_rx_video_ms: None,
             last_frame_ms: None,
             post_drop_hold_until_ms: None,
             resumed_without_keyframe: false,
-            freeze_cursor_ms: None,
-            counted_light_stall: false,
-            counted_heavy_stall: false,
             light_freeze_cnt: 0,
             heavy_freeze_cnt: 0,
             light_freeze_ms: 0,
@@ -378,7 +372,6 @@ impl VideoP2sAccumulator {
             self.last_rx_codec = Some(header.codec);
         }
         self.ever_received_video = true;
-        self.first_rx_video_ms.get_or_insert(now_ms);
         self.rx_pkts_in_window = self.rx_pkts_in_window.saturating_add(1);
         self.rx_bytes_in_window = self.rx_bytes_in_window.saturating_add(packet_bytes as u64);
         if arq_recovered {
@@ -430,7 +423,6 @@ impl VideoP2sAccumulator {
         now_ms: u64,
     ) {
         self.ever_received_video = true;
-        self.first_rx_video_ms.get_or_insert(now_ms);
         self.rx_frames_in_window = self.rx_frames_in_window.saturating_add(1);
 
         if frame.is_keyframe {
@@ -454,11 +446,8 @@ impl VideoP2sAccumulator {
             return;
         }
 
-        self.account_freeze_until(now_ms);
+        self.account_freeze_ended_at(now_ms);
         self.last_frame_ms = Some(now_ms);
-        self.freeze_cursor_ms = Some(now_ms);
-        self.counted_light_stall = false;
-        self.counted_heavy_stall = false;
         self.play_frames_in_window = self.play_frames_in_window.saturating_add(1);
     }
 
@@ -468,27 +457,19 @@ impl VideoP2sAccumulator {
         self.tx_frames_in_window = self.tx_frames_in_window.saturating_add(1);
     }
 
-    fn account_freeze_until(&mut self, now_ms: u64) {
-        let Some(anchor) = self.last_frame_ms.or(self.first_rx_video_ms) else {
+    /// Count the freeze a played frame ends, if it lasted long enough to be one.
+    fn account_freeze_ended_at(&mut self, now_ms: u64) {
+        let Some(previous_ms) = self.last_frame_ms else {
             return;
         };
-        let total_gap_ms = u32::try_from(now_ms.saturating_sub(anchor)).unwrap_or(u32::MAX);
-        let cursor = self.freeze_cursor_ms.unwrap_or(anchor);
-        let slice_ms = u32::try_from(now_ms.saturating_sub(cursor)).unwrap_or(u32::MAX);
-        if total_gap_ms >= 500 {
-            if !self.counted_heavy_stall {
-                self.heavy_freeze_cnt = self.heavy_freeze_cnt.saturating_add(1);
-                self.counted_heavy_stall = true;
-            }
-            self.heavy_freeze_ms = self.heavy_freeze_ms.saturating_add(slice_ms);
-        } else if total_gap_ms >= 200 {
-            if !self.counted_light_stall {
-                self.light_freeze_cnt = self.light_freeze_cnt.saturating_add(1);
-                self.counted_light_stall = true;
-            }
-            self.light_freeze_ms = self.light_freeze_ms.saturating_add(slice_ms);
+        let gap_ms = u32::try_from(now_ms.saturating_sub(previous_ms)).unwrap_or(u32::MAX);
+        if gap_ms >= 500 {
+            self.heavy_freeze_cnt = self.heavy_freeze_cnt.saturating_add(1);
+            self.heavy_freeze_ms = self.heavy_freeze_ms.saturating_add(gap_ms);
+        } else if gap_ms >= 200 {
+            self.light_freeze_cnt = self.light_freeze_cnt.saturating_add(1);
+            self.light_freeze_ms = self.light_freeze_ms.saturating_add(gap_ms);
         }
-        self.freeze_cursor_ms = Some(cursor.max(now_ms));
     }
 
     /// Close the current telemetry window at `now_ms`, advance window anchors and return
@@ -534,11 +515,7 @@ impl VideoP2sAccumulator {
             self.jitter_ms_x16 = 0;
             self.rx_frames_in_window = 0;
             self.play_frames_in_window = 0;
-            self.first_rx_video_ms = None;
             self.last_frame_ms = None;
-            self.freeze_cursor_ms = None;
-            self.counted_light_stall = false;
-            self.counted_heavy_stall = false;
             self.light_freeze_cnt = 0;
             self.heavy_freeze_cnt = 0;
             self.light_freeze_ms = 0;
@@ -577,7 +554,6 @@ impl VideoP2sAccumulator {
             };
         }
 
-        self.account_freeze_until(now_ms);
         let recv_kbps =
             u32::try_from(self.rx_bytes_in_window.saturating_mul(8) / u64::from(window_ms))
                 .unwrap_or(u32::MAX);
@@ -636,11 +612,13 @@ impl VideoP2sAccumulator {
             .unwrap_or(0)
             .min(100);
 
-        if short_loss_pct >= 5 || self.heavy_freeze_cnt > 0 || heavy_ratio >= 50 {
+        // The estimate follows received packets only, as in official receivers: a freeze says
+        // nothing about the bandwidth, and lowering the estimate would cut the sender's quality.
+        if short_loss_pct >= 5 {
             let retention = 100u32.saturating_sub(short_loss_pct.min(70));
             let base = recv_kbps.max(self.est_bw_kbps / 2).max(100);
             self.est_bw_kbps = ((base.saturating_mul(retention)) / 100).clamp(100, 1500);
-        } else if self.rx_pkts_in_window > 0 && self.play_frames_in_window > 0 {
+        } else if self.rx_pkts_in_window > 0 {
             // Keep the estimate at or above 500 kbps while loss is 0%, as official receivers
             // do, so a slow first window does not ask the server to cut the sender's quality.
             let target = (recv_kbps.saturating_mul(12) / 10).clamp(500, 1500);
@@ -815,8 +793,8 @@ impl VideoKeyframePolicy {
 
     /// Recommended interval (in milliseconds) between `0x0b` MP P2S QoS heartbeats.
     ///
-    /// Uses a faster 550 ms cadence while video is arriving prior to initial keyframe sync so
-    /// WeChat's QoS server observes receiver stall promptly, then settles to 1000 ms.
+    /// Uses a faster 550 ms cadence while video is arriving prior to initial keyframe sync, then
+    /// settles to 1000 ms.
     pub fn recommended_p2s_interval_ms(&self) -> u64 {
         if self.rx_video_seen && !self.keyframe_seen {
             PRESYNC_P2S_INTERVAL_MS
@@ -1185,8 +1163,7 @@ mod tests {
         assert_eq!(r1.recv_fps, 15);
         assert_eq!(r1.play_fps, 0);
         assert_eq!(r1.play_frames, 0);
-        assert_eq!(r1.heavy_freeze_cnt, 1);
-        assert!(r1.heavy_freeze_time_ratio >= 85);
+        assert_eq!((r1.heavy_freeze_cnt, r1.heavy_freeze_time_ratio), (0, 0));
 
         // Recovery IDR arrives at 1250 ms (`keyframe_synced = true`), followed by clean P-frames.
         let idr_pkts = pktz
@@ -1208,7 +1185,14 @@ mod tests {
             }
             tel.observe_frame(&mk_frame(false, false), true, at);
         }
-        let _ = tel.snapshot(7, 1, 1, 0x1d, 2250);
+        // The first played frame starts the timing, so the wait for it is not a freeze.
+        let r_synced = tel.snapshot(7, 1, 1, 0x1d, 2250);
+        assert!(r_synced.play_fps > 0);
+        assert_eq!(
+            (r_synced.light_freeze_cnt, r_synced.heavy_freeze_cnt),
+            (0, 0)
+        );
+        assert_eq!(r_synced.heavy_freeze_time_ratio, 0);
 
         // Clean 1s window has smooth play_fps and 0% freeze.
         for i in 0..15u32 {
@@ -1235,22 +1219,139 @@ mod tests {
         assert_eq!(r_idle.actual_member_num, 0);
         assert_eq!(r_idle.est_bw_kbps, bw_before_pause);
 
-        // Mid-stream unrecovered drop holds P-frames (`play_fps = 0`, heavy freeze).
-        for i in 0..10u32 {
-            let at = 4310 + u64::from(i) * 66;
-            let pkts = pktz
-                .packetize(VideoWireCodec::H264, &p_frame, 4310 + i * 66, 15, 500)
-                .unwrap();
-            for pkt in &pkts {
-                let hdr = parse_rsm_packet_header(pkt).unwrap();
+        // Video resumes: its first played frame ends no freeze.
+        let observe = |tel: &mut VideoP2sAccumulator,
+                       pktz: &mut RsmVideoPacketizer,
+                       at: u64,
+                       dropped: bool| {
+            for pkt in pktz
+                .packetize(VideoWireCodec::H264, &p_frame, at as u32, 15, 500)
+                .unwrap()
+            {
+                let hdr = parse_rsm_packet_header(&pkt).unwrap();
                 tel.observe_packet(&hdr, pkt.len(), false, at);
             }
-            tel.observe_frame(&mk_frame(false, i == 0), true, at);
+            tel.observe_frame(&mk_frame(false, dropped), true, at);
+        };
+        for i in 0..10 {
+            observe(&mut tel, &mut pktz, 4_310 + i * 66, false);
         }
-        let r_hold = tel.snapshot(7, 1, 1, 0x1d, 5000);
+        let r_resumed = tel.snapshot(7, 1, 1, 0x1d, 5_000);
+        assert!(r_resumed.play_fps > 0);
+        assert_eq!(r_resumed.heavy_freeze_cnt, 0);
+
+        // Mid-stream unrecovered drop holds P-frames: nothing played and no freeze figures yet.
+        for i in 0..10 {
+            observe(&mut tel, &mut pktz, 5_010 + i * 66, i == 0);
+        }
+        let r_hold = tel.snapshot(7, 1, 1, 0x1d, 5_700);
         assert!(r_hold.recv_fps > 0);
-        assert_eq!(r_hold.play_fps, 0);
-        assert_eq!(r_hold.heavy_freeze_cnt, 1);
+        assert_eq!((r_hold.play_fps, r_hold.play_frames), (0, 0));
+        assert_eq!((r_hold.light_freeze_cnt, r_hold.heavy_freeze_cnt), (0, 0));
+        assert_eq!(r_hold.heavy_freeze_time_ratio, 0);
+
+        // The keyframe that ends the hold reports the whole freeze, once.
+        tel.observe_frame(&mk_frame(true, false), true, 7_000);
+        let r_recovered = tel.snapshot(7, 1, 1, 0x1d, 7_100);
+        assert_eq!(r_recovered.heavy_freeze_cnt, 1);
+        assert_eq!(r_recovered.heavy_freeze_time_ratio, 100);
+        tel.observe_frame(&mk_frame(false, false), true, 7_166);
+        let r_after = tel.snapshot(7, 1, 1, 0x1d, 8_100);
+        assert_eq!(r_after.heavy_freeze_cnt, 0);
+    }
+
+    #[test]
+    fn p2s_freezes_are_gaps_between_played_frames() {
+        let play = |tel: &mut VideoP2sAccumulator, at: u64, dropped: bool| {
+            let frame = ReassembledVideoFrame {
+                codec: VideoWireCodec::H264,
+                member_id: 7,
+                stream_id: 1,
+                frame_index: 1,
+                timestamp_ms: 0,
+                orientation: 1,
+                prior_frames_dropped: dropped,
+                fec_recovered: false,
+                is_keyframe: false,
+                has_codec_config: false,
+                payload: vec![],
+            };
+            tel.observe_frame(&frame, true, at);
+        };
+        let mut tel = VideoP2sAccumulator::new(0);
+        // 1000 ms starts the timing. Gaps of 199 ms (none), 200, 499 (light) and 500 ms (heavy).
+        for at in [1_000, 1_199, 1_399, 1_898, 2_398] {
+            play(&mut tel, at, false);
+        }
+        let report = tel.snapshot(7, 1, 1, 0x1d, 2_500);
+        assert_eq!((report.light_freeze_cnt, report.heavy_freeze_cnt), (2, 1));
+        assert_eq!(
+            (
+                report.light_freeze_time_ratio,
+                report.heavy_freeze_time_ratio
+            ),
+            (27, 20)
+        );
+
+        // A hold that runs out ends at the P-frame shown then.
+        tel.reset(10_000);
+        play(&mut tel, 12_000, false);
+        play(&mut tel, 12_100, true);
+        play(&mut tel, 12_100 + POST_DROP_KEYFRAME_HOLD_MS - 1, false);
+        let held = tel.snapshot(7, 1, 1, 0x1d, 12_100 + POST_DROP_KEYFRAME_HOLD_MS - 1);
+        assert_eq!((held.play_frames, held.heavy_freeze_cnt), (1, 0));
+        play(&mut tel, 12_100 + POST_DROP_KEYFRAME_HOLD_MS, false);
+        let shown = tel.snapshot(7, 1, 1, 0x1d, 18_000);
+        assert_eq!((shown.play_frames, shown.heavy_freeze_cnt), (1, 1));
+    }
+
+    #[test]
+    fn p2s_bandwidth_follows_packets_not_freezes() {
+        let mut tel = VideoP2sAccumulator::new(0);
+        let mut pktz = RsmVideoPacketizer::new(7, 1).with_orientation(1);
+        // 1000 kbps in ten packets per second. `lost` of them do not arrive.
+        let mut window =
+            |tel: &mut VideoP2sAccumulator, second: u64, lost: usize, synced: bool, frames: u64| {
+                for i in 0..10u64 {
+                    let at = second * 1_000 + i * 90;
+                    let pkts = pktz
+                        .packetize(VideoWireCodec::H264, &[0, 0, 0, 1, 0x41, 0x9a], 0, 15, 500)
+                        .unwrap();
+                    let hdr = parse_rsm_packet_header(&pkts[0]).unwrap();
+                    if i == 0 || i as usize > lost {
+                        tel.observe_packet(&hdr, 12_500, false, at);
+                    }
+                    if i < frames {
+                        let frame = ReassembledVideoFrame {
+                            codec: VideoWireCodec::H264,
+                            member_id: 7,
+                            stream_id: 1,
+                            frame_index: 1,
+                            timestamp_ms: 0,
+                            orientation: 1,
+                            prior_frames_dropped: false,
+                            fec_recovered: false,
+                            is_keyframe: false,
+                            has_codec_config: false,
+                            payload: vec![],
+                        };
+                        tel.observe_frame(&frame, synced, at);
+                    }
+                }
+                tel.snapshot(7, 1, 1, 0x1d, (second + 1) * 1_000)
+            };
+        // Nothing is shown before the first keyframe, but the packets arrive.
+        assert_eq!(window(&mut tel, 0, 0, false, 10).est_bw_kbps, 550);
+        assert_eq!(window(&mut tel, 1, 0, true, 10).est_bw_kbps, 600);
+        // A window without a played frame, then one whose first frame ends the freeze.
+        let frozen = window(&mut tel, 2, 0, true, 0);
+        assert_eq!((frozen.play_frames, frozen.est_bw_kbps), (0, 650));
+        let thawed = window(&mut tel, 3, 0, true, 10);
+        assert_eq!((thawed.heavy_freeze_cnt, thawed.est_bw_kbps), (1, 700));
+        // Loss lowers it with or without a freeze.
+        let lossy = window(&mut tel, 4, 5, true, 10);
+        assert_eq!((lossy.loss_pct, lossy.heavy_freeze_cnt), (50, 0));
+        assert!(lossy.est_bw_kbps < thawed.est_bw_kbps);
     }
 
     #[test]

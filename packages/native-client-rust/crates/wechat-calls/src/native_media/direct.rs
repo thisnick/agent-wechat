@@ -744,6 +744,7 @@ pub fn run_direct_media_with_preconnected_relay<H: DirectMediaHost>(
                                     && (report.loss_pct > 0
                                         || report.heavy_freeze_cnt > 0
                                         || report.light_freeze_cnt > 0
+                                        || (report.recv_fps > 0 && report.play_frames == 0)
                                         || report.recv_arq_resp_pkgs > 0
                                         || sent_seq.is_multiple_of(2))
                                 {
