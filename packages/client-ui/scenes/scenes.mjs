@@ -96,9 +96,9 @@ async function stageComposerFiles(page, names) {
 
 /**
  * Holds each send at a chosen state, in order, without passing it to the simulator,
- * which finishes every send at once. `set` changes the newest one.
+ * which finishes every send at once.
  */
-export async function holdSends(page, states) {
+async function holdSends(page, states) {
   const sends = [];
   const reply = (id) => {
     const { media, state } = sends[Number(id)];
@@ -116,12 +116,8 @@ export async function holdSends(page, states) {
     sends.push({ media: "kind" in route.request().postDataJSON(), state: states.shift() ?? {} });
     return route.fulfill({ status: 202, json: reply(String(sends.length - 1)) });
   });
-  await page.route(/\/v1\/accounts\/[^/]+\/(jobs|sends)\/\d+(\/cancel)?$/, (route) => {
-    const [, id, cancel] = /\/(\d+)(\/cancel)?$/.exec(new URL(route.request().url()).pathname);
-    if (cancel) sends[Number(id)].state = { state: "cancelled", cancelRequested: true };
-    return route.fulfill({ json: reply(id) });
-  });
-  return { set: (state) => { sends.at(-1).state = state; } };
+  await page.route(/\/v1\/accounts\/[^/]+\/(jobs|sends)\/\d+$/, (route) =>
+    route.fulfill({ json: reply(new URL(route.request().url()).pathname.split("/").at(-1)) }));
 }
 async function sendComposerFile(page, expect, name) {
   const before = await page.locator("[data-media-state]").count();
