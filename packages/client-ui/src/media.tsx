@@ -110,9 +110,14 @@ function PendingAttachment({ item, outbox }: { item: PendingMedia; outbox: Media
           };
   const check = t("media.checkConversationBeforeSendingAgain");
   const note = uncertain
-    ? Array.isArray(notes) && notes.length > 1
-      ? t("media.notesSentCheck", { sent, count: notes.length })
-      : check
+    ? (
+        <>
+          {Array.isArray(notes) && notes.length > 1
+            ? t("media.notesSentCheck", { sent, count: notes.length })
+            : check}
+          {item.error && <small className="send-explanation">{item.error}</small>}
+        </>
+      )
     : failed
       ? item.error || t("media.notSent")
       : accepted && item.unloaded
@@ -338,7 +343,7 @@ export function MediaCard({
               : undefined
           }
         />
-      ) : local && (!state.loaded || working) ? (
+      ) : local ? (
         <LocalPreview
           url={local}
           video={false}

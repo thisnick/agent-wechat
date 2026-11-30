@@ -556,7 +556,6 @@
     "retryVoiceMessage": "Retry voice message",
     "saving": "Saving…",
     "sending": "Sending",
-    "sendingProgress": "Sending, {{percent}}%",
     "sharedImage": "Shared image",
     "sizeUnknown": " · Size unknown",
     "sticker": "Sticker",

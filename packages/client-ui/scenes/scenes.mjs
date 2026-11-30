@@ -431,7 +431,7 @@ export const scenes = [
       await sendComposerFile(page, expect, "launch-notes.txt");
       await sendComposerFile(page, expect, "afternoon-walk.jpg");
       await expect(page.locator(".message.own").getByRole("button", { name: "Cancel" })).toHaveCount(3);
-      await expect(page.getByText("Sending, 65%")).toBeAttached();
+      await expect(page.getByRole("progressbar", { name: "Sending" }).last()).toHaveAttribute("aria-valuenow", "65");
     },
   },
   {

@@ -68,27 +68,27 @@ function PendingSlot({ status }: { status: PendingStatus }) {
       <span>{cancel && <Icon name="close" />}</span>
     </span>
   );
-  const label = cancelling
-    ? t("media.cancelling")
-    : progress === undefined
-      ? t("media.sending")
-      : t("media.sendingProgress", { percent: progress });
+  const label = cancelling ? t("media.cancelling") : t("media.cancel");
   return (
     <span className="pending-slot">
-      <span className="sr-only" role="status">{label}</span>
-      {cancel ? (
-        <button
-          type="button"
-          aria-label={t("media.cancel")}
-          title={cancelling ? t("media.cancelling") : t("media.cancel")}
-          disabled={cancelling}
-          onClick={cancel}
-        >
-          {ring}
-        </button>
-      ) : (
-        <span aria-hidden="true">{ring}</span>
-      )}
+      <span
+        className="sr-only"
+        role="progressbar"
+        aria-label={t("media.sending")}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={progress}
+      />
+      {/* Stays in place while a send can't be cancelled, so it keeps the focus. */}
+      <button
+        type="button"
+        aria-label={label}
+        title={cancel ? label : undefined}
+        aria-disabled={!cancel || cancelling}
+        onClick={cancelling ? undefined : cancel}
+      >
+        {ring}
+      </button>
     </span>
   );
 }

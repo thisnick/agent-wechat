@@ -2589,6 +2589,13 @@ function Pending({
   const state = send.intent?.state;
   const uncertain = send.uncertain || state === "needs_review";
   const failed = state === "rejected" || state === "failed";
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    setSlow(false);
+    // Texts settle through hub events. If those are late, offer to ask.
+    const timer = setTimeout(() => setSlow(true), 20_000);
+    return () => clearTimeout(timer);
+  }, [state]);
   const status: PendingStatus = uncertain
     ? { kind: "uncertain" }
     : failed
@@ -2610,19 +2617,23 @@ function Pending({
           ? t("media.checkConversationBeforeSendingAgain")
           : failed
             ? t("media.notSent")
-            : undefined
+            : slow && state === "accepted"
+              ? t("media.acceptedLoadingMessage")
+              : undefined
       }
       actions={
-        (uncertain || failed) && (
+        (uncertain || failed || slow) && (
           <>
-            {uncertain && (
+            {!failed && (
               <button disabled={busy} onClick={() => void run(check)}>
                 {t("main.checkStatus")}
               </button>
             )}
-            <button disabled={busy} onClick={dismiss}>
-              {t("main.dismiss")}
-            </button>
+            {(uncertain || failed) && (
+              <button disabled={busy} onClick={dismiss}>
+                {t("main.dismiss")}
+              </button>
+            )}
           </>
         )
       }

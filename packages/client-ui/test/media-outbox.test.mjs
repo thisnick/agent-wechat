@@ -424,3 +424,51 @@ test("a sent photo's file stays available to its message, and a visible message 
   outbox.close();
   await assert.rejects(fetch(preview));
 });
+test("a photo accepted before its message ID is saved still keeps its local file", async (t) => {
+  let current = { ...job(), result: {} };
+  const outbox = new MediaOutbox({
+    upload: async () => ({ id: "source-1" }),
+    sendMedia: async () => current,
+    job: async () => current,
+  }, "a", storage(), async () => {});
+  t.after(() => outbox.close());
+  await outbox.send("mei", new File(["x"], "photo.jpg", { type: "image/jpeg" }), "image");
+  const preview = outbox.preview(outbox.snapshot()[0].key);
+  current = acceptedJob(["m1"]);
+  await eventually(() => outbox.snapshot().length === 0);
+  assert.equal(outbox.sentPreview("m1"), preview);
+  assert.equal(await fetch(preview).then((response) => response.text()), "x");
+});
+test("a running send that can't be checked at startup keeps being checked", async (t) => {
+  let calls = 0;
+  const { outbox } = withReceipt(t, { job: { ...job("running"), phase: "uploading" } }, {
+    client: { job: async () => {
+      if (++calls === 1) throw new TypeError("offline");
+      return acceptedJob(["m1"]);
+    } },
+  });
+  await eventually(() => calls === 1);
+  assert.equal(outbox.snapshot()[0].error, undefined);
+  await eventually(() => outbox.snapshot().length === 0);
+});
+test("a cancel whose answer is lost asks for the state instead of reporting an unknown outcome", async (t) => {
+  const running = { ...job("running"), phase: "uploading" };
+  const { outbox } = withReceipt(t, { job: running }, {
+    client: { job: async () => running, cancelJob: async () => { throw new TypeError("offline"); } },
+  });
+  await outbox.cancel("k");
+  assert.equal(outbox.snapshot()[0].error, undefined);
+  assert.equal(outbox.snapshot()[0].job.state, "running");
+});
+test("a cancellation answered after close doesn't write stored receipts", async (t) => {
+  const late = deferred();
+  const running = { ...job("running"), phase: "uploading" };
+  const { outbox, saved } = withReceipt(t, { job: running }, {
+    client: { job: async () => running, cancelJob: () => late.promise },
+  });
+  const cancelling = outbox.cancel("k");
+  outbox.close();
+  late.resolve({ ...running, state: "cancelled" });
+  await cancelling;
+  assert.equal(saved.read().length, 1);
+});

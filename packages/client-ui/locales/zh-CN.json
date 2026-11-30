@@ -361,7 +361,7 @@
     "applying": "正在应用…",
     "back": "返回",
     "cancelStart": "取消",
-    "cliConnectionsHelp": "独立 CLI 连接使用受保护的密钥文件。复制访问密钥并通过 {{command}} 配置服务器。",
+    "cliConnectionsHelp":"独立 CLI 连接使用受保护的密钥文件。复制访问密钥并通过 {{command}} 配置服务器。",
     "commandLineTool": "命令行工具",
     "connect": "连接",
     "connectAnotherHub": "连接到其他 Hub",

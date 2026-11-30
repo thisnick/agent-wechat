@@ -65,6 +65,9 @@ const waitLimit = 60_000;
 const unloadedAfter = 5;
 const sentPreviewLimit = 20;
 
+const refused = (error: unknown) =>
+  error instanceof NativeApiError && !error.retryable;
+
 function messageIds(job: MediaJob): string[] {
   const ids = (job.result as { messageIds?: unknown } | null)?.messageIds;
   return Array.isArray(ids) ? ids : [];
@@ -138,12 +141,18 @@ export class MediaOutbox {
     this.sent.clear();
   }
   dismiss(key: string): void {
-    const file = this.files.get(key);
+    if (this.controller.signal.aborted) return;
+    const url = this.files.get(key);
     this.files.delete(key);
-    if (file && ![...this.sent.values()].includes(file)) URL.revokeObjectURL(file);
+    this.release(url);
     this.value = this.value.filter((item) => item.key !== key);
     this.storage.write(this.value.slice(-50));
     for (const listener of this.listeners) listener();
+  }
+  /** Frees a picked file's URL once neither its bubble nor its message can show it. */
+  private release(url: string | undefined): void {
+    if (url && ![...this.files.values(), ...this.sent.values()].includes(url))
+      URL.revokeObjectURL(url);
   }
   async send(
     threadId: string,
@@ -226,12 +235,13 @@ export class MediaOutbox {
     }
     const file = this.files.get(key);
     const [messageId, ...others] = job.state === "accepted" ? messageIds(job) : [];
-    if (file && messageId && !others.length) {
+    const image = this.value.find((item) => item.key === key)?.kind === "image";
+    if (file && image && messageId && !others.length) {
       this.sent.set(messageId, file);
       if (this.sent.size > sentPreviewLimit) {
         const [oldest, url] = this.sent.entries().next().value!;
         this.sent.delete(oldest);
-        URL.revokeObjectURL(url);
+        this.release(url);
       }
     }
     this.update(key, {
@@ -262,6 +272,7 @@ export class MediaOutbox {
     // Its watch keeps asking, and may have moved on meanwhile.
     if (job && this.value.includes(item) && !this.controller.signal.aborted)
       this.accept(key, job);
+    void this.watch(key);
   }
   async check(key: string): Promise<void> {
     const item = this.value.find((item) => item.key === key);
@@ -282,8 +293,10 @@ export class MediaOutbox {
         await this.settle(current);
       else void this.watch(key);
     } catch (error) {
-      // An accepted send stays accepted; only its message is still to come.
-      if (item.job?.state === "accepted") void this.watch(key);
+      // An accepted send stays accepted, and the hub keeps working on an unfinished one.
+      const unfinished = item.job && !ended.has(item.job.state);
+      if (item.job?.state === "accepted" || (unfinished && !refused(error)))
+        void this.watch(key);
       else this.update(key, { error: readableError(error) });
     }
   }
@@ -318,7 +331,7 @@ export class MediaOutbox {
           wait = firstWait;
         } catch (error) {
           // The hub keeps sending while it can't be reached, so ask again later.
-          if (error instanceof NativeApiError && !error.retryable) throw error;
+          if (refused(error)) throw error;
           wait = Math.min(wait * 2, waitLimit);
         }
       }
@@ -345,6 +358,7 @@ export class MediaOutbox {
           );
       const ids = messageIds(job);
       if (!ids.length) return false;
+      if (job !== item.job) this.accept(item.key, job);
       await Promise.all(ids.map((id) => this.loadMessage!(id)));
     } catch {
       return false;
@@ -364,8 +378,9 @@ export class MediaOutbox {
     if (!item.job) return;
     try {
       this.accept(key, await this.client.cancelJob(this.account, item.job.id));
-    } catch (error) {
-      this.update(key, { error: readableError(error) });
+    } catch {
+      // The send may have finished first, or the answer was lost.
+      await this.check(key);
     }
   }
   async retry(key: string): Promise<void> {
@@ -374,8 +389,9 @@ export class MediaOutbox {
     try {
       this.accept(key, await this.client.retryJob(this.account, item.job.id));
       void this.watch(key);
-    } catch (error) {
-      this.update(key, { error: readableError(error) });
+    } catch {
+      // The hub may have started it and the answer was lost; asking never resends.
+      await this.check(key);
     }
   }
 }

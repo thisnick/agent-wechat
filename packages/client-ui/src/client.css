@@ -93,8 +93,7 @@
   font-size: 11px;
   color: var(--muted);
 }
-.media-status button,
-.delivery button {
+.media-status button {
   color: var(--accent-ink);
   text-decoration: underline;
   margin-left: 7px;
@@ -647,18 +646,6 @@ input:focus-visible {
 .attachment-file small {
   font-size: 11px;
   color: var(--muted);
-}
-.attachment-job-actions {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-  font-size: 11px;
-  margin-top: 9px;
-  color: var(--muted);
-}
-.attachment-job-actions button {
-  color: var(--accent-ink);
 }
 .attachment-error {
   color: var(--accent-ink);
@@ -1375,7 +1362,9 @@ input:focus-visible {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .media-spinner {
+  .media-spinner,
+  .pending-ring.indeterminate,
+  .pending-ring.indeterminate > span {
     animation: none;
   }
   .quote-target .bubble {
@@ -1411,9 +1400,8 @@ input:focus-visible {
   padding: 4px;
   border-radius: 50%;
 }
-.pending-slot > [aria-hidden] {
-  display: grid;
-  padding: 4px;
+.pending-slot button[aria-disabled="true"] {
+  cursor: default;
 }
 .pending-ring {
   display: grid;
