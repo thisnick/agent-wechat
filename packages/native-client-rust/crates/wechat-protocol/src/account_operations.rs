@@ -1293,17 +1293,14 @@ impl NativeClient {
                     )
                     .into());
                 }
-                let session = crate::mmtls::AsyncSession::connect(
+                let short = Self::async_short_session(
+                    &options,
+                    &transport,
+                    &parts.owner.short_link,
                     &state.long_host,
-                    options.timeout,
-                    options.receive_budget,
-                    &*transport.streams,
-                    transport.clock.clone(),
                 )
                 .await
                 .map_err(|error| CallHostRpcError::from_cause(CallHostStage::Handshake, &error))?;
-                let short = session.short.clone();
-                let _ = session.close().await;
                 let packet =
                     crate::business::AuthenticatedPacket::prepare(state, route.command(), &request)
                         .map_err(|error| {
@@ -1340,6 +1337,7 @@ impl NativeClient {
                     if error.is::<crate::calls::host_transport::CallLiveSyncInterrupted>() {
                         error
                     } else {
+                        parts.owner.short_link.invalidate();
                         CallHostRpcError::from_cause(CallHostStage::Exchange, &error).into()
                     }
                 })?;
@@ -1834,5 +1832,148 @@ impl NativeClient {
             },
         )
         .await
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use crate::{
+        calls::{
+            host_policy::CallHostRoute,
+            host_transport::{CallHostRpcError, CallHostStage},
+        },
+        mmtls::{ShortSession, Ticket},
+        transport::{
+            AsyncByteStream, Clock, HttpRequest, HttpResponse, HttpTransport, ProtocolTransport,
+            StreamTransport, TransportError, TransportFuture,
+        },
+    };
+
+    #[derive(Default)]
+    struct TestStreams(AtomicU64);
+
+    impl StreamTransport for TestStreams {
+        fn connect<'a>(
+            &'a self,
+            host: &'a str,
+            port: u16,
+            _: Duration,
+        ) -> TransportFuture<'a, Result<Box<dyn AsyncByteStream>>> {
+            assert_eq!((host, port), ("long.weixin.qq.com", 80));
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Box::pin(async { Err(TransportError::Disconnected.into()) })
+        }
+    }
+
+    struct TestClock;
+
+    impl Clock for TestClock {
+        fn monotonic_ms(&self) -> u64 {
+            100
+        }
+
+        fn unix_time_ms(&self) -> Result<u64> {
+            Ok(1_700_000_000_000)
+        }
+    }
+
+    struct TestHttp {
+        session: ShortSession,
+        reply: Vec<u8>,
+        attempts: AtomicU64,
+    }
+
+    impl HttpTransport for TestHttp {
+        fn send(&self, request: HttpRequest) -> TransportFuture<'_, Result<HttpResponse>> {
+            Box::pin(async move {
+                let attempt = self.attempts.fetch_add(1, Ordering::Relaxed);
+                let (path, host, _, body) = crate::mmtls::tests::handle_mock_short_exchange(
+                    &self.session,
+                    &request.body,
+                    &self.reply,
+                )?;
+                assert_eq!(host, "short.weixin.qq.com");
+                assert_eq!(path, CallHostRoute::AppAuth.path());
+                if attempt == 2 {
+                    return Err(TransportError::Timeout.into());
+                }
+                Ok(HttpResponse {
+                    status: 200,
+                    headers: vec![],
+                    body,
+                })
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn call_rpc_reuses_short_link_and_invalidates_on_exchange_error_without_retry() {
+        let mut state = super::super::tests::client()
+            .export_account_state()
+            .unwrap();
+        // Accepted synthetic auth snapshot: BaseResponse ret=0, update mask=0.
+        state.auth_snapshot.response = vec![10, 2, 8, 0, 16, 0];
+        let plain = b"synthetic call reply";
+        // Ordinary mode-5 response with no cookie and the authenticated body.
+        let tail: Vec<u8> = [7994, plain.len() as u64, plain.len() as u64, 0, 0]
+            .into_iter()
+            .flat_map(crate::protobuf::varint)
+            .collect();
+        let flags = (5u16 << 12) | (((10 + tail.len()) as u16) << 2) | 2;
+        let mut reply = flags.to_le_bytes().to_vec();
+        reply.extend(0i32.to_be_bytes());
+        reply.extend(state.uin.to_be_bytes());
+        reply.extend(tail);
+        reply.extend(crate::crypto::cbc_encrypt(plain, &state.session_key).unwrap());
+        let session = ShortSession {
+            access_psk: vec![0x42; 32],
+            ticket: Ticket {
+                kind: 1,
+                lifetime: 3600,
+                reserved: 0,
+                nonce: vec![0x24; 12],
+                opaque: vec![0x17; 32],
+            },
+        };
+        let streams = Arc::new(TestStreams::default());
+        let http = Arc::new(TestHttp {
+            session: session.clone(),
+            reply,
+            attempts: AtomicU64::new(0),
+        });
+        let transport = ProtocolTransport::new(streams.clone(), http.clone(), Arc::new(TestClock));
+        let client =
+            NativeClient::from_account_with_transport(state, NativeOptions::default(), transport)
+                .unwrap();
+        // Seed what a successful pinned handshake would return; the fake
+        // cannot mint tickets signed by the production server pin.
+        client
+            .owned_account()
+            .unwrap()
+            .short_link
+            .put_at_ms("long.weixin.qq.com", session, 100);
+        let rpc = || client.call_rpc(CallHostRoute::AppAuth, vec![8, 0]);
+        assert_eq!(rpc().await.unwrap(), plain);
+        assert_eq!(rpc().await.unwrap(), plain);
+        assert_eq!(streams.0.load(Ordering::Relaxed), 0);
+        let exchange = rpc().await.unwrap_err();
+        assert_eq!(
+            exchange.downcast_ref::<CallHostRpcError>().unwrap().stage,
+            CallHostStage::Exchange
+        );
+        assert_eq!(http.attempts.load(Ordering::Relaxed), 3);
+        assert_eq!(
+            streams.0.load(Ordering::Relaxed),
+            0,
+            "do not retry an uncertain request"
+        );
+        let handshake = rpc().await.unwrap_err();
+        assert_eq!(
+            handshake.downcast_ref::<CallHostRpcError>().unwrap().stage,
+            CallHostStage::Handshake
+        );
+        assert_eq!(streams.0.load(Ordering::Relaxed), 1);
+        assert_eq!(http.attempts.load(Ordering::Relaxed), 3);
     }
 }
