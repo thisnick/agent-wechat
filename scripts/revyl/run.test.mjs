@@ -157,6 +157,7 @@ const plan = ${JSON.stringify(plan)};
 const calls = fs.readFileSync(log, 'utf8').trim().split('\\n').map(JSON.parse);
 const nth = calls.filter((c) => c[1] === args[1]).length - 1;
 let step = (plan[args[1]] || [])[nth] || (plan[args[1]] || []).at(-1) || {};
+if (args[1] === 'files' && args[2] === 'read') process.exit(1);
 if (args[1] === 'files') fs.copyFileSync(args[args.indexOf('--from') + 1], ${JSON.stringify(sent)} + '/' + args[4].split('/').pop());
 if (args[1] === 'exec' && args.at(-1).includes('the-command')) step = plan.command || {};
 if (args[1] === 'exec' && args.at(-1).includes('setup.sh')) step = plan.setup || {};
@@ -212,10 +213,36 @@ test('the Mac gets the branch and uncommitted changes, whatever the git settings
 // A failing command must never leave a Mac billing.
 test('a one-off run passes on the exit code and stops its Mac', async () => {
   await withFakeCli({ command: { exit: 7 } }, async ({ run, calls }) => {
-    const res = await run('--pull', 'missing:out', ...ONCE);
+    const res = await run(...ONCE);
     assert.equal(res.status, 7, res.stderr);
-    assert.equal(ids(calls(), 'download').length, 0);
     assert.deepEqual(ids(calls(), 'stop'), ids(calls(), 'create'));
+  });
+});
+
+test('a failed command on a one-off Mac still copies its files, and keeps its exit code', async () => {
+  for (const exit of [0, 1]) {
+    await withFakeCli({ command: { exit: 7 }, download: [{ exit }] }, async ({ run, calls, tmp }) => {
+      const res = await run('--pull', `logs/out.txt:${path.join(tmp, 'out.txt')}`, ...ONCE);
+      assert.equal(res.status, 7, res.stderr);
+      assert.equal(ids(calls(), 'download').length, 1);
+      const order = calls().map((c) => c[1]);
+      assert.ok(order.indexOf('download') < order.indexOf('stop'));
+    });
+  }
+});
+
+test('a missing file fails a command that succeeded', async () => {
+  await withFakeCli({ download: [{ exit: 1 }] }, async ({ run, calls, tmp }) => {
+    assert.equal((await run('--pull', `missing:${path.join(tmp, 'out.txt')}`, ...ONCE)).status, 1);
+    assert.deepEqual(ids(calls(), 'stop'), ids(calls(), 'create'));
+  });
+});
+
+test('a failed command on a Mac left on copies nothing, since the file may be old', async () => {
+  await withFakeCli({ command: { exit: 7 }, get: [{ out: '{"state":"active"}' }] }, async ({ run, calls, tmp }) => {
+    assert.equal((await run(...START)).status, 0);
+    assert.equal((await run('--pull', `old:${path.join(tmp, 'out.txt')}`, ...ONCE)).status, 7);
+    assert.equal(ids(calls(), 'download').length, 0);
   });
 });
 

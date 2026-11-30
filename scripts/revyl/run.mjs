@@ -413,7 +413,7 @@ async function takeShot(id, file) {
   return status === 0;
 }
 
-async function runCommand(id, opts) {
+async function runCommand(id, opts, oneOff) {
   const command = opts.command.length === 1 ? opts.command[0] : opts.command.map(shellQuote).join(' ');
   const script = `[ -f ${shellQuote(REMOTE_ENV)} ] && . ${shellQuote(REMOTE_ENV)}\ncd ${shellQuote(REMOTE_DIR)}\n${command}`;
   let ok = true;
@@ -439,9 +439,20 @@ async function runCommand(id, opts) {
   for (const shot of opts.shots.filter((entry) => entry.afterSeconds === null)) {
     if (!(await takeShot(id, shot.file))) ok = false;
   }
-  if (code !== 0) return code;
-  for (const { remote, local } of opts.pulls) await pullFile(id, remote, local);
-  return ok ? 0 : 1;
+  if (code !== 0 && opts.pulls.length > 0 && !oneOff) {
+    console.error('[revyl] --pull skipped: the command failed, and files on a Mac that was left on may be from an earlier run');
+    return code;
+  }
+  for (const { remote, local } of opts.pulls) {
+    try {
+      await pullFile(id, remote, local);
+    } catch (err) {
+      // A missing file must not hide why the command failed.
+      console.error(`[revyl] ${err.message}`);
+      ok = false;
+    }
+  }
+  return code === 0 && !ok ? 1 : code;
 }
 
 function usage() {
@@ -456,7 +467,7 @@ Options:
   --timeout <50m>         How long the command may run (at most 60m)
   --setup <all>           all, rust, node or none
   --shot <file[@secs]>    Screenshot when the command ends, or that many seconds after it starts (repeatable)
-  --pull <remote:local>   Copy a file back after the command (repeatable)
+  --pull <remote:local>   Copy a file back after the command (repeatable; on a Mac left on, only if it succeeds)
   --committed             Leave out uncommitted changes
   --allow-large-untracked Send untracked files over 10 MiB / 50 MiB total
   --base <origin/main>    Public commit to build on; the rest is sent as changes
@@ -538,7 +549,7 @@ export async function main(argv = process.argv.slice(2)) {
       code = 0;
       console.error('[revyl] Left on and billing. Stop it with: node scripts/revyl/run.mjs stop');
     } else {
-      code = await runCommand(id, opts);
+      code = await runCommand(id, opts, id === mine);
     }
   } finally {
     // The signal handler is stopping the Mac and will exit.
