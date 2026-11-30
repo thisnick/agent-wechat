@@ -297,9 +297,11 @@ favorites and an outgoing sticker picker are not implemented.
 **Attach file** opens a review with the recipient and attachment type. The browser preview
 accepts sources up to 25 MiB; the native backend has separate per-kind limits. Choose file, image, video or voice; voice preparation
 and splitting happen in the existing Rust job pipeline. The client retains only
-source IDs, filenames and job receipts across reload, never file bytes. Rejected,
-partial and uncertain outcomes remain distinct. **Check status** only reads the
-same receipt; uncertain sends are never retried automatically.
+source IDs, filenames and job receipts across reload, never file bytes. While a
+message is being sent, its bubble shows the picked photo or video with a ring and a
+cancel button beside it; after a reload a placeholder stands in for the picture. A
+failed, partial or uncertain send says so under the bubble. **Check status** only
+reads the same receipt; uncertain sends are never retried automatically.
 
 The simulator now supplies checked PNG, text, MP4 and SILK fixtures, and accepts
 outgoing media through its decoded local transport. Production preparation,

@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { NativeApiError } from "@agent-wechat/shared";
 import { MediaOutbox } from "../src/media-outbox.ts";
 
 const storage = () => {
@@ -182,7 +183,7 @@ test("late upload cancellation cannot submit an attachment", async (t) => {
   late.resolve({ id: "source-1" });
   await send;
   assert.equal(submissions, 0);
-  assert.equal(outbox.snapshot()[0].stage, "cancelled");
+  assert.deepEqual(outbox.snapshot(), [], "a cancelled upload leaves nothing behind");
 });
 test("a receipt from another account is never installed", async (t) => {
   const outbox = new MediaOutbox(
@@ -319,7 +320,7 @@ test("a receipt accepted before the hub saves its message waits for the message 
   assert.deepEqual(loads, ["m1"]);
 });
 test("only accepted receipts are removed, even when they name messages", async (t) => {
-  for (const state of ["needs_review", "failed", "partial", "cancelled", "unsupported"]) {
+  for (const state of ["needs_review", "failed", "partial", "unsupported"]) {
     const { outbox, loads } = withReceipt(t, { job: acceptedJob(["m1"], { state }) });
     await new Promise((done) => setTimeout(done, 20));
     assert.equal(outbox.snapshot().length, 1, state);
@@ -354,4 +355,72 @@ test("a failed status check on an accepted receipt still loads its message", asy
   });
   await eventually(() => outbox.snapshot().length === 0);
   assert.deepEqual(loads, ["m1"]);
+});
+test("a send leaves once the hub confirms the cancel, and not before", async (t) => {
+  let state = "running";
+  const running = { ...job("running"), phase: "uploading" };
+  const { outbox, saved } = withReceipt(t, { job: running }, {
+    client: {
+      job: async () => ({ ...job(state), cancelRequested: true }),
+      cancelJob: async () => ({ ...running, cancelRequested: true }),
+    },
+  });
+  await outbox.cancel("k");
+  assert.equal(outbox.snapshot()[0].job.cancelRequested, true);
+  state = "cancelled";
+  await outbox.check("k");
+  assert.deepEqual(outbox.snapshot(), []);
+  assert.deepEqual(saved.read(), []);
+});
+test("cancelled receipts from an earlier version are not shown again", (t) => {
+  const { outbox } = withReceipt(t, { stage: "cancelled", job: undefined });
+  assert.deepEqual(outbox.snapshot(), []);
+});
+test("a send keeps checking through network failures and stops when the hub refuses", async (t) => {
+  let failure = new TypeError("offline"), calls = 0;
+  const { outbox } = withReceipt(t, { job: { ...job("running"), phase: "uploading" } }, {
+    client: { job: async () => {
+      calls++;
+      if (calls === 1) return { ...job("running"), phase: "uploading" };
+      throw failure;
+    } },
+  });
+  await eventually(() => calls === 2);
+  await new Promise((done) => setTimeout(done, 20));
+  assert.equal(outbox.snapshot()[0].error, undefined, "a lost connection isn't an outcome");
+  failure = new NativeApiError(404, "job_not_found");
+  await new Promise((done) => setTimeout(done, 1700));
+  assert.equal(calls, 3);
+  assert.ok(outbox.snapshot()[0].error);
+});
+test("a picked file is kept only in memory for the preview", async (t) => {
+  const saved = storage(), picked = new File(["x"], "photo.jpg", { type: "image/jpeg" });
+  const outbox = new MediaOutbox({ upload: async () => { throw new Error("offline"); } }, "a", saved);
+  t.after(() => outbox.close());
+  await outbox.send("mei", picked, "image");
+  const { key } = outbox.snapshot()[0];
+  assert.match(outbox.preview(key), /^blob:/);
+  assert.equal(JSON.stringify(saved.read()).includes("blob:"), false);
+  outbox.dismiss(key);
+  assert.equal(outbox.preview(key), undefined);
+});
+test("a sent photo's file stays available to its message, and a visible message refreshes its send", async (t) => {
+  const picked = new File(["x"], "photo.jpg", { type: "image/jpeg" });
+  let current = { ...job("running"), phase: "uploading" };
+  const outbox = new MediaOutbox({
+    upload: async () => ({ id: "source-1" }),
+    sendMedia: async () => current,
+    job: async () => current,
+  }, "a", storage(), async () => {});
+  t.after(() => outbox.close());
+  await outbox.send("mei", picked, "image");
+  const preview = outbox.preview(outbox.snapshot()[0].key);
+  current = acceptedJob(["m1"]);
+  outbox.refresh("other");
+  outbox.refresh("mei");
+  await eventually(() => outbox.sentPreview("m1") === preview);
+  await eventually(() => outbox.snapshot().length === 0);
+  assert.equal((await fetch(preview).then((response) => response.text())), "x", "the URL still works");
+  outbox.close();
+  await assert.rejects(fetch(preview));
 });

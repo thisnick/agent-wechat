@@ -1,4 +1,5 @@
 import {
+  NativeApiError,
   type ImageSendQuality,
   type MediaJob,
   type MediaKind,
@@ -27,6 +28,8 @@ export type PendingMedia = {
   sourceId?: string;
   job?: MediaJob;
   uncertain?: boolean;
+  /** Accepted, but its message still can't be loaded after several attempts. */
+  unloaded?: boolean;
   error?: string;
 };
 type FileSource = {
@@ -55,8 +58,12 @@ const ended = new Set([
   "partial",
   "unsupported",
 ]);
-/** The longest pause between attempts to load an accepted send's messages. */
-const settleWaitLimit = 60_000;
+/** Pauses between checks of a send, which grow while the hub can't answer. */
+const firstWait = 800;
+const waitLimit = 60_000;
+/** Attempts to load an accepted send's messages before the bubble offers Dismiss. */
+const unloadedAfter = 5;
+const sentPreviewLimit = 20;
 
 function messageIds(job: MediaJob): string[] {
   const ids = (job.result as { messageIds?: unknown } | null)?.messageIds;
@@ -74,6 +81,10 @@ export class MediaOutbox {
   private controller = new AbortController();
   private uploads = new Map<string, AbortController>();
   private watching = new Set<string>();
+  /** Object URLs of picked files. They stay in memory and never reach storage. */
+  private files = new Map<string, string>();
+  /** The same URLs by message, for showing a sent photo while it loads its own copy. */
+  private sent = new Map<string, string>();
   constructor(
     client: NativeWeChatClient,
     account: string,
@@ -84,21 +95,26 @@ export class MediaOutbox {
     this.account = account;
     this.storage = storage;
     this.loadMessage = loadMessage;
-    this.value = storage.read().map((item) =>
-      item.stage === "uploading"
-        ? {
-            ...item,
-            stage: "failed",
-            error: t("mediaOutbox.uploadInterruptedChooseFileAgain"),
-          }
-        : item,
-    );
+    this.value = storage
+      .read()
+      .filter((item) => item.stage !== "cancelled" && item.job?.state !== "cancelled")
+      .map((item) =>
+        item.stage === "uploading"
+          ? {
+              ...item,
+              stage: "failed",
+              error: t("mediaOutbox.uploadInterruptedChooseFileAgain"),
+            }
+          : item,
+      );
     queueMicrotask(() => {
       for (const item of this.value)
         if (item.sourceId || item.job) void this.check(item.key);
     });
   }
   snapshot = (): PendingMedia[] => this.value;
+  preview = (key: string): string | undefined => this.files.get(key);
+  sentPreview = (messageId: string): string | undefined => this.sent.get(messageId);
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
     return () => {
@@ -116,8 +132,15 @@ export class MediaOutbox {
   close(): void {
     this.controller.abort();
     this.listeners.clear();
+    for (const url of [...this.files.values(), ...this.sent.values()])
+      URL.revokeObjectURL(url);
+    this.files.clear();
+    this.sent.clear();
   }
   dismiss(key: string): void {
+    const file = this.files.get(key);
+    this.files.delete(key);
+    if (file && ![...this.sent.values()].includes(file)) URL.revokeObjectURL(file);
     this.value = this.value.filter((item) => item.key !== key);
     this.storage.write(this.value.slice(-50));
     for (const listener of this.listeners) listener();
@@ -133,6 +156,8 @@ export class MediaOutbox {
       throw new Error("Choose a conversation and attachment type.");
     validateAttachmentSource(file, kind === "voice" ? "image" : kind as "image" | "video" | "file");
     const key = crypto.randomUUID();
+    if (file instanceof Blob && (kind === "image" || kind === "video"))
+      this.files.set(key, URL.createObjectURL(file));
     this.value = [
       ...this.value,
       {
@@ -195,6 +220,20 @@ export class MediaOutbox {
       !job.id
     )
       throw new Error("Attachment receipt belongs to another account.");
+    if (job.state === "cancelled") {
+      this.dismiss(key);
+      return;
+    }
+    const file = this.files.get(key);
+    const [messageId, ...others] = job.state === "accepted" ? messageIds(job) : [];
+    if (file && messageId && !others.length) {
+      this.sent.set(messageId, file);
+      if (this.sent.size > sentPreviewLimit) {
+        const [oldest, url] = this.sent.entries().next().value!;
+        this.sent.delete(oldest);
+        URL.revokeObjectURL(url);
+      }
+    }
     this.update(key, {
       job,
       stage: "job",
@@ -207,6 +246,22 @@ export class MediaOutbox {
             : undefined
         : undefined,
     });
+  }
+  /** Asks about a conversation's unfinished sends at once, for example when a sent message appears. */
+  refresh(threadId: string): void {
+    for (const item of this.value)
+      if (item.threadId === threadId && item.job && !ended.has(item.job.state))
+        void this.poll(item.key);
+  }
+  private async poll(key: string): Promise<void> {
+    const item = this.value.find((entry) => entry.key === key);
+    if (!item?.job) return;
+    const job = await this.client
+      .job(this.account, item.job.id, this.controller.signal)
+      .catch(() => undefined);
+    // Its watch keeps asking, and may have moved on meanwhile.
+    if (job && this.value.includes(item) && !this.controller.signal.aborted)
+      this.accept(key, job);
   }
   async check(key: string): Promise<void> {
     const item = this.value.find((item) => item.key === key);
@@ -235,17 +290,23 @@ export class MediaOutbox {
   private async watch(key: string): Promise<void> {
     if (this.watching.has(key)) return;
     this.watching.add(key);
-    let wait = 800;
+    let wait = firstWait;
+    let attempts = 0;
     try {
       while (!this.controller.signal.aborted) {
         const item = this.value.find((item) => item.key === key);
         if (!item?.job) return;
         if (item.job.state === "accepted") {
           if (await this.settle(item)) return;
+          if (++attempts === unloadedAfter) this.update(key, { unloaded: true });
         } else if (ended.has(item.job.state)) return;
         await pause(wait, this.controller.signal);
         if (this.controller.signal.aborted) return;
-        if (item.job.state !== "accepted") {
+        if (item.job.state === "accepted") {
+          wait = Math.min(wait * 2, waitLimit);
+          continue;
+        }
+        try {
           this.accept(
             key,
             await this.client.job(
@@ -254,7 +315,12 @@ export class MediaOutbox {
               this.controller.signal,
             ),
           );
-        } else wait = Math.min(wait * 2, settleWaitLimit);
+          wait = firstWait;
+        } catch (error) {
+          // The hub keeps sending while it can't be reached, so ask again later.
+          if (error instanceof NativeApiError && !error.retryable) throw error;
+          wait = Math.min(wait * 2, waitLimit);
+        }
       }
     } catch (error) {
       this.update(key, { error: readableError(error) });
@@ -292,7 +358,7 @@ export class MediaOutbox {
     const upload = this.uploads.get(key);
     if (upload && !item.sourceId) {
       upload.abort();
-      this.update(key, { stage: "cancelled" });
+      this.dismiss(key);
       return;
     }
     if (!item.job) return;

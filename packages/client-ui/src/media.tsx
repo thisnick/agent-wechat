@@ -1,5 +1,6 @@
 import { desktop, saveDesktopFile } from "./desktop.ts";
 import {
+  type ReactNode,
   useEffect,
   useId,
   useRef,
@@ -15,8 +16,10 @@ import type { Connection } from "./connection.ts";
 import { t } from "./i18n.ts";
 import { mediaPreviewIdentity } from "./media-preview-cache.ts";
 import { readableError } from "./session.ts";
-import { Avatar, Button, Icon } from "./ui.tsx";
-import type { PendingMedia } from "./media-outbox.ts";
+import { messageTime } from "./message-time.ts";
+import { PendingMessage, type PendingStatus } from "./pending-send.tsx";
+import { Button, Icon } from "./ui.tsx";
+import type { MediaOutbox, PendingMedia } from "./media-outbox.ts";
 import {
   standardImage,
   imagePreview,
@@ -59,127 +62,154 @@ export function PendingAttachments({
 }) {
   const outbox = connection.mediaOutbox(account);
   const pending = useSyncExternalStore(outbox.subscribe, outbox.snapshot);
+  const newest = messages.filter((message) => message.direction === "outgoing").at(-1)?.id;
+  useEffect(() => {
+    if (newest && threadId) outbox.refresh(threadId);
+  }, [outbox, newest, threadId]);
   return (
     <>
       {pending
         .filter(
           (item) => item.threadId === threadId && !committed(item, messages),
         )
-        .map((item) => {
-          const job = item.job;
-          const uncertain =
-            item.uncertain ||
-            job?.state === "needs_review" ||
-            job?.state === "partial";
-          const label = uncertain
-            ? t("media.checkConversationBeforeSendingAgain")
-            : job?.state === "accepted"
-              ? t("media.acceptedLoadingMessage")
-              : item.stage === "uploading"
-                ? t("media.uploading")
-                : item.stage === "submitting"
-                  ? t("media.submitting")
-                  : item.stage === "cancelled" || job?.state === "cancelled"
-                    ? t("media.cancelled")
-                    : item.stage === "failed" || job?.state === "failed"
-                      ? t("media.attachmentFailed")
-                      : job?.phase || t("media.checkingSubmission");
-          const kindLabel =
-            item.kind === "image"
-              ? t("media.image")
-              : item.kind === "video"
-                ? t("media.video")
-                : item.kind === "voice"
-                  ? t("media.voice")
-                  : t("media.file");
-          return (
-            <article
-              className="message own"
-              key={item.key}
-              data-media-state={job?.state ?? item.stage}
-            >
-              <Avatar name={t("media.you")} />
-              <div className="message-body">
-                <div className="bubble attachment-file">
-                  <Icon name="file" />
-                  <span>
-                    <strong>{item.name}</strong>
-                    <small>
-                      {size(item.size)} · {kindLabel}
-                    </small>
-                  </span>
-                </div>
-                <div
-                  className={`delivery ${
-                    uncertain || item.error ? "warn" : ""
-                  }`}
-                  role="status"
-                >
-                  {label}
-                  {job?.totalBytes && !ended.has(job.state)
-                    ? ` · ${Math.min(
-                        100,
-                        Math.round((job.completedBytes / job.totalBytes) * 100),
-                      )}%`
-                    : ""}
-                </div>
-                {item.error && (
-                  <small className="send-explanation">{item.error}</small>
-                )}
-                {Array.isArray(
-                  (job?.result as { chunks?: unknown[] })?.chunks,
-                ) && (
-                  <small className="send-explanation">
-                    {(
-                      job!.result as {
-                        chunks: {
-                          index: number;
-                          state: string;
-                          durationMs: number;
-                        }[];
-                      }
-                    ).chunks
-                      .map((chunk) =>
-                        t("media.note", { value: chunk.index + 1, state: chunk.state }),
-                      )
-                      .join(" · ")}
-                  </small>
-                )}
-                <div className="attachment-job-actions">
-                  {(item.sourceId || job) && (
-                    <button onClick={() => void outbox.check(item.key)}>
-                      {t("media.checkStatus")}
-                    </button>
-                  )}
-                  {(item.stage === "uploading" ||
-                    (job && !ended.has(job.state))) && (
-                    <button
-                      disabled={job?.cancelRequested}
-                      onClick={() => void outbox.cancel(item.key)}
-                    >
-                      {job?.cancelRequested
-                        ? t("media.cancelling")
-                        : t("media.cancel")}
-                    </button>
-                  )}
-                  {job?.retryable && !uncertain && (
-                    <button onClick={() => void outbox.retry(item.key)}>
-                      {t("media.retry")}
-                    </button>
-                  )}
-                  {(item.stage === "failed" ||
-                    item.stage === "cancelled" ||
-                    (job && ended.has(job.state))) && (
-                    <button onClick={() => outbox.dismiss(item.key)}>
-                      {t("media.dismiss")}
-                    </button>
-                  )}
-                </div>
-              </div>
-            </article>
-          );
-        })}
+        .map((item) => (
+          <PendingAttachment key={item.key} item={item} outbox={outbox} />
+        ))}
     </>
+  );
+}
+function PendingAttachment({ item, outbox }: { item: PendingMedia; outbox: MediaOutbox }) {
+  const { job } = item;
+  const notes = (job?.result as { chunks?: { state: string }[] } | null)?.chunks;
+  const sent = Array.isArray(notes) ? notes.filter((note) => note.state === "accepted").length : 0;
+  const failed =
+    item.stage === "failed" || (!!job && ["failed", "expired", "unsupported"].includes(job.state));
+  const accepted = job?.state === "accepted";
+  // Anything else that has stopped leaves the outcome unknown, so nothing here sends again.
+  const uncertain =
+    !accepted &&
+    (item.uncertain ||
+      (!failed && !!item.error) ||
+      job?.state === "needs_review" ||
+      job?.state === "partial" ||
+      (failed && sent > 0));
+  const cancellable = item.stage === "uploading" || (!!job && !ended.has(job.state));
+  const status: PendingStatus = uncertain
+    ? { kind: "uncertain" }
+    : failed
+      ? { kind: "failed" }
+      : accepted
+        ? { kind: "sent", at: messageTime(job.createdAt) }
+        : {
+            kind: "sending",
+            progress: job?.totalBytes
+              ? Math.min(100, Math.round((job.completedBytes / job.totalBytes) * 100))
+              : undefined,
+            cancel: cancellable ? () => void outbox.cancel(item.key) : undefined,
+            cancelling: job?.cancelRequested,
+          };
+  const check = t("media.checkConversationBeforeSendingAgain");
+  const note = uncertain
+    ? Array.isArray(notes) && notes.length > 1
+      ? t("media.notesSentCheck", { sent, count: notes.length })
+      : check
+    : failed
+      ? item.error || t("media.notSent")
+      : accepted && item.unloaded
+        ? t("media.acceptedLoadingMessage")
+        : undefined;
+  const dismiss = (
+    <button onClick={() => outbox.dismiss(item.key)}>{t("media.dismiss")}</button>
+  );
+  return (
+    <PendingMessage
+      status={status}
+      note={note}
+      data-media-state={job?.state ?? item.stage}
+      actions={
+        uncertain ? (
+          <>
+            {(item.sourceId || job) && (
+              <button onClick={() => void outbox.check(item.key)}>
+                {t("media.checkStatus")}
+              </button>
+            )}
+            {dismiss}
+          </>
+        ) : failed ? (
+          <>
+            {job?.retryable && (
+              <button onClick={() => void outbox.retry(item.key)}>{t("media.retry")}</button>
+            )}
+            {dismiss}
+          </>
+        ) : accepted && item.unloaded ? (
+          dismiss
+        ) : undefined
+      }
+    >
+      <PendingContent item={item} file={outbox.preview(item.key)} />
+    </PendingMessage>
+  );
+}
+/** The picked photo or video, which only this page has, or a stand-in after a reload. */
+function PendingContent({ item, file }: { item: PendingMedia; file?: string }) {
+  if (item.kind === "file")
+    return (
+      <div className="bubble attachment-file">
+        <Icon name="file" />
+        <span>
+          <strong>{item.name}</strong>
+          <small>{size(item.size)}</small>
+        </span>
+      </div>
+    );
+  const placeholder = (
+    <div className="media-placeholder" role="img" aria-label={item.name}>
+      <Icon name={item.kind === "image" ? "image" : "play"} />
+    </div>
+  );
+  if (item.kind === "voice")
+    return <div className="bubble media-card voice-card">{placeholder}</div>;
+  return (
+    <div className={`bubble media-card visual-media${item.kind === "video" ? " video-card" : ""}`}>
+      {file ? (
+        <LocalPreview url={file} video={item.kind === "video"} name={item.name} placeholder={placeholder} />
+      ) : (
+        placeholder
+      )}
+    </div>
+  );
+}
+function LocalPreview({
+  url,
+  video,
+  name,
+  placeholder,
+}: {
+  url: string;
+  video: boolean;
+  name: string;
+  placeholder: ReactNode;
+}) {
+  const [broken, setBroken] = useState(false);
+  if (broken) return placeholder;
+  if (!video)
+    return <img className="media-preview" src={url} alt={name} onError={() => setBroken(true)} />;
+  return (
+    <div className="video-poster">
+      <video
+        className="media-preview"
+        src={url}
+        muted
+        preload="metadata"
+        aria-label={name}
+        onError={() => setBroken(true)}
+      />
+      <span className="video-play">
+        <Icon name="play" />
+      </span>
+    </div>
   );
 }
 function committed(item: PendingMedia, messages: NativeMessage[]): boolean {
@@ -268,6 +298,10 @@ export function MediaCard({
     video,
   ]);
   const available = asset && cachedVariant(asset);
+  const outbox = connection.mediaOutbox(message.accountId);
+  const file = useSyncExternalStore(outbox.subscribe, () => outbox.sentPreview(message.id));
+  // A photo just sent from here shows the picked file until its own copy has loaded.
+  const local = file && image && !viewer ? file : undefined;
   return (
     <div
       ref={element}
@@ -297,10 +331,22 @@ export function MediaCard({
           asset={asset}
           upgrade={original?.id !== asset.id ? original : undefined}
           connection={connection}
+          local={local}
           open={
             image && !previewOnly && !viewer && gallery
               ? () => gallery.open(message)
               : undefined
+          }
+        />
+      ) : local && (!state.loaded || working) ? (
+        <LocalPreview
+          url={local}
+          video={false}
+          name={t("media.sharedImage")}
+          placeholder={
+            <div className="media-placeholder" role="status" aria-label={t("media.loadingImage")}>
+              <span className="media-spinner" />
+            </div>
           }
         />
       ) : visual || voice ? (
@@ -440,11 +486,13 @@ export function AssetContent({
   connection,
   open,
   upgrade,
+  local,
 }: {
   asset: MediaAsset;
   connection: Connection;
   open?: () => void;
   upgrade?: MediaAsset;
+  local?: string;
 }) {
   const cache = connection.incomingMedia.previews;
   const cached = cache.peek(asset);
@@ -514,6 +562,15 @@ export function AssetContent({
       setShownVariant(asset.variant);
     };
   }, [cache, baseReady, upgradeIdentity]);
+  const loading = (
+    <div
+      className="media-placeholder"
+      role="status"
+      aria-label={t("media.loadingMedia")}
+    >
+      <span className="media-spinner" />
+    </div>
+  );
   const image = (
     <img
       className="media-preview"
@@ -537,15 +594,16 @@ export function AssetContent({
           <Icon name="image-off" />
         </div>
       )}
-      {inline && !url && !error && (
-        <div
-          className="media-placeholder"
-          role="status"
-          aria-label={t("media.loadingMedia")}
-        >
-          <span className="media-spinner" />
-        </div>
-      )}
+      {inline && !url && !error && (local ? (
+        <LocalPreview
+          url={local}
+          video={false}
+          name={t("media.sharedImage")}
+          placeholder={loading}
+        />
+      ) : (
+        loading
+      ))}
       {url &&
         (type.startsWith("image/") ? (
           open ? (

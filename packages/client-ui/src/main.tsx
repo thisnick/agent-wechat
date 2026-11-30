@@ -64,6 +64,8 @@ import {
 import { Avatar, Button, Icon, LanguageSelect, Logo, Welcome } from "./ui.tsx";
 import { HistorySearch } from "./history-search.ts";
 import { MediaCard, PendingAttachments } from "./media.tsx";
+import { messageDate as date, messageTime as time } from "./message-time.ts";
+import { PendingMessage, type PendingStatus } from "./pending-send.tsx";
 import { AttachmentPicker, AttachmentTray } from "./attachment-picker.tsx";
 import { StickerPicker, StickerDraftPreview, waitStickerJob, type StickerDraft } from "./stickers.tsx";
 import { sendAttachmentBatch } from "./attachment-drafts.ts";
@@ -126,19 +128,6 @@ import { MentionEditor } from "./mention-editor.tsx";
 import { allMentionProblem, canMentionAll, removeAllMentions, validMentionTokens, type MentionToken } from "./mentions.ts";
 const EMPTY_MENTIONS: MentionToken[] = [];
 
-function date(value: string | null): Date {
-  return new Date(
-    value && /^\d+$/.test(value) ? Number(value) * 1000 : value ?? 0,
-  );
-}
-function time(value: string | null): string {
-  return value
-    ? date(value).toLocaleTimeString(formatLocale(), {
-        hour: "2-digit",
-        minute: "2-digit",
-      })
-    : "";
-}
 function useTheme() {
   const [theme, setTheme] = useState(() => {
     try {
@@ -2134,7 +2123,9 @@ function Chats({
                         {state.sends
                           .filter(
                             (s) =>
-                              s.threadId === state.selected && !s.dismissed,
+                              s.threadId === state.selected &&
+                              !s.dismissed &&
+                              s.intent?.state !== "cancelled",
                           )
                           .map((s) => (
                             <ConversationItem
@@ -2597,70 +2588,59 @@ function Pending({
   };
   const state = send.intent?.state;
   const uncertain = send.uncertain || state === "needs_review";
-  const ended = ["rejected", "failed", "cancelled"].includes(state ?? "");
-  const label = uncertain
-    ? t("main.couldnTConfirmSend")
-    : state === "rejected" || state === "failed"
-    ? t("main.sendRejected")
-    : state === "cancelled"
-    ? t("main.sendCancelled")
-    : state === "accepted"
-    ? t("main.acceptedLoadingMessage")
-    : t("main.queued");
+  const failed = state === "rejected" || state === "failed";
+  const status: PendingStatus = uncertain
+    ? { kind: "uncertain" }
+    : failed
+      ? { kind: "failed" }
+      : state === "accepted"
+        ? { kind: "sent", at: time(send.intent!.createdAt) }
+        : {
+            kind: "sending",
+            cancel: state === "queued" ? () => void run(cancel) : undefined,
+            cancelling: busy,
+          };
   return (
-    <article
-      className="message own"
+    <PendingMessage
+      status={status}
+      busy={busy}
       data-send-state={state || (send.uncertain ? "uncertain" : "submitting")}
-      aria-busy={busy}
-    >
-      <Avatar name={t("main.you")} />
-      <div className="message-body">
-        <div className="bubble">
-          {send.quote && (
-            <div className="pending-quote">
-              <strong>
-                {send.quotePreview?.senderName ||
-                  t("main.quotedMessage")}
-              </strong>
-              <span>
-                {emojiText(send.quotePreview?.text || t("main.reply"))}
-              </span>
-            </div>
-          )}
-          <p>{emojiText(send.text)}</p>
-        </div>
-        <div
-          className={`delivery ${
-            uncertain || state === "rejected" || state === "failed"
-              ? "warn"
-              : ""
-          }`}
-          role="status"
-        >
-          {label}
-          {!ended && (
-            <button disabled={busy} onClick={() => void run(check)}>
-              {t("main.checkStatus")}
-            </button>
-          )}
-          {state === "queued" && (
-            <button disabled={busy} onClick={() => void run(cancel)}>
-              {t("main.cancel")}
-            </button>
-          )}
-          {(uncertain || ended) && (
+      note={
+        uncertain
+          ? t("media.checkConversationBeforeSendingAgain")
+          : failed
+            ? t("media.notSent")
+            : undefined
+      }
+      actions={
+        (uncertain || failed) && (
+          <>
+            {uncertain && (
+              <button disabled={busy} onClick={() => void run(check)}>
+                {t("main.checkStatus")}
+              </button>
+            )}
             <button disabled={busy} onClick={dismiss}>
               {t("main.dismiss")}
             </button>
-          )}
-        </div>
-        {uncertain && (
-          <small className="send-explanation">
-            {t("main.dismissHidesNoticeDoesnT")}
-          </small>
+          </>
+        )
+      }
+    >
+      <div className="bubble">
+        {send.quote && (
+          <div className="pending-quote">
+            <strong>
+              {send.quotePreview?.senderName || t("main.quotedMessage")}
+            </strong>
+            <span>
+              {emojiText(send.quotePreview?.text || t("main.reply"))}
+            </span>
+          </div>
         )}
+        <p>{emojiText(send.text)}</p>
       </div>
-    </article>
+    </PendingMessage>
   );
 }
 function ReplyPreview({
