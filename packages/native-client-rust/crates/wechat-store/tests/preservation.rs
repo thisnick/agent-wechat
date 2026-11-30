@@ -324,11 +324,12 @@ fn empty_or_missing_wal_whose_commits_may_not_be_in_the_database_is_refused_unch
         file.set_len(length.checked_add_signed(change).unwrap())
             .unwrap();
     };
-    let damage: [&dyn Fn(&Path); 4] = [
+    let damage: [&dyn Fn(&Path); 5] = [
         &|path| backfilled(path, -1),
         &|path| backfilled(path, 1),
         &|path| resized(path, 4096),
         &|path| resized(path, -4096),
+        &|path| companion(path, "-journal", b"Synthetic rollback journal"),
     ];
     for damage in damage {
         for missing in [false, true] {

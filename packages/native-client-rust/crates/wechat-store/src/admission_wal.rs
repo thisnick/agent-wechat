@@ -32,8 +32,8 @@ fn checksum(data: &[u8], big: bool, mut sum: [u32; 2]) -> [u32; 2] {
 }
 struct Published {
     frame: u32,
-    /// Frames a checkpoint has copied into the database and synced. SQLite keeps
-    /// this after the index header and outside its checksum.
+    /// Frames a checkpoint has copied into the database. SQLite keeps this after
+    /// the index header and outside its checksum.
     backfilled: u32,
     pages: u32,
     checksum: [u32; 2],
@@ -111,7 +111,8 @@ fn index(member: &Member) -> Result<Option<Published>> {
 /// has opened yet.
 pub(super) fn validate(family: &Family) -> Result<bool> {
     let mut retain = false;
-    if let Some(journal) = family.0.get("-journal").filter(|m| m.length > 0) {
+    let journal = family.0.get("-journal").filter(|m| m.length > 0);
+    if let Some(journal) = journal {
         // A copied super-journal can name files outside the copy. Store writes
         // never ATTACH databases, so preserve/refuse that unrecognized form.
         if journal.length >= 16 {
@@ -134,8 +135,9 @@ pub(super) fn validate(family: &Family) -> Result<bool> {
         // but leaves the index naming the last frame. The log then holds nothing
         // to lose: SQLite discards that index when the first connection opens,
         // and a copy would hold no commit the database lacks. Otherwise the
-        // missing log may have held commits.
-        let database = family.0.get("");
+        // missing log may have held commits. A rollback journal would change the
+        // database that the index is compared with.
+        let database = family.0.get("").filter(|_| journal.is_none());
         ensure!(
             published.as_ref().is_none_or(|index| index.frame == 0
                 || database.is_some_and(|main| index.checkpointed_into(main))),

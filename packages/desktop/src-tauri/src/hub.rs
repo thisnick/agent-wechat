@@ -15,7 +15,7 @@ use tokio::{
 use zeroize::Zeroizing;
 
 /// Maximum stderr bytes retained from the bundled hub for crash diagnostics.
-const STDERR_TAIL_LIMIT: usize = 4096;
+const STDERR_TAIL_LIMIT: usize = 16 * 1024;
 
 pub struct OwnedHub {
     pub child: Child,
@@ -187,19 +187,20 @@ fn display_text(text: &str, limit: usize) -> Option<String> {
 }
 
 /// Extracts the last diagnostic from captured stderr. The hub runs with
-/// `--json`, so its own error is one JSON line, shown as that error's message;
-/// its other JSON lines report state and are skipped. Anything else, such as a
-/// panic, is shown as the last non-empty line.
+/// `--json`, so its own error is one JSON line, shown as that error's message.
+/// Its other JSON lines report state, such as that it is ready: earlier output
+/// does not explain why it stopped afterwards. Anything else, such as a panic,
+/// is shown as the last non-empty line.
 pub fn sanitize_stderr_line(stderr: &str) -> Option<String> {
-    stderr
-        .lines()
-        .rev()
-        .find_map(|raw| match serde_json::from_str::<Value>(raw) {
-            Ok(Value::Object(line)) => {
-                display_text(line.get("error")?.get("message")?.as_str()?, 500)
-            }
-            _ => display_text(raw, 200),
-        })
+    for raw in stderr.lines().rev() {
+        if let Ok(Value::Object(line)) = serde_json::from_str::<Value>(raw) {
+            return display_text(line.get("error")?.get("message")?.as_str()?, 500);
+        }
+        if let Some(text) = display_text(raw, 200) {
+            return Some(text);
+        }
+    }
+    None
 }
 
 /// Returns whether a child exit status represents an intentional clean stop
@@ -248,7 +249,8 @@ pub fn format_exit_reason(status: Option<std::process::ExitStatus>, stderr_tail:
         None => "The local hub exited unexpectedly".into(),
     };
     match detail {
-        Some(line) => format!("{summary}: {line}. Existing profiles were preserved."),
+        // Last, so nothing is added to a link at the end of the detail.
+        Some(line) => format!("{summary}. Existing profiles were preserved. {line}"),
         None => format!("{summary}. Existing profiles were preserved."),
     }
 }
@@ -489,7 +491,7 @@ pub async fn start(
                 .unwrap_or_default();
             if let Some(line) = sanitize_stderr_line(&tail) {
                 bail!(
-                    "The local hub stopped during startup ({}): {line}; existing profiles were preserved",
+                    "The local hub stopped during startup ({}); existing profiles were preserved. {line}",
                     status
                 );
             }
@@ -793,8 +795,11 @@ mod tests {
             sanitize_stderr_line(&format!("{ready}\n{error}\n")).unwrap(),
             "cannot open /hub/registry.sqlite: missing log; files preserved"
         );
-        // A hub that ends without reporting an error leaves only its state.
-        assert_eq!(sanitize_stderr_line(&format!("{ready}\n")), None);
+        // Output from before the hub was ready does not explain a later kill.
+        assert_eq!(
+            sanitize_stderr_line(&format!("startup warning\n{ready}\n\n")),
+            None
+        );
         assert_eq!(
             sanitize_stderr_line(&format!("{ready}\npanic: out of memory\n")).unwrap(),
             "panic: out of memory"
