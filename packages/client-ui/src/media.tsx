@@ -16,7 +16,7 @@ import { t } from "./i18n.ts";
 import { mediaPreviewIdentity } from "./media-preview-cache.ts";
 import { readableError } from "./session.ts";
 import { Avatar, Button, Icon } from "./ui.tsx";
-import { isPendingMediaCommitted } from "./media-outbox.ts";
+import type { PendingMedia } from "./media-outbox.ts";
 import {
   standardImage,
   imagePreview,
@@ -59,16 +59,11 @@ export function PendingAttachments({
 }) {
   const outbox = connection.mediaOutbox(account);
   const pending = useSyncExternalStore(outbox.subscribe, outbox.snapshot);
-  useEffect(() => {
-    // A receipt can become accepted after the matching history is displayed.
-    outbox.reconcileMessages(messages);
-  }, [outbox, messages, pending]);
   return (
     <>
       {pending
         .filter(
-          (item) =>
-            item.threadId === threadId && !isPendingMediaCommitted(item, messages),
+          (item) => item.threadId === threadId && !committed(item, messages),
         )
         .map((item) => {
           const job = item.job;
@@ -186,6 +181,16 @@ export function PendingAttachments({
         })}
     </>
   );
+}
+function committed(item: PendingMedia, messages: NativeMessage[]): boolean {
+  if (item.job?.state !== "accepted") return false;
+  const ids = (item.job.result as { messageIds?: string[] })?.messageIds;
+  return Array.isArray(ids) && ids.length > 0
+    ? ids.every((id) => messages.some((message) => message.id === id))
+    : !!item.job.serverMessageId &&
+        messages.some(
+          (message) => message.serverId === item.job!.serverMessageId,
+        );
 }
 
 export function MediaCard({

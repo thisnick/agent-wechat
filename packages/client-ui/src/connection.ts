@@ -187,13 +187,6 @@ export async function connect(
   globalThis.document?.addEventListener("visibilitychange", resume);
   const logins = new Map<string, SavedLogin>();
   const media = new Map<string, MediaOutbox>();
-  const mediaCleanups = new Map<string, () => void>();
-  const closeMedia = (account: string) => {
-    mediaCleanups.get(account)?.();
-    mediaCleanups.delete(account);
-    media.get(account)?.close();
-    media.delete(account);
-  };
   const attachmentDrafts = new AttachmentDrafts();
   const avatars = new AvatarCache(
     client,
@@ -223,7 +216,8 @@ export async function connect(
     attachmentDrafts.clear(account);
     incomingMedia.clear(account);
     avatars.clear(account);
-    closeMedia(account);
+    media.get(account)?.close();
+    media.delete(account);
     callControllers.get(account)?.close();
     callControllers.delete(account);
     for (const [key, recall] of recalls)
@@ -309,10 +303,10 @@ export async function connect(
       stopCache();
       globalThis.removeEventListener?.("focus", resume);
       globalThis.document?.removeEventListener("visibilitychange", resume);
-      for (const account of media.keys()) closeMedia(account);
       session.close();
       attachmentDrafts.clear();
       void persistent.close();
+      for (const queue of media.values()) queue.close();
       avatars.close();
       stopMedia();
       stopSettings();
@@ -439,18 +433,20 @@ export async function connect(
       let outbox = media.get(account);
       if (!outbox) {
         const key = `agentwechat-media:${status.serverId}:${account}`;
-        const queue = new MediaOutbox(client, account, {
+        outbox = new MediaOutbox(client, account, {
           read() {
             try {
               const items = JSON.parse(storage(account).getItem(key) ?? "[]");
               return Array.isArray(items)
-                ? items.filter(
-                    (item: PendingMedia) =>
-                      typeof item.key === "string" &&
-                      typeof item.threadId === "string" &&
-                      typeof item.name === "string" &&
-                      ["file", "image", "voice", "video"].includes(item.kind),
-                  )
+                ? items
+                    .filter(
+                      (item: PendingMedia) =>
+                        typeof item.key === "string" &&
+                        typeof item.threadId === "string" &&
+                        typeof item.name === "string" &&
+                        ["file", "image", "voice", "video"].includes(item.kind),
+                    )
+                    .slice(-50)
                 : [];
             } catch {
               return [];
@@ -463,30 +459,8 @@ export async function connect(
               /* Optional receipt storage. */
             }
           },
-        }, {
-          onMessageCommitted: (messageId) => {
-            void session.refreshMessage(account, messageId).catch(() => {});
-          },
-        });
-        outbox = queue;
-        media.set(account, queue);
-        const reconcileMessages = () => {
-          const snapshot = session.snapshot();
-          if (snapshot.account === account) queue.reconcileMessages(snapshot.messages);
-        };
-        reconcileMessages();
-        const stopMessages = session.subscribe(reconcileMessages);
-        const stopEvents = session.onEvent((event, eventAccount) => {
-          if (
-            eventAccount === account &&
-            (event.kind === "message.committed" || event.kind === "message.updated") &&
-            typeof event.data.messageId === "string"
-          ) queue.markMessageCommitted(event.data.messageId);
-        });
-        mediaCleanups.set(account, () => {
-          stopMessages();
-          stopEvents();
-        });
+        }, (messageId) => session.loadSent(account, messageId));
+        media.set(account, outbox);
       }
       return outbox;
     },

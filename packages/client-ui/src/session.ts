@@ -1256,6 +1256,22 @@ export class HubSession {
     if (this.value.account !== account) return;
     await this.canonical(account, messageId, this.generation);
   }
+  /** Loads a message sent from here, so its pending copy can go. Rejects while the hub can't return it. */
+  async loadSent(account: string, messageId: string): Promise<void> {
+    const generation = this.generation;
+    const message = await this.client.message(account, messageId);
+    if (!this.current(account, generation)) return;
+    const { selected, messages, nextMessages } = this.value;
+    // History still loading will include it, and one before the loaded page isn't on screen.
+    if (
+      message.threadId !== selected ||
+      !this.historyLoaded ||
+      (nextMessages && messages[0] && compareMessages(message, messages[0]) < 0)
+    )
+      return;
+    this.publish({ messages: mergeMessage(messages, message) });
+    this.remember();
+  }
   private async canonical(
     account: string,
     messageId: string,

@@ -2,7 +2,6 @@ import {
   type ImageSendQuality,
   type MediaJob,
   type MediaKind,
-  type NativeMessage,
   type NativeWeChatClient,
   type VideoSendQuality,
 } from "@agent-wechat/shared";
@@ -30,7 +29,6 @@ export type PendingMedia = {
   uncertain?: boolean;
   error?: string;
 };
-export type MediaOutboxHooks = { onMessageCommitted?: (messageId: string) => void };
 type FileSource = {
   name: string;
   type: string;
@@ -38,6 +36,8 @@ type FileSource = {
   arrayBuffer(): Promise<ArrayBuffer>;
 };
 type Storage = { read(): PendingMedia[]; write(value: PendingMedia[]): void };
+/** Loads a sent message into the conversation; rejects while the hub can't return it. */
+type LoadMessage = (messageId: string) => Promise<unknown>;
 /** `original` also offers an image's full-resolution copy or a video's unchanged file. */
 export type SendQuality = "normal" | "original";
 /** Image sends name a quality only for originals, so standard requests stay as before. */
@@ -54,29 +54,12 @@ const ended = new Set([
   "needs_review",
   "partial",
 ]);
-const committedIdLimit = 512;
-type CommittedMessage = Pick<NativeMessage, "id" | "serverId"> &
-  Partial<Pick<NativeMessage, "accountId" | "threadId">>;
+/** The longest pause between attempts to load an accepted send's messages. */
+const settleWaitLimit = 60_000;
 
-function pendingMediaMessageIds(job: MediaJob): readonly string[] {
-  const ids = (job.result as { messageIds?: string[] } | null)?.messageIds;
+function messageIds(job: MediaJob): string[] {
+  const ids = (job.result as { messageIds?: unknown } | null)?.messageIds;
   return Array.isArray(ids) ? ids : [];
-}
-
-export function isPendingMediaCommitted(
-  item: PendingMedia,
-  messages: readonly CommittedMessage[],
-): boolean {
-  const job = item.job;
-  if (job?.state !== "accepted") return false;
-  const ids = pendingMediaMessageIds(job);
-  const matchesScope = (message: CommittedMessage) =>
-    (message.threadId === undefined || message.threadId === item.threadId) &&
-    (message.accountId === undefined || message.accountId === job.accountId);
-  return ids.length > 0
-    ? ids.every((id) => messages.some((message) => message.id === id && matchesScope(message)))
-    : !!job.serverMessageId &&
-        messages.some((message) => message.serverId === job.serverMessageId && matchesScope(message));
 }
 
 /** One account owns each queue. Checking an uncertain submission never sends it again. */
@@ -84,24 +67,22 @@ export class MediaOutbox {
   private client: NativeWeChatClient;
   private account: string;
   private storage: Storage;
-  private hooks?: MediaOutboxHooks;
+  private loadMessage?: LoadMessage;
   private value: PendingMedia[];
   private listeners = new Set<() => void>();
   private controller = new AbortController();
   private uploads = new Map<string, AbortController>();
   private watching = new Set<string>();
-  // Live events are account-scoped; daemon lookups also confirm the thread.
-  private committedIds = new Map<string, string | undefined>();
   constructor(
     client: NativeWeChatClient,
     account: string,
     storage: Storage,
-    hooks?: MediaOutboxHooks,
+    loadMessage?: LoadMessage,
   ) {
     this.client = client;
     this.account = account;
     this.storage = storage;
-    this.hooks = hooks;
+    this.loadMessage = loadMessage;
     this.value = storage.read().map((item) =>
       item.stage === "uploading"
         ? {
@@ -125,61 +106,20 @@ export class MediaOutbox {
   };
   private update(key: string, patch: Partial<PendingMedia>): void {
     if (this.controller.signal.aborted) return;
-    const index = this.value.findIndex((item) => item.key === key);
-    if (index < 0) return;
-    const next = this.value.slice();
-    next[index] = { ...next[index], ...patch };
-    this.value = next;
-    this.persist();
-  }
-  private persist(): void {
-    this.storage.write(this.value);
+    this.value = this.value.map((item) =>
+      item.key === key ? { ...item, ...patch } : item,
+    );
+    this.storage.write(this.value.slice(-50));
     for (const listener of this.listeners) listener();
   }
   close(): void {
     this.controller.abort();
     this.listeners.clear();
-    this.committedIds.clear();
   }
   dismiss(key: string): void {
-    this.prune((item) => item.key === key);
-  }
-  private prune(matches: (item: PendingMedia) => boolean): void {
-    if (this.controller.signal.aborted || !this.value.length) return;
-    const next = this.value.filter((item) => !matches(item));
-    if (next.length === this.value.length) return;
-    this.value = next;
-    this.persist();
-  }
-  reconcileMessages(
-    messages: readonly CommittedMessage[],
-  ): void {
-    const accountMessages = messages.filter((message) =>
-      message.accountId === undefined || message.accountId === this.account,
-    );
-    this.prune((item) => isPendingMediaCommitted(item, accountMessages));
-  }
-  markMessageCommitted(messageId: string): void {
-    if (!messageId || this.controller.signal.aborted) return;
-    this.rememberCommittedId(messageId);
-    this.prune((item) => this.isKnownCommitted(item.threadId, item.job));
-  }
-  private rememberCommittedId(messageId: string, threadId?: string): void {
-    const confirmedThread = threadId ?? this.committedIds.get(messageId);
-    this.committedIds.delete(messageId);
-    this.committedIds.set(messageId, confirmedThread);
-    if (this.committedIds.size > committedIdLimit) {
-      const oldest = this.committedIds.keys().next();
-      if (!oldest.done) this.committedIds.delete(oldest.value);
-    }
-  }
-  private isKnownCommitted(threadId: string, job: MediaJob | undefined): boolean {
-    if (job?.state !== "accepted" || job.accountId !== this.account) return false;
-    const ids = pendingMediaMessageIds(job);
-    return ids.length > 0 && ids.every((id) => {
-      const confirmedThread = this.committedIds.get(id);
-      return confirmedThread === undefined ? this.committedIds.has(id) : confirmedThread === threadId;
-    });
+    this.value = this.value.filter((item) => item.key !== key);
+    this.storage.write(this.value);
+    for (const listener of this.listeners) listener();
   }
   async send(
     threadId: string,
@@ -254,12 +194,6 @@ export class MediaOutbox {
       !job.id
     )
       throw new Error("Attachment receipt belongs to another account.");
-    const item = this.value.find((entry) => entry.key === key);
-    if (!item) return;
-    if (this.isKnownCommitted(item.threadId, job)) {
-      this.dismiss(key);
-      return;
-    }
     this.update(key, {
       job,
       stage: "job",
@@ -284,90 +218,70 @@ export class MediaOutbox {
             this.controller.signal,
           )
         : await this.client.sendByKey(this.account, key);
-      if (this.controller.signal.aborted || this.value.find((entry) => entry.key === key) !== item) return;
       if (!("phase" in job)) throw new Error("Expected an attachment receipt.");
       this.accept(key, job);
-      if (job.state === "accepted") await this.pruneIfProjected(key, job);
+      // A watch may be pausing between attempts; a check tries again at once.
+      const current = this.value.find((entry) => entry.key === key);
+      if (this.watching.has(key) && current?.job?.state === "accepted")
+        await this.settle(current);
       else void this.watch(key);
     } catch (error) {
-      if (this.controller.signal.aborted || this.value.find((entry) => entry.key === key) !== item) return;
       this.update(key, { error: readableError(error) });
     }
-  }
-  private async pruneIfProjected(key: string, job: MediaJob): Promise<void> {
-    const ids = pendingMediaMessageIds(job);
-    const item = this.value.find((entry) => entry.key === key && entry.job === job);
-    if (
-      !ids.length ||
-      typeof this.client.message !== "function" ||
-      this.controller.signal.aborted ||
-      !item
-    ) return;
-    const confirmed = await Promise.all(
-      ids.map(async (id) => {
-        try {
-          const message = await this.client.message(this.account, id);
-          if (
-            message?.id !== id ||
-            (message.accountId !== undefined && message.accountId !== this.account) ||
-            (message.threadId !== undefined && message.threadId !== item.threadId)
-          ) return false;
-        } catch {
-          // An accepted send may not be visible in message history yet.
-          return false;
-        }
-        if (this.controller.signal.aborted || !this.value.includes(item)) return false;
-        this.rememberCommittedId(id, item.threadId);
-        this.hooks?.onMessageCommitted?.(id);
-        return true;
-      }),
-    );
-    if (this.controller.signal.aborted) return;
-    // A lookup started for an older receipt must not remove a newer one.
-    if (confirmed.every(Boolean) || this.isKnownCommitted(item.threadId, job))
-      this.prune((entry) => entry === item);
   }
   private async watch(key: string): Promise<void> {
     if (this.watching.has(key)) return;
     this.watching.add(key);
-    let item: PendingMedia | undefined;
-    let watchReplacement = false;
-    const isStale = () => {
-      if (this.controller.signal.aborted) return true;
-      const current = this.value.find((entry) => entry.key === key);
-      if (current === item) return false;
-      watchReplacement = !!current?.job && !ended.has(current.job.state);
-      return true;
-    };
+    let wait = 800;
     try {
       while (!this.controller.signal.aborted) {
-        item = this.value.find((entry) => entry.key === key);
+        const item = this.value.find((item) => item.key === key);
         if (!item?.job) return;
         if (item.job.state === "accepted") {
-          // Request a thread refresh; an accepted job alone is not proof.
-          for (const id of pendingMediaMessageIds(item.job))
-            this.hooks?.onMessageCommitted?.(id);
-          return;
-        }
-        if (ended.has(item.job.state)) return;
-        await pause(800, this.controller.signal);
-        if (isStale()) return;
-        const job = await this.client.job(
-          this.account,
-          item.job.id,
-          this.controller.signal,
-        );
-        if (isStale()) return;
-        this.accept(key, job);
+          if (await this.settle(item)) return;
+        } else if (ended.has(item.job.state)) return;
+        await pause(wait, this.controller.signal);
+        if (this.controller.signal.aborted) return;
+        if (item.job.state !== "accepted") {
+          this.accept(
+            key,
+            await this.client.job(
+              this.account,
+              item.job.id,
+              this.controller.signal,
+            ),
+          );
+        } else wait = Math.min(wait * 2, settleWaitLimit);
       }
     } catch (error) {
-      if (isStale()) return;
       this.update(key, { error: readableError(error) });
     } finally {
       this.watching.delete(key);
-      // The replacement may have requested a watch while this one held the key.
-      if (watchReplacement) void this.watch(key);
     }
+  }
+  /**
+   * Removes an accepted receipt once its messages are loaded. The hub saves them
+   * after it accepts the send, so a receipt without them, or a message it can't
+   * return, stays and is tried again.
+   */
+  private async settle(item: PendingMedia): Promise<boolean> {
+    if (!this.loadMessage) return true;
+    try {
+      const job = messageIds(item.job!).length
+        ? item.job!
+        : await this.client.job(
+            this.account,
+            item.job!.id,
+            this.controller.signal,
+          );
+      const ids = messageIds(job);
+      if (!ids.length) return false;
+      await Promise.all(ids.map((id) => this.loadMessage!(id)));
+    } catch {
+      return false;
+    }
+    if (!this.controller.signal.aborted) this.dismiss(item.key);
+    return true;
   }
   async cancel(key: string): Promise<void> {
     const item = this.value.find((item) => item.key === key);

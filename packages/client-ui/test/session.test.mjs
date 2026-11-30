@@ -2109,3 +2109,25 @@ test("message.updated refreshes an expanded forwarded card in place", async (t) 
   assert.equal(hub.snapshot().messages[0].appMessageType, 19);
   assert.equal(hub.snapshot().messages[0].body, expanded.body);
 });
+
+test("a sent message joins the open conversation only inside its loaded page", async (t) => {
+  let found;
+  const hub = session(t, {
+    messages: async () => page([message("m5", "a", "peer", "50"), message("m4", "a", "peer", "40")], "20", "older"),
+    message: async () => found,
+  });
+  await hub.activate("a");
+  await hub.select("peer");
+  const ids = () => hub.snapshot().messages.map((item) => item.id);
+  assert.deepEqual(ids(), ["m4", "m5"]);
+  found = message("sent", "a", "peer", "60");
+  await hub.loadSent("a", "sent");
+  assert.deepEqual(ids(), ["m4", "m5", "sent"]);
+  found = message("old", "a", "peer", "10");
+  await hub.loadSent("a", "old");
+  found = message("elsewhere", "a", "other", "70");
+  await hub.loadSent("a", "elsewhere");
+  found = message("other-account", "b", "peer", "70");
+  await hub.loadSent("b", "other-account");
+  assert.deepEqual(ids(), ["m4", "m5", "sent"]);
+});
