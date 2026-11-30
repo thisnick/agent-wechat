@@ -71,7 +71,6 @@ the change. Include:
 - the profile: created by agent-wechat (`wx auth login`) or official (`--official`)
 - where you sent anything
 - media and voice: whether it played or opened on the receiving phone
-- speed or memory: numbers before and after, and how you measured them
 
 If you didn't do a live run, say so and why.
 -->
@@ -124,6 +123,7 @@ TypeScript: pnpm typecheck, then the affected package's tests
 - [ ] `bash scripts/generate-types.sh --check` (exported Rust types changed)
 - [ ] `pnpm i18n check` (UI text or docs changed)
 - [ ] Scene added or updated in `packages/client-ui/scenes/` (a screen changed)
+- [ ] Speed or memory gain: numbers from `main` and this branch, and how you measured them (if you can't measure it, say so and don't claim the gain)
 
 ## Not verified
 

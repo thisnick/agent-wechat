@@ -163,6 +163,10 @@ Cover all of these:
   the change? Does a bug fix come with a test that reproduces the bug? Are
   protocol fixtures justified independently rather than copied from our own
   output (`AGENTS.md`, Protobuf changes)?
+- **Performance claims.** A claimed speed or memory gain needs numbers from
+  `main` and from the branch, with how they were measured. Flag an unmeasured
+  claim and lower the confidence score (if measuring isn't possible, the PR
+  should say so and drop the claim).
 - **Docs and text.** Does a user-facing change update the docs page that owns
   the topic? Is UI text added only to `en.json`? Do docs follow the style in
   `AGENTS.md`?
