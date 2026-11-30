@@ -988,6 +988,8 @@ async fn binary_wxcm_limits_tracks_and_generations_are_checked_before_audio_admi
 #[tokio::test]
 async fn pcm_sent_faster_than_it_plays_reports_capacity_before_the_sockets_close() {
     let f = Fixture::new(true).await;
+    let mut observer = f.socket("/v1/accounts/one/calls/socket", OWNER).await;
+    json_event(&mut observer).await;
     let mut control = f.socket("/v1/accounts/one/calls/socket", OWNER).await;
     let hello = json_event(&mut control).await;
     ready(&mut control, "ready").await;
@@ -1013,6 +1015,10 @@ async fn pcm_sent_faster_than_it_plays_reports_capacity_before_the_sockets_close
     )
     .await;
 
+    // Detaching the owner clears queued audio in the backend. Hold that step so
+    // an error reported only after it would arrive once the hold has timed out.
+    let (release_clear, clear_gate) = tokio::sync::oneshot::channel();
+    *f.backend.held_clear.lock().unwrap() = Some(clear_gate);
     let (mut send, mut receive) = media.split();
     // The queue holds eight seconds (256,000 bytes), so the fourth chunk
     // overflows. The rest is still unread when the daemon closes.
@@ -1039,6 +1045,9 @@ async fn pcm_sent_faster_than_it_plays_reports_capacity_before_the_sockets_close
     .await
     .unwrap();
     assert_eq!(error, json!({"type":"call.error","code":"capacity"}));
+    release_clear
+        .send(())
+        .expect("the error waited for the detach");
     let closed = timeout(Duration::from_secs(5), async {
         loop {
             match receive.next().await {
@@ -1055,7 +1064,7 @@ async fn pcm_sent_faster_than_it_plays_reports_capacity_before_the_sockets_close
         matches!(closed, Some(Ok(ClientMessage::Close(_)))),
         "{closed:?}"
     );
-    // The owner loses its control socket as well, and its call is stopped.
+    // The owner loses its control socket as well, and its call stops.
     timeout(Duration::from_secs(5), async {
         while let Some(Ok(message)) = control.next().await {
             if matches!(message, ClientMessage::Close(_)) {
@@ -1065,6 +1074,11 @@ async fn pcm_sent_faster_than_it_plays_reports_capacity_before_the_sockets_close
     })
     .await
     .unwrap();
+    until(&mut observer, |event| {
+        event["type"] == "call.state"
+            && matches!(event["call"]["state"].as_str(), Some("uncertain" | "ended"))
+    })
+    .await;
     drop(producer.await.unwrap());
 }
 
