@@ -334,6 +334,11 @@ impl VideoRxBridge {
         }
     }
 
+    /// Whether a client negotiated a codec for inbound video.
+    fn has_receiver(&self) -> bool {
+        self.frame_tx.lock().is_ok_and(|guard| guard.tx.is_some())
+    }
+
     pub(super) fn shutdown(&self) {
         self.stop.store(true, Ordering::Release);
         if let Ok(mut guard) = self.frame_tx.lock() {
@@ -1367,6 +1372,10 @@ impl DirectMediaHost for Host<'_> {
         } else {
             0
         }
+    }
+    fn wants_peer_video(&self) -> bool {
+        self.video.is_some_and(VideoRxBridge::has_receiver)
+            && self.worker.peer_camera_on.load(Ordering::Acquire)
     }
     fn receive_video(&self, frame: ReassembledVideoFrame) -> Result<()> {
         if let Some(video) = self.video {

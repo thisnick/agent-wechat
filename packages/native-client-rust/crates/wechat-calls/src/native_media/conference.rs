@@ -471,9 +471,9 @@ pub fn run_conference_media_with_video<H: ConferenceMediaHost>(
                                 } else {
                                     None
                                 };
-                                // Report only a member whose video arrived in this interval, as
-                                // direct calls do: a report without one would name no real
-                                // sender and offer codecs that sender may not encode.
+                                // Report only a member whose video arrived in this interval: a
+                                // report without one would name no real sender and offer codecs
+                                // that sender may not encode.
                                 let encoded = match selected_rep {
                                     Some(p2s_rep) => {
                                         encode_p2s_report(p2s_seq, 2, selected.own_member, p2s_rep)

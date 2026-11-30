@@ -179,6 +179,7 @@ pub fn run_direct_media_with_preconnected_relay<H: DirectMediaHost>(
     let mut video_arq_cache = VideoArqSendCache::new();
     let mut trace_arq_tx = 0u64;
     let mut last_p2s_tx: Option<Instant> = None;
+    let mut p2s_live = false;
     let mut p2s_seq = 1u16;
     let mut last_peer_activity = Instant::now();
     let mut trace_last = Instant::now();
@@ -710,19 +711,28 @@ pub fn run_direct_media_with_preconnected_relay<H: DirectMediaHost>(
                 if video_enabled {
                     let p2s_interval =
                         Duration::from_millis(video_rx.recommended_p2s_interval_ms());
-                    // Report only once a video packet has shown the sender's codec, so the
-                    // server is never offered a codec the sender cannot encode. Packets, not
-                    // decoded frames, open the gate: P2S drives keyframe recovery even while
-                    // no frame can be decoded.
-                    if video_rx.has_rx_codec()
-                        && last_p2s_tx.is_none_or(|t| t.elapsed() >= p2s_interval)
+                    // Report from the start, as official receivers do: a sender may send no
+                    // video until the receiver has reported. Once a packet shows the sender's
+                    // codec, only that codec is offered, and packets, not decoded frames, keep
+                    // reports going so P2S drives keyframe recovery while nothing decodes.
+                    let live = video_rx.has_rx_codec();
+                    if live && !p2s_live {
+                        p2s_live = true;
+                        last_p2s_tx = None;
+                    }
+                    let startup = !live && !video_rx.has_rx_media() && host.wants_peer_video();
+                    if (live || startup) && last_p2s_tx.is_none_or(|t| t.elapsed() >= p2s_interval)
                     {
-                        let report = video_rx.snapshot_p2s(
-                            media.peer_member,
-                            u32::from(selected.connection_id),
-                            P2S_CODEC_SUPPORT_H264_H265,
-                            now_ms,
-                        );
+                        let report = if live {
+                            video_rx.snapshot_p2s(
+                                media.peer_member,
+                                u32::from(selected.connection_id),
+                                P2S_CODEC_SUPPORT_H264_H265,
+                                now_ms,
+                            )
+                        } else {
+                            video_rx.startup_p2s(media.peer_member, media.video_enc_mask, now_ms)
+                        };
                         if let Ok(p2s) = encode_p2s_report(p2s_seq, 2, selected.own_member, &report)
                         {
                             let sent_seq = p2s_seq;
@@ -738,10 +748,11 @@ pub fn run_direct_media_with_preconnected_relay<H: DirectMediaHost>(
                                         || sent_seq.is_multiple_of(2))
                                 {
                                     eprintln!(
-                                        "[wechat-call-video] tx p2s seq={sent_seq} peer={} stream={} codec={} size={} rx_kbps={} est_bw={} rx_fps={} play_fps={} loss={}%({}pkts,long={}%) arq={} freeze=L{}/{}%,H{}/{}% gap={}ms",
+                                        "[wechat-call-video] tx p2s seq={sent_seq} peer={} stream={} codec={} mask={:#x} size={} rx_kbps={} est_bw={} rx_fps={} play_fps={} loss={}%({}pkts,long={}%) arq={} freeze=L{}/{}%,H{}/{}% gap={}ms",
                                         report.remote_member_id,
                                         report.stream_id,
                                         report.decode_type,
+                                        report.codec_support_mask,
                                         report.max_size_format,
                                         report.recv_kbps,
                                         report.est_bw_kbps,
@@ -1220,6 +1231,7 @@ mod tests {
             frames_per_packet: 1,
             video_enabled: true,
             video_dec_cap_mask: 0x1d,
+            video_enc_mask: 0x1d,
         };
         run_direct_media_with_video(
             &host,
@@ -1241,6 +1253,202 @@ mod tests {
         assert!(delivered[0].has_codec_config);
         assert_eq!(delivered[0].orientation, 5);
         assert_eq!(delivered[0].payload, h264_idr);
+    }
+
+    /// A sender may wait for our first P2S before sending any video, so it must not wait for
+    /// the sender's first packet.
+    #[test]
+    fn video_calls_report_p2s_before_any_video_arrives() {
+        assert!(reports_p2s_without_video(true));
+        // Not for an audio-only client, or while the peer's camera is off.
+        assert!(!reports_p2s_without_video(false));
+    }
+
+    /// Whether a video call whose peer sends nothing sends P2S before the peer idle timeout.
+    fn reports_p2s_without_video(wants_peer_video: bool) -> bool {
+        use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
+        use std::sync::{
+            atomic::{AtomicBool, Ordering},
+            mpsc, Arc,
+        };
+        use wechat_protocol::{
+            calls::{
+                audio_packet::MediaEpoch,
+                relay::{encrypt_checkin, frame_outer, SelectedRelay},
+                video_packet::ReassembledVideoFrame,
+            },
+            crypto, protobuf as p,
+        };
+        use zeroize::Zeroizing;
+
+        struct DummyFrame;
+        impl DirectAudioFrame for DummyFrame {
+            fn generation(&self) -> u32 {
+                1
+            }
+            fn samples(&self) -> &[i16] {
+                &[]
+            }
+        }
+        /// Stops the call at the first P2S datagram (`packed_kind` 0x30).
+        struct ReportHost {
+            running: Arc<AtomicBool>,
+            reported: Arc<AtomicBool>,
+            wants_peer_video: bool,
+        }
+        impl DirectMediaHost for ReportHost {
+            type Frame = DummyFrame;
+            fn current(&self) -> bool {
+                self.running.load(Ordering::Acquire)
+            }
+            fn generation(&self) -> u32 {
+                1
+            }
+            fn frame_current(&self, _frame: &Self::Frame) -> bool {
+                true
+            }
+            fn connected(&self) -> Result<()> {
+                Ok(())
+            }
+            fn receive_pcm(&self, _samples: &[i16]) -> Result<()> {
+                Ok(())
+            }
+            fn record(&self, _metric: MediaMetric, _count: u64) {}
+            fn submit(
+                &self,
+                socket: &UdpSocket,
+                endpoint: SocketAddr,
+                packet: &[u8],
+                _frames: &[&Self::Frame],
+            ) -> Result<bool> {
+                socket.send_to(packet, endpoint)?;
+                if packet[0] == 0x96 && packet[14] == 0x30 {
+                    self.reported.store(true, Ordering::Release);
+                    self.running.store(false, Ordering::Release);
+                }
+                Ok(true)
+            }
+            fn wants_peer_video(&self) -> bool {
+                self.wants_peer_video
+            }
+            fn receive_video(&self, _frame: ReassembledVideoFrame) -> Result<()> {
+                Ok(())
+            }
+        }
+
+        let room_id = 77u64;
+        let room_key = 99u64;
+        let running = Arc::new(AtomicBool::new(true));
+        let reported = Arc::new(AtomicBool::new(false));
+        let peer_running = running.clone();
+        let server = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let endpoint = server.local_addr().unwrap();
+        server
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        let peer_thread = thread::spawn(move || {
+            let checkin_key: [u8; 16] = crypto::md5(&room_key.to_le_bytes()).try_into().unwrap();
+            let relay_reply = |cmd: u64, body: &[u8]| -> Vec<u8> {
+                let public = p::message(&[p::uint(1, cmd), p::uint(2, 3), p::uint(3, 0)]).unwrap();
+                let header =
+                    p::message(&[p::bytes(1, &public), p::uint(2, room_id), p::uint(3, 10)])
+                        .unwrap();
+                let rand = vec![5; (8 - (body.len() + 10) % 8) % 8 + 3];
+                let cipher = encrypt_checkin(body, &checkin_key, &rand).unwrap();
+                frame_outer(
+                    &p::message(&[
+                        p::bytes(1, &header),
+                        p::uint(2, cipher.len() as u64),
+                        p::bytes(3, &cipher),
+                    ])
+                    .unwrap(),
+                )
+                .unwrap()
+            };
+            let mut buf = [0u8; 8198];
+            let (_n, src) = server.recv_from(&mut buf).unwrap();
+            let resp = p::message(&[
+                p::uint(1, 0),
+                p::uint(2, u64::from(u32::from_le_bytes([127, 0, 0, 1]))),
+                p::uint(3, u64::from(u32::from_le_bytes([127, 0, 0, 1]))),
+                p::uint(4, u64::from(src.port())),
+                p::uint(5, u64::from(endpoint.port())),
+                p::uint(6, 1),
+                p::uint(7, 0),
+                p::uint(8, 2),
+                p::uint(9, 1),
+                p::bytes(12, b"127.0.0.1"),
+                p::bytes(13, b"127.0.0.1"),
+                p::uint(14, 0),
+            ])
+            .unwrap();
+            server.send_to(&relay_reply(0x1002, &resp), src).unwrap();
+            let _ = server.recv_from(&mut buf).unwrap();
+            let ready = p::message(&[
+                p::uint(1, 0),
+                p::uint(2, room_id),
+                p::uint(3, 0),
+                p::uint(5, 3),
+                p::uint(6, 1),
+                p::uint(7, 0),
+            ])
+            .unwrap();
+            server.send_to(&relay_reply(0x1004, &ready), src).unwrap();
+            // The peer sends no media at all.
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while peer_running.load(Ordering::Acquire) && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(5));
+            }
+        });
+
+        let host = ReportHost {
+            running: running.clone(),
+            reported: reported.clone(),
+            wants_peer_video,
+        };
+        let (_audio_tx, audio_rx) = mpsc::channel();
+        let media = NegotiatedMedia {
+            relay: SelectedRelay {
+                room_id,
+                room_key,
+                own_member: 3,
+                connection_id: 1,
+                endpoint,
+                media_key: Zeroizing::new([0x42u8; 32]),
+                merge_mode: false,
+            },
+            peer_member: 7,
+            frames_per_packet: 1,
+            video_enabled: true,
+            video_dec_cap_mask: 0x1d,
+            video_enc_mask: 0x1d,
+        };
+        let result = run_direct_media_with_video(
+            &host,
+            DirectMediaOptions {
+                epoch: MediaEpoch {
+                    account_generation: 1,
+                    logout_epoch: 0,
+                    call_generation: 1,
+                    key_generation: 1,
+                },
+                peer_idle_timeout: Duration::from_secs(1),
+            },
+            media,
+            audio_rx,
+            None,
+        );
+        running.store(false, Ordering::Release);
+        peer_thread.join().unwrap();
+        let reported = reported.load(Ordering::Acquire);
+        if !reported {
+            // The call ran until the peer's silence ended it; it didn't fail earlier.
+            assert!(result
+                .unwrap_err()
+                .to_string()
+                .contains("Call peer activity timed out"));
+        }
+        reported
     }
 
     #[test]
@@ -1487,6 +1695,7 @@ mod tests {
             frames_per_packet: 1,
             video_enabled: true,
             video_dec_cap_mask: 0x1d,
+            video_enc_mask: 0x1d,
         };
         run_direct_media_with_preconnected_relay(
             &host,
