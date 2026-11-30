@@ -1,7 +1,7 @@
 ---
 title: 故障排查
 description: 常见安装、登录、Profile 数据、多媒体及 OpenClaw 问题的排查指南。
-sourceHash: "a0c6d90deb90"
+sourceHash: "c01135503349"
 ---
 
 如果 Daemon 无法启动，或者你不确定哪个本地 Daemon 拥有某个数据目录，请先执行 `wx daemon doctor`。如果 Daemon 正在运行，并想检查登录和连接状态，请执行 `wx accounts status`。
@@ -42,9 +42,9 @@ For daemons running in Docker, run `docker exec <container> wx daemon doctor`.
 
 **地址已被占用 (Address already in use)。** 说明端口已有其他 Daemon 实例正在监听，可能是通过 `wx daemon`、systemd、Docker 或 OpenClaw 托管模式启动的。请执行 `wx daemon doctor` 查看是哪个进程占用了端口，然后停止该进程，或改为连接到它。切勿仅因其占用端口，就杀掉你不认识的进程。
 
-**旧版 `serverUrl` 或 `backend` 配置被拒绝。** 说明你正在使用 0.x 版本的旧配置。参考[从旧容器迁移](/setup/migrate/)进行升级调整。
+**旧版 `serverUrl` 或 `backend` 配置被拒绝。** 说明你正在使用 0.x 版本的旧配置。请参阅[从旧容器迁移](/setup/migrate/)。
 
-**提示 "cannot open … database WAL …; existing files preserved"。** 说明 Daemon 自身的某个 SQLite 数据库与其日志（旁边的 `-wal` 文件）不一致，或者其 `-shm` 索引文件无法识别。通常发生于计算机、虚拟机或 WSL 突发断电或异常关机，或者磁盘写满之后。请执行 `wx daemon doctor` 在不修改文件的前提下检查这些文件。Daemon 会自动修复常见情况（包括索引过期，或因中断启动而留下的 3 字节 `-shm` 文件），并把原始文件的副本保存在数据库旁边的 `.sqlite-recovery-…` 文件夹中。如果依然拒绝启动：
+**提示 "cannot open … database WAL …; existing files preserved"。** 说明 Daemon 自身的某个 SQLite 数据库与其日志（旁边的 `-wal` 文件）不一致，或者其 `-shm` 索引文件无法识别。通常发生于计算机、虚拟机或 WSL 突发断电或异常关机，或者磁盘写满之后。请执行 `wx daemon doctor` 在不修改文件的前提下检查这些文件。Daemon 会自动修复常见情况（包括索引过期，或因中断启动而留下的 3 字节 `-shm` 文件），并把原始文件的副本保存在数据库旁边的 `.sqlite-recovery-…` 文件夹中。如果其他 SQLite 程序在把全部变更保存进数据库后清空了 `-wal` 文件，Daemon 也会直接正常启动，无需副本。如果依然拒绝启动：
 
 1. 停止 Daemon 服务。
 2. 将报错信息中提及的数据库文件以及旁边的 `-wal` 与 `-shm` 文件备份复制到安全位置。
@@ -57,7 +57,7 @@ For daemons running in Docker, run `docker exec <container> wx daemon doctor`.
 
 **二维码过期。** 重新执行 `wx auth login` 获取全新的二维码。
 
-**手机端确认授权无响应/挂起。** 部分扫码授权流程需要手机能够通过局域网直接与 Daemon 通信。请确保手机与主机处于同一局域网内，并排查主机防火墙及路由器的 AP 隔离策略。
+**手机确认授权卡住不动。** 部分扫码授权流程需要手机能够通过局域网直接与 Daemon 通信。请确保手机与主机处于同一局域网内，并排查主机防火墙及路由器的 AP 隔离策略。
 
 **重启后 `wx` 提示需要重新登录。** 说明本地已保存的会话被微信服务端拒绝。请执行 `wx auth login`；通常只需在手机微信上点击确认即可恢复登录。
 
@@ -67,7 +67,7 @@ For daemons running in Docker, run `docker exec <container> wx daemon doctor`.
 
 **提示 "Unsupported schema"（数据库版本不支持）。** 说明该 Profile 的数据库结构是 Daemon 无法写入的版本。请保持该目录原样，不要用微信打开它，并检查是否有更新版本的 `wx` 发布。
 
-**Profile 目录权限不足 (Permission denied)。** 运行 Daemon 的系统用户（Docker 容器内为 UID 10001）需要对 Profile 目录及其子文件具备读写权限。
+**Profile 目录权限不足 (Permission denied)。** 运行 Daemon 的系统用户（Docker 容器内为 UID 10001）需要对 Profile 目录具备读写权限。
 
 ## 媒体与发送问题 \{#media-and-sends}
 
