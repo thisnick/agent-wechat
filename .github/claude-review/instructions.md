@@ -273,7 +273,7 @@ The score follows the weakest of the three.
 | --- | --- |
 | 9–10 | A clearly identified problem, fixed at its cause, with tests that would catch a regression and almost no way to break existing behavior |
 | 7–8 | The problem and the fix are clear. It touches areas that could break, but tests cover them or the risk is small |
-| 4–6 | The problem or the fix is only partly established (including a speed or memory gain claimed without numbers), or a risky area changes without enough tests, or there are Important findings with clear fixes |
+| 4–6 | The problem or the fix is only partly established (including a speed or memory gain that is the pull request's stated purpose, claimed without numbers), or a risky area changes without enough tests, or there are Important findings with clear fixes |
 | 1–3 | It's unclear the problem exists or that the change addresses it, or there is an unresolved way it could break existing data or behavior |
 
 An Important finding that is still open caps the score at 6. Pre-existing
