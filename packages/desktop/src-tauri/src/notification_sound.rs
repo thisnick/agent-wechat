@@ -2,6 +2,8 @@
 use crate::notifications::{CallActionTarget, Target};
 use anyhow::Result;
 
+#[cfg(target_os = "macos")]
+use crate::macos_fallback_notifications::{self, FallbackClick};
 #[cfg(windows)]
 use tauri_plugin_notification::NotificationExt;
 
@@ -162,7 +164,7 @@ fn show_group(
 /// The bundled app posts through the UserNotifications framework: alerts are grouped
 /// by chat, a click works even after the app restarted, and a quotable message offers
 /// an inline Reply (see `macos_notifications`). Without a bundle, such as under
-/// `tauri dev`, it falls back to `mac-notification-sys`.
+/// `tauri dev`, it uses the legacy macOS notification center's delegate.
 #[cfg(target_os = "macos")]
 pub async fn show(
     app: &tauri::AppHandle,
@@ -228,28 +230,14 @@ pub async fn show_call(
             request_id: Some(request_id.to_owned()),
         });
     }
-    let _ = mac_notification_sys::set_application(if tauri::is_dev() {
-        "com.apple.Terminal"
-    } else {
-        &app.config().identifier
-    });
-    let (title, body) = (title.to_owned(), body.to_owned());
-    let clicked = app.clone();
-    std::thread::Builder::new()
-        .name("call-notification".into())
-        .spawn(move || {
-            let mut notification = mac_notification_sys::Notification::new();
-            notification
-                .title(&title)
-                .message(&body)
-                .wait_for_click(true);
-            if sound {
-                notification.sound(RING_SOUND_NAME);
-            }
-            if opens_target(&notification.send()) {
-                crate::notifications::open_call_action(clicked, target);
-            }
-        })?;
+    macos_fallback_notifications::post(
+        app,
+        title,
+        None,
+        body,
+        sound.then_some(RING_SOUND_NAME),
+        Some(FallbackClick::Call(target)),
+    )?;
     Ok(ActiveCallAlert { request_id: None })
 }
 
@@ -264,50 +252,13 @@ fn show_fallback(
     target: Option<Target>,
     sound: bool,
 ) -> Result<()> {
-    // The first call sets the identity for the life of the process.
-    let _ = mac_notification_sys::set_application(if tauri::is_dev() {
-        "com.apple.Terminal"
-    } else {
-        &app.config().identifier
-    });
-    let (title, subtitle, body) = (
-        title.to_owned(),
-        subtitle.map(str::to_owned),
-        body.to_owned(),
-    );
-    let clicked = app.clone();
-    std::thread::Builder::new()
-        .name("notification".into())
-        .spawn(move || {
-            let mut notification = mac_notification_sys::Notification::new();
-            notification
-                .title(&title)
-                .maybe_subtitle(subtitle.as_deref())
-                .message(&body)
-                .wait_for_click(true);
-            if sound {
-                notification.sound(SOUND_NAME);
-            }
-            if opens_target(&notification.send()) {
-                if let Some(target) = target {
-                    crate::notifications::open_target(clicked, target);
-                }
-            }
-        })?;
-    Ok(())
-}
-
-/// Only a click on the alert itself opens its conversation; a dismissal, an alert
-/// that could not be delivered or one removed without a click opens nothing.
-#[cfg(target_os = "macos")]
-fn opens_target(
-    response: &mac_notification_sys::error::NotificationResult<
-        mac_notification_sys::NotificationResponse,
-    >,
-) -> bool {
-    matches!(
-        response,
-        Ok(mac_notification_sys::NotificationResponse::Click)
+    macos_fallback_notifications::post(
+        app,
+        title,
+        subtitle,
+        body,
+        sound.then_some(SOUND_NAME),
+        target.map(FallbackClick::Message),
     )
 }
 
@@ -519,20 +470,5 @@ mod tests {
     fn macos_uses_the_bundled_sound_names() {
         assert_eq!(super::SOUND_NAME, "AgentWechatSoftPair");
         assert_eq!(super::RING_SOUND_NAME, "AgentWechatSoftRing");
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn macos_opens_the_conversation_only_for_a_click() {
-        use mac_notification_sys::NotificationResponse;
-        assert!(super::opens_target(&Ok(NotificationResponse::Click)));
-        for response in [
-            NotificationResponse::None,
-            NotificationResponse::CloseButton("Close".into()),
-            NotificationResponse::ActionButton("Reply".into()),
-            NotificationResponse::Reply("Hi".into()),
-        ] {
-            assert!(!super::opens_target(&Ok(response)));
-        }
     }
 }

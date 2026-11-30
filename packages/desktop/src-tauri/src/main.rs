@@ -7,6 +7,8 @@ mod files;
 mod hub;
 mod i18n;
 #[cfg(target_os = "macos")]
+mod macos_fallback_notifications;
+#[cfg(target_os = "macos")]
 mod macos_notifications;
 mod notification_sound;
 mod notifications;
