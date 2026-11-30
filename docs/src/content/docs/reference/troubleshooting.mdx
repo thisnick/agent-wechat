@@ -43,7 +43,7 @@ Use `--data-dir PATH` or `--server-config FILE` to check a non-default folder. F
 
 **Old `serverUrl` or `backend` settings are rejected.** You're using a 0.x configuration. See [Migrate from the old container](/setup/migrate/).
 
-**"cannot open … database WAL …; existing files preserved".** One of the daemon's own databases doesn't match its log (the `-wal` file beside it), or its `-shm` index file is unrecognized. This usually follows a sudden stop of the computer, VM or WSL, or a full disk. Run `wx daemon doctor` to inspect the files without modifying them. The daemon repairs the common cases itself — including an out-of-date index or a 3-byte `-shm` left by an interrupted start — and keeps a copy of the original files in a `.sqlite-recovery-…` folder beside the database. If it still refuses to start:
+**"cannot open … database WAL …; existing files preserved".** One of the daemon's own databases doesn't match its log (the `-wal` file beside it), or its `-shm` index file is unrecognized. This usually follows a sudden stop of the computer, VM or WSL, or a full disk. Run `wx daemon doctor` to inspect the files without modifying them. The daemon repairs the common cases itself — including an out-of-date index or a 3-byte `-shm` left by an interrupted start — and keeps a copy of the original files in a `.sqlite-recovery-…` folder beside the database. It also starts normally, without a copy, when another SQLite program emptied the `-wal` after saving all its changes into the database. If it still refuses to start:
 
 1. Stop the daemon.
 2. Copy the database named in the message, with its `-wal` and `-shm` files, somewhere safe.

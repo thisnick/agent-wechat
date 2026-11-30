@@ -1,6 +1,6 @@
 //! Store admission errors must never replace existing account state.
 use std::{collections::BTreeMap, fs, path::Path};
-use wechat_store::Store;
+use wechat_store::{inspect_database_readonly, Store, WalInspection, REGISTRY_SCHEMA_VERSION};
 
 fn family(path: &Path) -> BTreeMap<String, Vec<u8>> {
     ["", "-wal", "-shm", "-journal"]
@@ -228,6 +228,130 @@ fn recovery_directories(path: &Path) -> Vec<std::path::PathBuf> {
         })
         .collect()
 }
+/// Leave `path` as a stopped hub does, with commits in its log, then open and
+/// close it the way an SQLite build with persistent WAL and a journal size limit
+/// does: the close copies the log into the database and truncates the log to
+/// 0 bytes, but keeps the 32 KiB index that still names the last commit.
+fn truncated_by_persistent_wal_client(path: &Path) {
+    let db = rusqlite::Connection::open(path).unwrap();
+    db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;")
+        .unwrap();
+    db.execute("INSERT INTO metadata VALUES('committed','in the log')", [])
+        .unwrap();
+    let stopped = family(path);
+    drop(db);
+    fs::write(path, &stopped[""]).unwrap();
+    companion(path, "-wal", &stopped["-wal"]);
+
+    let client = rusqlite::Connection::open(path).unwrap();
+    let mut persist: std::ffi::c_int = 1;
+    // SAFETY: the handle is open, and the pointer outlives the call.
+    let result = unsafe {
+        rusqlite::ffi::sqlite3_file_control(
+            client.handle(),
+            c"main".as_ptr(),
+            rusqlite::ffi::SQLITE_FCNTL_PERSIST_WAL,
+            std::ptr::from_mut(&mut persist).cast(),
+        )
+    };
+    assert_eq!(result, rusqlite::ffi::SQLITE_OK);
+    client
+        .execute_batch("PRAGMA journal_size_limit=32768; PRAGMA integrity_check;")
+        .unwrap();
+    client.close().unwrap();
+}
+
+#[test]
+fn empty_or_missing_wal_beside_a_fully_checkpointed_index_is_admitted() {
+    for missing in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("data");
+        drop(Store::open(&root).unwrap());
+        let path = root.join("registry.sqlite");
+        truncated_by_persistent_wal_client(&path);
+        if missing {
+            fs::remove_file(path.with_file_name("registry.sqlite-wal")).unwrap();
+        }
+        let before = family(&path);
+        let number = |at: usize| u32::from_ne_bytes(before["-shm"][at..at + 4].try_into().unwrap());
+        assert!(before.get("-wal").is_none_or(Vec::is_empty));
+        assert_eq!(before["-shm"].len(), 32768);
+        // Rebuilt from the log and never written through; every published frame
+        // is already in the database.
+        assert_eq!(number(8), 0);
+        assert!(number(16) > 0);
+        assert_eq!(number(96), number(16));
+
+        // The doctor reports the same result, with the index header and the
+        // count of checkpointed frames.
+        let inspection = inspect_database_readonly(&path, REGISTRY_SCHEMA_VERSION);
+        assert_eq!(
+            inspection.wal,
+            WalInspection::Valid {
+                retain_recovery: false
+            }
+        );
+        let index = inspection.members.iter().find(|m| m.suffix == "-shm");
+        assert_eq!(index.unwrap().header_hex.len(), 200);
+        assert!(family(&path) == before);
+
+        drop(Store::open(&root).unwrap());
+        let db = rusqlite::Connection::open(&path).unwrap();
+        let value: String = db
+            .query_row(
+                "SELECT value FROM metadata WHERE key='committed'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(value, "in the log");
+        assert!(recovery_directories(&path).is_empty());
+    }
+}
+
+#[test]
+fn empty_or_missing_wal_whose_commits_may_not_be_in_the_database_is_refused_unchanged() {
+    let backfilled = |path: &Path, change: i32| {
+        let index = path.with_file_name("registry.sqlite-shm");
+        let mut bytes = fs::read(&index).unwrap();
+        let frames = u32::from_ne_bytes(bytes[96..100].try_into().unwrap());
+        bytes[96..100].copy_from_slice(&frames.checked_add_signed(change).unwrap().to_ne_bytes());
+        fs::write(&index, bytes).unwrap();
+    };
+    let resized = |path: &Path, change: i64| {
+        let file = fs::OpenOptions::new().write(true).open(path).unwrap();
+        let length = file.metadata().unwrap().len();
+        file.set_len(length.checked_add_signed(change).unwrap())
+            .unwrap();
+    };
+    let damage: [&dyn Fn(&Path); 4] = [
+        &|path| backfilled(path, -1),
+        &|path| backfilled(path, 1),
+        &|path| resized(path, 4096),
+        &|path| resized(path, -4096),
+    ];
+    for damage in damage {
+        for missing in [false, true] {
+            let temp = tempfile::tempdir().unwrap();
+            let root = temp.path().join("data");
+            drop(Store::open(&root).unwrap());
+            let path = root.join("registry.sqlite");
+            truncated_by_persistent_wal_client(&path);
+            if missing {
+                fs::remove_file(path.with_file_name("registry.sqlite-wal")).unwrap();
+            }
+            damage(&path);
+            let before = family(&path);
+            for _ in 0..2 {
+                let error = Store::open(&root).err().expect("admitted").to_string();
+                assert!(error.contains("references a missing log"), "{error}");
+                assert!(family(&path) == before);
+            }
+            assert!(recovery_directories(&path).is_empty());
+        }
+    }
+}
+
 #[test]
 fn valid_main_with_malformed_wal_or_index_is_refused_without_companion_cleanup() {
     for suffix in ["-wal", "-shm"] {
