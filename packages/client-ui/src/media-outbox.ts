@@ -55,6 +55,8 @@ const ended = new Set([
   "partial",
 ]);
 const committedIdLimit = 512;
+type CommittedMessage = Pick<NativeMessage, "id" | "serverId"> &
+  Partial<Pick<NativeMessage, "accountId" | "threadId">>;
 
 function pendingMediaMessageIds(job: MediaJob): readonly string[] {
   const ids = (job.result as { messageIds?: string[] } | null)?.messageIds;
@@ -63,15 +65,18 @@ function pendingMediaMessageIds(job: MediaJob): readonly string[] {
 
 export function isPendingMediaCommitted(
   item: PendingMedia,
-  messages: readonly Pick<NativeMessage, "id" | "serverId">[],
+  messages: readonly CommittedMessage[],
 ): boolean {
   const job = item.job;
   if (job?.state !== "accepted") return false;
   const ids = pendingMediaMessageIds(job);
+  const matchesScope = (message: CommittedMessage) =>
+    (message.threadId === undefined || message.threadId === item.threadId) &&
+    (message.accountId === undefined || message.accountId === job.accountId);
   return ids.length > 0
-    ? ids.every((id) => messages.some((message) => message.id === id))
+    ? ids.every((id) => messages.some((message) => message.id === id && matchesScope(message)))
     : !!job.serverMessageId &&
-        messages.some((message) => message.serverId === job.serverMessageId);
+        messages.some((message) => message.serverId === job.serverMessageId && matchesScope(message));
 }
 
 /** One account owns each queue. Checking an uncertain submission never sends it again. */
@@ -85,7 +90,8 @@ export class MediaOutbox {
   private controller = new AbortController();
   private uploads = new Map<string, AbortController>();
   private watching = new Set<string>();
-  private committedIds = new Set<string>();
+  // Live events are account-scoped; daemon lookups also confirm the thread.
+  private committedIds = new Map<string, string | undefined>();
   constructor(
     client: NativeWeChatClient,
     account: string,
@@ -146,24 +152,34 @@ export class MediaOutbox {
     this.persist();
   }
   reconcileMessages(
-    messages: readonly Pick<NativeMessage, "id" | "serverId">[],
+    messages: readonly CommittedMessage[],
   ): void {
-    this.prune((item) => isPendingMediaCommitted(item, messages));
+    const accountMessages = messages.filter((message) =>
+      message.accountId === undefined || message.accountId === this.account,
+    );
+    this.prune((item) => isPendingMediaCommitted(item, accountMessages));
   }
   markMessageCommitted(messageId: string): void {
     if (!messageId || this.controller.signal.aborted) return;
+    this.rememberCommittedId(messageId);
+    this.prune((item) => this.isKnownCommitted(item.threadId, item.job));
+  }
+  private rememberCommittedId(messageId: string, threadId?: string): void {
+    const confirmedThread = threadId ?? this.committedIds.get(messageId);
     this.committedIds.delete(messageId);
-    this.committedIds.add(messageId);
+    this.committedIds.set(messageId, confirmedThread);
     if (this.committedIds.size > committedIdLimit) {
-      const oldest = this.committedIds.values().next();
+      const oldest = this.committedIds.keys().next();
       if (!oldest.done) this.committedIds.delete(oldest.value);
     }
-    this.prune((item) => this.isKnownCommitted(item.job));
   }
-  private isKnownCommitted(job: MediaJob | undefined): boolean {
-    if (job?.state !== "accepted") return false;
+  private isKnownCommitted(threadId: string, job: MediaJob | undefined): boolean {
+    if (job?.state !== "accepted" || job.accountId !== this.account) return false;
     const ids = pendingMediaMessageIds(job);
-    return ids.length > 0 && ids.every((id) => this.committedIds.has(id));
+    return ids.length > 0 && ids.every((id) => {
+      const confirmedThread = this.committedIds.get(id);
+      return confirmedThread === undefined ? this.committedIds.has(id) : confirmedThread === threadId;
+    });
   }
   async send(
     threadId: string,
@@ -238,7 +254,9 @@ export class MediaOutbox {
       !job.id
     )
       throw new Error("Attachment receipt belongs to another account.");
-    if (this.isKnownCommitted(job)) {
+    const item = this.value.find((entry) => entry.key === key);
+    if (!item) return;
+    if (this.isKnownCommitted(item.threadId, job)) {
       this.dismiss(key);
       return;
     }
@@ -266,45 +284,64 @@ export class MediaOutbox {
             this.controller.signal,
           )
         : await this.client.sendByKey(this.account, key);
+      if (this.controller.signal.aborted || this.value.find((entry) => entry.key === key) !== item) return;
       if (!("phase" in job)) throw new Error("Expected an attachment receipt.");
       this.accept(key, job);
       if (job.state === "accepted") await this.pruneIfProjected(key, job);
       else void this.watch(key);
     } catch (error) {
+      if (this.controller.signal.aborted || this.value.find((entry) => entry.key === key) !== item) return;
       this.update(key, { error: readableError(error) });
     }
   }
   private async pruneIfProjected(key: string, job: MediaJob): Promise<void> {
     const ids = pendingMediaMessageIds(job);
+    const item = this.value.find((entry) => entry.key === key && entry.job === job);
     if (
       !ids.length ||
       typeof this.client.message !== "function" ||
       this.controller.signal.aborted ||
-      !this.value.some((item) => item.key === key && item.job === job)
+      !item
     ) return;
     const confirmed = await Promise.all(
       ids.map(async (id) => {
         try {
-          await this.client.message(this.account, id);
+          const message = await this.client.message(this.account, id);
+          if (
+            message?.id !== id ||
+            (message.accountId !== undefined && message.accountId !== this.account) ||
+            (message.threadId !== undefined && message.threadId !== item.threadId)
+          ) return false;
         } catch {
           // An accepted send may not be visible in message history yet.
           return false;
         }
-        if (!this.controller.signal.aborted) this.hooks?.onMessageCommitted?.(id);
+        if (this.controller.signal.aborted || !this.value.includes(item)) return false;
+        this.rememberCommittedId(id, item.threadId);
+        this.hooks?.onMessageCommitted?.(id);
         return true;
       }),
     );
     if (this.controller.signal.aborted) return;
     // A lookup started for an older receipt must not remove a newer one.
-    if (confirmed.every(Boolean))
-      this.prune((item) => item.key === key && item.job === job);
+    if (confirmed.every(Boolean) || this.isKnownCommitted(item.threadId, job))
+      this.prune((entry) => entry === item);
   }
   private async watch(key: string): Promise<void> {
     if (this.watching.has(key)) return;
     this.watching.add(key);
+    let item: PendingMedia | undefined;
+    let watchReplacement = false;
+    const isStale = () => {
+      if (this.controller.signal.aborted) return true;
+      const current = this.value.find((entry) => entry.key === key);
+      if (current === item) return false;
+      watchReplacement = !!current?.job && !ended.has(current.job.state);
+      return true;
+    };
     try {
       while (!this.controller.signal.aborted) {
-        const item = this.value.find((item) => item.key === key);
+        item = this.value.find((entry) => entry.key === key);
         if (!item?.job) return;
         if (item.job.state === "accepted") {
           // Request a thread refresh; an accepted job alone is not proof.
@@ -314,18 +351,22 @@ export class MediaOutbox {
         }
         if (ended.has(item.job.state)) return;
         await pause(800, this.controller.signal);
-        if (this.controller.signal.aborted) return;
+        if (isStale()) return;
         const job = await this.client.job(
           this.account,
           item.job.id,
           this.controller.signal,
         );
+        if (isStale()) return;
         this.accept(key, job);
       }
     } catch (error) {
+      if (isStale()) return;
       this.update(key, { error: readableError(error) });
     } finally {
       this.watching.delete(key);
+      // The replacement may have requested a watch while this one held the key.
+      if (watchReplacement) void this.watch(key);
     }
   }
   async cancel(key: string): Promise<void> {

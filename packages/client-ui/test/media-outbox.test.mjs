@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { MediaOutbox } from "../src/media-outbox.ts";
+import { isPendingMediaCommitted, MediaOutbox } from "../src/media-outbox.ts";
 import { connect } from "../src/connection.ts";
 
 const storage = (initial = []) => {
@@ -32,11 +32,12 @@ const receipt = (key, job) => ({
 const message = (id, serverId = null) => ({ id, serverId });
 const file = () => new File(["fixture"], "note.txt", { type: "text/plain" });
 const deferred = () => {
-  let resolve;
-  const promise = new Promise((done) => {
+  let resolve, reject;
+  const promise = new Promise((done, fail) => {
     resolve = done;
+    reject = fail;
   });
-  return { promise, resolve };
+  return { promise, resolve, reject };
 };
 async function eventually(condition) {
   for (let index = 0; index < 100; index++) {
@@ -123,6 +124,28 @@ test("thread history permanently removes receipts with all local IDs or a fallba
   reopened.close();
 });
 
+test("matching local and server IDs cannot reconcile receipts across threads or accounts", (t) => {
+  const local = receipt("local", projectedJob(["m1", "m2"]));
+  const legacy = receipt("legacy", projectedJob([], "accepted", "123"));
+  const foreign = receipt("foreign", { ...legacy.job, accountId: "b" });
+  const saved = storage([local, legacy, foreign]);
+  const outbox = new MediaOutbox({}, "a", saved);
+  t.after(() => outbox.close());
+
+  const current = { ...message("m1"), accountId: "a", threadId: "mei" };
+  for (const scope of [{ accountId: "a", threadId: "other" }, { accountId: "b", threadId: "mei" }]) {
+    const messages = [current, { ...message("m2", "123"), ...scope }];
+    assert.equal(isPendingMediaCommitted(local, messages), false);
+    assert.equal(isPendingMediaCommitted(legacy, messages), false);
+    outbox.reconcileMessages(messages);
+    assert.deepEqual(saved.read(), [local, legacy, foreign]);
+  }
+
+  outbox.reconcileMessages([current, { ...current, id: "m2", serverId: "123" }]);
+  assert.deepEqual(outbox.snapshot(), [foreign]);
+  assert.deepEqual(saved.read(), [foreign]);
+});
+
 test("live events reconcile existing receipts and receipts that arrive after the event", async (t) => {
   const late = deferred();
   const saved = storage();
@@ -200,6 +223,47 @@ test("checking an accepted job prunes only after the daemon confirms every messa
   assert.deepEqual(saved.read(), []);
 });
 
+test("daemon confirmations validate identity and keep partial evidence for later live events", async (t) => {
+  const expected = { ...message("m2"), accountId: "a", threadId: "mei" };
+  for (const [mismatch, response] of [
+    ["thread", { ...expected, threadId: "other" }],
+    ["account", { ...expected, accountId: "b" }],
+    ["id", { ...expected, id: "unexpected" }],
+  ]) {
+    await t.test(mismatch, async (t) => {
+      const accepted = projectedJob(["m1", "m2"]);
+      const refreshed = [], lookups = [];
+      const saved = storage();
+      const outbox = new MediaOutbox({
+        upload: async () => ({ id: "source-1" }),
+        sendMedia: async (_account, request) => {
+          if (request.threadId === "other") return accepted;
+          throw new Error("lost response");
+        },
+        sendByKey: async () => accepted,
+        message: async (account, id) => {
+          lookups.push([account, id]);
+          return id === "m1" ? { ...expected, id } : response;
+        },
+      }, "a", saved, { onMessageCommitted: (id) => refreshed.push(id) });
+      t.after(() => outbox.close());
+
+      await outbox.send("mei", file(), "file");
+      await outbox.check(outbox.snapshot()[0].key);
+      assert.deepEqual(refreshed, ["m1"]);
+      outbox.markMessageCommitted("unrelated");
+      assert.equal(outbox.snapshot()[0].job, accepted);
+
+      await outbox.send("other", file(), "file");
+      assert.equal(outbox.snapshot().length, 2);
+      outbox.markMessageCommitted("m1");
+      outbox.markMessageCommitted("m2");
+      assert.deepEqual(saved.read().map((item) => item.threadId), ["other"]);
+      assert.deepEqual(lookups, [["a", "m1"], ["a", "m2"]]);
+    });
+  }
+});
+
 test("check keeps accepted receipts if no local IDs or no daemon message lookup are available", async (t) => {
   let lookups = 0;
   for (const [accepted, messageMethod] of [
@@ -260,6 +324,120 @@ test("watch requests a refresh for every message when the job becomes accepted",
   assert.deepEqual(saved.read(), outbox.snapshot());
 });
 
+test("late check success and failure cannot overwrite a successful retry", async (t) => {
+  const lateResult = deferred(), lateError = deferred();
+  const lookups = [lateResult, lateError];
+  const retried = job();
+  const saved = storage();
+  const outbox = new MediaOutbox({
+    upload: async () => ({ id: "source-1" }),
+    sendMedia: async () => ({ ...job("failed"), retryable: true }),
+    job: () => lookups.shift().promise,
+    retryJob: async () => retried,
+  }, "a", saved);
+  t.after(() => outbox.close());
+
+  await outbox.send("mei", file(), "file");
+  const { key } = outbox.snapshot()[0];
+  const checks = [outbox.check(key), outbox.check(key)];
+  await outbox.retry(key);
+  const current = outbox.snapshot()[0];
+  assert.equal(current.job, retried);
+  lateResult.resolve(job("failed"));
+  lateError.reject(new Error("stale check failure"));
+  await Promise.all(checks);
+  assert.equal(outbox.snapshot()[0], current);
+  assert.equal(saved.read()[0].error, undefined);
+});
+
+test("a late check error cannot change a receipt already advanced by watch", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const checkResult = deferred(), refreshed = deferred();
+  let lookups = 0;
+  const accepted = projectedJob(["m1"]);
+  const outbox = new MediaOutbox({
+    upload: async () => ({ id: "source-1" }),
+    sendMedia: async () => job("running"),
+    job: () => ++lookups === 1 ? checkResult.promise : Promise.resolve(accepted),
+  }, "a", storage(), { onMessageCommitted: refreshed.resolve });
+  t.after(() => outbox.close());
+
+  await outbox.send("mei", file(), "file");
+  const check = outbox.check(outbox.snapshot()[0].key);
+  t.mock.timers.tick(800);
+  await refreshed.promise;
+  const current = outbox.snapshot()[0];
+  assert.equal(current.job, accepted);
+  checkResult.reject(new Error("stale check failure"));
+  await check;
+  assert.equal(outbox.snapshot()[0], current);
+  assert.equal(current.error, undefined);
+});
+
+test("a late admission check does not revive a dismissed receipt", async (t) => {
+  const lateResult = deferred();
+  const saved = storage();
+  let notifications = 0;
+  const outbox = new MediaOutbox({
+    upload: async () => ({ id: "source-1" }),
+    sendMedia: async () => { throw new Error("lost response"); },
+    sendByKey: () => lateResult.promise,
+  }, "a", saved);
+  t.after(() => outbox.close());
+
+  await outbox.send("mei", file(), "file");
+  const { key } = outbox.snapshot()[0];
+  const check = outbox.check(key);
+  outbox.dismiss(key);
+  outbox.subscribe(() => notifications++);
+  lateResult.resolve(projectedJob(["m1"]));
+  await check;
+  assert.deepEqual(outbox.snapshot(), []);
+  assert.deepEqual(saved.read(), []);
+  assert.equal(notifications, 0);
+});
+
+test("superseded watch results and errors do not overwrite a newer check or stop polling", async (t) => {
+  for (const outcome of ["result", "error"]) {
+    await t.test(outcome, async (t) => {
+      t.mock.timers.enable({ apis: ["setTimeout"] });
+      const polling = deferred(), latePoll = deferred(), refreshed = deferred();
+      const checked = job("running");
+      const accepted = projectedJob(["m1"]);
+      const outbox = new MediaOutbox({
+        upload: async () => ({ id: "source-1" }),
+        sendMedia: async () => job("running"),
+        job: () => {
+          const next = lookups.shift();
+          assert.ok(next, "unexpected job lookup");
+          return next();
+        },
+      }, "a", storage(), { onMessageCommitted: refreshed.resolve });
+      const lookups = [
+        () => { polling.resolve(); return latePoll.promise; },
+        async () => checked,
+        async () => accepted,
+      ];
+      t.after(() => outbox.close());
+
+      await outbox.send("mei", file(), "file");
+      t.mock.timers.tick(800);
+      await polling.promise;
+      await outbox.check(outbox.snapshot()[0].key);
+      const current = outbox.snapshot()[0];
+      assert.equal(current.job, checked);
+      if (outcome === "error") latePoll.reject(new Error("stale watch failure"));
+      else latePoll.resolve(job("failed"));
+      await Promise.resolve();
+      assert.equal(outbox.snapshot()[0], current);
+      t.mock.timers.tick(800);
+      await refreshed.promise;
+      assert.equal(outbox.snapshot()[0].job, accepted);
+      assert.equal(lookups.length, 0);
+    });
+  }
+});
+
 test("connection reconciles the active account's history and events and removes both subscriptions", async (t) => {
   const keyA = "agentwechat-media:fixture-hub:a";
   const keyB = "agentwechat-media:fixture-hub:b";
@@ -269,7 +447,7 @@ test("connection reconciles the active account's history and events and removes 
   const values = new Map([
     [keyA, JSON.stringify([
       receipt("current-history", projectedJob([], "accepted", "123")),
-      receipt("next-history", projectedJob([], "accepted", "456")),
+      { ...receipt("next-history", projectedJob([], "accepted", "456")), threadId: "other" },
       receipt("live", projectedJob(["event-message"])),
       ...recoverable,
     ])],
