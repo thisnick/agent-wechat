@@ -75,6 +75,15 @@ the change. Include:
 If you didn't do a live run, say so and why.
 -->
 
+### Speed or memory
+
+<!--
+Only if this PR claims a speed or memory gain; otherwise delete. Give the
+number on `main` and on this branch, and how you measured: the command, the
+input, the machine, and how many runs. If you couldn't measure it, say so here
+and don't claim the gain.
+-->
+
 ## How to test
 
 <!--
@@ -123,7 +132,7 @@ TypeScript: pnpm typecheck, then the affected package's tests
 - [ ] `bash scripts/generate-types.sh --check` (exported Rust types changed)
 - [ ] `pnpm i18n check` (UI text or docs changed)
 - [ ] Scene added or updated in `packages/client-ui/scenes/` (a screen changed)
-- [ ] Speed or memory gain: numbers from `main` and this branch, and how you measured them (if you can't measure it, say so and don't claim the gain)
+- [ ] Speed or memory gain: numbers from `main` and this branch, and how you measured them, filled in under Evidence (if you can't measure it, say so and don't claim the gain)
 
 ## Not verified
 
