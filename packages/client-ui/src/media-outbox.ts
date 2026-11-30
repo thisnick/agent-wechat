@@ -53,6 +53,7 @@ const ended = new Set([
   "cancelled",
   "needs_review",
   "partial",
+  "unsupported",
 ]);
 /** The longest pause between attempts to load an accepted send's messages. */
 const settleWaitLimit = 60_000;
@@ -118,7 +119,7 @@ export class MediaOutbox {
   }
   dismiss(key: string): void {
     this.value = this.value.filter((item) => item.key !== key);
-    this.storage.write(this.value);
+    this.storage.write(this.value.slice(-50));
     for (const listener of this.listeners) listener();
   }
   async send(
@@ -226,7 +227,9 @@ export class MediaOutbox {
         await this.settle(current);
       else void this.watch(key);
     } catch (error) {
-      this.update(key, { error: readableError(error) });
+      // An accepted send stays accepted; only its message is still to come.
+      if (item.job?.state === "accepted") void this.watch(key);
+      else this.update(key, { error: readableError(error) });
     }
   }
   private async watch(key: string): Promise<void> {

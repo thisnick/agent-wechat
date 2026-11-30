@@ -319,7 +319,7 @@ test("a receipt accepted before the hub saves its message waits for the message 
   assert.deepEqual(loads, ["m1"]);
 });
 test("only accepted receipts are removed, even when they name messages", async (t) => {
-  for (const state of ["needs_review", "failed", "partial", "cancelled"]) {
+  for (const state of ["needs_review", "failed", "partial", "cancelled", "unsupported"]) {
     const { outbox, loads } = withReceipt(t, { job: acceptedJob(["m1"], { state }) });
     await new Promise((done) => setTimeout(done, 20));
     assert.equal(outbox.snapshot().length, 1, state);
@@ -345,4 +345,13 @@ test("storage keeps the 50 most recent receipts", async (t) => {
     await outbox.send("mei", new File(["x"], `${index}.txt`), "file");
   assert.equal(saved.read().length, 50);
   assert.equal(saved.read()[0].name, "1.txt");
+  outbox.dismiss(outbox.snapshot()[50].key);
+  assert.equal(saved.read().length, 50);
+});
+test("a failed status check on an accepted receipt still loads its message", async (t) => {
+  const { outbox, loads } = withReceipt(t, { job: acceptedJob(["m1"]) }, {
+    client: { job: async () => { throw new Error("offline"); } },
+  });
+  await eventually(() => outbox.snapshot().length === 0);
+  assert.deepEqual(loads, ["m1"]);
 });
