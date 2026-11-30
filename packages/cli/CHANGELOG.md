@@ -1,5 +1,21 @@
 # @agent-wechat/cli
 
+## 3.5.0
+
+### Patch Changes
+
+- [#816](https://github.com/thisnick/agent-wechat/pull/816) [`47c0d67`](https://github.com/thisnick/agent-wechat/commit/47c0d67d5c8f753fdad7264dc83d6bfed22a58c0) Thanks [@thisnick](https://github.com/thisnick)! - When a call client sends audio faster than it plays and fills the daemon's eight-second queue, the media socket now sends `call.error` with code `capacity` before it closes, and the daemon logs `media-pcm-queue-full`. Previously the call ended without a reason. The limit is unchanged: clients keep longer replies in their own buffer and send them as they play. Audio sent while a call is ending no longer fills the queue.
+
+- [#809](https://github.com/thisnick/agent-wechat/pull/809) [`8da1985`](https://github.com/thisnick/agent-wechat/commit/8da1985bcac8c2d4f4ac4fede3ed74fb6a24a15d) Thanks [@teest114514](https://github.com/teest114514)! - Calls connect, answer and hang up faster: call requests on the async transport reuse the account's recent security handshake, for at most 15 minutes, instead of doing a new one for every request. If a request's exchange with the server fails, the next one starts with a new handshake; the failed request is never resent.
+
+- [#814](https://github.com/thisnick/agent-wechat/pull/814) [`95bd0c5`](https://github.com/thisnick/agent-wechat/commit/95bd0c5f1aa9d87de1afcfdf115d15bd49a3b75b) Thanks [@thisnick](https://github.com/thisnick)! - The daemon now starts when another SQLite program opened one of its databases while it was stopped and left a 0-byte `-wal` beside a 32 KiB `-shm` ("database WAL index references a missing log"). It starts only when the `-shm` and the database's size both show that every commit in the log was already saved into the database. Otherwise it still refuses, with the files unchanged. `wx daemon doctor` reports the same result, and its bug report now includes the part of the `-shm` header that records this.
+
+  When this device's hub stops with an error, the desktop app now shows that error instead of the hint to run `wx feedback`.
+
+- [#831](https://github.com/thisnick/agent-wechat/pull/831) [`e30c69a`](https://github.com/thisnick/agent-wechat/commit/e30c69a3c2c7bc77cbb6b99ae5234710ec5d164b) Thanks [@thisnick](https://github.com/thisnick)! - In one-to-one video calls, report on the other person's video from the start. An Android phone can send no video until it gets a report, so its video stayed black for about 2 minutes 40 seconds.
+
+- [#808](https://github.com/thisnick/agent-wechat/pull/808) [`3ead26d`](https://github.com/thisnick/agent-wechat/commit/3ead26dba30266c5797e5f9f1afca81e99ba41f0) Thanks [@teest114514](https://github.com/teest114514)! - After a lost video frame, calls keep showing the last good picture until a full picture arrives, for up to 5 s instead of 1.2 s, instead of switching to a damaged one. Video quality reports use the same limit.
+
 ## 3.4.1
 
 ### Patch Changes

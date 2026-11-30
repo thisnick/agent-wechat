@@ -1,5 +1,15 @@
 # @agent-wechat/client-ui
 
+## 0.9.0
+
+### Minor Changes
+
+- [#823](https://github.com/thisnick/agent-wechat/pull/823) [`7e67599`](https://github.com/thisnick/agent-wechat/commit/7e6759949e4df6b51f59788a1577e2aec3bf39fd) Thanks [@thisnick](https://github.com/thisnick)! - Messages being sent look like the messages they become: photos and videos show at once with a progress ring and a cancel button, and words appear only when a send fails or can't be confirmed.
+
+### Patch Changes
+
+- [#811](https://github.com/thisnick/agent-wechat/pull/811) [`f86a229`](https://github.com/thisnick/agent-wechat/commit/f86a2299b8164f18db8784792c79b3ed0dd604fb) Thanks [@teest114514](https://github.com/teest114514)! - A sent attachment's "Accepted" bubble no longer comes back after its message has loaded.
+
 ## 0.8.1
 
 ### Patch Changes

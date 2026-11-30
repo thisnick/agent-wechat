@@ -1,5 +1,15 @@
 # @agent-wechat/wechat
 
+## 3.5.0
+
+### Patch Changes
+
+- [#816](https://github.com/thisnick/agent-wechat/pull/816) [`47c0d67`](https://github.com/thisnick/agent-wechat/commit/47c0d67d5c8f753fdad7264dc83d6bfed22a58c0) Thanks [@thisnick](https://github.com/thisnick)! - When a call client sends audio faster than it plays and fills the daemon's eight-second queue, the media socket now sends `call.error` with code `capacity` before it closes, and the daemon logs `media-pcm-queue-full`. Previously the call ended without a reason. The limit is unchanged: clients keep longer replies in their own buffer and send them as they play. Audio sent while a call is ending no longer fills the queue.
+
+- [#814](https://github.com/thisnick/agent-wechat/pull/814) [`95bd0c5`](https://github.com/thisnick/agent-wechat/commit/95bd0c5f1aa9d87de1afcfdf115d15bd49a3b75b) Thanks [@thisnick](https://github.com/thisnick)! - The daemon now starts when another SQLite program opened one of its databases while it was stopped and left a 0-byte `-wal` beside a 32 KiB `-shm` ("database WAL index references a missing log"). It starts only when the `-shm` and the database's size both show that every commit in the log was already saved into the database. Otherwise it still refuses, with the files unchanged. `wx daemon doctor` reports the same result, and its bug report now includes the part of the `-shm` header that records this.
+
+  When this device's hub stops with an error, the desktop app now shows that error instead of the hint to run `wx feedback`.
+
 ## 3.4.1
 
 ### Patch Changes
