@@ -1318,15 +1318,48 @@ impl NativeClient {
                     .map_err(|error| error.context(NativeRequestNotSubmitted))?;
                 before_submit()?;
                 parts.prior_admission = true;
-                let exchange_future = crate::mmtls::short_exchange_async(
-                    &short,
-                    &state.short_host,
-                    route.path(),
-                    &packet.packet,
-                    exchange_timeout,
-                    &*transport.http,
-                    &*transport.clock,
-                );
+                let exchange_future = async {
+                    let send = async |short: &crate::mmtls::ShortSession| {
+                        crate::mmtls::short_exchange_async(
+                            short,
+                            &state.short_host,
+                            route.path(),
+                            &packet.packet,
+                            exchange_timeout,
+                            &*transport.http,
+                            &*transport.clock,
+                        )
+                        .await
+                    };
+                    let rejected = match send(&short).await {
+                        Err(error) if error.is::<crate::mmtls::ShortTicketRejected>() => error,
+                        Err(error) => {
+                            parts.owner.short_link.forget(&short);
+                            return Err(error);
+                        }
+                        reply => return reply,
+                    };
+                    // The server could not read the request, so send the same
+                    // bytes once more under a new ticket, as the official client
+                    // does. Any other failure leaves the request uncertain.
+                    parts.owner.short_link.forget(&short);
+                    let renewed = Self::async_call_short_session(
+                        &options,
+                        &transport,
+                        &parts.owner.short_link,
+                        &state.long_host,
+                    )
+                    .await
+                    .map_err(|error| error.context(rejected))?;
+                    ensure!(
+                        !parts.cancellation.load(Ordering::Acquire),
+                        "Account request cancelled before its ticket was renewed"
+                    );
+                    parts.exchange.check()?;
+                    send(&renewed)
+                        .await
+                        .inspect_err(|_| parts.owner.short_link.forget(&renewed))
+                };
                 let reply = match cancellation {
                     Some(cancel) => {
                         wait_for_poll(exchange_future, cancel, parts.owner.stopped()).await
@@ -1337,7 +1370,6 @@ impl NativeClient {
                     if error.is::<crate::calls::host_transport::CallLiveSyncInterrupted>() {
                         error
                     } else {
-                        parts.owner.short_link.invalidate();
                         CallHostRpcError::from_cause(CallHostStage::Exchange, &error).into()
                     }
                 })?;
@@ -1893,8 +1925,9 @@ mod tests {
         /// The connection drops after the request was sent.
         Dropped,
         Timeout,
-        /// The server refuses the request, as it would a ticket it rejects.
         Status(u16),
+        /// The server rejects the ticket.
+        Rejected,
         /// The server answers with something the ticket does not authenticate.
         Garbage,
         /// The request is sent and no answer arrives.
@@ -1902,30 +1935,52 @@ mod tests {
     }
 
     struct TestHttp {
-        session: ShortSession,
+        /// The tickets the server knows; it answers under the matching one.
+        sessions: [ShortSession; 2],
         reply: Vec<u8>,
-        answer: Mutex<Answer>,
+        /// The last answer repeats.
+        answers: Mutex<Vec<Answer>>,
         sent: tokio::sync::Notify,
-        paths: Mutex<Vec<String>>,
+        /// Runs as each request arrives.
+        on_request: Mutex<Option<Box<dyn Fn() + Send>>>,
+        requests: Mutex<Vec<(String, Vec<u8>)>>,
     }
 
     impl HttpTransport for TestHttp {
         fn send(&self, request: HttpRequest) -> TransportFuture<'_, Result<HttpResponse>> {
             Box::pin(async move {
-                let (path, host, _, body) = crate::mmtls::tests::handle_mock_short_exchange(
-                    &self.session,
-                    &request.body,
-                    &self.reply,
-                )?;
+                let (path, host, payload, body) = self
+                    .sessions
+                    .iter()
+                    .find_map(|session| {
+                        crate::mmtls::tests::handle_mock_short_exchange(
+                            session,
+                            &request.body,
+                            &self.reply,
+                        )
+                        .ok()
+                    })
+                    .expect("a request under a known ticket");
                 assert_eq!(host, "short.weixin.qq.com");
-                self.paths.lock().unwrap().push(path);
+                self.requests.lock().unwrap().push((path, payload));
+                if let Some(on_request) = &*self.on_request.lock().unwrap() {
+                    on_request();
+                }
                 self.sent.notify_one();
-                let answer = *self.answer.lock().unwrap();
+                let answer = {
+                    let mut answers = self.answers.lock().unwrap();
+                    if answers.len() > 1 {
+                        answers.remove(0)
+                    } else {
+                        answers[0]
+                    }
+                };
                 let (status, body) = match answer {
                     Answer::Reply => (200, body),
                     Answer::Dropped => return Err(TransportError::Disconnected.into()),
                     Answer::Timeout => return Err(TransportError::Timeout.into()),
                     Answer::Status(status) => (status, vec![]),
+                    Answer::Rejected => (200, hex::decode("15f104000700000003007302").unwrap()),
                     Answer::Garbage => (200, vec![0x15; 64]),
                     Answer::Never => std::future::pending().await,
                 };
@@ -1945,6 +2000,13 @@ mod tests {
         clock: Arc<TestClock>,
     }
 
+    fn other_session() -> ShortSession {
+        let mut session = super::super::tests::synthetic_short_session();
+        session.access_psk = vec![0x43; 32];
+        session.ticket.opaque = vec![0x18; 32];
+        session
+    }
+
     impl Fixture {
         /// A client whose account holds a ticket issued now.
         fn new() -> Self {
@@ -1957,11 +2019,12 @@ mod tests {
             let session = super::super::tests::synthetic_short_session();
             let streams = Arc::new(TestStreams::default());
             let http = Arc::new(TestHttp {
-                session: session.clone(),
+                sessions: [session.clone(), other_session()],
                 reply,
-                answer: Mutex::new(Answer::Reply),
+                answers: Mutex::new(vec![Answer::Reply]),
                 sent: tokio::sync::Notify::new(),
-                paths: Mutex::default(),
+                on_request: Mutex::default(),
+                requests: Mutex::default(),
             });
             let clock = Arc::new(TestClock {
                 monotonic: AtomicU64::new(100),
@@ -1992,8 +2055,18 @@ mod tests {
                 .await
         }
 
-        fn answer(&self, answer: Answer) {
-            *self.http.answer.lock().unwrap() = answer;
+        fn answer(&self, answers: &[Answer]) {
+            *self.http.answers.lock().unwrap() = answers.to_vec();
+        }
+
+        /// Cache a newer ticket as the next request arrives, as another request
+        /// that renewed it would; the fake cannot complete a handshake.
+        fn renew_on_request(&self) {
+            let (client, clock) = (self.client.clone(), self.clock.clone());
+            *self.http.on_request.lock().unwrap() = Some(Box::new(move || {
+                let cache = client.owned_account().unwrap().short_link.clone();
+                cache.put_issued(HOST, other_session(), &*clock);
+            }));
         }
 
         fn advance(&self, monotonic_ms: u64, unix_ms: u64) {
@@ -2008,7 +2081,7 @@ mod tests {
         }
 
         fn submitted(&self) -> usize {
-            self.http.paths.lock().unwrap().len()
+            self.http.requests.lock().unwrap().len()
         }
     }
 
@@ -2028,12 +2101,12 @@ mod tests {
             assert_eq!(call.rpc().await.unwrap(), PLAIN);
             assert_eq!(call.rpc().await.unwrap(), PLAIN);
             assert_eq!((call.handshakes(), call.submitted()), (0, 2));
-            call.answer(failure);
+            call.answer(&[failure]);
             let error = call.rpc().await.unwrap_err();
             assert_eq!(stage(&error), CallHostStage::Exchange);
             // An uncertain request is not sent again, with or without a new ticket.
             assert_eq!((call.handshakes(), call.submitted()), (0, 3));
-            call.answer(Answer::Reply);
+            call.answer(&[Answer::Reply]);
             let error = call.rpc().await.unwrap_err();
             assert_eq!(stage(&error), CallHostStage::Handshake);
             assert_eq!((call.handshakes(), call.submitted()), (1, 3));
@@ -2041,9 +2114,77 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_rejected_ticket_resends_the_same_request_once_under_a_new_ticket() {
+        let call = Fixture::new();
+        call.answer(&[Answer::Rejected, Answer::Reply]);
+        call.renew_on_request();
+        assert_eq!(call.rpc().await.unwrap(), PLAIN);
+        assert_eq!((call.handshakes(), call.submitted()), (0, 2));
+        {
+            let requests = call.http.requests.lock().unwrap();
+            assert_eq!(requests[0], requests[1]);
+        }
+        // The renewed ticket stays cached.
+        assert_eq!(call.rpc().await.unwrap(), PLAIN);
+        assert_eq!((call.handshakes(), call.submitted()), (0, 3));
+    }
+
+    #[tokio::test]
+    async fn a_rejected_ticket_is_renewed_with_a_handshake_and_dropped() {
+        let call = Fixture::new();
+        call.answer(&[Answer::Rejected]);
+        for handshakes in [1, 2] {
+            let error = call.rpc().await.unwrap_err();
+            assert_eq!(call.handshakes(), handshakes);
+            let expected = if handshakes == 1 {
+                // The alert is not authenticated, so a request that was sent
+                // stays uncertain when it cannot be sent again.
+                CallHostStage::Exchange
+            } else {
+                CallHostStage::Handshake
+            };
+            assert_eq!(stage(&error), expected);
+            assert_eq!(call.submitted(), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_second_failure_after_a_rejected_ticket_is_not_resent() {
+        for second in [Answer::Rejected, Answer::Timeout, Answer::Garbage] {
+            let call = Fixture::new();
+            call.answer(&[Answer::Rejected, second]);
+            call.renew_on_request();
+            let error = call.rpc().await.unwrap_err();
+            assert_eq!(stage(&error), CallHostStage::Exchange);
+            assert_eq!((call.handshakes(), call.submitted()), (0, 2));
+            // The second ticket is dropped too.
+            let error = call.rpc().await.unwrap_err();
+            assert_eq!(stage(&error), CallHostStage::Handshake);
+            assert_eq!((call.handshakes(), call.submitted()), (1, 2));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_rejected_ticket_is_not_resent_once_the_account_stops() {
+        let call = Fixture::new();
+        call.answer(&[Answer::Rejected, Answer::Reply]);
+        let (client, clock) = (call.client.clone(), call.clock.clone());
+        *call.http.on_request.lock().unwrap() = Some(Box::new(move || {
+            let account = client.owned_account().unwrap();
+            account
+                .short_link
+                .put_issued(HOST, other_session(), &*clock);
+            account.lock().unwrap().lifecycle = AccountLifecycle::Stopped;
+        }));
+        let error = call.rpc().await.unwrap_err();
+        assert!(!error.is::<NativeRequestNotSubmitted>());
+        assert_eq!((call.handshakes(), call.submitted()), (0, 1));
+    }
+
+    #[tokio::test]
     async fn an_interrupted_call_poll_keeps_the_ticket_for_the_next_request() {
         let call = Fixture::new();
-        call.answer(Answer::Never);
+        call.answer(&[Answer::Never]);
         let http = call.http.clone();
         let error = call
             .client
@@ -2059,22 +2200,23 @@ mod tests {
             .unwrap_err();
         assert!(error.is::<CallLiveSyncInterrupted>());
         assert_eq!(
-            *call.http.paths.lock().unwrap(),
-            [CallHostRoute::LiveSync.path()]
+            call.http.requests.lock().unwrap()[0].0,
+            CallHostRoute::LiveSync.path()
         );
-        call.answer(Answer::Reply);
+        call.answer(&[Answer::Reply]);
         assert_eq!(call.rpc().await.unwrap(), PLAIN);
         assert_eq!((call.handshakes(), call.submitted()), (0, 2));
     }
 
     #[tokio::test]
-    async fn call_rpc_handshakes_before_sending_with_a_ticket_15_minutes_old_on_either_clock() {
+    async fn call_rpc_handshakes_before_sending_with_an_expired_ticket_on_either_clock() {
         let call = Fixture::new();
-        call.advance(14 * MINUTE_MS, 14 * MINUTE_MS);
+        // The ticket lasts an hour, and its last minute is not used.
+        call.advance(58 * MINUTE_MS, 58 * MINUTE_MS);
         assert_eq!(call.rpc().await.unwrap(), PLAIN);
         assert_eq!((call.handshakes(), call.submitted()), (0, 1));
         // Both clocks, a host that slept, and a wall clock that did not move.
-        for (monotonic, unix) in [(15, 15), (1, 15), (15, 1)] {
+        for (monotonic, unix) in [(59, 59), (1, 59), (59, 1)] {
             let call = Fixture::new();
             call.advance(monotonic * MINUTE_MS, unix * MINUTE_MS);
             let error = call.rpc().await.unwrap_err();

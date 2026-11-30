@@ -932,8 +932,8 @@ impl NativeClient {
         Self::async_new_short_session(options, transport, short_link, host).await
     }
 
-    /// The short session for one call request: the shared cached ticket while
-    /// it is fresh enough for a call, otherwise one from a new handshake.
+    /// The short session for one call request: the shared cached ticket until it
+    /// expires, otherwise one from a new handshake.
     async fn async_call_short_session(
         options: &NativeOptions,
         transport: &crate::transport::ProtocolTransport,

@@ -175,11 +175,6 @@ const SHORT_LINK_MAX_REUSE: Duration = Duration::from_secs(3600);
 /// Stop reusing a ticket this long before its advertised lifetime ends.
 const SHORT_LINK_EXPIRY_MARGIN: Duration = Duration::from_secs(60);
 
-/// Longest reuse of one short-link ticket for a call request. A call request
-/// with an unknown outcome is never resent and leaves its call needing review,
-/// so calls take less risk of a stale ticket than other requests.
-const CALL_SHORT_LINK_MAX_REUSE: Duration = Duration::from_secs(15 * 60);
-
 struct CachedShortLink {
     host: String,
     session: ShortSession,
@@ -188,24 +183,30 @@ struct CachedShortLink {
     issued_unix_ms: Option<u64>,
 }
 impl CachedShortLink {
-    fn reusable(&self, host: &str, now_ms: u64) -> bool {
-        let lifetime_ms = u64::from(self.session.ticket.lifetime)
+    /// The advertised lifetime, minus a margin.
+    fn lifetime_ms(&self) -> u64 {
+        u64::from(self.session.ticket.lifetime)
             .saturating_mul(1000)
             .saturating_sub(SHORT_LINK_EXPIRY_MARGIN.as_millis() as u64)
-            .min(SHORT_LINK_MAX_REUSE.as_millis() as u64);
-        self.host == host && now_ms.saturating_sub(self.issued_ms) < lifetime_ms
     }
-    /// Whether the ticket is younger than `max_age` on both clocks. A
+    fn reusable(&self, host: &str, now_ms: u64) -> bool {
+        let limit_ms = self
+            .lifetime_ms()
+            .min(SHORT_LINK_MAX_REUSE.as_millis() as u64);
+        self.host == host && now_ms.saturating_sub(self.issued_ms) < limit_ms
+    }
+    /// Whether the ticket is inside its advertised lifetime on both clocks. A
     /// monotonic clock may pause while the host sleeps, and a wall clock may be
-    /// set; a ticket from the future, or of unknown wall age, is not younger.
-    fn younger_than(&self, max_age: Duration, now_ms: u64, now_unix_ms: u64) -> bool {
-        let max_age_ms = max_age.as_millis() as u64;
-        let younger =
-            |now: u64, issued: u64| now.checked_sub(issued).is_some_and(|age| age < max_age_ms);
-        younger(now_ms, self.issued_ms)
+    /// set; a ticket from the future, or of unknown wall age, is not usable.
+    fn unexpired(&self, host: &str, now_ms: u64, now_unix_ms: u64) -> bool {
+        let limit_ms = self.lifetime_ms();
+        let within =
+            |now: u64, issued: u64| now.checked_sub(issued).is_some_and(|age| age < limit_ms);
+        self.host == host
+            && within(now_ms, self.issued_ms)
             && self
                 .issued_unix_ms
-                .is_some_and(|issued| younger(now_unix_ms, issued))
+                .is_some_and(|issued| within(now_unix_ms, issued))
     }
 }
 
@@ -214,7 +215,8 @@ impl CachedShortLink {
 /// lifetime; short-link requests present it, so a new long-link handshake is
 /// only needed when no ticket is cached for the host, the cached one is near
 /// the end of its lifetime or too old for the request, or a short exchange that
-/// used it failed. Held only in memory and zeroized with the session when
+/// used it failed. Call requests, which recover from a rejected ticket, use it
+/// for its whole lifetime; other requests for at most an hour. Held only in memory and zeroized with the session when
 /// replaced.
 #[derive(Default)]
 pub(crate) struct ShortLinkCache {
@@ -233,15 +235,15 @@ impl ShortLinkCache {
             .reusable(host, now_ms)
             .then(|| cached.session.clone())
     }
-    /// The cached ticket for `host` while it is fresh enough for a call request.
+    /// The cached ticket for `host`, for a call request, until it expires.
     pub(crate) fn get_for_call(&self, host: &str, clock: &dyn Clock) -> Option<ShortSession> {
         let now_ms = clock.monotonic_ms();
         let now_unix_ms = clock.unix_time_ms().ok()?;
         let entry = self.entry.lock().ok()?;
         let cached = entry.as_ref()?;
-        (cached.reusable(host, now_ms)
-            && cached.younger_than(CALL_SHORT_LINK_MAX_REUSE, now_ms, now_unix_ms))
-        .then(|| cached.session.clone())
+        cached
+            .unexpired(host, now_ms, now_unix_ms)
+            .then(|| cached.session.clone())
     }
     /// Remember the ticket a long-link handshake to `host` just issued.
     pub(crate) fn put_issued(&self, host: &str, session: ShortSession, clock: &dyn Clock) {
@@ -276,6 +278,17 @@ impl ShortLinkCache {
                 issued_ms,
                 issued_unix_ms,
             });
+        }
+    }
+    /// Forget the ticket in `session`, unless a newer one has replaced it.
+    pub(crate) fn forget(&self, session: &ShortSession) {
+        if let Ok(mut entry) = self.entry.lock() {
+            if entry
+                .as_ref()
+                .is_some_and(|cached| cached.session.ticket.opaque == session.ticket.opaque)
+            {
+                *entry = None;
+            }
         }
     }
     /// Forget the cached ticket so the next request performs a handshake.
@@ -1490,12 +1503,32 @@ fn early_hello_at(ticket: &Ticket, now: u32) -> Result<(Vec<u8>, Vec<u8>)> {
     );
     Ok((hello, extensions))
 }
+/// The server answered a short-link request with a "ticket out of date" alert
+/// instead of its hello. Without the ticket's key it cannot read the request,
+/// which is encrypted under that key. The alert precedes any shared key, so it
+/// is neither encrypted nor authenticated.
+#[derive(Debug)]
+pub(crate) struct ShortTicketRejected;
+impl std::fmt::Display for ShortTicketRejected {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Server rejected the shortlink ticket")
+    }
+}
+impl std::error::Error for ShortTicketRejected {}
+
+/// The whole reply to a rejected ticket: one plaintext alert record whose body
+/// is a length, the description 0x73 and the fatal level.
+const TICKET_REJECTED_REPLY: [u8; 12] = [0x15, 0xf1, 0x04, 0, 7, 0, 0, 0, 3, 0, 0x73, 2];
+
 fn decode_short_reply(
     input: &[u8],
     session: &ShortSession,
     hello: &[u8],
     extensions: &[u8],
 ) -> Result<Vec<u8>> {
+    if input == TICKET_REJECTED_REPLY {
+        return Err(ShortTicketRejected.into());
+    }
     let mut c = Cursor::new(input);
     let mut records = vec![];
     while c.offset < input.len() {
@@ -1603,7 +1636,7 @@ pub(crate) mod tests {
         assert!(cache.get_at_ms("long.example", start).is_none());
     }
     #[test]
-    fn call_requests_reuse_only_tickets_younger_than_15_minutes_on_both_clocks() {
+    fn call_requests_reuse_tickets_for_their_lifetime_on_both_clocks() {
         use super::*;
         struct At(u64, Option<u64>);
         impl Clock for At {
@@ -1631,11 +1664,12 @@ pub(crate) mod tests {
                 Some(wall.saturating_add_signed(wall_age)),
             )
         };
-        const LIMIT: i64 = 15 * 60 * 1000;
+        // The server advertises a week; the last minute is not used.
+        const LIMIT: i64 = (604_800 - 60) * 1000;
         let cache = ShortLinkCache::default();
         let fresh = |clock: At| cache.get_for_call("long.example", &clock).is_some();
         assert!(!fresh(at(0, 0)));
-        cache.put_issued("long.example", session(7200), &at(0, 0));
+        cache.put_issued("long.example", session(604_800), &at(0, 0));
         assert!(fresh(at(0, 0)));
         assert!(fresh(at(LIMIT - 1, LIMIT - 1)));
         // Either clock reaching the limit is enough: a monotonic clock that
@@ -1646,19 +1680,67 @@ pub(crate) mod tests {
         assert!(!fresh(at(1_000, -1)));
         assert!(!fresh(At(mono, None)));
         assert!(cache.get_for_call("other.example", &at(0, 0)).is_none());
-        // The call limit leaves the ticket cached for other requests.
-        assert!(cache
-            .get_at_ms("long.example", mono + LIMIT as u64)
-            .is_some());
-        // A shorter ticket lifetime still applies to calls.
+        // Other requests keep their shorter limit.
+        assert!(cache.get_at_ms("long.example", mono + 3_600_000).is_none());
+        // The limit follows the advertised lifetime.
         cache.put_issued("long.example", session(600), &at(0, 0));
         assert!(fresh(at(539_000, 539_000)));
         assert!(!fresh(at(540_000, 540_000)));
         // A ticket whose wall age is unknown is never used for a call.
-        cache.put_issued("long.example", session(7200), &At(mono, None));
+        cache.put_issued("long.example", session(604_800), &At(mono, None));
         assert!(!fresh(at(0, 0)));
-        cache.put_at_ms("long.example", session(7200), mono);
+        cache.put_at_ms("long.example", session(604_800), mono);
         assert!(!fresh(at(0, 0)));
+    }
+    #[test]
+    fn a_failed_ticket_does_not_drop_a_newer_one() {
+        use super::*;
+        let session = |opaque: u8| ShortSession {
+            access_psk: vec![0x42; 32],
+            ticket: Ticket {
+                kind: 1,
+                lifetime: 600,
+                reserved: 0,
+                nonce: vec![0; 12],
+                opaque: vec![opaque],
+            },
+        };
+        let cache = ShortLinkCache::default();
+        cache.put_at_ms("long.example", session(2), 0);
+        cache.forget(&session(1));
+        assert!(cache.get_at_ms("long.example", 0).is_some());
+        cache.forget(&session(2));
+        assert!(cache.get_at_ms("long.example", 0).is_none());
+    }
+    #[test]
+    fn only_the_exact_ticket_alert_is_a_rejected_ticket() {
+        use super::*;
+        let session = ShortSession {
+            access_psk: vec![0x42; 32],
+            ticket: Ticket {
+                kind: 1,
+                lifetime: 600,
+                reserved: 0,
+                nonce: vec![0; 12],
+                opaque: vec![1],
+            },
+        };
+        let rejected = |reply: &[u8]| {
+            decode_short_reply(reply, &session, b"", b"")
+                .unwrap_err()
+                .is::<ShortTicketRejected>()
+        };
+        // As the server sent it for a damaged, truncated or unknown ticket.
+        let alert = hex::decode("15f104000700000003007302").unwrap();
+        assert!(rejected(&alert));
+        // As the server sent it for a request it could not decrypt.
+        assert!(!rejected(&hex::decode("15f104000700000003003302").unwrap()));
+        // A warning, another record type, and anything around the alert.
+        assert!(!rejected(&hex::decode("15f104000700000003007301").unwrap()));
+        assert!(!rejected(&hex::decode("16f104000700000003007302").unwrap()));
+        assert!(!rejected(&alert[..11]));
+        assert!(!rejected(&[alert.clone(), alert.clone()].concat()));
+        assert!(!rejected(b""));
     }
     #[test]
     fn short_requests_split_large_uploads_and_authenticate_the_close_sequence() {
