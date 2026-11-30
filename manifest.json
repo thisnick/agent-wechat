@@ -1,0 +1,66 @@
+[
+  {
+    "name": "send-more",
+    "description": "A text, a file and a video being sent, a cancelled text and one that can't be confirmed.",
+    "viewport": "narrow",
+    "seconds": 30,
+    "chapters": [
+      {
+        "title": "Text",
+        "at": 0.715
+      },
+      {
+        "title": "Not sure it went",
+        "at": 8.184
+      },
+      {
+        "title": "File",
+        "at": 14.311
+      },
+      {
+        "title": "Video",
+        "at": 20.823
+      }
+    ],
+    "width": 390,
+    "files": {
+      "preview": "send-more.gif",
+      "mp4": "send-more.mp4",
+      "frames": "send-more-frames.png"
+    },
+    "commit": "426383b5ced2ce84a6d1dcc86782fbe1ad1e5dbf",
+    "run": "https://github.com/thisnick/agent-wechat/actions/runs/46376448721"
+  },
+  {
+    "name": "send-photo",
+    "description": "A photo is sent, cancelled, fails and is retried; the bubble shows the picture and a ring.",
+    "viewport": "desktop",
+    "seconds": 33.1,
+    "chapters": [
+      {
+        "title": "Send a photo",
+        "at": 0.715
+      },
+      {
+        "title": "Cancel",
+        "at": 11.136
+      },
+      {
+        "title": "Fail and retry",
+        "at": 17.77
+      },
+      {
+        "title": "Not sure it went",
+        "at": 26.379
+      }
+    ],
+    "width": 640,
+    "files": {
+      "preview": "send-photo.gif",
+      "mp4": "send-photo.mp4",
+      "frames": "send-photo-frames.png"
+    },
+    "commit": "426383b5ced2ce84a6d1dcc86782fbe1ad1e5dbf",
+    "run": "https://github.com/thisnick/agent-wechat/actions/runs/46376448721"
+  }
+]
