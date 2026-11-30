@@ -631,6 +631,12 @@ export class NativeCallsClient {
   setCamera(requestId: string, callId: string, enabled: boolean): Promise<CallResult> {
     return this.command({ type: "call.camera", requestId, callId, enabled });
   }
+  /** Say whether you watch the video you receive: one track, or every track when `trackId` is
+   * omitted. Watching is on until you turn it off. Daemons older than 3.6.0 close the control
+   * socket on this command, which ends the call. */
+  setWatching(requestId: string, callId: string, enabled: boolean, trackId?: number): Promise<CallResult> {
+    return this.command({ type: "call.watch", requestId, callId, enabled, ...(trackId !== undefined ? { trackId } : {}) });
+  }
   /** Acceptance starts termination. Retain control and media transports until
    * the terminal call.state event; a lost confirmation leaves an unknown outcome. */
   end(type: "call.reject" | "call.cancel" | "call.hangup", requestId: string, callId: string, expectedRevision: number): Promise<CallResult> { return this.command({ type, requestId, callId, expectedRevision }); }

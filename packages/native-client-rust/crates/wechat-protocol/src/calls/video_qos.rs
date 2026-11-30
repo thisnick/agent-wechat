@@ -451,6 +451,14 @@ impl VideoP2sAccumulator {
         self.play_frames_in_window = self.play_frames_in_window.saturating_add(1);
     }
 
+    /// Forget the last played frame and any hold, because playing stopped on purpose: the time
+    /// until the next played frame isn't a freeze.
+    pub fn forget_playback(&mut self) {
+        self.last_frame_ms = None;
+        self.post_drop_hold_until_ms = None;
+        self.resumed_without_keyframe = false;
+    }
+
     /// Record one outbound video frame encoded into the current reporting interval.
     pub fn observe_tx_frame(&mut self, bytes: usize) {
         self.tx_bytes_in_window = self.tx_bytes_in_window.saturating_add(bytes as u64);

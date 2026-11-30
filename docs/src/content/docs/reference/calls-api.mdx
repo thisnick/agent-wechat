@@ -362,6 +362,23 @@ generation. Neither controls another participant's devices.
 }
 ```
 
+Send `call.watch` with `enabled: false` when nobody looks at the other person's
+video, for example while your call window is hidden, and `true` when someone
+looks again:
+
+```json
+{
+  "type": "call.watch",
+  "requestId": "watch-1",
+  "callId": "example-call",
+  "enabled": false
+}
+```
+
+Add `trackId` to change one participant's video only. Without it, the command
+covers every receive video track, including ones added later. See
+[stop watching](../calls-media/#stop-watching) for what it does.
+
 Include optional `video` capabilities in `call.ready` (`sendCodecs`,
 `receiveCodecs`, `maxWidth`, `maxHeight`, `maxFps`) when participating in video
 calls, and optional `cameraEnabled` / `muted` flags on `call.dial`,

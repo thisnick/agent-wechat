@@ -23,8 +23,9 @@ use wechat_protocol::calls::{
     rudp::{self, RudpAckTracker},
     video_arq::VideoArqSendCache,
     video_packet::{
-        classify_video_channel_payload, encode_p2s_report, encode_video_nack, parse_s2p,
+        classify_video_channel_payload, encode_p2s_report_in_scene, encode_video_nack, parse_s2p,
         parse_video_nack, VideoChannelPayload, VideoS2pCommand, P2S_CODEC_SUPPORT_H264_H265,
+        P2S_SCENE_FLOATING, P2S_SCENE_NORMAL,
     },
     video_qos::KeyframeRequestReason,
 };
@@ -629,6 +630,15 @@ pub fn run_direct_media_with_preconnected_relay<H: DirectMediaHost>(
                 }
             }
             rx_trace.report();
+            let watching = host.watches_video(media.peer_member);
+            if watching != video_rx.is_watching() {
+                video_rx.set_watching(watching, clock());
+                // Report the change at once.
+                last_p2s_tx = None;
+                if video_trace {
+                    eprintln!("[wechat-call-video] watching={watching}");
+                }
+            }
             if video_enabled || video_rx.last_stream_id().is_some() {
                 let video_now = Instant::now();
                 let now_ms = clock();
@@ -733,8 +743,18 @@ pub fn run_direct_media_with_preconnected_relay<H: DirectMediaHost>(
                         } else {
                             video_rx.startup_p2s(media.peer_member, media.video_enc_mask, now_ms)
                         };
-                        if let Ok(p2s) = encode_p2s_report(p2s_seq, 2, selected.own_member, &report)
-                        {
+                        let scene = if watching {
+                            P2S_SCENE_NORMAL
+                        } else {
+                            P2S_SCENE_FLOATING
+                        };
+                        if let Ok(p2s) = encode_p2s_report_in_scene(
+                            p2s_seq,
+                            2,
+                            selected.own_member,
+                            &report,
+                            scene,
+                        ) {
                             let sent_seq = p2s_seq;
                             p2s_seq = p2s_seq.wrapping_add(1);
                             if let Ok(datagram) = channel.seal_qos_p2s(epoch, now_ms, &p2s) {

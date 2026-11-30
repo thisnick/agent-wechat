@@ -575,6 +575,12 @@ fn encode_p2s_client_header(sequence: u16, local_member: u16) -> Result<Vec<u8>>
     ])
 }
 
+/// `video_p2s.u32IsFloatingWindow` (field 46) while the receiver shows the picture normally.
+pub const P2S_SCENE_NORMAL: u32 = 0;
+/// `video_p2s.u32IsFloatingWindow` (field 46) while the receiver isn't showing the picture at
+/// full size. The server answers by lowering the sender's bitrate; it doesn't stop the sender.
+pub const P2S_SCENE_FLOATING: u32 = 1;
+
 /// Encode an `0x0b` MP P2S QoS heartbeat payload for `packed_kind = 0x30`
 /// using the supplied live receiver/sender telemetry (`inner.f1` + `inner.f3.f1` + `inner.f6.f1`).
 ///
@@ -585,6 +591,18 @@ pub fn encode_p2s_report(
     cap_seq: u32,
     local_member: u16,
     report: &VideoP2sReport,
+) -> Result<Vec<u8>> {
+    encode_p2s_report_in_scene(sequence, cap_seq, local_member, report, P2S_SCENE_NORMAL)
+}
+
+/// Like [`encode_p2s_report`], for a receiver in video scene `scene` ([`P2S_SCENE_NORMAL`] or
+/// [`P2S_SCENE_FLOATING`]).
+pub fn encode_p2s_report_in_scene(
+    sequence: u16,
+    cap_seq: u32,
+    local_member: u16,
+    report: &VideoP2sReport,
+    scene: u32,
 ) -> Result<Vec<u8>> {
     let client_hdr = encode_p2s_client_header(sequence, local_member)?;
     let loss_clamped = report.loss_pct.min(100);
@@ -630,6 +648,8 @@ pub fn encode_p2s_report(
         p::uint(33, u64::from(report.heavy_freeze_cnt)),
         p::uint(34, u64::from(report.light_freeze_time_ratio.min(100))),
         p::uint(35, u64::from(report.heavy_freeze_time_ratio.min(100))),
+        // Official receivers write the scene in every report.
+        p::uint(46, u64::from(scene)),
         p::uint(47, u64::from(short_loss)),
         p::uint(48, u64::from(long_loss)),
     ])?;
@@ -2590,6 +2610,21 @@ mod tests {
         assert_eq!(u32::from_le_bytes(unforced[50..54].try_into().unwrap()), 0);
         let forced = encode_irequest_with_force(1, 0, 1, 999, 44, true);
         assert_eq!(u32::from_le_bytes(forced[50..54].try_into().unwrap()), 1);
+    }
+
+    #[test]
+    fn p2s_reports_carry_the_video_scene() {
+        let scene = |encoded: Vec<u8>| {
+            let outer = p::decode(&encoded[1..]).unwrap();
+            let inner = p::decode(p::data(&outer, 3).unwrap()).unwrap();
+            let wrapper = p::decode(p::data(&inner, 3).unwrap()).unwrap();
+            let video = p::decode(p::data(&wrapper, 1).unwrap()).unwrap();
+            p::scalar(&video, 46).unwrap()
+        };
+        let report = VideoP2sReport::default();
+        assert_eq!(scene(encode_p2s_report(1, 2, 3, &report).unwrap()), 0);
+        let floating = encode_p2s_report_in_scene(1, 2, 3, &report, P2S_SCENE_FLOATING).unwrap();
+        assert_eq!(scene(floating), 1);
     }
 
     #[test]

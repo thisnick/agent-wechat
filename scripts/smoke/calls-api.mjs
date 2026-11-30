@@ -416,6 +416,17 @@ try {
   assert.equal(rxVideoFrames[0].codecConfig, true);
   assert.deepEqual([...rxVideoFrames[0].payload], [...sampleHevc]);
 
+  // While nobody watches, no frame arrives; frames sent after watching resumes do.
+  await ticketClient.setWatching(randomUUID(), videoDial.callId, false);
+  await until("backend got watching off", async () => (await control("stats")).stats.videoUnwatched === true);
+  videoMedia.sendVideo(sampleHevc, vtracks.sendTrack.generation, { keyframe: true, codecConfig: true, timestampMicros: 66666 });
+  await until("backend received the unwatched frame", async () => (await control("stats")).stats.videoFrames >= 2);
+  await ticketClient.setWatching(randomUUID(), videoDial.callId, true, vtracks.receiveTracks[0].id);
+  await until("backend got watching on", async () => (await control("stats")).stats.videoUnwatched === false);
+  videoMedia.sendVideo(sampleHevc, vtracks.sendTrack.generation, { keyframe: true, codecConfig: true, timestampMicros: 99999 });
+  await until("frame after watching resumed", () => rxVideoFrames.length === 2);
+  await assert.rejects(ticketClient.setWatching(randomUUID(), videoDial.callId, true, vtracks.receiveTracks[0].id + 9));
+
   videoMedia.requestKeyframe(vtracks.receiveTracks[0].id);
   await until("backend received keyframe request", async () => (await control("stats")).stats.keyframeRequests >= 1);
   await control("peer_keyframe_requested");

@@ -178,6 +178,8 @@ pub(super) fn run(
                     continue;
                 }
                 let result = match command.action {
+                    // The subscription follows below, before the next poll.
+                    CommandAction::Watch => Ok(CommandResult::Watch),
                     CommandAction::Invite(contacts) => {
                         last_invitation = last_invitation
                             .checked_add(1)
@@ -511,7 +513,17 @@ fn sync_conference_video_subscriptions(
     last_subscribe: &mut u64,
 ) -> Result<()> {
     let desired = desired_conference_video_members(&session.members(), own_member);
-    if desired == *subscribed_video {
+    // A member nobody watches keeps its track, but isn't subscribed to.
+    let wanted: Vec<u16> = desired
+        .iter()
+        .copied()
+        .filter(|&member| {
+            transport
+                .worker
+                .watches_track(crate::call_types::VIDEO_RECEIVE_TRACK_BASE + u32::from(member))
+        })
+        .collect();
+    if wanted == *subscribed_video {
         announce_conference_video_tracks(
             transport,
             recv_video_format,
@@ -522,7 +534,7 @@ fn sync_conference_video_subscriptions(
         );
         return Ok(());
     }
-    let targets: Vec<(u32, u32)> = desired.iter().map(|&id| (u32::from(id), 640)).collect();
+    let targets: Vec<(u32, u32)> = wanted.iter().map(|&id| (u32::from(id), 640)).collect();
     // Best-effort subscribe with one quick bounded retry so a transient RPC error
     // does not leave remote video unsubscribed for an entire LiveSync poll interval.
     let mut subscribed_ok = false;
@@ -552,7 +564,7 @@ fn sync_conference_video_subscriptions(
                     eprintln!(
                         "[wechat-call-video] conference subscribe attempt={} targets={:?} failed: {error:#}",
                         attempt + 1,
-                        desired
+                        wanted
                     );
                 }
                 if !transport.worker.current() || transport.worker.stop.load(Ordering::Acquire) {
@@ -567,15 +579,15 @@ fn sync_conference_video_subscriptions(
     if subscribed_ok {
         if std::env::var("WX_CALL_VIDEO_TRACE").as_deref() == Ok("1") {
             eprintln!(
-                "[wechat-call-video] conference subscribe ok targets={desired:?} own={own_member}"
+                "[wechat-call-video] conference subscribe ok targets={wanted:?} own={own_member}"
             );
         }
-        *subscribed_video = desired;
+        *subscribed_video = wanted;
         announce_conference_video_tracks(
             transport,
             recv_video_format,
             video_bridge,
-            subscribed_video,
+            &desired,
             announced_video,
             video_track_gens,
         );

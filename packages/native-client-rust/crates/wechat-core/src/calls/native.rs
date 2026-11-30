@@ -8,7 +8,7 @@ use super::{
     ownership::{AccountAuthority, CallIdentity, Operation},
     service::{
         BackendAudioRequest, BackendInviteRequest, BackendOutcome, BackendRequest, BackendSink,
-        BackendVideoRequest, CallBackend, CallServiceError,
+        BackendVideoRequest, CallBackend, CallServiceError, VideoWatch,
     },
 };
 use crate::{
@@ -216,6 +216,8 @@ struct Worker {
     rx_video_packets_seen: Arc<AtomicBool>,
     /// The peer's camera state as last signalled; on until told otherwise.
     peer_camera_on: AtomicBool,
+    /// Which receive video tracks the client watches.
+    video_watch: Mutex<VideoWatch>,
     rx_video_keyframe_seen: Arc<AtomicBool>,
     joined_commands_ready: AtomicBool,
     submission: SendAdmission,
@@ -249,6 +251,11 @@ impl Worker {
         self.conference_commands
             .lock()
             .is_ok_and(|commands| !commands.is_empty())
+    }
+    fn watches_track(&self, track_id: u32) -> bool {
+        self.video_watch
+            .lock()
+            .map_or(true, |watch| watch.watches(track_id))
     }
     fn has_direct_commands(&self) -> bool {
         self.direct_commands
@@ -401,7 +408,9 @@ impl CallBackend for NativeCallBackend {
                 .map_err(|_| service_error(CallErrorCode::Closed))??
             {
                 conference::CommandResult::Invitations(results) => Ok(results),
-                conference::CommandResult::Muted | conference::CommandResult::Camera => {
+                conference::CommandResult::Muted
+                | conference::CommandResult::Camera
+                | conference::CommandResult::Watch => {
                     Err(service_error(CallErrorCode::InvalidRequest))
                 }
             }
@@ -453,7 +462,9 @@ impl CallBackend for NativeCallBackend {
                 .map_err(|_| service_error(CallErrorCode::Closed))??
             {
                 conference::CommandResult::Muted => Ok(()),
-                conference::CommandResult::Invitations(_) | conference::CommandResult::Camera => {
+                conference::CommandResult::Invitations(_)
+                | conference::CommandResult::Camera
+                | conference::CommandResult::Watch => {
                     Err(service_error(CallErrorCode::InvalidRequest))
                 }
             }
@@ -506,9 +517,50 @@ impl CallBackend for NativeCallBackend {
                 .map_err(|_| service_error(CallErrorCode::Closed))??
             {
                 conference::CommandResult::Camera => Ok(()),
-                conference::CommandResult::Invitations(_) | conference::CommandResult::Muted => {
+                conference::CommandResult::Invitations(_)
+                | conference::CommandResult::Muted
+                | conference::CommandResult::Watch => {
                     Err(service_error(CallErrorCode::InvalidRequest))
                 }
+            }
+        })
+    }
+    fn set_video_watch(&self, identity: CallIdentity, watch: VideoWatch) -> BackendFuture<()> {
+        let inner = self.inner.clone();
+        Box::pin(async move {
+            let worker = active(&inner, &identity)?;
+            if !worker.current() || worker.stop.load(Ordering::Acquire) {
+                return Err(service_error(CallErrorCode::Stale));
+            }
+            *worker
+                .video_watch
+                .lock()
+                .map_err(|_| service_error(CallErrorCode::Closed))? = watch;
+            if !worker.is_conference() {
+                // The media loop reads the setting.
+                return Ok(());
+            }
+            // Wake the control loop, which changes the subscription.
+            let (reply, received) = oneshot::channel();
+            {
+                let mut commands = worker
+                    .conference_commands
+                    .lock()
+                    .map_err(|_| service_error(CallErrorCode::Closed))?;
+                if commands.len() >= 16 {
+                    return Err(service_error(CallErrorCode::Capacity));
+                }
+                commands.push_back(conference::Command {
+                    action: conference::CommandAction::Watch,
+                    reply,
+                });
+            }
+            match received
+                .await
+                .map_err(|_| service_error(CallErrorCode::Closed))??
+            {
+                conference::CommandResult::Watch => Ok(()),
+                _ => Err(service_error(CallErrorCode::InvalidRequest)),
             }
         })
     }
@@ -624,6 +676,7 @@ impl CallBackend for NativeCallBackend {
                 initial_camera_off_deadlines: Mutex::new(None),
                 rx_video_packets_seen: Arc::new(AtomicBool::new(false)),
                 peer_camera_on: AtomicBool::new(true),
+                video_watch: Mutex::default(),
                 rx_video_keyframe_seen: Arc::new(AtomicBool::new(false)),
                 joined_commands_ready: AtomicBool::new(false),
                 submission: SendAdmission::default(),

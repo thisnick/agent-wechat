@@ -28,7 +28,7 @@ use wechat_core::{
         pcm_envelope::{FLAG_CODEC_CONFIG, FLAG_KEYFRAME},
         service::{
             BackendAudioRequest, BackendInviteRequest, BackendOutcome, BackendRequest, BackendSink,
-            BackendVideoRequest, CallBackend, CallServiceError,
+            BackendVideoRequest, CallBackend, CallServiceError, VideoWatch,
         },
     },
     upstream::{Upstream, UpstreamKind},
@@ -76,6 +76,7 @@ struct Stats {
     camera_enabled: bool,
     muted: bool,
     camera_toggles: u64,
+    video_unwatched: bool,
     mute_toggles: u64,
     keyframe_requests: u64,
     video_clear_requested: u64,
@@ -250,6 +251,7 @@ impl CallBackend for Backend {
                 *counter = counter.saturating_add(1);
                 if starting {
                     state.stats.camera_enabled = request.camera_enabled;
+                    state.stats.video_unwatched = false;
                     state.stats.muted = request.muted;
                     state.active = Some(Active {
                         identity: request.ticket.identity(),
@@ -377,6 +379,23 @@ impl CallBackend for Backend {
             Ok(())
         })
     }
+    fn set_video_watch(&self, identity: CallIdentity, watch: VideoWatch) -> BackendFuture<()> {
+        let state = self.state.clone();
+        Box::pin(async move {
+            let mut state = state
+                .lock()
+                .map_err(|_| CallServiceError(CallErrorCode::Closed))?;
+            if !state
+                .active
+                .as_ref()
+                .is_some_and(|active| active.identity == identity)
+            {
+                return Err(CallServiceError(CallErrorCode::Stale));
+            }
+            state.stats.video_unwatched = !watch.watches(VIDEO_RECEIVE_TRACK_BASE);
+            Ok(())
+        })
+    }
     fn send_video(&self, request: BackendVideoRequest) -> BackendFuture<()> {
         let state = self.state.clone();
         Box::pin(async move {
@@ -393,7 +412,7 @@ impl CallBackend for Backend {
                     .filter(|active| active.identity == request.identity)
                     .ok_or(CallServiceError(CallErrorCode::Stale))?;
                 let sink = active.sink.clone();
-                let echo = state.echo_video && !active.conference;
+                let echo = state.echo_video && !active.conference && !state.stats.video_unwatched;
                 let sequence = state.stats.video_frames;
                 state.stats.video_frames = state.stats.video_frames.saturating_add(1);
                 state.stats.video_bytes = state

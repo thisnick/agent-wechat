@@ -744,6 +744,28 @@ pub enum CallCommand {
         /// True to enable outgoing video, false to disable it.
         enabled: bool,
     },
+    /// Say whether you are watching the video you receive. Watching is on for every
+    /// call until you turn it off. While it is off, the daemon doesn't decode or
+    /// deliver video and asks for less of it; audio and your camera are unaffected.
+    /// Turning it on again asks for a full picture. Daemons older than 3.6.0 don't
+    /// know this command and close the socket, which ends your call.
+    #[serde(rename = "call.watch")]
+    Watch {
+        /// Your ID for this command. The `command.result` repeats it.
+        #[serde(rename = "requestId")]
+        request_id: String,
+        /// ID of the call.
+        #[serde(rename = "callId")]
+        call_id: String,
+        /// True to watch, false to stop watching.
+        enabled: bool,
+        /// The receive video track this applies to. Omitted means every track,
+        /// including those added later, and replaces what you set for single tracks.
+        #[serde(rename = "trackId")]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(rename = "trackId", optional)]
+        track_id: Option<u32>,
+    },
 }
 impl CallCommand {
     pub fn request_id(&self) -> &str {
@@ -758,7 +780,8 @@ impl CallCommand {
             | Self::Hangup { request_id, .. }
             | Self::Mute { request_id, .. }
             | Self::ClearAudio { request_id, .. }
-            | Self::Camera { request_id, .. } => request_id,
+            | Self::Camera { request_id, .. }
+            | Self::Watch { request_id, .. } => request_id,
         }
     }
 }

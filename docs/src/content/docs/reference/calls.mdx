@@ -122,6 +122,7 @@ events or media thresholds, and inspect recordings or snapshots.
 | `wx calls session answer / reject / hangup --session NAME` | Answer or reject an incoming offer, or hang up the active call |
 | `wx calls session conference start / join / invite` | Start, join, or invite contacts into a group conference |
 | `wx calls session mute / unmute / camera on\|off` | Toggle local microphone or camera and notify the other side |
+| `wx calls session watch on\|off [--track ID]` | Say whether you watch the incoming video; while off, it isn't decoded or delivered, and less of it is asked for |
 | `wx calls session audio SOURCE` / `video SOURCE` | Switch outgoing audio or video live mid-call |
 | `wx calls session wait --session NAME [FILTERS]` | Block until an event (`--event`, `--state`, `--peer-status`, `--control-kind`, `--participant`) or media metric (`--audio-frames`, `--dominant-hz`, `--video-frames`) matches |
 | `wx calls session status / events / snapshot / record` | Inspect state, read NDJSON events, save decoded JPEG/PNG frames, or record WAV/video |

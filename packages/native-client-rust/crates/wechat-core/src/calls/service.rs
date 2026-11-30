@@ -135,6 +135,36 @@ impl BackendAudioRequest {
         self.generation != 0 && self.lease.load(Ordering::Acquire) == self.generation
     }
 }
+/// Which receive video tracks the owning client watches. Every track, until it says otherwise.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct VideoWatch {
+    /// Set for tracks without an entry in `exceptions`.
+    off: bool,
+    /// Track IDs set to the opposite of `off`.
+    exceptions: BTreeSet<u32>,
+}
+impl VideoWatch {
+    /// Whether the client watches `track_id`.
+    pub fn watches(&self, track_id: u32) -> bool {
+        self.off == self.exceptions.contains(&track_id)
+    }
+    /// Change one track, or every track when `track_id` is `None`.
+    pub fn set(&mut self, track_id: Option<u32>, enabled: bool) {
+        match track_id {
+            Some(id) if enabled == self.off => {
+                self.exceptions.insert(id);
+            }
+            Some(id) => {
+                self.exceptions.remove(&id);
+            }
+            None => {
+                self.off = !enabled;
+                self.exceptions.clear();
+            }
+        }
+    }
+}
+
 /// Owned video frame admitted for one call camera generation.
 pub struct BackendVideoRequest {
     pub identity: CallIdentity,
@@ -164,6 +194,15 @@ pub trait CallBackend: Send + Sync {
         Box::pin(async { Ok(()) })
     }
     fn set_camera(&self, _identity: CallIdentity, _enabled: bool) -> BackendFuture<Result<()>> {
+        Box::pin(async { Ok(()) })
+    }
+    /// Apply which receive video tracks the owning client watches. Each call carries the
+    /// whole setting, so the latest one wins.
+    fn set_video_watch(
+        &self,
+        _identity: CallIdentity,
+        _watch: VideoWatch,
+    ) -> BackendFuture<Result<()>> {
         Box::pin(async { Ok(()) })
     }
     fn invite(
@@ -622,6 +661,7 @@ struct LiveCall {
     audio_lease: Arc<AtomicU32>,
     video_lease: Arc<AtomicU32>,
     camera_enabled: bool,
+    video_watch: VideoWatch,
     video_wire_codec: CallVideoCodec,
     client_video: Option<CallVideoCapabilities>,
     video_send_format: Option<CallVideoFormat>,
@@ -670,6 +710,7 @@ struct CommandReceipt {
 }
 #[derive(Default)]
 struct Prepared {
+    watch: Option<CallIdentity>,
     muted: Option<(CallIdentity, bool)>,
     camera: Option<(CallIdentity, bool, u32)>,
     invite: Option<BackendInviteRequest>,
@@ -1411,6 +1452,7 @@ impl CallService {
             audio_lease: Arc::new(AtomicU32::new(1)),
             video_lease: Arc::new(AtomicU32::new(1)),
             camera_enabled: false,
+            video_watch: VideoWatch::default(),
             video_wire_codec: CallVideoCodec::H265,
             client_video: None,
             video_send_format: None,
@@ -1794,6 +1836,22 @@ impl CallService {
                 }
             });
         }
+        if let Some(identity) = dispatch.watch {
+            let service = self.clone();
+            let backend = self.backend.clone();
+            tokio::spawn(async move {
+                let _serial = service.control_serial.lock().await;
+                let latest = service.lock().ok().and_then(|s| {
+                    s.call
+                        .as_ref()
+                        .filter(|call| call.identity == identity)
+                        .map(|call| call.video_watch.clone())
+                });
+                let Some(watch) = latest else { return };
+                // Watching changes no call state, so a failure leaves the call as it was.
+                let _ = backend.set_video_watch(identity, watch).await;
+            });
+        }
         Ok(())
     }
     fn prepare(&self, client: &str, command: CallCommand) -> Result<Prepared> {
@@ -2091,6 +2149,7 @@ impl CallService {
                         audio_lease: Arc::new(AtomicU32::new(1)),
                         video_lease: Arc::new(AtomicU32::new(1)),
                         camera_enabled: initial_camera,
+                        video_watch: VideoWatch::default(),
                         video_wire_codec,
                         client_video: client_video.clone(),
                         video_send_format,
@@ -2292,6 +2351,38 @@ impl CallService {
                     prepared.camera = Some((identity.clone(), enabled, generation));
                     result_identity = Some(identity);
                 }
+                None
+            }
+            CallCommand::Watch {
+                call_id,
+                enabled,
+                track_id,
+                ..
+            } => {
+                Self::owner(&s, client, &call_id)?;
+                let call = s.call.as_mut().expect("owner call");
+                if call.state != CallState::Connected {
+                    return Err(error(CallErrorCode::InvalidRequest));
+                }
+                if call.video_receive_format.is_none() {
+                    return Err(error(CallErrorCode::Unsupported));
+                }
+                if let Some(id) = track_id {
+                    if id < VIDEO_RECEIVE_TRACK_BASE {
+                        return Err(error(CallErrorCode::InvalidRequest));
+                    }
+                    if !call
+                        .receive_tracks
+                        .get(&id)
+                        .is_some_and(CallTrack::is_video)
+                    {
+                        return Err(error(CallErrorCode::Stale));
+                    }
+                }
+                call.video_watch.set(track_id, enabled);
+                let identity = call.identity.clone();
+                prepared.watch = Some(identity.clone());
+                result_identity = Some(identity);
                 None
             }
         };

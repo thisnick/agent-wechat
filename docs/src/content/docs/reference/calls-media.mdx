@@ -169,6 +169,21 @@ local decoder reset), send on the media socket:
 {"type": "video.request_keyframe", "trackId": 65538}
 ```
 
+### Stop watching
+
+Watching is on when a call connects. After
+[`call.watch`](../calls-api/#audio-and-video-controls) turns it off, the daemon
+neither decodes nor delivers the video. Audio, your camera and the track list
+stay as they are.
+
+| Call | What the other side does while you don't watch |
+| --- | --- |
+| Direct | Keeps sending, at a lower bitrate (about 30% lower in our tests) |
+| Conference | Each participant you don't watch is unsubscribed, so their video isn't sent to you |
+
+Turning watching on again asks for a full picture. Until it arrives, usually
+within a second, no new frame is delivered.
+
 When the remote peer requests a keyframe from your outgoing camera stream, the
 daemon emits on the media socket:
 
@@ -213,6 +228,9 @@ unknown track IDs are rejected.
 - Omitting `supportedProtocolVersions` means version 1. This daemon supports
   version 3 only and returns `protocol.error` before closing with code 1002.
   An empty, null or malformed list is invalid.
+- Send `call.watch` only to a daemon of version 3.6.0 or newer. Older daemons
+  close the control socket when they get a command they don't know, which ends
+  the call.
 - Check `directVideo` / `conferenceVideo` and `videoCapabilities` before
   advertising video codecs in `call.ready`. Screen sharing and
   direct-to-conference promotion are unavailable. Native calls currently have a
