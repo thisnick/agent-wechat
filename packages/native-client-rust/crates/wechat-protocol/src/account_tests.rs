@@ -33,7 +33,7 @@ pub(super) fn client() -> NativeClient {
 
 // Synthetic response framing follows the independent header fixture in
 // calls/host_transport.rs; it does not use the request serializer.
-fn call_reply(state: &AccountState) -> Vec<u8> {
+pub(super) fn call_reply(state: &AccountState) -> Vec<u8> {
     let plain = b"synthetic call reply";
     let cipher = crate::crypto::cbc_encrypt(plain, &state.session_key).unwrap();
     let cookie = b"new";
@@ -845,7 +845,7 @@ impl crate::transport::HttpTransport for ScriptedShortHttp {
     }
 }
 
-fn synthetic_short_session() -> crate::mmtls::ShortSession {
+pub(super) fn synthetic_short_session() -> crate::mmtls::ShortSession {
     crate::mmtls::ShortSession {
         access_psk: vec![0x42; 32],
         ticket: crate::mmtls::Ticket {

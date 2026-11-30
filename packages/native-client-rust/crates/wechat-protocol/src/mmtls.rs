@@ -262,7 +262,7 @@ impl ShortLinkCache {
     pub(crate) fn put_at_ms(&self, host: &str, session: ShortSession, issued_ms: u64) {
         self.put_entry(host, session, issued_ms, None);
     }
-    pub(crate) fn put_entry(
+    fn put_entry(
         &self,
         host: &str,
         session: ShortSession,

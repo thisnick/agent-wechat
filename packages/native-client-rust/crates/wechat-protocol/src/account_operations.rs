@@ -1843,7 +1843,7 @@ mod tests {
             host_policy::CallHostRoute,
             host_transport::{CallHostRpcError, CallHostStage, CallLiveSyncInterrupted},
         },
-        mmtls::{ShortSession, Ticket},
+        mmtls::ShortSession,
         transport::{
             AsyncByteStream, Clock, HttpRequest, HttpResponse, HttpTransport, ProtocolTransport,
             StreamTransport, TransportError, TransportFuture,
@@ -1953,27 +1953,8 @@ mod tests {
                 .unwrap();
             // Accepted synthetic auth snapshot: BaseResponse ret=0, update mask=0.
             state.auth_snapshot.response = vec![10, 2, 8, 0, 16, 0];
-            // Ordinary mode-5 response with no cookie and the authenticated body.
-            let tail: Vec<u8> = [7994, PLAIN.len() as u64, PLAIN.len() as u64, 0, 0]
-                .into_iter()
-                .flat_map(crate::protobuf::varint)
-                .collect();
-            let flags = (5u16 << 12) | (((10 + tail.len()) as u16) << 2) | 2;
-            let mut reply = flags.to_le_bytes().to_vec();
-            reply.extend(0i32.to_be_bytes());
-            reply.extend(state.uin.to_be_bytes());
-            reply.extend(tail);
-            reply.extend(crate::crypto::cbc_encrypt(PLAIN, &state.session_key).unwrap());
-            let session = ShortSession {
-                access_psk: vec![0x42; 32],
-                ticket: Ticket {
-                    kind: 1,
-                    lifetime: 7200,
-                    reserved: 0,
-                    nonce: vec![0x24; 12],
-                    opaque: vec![0x17; 32],
-                },
-            };
+            let reply = super::super::tests::call_reply(&state);
+            let session = super::super::tests::synthetic_short_session();
             let streams = Arc::new(TestStreams::default());
             let http = Arc::new(TestHttp {
                 session: session.clone(),
@@ -2088,13 +2069,12 @@ mod tests {
 
     #[tokio::test]
     async fn call_rpc_handshakes_before_sending_with_a_ticket_15_minutes_old_on_either_clock() {
+        let call = Fixture::new();
+        call.advance(14 * MINUTE_MS, 14 * MINUTE_MS);
+        assert_eq!(call.rpc().await.unwrap(), PLAIN);
+        assert_eq!((call.handshakes(), call.submitted()), (0, 1));
         // Both clocks, a host that slept, and a wall clock that did not move.
         for (monotonic, unix) in [(15, 15), (1, 15), (15, 1)] {
-            let call = Fixture::new();
-            call.advance(14 * MINUTE_MS, 14 * MINUTE_MS);
-            assert_eq!(call.rpc().await.unwrap(), PLAIN);
-            assert_eq!((call.handshakes(), call.submitted()), (0, 1));
-
             let call = Fixture::new();
             call.advance(monotonic * MINUTE_MS, unix * MINUTE_MS);
             let error = call.rpc().await.unwrap_err();

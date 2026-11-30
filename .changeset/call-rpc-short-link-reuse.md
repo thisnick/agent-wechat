@@ -4,4 +4,4 @@
 "@agent-wechat/desktop": patch
 ---
 
-Call requests (dial, answer, sync and hang up) on the async transport reuse the account's cached connection ticket, like other requests, instead of doing a security handshake for every request. A call request uses a ticket only while it is under 15 minutes old, and a failed request drops the ticket without being sent again.
+Calls connect, answer and hang up faster: call requests on the async transport reuse the account's recent security handshake, for at most 15 minutes, instead of doing a new one for every request. If a request's exchange with the server fails, the next one starts with a new handshake; the failed request is never resent.
