@@ -174,6 +174,10 @@ impl Drop for ShortSession {
 const SHORT_LINK_MAX_REUSE: Duration = Duration::from_secs(3600);
 /// Stop reusing a ticket this long before its advertised lifetime ends.
 const SHORT_LINK_EXPIRY_MARGIN: Duration = Duration::from_secs(60);
+/// Longest reuse of one ticket for a call request that cannot recover from a
+/// rejected one. Its outcome is then unknown and its call needs review, so it
+/// takes less risk of a stale ticket than other requests.
+const UNRECOVERABLE_CALL_MAX_REUSE: Duration = Duration::from_secs(15 * 60);
 
 struct CachedShortLink {
     host: String,
@@ -195,11 +199,18 @@ impl CachedShortLink {
             .min(SHORT_LINK_MAX_REUSE.as_millis() as u64);
         self.host == host && now_ms.saturating_sub(self.issued_ms) < limit_ms
     }
-    /// Whether the ticket is inside its advertised lifetime on both clocks. A
-    /// monotonic clock may pause while the host sleeps, and a wall clock may be
-    /// set; a ticket from the future, or of unknown wall age, is not usable.
-    fn unexpired(&self, host: &str, now_ms: u64, now_unix_ms: u64) -> bool {
-        let limit_ms = self.lifetime_ms();
+    /// Whether a call request may use the ticket: until its advertised lifetime
+    /// ends on both clocks if the request can `recover` from a rejected ticket,
+    /// otherwise for a short while. A monotonic clock may pause while the host
+    /// sleeps, and a wall clock may be set; a ticket from the future, or of
+    /// unknown wall age, is not usable.
+    fn usable_for_call(&self, host: &str, recover: bool, now_ms: u64, now_unix_ms: u64) -> bool {
+        let limit_ms = if recover {
+            self.lifetime_ms()
+        } else {
+            self.lifetime_ms()
+                .min(UNRECOVERABLE_CALL_MAX_REUSE.as_millis() as u64)
+        };
         let within =
             |now: u64, issued: u64| now.checked_sub(issued).is_some_and(|age| age < limit_ms);
         self.host == host
@@ -215,8 +226,8 @@ impl CachedShortLink {
 /// lifetime; short-link requests present it, so a new long-link handshake is
 /// only needed when no ticket is cached for the host, the cached one is near
 /// the end of its lifetime or too old for the request, or a short exchange that
-/// used it failed. Call requests, which recover from a rejected ticket, use it
-/// for its whole lifetime; other requests for at most an hour. Held only in memory and zeroized with the session when
+/// used it failed. A call request that can recover from a rejected ticket uses it
+/// for its whole lifetime; other requests use it for at most an hour. Held only in memory and zeroized with the session when
 /// replaced.
 #[derive(Default)]
 pub(crate) struct ShortLinkCache {
@@ -235,14 +246,19 @@ impl ShortLinkCache {
             .reusable(host, now_ms)
             .then(|| cached.session.clone())
     }
-    /// The cached ticket for `host`, for a call request, until it expires.
-    pub(crate) fn get_for_call(&self, host: &str, clock: &dyn Clock) -> Option<ShortSession> {
+    /// The cached ticket for `host` while a call request may use it.
+    pub(crate) fn get_for_call(
+        &self,
+        host: &str,
+        recover: bool,
+        clock: &dyn Clock,
+    ) -> Option<ShortSession> {
         let now_ms = clock.monotonic_ms();
         let now_unix_ms = clock.unix_time_ms().ok()?;
         let entry = self.entry.lock().ok()?;
         let cached = entry.as_ref()?;
         cached
-            .unexpired(host, now_ms, now_unix_ms)
+            .usable_for_call(host, recover, now_ms, now_unix_ms)
             .then(|| cached.session.clone())
     }
     /// Remember the ticket a long-link handshake to `host` just issued.
@@ -1636,7 +1652,7 @@ pub(crate) mod tests {
         assert!(cache.get_at_ms("long.example", start).is_none());
     }
     #[test]
-    fn call_requests_reuse_tickets_for_their_lifetime_on_both_clocks() {
+    fn call_requests_reuse_tickets_within_their_limit_on_both_clocks() {
         use super::*;
         struct At(u64, Option<u64>);
         impl Clock for At {
@@ -1664,33 +1680,41 @@ pub(crate) mod tests {
                 Some(wall.saturating_add_signed(wall_age)),
             )
         };
-        // The server advertises a week; the last minute is not used.
-        const LIMIT: i64 = (604_800 - 60) * 1000;
-        let cache = ShortLinkCache::default();
-        let fresh = |clock: At| cache.get_for_call("long.example", &clock).is_some();
-        assert!(!fresh(at(0, 0)));
-        cache.put_issued("long.example", session(604_800), &at(0, 0));
-        assert!(fresh(at(0, 0)));
-        assert!(fresh(at(LIMIT - 1, LIMIT - 1)));
-        // Either clock reaching the limit is enough: a monotonic clock that
-        // paused during sleep, or a wall clock that stood still.
-        assert!(!fresh(at(1_000, LIMIT)));
-        assert!(!fresh(at(LIMIT, 1_000)));
-        // So is a wall clock set back before the ticket was issued, or missing.
-        assert!(!fresh(at(1_000, -1)));
-        assert!(!fresh(At(mono, None)));
-        assert!(cache.get_for_call("other.example", &at(0, 0)).is_none());
-        // Other requests keep their shorter limit.
-        assert!(cache.get_at_ms("long.example", mono + 3_600_000).is_none());
-        // The limit follows the advertised lifetime.
-        cache.put_issued("long.example", session(600), &at(0, 0));
-        assert!(fresh(at(539_000, 539_000)));
-        assert!(!fresh(at(540_000, 540_000)));
-        // A ticket whose wall age is unknown is never used for a call.
-        cache.put_issued("long.example", session(604_800), &At(mono, None));
-        assert!(!fresh(at(0, 0)));
-        cache.put_at_ms("long.example", session(604_800), mono);
-        assert!(!fresh(at(0, 0)));
+        // The server advertises a week, and its last minute is not used.
+        for (recover, limit) in [(true, (604_800 - 60) * 1000), (false, 15 * 60 * 1000)] {
+            let cache = ShortLinkCache::default();
+            let usable = |clock: At| {
+                cache
+                    .get_for_call("long.example", recover, &clock)
+                    .is_some()
+            };
+            assert!(!usable(at(0, 0)));
+            cache.put_issued("long.example", session(604_800), &at(0, 0));
+            assert!(usable(at(0, 0)));
+            assert!(usable(at(limit - 1, limit - 1)));
+            // Either clock reaching the limit is enough: a monotonic clock that
+            // paused during sleep, or a wall clock that stood still.
+            assert!(!usable(at(1_000, limit)));
+            assert!(!usable(at(limit, 1_000)));
+            // So is a wall clock set back before the issue time, or missing.
+            assert!(!usable(at(1_000, -1)));
+            assert!(!usable(At(mono, None)));
+            assert!(cache
+                .get_for_call("other.example", recover, &at(0, 0))
+                .is_none());
+            // Other requests keep their own limit.
+            assert!(cache.get_at_ms("long.example", mono + 3_599_000).is_some());
+            assert!(cache.get_at_ms("long.example", mono + 3_600_000).is_none());
+            // A shorter advertised lifetime applies to both.
+            cache.put_issued("long.example", session(600), &at(0, 0));
+            assert!(usable(at(539_000, 539_000)));
+            assert!(!usable(at(540_000, 540_000)));
+            // A ticket whose wall age is unknown is never used for a call.
+            cache.put_issued("long.example", session(604_800), &At(mono, None));
+            assert!(!usable(at(0, 0)));
+            cache.put_at_ms("long.example", session(604_800), mono);
+            assert!(!usable(at(0, 0)));
+        }
     }
     #[test]
     fn a_failed_ticket_does_not_drop_a_newer_one() {

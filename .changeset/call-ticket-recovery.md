@@ -1,7 +1,7 @@
 ---
-"@agent-wechat/rust-crates": patch
+"@agent-wechat/rust-crates": minor
 "@agent-wechat/cli": patch
 "@agent-wechat/desktop": patch
 ---
 
-Call requests reuse a connection ticket for the lifetime WeChat's server gives it, instead of 15 minutes. If the server says a ticket is out of date, the request is sent once more under a new ticket instead of failing the call.
+Calls reuse a recent security handshake for as long as WeChat's server allows, instead of 15 minutes. If the server says it is out of date, the call request is sent once more after a new handshake instead of failing the call. Rust library users get the same with the new `AsyncAccountRequest::call_rpc_recoverable` and `call_live_sync_recoverable`; the existing call methods still submit at most once.

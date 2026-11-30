@@ -92,7 +92,9 @@ impl CallHostRpcError {
                 _ => return None,
             })
         });
-        if cause.is::<crate::mmtls::UnsupportedNativeRoute>() {
+        if cause.is::<crate::mmtls::ShortTicketRejected>() {
+            result.code = "ticket_rejected";
+        } else if cause.is::<crate::mmtls::UnsupportedNativeRoute>() {
             result.code = "unsupported_route";
         } else if let Some(transport) = cause.downcast_ref::<crate::transport::TransportError>() {
             result.code = match transport {
@@ -183,7 +185,6 @@ fn known_transport_literal(message: &str) -> Option<(&'static str, Option<i64>)>
         "MMTLS connection closed" => "connection_closed",
         "Unexpected MMTLS header" => "record_header",
         "Receive overflow" | "MMTLS receive budget exceeded" => "receive_budget",
-        "Server rejected the shortlink ticket" => "ticket_rejected",
         "Server returned MMTLS alert" => "server_alert",
         "Expected handshake" => "expected_server_hello",
         "Unsupported ServerHello" => "server_hello_selection",
