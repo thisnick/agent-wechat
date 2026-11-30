@@ -175,15 +175,50 @@ const SHORT_LINK_MAX_REUSE: Duration = Duration::from_secs(3600);
 /// Stop reusing a ticket this long before its advertised lifetime ends.
 const SHORT_LINK_EXPIRY_MARGIN: Duration = Duration::from_secs(60);
 
+/// Longest reuse of one short-link ticket for a call request. A call request
+/// with an unknown outcome is never resent and leaves its call needing review,
+/// so calls take less risk of a stale ticket than other requests.
+const CALL_SHORT_LINK_MAX_REUSE: Duration = Duration::from_secs(15 * 60);
+
+struct CachedShortLink {
+    host: String,
+    session: ShortSession,
+    issued_ms: u64,
+    /// Wall-clock issue time, when the issuer had one.
+    issued_unix_ms: Option<u64>,
+}
+impl CachedShortLink {
+    fn reusable(&self, host: &str, now_ms: u64) -> bool {
+        let lifetime_ms = u64::from(self.session.ticket.lifetime)
+            .saturating_mul(1000)
+            .saturating_sub(SHORT_LINK_EXPIRY_MARGIN.as_millis() as u64)
+            .min(SHORT_LINK_MAX_REUSE.as_millis() as u64);
+        self.host == host && now_ms.saturating_sub(self.issued_ms) < lifetime_ms
+    }
+    /// Whether the ticket is younger than `max_age` on both clocks. A
+    /// monotonic clock may pause while the host sleeps, and a wall clock may be
+    /// set; a ticket from the future, or of unknown wall age, is not younger.
+    fn younger_than(&self, max_age: Duration, now_ms: u64, now_unix_ms: u64) -> bool {
+        let max_age_ms = max_age.as_millis() as u64;
+        let younger =
+            |now: u64, issued: u64| now.checked_sub(issued).is_some_and(|age| age < max_age_ms);
+        younger(now_ms, self.issued_ms)
+            && self
+                .issued_unix_ms
+                .is_some_and(|issued| younger(now_unix_ms, issued))
+    }
+}
+
 /// The short-link resumption ticket an account's owner reuses between
 /// requests. The long-link handshake issues an access PSK and ticket with a
 /// lifetime; short-link requests present it, so a new long-link handshake is
 /// only needed when no ticket is cached for the host, the cached one is near
-/// the end of its lifetime, or a short exchange that used it failed. Held only
-/// in memory and zeroized with the session when replaced.
+/// the end of its lifetime or too old for the request, or a short exchange that
+/// used it failed. Held only in memory and zeroized with the session when
+/// replaced.
 #[derive(Default)]
 pub(crate) struct ShortLinkCache {
-    entry: std::sync::Mutex<Option<(String, ShortSession, u64)>>,
+    entry: std::sync::Mutex<Option<CachedShortLink>>,
 }
 impl ShortLinkCache {
     /// A clone of the cached ticket for `host` while it is still reusable.
@@ -193,22 +228,54 @@ impl ShortLinkCache {
     }
     pub(crate) fn get_at_ms(&self, host: &str, now_ms: u64) -> Option<ShortSession> {
         let entry = self.entry.lock().ok()?;
-        let (cached_host, session, issued_ms) = entry.as_ref()?;
-        let lifetime_ms = u64::from(session.ticket.lifetime)
-            .saturating_mul(1000)
-            .saturating_sub(SHORT_LINK_EXPIRY_MARGIN.as_millis() as u64)
-            .min(SHORT_LINK_MAX_REUSE.as_millis() as u64);
-        (cached_host == host && now_ms.saturating_sub(*issued_ms) < lifetime_ms)
-            .then(|| session.clone())
+        let cached = entry.as_ref()?;
+        cached
+            .reusable(host, now_ms)
+            .then(|| cached.session.clone())
+    }
+    /// The cached ticket for `host` while it is fresh enough for a call request.
+    pub(crate) fn get_for_call(&self, host: &str, clock: &dyn Clock) -> Option<ShortSession> {
+        let now_ms = clock.monotonic_ms();
+        let now_unix_ms = clock.unix_time_ms().ok()?;
+        let entry = self.entry.lock().ok()?;
+        let cached = entry.as_ref()?;
+        (cached.reusable(host, now_ms)
+            && cached.younger_than(CALL_SHORT_LINK_MAX_REUSE, now_ms, now_unix_ms))
+        .then(|| cached.session.clone())
     }
     /// Remember the ticket a long-link handshake to `host` just issued.
+    pub(crate) fn put_issued(&self, host: &str, session: ShortSession, clock: &dyn Clock) {
+        self.put_entry(
+            host,
+            session,
+            clock.monotonic_ms(),
+            clock.unix_time_ms().ok(),
+        );
+    }
+    /// Remember a ticket a blocking handshake just issued. Blocking call
+    /// requests don't reuse tickets, so its wall age is left unknown.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn put(&self, host: &str, session: ShortSession) {
         self.put_at_ms(host, session, crate::transport::native_monotonic_ms());
     }
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn put_at_ms(&self, host: &str, session: ShortSession, issued_ms: u64) {
+        self.put_entry(host, session, issued_ms, None);
+    }
+    fn put_entry(
+        &self,
+        host: &str,
+        session: ShortSession,
+        issued_ms: u64,
+        issued_unix_ms: Option<u64>,
+    ) {
         if let Ok(mut entry) = self.entry.lock() {
-            *entry = Some((host.to_string(), session, issued_ms));
+            *entry = Some(CachedShortLink {
+                host: host.to_string(),
+                session,
+                issued_ms,
+                issued_unix_ms,
+            });
         }
     }
     /// Forget the cached ticket so the next request performs a handshake.
@@ -1534,6 +1601,64 @@ pub(crate) mod tests {
         assert!(cache.get_at_ms("long.example", start + 3_600_000).is_none());
         cache.put_at_ms("long.example", session(0), start);
         assert!(cache.get_at_ms("long.example", start).is_none());
+    }
+    #[test]
+    fn call_requests_reuse_only_tickets_younger_than_15_minutes_on_both_clocks() {
+        use super::*;
+        struct At(u64, Option<u64>);
+        impl Clock for At {
+            fn monotonic_ms(&self) -> u64 {
+                self.0
+            }
+            fn unix_time_ms(&self) -> Result<u64> {
+                self.1.context("no wall clock")
+            }
+        }
+        let session = |lifetime: u32| ShortSession {
+            access_psk: vec![0x42; 32],
+            ticket: Ticket {
+                kind: 1,
+                lifetime,
+                reserved: 0,
+                nonce: vec![0; 12],
+                opaque: vec![1],
+            },
+        };
+        let (mono, wall) = (10_000u64, 1_700_000_000_000u64);
+        let at = |mono_age: i64, wall_age: i64| {
+            At(
+                mono.saturating_add_signed(mono_age),
+                Some(wall.saturating_add_signed(wall_age)),
+            )
+        };
+        const LIMIT: i64 = 15 * 60 * 1000;
+        let cache = ShortLinkCache::default();
+        let fresh = |clock: At| cache.get_for_call("long.example", &clock).is_some();
+        assert!(!fresh(at(0, 0)));
+        cache.put_issued("long.example", session(7200), &at(0, 0));
+        assert!(fresh(at(0, 0)));
+        assert!(fresh(at(LIMIT - 1, LIMIT - 1)));
+        // Either clock reaching the limit is enough: a monotonic clock that
+        // paused during sleep, or a wall clock that stood still.
+        assert!(!fresh(at(1_000, LIMIT)));
+        assert!(!fresh(at(LIMIT, 1_000)));
+        // So is a wall clock set back before the ticket was issued, or missing.
+        assert!(!fresh(at(1_000, -1)));
+        assert!(!fresh(At(mono, None)));
+        assert!(cache.get_for_call("other.example", &at(0, 0)).is_none());
+        // The call limit leaves the ticket cached for other requests.
+        assert!(cache
+            .get_at_ms("long.example", mono + LIMIT as u64)
+            .is_some());
+        // A shorter ticket lifetime still applies to calls.
+        cache.put_issued("long.example", session(600), &at(0, 0));
+        assert!(fresh(at(539_000, 539_000)));
+        assert!(!fresh(at(540_000, 540_000)));
+        // A ticket whose wall age is unknown is never used for a call.
+        cache.put_issued("long.example", session(7200), &At(mono, None));
+        assert!(!fresh(at(0, 0)));
+        cache.put_at_ms("long.example", session(7200), mono);
+        assert!(!fresh(at(0, 0)));
     }
     #[test]
     fn short_requests_split_large_uploads_and_authenticate_the_close_sequence() {
