@@ -49,6 +49,14 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 const TICKET_TTL_SECONDS: u32 = 20;
 const TICKET_TTL: Duration = Duration::from_secs(TICKET_TTL_SECONDS as u64);
 const MAX_PENDING_TICKETS: usize = 256;
+/// How long a failing media socket may delay its detach to report the error
+/// before the owner's control socket closes.
+const ERROR_WRITE_TIMEOUT: Duration = Duration::from_millis(500);
+/// How long a failed media socket discards input after its close frame. Closing
+/// with unread input resets the connection, which can lose the error.
+const CLOSE_DRAIN_TIMEOUT: Duration = Duration::from_secs(1);
+/// The client sent PCM faster than it plays and filled the output queue.
+const PCM_QUEUE_FULL: &str = "media-pcm-queue-full";
 
 /// Token scope that every calls route requires.
 const CALLS_SCOPE: &str = "calls";
@@ -623,16 +631,26 @@ async fn media_socket(socket: WebSocket, app: App, claims: Claims, account: Stri
     // Only the writer touches the sink. Limit queued pongs if the peer floods
     // control frames while the socket is blocked.
     let (pongs, pending_pongs) = mpsc::channel(4);
-    let (stop, shutdown) = watch::channel(());
+    let (stop, shutdown) = watch::channel(None);
     let reason = {
-        let writer = pin!(write_media(
-            &scope,
-            &mut sink,
-            &mut connection.frames,
-            pending_pongs,
-            &mut receive_trace,
-            shutdown.clone(),
-        ));
+        let writer = pin!(async {
+            let reason = write_media(
+                &scope,
+                &mut sink,
+                &mut connection.frames,
+                pending_pongs,
+                &mut receive_trace,
+                shutdown.clone(),
+            )
+            .await;
+            // Stopping can end the writer in several ways. Report the reader's
+            // error after any of them.
+            let error = *shutdown.borrow();
+            if let Some(code) = error {
+                let _ = send_event(&mut sink, &CallEvent::Error { code }).await;
+            }
+            reason
+        });
         let reader = pin!(read_media(
             &scope,
             &mut input,
@@ -640,19 +658,32 @@ async fn media_socket(socket: WebSocket, app: App, claims: Claims, account: Stri
             *audio_track_id,
             format,
             &mut reply_trace,
-            shutdown,
+            shutdown.clone(),
         ));
-        let (reason, finishing) = match select(writer, reader).await {
-            Either::Left((reason, reader)) => (reason, Either::Left(reader)),
-            Either::Right((reason, writer)) => (reason, Either::Right(writer)),
-        };
         // Revoke ownership promptly, then finish any fence the other direction
         // has already taken from the service. Dropping it mid-await could lose
         // pending maintenance work.
-        stop.send_replace(());
-        service.detach_media(&connection.id).await;
-        finishing.await;
-        reason
+        match select(writer, reader).await {
+            Either::Left((reason, reader)) => {
+                stop.send_replace(None);
+                service.detach_media(&connection.id).await;
+                reader.await;
+                reason
+            }
+            Either::Right((reason, mut writer)) => {
+                let error = (reason == PCM_QUEUE_FULL).then_some(CallErrorCode::Capacity);
+                stop.send_replace(error);
+                // Detaching closes the control socket too, so report the error
+                // first. A client that has stopped reading cannot hold this up.
+                let written =
+                    error.is_some() && timeout(ERROR_WRITE_TIMEOUT, writer.as_mut()).await.is_ok();
+                service.detach_media(&connection.id).await;
+                if !written {
+                    writer.await;
+                }
+                reason
+            }
+        }
     };
     if let Some(trace) = &mut receive_trace {
         trace.report(connection.frames.pending_frames());
@@ -660,10 +691,16 @@ async fn media_socket(socket: WebSocket, app: App, claims: Claims, account: Stri
     if let Some(trace) = &mut reply_trace {
         trace.report();
     }
-    if trace {
+    if trace || reason == PCM_QUEUE_FULL {
         eprintln!("[wechat-call-audio] daemon close reason={reason}");
     }
     let _ = send(&mut sink, Message::Close(None)).await;
+    if reason == PCM_QUEUE_FULL {
+        let _ = timeout(CLOSE_DRAIN_TIMEOUT, async {
+            while let Some(Ok(_)) = input.next().await {}
+        })
+        .await;
+    }
 }
 
 struct MediaScope<'a> {
@@ -740,7 +777,7 @@ async fn write_media(
     frames: &mut MediaReceiveQueue,
     mut pongs: mpsc::Receiver<Message>,
     trace: &mut Option<ReceiveTrace>,
-    mut shutdown: watch::Receiver<()>,
+    mut shutdown: watch::Receiver<Option<CallErrorCode>>,
 ) -> &'static str {
     let mut ping_tick = interval(Duration::from_secs(15));
     let mut trace_tick = interval(Duration::from_secs(1));
@@ -833,7 +870,7 @@ async fn read_media(
     audio_track: u32,
     format: AudioFormat,
     trace: &mut Option<ReplyTrace>,
-    mut shutdown: watch::Receiver<()>,
+    mut shutdown: watch::Receiver<Option<CallErrorCode>>,
 ) -> &'static str {
     let mut valid_tick = interval(Duration::from_secs(1));
     let mut trace_tick = interval(Duration::from_secs(1));
@@ -904,8 +941,10 @@ async fn read_media(
                                     continue;
                                 }
                                 let start = Instant::now();
-                                let Ok(pending) = scope.service.submit_pcm(scope.id, track_id, generation, payload).await else {
-                                    return "media-pcm-rejected";
+                                let pending = match scope.service.submit_pcm(scope.id, track_id, generation, payload).await {
+                                    Ok(pending) => pending,
+                                    Err(CallServiceError(CallErrorCode::Capacity)) => return PCM_QUEUE_FULL,
+                                    Err(_) => return "media-pcm-rejected",
                                 };
                                 if let Some(trace) = trace {
                                     trace.chunks += 1;

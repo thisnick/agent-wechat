@@ -170,6 +170,19 @@ test('ending stops audio but retains owner transports until terminal confirmatio
   }
 });
 
+test('a full daemon PCM queue closes media with the capacity code', async () => {
+  const server = new MockCallServer(); const owner = client(server);
+  try {
+    await owner.connect(); await owner.ready('ready', true); await owner.dial('dial', 'synthetic-contact');
+    const media = await owner.attachMedia('call-1');
+    const frame = media.frames()[Symbol.asyncIterator]().next();
+    media.sendPcm(new Int16Array(320), 1);
+    server.media[0].receive({ type: 'call.error', code: 'capacity' });
+    await assert.rejects(frame, error => error.code === 'capacity');
+    assert.throws(() => media.sendPcm(new Int16Array(320), 1), error => error.code === 'media_not_ready');
+  } finally { owner.close(); }
+});
+
 test('revocation closes media and rejects pending control operations without exposing server text', async () => {
   const server = new MockCallServer(); const owner = client(server);
   await owner.connect(); await owner.ready('ready', true); await owner.dial('dial', 'synthetic-contact');
