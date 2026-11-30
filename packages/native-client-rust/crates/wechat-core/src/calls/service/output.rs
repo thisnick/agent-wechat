@@ -73,6 +73,14 @@ impl CallService {
         if track != AUDIO_SEND_TRACK_ID || bytes.len() > frame::MAX_AUDIO_PAYLOAD_BYTES {
             return Err(error(CallErrorCode::InvalidRequest));
         }
+        if ending {
+            // Nothing drains the queue now, so holding late PCM would fill it
+            // and detach an owner that is still waiting for termination.
+            if generation == 0 || generation > current {
+                return Err(error(CallErrorCode::InvalidRequest));
+            }
+            return Ok(0);
+        }
         let output = &mut state.media.get_mut(id).expect("current media").output;
         output
             .push(generation, current, bytes)
@@ -80,9 +88,6 @@ impl CallService {
                 wechat_calls::audio::MediaError::QueueFull => error(CallErrorCode::Capacity),
                 _ => error(CallErrorCode::InvalidRequest),
             })?;
-        if ending {
-            return Ok(0);
-        }
         Ok(output.pending_bytes())
     }
 

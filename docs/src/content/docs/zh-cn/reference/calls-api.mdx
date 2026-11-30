@@ -1,7 +1,7 @@
 ---
 title: 通话 API
 description: 通话快照，以及完整的客户端与服务端 JSON 载荷示例。
-sourceHash: "e39788f58048"
+sourceHash: "9efdc0b36fca"
 ---
 
 通话的命令与事件通过控制 WebSocket 收发。拥有所有权的控制连接可以附加独立的[二进制 `WXCM` v3 媒体 Socket](../calls-media/)。
@@ -713,7 +713,7 @@ curl -sS -H "Authorization: Bearer $TOKEN" \
 }
 ```
 
-错误代码包括 `invalid_request`、`busy`、`already_claimed`、`offer_expired`、`not_owner`、`unsupported`、`media_not_ready`、`outcome_unknown`、`capacity`、`stale`、`forbidden` 和 `closed`。丢失的回复不能作为自动重试的依据。
+错误代码包括 `invalid_request`、`busy`、`already_claimed`、`offer_expired`、`not_owner`、`unsupported`、`media_not_ready`、`outcome_unknown`、`capacity`、`stale`、`forbidden` 和 `closed`。丢失的回复不能作为自动重试的依据。在媒体 Socket 上，`capacity` 表示外发音频到达的速度快于[播放速度](../calls-media/#pace-outgoing-audio)。
 
 :::note[使用提示]
 重新连接不会恢复所有权。控制消息上限为 16 KiB。服务端每 15 秒发送一次 WebSocket Ping；如果连接 60 秒内没有任何入站流量，服务端会关闭它。所有者的控制 Socket 关闭后，媒体会停止并开始清理通话；其他观察者无法保持所有权。静音或音频安静，都不算控制连接丢失。

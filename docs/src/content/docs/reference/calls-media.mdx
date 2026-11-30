@@ -120,13 +120,37 @@ samples inside the payload remain little-endian):
 | Property | Current value |
 | --- | --- |
 | Audio encoding | PCM16 little-endian, 16,000 Hz mono, 20 ms daemon frames (640 bytes) |
-| Max audio payload | 65,536 bytes (whole samples), at most eight seconds queued |
+| Max audio payload | 65,536 bytes (whole samples) |
+| Outgoing audio queue | Eight seconds (256,000 bytes); see [Pace outgoing audio](#pace-outgoing-audio) |
 | Max video payload | 512 KiB per frame (`524,288` bytes) |
 | Max WebSocket frame | `524,324` bytes (`36` + `512 KiB`) |
 | Video codec negotiation | Pass-through first when client and wire codec match; FFmpeg transcoding fallback otherwise |
 
 Audio chunks need not match 20 ms codec frame boundaries; the daemon combines
 smaller chunks and splits larger ones.
+
+## Pace outgoing audio
+
+The daemon plays outgoing audio in real time and queues up to eight seconds of
+it. That covers network jitter, not a whole reply: text-to-speech often produces
+audio several times faster than it plays. A chunk that does not fit in the queue
+ends the call. The daemon sends this on the media socket, then closes both
+sockets:
+
+```json
+{"type": "call.error", "code": "capacity"}
+```
+
+To play a reply of any length:
+
+1. Keep the reply in your own buffer.
+2. Send the first chunk as soon as you have it.
+3. Send the rest as it plays, staying a few hundred milliseconds ahead.
+4. To interrupt it, empty your buffer and send `call.clear_audio`. Then start the
+   [new generation](#mute-camera-toggle-and-interrupt) before sending new audio.
+
+The daemon does not report what it has played. Your own pacing tells you how
+much of an interrupted reply the other person heard.
 
 ## Receive tracks and video keyframes
 
