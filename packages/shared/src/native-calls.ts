@@ -839,8 +839,10 @@ export class NativeCallMediaClient {
   /** Stop audio and video immediately without detaching the owner before termination. */
   stopAudio(): void { this.ending = true; this.queue.clear(); this.videoQueue.clear(); }
   /** Send PCM chunks as binary WXCM v3 frames, with the generation captured for
-   * this producer. The daemon buffers, frames and clocks the samples. An old
-   * producer cannot silently adopt the new generation after clearAudio. */
+   * this producer. The daemon frames and clocks the samples, but queues at most
+   * eight seconds: a chunk that does not fit fails this socket with `capacity`
+   * and ends the call. Hold longer audio in the caller and send it as it plays.
+   * An old producer cannot silently adopt the new generation after clearAudio. */
   sendPcm(samples: Int16Array, generation: number): void {
     if (this.closed || !this.readyEvent || this.socket?.readyState !== 1) throw new NativeCallError("media_not_ready");
     if (this.ending) throw new NativeCallError("call_ending");

@@ -438,7 +438,7 @@ pub struct DatabaseMemberInspection {
     pub is_regular_file: bool,
     /// True when the file passes the platform owner-only privacy check.
     pub private: bool,
-    /// Leading header bytes formatted as lowercase hex (at most 96 bytes, no table rows).
+    /// Leading header bytes formatted as lowercase hex (at most 100 bytes, no table rows).
     pub header_hex: String,
     /// Read error if the file metadata or leading bytes could not be read.
     pub read_error: Option<String>,
@@ -574,7 +574,8 @@ pub fn inspect_readonly(path: &Path, supported_schema_version: i64) -> DatabaseI
                 let header_cap = if suffix.is_empty() {
                     100
                 } else if suffix == "-shm" {
-                    96
+                    // Both index headers and the count of checkpointed frames.
+                    100
                 } else {
                     32
                 };
@@ -605,7 +606,7 @@ pub fn inspect_readonly(path: &Path, supported_schema_version: i64) -> DatabaseI
                     use std::os::unix::fs::MetadataExt;
                     (m.ctime(), m.ctime_nsec())
                 });
-                let preview_len = buf.len().min(if suffix == "-shm" { 48 } else { 32 });
+                let preview_len = buf.len().min(if suffix == "-shm" { 100 } else { 32 });
                 members.push(DatabaseMemberInspection {
                     suffix: suffix.into(),
                     bytes: actual_len,
