@@ -1,5 +1,11 @@
 # @agent-wechat/wechat
 
+## 3.6.0
+
+### Patch Changes
+
+- [#832](https://github.com/thisnick/agent-wechat/pull/832) [`9824d4c`](https://github.com/thisnick/agent-wechat/commit/9824d4c28b6551725ba4fbba790ada1ab5a12867) Thanks [@thisnick](https://github.com/thisnick)! - Validate the OpenClaw integration against 2026.11.12.
+
 ## 3.5.0
 
 ### Patch Changes
