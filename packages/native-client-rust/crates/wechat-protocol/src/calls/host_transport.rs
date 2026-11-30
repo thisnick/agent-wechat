@@ -92,7 +92,9 @@ impl CallHostRpcError {
                 _ => return None,
             })
         });
-        if cause.is::<crate::mmtls::UnsupportedNativeRoute>() {
+        if cause.is::<crate::mmtls::ShortTicketRejected>() {
+            result.code = "ticket_rejected";
+        } else if cause.is::<crate::mmtls::UnsupportedNativeRoute>() {
             result.code = "unsupported_route";
         } else if let Some(transport) = cause.downcast_ref::<crate::transport::TransportError>() {
             result.code = match transport {

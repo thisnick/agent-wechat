@@ -1242,8 +1242,8 @@ impl FencedTransport {
         if let Some(t) = timing {
             t.exchange_started = Some(Instant::now());
         }
-        // The final check runs right before transport handoff, possibly on a
-        // detached task, so it owns what it reads.
+        // The final check runs right before each transport handoff, possibly on
+        // a detached task, so it owns what it reads.
         let handed_off = Arc::new(AtomicBool::new(false));
         let handoff = {
             let (worker, admission, core, handed_off) = (
@@ -1326,11 +1326,17 @@ impl FencedTransport {
                 native.request(async |operation| {
                     if let Some(incoming) = incoming {
                         operation
-                            .call_live_sync(request, self.timeout, handoff, incoming, retain)
+                            .call_live_sync_recoverable(
+                                request,
+                                self.timeout,
+                                handoff,
+                                incoming,
+                                retain,
+                            )
                             .await
                     } else if route == CallHostRoute::LiveSync && self.worker.is_conference() {
                         operation
-                            .call_live_sync(
+                            .call_live_sync_recoverable(
                                 request,
                                 Duration::from_secs(60),
                                 handoff,
@@ -1340,7 +1346,7 @@ impl FencedTransport {
                             .await
                     } else if route == CallHostRoute::LiveSync {
                         operation
-                            .call_live_sync(
+                            .call_live_sync_recoverable(
                                 request,
                                 self.timeout,
                                 handoff,
@@ -1349,7 +1355,9 @@ impl FencedTransport {
                             )
                             .await
                     } else {
-                        operation.call_rpc(route, request, handoff, retain).await
+                        operation
+                            .call_rpc_recoverable(route, request, handoff, retain)
+                            .await
                     }
                 }),
             )

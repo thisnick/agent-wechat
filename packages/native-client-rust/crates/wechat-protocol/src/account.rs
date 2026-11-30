@@ -933,14 +933,15 @@ impl NativeClient {
     }
 
     /// The short session for one call request: the shared cached ticket while
-    /// it is fresh enough for a call, otherwise one from a new handshake.
+    /// the request may use it, otherwise one from a new handshake.
     async fn async_call_short_session(
         options: &NativeOptions,
         transport: &crate::transport::ProtocolTransport,
         short_link: &crate::mmtls::ShortLinkCache,
         host: &str,
+        recover: bool,
     ) -> Result<crate::mmtls::ShortSession> {
-        if let Some(short) = short_link.get_for_call(host, &*transport.clock) {
+        if let Some(short) = short_link.get_for_call(host, recover, &*transport.clock) {
             return Ok(short);
         }
         Self::async_new_short_session(options, transport, short_link, host).await

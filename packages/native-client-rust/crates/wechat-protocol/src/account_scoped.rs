@@ -505,6 +505,39 @@ impl AsyncAccountRequest {
             .await
     }
 
+    /// Like [`Self::call_rpc`], and recover from a rejected connection ticket:
+    /// when the server answers only that the ticket is out of date, the same
+    /// request is submitted once more under a new ticket. `before_submit` runs
+    /// right before each submission and can refuse it.
+    ///
+    /// Any other failure after the first submission, including a refused or
+    /// failed recovery, is uncertain: it is reported as an `Exchange` error
+    /// rather than `before_submit`'s own, and not retried. The server's answer
+    /// is not authenticated, so someone controlling the network could make the
+    /// server receive the request twice.
+    pub async fn call_rpc_recoverable<F, O>(
+        &mut self,
+        route: crate::calls::host_policy::CallHostRoute,
+        request: Vec<u8>,
+        before_submit: F,
+        retain_reply: O,
+    ) -> Result<Vec<u8>>
+    where
+        F: Fn() -> Result<()> + MaybeSend + 'static,
+        O: Fn(&[u8]) -> Result<()> + MaybeSend + MaybeSync + 'static,
+    {
+        self.client
+            .call_rpc_recoverable_impl(
+                route,
+                request,
+                self.client.options.timeout,
+                before_submit,
+                retain_reply,
+                None::<std::future::Pending<()>>,
+            )
+            .await
+    }
+
     /// Poll call notifications until a reply, `wait_timeout`, account shutdown
     /// or `cancellation` resolves. See [`NativeClient::call_live_sync_observed`].
     pub async fn call_live_sync<F, C, O>(
@@ -527,6 +560,38 @@ impl AsyncAccountRequest {
                 before_submit,
                 cancellation,
                 retain_reply,
+            )
+            .await
+    }
+
+    /// Like [`Self::call_live_sync`], and recover from a rejected connection
+    /// ticket as [`Self::call_rpc_recoverable`] does. `wait_timeout` applies to
+    /// each submission; `cancellation` also ends a recovery.
+    pub async fn call_live_sync_recoverable<F, C, O>(
+        &mut self,
+        request: Vec<u8>,
+        wait_timeout: Duration,
+        before_submit: F,
+        cancellation: C,
+        retain_reply: O,
+    ) -> Result<Vec<u8>>
+    where
+        F: Fn() -> Result<()> + MaybeSend + 'static,
+        C: Future<Output = ()> + MaybeSend + 'static,
+        O: Fn(&[u8]) -> Result<()> + MaybeSend + MaybeSync + 'static,
+    {
+        ensure!(
+            !wait_timeout.is_zero() && wait_timeout <= Duration::from_secs(120),
+            "Invalid call poll wait timeout"
+        );
+        self.client
+            .call_rpc_recoverable_impl(
+                crate::calls::host_policy::CallHostRoute::LiveSync,
+                request,
+                wait_timeout,
+                before_submit,
+                retain_reply,
+                Some(cancellation),
             )
             .await
     }
