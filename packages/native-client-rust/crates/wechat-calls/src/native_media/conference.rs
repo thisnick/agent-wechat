@@ -375,7 +375,7 @@ pub fn run_conference_media_with_video<H: ConferenceMediaHost>(
                         for (&member_id, bound) in &mut receivers {
                             bound
                                 .receiver
-                                .set_watching_video(host.watches_video(member_id), now_ms);
+                                .set_watching_video(host.watches_video(member_id));
                             if !bound.active {
                                 continue;
                             }
@@ -428,6 +428,7 @@ pub fn run_conference_media_with_video<H: ConferenceMediaHost>(
                         if video_enabled {
                             let awaiting_sync = receivers.values().any(|b| {
                                 b.active
+                                    && b.receiver.is_watching_video()
                                     && b.receiver.has_active_video_window()
                                     && !b.receiver.is_video_keyframe_synced()
                             });

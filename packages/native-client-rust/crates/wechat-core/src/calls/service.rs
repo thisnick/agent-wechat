@@ -2380,6 +2380,10 @@ impl CallService {
                     }
                 }
                 call.video_watch.set(track_id, enabled);
+                // Frames kept for a media socket that attaches later must not outlive the
+                // watching.
+                let watch = &call.video_watch;
+                call.cached_video_gops.retain(|&id, _| watch.watches(id));
                 let identity = call.identity.clone();
                 prepared.watch = Some(identity.clone());
                 result_identity = Some(identity);

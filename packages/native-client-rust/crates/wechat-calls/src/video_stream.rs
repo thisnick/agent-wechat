@@ -59,7 +59,7 @@ pub(crate) struct VideoStreamReceiver {
     /// False while nobody watches: packets are counted, but no frame is passed on and nothing
     /// is asked of the sender.
     watching: bool,
-    /// Frames were withheld, so the next one may need a picture the decoder never got.
+    /// Frames were withheld, so no frame is passed on before the next keyframe.
     withheld: bool,
 }
 
@@ -98,7 +98,7 @@ impl VideoStreamReceiver {
     }
 
     /// Start or stop passing frames on. Starting again asks the sender for a full picture.
-    pub(crate) fn set_watching(&mut self, watching: bool, now_ms: u64) {
+    pub(crate) fn set_watching(&mut self, watching: bool) {
         if self.watching == watching {
             return;
         }
@@ -107,9 +107,11 @@ impl VideoStreamReceiver {
         self.telemetry.forget_playback();
         if watching {
             self.vcodec1 = Vcodec1Converter::new();
-            self.keyframe_policy.reset(now_ms);
+            self.keyframe_policy.resume();
             self.keyframe_policy
                 .queue_local_request(WATCH_KEYFRAME_REQUESTS);
+        } else {
+            self.keyframe_policy.pause();
         }
     }
 
@@ -188,8 +190,10 @@ impl VideoStreamReceiver {
         let header = match parse_rsm_packet_header(raw) {
             Ok(h) => h,
             Err(err) => {
-                self.keyframe_policy.note_assembly_drop();
-                self.keyframe_policy.track_keyframe_wait(now_ms);
+                if self.watching {
+                    self.keyframe_policy.note_assembly_drop();
+                    self.keyframe_policy.track_keyframe_wait(now_ms);
+                }
                 return VideoIngestBatch {
                     header: None,
                     frames: Vec::new(),
@@ -250,6 +254,8 @@ impl VideoStreamReceiver {
                 self.telemetry.observe_frame(frame, false, now_ms);
             }
             self.withheld |= !frames.is_empty();
+            // Nothing is asked for, whatever was lost in this packet or before.
+            self.keyframe_policy.pause();
             return VideoIngestBatch {
                 header: Some(header),
                 frames: Vec::new(),
@@ -281,18 +287,15 @@ impl VideoStreamReceiver {
             normalized.push(frame);
         }
         let mut frames = normalized;
-        if let Some(first) = frames.first_mut().filter(|_| self.withheld) {
-            first.prior_frames_dropped |= !first.is_keyframe;
-            self.withheld = false;
-        }
-
-        for frame in &frames {
-            if self.keyframe_policy.observe_frame(frame) {
-                assembly_dropped = true;
-            }
+        frames.retain_mut(|frame| {
+            self.withheld &= !frame.is_keyframe;
+            // While it waits for a keyframe, each frame counts as a drop, which asks again.
+            frame.prior_frames_dropped |= self.withheld;
+            assembly_dropped |= self.keyframe_policy.observe_frame(frame);
             self.telemetry
                 .observe_frame(frame, self.keyframe_policy.is_keyframe_synced(), now_ms);
-        }
+            !self.withheld
+        });
 
         self.keyframe_policy.track_keyframe_wait(now_ms);
         VideoIngestBatch {
@@ -305,11 +308,17 @@ impl VideoStreamReceiver {
 
     /// Queue a bounded local decoder/client keyframe request retry budget.
     pub(crate) fn queue_local_keyframe_request(&mut self, retries: u8) {
+        if !self.watching {
+            return;
+        }
         self.keyframe_policy.queue_local_request(retries);
     }
 
     /// Queue a bounded local decoder/client keyframe request targeted to `target_member`.
     pub(crate) fn queue_local_keyframe_request_for(&mut self, target_member: u16, retries: u8) {
+        if !self.watching {
+            return;
+        }
         self.keyframe_policy
             .queue_local_request_for(target_member, retries);
     }
@@ -602,7 +611,7 @@ mod tests {
         assert_eq!(feed(&mut rx, &p_frame, 66).len(), 1);
         let _ = rx.snapshot_p2s(7, 1, 0x1c, 100);
 
-        rx.set_watching(false, 100);
+        rx.set_watching(false);
         // A keyframe request from a decoder that is winding down isn't sent either.
         rx.queue_local_keyframe_request(3);
         for frame in 0..30u64 {
@@ -615,7 +624,7 @@ mod tests {
         assert_eq!((report.play_fps, report.play_frames), (0, 0));
         assert_eq!((report.heavy_freeze_cnt, report.loss_pct), (0, 0));
 
-        rx.set_watching(true, 2_100);
+        rx.set_watching(true);
         let requests = rx.poll_due_irequests(3, 7, 2_100);
         assert_eq!(requests.len(), 1);
         assert!(requests[0].force);
@@ -623,16 +632,44 @@ mod tests {
             (requests[0].target_member, requests[0].reason),
             (7, KeyframeRequestReason::LocalRequest)
         );
-        // The decoder misses the frames in between, so the first one says so.
-        let first = feed(&mut rx, &p_frame, 2_133);
-        assert!(first[0].prior_frames_dropped);
-        let next = feed(&mut rx, &idr, 2_200);
+        // The decoder misses the frames in between, so nothing is passed on before a keyframe,
+        // and a late one is asked for again.
+        for frame in 0..60u64 {
+            assert!(feed(&mut rx, &p_frame, 2_133 + frame * 66).is_empty());
+        }
+        assert_eq!(rx.poll_due_irequests(3, 7, 6_100).len(), 1);
+        // Codec parameters seen before still count: a bare keyframe is enough.
+        let next = feed(&mut rx, &[0, 0, 0, 1, 0x65, 0x88, 0xaa, 0xbb], 6_200);
         assert!(next[0].is_keyframe && !next[0].prior_frames_dropped);
-        assert!(!feed(&mut rx, &p_frame, 2_266)[0].prior_frames_dropped);
+        assert!(rx.is_keyframe_synced());
+        assert!(!feed(&mut rx, &p_frame, 6_266)[0].prior_frames_dropped);
         // The time nobody watched is no freeze, and the requests stop at the keyframe.
-        let report = rx.snapshot_p2s(7, 1, 0x1c, 3_100);
+        let report = rx.snapshot_p2s(7, 1, 0x1c, 7_100);
         assert_eq!((report.heavy_freeze_cnt, report.light_freeze_cnt), (0, 0));
-        assert!(rx.poll_due_irequests(3, 7, 4_000).is_empty());
+        assert!(rx.poll_due_irequests(3, 7, 8_000).is_empty());
+    }
+
+    #[test]
+    fn a_keyframe_wait_ends_when_nobody_watches() {
+        let mut rx = VideoStreamReceiver::new(0).with_proactive_initial_requests(6);
+        let mut tx = RsmVideoPacketizer::new(7, 1);
+        let p_frame = [0, 0, 0, 1, 0x41, 0x9a, 0x11, 0x22];
+        // A dropped frame starts the wait, which lowers the picture size asked for.
+        let _ = rx.ingest_rsm(1, &[1], 100);
+        let max_size =
+            |rx: &mut VideoStreamReceiver, at| rx.snapshot_p2s(7, 1, 0x1c, at).max_size_format;
+        assert_eq!(max_size(&mut rx, 1_500), 6);
+        rx.set_watching(false);
+        assert_eq!(max_size(&mut rx, 1_600), 8);
+        let _ = rx.ingest_rsm(1, &[1], 1_700);
+        for packet in tx
+            .packetize(VideoWireCodec::H264, &p_frame, 0, 15, 300)
+            .unwrap()
+        {
+            let _ = rx.ingest_rsm(1, &packet, 1_800);
+        }
+        assert_eq!(max_size(&mut rx, 9_000), 8);
+        assert!(rx.poll_due_irequests(3, 7, 9_000).is_empty());
     }
 
     #[test]

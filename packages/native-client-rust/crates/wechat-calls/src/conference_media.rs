@@ -152,10 +152,10 @@ impl ConferenceReceiver {
     }
 
     /// Start or stop passing on this member's video.
-    pub(crate) fn set_watching_video(&mut self, watching: bool, now_ms: u64) {
+    pub(crate) fn set_watching_video(&mut self, watching: bool) {
         if self.video.is_watching() != watching {
             self.ready_video.clear();
-            self.video.set_watching(watching, now_ms);
+            self.video.set_watching(watching);
         }
     }
 

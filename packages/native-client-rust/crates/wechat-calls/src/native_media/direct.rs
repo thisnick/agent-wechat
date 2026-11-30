@@ -632,7 +632,7 @@ pub fn run_direct_media_with_preconnected_relay<H: DirectMediaHost>(
             rx_trace.report();
             let watching = host.watches_video(media.peer_member);
             if watching != video_rx.is_watching() {
-                video_rx.set_watching(watching, clock());
+                video_rx.set_watching(watching);
                 // Report the change at once.
                 last_p2s_tx = None;
                 if video_trace {

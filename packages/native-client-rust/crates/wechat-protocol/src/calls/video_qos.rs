@@ -774,6 +774,25 @@ impl VideoKeyframePolicy {
         *self = Self::new(connected_at_ms).with_proactive_initial_requests(max_proactive);
     }
 
+    /// Drop every pending request and keyframe wait, because nobody watches the stream.
+    pub fn pause(&mut self) {
+        self.drop_recovery_pending = false;
+        self.pending_local_retries = 0;
+        self.local_target_override = None;
+        self.keyframe_wanted = false;
+        self.keyframe_wanted_since_ms = None;
+    }
+
+    /// Wait for a new keyframe after [`Self::pause`]. What is known about the stream stays:
+    /// its ID, its sequence and that its codec parameters were seen.
+    pub fn resume(&mut self) {
+        self.pause();
+        self.keyframe_seen = false;
+        self.irequest_streak = 0;
+        self.last_irequest_ms = None;
+        self.initial_irequests_sent = self.max_proactive_initial_requests;
+    }
+
     /// Last video stream ID observed on an inbound RSM video packet or completed frame.
     pub fn last_stream_id(&self) -> Option<u8> {
         self.last_stream_id
