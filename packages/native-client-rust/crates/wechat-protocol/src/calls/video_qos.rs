@@ -451,6 +451,14 @@ impl VideoP2sAccumulator {
         self.play_frames_in_window = self.play_frames_in_window.saturating_add(1);
     }
 
+    /// Forget the last played frame and any hold, because playing stopped on purpose: the time
+    /// until the next played frame isn't a freeze.
+    pub fn forget_playback(&mut self) {
+        self.last_frame_ms = None;
+        self.post_drop_hold_until_ms = None;
+        self.resumed_without_keyframe = false;
+    }
+
     /// Record one outbound video frame encoded into the current reporting interval.
     pub fn observe_tx_frame(&mut self, bytes: usize) {
         self.tx_bytes_in_window = self.tx_bytes_in_window.saturating_add(bytes as u64);
@@ -764,6 +772,25 @@ impl VideoKeyframePolicy {
     pub fn reset(&mut self, connected_at_ms: u64) {
         let max_proactive = self.max_proactive_initial_requests;
         *self = Self::new(connected_at_ms).with_proactive_initial_requests(max_proactive);
+    }
+
+    /// Drop every pending request and keyframe wait, because nobody watches the stream.
+    pub fn pause(&mut self) {
+        self.drop_recovery_pending = false;
+        self.pending_local_retries = 0;
+        self.local_target_override = None;
+        self.keyframe_wanted = false;
+        self.keyframe_wanted_since_ms = None;
+    }
+
+    /// Wait for a new keyframe after [`Self::pause`]. What is known about the stream stays:
+    /// its ID, its sequence and that its codec parameters were seen.
+    pub fn resume(&mut self) {
+        self.pause();
+        self.keyframe_seen = false;
+        self.irequest_streak = 0;
+        self.last_irequest_ms = None;
+        self.initial_irequests_sent = self.max_proactive_initial_requests;
     }
 
     /// Last video stream ID observed on an inbound RSM video packet or completed frame.

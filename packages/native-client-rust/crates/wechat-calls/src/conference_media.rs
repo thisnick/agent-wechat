@@ -151,6 +151,18 @@ impl ConferenceReceiver {
         self.video.poll_due_nack(now_ms)
     }
 
+    /// Start or stop passing on this member's video.
+    pub(crate) fn set_watching_video(&mut self, watching: bool) {
+        if self.video.is_watching() != watching {
+            self.ready_video.clear();
+            self.video.set_watching(watching);
+        }
+    }
+
+    pub(crate) fn is_watching_video(&self) -> bool {
+        self.video.is_watching()
+    }
+
     pub(crate) fn has_active_video_window(&self) -> bool {
         self.video.has_active_video_window()
     }

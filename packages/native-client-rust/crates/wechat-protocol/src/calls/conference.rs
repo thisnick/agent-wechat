@@ -86,16 +86,19 @@ pub fn subscribe_video(
         ])?;
         video_entries.push(p::bytes(2, &entry));
     }
-    let resolutions = p::message(&video_entries)?;
-    let body = p::message(&[
+    let mut fields = vec![
         p::bytes(1, inputs.sdk),
         p::bytes(2, inputs.group),
         p::uint(3, room.room),
         p::uint(4, room.room_key),
         p::uint(5, u64::from(room.own_member)),
-        p::bytes(6, &resolutions),
-        p::uint(7, timestamp),
-    ])?;
+    ];
+    // Official clients leave the list out when it is empty.
+    if !video_entries.is_empty() {
+        fields.push(p::bytes(6, &p::message(&video_entries)?));
+    }
+    fields.push(p::uint(7, timestamp));
+    let body = p::message(&fields)?;
     Ok(signaling::CloudRequest::for_operation(
         sdk_task,
         signaling::CallOperation::Subscribe,

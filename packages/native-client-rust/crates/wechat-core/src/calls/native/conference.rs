@@ -255,11 +255,13 @@ pub(super) enum CommandAction {
     Invite(Vec<String>),
     Mute,
     Camera,
+    Watch,
 }
 pub(super) enum CommandResult {
     Invitations(Vec<CallInvitationResult>),
     Muted,
     Camera,
+    Watch,
 }
 
 pub(super) struct RunInput {

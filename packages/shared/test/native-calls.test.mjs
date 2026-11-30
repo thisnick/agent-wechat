@@ -475,11 +475,15 @@ test('video helpers exchange v3 capabilities, camera/mute controls, binary video
     await owner.dial('dial-v', 'alice', { callType: 'video', cameraEnabled: true, muted: true });
     await owner.setMute('mute-v', 'call-1', false);
     await owner.setCamera('cam-v', 'call-1', false);
+    await owner.setWatching('watch-all', 'call-1', false);
+    await owner.setWatching('watch-one', 'call-1', true, 65538);
     const cmds = server.controls[0].sent.map(s => JSON.parse(s));
     assert.deepEqual(cmds.find(c => c.requestId === 'ready-v').video, { sendCodecs: ['h265'], receiveCodecs: ['h265'], maxWidth: 640, maxHeight: 480, maxFps: 15 });
     assert.deepEqual(cmds.find(c => c.requestId === 'dial-v'), { type: 'call.dial', requestId: 'dial-v', target: { kind: 'direct', contactId: 'alice' }, callType: 'video', cameraEnabled: true, muted: true });
     assert.deepEqual(cmds.find(c => c.requestId === 'mute-v'), { type: 'call.mute', requestId: 'mute-v', callId: 'call-1', muted: false });
     assert.deepEqual(cmds.find(c => c.requestId === 'cam-v'), { type: 'call.camera', requestId: 'cam-v', callId: 'call-1', enabled: false });
+    assert.deepEqual(cmds.find(c => c.requestId === 'watch-all'), { type: 'call.watch', requestId: 'watch-all', callId: 'call-1', enabled: false });
+    assert.deepEqual(cmds.find(c => c.requestId === 'watch-one'), { type: 'call.watch', requestId: 'watch-one', callId: 'call-1', enabled: true, trackId: 65538 });
 
     const media = await owner.attachMedia('call-1');
     assert.equal(media.tracks().receiveTracks.length, 1);

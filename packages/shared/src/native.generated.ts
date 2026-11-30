@@ -847,7 +847,24 @@ callId: string,
 /**
  * True to enable outgoing video, false to disable it.
  */
-enabled: boolean, };
+enabled: boolean, } | { "type": "call.watch",
+/**
+ * Your ID for this command. The `command.result` repeats it.
+ */
+requestId: string,
+/**
+ * ID of the call.
+ */
+callId: string,
+/**
+ * True to watch, false to stop watching.
+ */
+enabled: boolean,
+/**
+ * The receive video track this applies to. Omitted means every track,
+ * including those added later, and replaces what you set for single tracks.
+ */
+trackId?: number, };
 export type CallCommandStatus = "accepted" | "replayed" | "error";
 export type CallErrorCode = "invalid_request" | "busy" | "already_claimed" | "offer_expired" | "not_owner" | "unsupported" | "media_not_ready" | "outcome_unknown" | "capacity" | "stale" | "forbidden" | "closed";
 export type CallTrackDirection = "send" | "receive";

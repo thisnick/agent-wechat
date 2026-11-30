@@ -264,6 +264,21 @@ pub(crate) enum SessionCommand {
         #[arg(value_parser = ["on", "off"])]
         state: String,
     },
+    /// Say whether you watch the other side's video; watching is on when a call starts.
+    ///
+    /// While it is off, the daemon doesn't decode or deliver video and asks for less of it.
+    /// Turning it on again asks for a full picture. Audio and the local camera are
+    /// unaffected. A daemon older than 3.6.0 ends the call when it gets this command.
+    Watch {
+        #[command(flatten)]
+        target: SessionTargetArgs,
+        /// Desired state: on or off.
+        #[arg(value_parser = ["on", "off"])]
+        state: String,
+        /// Receive video track ID; omit to apply to every track, including later ones.
+        #[arg(long)]
+        track: Option<u32>,
+    },
     /// Clear queued outgoing audio and advance the send audio track generation.
     ClearAudio {
         #[command(flatten)]
@@ -955,6 +970,19 @@ pub(crate) async fn run_local(command: SessionCommand, json: bool) -> Result<()>
             let resp = ipc_call(
                 &target,
                 json!({ "op": "camera", "enabled": state == "on" }),
+                Duration::from_secs(35),
+            )
+            .await?;
+            output.print(&resp)
+        }
+        SessionCommand::Watch {
+            target,
+            state,
+            track,
+        } => {
+            let resp = ipc_call(
+                &target,
+                json!({ "op": "watch", "enabled": state == "on", "track": track }),
                 Duration::from_secs(35),
             )
             .await?;
@@ -2262,6 +2290,10 @@ enum PendingKind {
     Camera {
         old_enabled: bool,
         new_enabled: bool,
+    },
+    Watch {
+        enabled: bool,
+        track: Option<u32>,
     },
     Invite,
     ClearAudio,
@@ -4199,6 +4231,57 @@ async fn handle_engine_command(
                 }
             }
         }
+        "watch" => {
+            let Some(call) = ctx.active_call.as_ref() else {
+                let _ = reply.send(Err(anyhow!("no active owned call")));
+                return;
+            };
+            if !call.video_allowed {
+                let _ = reply.send(Err(anyhow!("this call has no video")));
+                return;
+            }
+            let enabled = request
+                .get("enabled")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            let track = match request.get("track").filter(|value| !value.is_null()) {
+                None => None,
+                Some(value) => match value.as_u64().and_then(|id| u32::try_from(id).ok()) {
+                    Some(id) => Some(id),
+                    None => {
+                        let _ = reply.send(Err(anyhow!("invalid track ID")));
+                        return;
+                    }
+                },
+            };
+            let rid = request_id();
+            match send_json(
+                &mut ctx.control.socket,
+                &CallCommand::Watch {
+                    request_id: rid.clone(),
+                    call_id: call.call_id.clone(),
+                    enabled,
+                    track_id: track,
+                },
+            )
+            .await
+            {
+                Ok(()) => {
+                    ctx.pending.insert(
+                        rid,
+                        PendingRequest {
+                            kind: PendingKind::Watch { enabled, track },
+                            event_seq_before: before_seq,
+                            reply: Some(reply),
+                            sent_at: Instant::now(),
+                        },
+                    );
+                }
+                Err(err) => {
+                    let _ = reply.send(Err(err));
+                }
+            }
+        }
         "clear_audio" => {
             let Some(call) = ctx.active_call.as_ref() else {
                 let _ = reply.send(Err(anyhow!("no active owned call")));
@@ -5067,6 +5150,16 @@ async fn handle_control_event(
                         let _ = reply.send(Ok(json!({
                             "callId": active_call.as_ref().map(|c| c.call_id.as_str()),
                             "cameraEnabled": new_enabled,
+                            "eventSeq": req.event_seq_before,
+                        })));
+                    }
+                }
+                PendingKind::Watch { enabled, track } => {
+                    if let Some(reply) = req.reply.take() {
+                        let _ = reply.send(Ok(json!({
+                            "callId": active_call.as_ref().map(|c| c.call_id.as_str()),
+                            "watching": enabled,
+                            "track": track,
                             "eventSeq": req.event_seq_before,
                         })));
                     }

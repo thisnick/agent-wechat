@@ -96,6 +96,11 @@ pub trait DirectMediaHost {
     fn wants_peer_video(&self) -> bool {
         true
     }
+    /// Whether the client watches `member`'s video. While it doesn't, no frame is delivered and
+    /// the peer of a direct call is asked for a lower bitrate.
+    fn watches_video(&self, _member: u16) -> bool {
+        true
+    }
     /// Deliver one reassembled inbound video frame.
     fn receive_video(&self, _frame: ReassembledVideoFrame) -> Result<()> {
         Ok(())

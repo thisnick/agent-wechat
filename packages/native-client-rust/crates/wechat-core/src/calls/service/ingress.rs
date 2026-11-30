@@ -345,6 +345,7 @@ impl CallService {
             audio_lease: Arc::new(AtomicU32::new(1)),
             video_lease: Arc::new(AtomicU32::new(1)),
             camera_enabled: false,
+            video_watch: VideoWatch::default(),
             video_wire_codec: CallVideoCodec::H265,
             client_video: None,
             video_send_format: None,

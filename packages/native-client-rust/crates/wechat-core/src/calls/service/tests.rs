@@ -19,6 +19,7 @@ struct FakeBackend {
     submitted_pcm: Arc<Mutex<Vec<Vec<i16>>>>,
     submitted_video: Arc<Mutex<Vec<SubmittedVideo>>>,
     camera_updates: Arc<Mutex<Vec<(CallIdentity, bool)>>>,
+    watch_updates: Arc<Mutex<Vec<VideoWatch>>>,
     keyframe_requests: Arc<Mutex<Vec<(CallIdentity, u32)>>>,
     cleared: Arc<Mutex<Vec<(CallIdentity, u32)>>>,
     held_audio: Mutex<Option<oneshot::Receiver<()>>>,
@@ -44,6 +45,7 @@ impl FakeBackend {
                 submitted_pcm: Arc::new(Mutex::new(Vec::new())),
                 submitted_video: Arc::new(Mutex::new(Vec::new())),
                 camera_updates: Arc::new(Mutex::new(Vec::new())),
+                watch_updates: Arc::new(Mutex::new(Vec::new())),
                 keyframe_requests: Arc::new(Mutex::new(Vec::new())),
                 cleared: Arc::new(Mutex::new(Vec::new())),
                 held_audio: Mutex::new(None),
@@ -161,6 +163,14 @@ impl CallBackend for FakeBackend {
             .lock()
             .unwrap()
             .push((identity, enabled));
+        Box::pin(async { Ok(()) })
+    }
+    fn set_video_watch(
+        &self,
+        _identity: CallIdentity,
+        watch: VideoWatch,
+    ) -> BackendFuture<Result<()>> {
+        self.watch_updates.lock().unwrap().push(watch);
         Box::pin(async { Ok(()) })
     }
     fn send_video(&self, request: BackendVideoRequest) -> BackendFuture<Result<()>> {
@@ -1512,6 +1522,56 @@ async fn video_negotiation_camera_control_and_binary_frames_work_independently_o
         .await
         .unwrap();
     assert_eq!(backend.keyframe_requests.lock().unwrap().len(), 1);
+    // Watching: one track off, then all on; the backend gets the whole setting each time.
+    for (request_id, enabled, track_id, expected) in [
+        ("watch-off", false, Some(VIDEO_RECEIVE_TRACK_BASE), None),
+        ("watch-on", true, None, None),
+        (
+            "watch-audio",
+            false,
+            Some(AUDIO_RECEIVE_TRACK_BASE),
+            Some(CallErrorCode::InvalidRequest),
+        ),
+        (
+            "watch-gone",
+            false,
+            Some(VIDEO_RECEIVE_TRACK_BASE + 99),
+            Some(CallErrorCode::Stale),
+        ),
+    ] {
+        service
+            .command(
+                &owner.client_id,
+                CallCommand::Watch {
+                    request_id: request_id.into(),
+                    call_id: call.clone(),
+                    enabled,
+                    track_id,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(result(&mut owner, request_id).await.3, expected);
+        if expected.is_none() {
+            for _ in 0..50 {
+                if backend
+                    .watch_updates
+                    .lock()
+                    .unwrap()
+                    .last()
+                    .is_some_and(|watch| watch.watches(VIDEO_RECEIVE_TRACK_BASE) == enabled)
+                {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+            let updates = backend.watch_updates.lock().unwrap();
+            let latest = updates.last().unwrap();
+            assert_eq!(latest.watches(VIDEO_RECEIVE_TRACK_BASE), enabled);
+            assert!(latest.watches(VIDEO_RECEIVE_TRACK_BASE + 1));
+        }
+    }
+    assert_eq!(backend.watch_updates.lock().unwrap().len(), 2);
     // Toggle camera off bumps video send track generation to 2 without bumping audio.
     service
         .command(
@@ -1622,6 +1682,45 @@ async fn attach_media_replays_pre_attach_video_gop_and_requests_keyframe_on_gap(
         .send(Ok(BackendOutcome::Connected))
         .unwrap_or_else(|_| panic!("active operation"));
     state(&mut owner, CallState::Connected).await;
+
+    // While nobody watches, no frame is kept for the socket that attaches later, not even one
+    // that was on its way.
+    for (request_id, enabled) in [("unwatch", false), ("watch", true)] {
+        sink.video_frame(
+            VIDEO_RECEIVE_TRACK_BASE,
+            1,
+            CallVideoCodec::H265,
+            frame::FLAG_KEYFRAME | frame::FLAG_CODEC_CONFIG,
+            0,
+            0,
+            &[0, 0, 0, 1, 0x26, 0x01],
+        )
+        .await
+        .unwrap();
+        let cached = || {
+            let state = service.lock().unwrap();
+            state.call.as_ref().unwrap().cached_video_gops.len()
+        };
+        // The first frame is kept, the second comes while watching is off.
+        assert_eq!(cached(), usize::from(!enabled));
+        service
+            .command(
+                &owner.client_id,
+                CallCommand::Watch {
+                    request_id: request_id.into(),
+                    call_id: call.clone(),
+                    enabled,
+                    track_id: None,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            result(&mut owner, request_id).await.0,
+            CallCommandStatus::Accepted
+        );
+        assert_eq!(cached(), 0);
+    }
 
     // Deliver IDR + two P-frames BEFORE attach_media runs.
     sink.video_frame(
@@ -1847,4 +1946,21 @@ async fn direct_call_peer_status_emits_deduplicated_events_without_mutating_call
     let snap = service.current("a", "observer").await.unwrap();
     let view_json = serde_json::to_value(snap.current_call.unwrap()).unwrap();
     assert!(view_json.get("peerStatus").is_none());
+}
+
+#[test]
+fn video_watch_keeps_single_tracks_apart_from_the_rest() {
+    let mut watch = VideoWatch::default();
+    assert!(watch.watches(1) && watch.watches(2));
+    watch.set(Some(1), false);
+    assert!(!watch.watches(1) && watch.watches(2));
+    watch.set(Some(1), true);
+    assert_eq!(watch, VideoWatch::default());
+    // Off for all, on for one; later tracks are off too.
+    watch.set(Some(2), false);
+    watch.set(None, false);
+    watch.set(Some(1), true);
+    assert!(watch.watches(1) && !watch.watches(2) && !watch.watches(3));
+    watch.set(None, true);
+    assert_eq!(watch, VideoWatch::default());
 }

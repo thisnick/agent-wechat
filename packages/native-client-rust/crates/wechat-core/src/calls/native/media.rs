@@ -1380,6 +1380,15 @@ impl DirectMediaHost for Host<'_> {
     fn wants_peer_video(&self) -> bool {
         self.video.is_some_and(VideoRxBridge::has_receiver)
             && self.worker.peer_camera_on.load(Ordering::Acquire)
+            && self.worker.watches_track(VIDEO_RECEIVE_TRACK_BASE)
+    }
+    fn watches_video(&self, member: u16) -> bool {
+        self.worker.watches_track(
+            match self.video.and_then(|video| video.direct_peer_member) {
+                Some(_) => VIDEO_RECEIVE_TRACK_BASE,
+                None => VIDEO_RECEIVE_TRACK_BASE + u32::from(member),
+            },
+        )
     }
     fn receive_video(&self, frame: ReassembledVideoFrame) -> Result<()> {
         if let Some(video) = self.video {
