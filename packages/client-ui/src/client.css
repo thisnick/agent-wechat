@@ -93,8 +93,7 @@
   font-size: 11px;
   color: var(--muted);
 }
-.media-status button,
-.delivery button {
+.media-status button {
   color: var(--accent-ink);
   text-decoration: underline;
   margin-left: 7px;
@@ -647,18 +646,6 @@ input:focus-visible {
 .attachment-file small {
   font-size: 11px;
   color: var(--muted);
-}
-.attachment-job-actions {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-  font-size: 11px;
-  margin-top: 9px;
-  color: var(--muted);
-}
-.attachment-job-actions button {
-  color: var(--accent-ink);
 }
 .attachment-error {
   color: var(--accent-ink);
@@ -1375,7 +1362,9 @@ input:focus-visible {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .media-spinner {
+  .media-spinner,
+  .pending-ring.indeterminate,
+  .pending-ring.indeterminate > span {
     animation: none;
   }
   .quote-target .bubble {
@@ -1400,6 +1389,94 @@ input:focus-visible {
 }
 .message.own > .avatar {
   margin-top: 0;
+}
+/* A message being sent keeps its status where its time will be. */
+.pending-slot {
+  flex-shrink: 0;
+  display: flex;
+}
+.pending-slot button {
+  display: grid;
+  padding: 4px;
+  border-radius: 50%;
+}
+.pending-slot button[aria-disabled="true"] {
+  cursor: default;
+}
+.pending-ring {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: conic-gradient(
+    var(--accent) var(--progress, 25%),
+    color-mix(in srgb, var(--muted) 35%, transparent) 0
+  );
+}
+.pending-ring > span {
+  display: grid;
+  place-items: center;
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  background: var(--canvas);
+}
+.pending-ring .icon {
+  width: 11px;
+  height: 11px;
+}
+.pending-ring.indeterminate {
+  animation: media-spin 1s linear infinite;
+}
+.pending-ring.indeterminate > span {
+  animation: media-spin 1s linear infinite reverse;
+}
+.pending-mark {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin: 0 4px;
+  border-radius: 50%;
+  color: #fff;
+  background: #c8382f;
+  font: 700 12px/1 var(--font);
+}
+.pending-mark.uncertain {
+  background: #9a6408;
+}
+.pending-note {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 2px 12px;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: right;
+}
+.pending-note.failed > :first-child:not(.pending-actions) {
+  color: #b3261e;
+}
+.pending-note.uncertain > :first-child {
+  color: #8a5a06;
+}
+.dark .pending-note.failed > :first-child:not(.pending-actions) {
+  color: #ff8a80;
+}
+.dark .pending-note.uncertain > :first-child {
+  color: #e8b552;
+}
+.pending-actions {
+  display: flex;
+  gap: 12px;
+}
+.pending-actions button {
+  padding: 0;
+  color: var(--accent-ink);
 }
 .message-time {
   flex-shrink: 0;
@@ -1722,6 +1799,10 @@ input:focus-visible {
   overflow: hidden;
   border-radius: 6px;
   background: #0002;
+}
+.message .bubble.video-card {
+  max-width: min(380px, 100%);
+  grid-template-columns: minmax(0, auto);
 }
 .video-poster .media-preview {
   display: block;

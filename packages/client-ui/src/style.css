@@ -688,15 +688,6 @@ h1 {
   font-size: 10px;
   color: #8c8b8d;
 }
-.delivery {
-  font-size: 9px;
-  color: #939294;
-  text-align: right;
-  margin-top: 5px;
-}
-.delivery.warn {
-  color: #817d79;
-}
 .typing {
   font-size: 10px;
   color: #89888a;

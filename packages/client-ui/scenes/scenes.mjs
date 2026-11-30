@@ -84,6 +84,7 @@ export async function standardWorld(sim) {
 const composerFiles = {
   "afternoon-walk.jpg": "image/jpeg",
   "afternoon-walk.mp4": "video/mp4",
+  "launch-notes.txt": "text/plain",
 };
 async function stageComposerFiles(page, names) {
   await page.locator("input.attachment-input").setInputFiles(await Promise.all(names.map(async (name) => ({
@@ -91,6 +92,43 @@ async function stageComposerFiles(page, names) {
     mimeType: composerFiles[name],
     buffer: await readFile(new URL(`../../../docs/demo/gallery/fixtures/media/${name}`, import.meta.url)),
   }))));
+}
+
+/**
+ * Holds each send at a chosen state, in order, without passing it to the simulator,
+ * which finishes every send at once.
+ */
+async function holdSends(page, states) {
+  const sends = [];
+  const reply = (id) => {
+    const { media, state } = sends[Number(id)];
+    const common = { id, accountId: ACCOUNT.id, createdAt: "1700000900" };
+    return media
+      ? {
+          ...common, kind: "send", state: "running", phase: "uploading", attempts: 1, cancelRequested: false,
+          retryable: false, reason: null, assetId: null, sourceId: null, threadId: null, serverMessageId: null,
+          completedBytes: 0, totalBytes: null, result: {}, updatedAt: "1700000900", ...state,
+        }
+      : { ...common, destination: "sim_mei", state: "queued", clientId: "1", serverId: null, errorCode: null, ...state };
+  };
+  await page.route(/\/v1\/accounts\/[^/]+\/sends$/, (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    sends.push({ media: "kind" in route.request().postDataJSON(), state: states.shift() ?? {} });
+    return route.fulfill({ status: 202, json: reply(String(sends.length - 1)) });
+  });
+  await page.route(/\/v1\/accounts\/[^/]+\/(jobs|sends)\/\d+$/, (route) =>
+    route.fulfill({ json: reply(new URL(route.request().url()).pathname.split("/").at(-1)) }));
+}
+async function sendComposerFile(page, expect, name) {
+  const before = await page.locator("[data-media-state]").count();
+  await stageComposerFiles(page, [name]);
+  await page.locator("button.send-btn").click();
+  await expect(page.locator("[data-media-state]")).toHaveCount(before + 1);
+}
+async function sendComposerText(page, expect, text) {
+  await page.getByRole("textbox", { name: "Message" }).fill(text);
+  await page.locator("button.send-btn").click();
+  await expect(page.locator("[data-send-state]").filter({ hasText: text })).toBeVisible();
 }
 
 /** A row of the chat or contact list, found by the conversation's name rather than its preview text. */
@@ -372,6 +410,46 @@ export const scenes = [
       await expect(page.getByRole("tooltip")).toContainText("unchanged video file");
     },
   })),
+  {
+    name: "sending",
+    route: "chat",
+    description: "A text, a file and a photo being sent: the bubbles look as they will once sent, with a ring and a cancel button beside each.",
+    viewports: ["desktop", "narrow", "compact"],
+    setup: standardWorld,
+    target: (world) => ({ account: ACCOUNT.id, thread: world.mei }),
+    ready: async ({ page, expect }) => {
+      await expect(page.getByText("I booked the place near the station")).toBeVisible();
+    },
+    actions: async ({ page, expect }) => {
+      await expect(page.getByRole("button", { name: "Attach file" })).toBeEnabled();
+      await holdSends(page, [{}, { completedBytes: 20, totalBytes: 100 }, { completedBytes: 65, totalBytes: 100 }]);
+      await sendComposerText(page, expect, "See you at seven");
+      await sendComposerFile(page, expect, "launch-notes.txt");
+      await sendComposerFile(page, expect, "afternoon-walk.jpg");
+      await expect(page.locator(".message.own").getByRole("button", { name: "Cancel" })).toHaveCount(3);
+      await expect(page.getByRole("progressbar", { name: "Sending" }).last()).toHaveAttribute("aria-valuenow", "65");
+    },
+  },
+  {
+    name: "sending-problems",
+    route: "chat",
+    description: "A text and a photo WeChat may have received, and a failed file, the only one that offers Retry.",
+    viewports: ["desktop", "narrow", "compact"],
+    setup: standardWorld,
+    target: (world) => ({ account: ACCOUNT.id, thread: world.mei }),
+    ready: async ({ page, expect }) => {
+      await expect(page.getByText("I booked the place near the station")).toBeVisible();
+    },
+    actions: async ({ page, expect }) => {
+      await expect(page.getByRole("button", { name: "Attach file" })).toBeEnabled();
+      await holdSends(page, [{ state: "needs_review" }, { state: "failed", retryable: true }, { state: "needs_review" }]);
+      await sendComposerText(page, expect, "See you at seven");
+      await sendComposerFile(page, expect, "launch-notes.txt");
+      await sendComposerFile(page, expect, "afternoon-walk.jpg");
+      await expect(page.getByText("Check the conversation before sending again")).toHaveCount(2);
+      await expect(page.getByRole("button", { name: "Retry" })).toHaveCount(1);
+    },
+  },
   {
     name: "group-chat",
     route: "chat",

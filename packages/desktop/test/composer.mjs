@@ -65,9 +65,9 @@ export async function composerAcceptance({ script, until, sentTexts, queueNextSe
   assert.equal(sentTexts[0].text, "Committed text");
   console.log("Composer: native/ref composition guards, WebKit end-before-Enter, Shift+Enter, repeat suppression, IME Escape and blur recovery passed");
 
-  const buttons = (state) => `return [...document.querySelectorAll('article[data-send-state=${state}] button')].map(button=>button.textContent)`;
+  const buttons = (state) => `return [...document.querySelectorAll('article[data-send-state=${state}] button')].map(button=>button.getAttribute("aria-label")||button.textContent)`;
   const action = (state, label) => script(`
-    [...document.querySelectorAll('article[data-send-state=${state}] button')].find(button=>button.textContent===${JSON.stringify(label)}).click();return true;
+    [...document.querySelectorAll('article[data-send-state=${state}] button')].find(button=>(button.getAttribute("aria-label")||button.textContent)===${JSON.stringify(label)}).click();return true;
   `);
   await until(buttons("uncertain"), (labels) => labels.includes("Dismiss"));
   assert.deepEqual(await script(buttons("uncertain")), ["Check status", "Dismiss"]);
@@ -82,12 +82,10 @@ export async function composerAcceptance({ script, until, sentTexts, queueNextSe
   await draft("Queued text");
   await key({ key: "Enter", keyCode: 13 });
   await until(buttons("queued"), (labels) => labels.includes("Cancel"));
-  assert.deepEqual(await script(buttons("queued")), ["Check status", "Cancel"]);
+  assert.deepEqual(await script(buttons("queued")), ["Cancel"]);
   await action("queued", "Cancel");
-  await until(buttons("cancelled"), (labels) => labels.includes("Dismiss"));
+  await until("return document.querySelectorAll('article[data-send-state]').length", (count) => count === 0);
   assert.equal(cancelledSends(), 1, "Cancel reaches the existing send intent");
   assert.equal(sentTexts.length, 2, "Cancel never creates a replacement send");
-  await action("cancelled", "Dismiss");
-  await until("return document.querySelectorAll('article[data-send-state]').length", (count) => count === 0);
-  console.log("Pending sends: uncertain dismissal and reload recovery, queued cancellation and confirmed cancellation dismissal passed");
+  console.log("Pending sends: uncertain dismissal and reload recovery, queued cancellation and removal once cancelled passed");
 }
