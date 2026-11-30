@@ -32,6 +32,9 @@ fn checksum(data: &[u8], big: bool, mut sum: [u32; 2]) -> [u32; 2] {
 }
 struct Published {
     frame: u32,
+    /// Frames a checkpoint has copied into the database. SQLite keeps this after
+    /// the index header and outside its checksum.
+    backfilled: u32,
     pages: u32,
     checksum: [u32; 2],
     salt: Vec<u8>,
@@ -42,6 +45,13 @@ impl Published {
     /// Whether this index was written for the log generation with this header.
     fn describes(&self, page: u32, big: bool, salt: &[u8]) -> bool {
         self.page_size == page && self.big == big && self.salt == salt
+    }
+    /// Whether the database already holds every commit this index published. A
+    /// checkpoint that copies the last frame sets the database to the index's
+    /// size before it records the frames as copied, so both must agree.
+    fn checkpointed_into(&self, database: &Member) -> bool {
+        self.backfilled == self.frame
+            && database.length == u64::from(self.pages) * u64::from(self.page_size)
     }
 }
 const WAL_INDEX_VERSION: u32 = 3007000;
@@ -68,8 +78,8 @@ fn index(member: &Member) -> Result<Option<Published>> {
         member.length >= 32768 && member.length.is_multiple_of(32768),
         "unrecognized database WAL index; existing files preserved"
     );
-    let data = bytes(member, 0, 96)?;
-    if data.iter().all(|byte| *byte == 0) {
+    let data = bytes(member, 0, 100)?;
+    if data[..96].iter().all(|byte| *byte == 0) {
         return Ok(None);
     }
     ensure!(
@@ -87,6 +97,7 @@ fn index(member: &Member) -> Result<Option<Published>> {
     let size = u16::from_ne_bytes(data[14..16].try_into().unwrap());
     Ok(Some(Published {
         frame: native(&data[16..]),
+        backfilled: native(&data[96..]),
         pages: native(&data[20..]),
         checksum: [native(&data[24..]), native(&data[28..])],
         salt: data[32..40].to_vec(),
@@ -100,7 +111,8 @@ fn index(member: &Member) -> Result<Option<Published>> {
 /// has opened yet.
 pub(super) fn validate(family: &Family) -> Result<bool> {
     let mut retain = false;
-    if let Some(journal) = family.0.get("-journal").filter(|m| m.length > 0) {
+    let journal = family.0.get("-journal").filter(|m| m.length > 0);
+    if let Some(journal) = journal {
         // A copied super-journal can name files outside the copy. Store writes
         // never ATTACH databases, so preserve/refuse that unrecognized form.
         if journal.length >= 16 {
@@ -118,8 +130,17 @@ pub(super) fn validate(family: &Family) -> Result<bool> {
         retain = true;
     }
     let Some(wal) = family.0.get("-wal").filter(|m| m.length > 0) else {
+        // A connection that keeps the log on close (SQLITE_FCNTL_PERSIST_WAL)
+        // and limits its size checkpoints the log and truncates it to 0 bytes,
+        // but leaves the index naming the last frame. The log then holds nothing
+        // to lose: SQLite discards that index when the first connection opens,
+        // and a copy would hold no commit the database lacks. Otherwise the
+        // missing log may have held commits. A rollback journal would change the
+        // database that the index is compared with.
+        let database = family.0.get("").filter(|_| journal.is_none());
         ensure!(
-            published.as_ref().is_none_or(|i| i.frame == 0),
+            published.as_ref().is_none_or(|index| index.frame == 0
+                || database.is_some_and(|main| index.checkpointed_into(main))),
             "database WAL index references a missing log; existing files preserved"
         );
         return Ok(retain);

@@ -797,6 +797,8 @@ A socket-level failure uses `call.error`:
 Error codes are `invalid_request`, `busy`, `already_claimed`, `offer_expired`,
 `not_owner`, `unsupported`, `media_not_ready`, `outcome_unknown`, `capacity`,
 `stale`, `forbidden` and `closed`. Lost replies do not authorize automatic retry.
+On the media socket, `capacity` means outgoing audio arrived
+[faster than it plays](../calls-media/#pace-outgoing-audio).
 
 :::note[Good to know]
 Reconnecting does not reclaim ownership. Control messages are limited to 16 KiB.

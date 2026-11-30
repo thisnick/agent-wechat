@@ -789,6 +789,47 @@ async fn ending_transport_still_rejects_foreign_frames_and_revoked_authority() {
 }
 
 #[tokio::test]
+async fn pcm_sent_while_a_call_is_ending_never_fills_the_output_queue() {
+    let (backend, mut attempts) = FakeBackend::new();
+    let service = Arc::new(CallService::new(backend.clone()));
+    let mut owner = ready(&service, "a", "owner").await;
+    let (_, call, token) = connected_call(&service, &mut attempts, &mut owner).await;
+    let media = service
+        .attach_media("a", "owner", &call, &owner.client_id, &token)
+        .await
+        .unwrap();
+    service.start_media_audio(&media.id, 1, 1).await.unwrap();
+    service
+        .command(
+            &owner.client_id,
+            CallCommand::Hangup {
+                request_id: "held-hangup".into(),
+                call_id: call,
+                expected_revision: 2,
+            },
+        )
+        .await
+        .unwrap();
+    let stop = next_attempt(&mut attempts).await;
+    // Over 16 seconds of audio, twice what the queue holds.
+    for _ in 0..8 {
+        let pending = service
+            .submit_pcm(&media.id, 1, 1, &[0; frame::MAX_AUDIO_PAYLOAD_BYTES])
+            .await
+            .unwrap();
+        assert_eq!(pending, 0);
+    }
+    assert!(service
+        .submit_pcm(&media.id, 1, 2, &[0; 640])
+        .await
+        .is_err());
+    service.validate_media(&media.id).await.unwrap();
+    service.validate_control(&owner.client_id).await.unwrap();
+    assert!(backend.submitted_pcm.lock().unwrap().is_empty());
+    drop(stop);
+}
+
+#[tokio::test]
 async fn recovered_unknown_calls_block_all_accounts_without_fabricating_an_owner_or_sending() {
     let (backend, mut attempts) = FakeBackend::new();
     let service = Arc::new(CallService::new(backend.clone()));

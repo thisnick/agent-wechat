@@ -986,6 +986,103 @@ async fn binary_wxcm_limits_tracks_and_generations_are_checked_before_audio_admi
 }
 
 #[tokio::test]
+async fn pcm_sent_faster_than_it_plays_reports_capacity_before_the_sockets_close() {
+    let f = Fixture::new(true).await;
+    let mut observer = f.socket("/v1/accounts/one/calls/socket", OWNER).await;
+    json_event(&mut observer).await;
+    let mut control = f.socket("/v1/accounts/one/calls/socket", OWNER).await;
+    let hello = json_event(&mut control).await;
+    ready(&mut control, "ready").await;
+    command(&mut control, json!({"type":"call.dial","requestId":"dial","target":{"kind":"direct","contactId":"synthetic-peer"},"callType":"voice"})).await;
+    let owner = until(&mut control, |event| {
+        event["type"] == "command.result" && event["requestId"] == "dial"
+    })
+    .await;
+    until(&mut control, |event| {
+        event["type"] == "call.state" && event["call"]["state"] == "connected"
+    })
+    .await;
+    let path = format!(
+        "/v1/accounts/one/calls/{}/media",
+        owner["callId"].as_str().unwrap()
+    );
+    let mut media = f.socket(&path, OWNER).await;
+    command(&mut media, json!({"type":"media.attach","supportedProtocolVersions":[CALL_PROTOCOL_VERSION],"clientId":hello["clientId"],"ownerToken":owner["ownerToken"]})).await;
+    assert_eq!(json_event(&mut media).await["type"], "media.ready");
+    command(
+        &mut media,
+        json!({"type":"track.start","trackId":1,"generation":1}),
+    )
+    .await;
+
+    // Detaching the owner clears queued audio in the backend. Hold that step so
+    // an error reported only after it would arrive once the hold has timed out.
+    let (release_clear, clear_gate) = tokio::sync::oneshot::channel();
+    *f.backend.held_clear.lock().unwrap() = Some(clear_gate);
+    let (mut send, mut receive) = media.split();
+    // The queue holds eight seconds (256,000 bytes), so the fourth chunk
+    // overflows. The rest is still unread when the daemon closes.
+    let producer = tokio::spawn(async move {
+        for _ in 0..64 {
+            let chunk = audio_chunk(&vec![0; MAX_AUDIO_PAYLOAD_BYTES], 1);
+            if send.send(chunk).await.is_err() {
+                break;
+            }
+        }
+        send
+    });
+    let error = timeout(Duration::from_secs(5), async {
+        loop {
+            match receive.next().await.unwrap().unwrap() {
+                ClientMessage::Text(text) => {
+                    break serde_json::from_str::<Value>(&text).unwrap();
+                }
+                ClientMessage::Binary(_) | ClientMessage::Ping(_) | ClientMessage::Pong(_) => {}
+                other => panic!("media closed without an error: {other:?}"),
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(error, json!({"type":"call.error","code":"capacity"}));
+    release_clear
+        .send(())
+        .expect("the error waited for the detach");
+    let closed = timeout(Duration::from_secs(5), async {
+        loop {
+            match receive.next().await {
+                Some(Ok(
+                    ClientMessage::Binary(_) | ClientMessage::Ping(_) | ClientMessage::Pong(_),
+                )) => {}
+                other => break other,
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert!(
+        matches!(closed, Some(Ok(ClientMessage::Close(_)))),
+        "{closed:?}"
+    );
+    // The owner loses its control socket as well, and its call stops.
+    timeout(Duration::from_secs(5), async {
+        while let Some(Ok(message)) = control.next().await {
+            if matches!(message, ClientMessage::Close(_)) {
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    until(&mut observer, |event| {
+        event["type"] == "call.state"
+            && matches!(event["call"]["state"].as_str(), Some("uncertain" | "ended"))
+    })
+    .await;
+    drop(producer.await.unwrap());
+}
+
+#[tokio::test]
 async fn call_socket_tickets_are_single_use_scoped_and_revoked_with_bearer() {
     use axum::{body::Body, http::Request};
     use http_body_util::BodyExt;
