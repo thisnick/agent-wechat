@@ -472,3 +472,18 @@ test("a cancellation answered after close doesn't write stored receipts", async 
   await cancelling;
   assert.equal(saved.read().length, 1);
 });
+test("a refused retry shows why, and the send's current state", async (t) => {
+  let current = { ...job("failed"), retryable: true };
+  const { outbox } = withReceipt(t, { job: current }, {
+    client: {
+      job: async () => current,
+      retryJob: async () => {
+        current = { ...current, retryable: false };
+        throw new NativeApiError(409, "media_retry_unavailable");
+      },
+    },
+  });
+  await outbox.retry("k");
+  assert.equal(outbox.snapshot()[0].job.retryable, false);
+  assert.ok(outbox.snapshot()[0].error);
+});

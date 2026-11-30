@@ -68,7 +68,11 @@ function PendingSlot({ status }: { status: PendingStatus }) {
       <span>{cancel && <Icon name="close" />}</span>
     </span>
   );
-  const label = cancelling ? t("media.cancelling") : t("media.cancel");
+  const label = cancelling
+    ? t("media.cancelling")
+    : cancel
+      ? t("media.cancel")
+      : t("media.sending");
   return (
     <span className="pending-slot">
       <span

@@ -389,9 +389,12 @@ export class MediaOutbox {
     try {
       this.accept(key, await this.client.retryJob(this.account, item.job.id));
       void this.watch(key);
-    } catch {
+    } catch (error) {
       // The hub may have started it and the answer was lost; asking never resends.
       await this.check(key);
+      const current = this.value.find((entry) => entry.key === key);
+      if (refused(error) && current?.job?.state === "failed")
+        this.update(key, { error: readableError(error) });
     }
   }
 }
