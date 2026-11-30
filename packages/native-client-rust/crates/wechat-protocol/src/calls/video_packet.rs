@@ -17,12 +17,12 @@ pub const DEFAULT_RSM_CHUNK_BYTES: usize = 1100;
 /// Default wire orientation code (`2` = upright 0° in `EncFecHeader` byte 13 bits 7..5).
 pub const DEFAULT_RSM_ORIENTATION: u8 = 2;
 const MAX_ACTIVE_ASSEMBLIES: usize = 8;
-/// How long an incomplete frame is kept, measured in sender time against newer frames that
-/// complete after it, before it is abandoned. Retransmissions and a keyframe's paced bursts
+/// How long an incomplete frame is kept, or an absent frame waited for, measured in sender time
+/// against newer frames that complete after it, before it is abandoned. Retransmissions and a keyframe's paced bursts
 /// arrive within this window. The official receiver uses about 500 ms at 15 fps (bounded
 /// to 300..=1000 ms).
 const INCOMPLETE_FRAME_HOLD_MS: u32 = 500;
-/// Completed frames that may wait behind an incomplete older frame before it is evicted.
+/// Completed frames that may wait behind an incomplete or absent older frame before it is evicted.
 const MAX_READY_FRAMES: usize = 20;
 const MAX_FRAGMENTS_PER_FRAME: usize = 512;
 /// Senders pace a large frame's packets over several bursts and stamp each burst with
@@ -1053,15 +1053,7 @@ pub fn parse_rsm_packet_header(packet: &[u8]) -> Result<RsmPacketHeader> {
             pos += 2;
         }
         if ext_mask & 0x0010 != 0 && !is_iframe && pos < ext_len {
-            let b = ext[pos];
-            let num_entries = usize::from(b & 0x3f);
-            let bits_per_entry = usize::from(b >> 6) + 1;
-            let bit_bytes = if num_entries == 0 {
-                0
-            } else {
-                (num_entries * bits_per_entry).div_ceil(8)
-            };
-            pos = pos.saturating_add(1 + bit_bytes);
+            pos = pos.saturating_add(1 + reference_list_bytes(ext[pos]));
         }
         if ext_mask & 0x0020 != 0 && pos < ext_len {
             let b = ext[pos];
@@ -1129,6 +1121,92 @@ pub fn parse_rsm_packet_header(packet: &[u8]) -> Result<RsmPacketHeader> {
         slice_len_hi,
         payload_offset,
     })
+}
+
+/// Length of the packed reference deltas that follow `descriptor` (count and width in bits).
+fn reference_list_bytes(descriptor: u8) -> usize {
+    let count = usize::from(descriptor >> 6) + 1;
+    let width = usize::from(descriptor & 0x3f);
+    (count * width).div_ceil(8)
+}
+
+/// Which earlier frames a frame needs, as far as its header says.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct FrameReferences {
+    /// Temporal layer, if the sender marks the frame as layered.
+    layer: Option<u8>,
+    /// How many frames back each frame it needs is, in the first `count` entries.
+    deltas: [u32; 4],
+    /// `0` when the header has no usable list.
+    count: usize,
+}
+
+impl FrameReferences {
+    /// Read the layer and reference list of a kind-3 packet.
+    fn parse(packet: &[u8], is_iframe: bool) -> Self {
+        let mut references = Self::default();
+        let Some(hdr) = packet.get(3..).filter(|hdr| hdr.len() >= 21) else {
+            return references;
+        };
+        if hdr[15] & 0x08 != 0 {
+            references.layer = Some((hdr[13] >> 2) & 0x03);
+        }
+        if !is_iframe {
+            references.read_list(&hdr[20..]);
+        }
+        references
+    }
+
+    /// Read the list of an extension that starts with its length.
+    fn read_list(&mut self, ext: &[u8]) -> Option<()> {
+        let ext = ext.get(1..=usize::from(*ext.first()?))?;
+        let mask = u16::from_be_bytes([*ext.first()?, *ext.get(1)?]);
+        if mask & 0x0010 == 0 {
+            return None;
+        }
+        let before_list = 2 + 2 * (mask & 0x0007).count_ones() as usize;
+        let (&descriptor, list) = ext.get(before_list..)?.split_first()?;
+        let list = list.get(..reference_list_bytes(descriptor))?;
+        let width = u32::from(descriptor & 0x3f);
+        if !(1..=16).contains(&width) {
+            return None;
+        }
+        let packed = list
+            .iter()
+            .rev()
+            .fold(0u64, |packed, &byte| (packed << 8) | u64::from(byte));
+        let count = usize::from(descriptor >> 6) + 1;
+        let mut deltas = [0; 4];
+        for (i, delta) in deltas.iter_mut().take(count).enumerate() {
+            *delta = ((packed >> (width * i as u32)) & ((1 << width) - 1)) as u32;
+        }
+        // A frame needs earlier ones only.
+        if deltas[..count]
+            .iter()
+            .all(|delta| (1..0x8000).contains(delta))
+        {
+            (self.deltas, self.count) = (deltas, count);
+        }
+        Some(())
+    }
+
+    /// Add what another packet of the same frame says.
+    fn merge(&mut self, other: Self) {
+        self.layer = self.layer.max(other.layer);
+        if self.count == 0 {
+            (self.deltas, self.count) = (other.deltas, other.count);
+        }
+    }
+
+    fn is_layer0(&self) -> bool {
+        self.layer.unwrap_or(0) == 0
+    }
+
+    fn listed(&self, frame_index: u32) -> impl Iterator<Item = u32> + '_ {
+        self.deltas[..self.count]
+            .iter()
+            .map(move |delta| frame_index.wrapping_sub(*delta) & 0xffff)
+    }
 }
 
 /// Stateful MP/iLink kind-3 RSM video packetizer (zero-FEC uncoded `x = 1, r = 0, y = 0`).
@@ -1359,7 +1437,8 @@ pub struct ReassembledVideoFrame {
     pub timestamp_ms: u32,
     /// Raw 3-bit orientation code from `EncFecHeader` byte 13 bits 7..5 (`0..=7`).
     pub orientation: u8,
-    /// True when an older incomplete frame was evicted before or alongside this frame.
+    /// True when a frame this one needs, or may need, was lost. A keyframe needs none; there it
+    /// says that an older frame was given up.
     pub prior_frames_dropped: bool,
     /// True when one or more missing UDP fragments were recovered via Reed-Solomon FEC.
     pub fec_recovered: bool,
@@ -1389,6 +1468,7 @@ struct PendingAssembly {
     timestamp_ms: u32,
     orientation: u8,
     is_iframe: bool,
+    references: FrameReferences,
     frame_count: u8,
     x_groups: usize,
     y_groups: usize,
@@ -1522,10 +1602,39 @@ impl PendingAssembly {
     }
 }
 
+struct ReadyFrame {
+    frame: ReassembledVideoFrame,
+    references: FrameReferences,
+}
+
+/// What a completed frame's missing predecessors mean for it.
+enum ReferenceCheck {
+    /// It needs none of them.
+    Intact,
+    /// It needs one that may still arrive.
+    Wait,
+    /// It needs one that is lost.
+    Lost,
+    /// It needs one that is lost and is above the layers other frames need.
+    Skip,
+}
+
 #[derive(Default)]
 struct StreamReassembler {
     active: BTreeMap<u32, PendingAssembly>,
-    ready: BTreeMap<u32, ReassembledVideoFrame>,
+    ready: BTreeMap<u32, ReadyFrame>,
+    /// Frames of which no packet has arrived though a newer frame's has, with the timestamp of
+    /// that newer packet.
+    absent: BTreeMap<u32, u32>,
+    /// Frames passed on, oldest first.
+    emitted: std::collections::VecDeque<u32>,
+    last_layer0: Option<u32>,
+    /// A frame above layer 0 was seen, and no two layer 0 frames in a row since. Some senders mark
+    /// every frame as layered and put all of them in layer 0.
+    layered: bool,
+    /// Frames above layer 0 without a list are skipped until the next layer 0 frame.
+    wait_layer0: bool,
+    skipped_in_a_row: u32,
     last_completed: Option<u32>,
     last_timestamp_ms: Option<u32>,
     arrival_counter: u64,
@@ -1538,6 +1647,23 @@ struct StreamReassembler {
 
 /// Emitted frames remembered for late-packet matching.
 const RECENT_EMITTED_FRAMES: usize = 64;
+
+/// Emitted frames remembered for reference checks.
+const REFERENCE_WINDOW_FRAMES: usize = 128;
+
+/// Larger frame index gaps are not waited for.
+const MAX_ABSENT_WAIT_GAP: u32 = 3;
+
+/// Frames skipped in a row before a keyframe is needed instead.
+const MAX_SKIPPED_IN_A_ROW: u32 = 16;
+
+/// Absent frames waited for at once.
+const MAX_ABSENT_FRAMES: usize = 64;
+
+/// How far `later` is ahead of `earlier` in 16-bit modular frame order.
+fn frame_gap(earlier: u32, later: u32) -> u32 {
+    later.wrapping_sub(earlier) & 0xffff
+}
 
 /// Returns `true` when `earlier` is strictly older than `later` in 16-bit modular frame order.
 fn is_frame_older(earlier: u32, later: u32) -> bool {
@@ -1646,32 +1772,197 @@ impl StreamReassembler {
     }
 
     fn pop_next_ready(&mut self) -> Option<ReassembledVideoFrame> {
-        let next_ready = oldest_frame_key(&self.ready)?;
-        if self
-            .active
-            .keys()
-            .any(|&active_idx| is_frame_older(active_idx, next_ready))
-        {
-            return None;
-        }
-        let mut frame = self.ready.remove(&next_ready)?;
-        if self.recent_emitted.len() >= RECENT_EMITTED_FRAMES {
-            self.recent_emitted.pop_front();
-        }
-        self.recent_emitted
-            .push_back((next_ready, frame.timestamp_ms));
-        self.last_completed = Some(next_ready);
-        self.last_timestamp_ms = Some(frame.timestamp_ms);
-        let had_prior_drop = self
-            .pending_drops
-            .iter()
-            .any(|&d| d == next_ready || is_frame_older(d, next_ready));
-        if had_prior_drop {
-            frame.prior_frames_dropped = true;
+        loop {
+            let next_ready = oldest_frame_key(&self.ready)?;
+            if self
+                .active
+                .keys()
+                .any(|&active_idx| is_frame_older(active_idx, next_ready))
+            {
+                return None;
+            }
+            let check = self.check_references(next_ready, &self.ready[&next_ready]);
+            if matches!(check, ReferenceCheck::Wait) {
+                return None;
+            }
+            let ReadyFrame {
+                mut frame,
+                references,
+            } = self.ready.remove(&next_ready)?;
+            if self.recent_emitted.len() >= RECENT_EMITTED_FRAMES {
+                self.recent_emitted.pop_front();
+            }
+            self.recent_emitted
+                .push_back((next_ready, frame.timestamp_ms));
+            self.last_completed = Some(next_ready);
+            self.last_timestamp_ms = Some(frame.timestamp_ms);
+            // Older frames would be out of order from here on.
+            self.absent
+                .retain(|&idx, _| is_frame_older(next_ready, idx));
+            let had_prior_drop = self.had_drop_before(next_ready);
             self.pending_drops
                 .retain(|&d| is_frame_older(next_ready, d));
+            if matches!(check, ReferenceCheck::Skip) {
+                self.wait_layer0 |= references.count == 0;
+                self.skipped_in_a_row += 1;
+                continue;
+            }
+            self.skipped_in_a_row = 0;
+            frame.prior_frames_dropped = if frame.is_keyframe {
+                had_prior_drop
+            } else {
+                matches!(check, ReferenceCheck::Lost)
+            };
+            if matches!(check, ReferenceCheck::Lost) {
+                self.wait_layer0 = false;
+            }
+            let restarted = frame.is_keyframe
+                && self
+                    .emitted
+                    .back()
+                    .is_some_and(|last| frame_gap(next_ready, *last) < 0x8000);
+            if restarted {
+                // The index went back, so whatever does not follow is from before the restart.
+                let follows = |idx: u32| (1..256).contains(&frame_gap(next_ready, idx));
+                self.active.retain(|&idx, _| follows(idx));
+                self.ready.retain(|&idx, _| follows(idx));
+                self.absent.retain(|&idx, _| follows(idx));
+                self.pending_drops.retain(|&idx| follows(idx));
+                self.emitted.clear();
+            }
+            if frame.is_keyframe || references.is_layer0() {
+                let in_a_row = self
+                    .last_layer0
+                    .is_some_and(|last| frame_gap(last, next_ready) == 1);
+                self.layered &= frame.is_keyframe || !in_a_row;
+                self.last_layer0 = Some(next_ready);
+                self.wait_layer0 = false;
+            }
+            if self.emitted.len() >= REFERENCE_WINDOW_FRAMES {
+                self.emitted.pop_front();
+            }
+            self.emitted.push_back(next_ready);
+            return Some(frame);
         }
-        Some(frame)
+    }
+
+    fn had_drop_before(&self, frame_idx: u32) -> bool {
+        self.pending_drops
+            .iter()
+            .any(|&d| d == frame_idx || is_frame_older(d, frame_idx))
+    }
+
+    /// Whether the oldest completed frame needs a frame that has not been passed on.
+    ///
+    /// A reference list names what the frame needs. Without one, the layers tell, as official
+    /// receivers judge them: a frame of layer 0 or 1 is fine if the last layer 0 frame passed on
+    /// is close enough, and one above needs the frame before it. In a stream without layers every
+    /// frame needs the one before it.
+    fn check_references(&self, frame_idx: u32, ready: &ReadyFrame) -> ReferenceCheck {
+        let references = &ready.references;
+        if ready.frame.is_keyframe {
+            return ReferenceCheck::Intact;
+        }
+        if self.pending_drops.contains(&frame_idx) {
+            return ReferenceCheck::Lost;
+        }
+        let (Some(&first), Some(&last)) = (self.emitted.front(), self.emitted.back()) else {
+            return if self.had_drop_before(frame_idx) {
+                ReferenceCheck::Lost
+            } else {
+                ReferenceCheck::Intact
+            };
+        };
+        let gap = frame_gap(last, frame_idx);
+        let above_layer1 = references.layer.is_some_and(|layer| layer > 1);
+        let lost = if above_layer1 && self.skipped_in_a_row < MAX_SKIPPED_IN_A_ROW {
+            ReferenceCheck::Skip
+        } else {
+            ReferenceCheck::Lost
+        };
+        let may_arrive = if references.count > 0 {
+            // What came before the oldest frame remembered is unknown.
+            let missing = || {
+                references
+                    .listed(frame_idx)
+                    .filter(|idx| !self.emitted.contains(idx) && !is_frame_older(*idx, first))
+            };
+            if missing().next().is_none() {
+                return ReferenceCheck::Intact;
+            }
+            missing().all(|idx| self.absent.contains_key(&idx))
+        } else {
+            if self.wait_layer0 && !references.is_layer0() {
+                return if self.skipped_in_a_row < MAX_SKIPPED_IN_A_ROW {
+                    ReferenceCheck::Skip
+                } else {
+                    ReferenceCheck::Lost
+                };
+            }
+            let layer0_distance = self.last_layer0.map(|idx| frame_gap(idx, frame_idx));
+            let intact = match references.layer {
+                _ if gap == 1 => true,
+                Some(0) if self.layered => layer0_distance.is_some_and(|d| d <= 4),
+                Some(1) => layer0_distance.is_some_and(|d| d <= 2),
+                _ => false,
+            };
+            if intact {
+                return ReferenceCheck::Intact;
+            }
+            if above_layer1 {
+                self.absent
+                    .contains_key(&(frame_idx.wrapping_sub(1) & 0xffff))
+            } else {
+                !self.had_drop_before(frame_idx)
+                    && self
+                        .absent
+                        .keys()
+                        .any(|&idx| is_frame_older(idx, frame_idx))
+            }
+        };
+        if may_arrive && gap <= MAX_ABSENT_WAIT_GAP {
+            ReferenceCheck::Wait
+        } else {
+            lost
+        }
+    }
+
+    /// Note the first packet of a frame, and which frames right before it have none yet.
+    fn note_first_packet(&mut self, frame_idx: u32, timestamp_ms: u32) {
+        self.absent.remove(&frame_idx);
+        let before = self
+            .last_completed
+            .iter()
+            .chain(self.active.keys())
+            .chain(self.ready.keys())
+            .chain(self.absent.keys())
+            .chain(&self.pending_drops)
+            .filter(|idx| is_frame_older(**idx, frame_idx))
+            .map(|idx| frame_gap(*idx, frame_idx))
+            .min();
+        if let Some(gap) = before.filter(|gap| *gap <= MAX_ABSENT_WAIT_GAP) {
+            for back in 1..gap {
+                if self.absent.len() >= MAX_ABSENT_FRAMES {
+                    break;
+                }
+                self.absent
+                    .insert(frame_idx.wrapping_sub(back) & 0xffff, timestamp_ms);
+            }
+        }
+    }
+
+    /// Forget everything about the frames before an encoder restart.
+    fn restart(&mut self) {
+        self.active.clear();
+        self.ready.clear();
+        self.absent.clear();
+        self.emitted.clear();
+        self.last_layer0 = None;
+        self.layered = false;
+        self.wait_layer0 = false;
+        self.skipped_in_a_row = 0;
+        self.last_completed = None;
+        self.pending_drops.clear();
     }
 
     fn ingest_stream(
@@ -1764,10 +2055,7 @@ impl StreamReassembler {
             let lag = last.wrapping_sub(full_frame_idx) & 0xffff;
             if lag < 256 {
                 if encoder_reset {
-                    self.active.clear();
-                    self.ready.clear();
-                    self.last_completed = None;
-                    self.pending_drops.clear();
+                    self.restart();
                 } else {
                     return Ok(self
                         .pop_next_ready()
@@ -1776,6 +2064,7 @@ impl StreamReassembler {
             }
         }
         if let Some(existing_ready) = self.ready.get(&full_frame_idx) {
+            let existing_ready = &existing_ready.frame;
             if same_paced_frame(existing_ready.timestamp_ms, timestamp_ms) {
                 return Ok(self
                     .pop_next_ready()
@@ -1786,10 +2075,7 @@ impl StreamReassembler {
                 && timestamp_ms < 1000
                 && existing_ready.timestamp_ms.saturating_sub(timestamp_ms) > 5000;
             if is_iframe && (newer || low_idx_reset) {
-                self.active.clear();
-                self.ready.clear();
-                self.last_completed = None;
-                self.pending_drops.clear();
+                self.restart();
             } else {
                 return Ok(self
                     .pop_next_ready()
@@ -1802,26 +2088,26 @@ impl StreamReassembler {
                 && full_frame_idx <= 4
                 && timestamp_ms < 1000
                 && self.ready.iter().any(|(&ridx, rf)| {
-                    ridx > 32 && rf.timestamp_ms.saturating_sub(timestamp_ms) > 5000
+                    ridx > 32 && rf.frame.timestamp_ms.saturating_sub(timestamp_ms) > 5000
                 });
             if ready_low_idx_reset {
-                self.active.clear();
-                self.ready.clear();
-                self.last_completed = None;
-                self.pending_drops.clear();
+                self.restart();
             } else if self.pending_drops.contains(&full_frame_idx) {
                 return Ok(self
                     .pop_next_ready()
                     .map_or(RsmIngestOutcome::Pending, RsmIngestOutcome::Frame));
-            } else if self.ready.iter().any(|(&ridx, ready)| {
-                is_frame_older(full_frame_idx, ridx)
-                    && held_too_long(timestamp_ms, ready.timestamp_ms)
-            }) {
+            } else if !self.absent.contains_key(&full_frame_idx)
+                && self.ready.iter().any(|(&ridx, ready)| {
+                    is_frame_older(full_frame_idx, ridx)
+                        && held_too_long(timestamp_ms, ready.frame.timestamp_ms)
+                })
+            {
                 self.record_drop(full_frame_idx);
                 return Ok(self
                     .pop_next_ready()
                     .map_or(RsmIngestOutcome::Pending, RsmIngestOutcome::Frame));
             }
+            self.note_first_packet(full_frame_idx, timestamp_ms);
         }
 
         let mut dropped = false;
@@ -1862,6 +2148,7 @@ impl StreamReassembler {
                 timestamp_ms,
                 orientation,
                 is_iframe,
+                references: FrameReferences::default(),
                 frame_count,
                 x_groups,
                 y_groups,
@@ -1910,6 +2197,9 @@ impl StreamReassembler {
             entry.group_r[group_idx_x] = Some(r_full);
         }
         entry.is_iframe |= is_iframe;
+        entry
+            .references
+            .merge(FrameReferences::parse(packet, is_iframe));
         entry.y_groups = entry.y_groups.max(y_groups);
         entry.frame_count = entry.frame_count.max(frame_count);
         if xps_len_hi != 0 {
@@ -2004,6 +2294,8 @@ impl StreamReassembler {
             });
             self.ready
                 .retain(|&idx, _| !is_frame_older(idx, full_frame_idx));
+            self.absent
+                .retain(|&idx, _| !is_frame_older(idx, full_frame_idx));
         } else {
             self.active.retain(|&idx, asm| {
                 if is_frame_older(idx, full_frame_idx)
@@ -2015,25 +2307,37 @@ impl StreamReassembler {
                     true
                 }
             });
+            self.absent.retain(|&idx, timestamp_ms| {
+                let expired = is_frame_older(idx, full_frame_idx)
+                    && held_too_long(*timestamp_ms, completed.timestamp_ms);
+                if expired {
+                    evicted.push(idx);
+                }
+                !expired
+            });
         }
         for idx in evicted {
             self.record_drop(idx);
         }
 
+        self.layered |= !completed.references.is_layer0();
         self.ready.insert(
             full_frame_idx,
-            ReassembledVideoFrame {
-                codec: completed.codec,
-                member_id: completed.member_id,
-                stream_id: completed.stream_id,
-                frame_index: full_frame_idx,
-                timestamp_ms: completed.timestamp_ms,
-                orientation: self.vf_orientation.unwrap_or(completed.orientation),
-                prior_frames_dropped: false,
-                fec_recovered: completed.fec_recovered,
-                is_keyframe,
-                has_codec_config,
-                payload: frame_payload,
+            ReadyFrame {
+                frame: ReassembledVideoFrame {
+                    codec: completed.codec,
+                    member_id: completed.member_id,
+                    stream_id: completed.stream_id,
+                    frame_index: full_frame_idx,
+                    timestamp_ms: completed.timestamp_ms,
+                    orientation: self.vf_orientation.unwrap_or(completed.orientation),
+                    prior_frames_dropped: false,
+                    fec_recovered: completed.fec_recovered,
+                    is_keyframe,
+                    has_codec_config,
+                    payload: frame_payload,
+                },
+                references: completed.references,
             },
         );
         if self.ready.len() > MAX_READY_FRAMES {
@@ -2046,6 +2350,13 @@ impl StreamReassembler {
                     } else {
                         true
                     }
+                });
+                self.absent.retain(|&idx, _| {
+                    let evicted = is_frame_older(idx, oldest_ready);
+                    if evicted {
+                        overflow_evicted.push(idx);
+                    }
+                    !evicted
                 });
                 for idx in overflow_evicted {
                     self.record_drop(idx);
@@ -3519,6 +3830,431 @@ mod tests {
         assert_eq!(f2.stream_id, 2);
         assert_eq!(f2.payload, p_frame);
         assert!(!f2.prior_frames_dropped);
+    }
+
+    /// A single-packet P-frame of `frame_idx`, 66 ms after the one before, whose header has this
+    /// layer and, if any, this list of how many frames back it needs.
+    fn p_frame_packet(frame_idx: u32, layer: u8, deltas: &[u32]) -> Vec<u8> {
+        const WIDTH: usize = 4;
+        let payload = [0, 2, 0, 0, 0, 0x41, 0x9a, 0x11];
+        let mut pkt = build_2d_rsm_pkt(
+            VideoWireCodec::Vcodec1,
+            frame_idx,
+            1,
+            0,
+            1,
+            0,
+            1,
+            1,
+            1,
+            0,
+            false,
+            0,
+            &payload,
+        );
+        pkt[3 + 13] |= layer << 2;
+        if !deltas.is_empty() {
+            let ext_len = usize::from(pkt[3 + 20]);
+            pkt[3 + 22] |= 0x10;
+            let mut list = vec![((deltas.len() as u8 - 1) << 6) | WIDTH as u8];
+            let packed = deltas
+                .iter()
+                .fold(0u64, |p, d| (p << WIDTH) | u64::from(*d));
+            let bytes = (deltas.len() * WIDTH).div_ceil(8);
+            list.extend_from_slice(&packed.to_le_bytes()[..bytes]);
+            pkt[3 + 20] = (ext_len + list.len()) as u8;
+            let at = 3 + 21 + 4;
+            pkt.splice(at..at, list);
+        }
+        pkt
+    }
+
+    /// Feed packets and collect `(frame index, prior_frames_dropped)` of the frames passed on.
+    fn feed(rx: &mut RsmVideoReassembler, packets: &[Vec<u8>]) -> Vec<(u32, bool)> {
+        let mut out = Vec::new();
+        for packet in packets {
+            if let RsmIngestOutcome::Frame(frame) = rx.ingest(packet).unwrap() {
+                out.push((frame.frame_index, frame.prior_frames_dropped));
+            }
+            while let Some(frame) = rx.pop_ready() {
+                out.push((frame.frame_index, frame.prior_frames_dropped));
+            }
+        }
+        out
+    }
+
+    fn dropped(frames: &[(u32, bool)]) -> Vec<u32> {
+        frames.iter().filter(|f| f.1).map(|f| f.0).collect()
+    }
+
+    fn indexes(frames: &[(u32, bool)]) -> Vec<u32> {
+        frames.iter().map(|f| f.0).collect()
+    }
+
+    /// Frames 100.. in a pattern of four: the first needs the one four back, the third the one
+    /// two back, and the others, which no frame needs, the one before.
+    fn listed_pattern(frame_idx: u32) -> Vec<u8> {
+        let delta = match frame_idx % 4 {
+            0 => 4,
+            2 => 2,
+            _ => 1,
+        };
+        p_frame_packet(frame_idx, 0, &[delta])
+    }
+
+    /// The same pattern without lists, as layers 0, 2, 1 and 2.
+    fn layered_pattern(frame_idx: u32) -> Vec<u8> {
+        p_frame_packet(frame_idx, [0, 2, 1, 2][(frame_idx % 4) as usize], &[])
+    }
+
+    fn without(range: std::ops::Range<u32>, lost: &[u32], f: fn(u32) -> Vec<u8>) -> Vec<Vec<u8>> {
+        range.filter(|idx| !lost.contains(idx)).map(f).collect()
+    }
+
+    #[test]
+    fn frame_references_are_read_from_the_header() {
+        let parse = |pkt: &[u8]| {
+            let header = parse_rsm_packet_header(pkt).unwrap();
+            let references = FrameReferences::parse(pkt, header.is_iframe);
+            let mut listed: Vec<u32> = references.listed(header.frame_index).collect();
+            listed.sort_unstable();
+            (references.layer.unwrap_or(9), listed)
+        };
+        assert_eq!(parse(&p_frame_packet(100, 0, &[])), (0, vec![]));
+        assert_eq!(parse(&p_frame_packet(100, 2, &[1])), (2, vec![99]));
+        assert_eq!(
+            parse(&p_frame_packet(100, 1, &[1, 2, 8, 15])),
+            (1, vec![85, 92, 98, 99])
+        );
+        assert_eq!(parse(&p_frame_packet(2, 0, &[4])), (0, vec![0xfffe]));
+
+        // The payload starts behind the list.
+        let pkt = p_frame_packet(100, 0, &[1, 2, 3]);
+        let header = parse_rsm_packet_header(&pkt).unwrap();
+        assert_eq!(pkt.len() - header.payload_offset, 8);
+
+        // A list that names the frame itself, has no width or is cut off is no list.
+        assert_eq!(parse(&p_frame_packet(100, 0, &[1, 0])), (0, vec![]));
+        let mut no_width = p_frame_packet(100, 0, &[1]);
+        no_width[3 + 21 + 4] = 0;
+        assert_eq!(parse(&no_width), (0, vec![]));
+        let mut cut_off = p_frame_packet(100, 0, &[1]);
+        cut_off[3 + 21 + 4] = 0xc0 | 16;
+        assert_eq!(parse(&cut_off), (0, vec![]));
+
+        // Nor is one that names a later frame.
+        let mut later = p_frame_packet(100, 0, &[1, 1, 1, 1]);
+        later[3 + 21 + 4] = 16;
+        later[3 + 21 + 5..3 + 21 + 7].copy_from_slice(&[0xff, 0xff]);
+        assert_eq!(parse(&later), (0, vec![]));
+
+        // Keyframes have no list, and the layer counts only on frames marked as layered.
+        let mut keyframe = p_frame_packet(100, 0, &[1]);
+        keyframe[3] |= 0x04;
+        assert_eq!(parse(&keyframe), (0, vec![]));
+        let mut unmarked = p_frame_packet(100, 2, &[]);
+        unmarked[3 + 15] &= !0x08;
+        assert_eq!(parse(&unmarked), (9, vec![]));
+        assert_eq!(
+            FrameReferences::parse(&pkt[..20], false),
+            FrameReferences::default()
+        );
+    }
+
+    #[test]
+    fn a_lost_frame_no_listed_reference_names_is_not_a_drop() {
+        for lost in [109, 111] {
+            let mut rx = RsmVideoReassembler::new();
+            let out = feed(&mut rx, &without(100..130, &[lost], listed_pattern));
+            let expected: Vec<u32> = (100..130).filter(|idx| *idx != lost).collect();
+            assert_eq!(indexes(&out), expected, "lost {lost}");
+            assert!(dropped(&out).is_empty(), "lost {lost}");
+        }
+        // Each frame is passed on as it arrives.
+        let mut rx = RsmVideoReassembler::new();
+        feed(&mut rx, &without(100..109, &[], listed_pattern));
+        assert_eq!(feed(&mut rx, &[listed_pattern(110)]), [(110, false)]);
+        // The lost frame's late packet is too late.
+        assert!(feed(&mut rx, &[listed_pattern(109)]).is_empty());
+    }
+
+    #[test]
+    fn a_lost_listed_reference_is_waited_for_and_then_a_drop() {
+        // 110 is needed by 111 only, 108 by 109, 110 and 112.
+        for (lost, first_drop) in [(110, 111), (108, 109)] {
+            let mut rx = RsmVideoReassembler::new();
+            let before = feed(&mut rx, &without(100..lost, &[], listed_pattern));
+            assert_eq!(before.len() as u32, lost - 100);
+            // 8 frames are 528 ms, past the hold.
+            let held = feed(&mut rx, &without(lost + 1..lost + 8, &[], listed_pattern));
+            assert!(held.is_empty(), "lost {lost}");
+            let out = feed(&mut rx, &without(lost + 8..lost + 12, &[], listed_pattern));
+            assert_eq!(indexes(&out), (lost + 1..lost + 12).collect::<Vec<_>>());
+            assert_eq!(out[0], (first_drop, true));
+        }
+        // It arrives in time.
+        let mut rx = RsmVideoReassembler::new();
+        feed(&mut rx, &without(100..110, &[], listed_pattern));
+        assert!(feed(&mut rx, &without(111..114, &[], listed_pattern)).is_empty());
+        let out = feed(&mut rx, &[listed_pattern(110)]);
+        assert_eq!(indexes(&out), [110, 111, 112, 113]);
+        assert!(dropped(&out).is_empty());
+    }
+
+    #[test]
+    fn an_absent_frame_is_a_drop_in_a_stream_without_lists_or_layers() {
+        let plain = |idx| p_frame_packet(idx, 0, &[]);
+        // Late: in order and no drop.
+        let mut rx = RsmVideoReassembler::new();
+        feed(&mut rx, &without(100..105, &[], plain));
+        assert!(feed(&mut rx, &without(106..109, &[], plain)).is_empty());
+        let out = feed(&mut rx, &[plain(105)]);
+        assert_eq!(indexes(&out), [105, 106, 107, 108]);
+        assert!(dropped(&out).is_empty());
+        // Never: the next frame is the drop, once the hold ran out.
+        let out = feed(&mut rx, &without(110..125, &[], plain));
+        assert_eq!(indexes(&out), (110..125).collect::<Vec<_>>());
+        assert_eq!(dropped(&out), [110]);
+        // More than two in a row are not waited for.
+        let out = feed(&mut rx, &[plain(128), plain(129)]);
+        assert_eq!(out, [(128, true), (129, false)]);
+        // The index wraps.
+        let mut rx = RsmVideoReassembler::new();
+        feed(&mut rx, &without(0xfffd..0xffff, &[], plain));
+        assert!(feed(&mut rx, &[plain(0), plain(1)]).is_empty());
+        let out = feed(&mut rx, &[plain(0xffff)]);
+        assert_eq!(indexes(&out), [0xffff, 0, 1]);
+        assert!(dropped(&out).is_empty());
+    }
+
+    #[test]
+    fn layers_tell_which_lost_frames_matter() {
+        // Layer 2: no frame needs it.
+        for lost in [109, 111] {
+            let mut rx = RsmVideoReassembler::new();
+            let out = feed(&mut rx, &without(100..130, &[lost], layered_pattern));
+            let expected: Vec<u32> = (100..130).filter(|idx| *idx != lost).collect();
+            assert_eq!(indexes(&out), expected, "lost {lost}");
+            assert!(dropped(&out).is_empty(), "lost {lost}");
+        }
+        // Layer 1: the layer 2 frame that needs it is skipped, and nothing else is affected.
+        let mut rx = RsmVideoReassembler::new();
+        let out = feed(&mut rx, &without(100..130, &[110], layered_pattern));
+        let expected: Vec<u32> = (100..130).filter(|idx| ![110, 111].contains(idx)).collect();
+        assert_eq!(indexes(&out), expected);
+        assert!(dropped(&out).is_empty());
+        // Layer 0: the frames above it are skipped, and the next layer 0 frame is a drop.
+        let mut rx = RsmVideoReassembler::new();
+        let out = feed(&mut rx, &without(100..130, &[108], layered_pattern));
+        assert_eq!(out[7..10], [(107, false), (112, true), (113, false)]);
+    }
+
+    #[test]
+    fn layers_no_longer_seen_do_not_excuse_a_lost_frame() {
+        let mut rx = RsmVideoReassembler::new();
+        feed(&mut rx, &without(100..104, &[], layered_pattern));
+        let plain = |idx| p_frame_packet(idx, 0, &[]);
+        let out = feed(&mut rx, &without(104..140, &[120], plain));
+        assert_eq!(dropped(&out), [121]);
+    }
+
+    #[test]
+    fn an_incomplete_frame_nothing_needs_is_not_a_drop_after_the_hold() {
+        let mut rx = RsmVideoReassembler::new();
+        feed(&mut rx, &without(100..109, &[], listed_pattern));
+        // 109 has two packets, of which one arrives.
+        let mut partial = listed_pattern(109);
+        partial[3 + 12] = (2 << 2) | (partial[3 + 12] & 0x03);
+        partial[3 + 19] = 2;
+        assert!(feed(&mut rx, &[partial]).is_empty());
+        let out = feed(&mut rx, &without(110..125, &[], listed_pattern));
+        assert_eq!(indexes(&out), (110..125).collect::<Vec<_>>());
+        assert!(dropped(&out).is_empty());
+    }
+
+    #[test]
+    fn a_keyframe_and_an_encoder_restart_clear_missing_frames() {
+        let keyframe = |idx| {
+            let mut pkt = p_frame_packet(idx, 0, &[]);
+            pkt[3] |= 0x04;
+            pkt
+        };
+        let plain = |idx| p_frame_packet(idx, 0, &[]);
+        let mut rx = RsmVideoReassembler::new();
+        feed(&mut rx, &without(100..105, &[], plain));
+        assert!(feed(&mut rx, &[plain(106)]).is_empty());
+        let out = feed(&mut rx, &[keyframe(107), plain(108)]);
+        assert_eq!(out, [(107, false), (108, false)]);
+        // The index starts over far behind the newest one.
+        let mut rx = RsmVideoReassembler::new();
+        feed(&mut rx, &without(1000..1005, &[], plain));
+        let out = feed(&mut rx, &[keyframe(1), plain(2), plain(3)]);
+        assert!(dropped(&out).is_empty());
+        assert_eq!(indexes(&out), [1, 2, 3]);
+        assert!(feed(&mut rx, &[plain(5)]).is_empty());
+    }
+
+    /// `p_frame_packet` with its own timestamp.
+    fn stamped(mut packet: Vec<u8>, timestamp_ms: u32) -> Vec<u8> {
+        packet[3 + 6..3 + 10].copy_from_slice(&timestamp_ms.to_be_bytes());
+        packet
+    }
+
+    fn keyframe_packet(frame_idx: u32) -> Vec<u8> {
+        let mut packet = p_frame_packet(frame_idx, 0, &[]);
+        packet[3] |= 0x04;
+        packet
+    }
+
+    #[test]
+    fn frames_waiting_before_an_encoder_restart_are_not_shown_after_it() {
+        let plain = |idx| p_frame_packet(idx, 0, &[]);
+        let at = |idx: u32| 100_000 + idx * 66;
+        let mut rx = RsmVideoReassembler::new();
+        feed(&mut rx, &without(1000..1005, &[], plain));
+        assert!(feed(&mut rx, &[plain(1006)]).is_empty());
+        let out = feed(
+            &mut rx,
+            &[
+                stamped(keyframe_packet(1), at(1)),
+                stamped(plain(2), at(2)),
+                stamped(plain(3), at(3)),
+                stamped(plain(5), at(5)),
+            ],
+        );
+        assert_eq!(out, [(1, false), (2, false), (3, false)]);
+        let out = feed(&mut rx, &[stamped(plain(4), at(4))]);
+        assert_eq!(out, [(4, false), (5, false)]);
+
+        // The restart's keyframe is lost: what follows needs it.
+        let mut rx = RsmVideoReassembler::new();
+        feed(&mut rx, &without(1000..1005, &[], plain));
+        let out = feed(
+            &mut rx,
+            &[stamped(plain(2), at(2)), stamped(plain(3), at(3))],
+        );
+        assert_eq!(out, [(2, true), (3, false)]);
+
+        // A far jump or a timestamp that starts over never blocks the stream.
+        let mut rx = RsmVideoReassembler::new();
+        feed(&mut rx, &without(5000..5005, &[], plain));
+        let out = feed(
+            &mut rx,
+            &[
+                stamped(plain(1000), 0x4000_0000),
+                plain(5005),
+                keyframe_packet(5006),
+                stamped(keyframe_packet(20_000), 100),
+                stamped(p_frame_packet(20_001, 0, &[]), 166),
+            ],
+        );
+        assert_eq!(out.last(), Some(&(20_001, false)));
+        assert!(out.contains(&(5006, false)));
+    }
+
+    #[test]
+    fn layer_0_alone_may_skip_the_layers_above_it() {
+        // Only layer 0 of the pattern arrives from 100 on.
+        let mut rx = RsmVideoReassembler::new();
+        feed(&mut rx, &without(92..100, &[], layered_pattern));
+        let packets: Vec<_> = (25..40).map(|i| layered_pattern(i * 4)).collect();
+        let out = feed(&mut rx, &packets);
+        assert_eq!(indexes(&out), (25..40).map(|i| i * 4).collect::<Vec<_>>());
+        assert!(dropped(&out).is_empty());
+        // A lost one is a drop.
+        let out = feed(&mut rx, &[layered_pattern(168), layered_pattern(172)]);
+        assert_eq!(out, [(168, true), (172, false)]);
+    }
+
+    #[test]
+    fn a_retransmission_at_a_low_frame_rate_is_in_time() {
+        let at = |idx: u32| stamped(p_frame_packet(idx, 0, &[]), 10_000 + idx * 600);
+        let mut rx = RsmVideoReassembler::new();
+        feed(&mut rx, &[at(100), at(101)]);
+        assert!(feed(&mut rx, &[at(103)]).is_empty());
+        assert_eq!(feed(&mut rx, &[at(102)]), [(102, false), (103, false)]);
+    }
+
+    #[test]
+    fn a_reordered_frame_behind_a_larger_gap_is_still_waited_for() {
+        let plain = |idx| p_frame_packet(idx, 0, &[]);
+        let mut rx = RsmVideoReassembler::new();
+        feed(&mut rx, &[plain(99), plain(100)]);
+        let mut partial = plain(105);
+        partial[3 + 12] = (2 << 2) | (partial[3 + 12] & 0x03);
+        partial[3 + 19] = 2;
+        assert!(feed(&mut rx, &[partial, plain(102)]).is_empty());
+        assert_eq!(feed(&mut rx, &[plain(101)]), [(101, false), (102, false)]);
+    }
+
+    #[test]
+    fn a_listed_frame_is_judged_by_its_list_while_others_are_skipped() {
+        let mut rx = RsmVideoReassembler::new();
+        feed(&mut rx, &without(96..101, &[], listed_pattern));
+        // 101 is lost. 102 needs it and is skipped; 103 and 104 don't and are shown.
+        let out = feed(
+            &mut rx,
+            &[
+                p_frame_packet(102, 2, &[1]),
+                p_frame_packet(103, 1, &[3]),
+                p_frame_packet(104, 0, &[1]),
+            ],
+        );
+        assert!(out.is_empty());
+        let out = feed(
+            &mut rx,
+            &without(105..114, &[], |idx| p_frame_packet(idx, 0, &[1])),
+        );
+        assert_eq!(indexes(&out), (103..114).collect::<Vec<_>>());
+        assert!(dropped(&out).is_empty());
+    }
+
+    #[test]
+    fn skipping_without_end_turns_into_a_drop() {
+        let top = |idx| p_frame_packet(idx, 2, &[]);
+        let mut rx = RsmVideoReassembler::new();
+        feed(&mut rx, &[keyframe_packet(100), top(101)]);
+        let out = feed(&mut rx, &without(110..140, &[], top));
+        let first = 110 + MAX_SKIPPED_IN_A_ROW;
+        assert_eq!(indexes(&out), (first..140).collect::<Vec<_>>());
+        assert_eq!(dropped(&out), [first]);
+    }
+
+    #[test]
+    fn a_later_packet_of_the_frame_may_bring_its_list() {
+        let mut rx = RsmVideoReassembler::new();
+        feed(&mut rx, &without(100..109, &[], listed_pattern));
+        let two_packets = |mut packet: Vec<u8>, number: u8| {
+            packet[3 + 1] = number << 2;
+            packet[3 + 12] = (2 << 2) | (packet[3 + 12] & 0x03);
+            packet[3 + 18] = number;
+            packet[3 + 19] = 2;
+            packet
+        };
+        // 109 is lost and not needed.
+        let out = feed(
+            &mut rx,
+            &[
+                two_packets(p_frame_packet(110, 0, &[]), 1),
+                two_packets(p_frame_packet(110, 0, &[2]), 2),
+            ],
+        );
+        assert_eq!(out, [(110, false)]);
+    }
+
+    #[test]
+    fn streams_have_their_own_missing_frames() {
+        let plain = |idx| p_frame_packet(idx, 0, &[]);
+        let other = |idx| {
+            let mut packet = plain(idx);
+            packet[2] = (packet[2] & 0x07) | (2 << 3);
+            packet
+        };
+        let mut rx = RsmVideoReassembler::new();
+        feed(&mut rx, &[plain(100), other(100)]);
+        assert!(feed(&mut rx, &[plain(102)]).is_empty());
+        assert_eq!(feed(&mut rx, &[other(101)]), [(101, false)]);
+        assert_eq!(feed(&mut rx, &[plain(101)]), [(101, false), (102, false)]);
     }
 
     #[test]

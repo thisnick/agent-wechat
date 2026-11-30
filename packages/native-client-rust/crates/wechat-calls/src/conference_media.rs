@@ -71,7 +71,8 @@ pub struct StreamReport {
     pub decode_errors: u64,
 }
 
-const MAX_READY_VIDEO_FRAMES: usize = 8;
+/// Holds what the reassembler passes on at once after it waited for an older frame.
+const MAX_READY_VIDEO_FRAMES: usize = 24;
 
 pub struct ConferenceReceiver {
     channel: Live96,
@@ -276,6 +277,10 @@ impl ConferenceReceiver {
                         self.ready_video.extend(batch.frames);
                         while self.ready_video.len() > MAX_READY_VIDEO_FRAMES {
                             self.ready_video.pop_front();
+                            // The next frame may need the one discarded here.
+                            if let Some(next) = self.ready_video.front_mut() {
+                                next.prior_frames_dropped |= !next.is_keyframe;
+                            }
                         }
                         out.video = self.ready_video.pop_front();
                     }
