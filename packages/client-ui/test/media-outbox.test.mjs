@@ -245,3 +245,113 @@ test("image preparation failures explain the error without resending", async (t)
     assert.equal(submissions, 1);
   }
 });
+
+const acceptedJob = (messageIds, extra = {}) => ({ ...job(), result: { messageIds }, ...extra });
+/** An outbox holding one saved receipt, whose message loads are recorded. */
+function withReceipt(t, item, { client = {}, load = async () => {} } = {}) {
+  const saved = storage();
+  saved.write([{ key: "k", threadId: "mei", name: "photo.jpg", kind: "image", size: 1, stage: "job", sourceId: "s", ...item }]);
+  const loads = [];
+  const outbox = new MediaOutbox({ job: async () => item.job, ...client }, "a", saved, async (id) => {
+    loads.push(id);
+    return load(id);
+  });
+  t.after(() => outbox.close());
+  return { outbox, saved, loads };
+}
+test("an accepted receipt is removed only after every message is loaded", async (t) => {
+  const second = deferred();
+  const { outbox, saved, loads } = withReceipt(t, { job: acceptedJob(["m1", "m2"]) }, {
+    load: (id) => (id === "m2" ? second.promise : undefined),
+  });
+  await eventually(() => loads.length === 2);
+  assert.equal(outbox.snapshot().length, 1);
+  second.resolve();
+  await eventually(() => outbox.snapshot().length === 0);
+  assert.deepEqual(loads, ["m1", "m2"]);
+  assert.deepEqual(saved.read(), [], "a reload can't bring the receipt back");
+});
+test("a sent attachment's receipt goes once the send is accepted and its message loads", async (t) => {
+  const saved = storage(), loads = [];
+  const outbox = new MediaOutbox({
+    upload: async () => ({ id: "source-1" }),
+    sendMedia: async () => ({ ...job("running"), phase: "uploading" }),
+    job: async () => acceptedJob(["m1"]),
+  }, "a", saved, async (id) => void loads.push(id));
+  t.after(() => outbox.close());
+  await outbox.send("mei", file(), "file");
+  assert.equal(outbox.snapshot()[0].job.state, "running");
+  await eventually(() => outbox.snapshot().length === 0);
+  assert.deepEqual(loads, ["m1"]);
+});
+test("a failed message lookup keeps the receipt without an error and is tried again", async (t) => {
+  let found = false;
+  const { outbox, loads } = withReceipt(t, { job: acceptedJob(["m1"]) }, {
+    load: async () => {
+      if (!found) throw new Error("not found");
+    },
+  });
+  await eventually(() => loads.length === 1);
+  assert.equal(outbox.snapshot()[0].error, undefined);
+  found = true;
+  await eventually(() => outbox.snapshot().length === 0);
+});
+test("Check status loads an accepted receipt's message without waiting for the next attempt", async (t) => {
+  let found = false;
+  const { outbox, loads } = withReceipt(t, { job: acceptedJob(["m1"]) }, {
+    load: async () => {
+      if (!found) throw new Error("not found");
+    },
+  });
+  await eventually(() => loads.length === 1);
+  found = true;
+  await outbox.check("k");
+  assert.deepEqual(outbox.snapshot(), []);
+});
+test("a receipt accepted before the hub saves its message waits for the message ID", async (t) => {
+  let current = acceptedJob([]);
+  const { outbox, loads } = withReceipt(t, { job: current }, { client: { job: async () => current } });
+  await new Promise((done) => setTimeout(done, 50));
+  assert.equal(outbox.snapshot().length, 1);
+  assert.deepEqual(loads, []);
+  current = acceptedJob(["m1"]);
+  await eventually(() => outbox.snapshot().length === 0);
+  assert.deepEqual(loads, ["m1"]);
+});
+test("only accepted receipts are removed, even when they name messages", async (t) => {
+  for (const state of ["needs_review", "failed", "partial", "cancelled", "unsupported"]) {
+    const { outbox, loads } = withReceipt(t, { job: acceptedJob(["m1"], { state }) });
+    await new Promise((done) => setTimeout(done, 20));
+    assert.equal(outbox.snapshot().length, 1, state);
+    assert.deepEqual(loads, [], state);
+  }
+});
+test("closing while a message loads leaves the saved receipt", async (t) => {
+  const late = deferred();
+  const { outbox, saved, loads } = withReceipt(t, { job: acceptedJob(["m1"]) }, { load: () => late.promise });
+  await eventually(() => loads.length === 1);
+  outbox.close();
+  late.resolve();
+  await new Promise((done) => setTimeout(done, 20));
+  assert.equal(saved.read().length, 1);
+});
+test("storage keeps the 50 most recent receipts", async (t) => {
+  const saved = storage();
+  const outbox = new MediaOutbox({
+    upload: async () => { throw new Error("offline"); },
+  }, "a", saved);
+  t.after(() => outbox.close());
+  for (let index = 0; index < 51; index++)
+    await outbox.send("mei", new File(["x"], `${index}.txt`), "file");
+  assert.equal(saved.read().length, 50);
+  assert.equal(saved.read()[0].name, "1.txt");
+  outbox.dismiss(outbox.snapshot()[50].key);
+  assert.equal(saved.read().length, 50);
+});
+test("a failed status check on an accepted receipt still loads its message", async (t) => {
+  const { outbox, loads } = withReceipt(t, { job: acceptedJob(["m1"]) }, {
+    client: { job: async () => { throw new Error("offline"); } },
+  });
+  await eventually(() => outbox.snapshot().length === 0);
+  assert.deepEqual(loads, ["m1"]);
+});

@@ -2109,3 +2109,50 @@ test("message.updated refreshes an expanded forwarded card in place", async (t) 
   assert.equal(hub.snapshot().messages[0].appMessageType, 19);
   assert.equal(hub.snapshot().messages[0].body, expanded.body);
 });
+
+test("a sent message joins the open conversation only inside its loaded page", async (t) => {
+  let found;
+  const hub = session(t, {
+    messages: async () => page([message("m5", "a", "peer", "50"), message("m4", "a", "peer", "40")], "20", "older"),
+    message: async () => found,
+  });
+  await hub.activate("a");
+  await hub.select("peer");
+  const ids = () => hub.snapshot().messages.map((item) => item.id);
+  assert.deepEqual(ids(), ["m4", "m5"]);
+  found = message("sent", "a", "peer", "60");
+  await hub.loadSent("a", "sent");
+  assert.deepEqual(ids(), ["m4", "m5", "sent"]);
+  found = message("old", "a", "peer", "10");
+  await hub.loadSent("a", "old");
+  found = message("elsewhere", "a", "other", "70");
+  await hub.loadSent("a", "elsewhere");
+  found = message("other-account", "b", "peer", "70");
+  await hub.loadSent("b", "other-account");
+  assert.deepEqual(ids(), ["m4", "m5", "sent"]);
+});
+test("a sent message isn't settled while its conversation's history is loading", async (t) => {
+  const late = deferred();
+  const hub = session(t, { messages: () => late.promise, message: async () => message("sent", "a", "peer", "60") });
+  const opening = hub.activate("a").then(() => hub.select("peer"));
+  await eventually(() => hub.snapshot().selected === "peer");
+  await assert.rejects(hub.loadSent("a", "sent"));
+  late.resolve(page([message("m4", "a", "peer", "40")]));
+  await opening;
+  await hub.loadSent("a", "sent");
+  assert.deepEqual(hub.snapshot().messages.map((item) => item.id), ["m4", "sent"]);
+});
+test("a sent message joins another conversation's cached history and never replaces a recalled copy", async (t) => {
+  let found = message("sent", "a", "peer", "60");
+  const hub = session(t, { messages: async (_account, thread) => page(thread === "peer" ? [message("m4", "a", "peer", "40")] : []), message: async () => found });
+  await hub.activate("a");
+  await hub.select("peer");
+  await hub.select("other");
+  await hub.loadSent("a", "sent");
+  const reopened = hub.select("peer");
+  assert.ok(hub.snapshot().messages.some((item) => item.id === "sent"), "the cached page shows it at once");
+  await reopened;
+  found = { ...message("m4", "a", "peer", "40"), body: "stale" };
+  await hub.loadSent("a", "m4");
+  assert.equal(hub.snapshot().messages.find((item) => item.id === "m4").body, "m4");
+});

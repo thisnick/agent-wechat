@@ -459,7 +459,7 @@ export async function connect(
               /* Optional receipt storage. */
             }
           },
-        });
+        }, (messageId) => session.loadSent(account, messageId));
         media.set(account, outbox);
       }
       return outbox;

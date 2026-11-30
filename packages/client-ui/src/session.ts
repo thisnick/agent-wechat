@@ -1256,6 +1256,33 @@ export class HubSession {
     if (this.value.account !== account) return;
     await this.canonical(account, messageId, this.generation);
   }
+  /**
+   * Loads a message sent from here, so its pending copy can go. Rejects while the
+   * hub can't return it, or the conversation's history is still loading.
+   */
+  async loadSent(account: string, messageId: string): Promise<void> {
+    const generation = this.generation;
+    const message = await this.client.message(account, messageId);
+    if (!this.current(account, generation)) return;
+    const open = message.threadId === this.value.selected;
+    if (open && !this.historyLoaded) throw new Error("History is loading.");
+    const cached = this.histories.get(account, message.threadId);
+    const history = open ? this.value : cached;
+    const oldest = history?.messages[0];
+    if (
+      !history ||
+      history.messages.some((item) => item.id === message.id) ||
+      // A message before the loaded page isn't on screen.
+      (history.nextMessages && oldest && compareMessages(message, oldest) < 0)
+    )
+      return;
+    const messages = mergeMessage(history.messages, message);
+    if (open) {
+      this.publish({ messages });
+      this.remember();
+    } else if (cached)
+      this.histories.set(account, message.threadId, { ...cached, messages });
+  }
   private async canonical(
     account: string,
     messageId: string,
