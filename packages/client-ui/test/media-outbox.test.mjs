@@ -1,9 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { MediaOutbox } from "../src/media-outbox.ts";
+import { connect } from "../src/connection.ts";
 
-const storage = () => {
-  let value = [];
+const storage = (initial = []) => {
+  let value = initial;
   return {
     read: () => value,
     write: (next) => {
@@ -20,6 +21,15 @@ const job = (state = "accepted", accountId = "a") => ({
   retryable: false,
   result: {},
 });
+const projectedJob = (messageIds, state = "accepted", serverMessageId = null) => ({
+  ...job(state),
+  result: { messageIds },
+  serverMessageId,
+});
+const receipt = (key, job) => ({
+  key, ...(job ? { job } : {}), threadId: "mei", name: "note.txt", kind: "file", size: 7, stage: "job",
+});
+const message = (id, serverId = null) => ({ id, serverId });
 const file = () => new File(["fixture"], "note.txt", { type: "text/plain" });
 const deferred = () => {
   let resolve;
@@ -87,6 +97,246 @@ test("reload recovers only receipt metadata and does not upload or send again", 
   assert.equal(submissions, 1);
   assert.equal(saved.read()[0].sourceId, "source-1");
   assert.equal("bytes" in saved.read()[0], false);
+});
+
+test("thread history permanently removes receipts with all local IDs or a fallback server ID", () => {
+  const multi = receipt("multi", projectedJob(["m1", "m2"], "accepted", "123"));
+  const legacy = receipt("legacy", projectedJob([], "accepted", "456"));
+  const unknown = receipt("unknown", job());
+  const saved = storage([multi, legacy, unknown]);
+  const outbox = new MediaOutbox({}, "a", saved);
+  let notifications = 0;
+  outbox.subscribe(() => notifications++);
+
+  outbox.reconcileMessages([message("m1", "123"), message("other", "456")]);
+  assert.deepEqual(outbox.snapshot(), [multi, unknown], "a server ID cannot replace missing local IDs");
+  assert.deepEqual(saved.read(), [multi, unknown]);
+  outbox.reconcileMessages([message("m1"), message("m2")]);
+  assert.deepEqual(outbox.snapshot(), [unknown]);
+  assert.deepEqual(saved.read(), [unknown]);
+  outbox.reconcileMessages([message("m1"), message("m2")]);
+  assert.equal(notifications, 2, "unchanged reconciliation does not notify");
+  outbox.close();
+
+  const reopened = new MediaOutbox({}, "a", saved);
+  assert.deepEqual(reopened.snapshot(), [unknown]);
+  reopened.close();
+});
+
+test("live events reconcile existing receipts and receipts that arrive after the event", async (t) => {
+  const late = deferred();
+  const saved = storage();
+  let submissions = 0;
+  const outbox = new MediaOutbox({
+    upload: async () => ({ id: "source-1" }),
+    sendMedia: async () => ++submissions === 1 ? projectedJob(["m1", "m2"]) : late.promise,
+  }, "a", saved);
+  t.after(() => outbox.close());
+
+  await outbox.send("mei", file(), "file");
+  outbox.markMessageCommitted("m1");
+  assert.equal(outbox.snapshot().length, 1);
+  outbox.markMessageCommitted("m2");
+  assert.deepEqual(outbox.snapshot(), []);
+  assert.deepEqual(saved.read(), []);
+
+  const send = outbox.send("mei", file(), "file");
+  outbox.markMessageCommitted("m3");
+  assert.equal(outbox.snapshot().length, 1, "an event cannot remove a receipt before acceptance");
+  late.resolve(projectedJob(["m3"]));
+  await send;
+  assert.deepEqual(outbox.snapshot(), []);
+  assert.deepEqual(saved.read(), []);
+});
+
+test("live event evidence is bounded and keeps the most recent confirmations", async (t) => {
+  const outbox = new MediaOutbox({
+    upload: async () => ({ id: "source-1" }),
+    sendMedia: async (_account, request) => projectedJob([request.threadId]),
+  }, "a", storage());
+  t.after(() => outbox.close());
+  for (let i = 0; i <= 512; i++) outbox.markMessageCommitted(`m${i}`);
+  await outbox.send("m0", file(), "file");
+  await outbox.send("m512", file(), "file");
+  assert.deepEqual(outbox.snapshot().map((item) => item.threadId), ["m0"]);
+});
+
+test("checking an accepted job prunes only after the daemon confirms every message", async (t) => {
+  const saved = storage();
+  const lookups = [], refreshed = [];
+  let secondAvailable = false;
+  const accepted = {
+    ...projectedJob(["m1", "m2"]),
+    createdAt: "2000-01-01T00:00:00Z",
+    updatedAt: "2000-01-01T00:00:00Z",
+  };
+  const outbox = new MediaOutbox({
+    upload: async () => ({ id: "source-1" }),
+    sendMedia: async () => { throw new Error("lost response"); },
+    sendByKey: async () => accepted,
+    job: async () => accepted,
+    message: async (account, id) => {
+      lookups.push([account, id]);
+      if (id === "m2" && !secondAvailable)
+        throw Object.assign(new Error("Message not found"), { status: 404 });
+      return message(id);
+    },
+  }, "a", saved, { onMessageCommitted: (id) => refreshed.push(id) });
+  t.after(() => outbox.close());
+
+  await outbox.send("mei", file(), "file");
+  const { key } = outbox.snapshot()[0];
+  await outbox.check(key);
+  assert.deepEqual(lookups, [["a", "m1"], ["a", "m2"]]);
+  assert.deepEqual(refreshed, ["m1"]);
+  assert.equal(outbox.snapshot()[0].job.state, "accepted");
+  assert.deepEqual(saved.read(), outbox.snapshot());
+
+  secondAvailable = true;
+  await outbox.check(key);
+  assert.deepEqual(lookups.slice(2), [["a", "m1"], ["a", "m2"]]);
+  assert.deepEqual(refreshed.slice(1), ["m1", "m2"]);
+  assert.deepEqual(outbox.snapshot(), []);
+  assert.deepEqual(saved.read(), []);
+});
+
+test("check keeps accepted receipts if no local IDs or no daemon message lookup are available", async (t) => {
+  let lookups = 0;
+  for (const [accepted, messageMethod] of [
+    [projectedJob([], "accepted", "123"), async () => { lookups++; }],
+    [projectedJob(["m1"]), undefined],
+  ]) {
+    const saved = storage();
+    const outbox = new MediaOutbox({
+      upload: async () => ({ id: "source-1" }),
+      sendMedia: async () => accepted,
+      job: async () => accepted,
+      message: messageMethod,
+    }, "a", saved);
+    t.after(() => outbox.close());
+    await outbox.send("mei", file(), "file");
+    await outbox.check(outbox.snapshot()[0].key);
+    assert.equal(outbox.snapshot()[0].job, accepted);
+    assert.deepEqual(saved.read(), outbox.snapshot());
+  }
+  assert.equal(lookups, 0, "a server ID cannot be looked up as a local ID");
+});
+
+test("neither history nor live events prune non-accepted receipts", () => {
+  const items = ["queued", "running", "needs_review", "failed", "partial", "cancelled"]
+    .flatMap((state) => [
+      receipt(`${state}-local`, projectedJob(["m1"], state)),
+      receipt(`${state}-server`, projectedJob([], state, "123")),
+    ]);
+  const saved = storage(items);
+  const outbox = new MediaOutbox({}, "a", saved);
+  outbox.reconcileMessages([message("m1", "123")]);
+  outbox.markMessageCommitted("m1");
+  assert.deepEqual(outbox.snapshot(), items);
+  assert.deepEqual(saved.read(), items);
+  outbox.close();
+});
+
+test("watch requests a refresh for every message when the job becomes accepted", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const refreshed = [];
+  const done = deferred();
+  const saved = storage();
+  const outbox = new MediaOutbox({
+    upload: async () => ({ id: "source-1" }),
+    sendMedia: async () => job("running"),
+    job: async () => projectedJob(["m1", "m2"]),
+  }, "a", saved, { onMessageCommitted: (id) => {
+    refreshed.push(id);
+    if (id === "m2") done.resolve();
+  } });
+  t.after(() => outbox.close());
+  await outbox.send("mei", file(), "file");
+  t.mock.timers.tick(800);
+  await done.promise;
+
+  assert.deepEqual(refreshed, ["m1", "m2"]);
+  assert.equal(outbox.snapshot()[0].job.state, "accepted", "a refresh request is not confirmation");
+  assert.deepEqual(saved.read(), outbox.snapshot());
+});
+
+test("connection reconciles the active account's history and events and removes both subscriptions", async (t) => {
+  const keyA = "agentwechat-media:fixture-hub:a";
+  const keyB = "agentwechat-media:fixture-hub:b";
+  const recoverable = Array.from({ length: 51 }, (_, i) => ({
+    ...receipt(`unconfirmed-${i}`), stage: "failed",
+  }));
+  const values = new Map([
+    [keyA, JSON.stringify([
+      receipt("current-history", projectedJob([], "accepted", "123")),
+      receipt("next-history", projectedJob([], "accepted", "456")),
+      receipt("live", projectedJob(["event-message"])),
+      ...recoverable,
+    ])],
+    [keyB, JSON.stringify([receipt("other-account", { ...projectedJob(["event-message"]), accountId: "b" })])],
+  ]);
+  const originalStorage = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+  Object.defineProperty(globalThis, "sessionStorage", {
+    configurable: true,
+    value: { getItem: (key) => values.get(key), setItem: (key, value) => values.set(key, value) },
+  });
+  t.after(() => originalStorage
+    ? Object.defineProperty(globalThis, "sessionStorage", originalStorage)
+    : delete globalThis.sessionStorage);
+
+  const thread = (id) => ({ id, accountId: "a", unreadCount: 0, readStateVersion: "1" });
+  const canonical = (id, serverId, threadId) => ({
+    ...message(id, serverId), accountId: "a", threadId, createdAt: "2026-01-01T00:00:00Z",
+  });
+  const page = (items) => ({ items, nextCursor: null, asOfEventCursor: "0", sourceGeneration: "1", coverage: {} });
+  const transport = async (input, init) => {
+    const path = new URL(input).pathname;
+    if (path === "/v1/accounts")
+      return Response.json(page(["a", "b"].map((id) => ({ id, authenticated: true }))));
+    if (path.endsWith("/threads")) return Response.json(page([thread("mei"), thread("other")]));
+    if (path.endsWith("/threads/mei")) return Response.json(thread("mei"));
+    if (path.endsWith("/threads/other")) return Response.json(thread("other"));
+    if (path.endsWith("/threads/mei/messages")) return Response.json(page([canonical("first", "123", "mei")]));
+    if (path.endsWith("/threads/other/messages")) return Response.json(page([canonical("second", "456", "other")]));
+    if (path.endsWith("/messages/event-message")) return Response.json(canonical("event-message", "789", "mei"));
+    if (path.endsWith("/events/stream")) return new Response(new ReadableStream({
+      start(controller) {
+        init.signal.addEventListener("abort", () => controller.close(), { once: true });
+      },
+    }), { headers: { "Content-Type": "text/event-stream" } });
+    return Response.json(page([]));
+  };
+  const connection = await connect("http://127.0.0.1:6174", "synthetic-token", false, transport, { serverId: "fixture-hub" });
+  let closed = false;
+  t.after(() => { if (!closed) connection.close(); });
+  const { session } = connection;
+  const stopped = [];
+  for (const method of ["subscribe", "onEvent"]) {
+    const original = session[method];
+    t.mock.method(session, method, (listener) => {
+      const stop = original(listener);
+      return () => { stopped.push(method); stop(); };
+    });
+  }
+
+  await session.activate("a", "mei");
+  const a = connection.mediaOutbox("a");
+  const b = connection.mediaOutbox("b");
+  assert.deepEqual(a.snapshot().slice(0, 2).map((item) => item.key), ["next-history", "live"]);
+  await connection.clearCache("a");
+  assert.equal(connection.mediaOutbox("a"), a, "clearing fetched cache does not dispose receipt tracking");
+  await session.select("other");
+  assert.equal(a.snapshot()[0].key, "live");
+  await session.consume({ cursor: "1", kind: "message.updated", data: { messageId: "event-message" } }, "a");
+  assert.deepEqual(a.snapshot(), recoverable);
+  assert.deepEqual(JSON.parse(values.get(keyA)), recoverable);
+  assert.equal(b.snapshot()[0].key, "other-account");
+
+  await session.consume({ cursor: "2", kind: "account.updated", data: { authentication: "logged_out" } }, "a");
+  assert.deepEqual(stopped, ["subscribe", "onEvent"]);
+  connection.close();
+  closed = true;
+  assert.deepEqual(stopped, ["subscribe", "onEvent", "subscribe", "onEvent"]);
 });
 test("original video keeps its quality and key through uncertain admission and reload", async (t) => {
   const saved = storage();
