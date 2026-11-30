@@ -20,6 +20,7 @@ const wechat_protocol::calls::video_packet::P2S_CODEC_SUPPORT_VCODEC1 | u32 | `u
 const wechat_protocol::calls::video_packet::P2S_MAX_SIZE_FORMAT_480 | u32 | `u8MaxSizeFormat` asking for pictures up to 480 wide.
 const wechat_protocol::calls::video_packet::P2S_MAX_SIZE_FORMAT_640 | u32 | `u8MaxSizeFormat` asking for pictures up to 640 wide (the normal request).
 const wechat_protocol::calls::video_packet::VIDEO_ARQ_RESPONSE_PREFIX | u8 | First byte of a `0x67` ARQ response (retransmitted RSM video packet).
+const wechat_protocol::calls::video_qos::POST_DROP_KEYFRAME_HOLD_MS | u64 | Longest time received P-frames are held after an unrecovered frame loss while waiting for a keyframe. Shared by the receive path, which keeps showing the last good picture, and by P2S telemetry, so both agree on frames lost in the network. Frames the daemon drops from its own queue are held by the receive path only.
 const wechat_protocol::contact_sync::CONTACT_SELECTOR | u64 | MISSING DOC
 const wechat_protocol::file_upload::MAX_RESERVED_FILE_BYTES | usize | MISSING DOC
 const wechat_protocol::media::MAX_CDN_TRANSFER_BYTES | usize | MISSING DOC

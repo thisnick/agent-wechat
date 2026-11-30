@@ -18,6 +18,7 @@ use wechat_calls::{
     video_codec::{TranscodeConfig, VideoCodec, VideoTranscoder},
 };
 use wechat_protocol::calls::video_packet::{ReassembledVideoFrame, VideoRotation, VideoWireCodec};
+use wechat_protocol::calls::video_qos::POST_DROP_KEYFRAME_HOLD_MS;
 
 pub(super) fn select_relay_indices(candidates: &[(usize, usize, SocketAddr)]) -> (usize, usize) {
     candidates
@@ -91,7 +92,7 @@ const MIN_RX_TRANSCODE_STALL_ELAPSED: Duration = Duration::from_secs(2);
 /// Maximum time to hold P-frames after a mid-stream drop while waiting for a recovery IDR.
 /// If a peer's encoder does not emit an IDR within this window, resume feeding P-frames
 /// while continuing periodic background keyframe requests so video does not stay frozen.
-const POST_DROP_IDR_HOLD: Duration = Duration::from_millis(1200);
+const POST_DROP_IDR_HOLD: Duration = Duration::from_millis(POST_DROP_KEYFRAME_HOLD_MS);
 /// Cadence for background keyframe requests after resuming P-frames without a recovery IDR.
 const RESUMED_BACKGROUND_IREQ_INTERVAL: Duration = Duration::from_millis(2000);
 
@@ -690,7 +691,7 @@ enum RxRecoveryDecision {
     PassWithBackgroundIReq,
 }
 
-/// Gate inter-frame P-frames before the first keyframe or briefly after packet loss.
+/// Gate inter-frame P-frames before the first keyframe or after packet loss.
 ///
 /// Before initial codec configuration arrives (`cached_codec_config.is_none()`), all
 /// P-frames are strictly dropped. Once a stream is initialized, a mid-stream drop holds
@@ -1597,7 +1598,7 @@ mod tests {
     }
 
     #[test]
-    fn rx_loss_recovery_holds_briefly_then_resumes_with_background_idr_requests() {
+    fn rx_loss_recovery_holds_then_resumes_with_background_idr_requests() {
         let t0 = Instant::now();
         let mut state = RxTrackBridge::new(1);
 
@@ -1636,19 +1637,19 @@ mod tests {
         );
         assert!(!state.started_keyframe);
 
-        // Within the 1200 ms hold window, subsequent P-frames stay dropped even if another drop occurs.
+        // Within the hold window, subsequent P-frames stay dropped even if another drop occurs.
         assert_eq!(
             evaluate_rx_frame_recovery(
                 &mut state,
                 false,
                 true,
-                drop_t + Duration::from_millis(500)
+                drop_t + POST_DROP_IDR_HOLD - Duration::from_millis(1)
             ),
             RxRecoveryDecision::Drop
         );
 
         // Once POST_DROP_IDR_HOLD elapses without an IDR, resume feeding P-frames instead of
-        // staying permanently frozen, and keep requesting background IDRs every 2000 ms.
+        // staying permanently frozen, and keep requesting background IDRs.
         let resume_t = drop_t + POST_DROP_IDR_HOLD;
         assert_eq!(
             evaluate_rx_frame_recovery(&mut state, false, false, resume_t),
@@ -1663,7 +1664,7 @@ mod tests {
                 &mut state,
                 false,
                 true,
-                resume_t + Duration::from_millis(500)
+                resume_t + RESUMED_BACKGROUND_IREQ_INTERVAL - Duration::from_millis(1)
             ),
             RxRecoveryDecision::Pass
         );
@@ -1688,6 +1689,72 @@ mod tests {
             RxRecoveryDecision::Pass
         );
         assert!(!state.awaiting_idr_after_resume);
+    }
+
+    #[test]
+    fn rx_hold_and_p2s_telemetry_agree_on_which_frames_are_shown() {
+        use wechat_protocol::calls::video_qos::VideoP2sAccumulator;
+
+        // Frames arrive every 66 ms. A loss at 660 ms gets no keyframe, so the hold runs out at
+        // 5660 ms; a later loss shows damaged video until the keyframe at 11880 ms. The loss at
+        // 13200 ms is answered mid-hold. The sender pauses once while held and once after.
+        let script: Vec<(u64, bool, bool)> = (0..240)
+            .map(|n| n * 66)
+            .filter(|at| !(1980..4620).contains(at) && !(8448..11088).contains(at))
+            .map(|at| {
+                (
+                    at,
+                    matches!(at, 0 | 11880 | 14190),
+                    matches!(at, 660 | 1320 | 6006 | 13200),
+                )
+            })
+            .collect();
+
+        let t0 = Instant::now();
+        let mut state = RxTrackBridge::new(1);
+        state.cached_codec_config = Some(vec![0, 0, 0, 1, 0x67, 0x42]);
+        state.decoder_initialized = true;
+        state.started_keyframe = true;
+        let mut tel = VideoP2sAccumulator::new(0);
+        let (mut held, mut resumed, mut last_report) = (0, 0, 0);
+        for (index, &(at, is_keyframe, prior_frames_dropped)) in script.iter().enumerate() {
+            let frame = ReassembledVideoFrame {
+                codec: VideoWireCodec::H264,
+                member_id: 7,
+                stream_id: 1,
+                frame_index: index as u32,
+                timestamp_ms: at as u32,
+                orientation: 1,
+                prior_frames_dropped,
+                fec_recovered: false,
+                is_keyframe,
+                has_codec_config: is_keyframe,
+                payload: vec![],
+            };
+            let decision = evaluate_rx_frame_recovery(
+                &mut state,
+                is_keyframe,
+                prior_frames_dropped,
+                t0 + Duration::from_millis(at),
+            );
+            state.started_keyframe |= is_keyframe;
+            held += usize::from(decision == RxRecoveryDecision::Drop);
+            resumed += usize::from(decision == RxRecoveryDecision::ResumeAfterHold);
+            // Reports keep going out during a pause, with nothing received in their window.
+            while last_report + 1000 <= at {
+                last_report += 1000;
+                assert_eq!(tel.snapshot(7, 1, 1, 0x1d, last_report).play_frames, 0);
+            }
+            last_report = at;
+            tel.observe_frame(&frame, true, at);
+            let played = tel.snapshot(7, 1, 1, 0x1d, at).play_frames;
+            assert_eq!(
+                played > 0,
+                decision != RxRecoveryDecision::Drop,
+                "telemetry and display disagree at {at} ms ({decision:?})"
+            );
+        }
+        assert_eq!((held, resumed), (51, 1));
     }
 
     #[test]
