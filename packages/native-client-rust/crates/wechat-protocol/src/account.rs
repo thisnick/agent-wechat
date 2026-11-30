@@ -929,6 +929,29 @@ impl NativeClient {
         if let Some(short) = short_link.get_at_ms(host, now_ms) {
             return Ok(short);
         }
+        Self::async_new_short_session(options, transport, short_link, host).await
+    }
+
+    /// The short session for one call request: the shared cached ticket while
+    /// it is fresh enough for a call, otherwise one from a new handshake.
+    async fn async_call_short_session(
+        options: &NativeOptions,
+        transport: &crate::transport::ProtocolTransport,
+        short_link: &crate::mmtls::ShortLinkCache,
+        host: &str,
+    ) -> Result<crate::mmtls::ShortSession> {
+        if let Some(short) = short_link.get_for_call(host, &*transport.clock) {
+            return Ok(short);
+        }
+        Self::async_new_short_session(options, transport, short_link, host).await
+    }
+
+    async fn async_new_short_session(
+        options: &NativeOptions,
+        transport: &crate::transport::ProtocolTransport,
+        short_link: &crate::mmtls::ShortLinkCache,
+        host: &str,
+    ) -> Result<crate::mmtls::ShortSession> {
         let session = crate::mmtls::AsyncSession::connect(
             host,
             options.timeout,
@@ -939,8 +962,7 @@ impl NativeClient {
         .await?;
         let short = session.short.clone();
         let _ = session.close().await;
-        let issued_ms = transport.clock.monotonic_ms();
-        short_link.put_at_ms(host, short.clone(), issued_ms);
+        short_link.put_issued(host, short.clone(), &*transport.clock);
         Ok(short)
     }
 

@@ -4,4 +4,4 @@
 "@agent-wechat/desktop": patch
 ---
 
-Reuse the cached short-link MMTLS session for call host RPCs instead of establishing a new handshake on every call signaling exchange, invalidating the cached short-link session on exchange errors without retrying.
+Call requests (dial, answer, sync and hang up) on the async transport reuse the account's cached connection ticket, like other requests, instead of doing a security handshake for every request. A call request uses a ticket only while it is under 15 minutes old, and a failed request drops the ticket without being sent again.
