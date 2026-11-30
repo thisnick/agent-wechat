@@ -452,6 +452,15 @@ fn desired_conference_video_members(
     desired
 }
 
+/// The members of `members` whose receive video track is watched.
+fn watched_conference_members(members: &[u16], watches: impl Fn(u32) -> bool) -> Vec<u16> {
+    members
+        .iter()
+        .copied()
+        .filter(|&member| watches(crate::call_types::VIDEO_RECEIVE_TRACK_BASE + u32::from(member)))
+        .collect()
+}
+
 fn announce_conference_video_tracks(
     transport: &FencedTransport,
     recv_video_format: Option<crate::call_types::CallVideoFormat>,
@@ -514,15 +523,9 @@ fn sync_conference_video_subscriptions(
 ) -> Result<()> {
     let desired = desired_conference_video_members(&session.members(), own_member);
     // A member nobody watches keeps its track, but isn't subscribed to.
-    let wanted: Vec<u16> = desired
-        .iter()
-        .copied()
-        .filter(|&member| {
-            transport
-                .worker
-                .watches_track(crate::call_types::VIDEO_RECEIVE_TRACK_BASE + u32::from(member))
-        })
-        .collect();
+    let wanted = watched_conference_members(&desired, |track_id| {
+        transport.worker.watches_track(track_id)
+    });
     if wanted == *subscribed_video {
         announce_conference_video_tracks(
             transport,
@@ -680,6 +683,23 @@ fn observe(
 mod tests {
     use super::*;
     use wechat_calls::session::ConferenceMember;
+
+    #[test]
+    fn only_watched_members_are_subscribed_to() {
+        use crate::call_types::VIDEO_RECEIVE_TRACK_BASE as BASE;
+        let wanted = |watch: &crate::calls::service::VideoWatch, members: &[u16]| {
+            watched_conference_members(members, |track| watch.watches(track))
+        };
+        let mut watch = crate::calls::service::VideoWatch::default();
+        assert_eq!(wanted(&watch, &[2, 3]), [2, 3]);
+        watch.set(Some(BASE + 3), false);
+        assert_eq!(wanted(&watch, &[2, 3]), [2]);
+        // Off for all: nobody who joins later is subscribed to either.
+        watch.set(None, false);
+        assert!(wanted(&watch, &[2, 3, 4]).is_empty());
+        watch.set(Some(BASE + 4), true);
+        assert_eq!(wanted(&watch, &[2, 3, 4]), [4]);
+    }
 
     #[test]
     fn explicit_exit_is_a_departure_without_confusing_invitation_or_microphone_state() {

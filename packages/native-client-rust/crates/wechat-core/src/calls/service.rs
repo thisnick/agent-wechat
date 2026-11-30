@@ -3323,7 +3323,9 @@ impl CallService {
             payload,
         )
         .map_err(|_| error(CallErrorCode::InvalidRequest))?;
-        if media_unattached {
+        // Frames on their way when watching went off are still delivered: an encoder behind them
+        // continues after they left it. They aren't kept for a socket that attaches later.
+        if media_unattached && c.video_watch.watches(track_id) {
             let is_keyframe = (flags & frame::FLAG_KEYFRAME) != 0;
             let has_codec_config = (flags & frame::FLAG_CODEC_CONFIG) != 0;
             if codec == CallVideoCodec::Jpeg {

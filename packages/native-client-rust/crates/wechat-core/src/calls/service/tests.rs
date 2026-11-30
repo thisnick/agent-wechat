@@ -1683,6 +1683,45 @@ async fn attach_media_replays_pre_attach_video_gop_and_requests_keyframe_on_gap(
         .unwrap_or_else(|_| panic!("active operation"));
     state(&mut owner, CallState::Connected).await;
 
+    // While nobody watches, no frame is kept for the socket that attaches later, not even one
+    // that was on its way.
+    for (request_id, enabled) in [("unwatch", false), ("watch", true)] {
+        sink.video_frame(
+            VIDEO_RECEIVE_TRACK_BASE,
+            1,
+            CallVideoCodec::H265,
+            frame::FLAG_KEYFRAME | frame::FLAG_CODEC_CONFIG,
+            0,
+            0,
+            &[0, 0, 0, 1, 0x26, 0x01],
+        )
+        .await
+        .unwrap();
+        let cached = || {
+            let state = service.lock().unwrap();
+            state.call.as_ref().unwrap().cached_video_gops.len()
+        };
+        // The first frame is kept, the second comes while watching is off.
+        assert_eq!(cached(), usize::from(!enabled));
+        service
+            .command(
+                &owner.client_id,
+                CallCommand::Watch {
+                    request_id: request_id.into(),
+                    call_id: call.clone(),
+                    enabled,
+                    track_id: None,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            result(&mut owner, request_id).await.0,
+            CallCommandStatus::Accepted
+        );
+        assert_eq!(cached(), 0);
+    }
+
     // Deliver IDR + two P-frames BEFORE attach_media runs.
     sink.video_frame(
         VIDEO_RECEIVE_TRACK_BASE,

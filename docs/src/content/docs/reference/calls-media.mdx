@@ -173,7 +173,8 @@ local decoder reset), send on the media socket:
 
 Watching is on when a call connects. After
 [`call.watch`](../calls-api/#audio-and-video-controls) turns it off, the daemon
-neither decodes nor delivers the video. Audio, your camera and the track list
+neither decodes nor delivers new video; a few frames already on their way may
+still arrive. Audio, your camera and the track list
 stay as they are.
 
 | Call | What is asked of the other side while you don't watch |
