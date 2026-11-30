@@ -5,27 +5,25 @@ use wechat_protocol::calls::video_packet::VideoP2sReport;
 /// An older unsent freeze is dropped, so that a late report does not describe the past as now.
 const MAX_AGE_INTERVALS: u64 = 10;
 
-struct Unsent {
-    since: u64,
-    report: VideoP2sReport,
-}
-
 /// Each interval sends one member's report, but every member's freeze figures restart. A freeze
 /// is in only one interval's figures, so those of the members not sent are kept for their next
 /// report.
 #[derive(Default)]
 pub(super) struct UnsentFreezes {
     interval: u64,
-    /// By member ID and the generation of its stream, which changes when the member rejoins.
-    members: BTreeMap<(u32, u32), Unsent>,
+    /// Reports with a freeze and their intervals, by member ID and the generation of the
+    /// member's stream, which changes when the member rejoins.
+    members: BTreeMap<(u32, u32), Vec<(u64, VideoP2sReport)>>,
 }
 
 impl UnsentFreezes {
     pub(super) fn next_interval(&mut self) {
         self.interval += 1;
         let interval = self.interval;
-        self.members
-            .retain(|_, unsent| interval - unsent.since <= MAX_AGE_INTERVALS);
+        self.members.retain(|_, unsent| {
+            unsent.retain(|(since, _)| interval - since <= MAX_AGE_INTERVALS);
+            !unsent.is_empty()
+        });
     }
 
     /// Add the member's unsent freezes to `report`, and keep them until [`Self::clear`].
@@ -34,13 +32,8 @@ impl UnsentFreezes {
     /// of its own interval.
     pub(super) fn add_to(&mut self, report: &mut VideoP2sReport, generation: u32) {
         let key = (report.remote_member_id, generation);
-        let mut since = self.interval;
-        if let Some(Unsent {
-            since: first,
-            report: unsent,
-        }) = self.members.get(&key)
-        {
-            since = *first;
+        let own = *report;
+        for (_, unsent) in self.members.get(&key).into_iter().flatten() {
             report.light_freeze_cnt += unsent.light_freeze_cnt;
             report.heavy_freeze_cnt += unsent.heavy_freeze_cnt;
             report.light_freeze_time_ratio = report
@@ -50,9 +43,11 @@ impl UnsentFreezes {
                 .heavy_freeze_time_ratio
                 .max(unsent.heavy_freeze_time_ratio);
         }
-        if report.light_freeze_cnt > 0 || report.heavy_freeze_cnt > 0 {
-            let report = *report;
-            self.members.insert(key, Unsent { since, report });
+        if own.light_freeze_cnt > 0 || own.heavy_freeze_cnt > 0 {
+            self.members
+                .entry(key)
+                .or_default()
+                .push((self.interval, own));
         }
     }
 
@@ -115,14 +110,18 @@ mod tests {
     }
 
     #[test]
-    fn old_freezes_are_dropped() {
+    fn only_old_freezes_are_dropped() {
         let mut unsent = UnsentFreezes::default();
-        let frozen = [(0, 0), (1, 70)];
-        interval(&mut unsent, (1, 1), frozen);
-        for _ in 0..MAX_AGE_INTERVALS {
-            assert_eq!(interval(&mut unsent, (1, 1), NONE), frozen);
+        interval(&mut unsent, (1, 1), [(0, 0), (1, 70)]);
+        for _ in 1..MAX_AGE_INTERVALS {
+            assert_eq!(interval(&mut unsent, (1, 1), NONE), [(0, 0), (1, 70)]);
         }
-        assert_eq!(interval(&mut unsent, (1, 1), NONE), NONE);
+        let newer = interval(&mut unsent, (1, 1), [(0, 0), (1, 40)]);
+        assert_eq!(newer, [(0, 0), (2, 70)]);
+        assert_eq!(interval(&mut unsent, (1, 1), NONE), [(0, 0), (1, 40)]);
+        for _ in 0..MAX_AGE_INTERVALS {
+            unsent.next_interval();
+        }
         assert!(unsent.members.is_empty());
     }
 }
