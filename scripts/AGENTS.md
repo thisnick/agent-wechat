@@ -14,6 +14,7 @@ from the working directory.
 | A test or tool for one package | That package: `packages/client-ui/scripts/`, `packages/openclaw-extension/test/smoke/` or `packages/native-client-rust/scripts/`. Never `packages/cli/scripts/`: npm publishes that folder. |
 | CI runner setup, caching and artifact handoff | `ci/` |
 | Remote Boat sandbox setup and incremental build runner | `boat/` (see `scripts/boat/boat.md`) |
+| Hosted Mac setup and command runner | `revyl/` (see `scripts/revyl/revyl.md`) |
 | Versioning, release builds, packaging, release notes and publication | `release/` |
 | A smoke test that spans packages or checks a built executable, npm package, image or service unit | `smoke/` |
 | Translation checks | `i18n/` (`pnpm i18n`) |
@@ -26,8 +27,8 @@ repeat it or add a `native-` prefix. Put a script's unit test beside it as
 
 ## Paths
 
-Scripts in `ci/`, `boat/`, `release/` and `smoke/` sit two levels below the repository
-root. Build paths from the script's own location at that depth:
+Scripts in `ci/`, `boat/`, `revyl/`, `release/` and `smoke/` sit two levels below the
+repository root. Build paths from the script's own location at that depth:
 
 | Language | Repository root |
 | --- | --- |
@@ -53,7 +54,7 @@ to its job:
 | Tests | Workflow and job |
 | --- | --- |
 | `release/*.test.mjs`, except `preflight`, `merge` and `image` | `ci.yml` `release-tools`; `release/crates.test.mjs` also runs in `rust-crates.yml` |
-| `ci/*.test.*`, `boat/*.test.mjs`, `release/build.test.py`, `release/{preflight,merge,image}.test.mjs`, `smoke/media-assertions.test.mjs` | `ci.yml` `helpers` |
+| `ci/*.test.*`, `boat/*.test.mjs`, `revyl/*.test.mjs`, `release/build.test.py`, `release/{preflight,merge,image}.test.mjs`, `smoke/media-assertions.test.mjs` | `ci.yml` `helpers` |
 | `interfaces/*.test.mjs` | `interfaces.yml` |
 | `i18n/*.test.mjs` | `ci.yml` `ts` and `docs` |
 
@@ -89,6 +90,8 @@ through their unit tests.
 | `ci/prune-refs.mjs` | Deletes hidden refs: `refs/{ui-videos,ui-screenshots,pr-media,demo-videos,cli-videos,ui-captures}/pr-<number>` 30 days after that pull request closes, and `refs/ui-baselines/<commit>` after 90 days except the newest. Only `prune-refs.yml` calls it, through `actions/github-script`; its weekly run deletes, and a manual run only lists unless `apply` is ticked. |
 | `boat/run.mjs` | Creates, forks, resumes, stops, or deletes remote Boat sandboxes and runs commands inside them (use `--dry-run` to inspect without calling `boat`). |
 | `boat/setup.sh` | Runs inside a Boat sandbox to install missing apt packages, pinned Rust/Node/pnpm toolchains, and workspace dependencies. |
+| `revyl/run.mjs` | Starts and stops billed Revyl Macs, sends the checkout's changes to them and runs commands there. |
+| `revyl/setup.sh` | Runs on a Revyl Mac to install the pinned Rust/Node/pnpm toolchains and workspace dependencies. |
 
 ## Smoke tests
 
