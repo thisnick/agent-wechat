@@ -554,7 +554,7 @@ field wechat_protocol::calls::video_packet::ReassembledVideoFrame::is_keyframe |
 field wechat_protocol::calls::video_packet::ReassembledVideoFrame::member_id | u16 | Sender member ID from bytes 1..3.
 field wechat_protocol::calls::video_packet::ReassembledVideoFrame::orientation | u8 | Raw 3-bit orientation code from `EncFecHeader` byte 13 bits 7..5 (`0..=7`).
 field wechat_protocol::calls::video_packet::ReassembledVideoFrame::payload | alloc::vec::Vec<u8> | Standard Annex-B access unit bytes (for H.264/H.265) or raw codec bytes for other codecs.
-field wechat_protocol::calls::video_packet::ReassembledVideoFrame::prior_frames_dropped | bool | True when an older incomplete frame was evicted before or alongside this frame.
+field wechat_protocol::calls::video_packet::ReassembledVideoFrame::prior_frames_dropped | bool | True when a frame this one needs, or may need, was lost. A keyframe needs none; there it says that an older frame was given up.
 field wechat_protocol::calls::video_packet::ReassembledVideoFrame::stream_id | u8 | Video stream ID from bytes 1..3.
 field wechat_protocol::calls::video_packet::ReassembledVideoFrame::timestamp_ms | u32 | Sender millisecond timestamp from the RSM header.
 field wechat_protocol::calls::video_packet::RsmIngestOutcome::Frame::0 | wechat_protocol::calls::video_packet::ReassembledVideoFrame | -

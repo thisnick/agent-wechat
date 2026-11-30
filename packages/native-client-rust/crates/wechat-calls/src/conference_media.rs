@@ -71,7 +71,20 @@ pub struct StreamReport {
     pub decode_errors: u64,
 }
 
-const MAX_READY_VIDEO_FRAMES: usize = 8;
+/// Holds what the reassembler passes on at once after it waited for an older frame.
+const MAX_READY_VIDEO_FRAMES: usize = 24;
+
+/// Queue completed frames, discarding the oldest ones beyond [`MAX_READY_VIDEO_FRAMES`].
+fn queue_video(queue: &mut VecDeque<ReassembledVideoFrame>, frames: Vec<ReassembledVideoFrame>) {
+    queue.extend(frames);
+    while queue.len() > MAX_READY_VIDEO_FRAMES {
+        queue.pop_front();
+        // The next frame may need the one discarded here.
+        if let Some(next) = queue.front_mut() {
+            next.prior_frames_dropped |= !next.is_keyframe;
+        }
+    }
+}
 
 pub struct ConferenceReceiver {
     channel: Live96,
@@ -273,10 +286,7 @@ impl ConferenceReceiver {
                             self.video.ingest_rsm(stream_id, raw, elapsed_ms)
                         };
                         out.need_keyframe = batch.assembly_dropped;
-                        self.ready_video.extend(batch.frames);
-                        while self.ready_video.len() > MAX_READY_VIDEO_FRAMES {
-                            self.ready_video.pop_front();
-                        }
+                        queue_video(&mut self.ready_video, batch.frames);
                         out.video = self.ready_video.pop_front();
                     }
                 }
@@ -717,6 +727,44 @@ mod tests {
         assert!(!rx.is_video_keyframe_synced());
         let after_reset = rx.snapshot_video_p2s(1, 1, 0x1d, 6100);
         assert_eq!(after_reset.play_frames, 0);
+    }
+
+    #[test]
+    fn a_frame_discarded_from_a_full_queue_marks_the_next_one() {
+        let frames = |count: u32, keyframe: Option<u32>| -> Vec<ReassembledVideoFrame> {
+            (0..count)
+                .map(|frame_index| ReassembledVideoFrame {
+                    codec: VideoWireCodec::H264,
+                    member_id: 1,
+                    stream_id: 1,
+                    frame_index,
+                    timestamp_ms: 0,
+                    orientation: 1,
+                    prior_frames_dropped: false,
+                    fec_recovered: false,
+                    is_keyframe: keyframe == Some(frame_index),
+                    has_codec_config: false,
+                    payload: vec![],
+                })
+                .collect()
+        };
+        let full = MAX_READY_VIDEO_FRAMES as u32;
+        let queued = |frames| {
+            let mut queue = VecDeque::new();
+            queue_video(&mut queue, frames);
+            assert_eq!(queue.len(), MAX_READY_VIDEO_FRAMES);
+            let marked: Vec<u32> = queue
+                .iter()
+                .filter(|frame| frame.prior_frames_dropped)
+                .map(|frame| frame.frame_index)
+                .collect();
+            (queue[0].frame_index, marked)
+        };
+        assert_eq!(queued(frames(full, None)), (0, vec![]));
+        assert_eq!(queued(frames(full + 2, None)), (2, vec![2]));
+        // A keyframe needs none of the discarded frames, and neither do those after it.
+        assert_eq!(queued(frames(full + 2, Some(2))), (2, vec![]));
+        assert_eq!(queued(frames(full + 2, Some(1))), (2, vec![2]));
     }
 
     #[test]

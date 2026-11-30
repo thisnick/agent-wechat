@@ -203,6 +203,10 @@ fn extract_codec_config_nalus(codec: VideoCodec, annexb: &[u8]) -> Option<Vec<u8
     (!out.is_empty()).then_some(out)
 }
 
+/// Received frames that may wait for the worker. Holds the 20 or so that the reassembler can pass
+/// on at once after it waited for an older frame, and some that were queued before.
+const RX_VIDEO_QUEUE_FRAMES: usize = 32;
+
 type ConferenceTrackUpdate = Arc<Mutex<Option<Vec<(u16, u32)>>>>;
 
 struct RxFrameSender {
@@ -265,7 +269,7 @@ impl VideoRxBridge {
         let stop = Arc::new(AtomicBool::new(false));
         let (frame_tx, worker) = match (format, owner) {
             (Some(target_format), Some((sink, runtime))) => {
-                let (tx, rx) = mpsc::sync_channel::<ReassembledVideoFrame>(16);
+                let (tx, rx) = mpsc::sync_channel::<ReassembledVideoFrame>(RX_VIDEO_QUEUE_FRAMES);
                 let is_conference = direct_peer_member.is_none();
                 let worker_stop = stop.clone();
                 let worker_tracks_update = conference_tracks.clone();
