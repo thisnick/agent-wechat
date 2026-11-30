@@ -15,7 +15,7 @@ use tokio::{
 use zeroize::Zeroizing;
 
 /// Maximum stderr bytes retained from the bundled hub for crash diagnostics.
-const STDERR_TAIL_LIMIT: usize = 4096;
+const STDERR_TAIL_LIMIT: usize = 16 * 1024;
 
 pub struct OwnedHub {
     pub child: Child,
@@ -174,19 +174,33 @@ fn strip_ansi_csi(line: &str) -> String {
     out
 }
 
-/// Extracts the last non-empty diagnostic line from captured stderr, stripping
-/// ANSI CSI escapes and control characters and capping length for safe UI display.
+/// Strips ANSI CSI escapes and control characters and caps length for safe UI display.
+fn display_text(text: &str, limit: usize) -> Option<String> {
+    let cleaned: String = strip_ansi_csi(text)
+        .chars()
+        .map(|ch| if ch.is_whitespace() { ' ' } else { ch })
+        .filter(|ch| !ch.is_control())
+        .take(limit)
+        .collect();
+    let trimmed = cleaned.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
+/// Extracts the last diagnostic from captured stderr. The hub runs with
+/// `--json`, so its own error is one JSON line, shown as that error's message.
+/// Its other JSON lines report state, such as that it is ready: earlier output
+/// does not explain why it stopped afterwards. Anything else, such as a panic,
+/// is shown as the last non-empty line.
 pub fn sanitize_stderr_line(stderr: &str) -> Option<String> {
-    stderr.lines().rev().find_map(|raw| {
-        let stripped = strip_ansi_csi(raw);
-        let cleaned: String = stripped
-            .chars()
-            .filter(|ch| !ch.is_control())
-            .take(200)
-            .collect();
-        let trimmed = cleaned.trim();
-        (!trimmed.is_empty()).then(|| trimmed.to_owned())
-    })
+    for raw in stderr.lines().rev() {
+        if let Ok(Value::Object(line)) = serde_json::from_str::<Value>(raw) {
+            return display_text(line.get("error")?.get("message")?.as_str()?, 500);
+        }
+        if let Some(text) = display_text(raw, 200) {
+            return Some(text);
+        }
+    }
+    None
 }
 
 /// Returns whether a child exit status represents an intentional clean stop
@@ -235,7 +249,8 @@ pub fn format_exit_reason(status: Option<std::process::ExitStatus>, stderr_tail:
         None => "The local hub exited unexpectedly".into(),
     };
     match detail {
-        Some(line) => format!("{summary}: {line}. Existing profiles were preserved."),
+        // Last, so nothing is added to a link at the end of the detail.
+        Some(line) => format!("{summary}. Existing profiles were preserved. {line}"),
         None => format!("{summary}. Existing profiles were preserved."),
     }
 }
@@ -410,6 +425,8 @@ pub async fn start(
         // The hub stops itself if the app ends without stopping it first,
         // for example after a crash or a forced quit.
         .arg("--exit-with-parent")
+        // One JSON line per error, without the hints meant for a terminal.
+        .arg("--json")
         .arg("--data-dir")
         .arg(&data)
         .arg("--server-config")
@@ -474,7 +491,7 @@ pub async fn start(
                 .unwrap_or_default();
             if let Some(line) = sanitize_stderr_line(&tail) {
                 bail!(
-                    "The local hub stopped during startup ({}): {line}; existing profiles were preserved",
+                    "The local hub stopped during startup ({}); existing profiles were preserved. {line}",
                     status
                 );
             }
@@ -757,7 +774,7 @@ mod tests {
         assert!(std::net::TcpListener::bind(("127.0.0.1", config.local_port)).is_ok());
     }
     #[test]
-    fn stderr_sanitization_returns_last_clean_line() {
+    fn stderr_sanitization_returns_the_json_error_or_last_clean_line() {
         assert_eq!(sanitize_stderr_line(""), None);
         assert_eq!(sanitize_stderr_line("\n  \n"), None);
         assert_eq!(
@@ -766,6 +783,34 @@ mod tests {
         );
         let long = "a".repeat(300);
         assert_eq!(sanitize_stderr_line(&long).unwrap().len(), 200);
+        let ready = json!({"state":"ready","listen":"127.0.0.1:1","serverId":"synthetic"});
+        let error = json!({"error":{
+            "code":"operation_failed",
+            "message":"cannot open /hub/registry.sqlite: \u{1b}[31mmissing log\u{1b}[0m;\nfiles preserved",
+            "next":["wx daemon doctor"],
+            "report":"wx feedback --json",
+            "retryable":false,
+        }});
+        assert_eq!(
+            sanitize_stderr_line(&format!("{ready}\n{error}\n")).unwrap(),
+            "cannot open /hub/registry.sqlite: missing log; files preserved"
+        );
+        // Output from before the hub was ready does not explain a later kill.
+        assert_eq!(
+            sanitize_stderr_line(&format!("startup warning\n{ready}\n\n")),
+            None
+        );
+        assert_eq!(
+            sanitize_stderr_line(&format!("{ready}\npanic: out of memory\n")).unwrap(),
+            "panic: out of memory"
+        );
+        let long = json!({"error":{"message":"a".repeat(900)}});
+        assert_eq!(sanitize_stderr_line(&long.to_string()).unwrap().len(), 500);
+        // The tail can start part-way through a long line.
+        assert_eq!(
+            sanitize_stderr_line("ed files preserved\",\"retryable\":false}}\n").unwrap(),
+            "ed files preserved\",\"retryable\":false}}"
+        );
     }
 
     #[cfg(unix)]
