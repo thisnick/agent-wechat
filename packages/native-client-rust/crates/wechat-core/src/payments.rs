@@ -352,7 +352,7 @@ pub(crate) enum PaymentOutcome {
 /// The result of saving a payment status, or None after a profile problem. The
 /// status is an addition to messages that are already saved, so it must not
 /// hold the sync batch; a later receipt or expiry recovers it from the saved
-/// messages. Announcing a status and saving a notice use the ordinary message
+/// messages. Announcing a transfer and saving a notice use the ordinary message
 /// databases and keep their errors, so the batch retries.
 fn recorded<T>(result: Result<T>) -> Result<Option<T>> {
     match result {
@@ -517,14 +517,16 @@ impl Core {
                     return Ok(PaymentOutcome::Unsupported);
                 };
                 if let Some(saved) = saved {
-                    self.announce_payment(
+                    // Not retried: a second update of this account's own red
+                    // packet can be read differently from the first.
+                    recorded(self.announce_payment(
                         account,
                         &saved.session,
                         saved.message_server_id,
                         saved.sender == own,
                         receipt,
                         origin,
-                    )?;
+                    ))?;
                 }
                 Ok(PaymentOutcome::Done)
             }
