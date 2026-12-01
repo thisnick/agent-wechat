@@ -1,0 +1,7 @@
+---
+"@agent-wechat/cli": patch
+"@agent-wechat/desktop": patch
+"@agent-wechat/rust-crates": patch
+---
+
+Calls: send video with less delay. Frames used to wait for the frames after them in several places; now each one is sent as soon as it is encoded. Measured from camera to encoder output, this takes about 360 ms off the desktop app and 160 to 200 ms off `wx calls`. Video the daemon converts takes about 200 ms less, and received video it converts to JPEG about 65 ms less.
