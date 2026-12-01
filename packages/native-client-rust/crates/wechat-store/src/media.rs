@@ -688,7 +688,7 @@ impl Store {
     pub fn retry_media_job(&self, account: &str, id: &str) -> Result<MediaJobRecord> {
         self.control(account,|db|{
             let tx=db.transaction()?;let row=read_job(&tx,id)?;
-            if !row.retryable || !matches!(row.state.as_str(),"failed"|"cancelled") || row.attempts>=3 || matches!(row.phase.as_str(),"reserving"|"uploading"|"submitting") {bail!("media_job_not_retryable");}
+            if !row.retryable || !matches!(row.state.as_str(),"failed"|"cancelled") || row.attempts>=3 || matches!(row.phase.as_str(),"reserving"|"uploading"|"submitting"|"rejected") {bail!("media_job_not_retryable");}
             let queued:u32=tx.query_row("SELECT count(*) FROM media_jobs WHERE state IN ('queued','running')",[],|r|r.get(0))?;
             if queued>=100 {bail!("media_queue_full");}
             tx.execute("UPDATE media_jobs SET state='queued',cancel_requested=0,error_code=NULL,retryable=0,updated_at=?2 WHERE id=?1",params![id,chrono::Utc::now().to_rfc3339()])?;

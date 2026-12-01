@@ -402,6 +402,14 @@ impl Core {
                                 })?;
                                 job.replies.push(raw.clone());
                                 self.save_saved_job(account, id, &job)?;
+                                let code = pb::base_code(&pb::decode(&raw)?)?;
+                                if code != 0 {
+                                    return Err(anyhow::Error::new(StickerServiceRejected {
+                                        stage: "sticker_upload",
+                                        code,
+                                    })
+                                    .context("sticker_upload_rejected"));
+                                }
                                 let ack = wechat_protocol::sticker_upload::decode_sticker_upload(
                                     &raw,
                                     job.upload_offset,
@@ -431,9 +439,14 @@ impl Core {
                 })?;
                 job.replies.push(raw.clone());
                 self.save_saved_job(account, id, &job)?;
-                if pb::base_code(&pb::decode(&raw)?)? != 0 {
+                let code = pb::base_code(&pb::decode(&raw)?)?;
+                if code != 0 {
                     self.phase_media(account, id, "rejected")?;
-                    bail!("custom_sticker_mutation_rejected");
+                    return Err(anyhow::Error::new(StickerServiceRejected {
+                        stage: "custom_sticker_mutation",
+                        code,
+                    })
+                    .context("custom_sticker_mutation_rejected"));
                 }
                 job.accepted = true;
                 self.save_saved_job(account, id, &job)?;

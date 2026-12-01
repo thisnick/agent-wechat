@@ -160,6 +160,16 @@ impl Core {
                         ctx.sticker_pack_detail_raw(&plan.pack).await
                     })
                 })?;
+                let detail_code = wechat_protocol::protobuf::base_code(
+                    &wechat_protocol::protobuf::decode(&raw)?,
+                )?;
+                if detail_code != 0 {
+                    return Err(anyhow::Error::new(StickerServiceRejected {
+                        stage: "sticker_pack_detail",
+                        code: detail_code,
+                    })
+                    .context("sticker_pack_detail_rejected"));
+                }
                 let detail = wire::decode_sticker_pack_detail(&raw, &plan.pack)?;
                 ensure!(
                     super::sticker_catalog::eligible_pack(&detail.summary),
@@ -179,6 +189,16 @@ impl Core {
                         ctx.sticker_pack_captions_raw(&plan.pack).await
                     })
                 })?;
+                let captions_code = wechat_protocol::protobuf::base_code(
+                    &wechat_protocol::protobuf::decode(&captions)?,
+                )?;
+                if captions_code != 0 {
+                    return Err(anyhow::Error::new(StickerServiceRejected {
+                        stage: "sticker_pack_captions",
+                        code: captions_code,
+                    })
+                    .context("sticker_pack_captions_rejected"));
+                }
                 plan.contents = Some(PackContents {
                     items: detail.items.iter().map(|item| item.id.clone()).collect(),
                     captions: wire::decode_sticker_pack_captions(&captions)?.items,
@@ -194,11 +214,16 @@ impl Core {
                 })?;
                 plan.reply = Some(raw.clone());
                 self.save_acquisition(account, id, &plan)?;
-                if wechat_protocol::protobuf::base_code(&wechat_protocol::protobuf::decode(&raw)?)?
-                    != 0
-                {
+                let code = wechat_protocol::protobuf::base_code(
+                    &wechat_protocol::protobuf::decode(&raw)?,
+                )?;
+                if code != 0 {
                     self.phase_media(account, id, "rejected")?;
-                    bail!("sticker_pack_acquisition_rejected");
+                    return Err(anyhow::Error::new(StickerServiceRejected {
+                        stage: "acquisition",
+                        code,
+                    })
+                    .context("sticker_pack_acquisition_rejected"));
                 }
                 plan.locator = Some(wire::decode_sticker_pack_acquisition(&raw)?);
                 self.save_acquisition(account, id, &plan)?;

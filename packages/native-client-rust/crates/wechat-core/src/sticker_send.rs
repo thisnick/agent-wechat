@@ -273,6 +273,15 @@ impl Core {
                 offset: plan.offset,
                 probe: plan.probe,
             };
+            let code =
+                wechat_protocol::protobuf::base_code(&wechat_protocol::protobuf::decode(&raw)?)?;
+            if code != 0 {
+                return Err(anyhow::Error::new(StickerServiceRejected {
+                    stage: "sticker_send",
+                    code,
+                })
+                .context("sticker_send_rejected"));
+            }
             let ack = wire::decode_sticker_send_acknowledgement(&raw, &chunk)?;
             self.resume_media_state(account, id, &plan.fence)?;
             plan.offset = ack.next_offset;
