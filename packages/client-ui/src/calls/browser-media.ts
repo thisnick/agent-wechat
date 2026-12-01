@@ -749,6 +749,8 @@ class BrowserCallMediaSession implements CallMediaHandle {
         bitrate: bitrateKbps * 1000,
         framerate: fps,
         avc: { format: "annexb" },
+        // The default, "quality", lets the encoder hold frames back.
+        latencyMode: "realtime",
       } as VideoEncoderConfig);
       this.videoEncoder = encoder;
       this.encoderDims = { w: width, h: height };

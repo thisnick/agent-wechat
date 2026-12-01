@@ -4,6 +4,7 @@
 //! not spawn FFmpeg. Transcoders run only when the local client and remote wire
 //! codec differ (for example H.264 or JPEG bridged to WeChat H.265/HEVC).
 
+use crate::avi_frames::{AviFrame, AviFrameReader};
 use anyhow::{bail, ensure, Context, Result};
 use std::{
     io::{Read, Write},
@@ -241,8 +242,7 @@ pub struct EncodedVideoFrame {
 const MAX_TRANSCODE_INPUT_BYTES: usize = 2 * 1024 * 1024;
 const MAX_TRANSCODE_BUFFER_BYTES: usize = 4 * 1024 * 1024;
 /// Annex-B Access Unit Delimiter NALUs appended after each raw H.265/H.264
-/// access unit when transcoding to standalone JPEG frames so FFmpeg's raw
-/// elementary-stream parser flushes the picture immediately instead of holding
+/// access unit so FFmpeg's raw elementary-stream parser flushes the picture immediately instead of holding
 /// an extra frame until the next start code arrives.
 const HEVC_AUD_NALU: &[u8] = &[0, 0, 0, 1, 0x46, 0x01, 0x50];
 const H264_AUD_NALU: &[u8] = &[0, 0, 0, 1, 0x09, 0xf0];
@@ -380,12 +380,25 @@ impl VideoTranscoder {
             .stdin
             .as_mut()
             .context("Video transcoder input closed")?;
-        stdin.write_all(input)?;
-        if self.config.to == VideoCodec::Jpeg {
-            match self.config.from {
-                VideoCodec::H265 => stdin.write_all(HEVC_AUD_NALU)?,
-                VideoCodec::H264 => stdin.write_all(H264_AUD_NALU)?,
-                VideoCodec::Jpeg => {}
+        match self.config.from {
+            VideoCodec::H265 => {
+                stdin.write_all(input)?;
+                stdin.write_all(HEVC_AUD_NALU)?;
+            }
+            VideoCodec::H264 => {
+                stdin.write_all(input)?;
+                stdin.write_all(H264_AUD_NALU)?;
+            }
+            VideoCodec::Jpeg => {
+                // The `mjpeg` demuxer finds the end of an image at the start of the next one.
+                // `mpjpeg` takes the length up front and passes each image on at once.
+                write!(
+                    stdin,
+                    "--frame\r\nContent-type: image/jpeg\r\nContent-length: {}\r\n\r\n",
+                    input.len()
+                )?;
+                stdin.write_all(input)?;
+                stdin.write_all(b"\r\n")?;
             }
         }
         stdin.flush()?;
@@ -500,11 +513,9 @@ fn spawn_worker(
         VideoCodec::Jpeg => {
             cmd.args([
                 "-format_whitelist",
-                "mjpeg",
-                "-framerate",
-                &config.fps.to_string(),
+                "mpjpeg",
                 "-f",
-                "mjpeg",
+                "mpjpeg",
                 "-i",
                 "pipe:0",
             ]);
@@ -529,6 +540,14 @@ fn spawn_worker(
             "{rotate_prefix}scale=w='min(iw,{})':h='min(ih,{})':force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2",
             config.width, config.height
         )
+    };
+    let scale = if config.from == VideoCodec::Jpeg {
+        // `mpjpeg` input is stamped at 25 fps; give every image its own frame slot. `setpts=N`
+        // would start again whenever the image size changes.
+        cmd.args(["-r", &config.fps.to_string()]);
+        format!("setpts=PTS*25/{},{scale}", config.fps)
+    } else {
+        scale
     };
     cmd.args(["-vf", &scale, "-an", "-sn", "-dn"]);
 
@@ -561,7 +580,7 @@ fn spawn_worker(
                 "-flush_packets",
                 "1",
                 "-f",
-                "hevc",
+                "avi",
                 "pipe:1",
             ]);
         }
@@ -594,7 +613,7 @@ fn spawn_worker(
                 "-flush_packets",
                 "1",
                 "-f",
-                "h264",
+                "avi",
                 "pipe:1",
             ]);
         }
@@ -604,6 +623,10 @@ fn spawn_worker(
                 "unofficial",
                 "-c:v",
                 "mjpeg",
+                // With a fixed quality the encoder otherwise uses frame threads, which hold
+                // a frame back.
+                "-threads",
+                "1",
                 "-pix_fmt",
                 "yuv420p",
                 "-color_range",
@@ -665,12 +688,9 @@ fn spawn_worker(
 }
 
 fn read_output_stream(mut stdout: impl Read, codec: VideoCodec, tx: TranscodeOutputTx) {
-    let mut buf = Vec::with_capacity(64 * 1024);
+    let mut buf = Vec::new();
+    let mut frames = AviFrameReader::new(MAX_TRANSCODE_BUFFER_BYTES);
     let mut chunk = [0u8; 8192];
-    let mut pending_au = Vec::<u8>::new();
-    let mut pending_has_slice = false;
-    let mut pending_is_keyframe = false;
-    let mut pending_has_config = false;
 
     loop {
         let n = match stdout.read(&mut chunk) {
@@ -678,14 +698,12 @@ fn read_output_stream(mut stdout: impl Read, codec: VideoCodec, tx: TranscodeOut
             Ok(n) => n,
             Err(_) => break,
         };
-        if buf.len().saturating_add(n) > MAX_TRANSCODE_BUFFER_BYTES {
-            buf.clear();
-            pending_au.clear();
-            break;
-        }
-        buf.extend_from_slice(&chunk[..n]);
         match codec {
             VideoCodec::Jpeg => {
+                if buf.len().saturating_add(n) > MAX_TRANSCODE_BUFFER_BYTES {
+                    break;
+                }
+                buf.extend_from_slice(&chunk[..n]);
                 while let Some(frame) = extract_jpeg_frame(&mut buf) {
                     let encoded = EncodedVideoFrame {
                         codec: VideoCodec::Jpeg,
@@ -702,17 +720,18 @@ fn read_output_stream(mut stdout: impl Read, codec: VideoCodec, tx: TranscodeOut
                 }
             }
             VideoCodec::H265 | VideoCodec::H264 => {
-                if let TranscodeOutputTx::Fifo(fifo) = &tx {
-                    drain_annexb_nalus(
-                        &mut buf,
-                        codec,
-                        false,
-                        &mut pending_au,
-                        &mut pending_has_slice,
-                        &mut pending_is_keyframe,
-                        &mut pending_has_config,
-                        fifo,
-                    );
+                frames.push(&chunk[..n]);
+                loop {
+                    match frames.next_frame() {
+                        Ok(Some(AviFrame::Frame(bytes))) => {
+                            if let TranscodeOutputTx::Fifo(fifo) = &tx {
+                                let _ = fifo.try_send(encoded_frame(codec, bytes));
+                            }
+                        }
+                        Ok(Some(AviFrame::TooLarge)) => {}
+                        Ok(None) => break,
+                        Err(_) => return,
+                    }
                 }
             }
         }
@@ -721,28 +740,22 @@ fn read_output_stream(mut stdout: impl Read, codec: VideoCodec, tx: TranscodeOut
     if let TranscodeOutputTx::LatestJpeg(slot) = &tx {
         slot.close();
     }
+}
 
-    if matches!(codec, VideoCodec::H265 | VideoCodec::H264) {
-        if let TranscodeOutputTx::Fifo(fifo) = &tx {
-            drain_annexb_nalus(
-                &mut buf,
-                codec,
-                true,
-                &mut pending_au,
-                &mut pending_has_slice,
-                &mut pending_is_keyframe,
-                &mut pending_has_config,
-                fifo,
-            );
-            if !pending_au.is_empty() && pending_has_slice {
-                let _ = fifo.try_send(EncodedVideoFrame {
-                    codec,
-                    is_keyframe: pending_is_keyframe,
-                    has_codec_config: pending_has_config,
-                    bytes: std::mem::take(&mut pending_au),
-                });
-            }
-        }
+/// Describe one complete Annex-B frame.
+fn encoded_frame(codec: VideoCodec, bytes: Vec<u8>) -> EncodedVideoFrame {
+    let mut is_keyframe = false;
+    let mut has_codec_config = false;
+    for (start, _, sc_len) in split_annexb_nalus(&bytes) {
+        let (is_param, is_idr) = classify_output_nalu(codec, bytes[start + sc_len]);
+        has_codec_config |= is_param;
+        is_keyframe |= is_idr;
+    }
+    EncodedVideoFrame {
+        codec,
+        is_keyframe,
+        has_codec_config,
+        bytes,
     }
 }
 
@@ -855,90 +868,17 @@ fn extract_jpeg_frame(buf: &mut Vec<u8>) -> Option<Vec<u8>> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn drain_annexb_nalus(
-    buf: &mut Vec<u8>,
-    codec: VideoCodec,
-    flush_all: bool,
-    pending_au: &mut Vec<u8>,
-    pending_has_slice: &mut bool,
-    pending_is_keyframe: &mut bool,
-    pending_has_config: &mut bool,
-    tx: &mpsc::SyncSender<EncodedVideoFrame>,
-) {
-    let nalus = split_annexb_nalus(buf);
-    if nalus.is_empty() {
-        return;
-    }
-    let complete_count = if flush_all {
-        nalus.len()
-    } else {
-        nalus.len().saturating_sub(1)
-    };
-    if complete_count == 0 {
-        return;
-    }
-    let mut consumed = 0usize;
-    for &(start, end, sc_len) in &nalus[..complete_count] {
-        let nalu = &buf[start..end];
-        consumed = end;
-        let header_byte = nalu[sc_len];
-        let (is_param, is_vcl, is_idr) = classify_output_nalu(codec, header_byte);
-        let starts_new_au =
-            *pending_has_slice && (is_param || is_vcl || is_aud(codec, header_byte));
-        if starts_new_au {
-            let _ = tx.try_send(EncodedVideoFrame {
-                codec,
-                is_keyframe: *pending_is_keyframe,
-                has_codec_config: *pending_has_config,
-                bytes: std::mem::take(pending_au),
-            });
-            *pending_has_slice = false;
-            *pending_is_keyframe = false;
-            *pending_has_config = false;
-        }
-        if pending_au.len().saturating_add(nalu.len()) > MAX_TRANSCODE_BUFFER_BYTES {
-            pending_au.clear();
-            *pending_has_slice = false;
-            *pending_is_keyframe = false;
-            *pending_has_config = false;
-            continue;
-        }
-        pending_au.extend_from_slice(nalu);
-        *pending_has_config |= is_param;
-        *pending_is_keyframe |= is_idr;
-        *pending_has_slice |= is_vcl;
-    }
-    if consumed > 0 {
-        buf.drain(..consumed);
-    }
-}
-
-fn classify_output_nalu(codec: VideoCodec, header_byte: u8) -> (bool, bool, bool) {
+fn classify_output_nalu(codec: VideoCodec, header_byte: u8) -> (bool, bool) {
     match codec {
         VideoCodec::H265 => {
             let nal_type = (header_byte >> 1) & 0x3f;
-            let is_param = matches!(nal_type, 32..=34);
-            let is_vcl = nal_type < 32;
-            let is_idr = matches!(nal_type, 16..=21);
-            (is_param, is_vcl, is_idr)
+            (matches!(nal_type, 32..=34), matches!(nal_type, 16..=21))
         }
         VideoCodec::H264 => {
             let nal_type = header_byte & 0x1f;
-            let is_param = matches!(nal_type, 7 | 8);
-            let is_vcl = matches!(nal_type, 1..=5);
-            let is_idr = nal_type == 5;
-            (is_param, is_vcl, is_idr)
+            (matches!(nal_type, 7 | 8), nal_type == 5)
         }
-        VideoCodec::Jpeg => (false, true, true),
-    }
-}
-
-fn is_aud(codec: VideoCodec, header_byte: u8) -> bool {
-    match codec {
-        VideoCodec::H265 => ((header_byte >> 1) & 0x3f) == 35,
-        VideoCodec::H264 => (header_byte & 0x1f) == 9,
-        VideoCodec::Jpeg => false,
+        VideoCodec::Jpeg => (false, true),
     }
 }
 
@@ -1019,6 +959,7 @@ pub fn synthetic_test_jpeg(width: u16, height: u16, shift: u8) -> Result<Vec<u8>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{Duration, Instant};
 
     #[test]
     fn negotiation_prefers_passthrough_before_transcoding() {
@@ -1181,6 +1122,97 @@ mod tests {
             (ccw_w, ccw_h),
             (240, 320),
             "expected 320x240 landscape rotated 90° CCW to 240x320"
+        );
+    }
+
+    /// Push each frame only after the one before it came out, so a frame held until the next
+    /// one arrives fails here.
+    fn push_one_by_one(
+        from: VideoCodec,
+        to: VideoCodec,
+        rotation: VideoRotation,
+        inputs: &[Vec<u8>],
+    ) -> Vec<Vec<u8>> {
+        let mut transcoder = VideoTranscoder::start(TranscodeConfig {
+            from,
+            to,
+            width: 320,
+            height: 320,
+            fps: 15,
+            bitrate_kbps: 400,
+            rotation,
+        })
+        .unwrap();
+        inputs
+            .iter()
+            .enumerate()
+            .map(|(i, input)| {
+                transcoder.push(input).unwrap();
+                let deadline = Instant::now() + Duration::from_secs(10);
+                loop {
+                    if let Some(frame) = transcoder.try_recv() {
+                        return frame.bytes;
+                    }
+                    assert!(
+                        Instant::now() < deadline,
+                        "{from:?} to {to:?} held back frame {i}"
+                    );
+                    thread::sleep(Duration::from_millis(2));
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn transcoder_returns_each_frame_before_the_next_is_pushed() {
+        let caps = probe_video_capabilities();
+        if !caps.can_transcode(VideoCodec::Jpeg, VideoCodec::H265)
+            || !caps.can_transcode(VideoCodec::Jpeg, VideoCodec::H264)
+            || !caps.can_transcode(VideoCodec::H264, VideoCodec::H265)
+        {
+            return;
+        }
+        let jpegs: Vec<_> = (0..6u8)
+            .map(|i| synthetic_test_jpeg(320, 240, i * 25).unwrap())
+            .collect();
+        // A rotated phone changes the image size during a call.
+        let turned = (0..6u8).map(|i| synthetic_test_jpeg(240, 320, i * 25).unwrap());
+        let resized: Vec<_> = jpegs.iter().cloned().chain(turned).collect();
+        push_one_by_one(
+            VideoCodec::Jpeg,
+            VideoCodec::H264,
+            VideoRotation::Deg0,
+            &resized,
+        );
+        let h264 = push_one_by_one(
+            VideoCodec::Jpeg,
+            VideoCodec::H264,
+            VideoRotation::Deg0,
+            &jpegs,
+        );
+        push_one_by_one(
+            VideoCodec::Jpeg,
+            VideoCodec::H265,
+            VideoRotation::Deg270,
+            &jpegs,
+        );
+        let h265 = push_one_by_one(
+            VideoCodec::H264,
+            VideoCodec::H265,
+            VideoRotation::Deg0,
+            &h264,
+        );
+        push_one_by_one(
+            VideoCodec::H264,
+            VideoCodec::H264,
+            VideoRotation::Deg270,
+            &h264,
+        );
+        push_one_by_one(
+            VideoCodec::H265,
+            VideoCodec::Jpeg,
+            VideoRotation::Deg0,
+            &h265,
         );
     }
 

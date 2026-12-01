@@ -33,6 +33,8 @@
 //! ```
 
 pub mod audio;
+#[doc(hidden)]
+pub mod avi_frames;
 pub mod mixer;
 pub mod ordering;
 pub mod pcm_output;
