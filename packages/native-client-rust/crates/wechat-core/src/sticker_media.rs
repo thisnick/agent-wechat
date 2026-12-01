@@ -129,7 +129,8 @@ impl Core {
                 asset.content_type = Some(inspected.content_type.clone());
                 asset.byte_length = Some(bytes.len() as u64);
                 asset.sha256 = Some(digest(&bytes));
-                asset.animation_frames = Some(inspected.frames);
+                asset.animation_frames =
+                    (inspected.content_type != "image/x-wxgf").then_some(inspected.frames);
                 let extension = sticker_extension(&inspected.content_type).unwrap_or(
                     if inspected.content_type == "image/webp" {
                         "webp"

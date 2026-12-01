@@ -30,20 +30,32 @@ fn message_path(month: &str, id: &str) -> Result<String> {
     {
         return Err(ProfileError::InvalidMetadata);
     }
+    let id = id.to_ascii_lowercase();
     Ok(format!("cache/{month}/Emoticon/{}/{id}", &id[..2]))
 }
-fn validate_message_sticker(bytes: &[u8], id: &str) -> Result<()> {
-    if bytes.is_empty()
-        || bytes.len() > wechat_media::MAX_IMAGE_BYTES
-        || format!("{:x}", Md5::digest(bytes)) != id
-        || !matches!(
-            wechat_media::inspect_image(bytes)
-                .map_err(|_| ProfileError::InvalidMetadata)?
-                .content_type
-                .as_str(),
-            "image/gif" | "image/png" | "image/jpeg" | "image/x-wxgf"
-        )
-    {
+fn validate_message_sticker(bytes: &[u8], id: &str, external_md5: Option<&str>) -> Result<()> {
+    if bytes.is_empty() || bytes.len() > wechat_media::MAX_IMAGE_BYTES {
+        return Err(ProfileError::InvalidMetadata);
+    }
+    let inspected =
+        wechat_media::inspect_image(bytes).map_err(|_| ProfileError::InvalidMetadata)?;
+    if !matches!(
+        inspected.content_type.as_str(),
+        "image/gif" | "image/png" | "image/jpeg" | "image/x-wxgf"
+    ) {
+        return Err(ProfileError::InvalidMetadata);
+    }
+    let expected = match (inspected.content_type.as_str(), external_md5) {
+        ("image/x-wxgf", Some(external)) => {
+            if external.len() != 32 || !external.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(ProfileError::InvalidMetadata);
+            }
+            external
+        }
+        (_, Some(_)) => return Err(ProfileError::InvalidMetadata),
+        (_, None) => id,
+    };
+    if !format!("{:x}", Md5::digest(bytes)).eq_ignore_ascii_case(expected) {
         return Err(ProfileError::InvalidMetadata);
     }
     Ok(())
@@ -57,6 +69,19 @@ pub fn read_message_sticker_cache(
     month: &str,
     id: &str,
 ) -> Result<Vec<u8>> {
+    read_message_sticker_cache_with_external_md5(location, uin, username, month, id, None)
+}
+/// Read a verified original retained in the official local-month message cache
+/// keyed by canonical sticker `id`. When `external_md5` is supplied, the cached
+/// bytes must be a WXGF alternate whose MD5 matches `external_md5`.
+pub fn read_message_sticker_cache_with_external_md5(
+    location: &ProfileLocation,
+    uin: u32,
+    username: &str,
+    month: &str,
+    id: &str,
+    external_md5: Option<&str>,
+) -> Result<Vec<u8>> {
     let path = message_path(month, id)?;
     let encrypted = crate::media::read_cache(
         location.root(),
@@ -66,7 +91,7 @@ pub fn read_message_sticker_cache(
     let key = cache_key(uin, username)?;
     let bytes = decrypt(Cipher::aes_128_cbc(), &key, Some(&key), &encrypted)
         .map_err(|_| ProfileError::InvalidMetadata)?;
-    validate_message_sticker(&bytes, id)?;
+    validate_message_sticker(&bytes, id, external_md5)?;
     Ok(bytes)
 }
 /// Publish one verified outgoing GIF, PNG, JPEG or WXGF in the native message asset cache. The
@@ -81,11 +106,30 @@ pub fn apply_message_sticker_cache(
     bytes: &[u8],
     options: &WriteOptions,
 ) -> Result<bool> {
+    apply_message_sticker_cache_with_external_md5(
+        location, uin, username, month, id, bytes, None, options,
+    )
+}
+/// Publish one verified outgoing sticker in the native local-month message asset
+/// cache keyed by canonical sticker `id`. When `external_md5` is supplied, the
+/// bytes must be a WXGF alternate whose MD5 matches `external_md5`. Conflicting
+/// existing bytes are preserved.
+#[allow(clippy::too_many_arguments)]
+pub fn apply_message_sticker_cache_with_external_md5(
+    location: &ProfileLocation,
+    uin: u32,
+    username: &str,
+    month: &str,
+    id: &str,
+    bytes: &[u8],
+    external_md5: Option<&str>,
+    options: &WriteOptions,
+) -> Result<bool> {
     if !options.exclusive_ownership_confirmed || options.durable_intent_id.is_empty() {
         return Err(ProfileError::SnapshotRequired);
     }
     let path = message_path(month, id)?;
-    validate_message_sticker(bytes, id)?;
+    validate_message_sticker(bytes, id, external_md5)?;
     let key = cache_key(uin, username)?;
     let encrypted = encrypt(Cipher::aes_128_cbc(), &key, Some(&key), bytes)
         .map_err(|_| ProfileError::InvalidMetadata)?;
@@ -117,12 +161,18 @@ pub fn read_saved_sticker_cache(
         .map_err(|_| ProfileError::InvalidMetadata)?;
     let inspected =
         wechat_media::inspect_image(&bytes).map_err(|_| ProfileError::InvalidMetadata)?;
-    let expected = if inspected.content_type == "image/x-wxgf" {
-        external_md5.ok_or(ProfileError::InvalidMetadata)?
+    let actual = format!("{:x}", Md5::digest(&bytes));
+    let valid = if inspected.content_type == "image/x-wxgf" {
+        actual.eq_ignore_ascii_case(id)
+            || external_md5.is_some_and(|expected| {
+                expected.len() == 32
+                    && expected.bytes().all(|b| b.is_ascii_hexdigit())
+                    && actual.eq_ignore_ascii_case(expected)
+            })
     } else {
-        id
+        actual.eq_ignore_ascii_case(id)
     };
-    if !format!("{:x}", Md5::digest(&bytes)).eq_ignore_ascii_case(expected) {
+    if !valid {
         return Err(ProfileError::InvalidMetadata);
     }
     Ok(bytes)

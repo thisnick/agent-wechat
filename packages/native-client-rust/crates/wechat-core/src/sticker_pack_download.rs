@@ -324,7 +324,12 @@ impl Core {
                 id: id.into(),
                 message_id: None,
                 variant: "original".into(),
-                kind: if frames == 0 { "file" } else { "sticker" }.into(),
+                kind: if mime == "application/zip" {
+                    "file"
+                } else {
+                    "sticker"
+                }
+                .into(),
                 metadata: metadata.clone(),
                 plan,
                 payload: Some(payload.clone()),
@@ -357,16 +362,8 @@ impl Core {
             .installed_sticker_packs()?
             .iter()
             .any(|p| p.id == plan.pack);
-        // Without a verified native file type for every original, keep the
-        // acquired bytes available through the existing temporary asset path.
-        let profile_writeback = if !added {
-            "not_applicable"
-        } else if archive.items.iter().any(|item| item.file_type == 0) {
-            "blocked"
-        } else {
-            "complete"
-        };
-        if profile_writeback == "complete" {
+        let profile_writeback = if added { "complete" } else { "not_applicable" };
+        if added {
             let mut originals = vec![];
             let mut thumbnails = vec![];
             let mut rows = vec![];
@@ -679,8 +676,17 @@ mod tests {
     use crate::{StickerSendKind, StickerSendRequest, StickerSendSource};
     use md5::Md5;
 
+    fn has_ffmpeg() -> bool {
+        std::process::Command::new("ffmpeg")
+            .arg("-version")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok()
+    }
+
     #[tokio::test]
-    async fn wxgf_pack_item_stays_downloadable_with_a_separate_thumbnail_and_preview() {
+    async fn wxgf_pack_item_writes_back_to_profile_and_stays_sendable() {
         let (_dir, core) = crate::media::storage_tests::profile_core();
         let gif = include_bytes!("../../wechat-simulator/fixtures/sticker.gif");
         let wxgf = include_bytes!("../../wechat-media/tests/fixtures/static.wxgf");
@@ -699,7 +705,11 @@ mod tests {
         let job = core
             .download_sticker_pack("one", "pack-fixture", pack, None)
             .unwrap();
-        let plan = core.acquisition("one", &job.id).unwrap();
+        let mut plan = core.acquisition("one", &job.id).unwrap();
+        plan.contents = Some(PackContents {
+            items: vec![item.clone()],
+            captions: vec![],
+        });
         core.finish_verified_pack_content(
             "one",
             &job.id,
@@ -717,14 +727,17 @@ mod tests {
         )
         .unwrap();
         let result = core.media_job("one", &job.id).unwrap().result;
-        assert_eq!(result["profileWriteback"], "blocked");
+        assert_eq!(result["profileWriteback"], "complete");
         assert_eq!(result["contentReadiness"], "available");
-        assert!(core
+        assert!(!core.store.incomplete_media_writeback("one").unwrap());
+        let files = core
             .profile_reader_owned("one")
             .unwrap()
             .sticker_pack_files(pack)
-            .unwrap()
-            .is_empty());
+            .unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].id, item);
+        assert_eq!(files[0].file_type, 0);
 
         let original = core
             .indexed_pack_asset("one", pack, &item, "original")
@@ -734,9 +747,13 @@ mod tests {
         assert_eq!(content.content_type, "image/x-wxgf");
         assert_eq!(content.filename, Some(format!("{item}.wxgf")));
         assert_eq!(content.bytes, wxgf);
-        let preview = core.media_preview_content("one", &original.id).unwrap();
-        assert_eq!(preview.content_type, "image/jpeg");
-        assert_eq!(preview.source_sha256, Some(content.sha256));
+        if has_ffmpeg() {
+            let preview = core.media_preview_content("one", &original.id).unwrap();
+            assert_eq!(preview.content_type, "image/jpeg");
+            assert_eq!(preview.source_sha256, Some(content.sha256));
+        } else {
+            assert!(original.preview.is_none());
+        }
         let thumb = core
             .media_content("one", &pack_asset_id(pack, &item, "thumbnail"))
             .unwrap();
@@ -764,5 +781,56 @@ mod tests {
             .unwrap();
         assert_eq!(source.media_type, "image/x-wxgf");
         assert_eq!(bytes, wxgf);
+    }
+
+    #[tokio::test]
+    async fn unadded_pack_acquisition_does_not_block_export_or_queue_repair() {
+        let (_dir, core) = crate::media::storage_tests::profile_core();
+        let gif = include_bytes!("../../wechat-simulator/fixtures/sticker.gif");
+        let png = wechat_media::sticker_preview(gif).unwrap().still.bytes;
+        let item = format!("{:x}", Md5::digest(gif));
+        let pack = "pack.unadded";
+        let job = core
+            .download_sticker_pack("one", "pack-unadded", pack, None)
+            .unwrap();
+        let mut plan = core.acquisition("one", &job.id).unwrap();
+        plan.locator = Some(MediaDescriptor {
+            file_id: "30570201".into(),
+            aes_key: vec![0; 16],
+            quality: wechat_protocol::media::MediaQuality::File,
+            expected_bytes: Some(16),
+            expected_md5: None,
+            strict_size: true,
+            expires_at: None,
+        });
+        plan.contents = Some(PackContents {
+            items: vec![item.clone()],
+            captions: vec![],
+        });
+        core.save_acquisition("one", &job.id, &plan).unwrap();
+        core.finish_verified_pack_content(
+            "one",
+            &job.id,
+            &plan,
+            wechat_media::StickerArchive {
+                icon: png.clone(),
+                items: vec![wechat_media::StickerArchiveItem {
+                    id: item,
+                    ordinal: 1,
+                    original: gif.to_vec(),
+                    thumbnail: png,
+                    file_type: 2,
+                }],
+            },
+        )
+        .unwrap();
+        let result = core.media_job("one", &job.id).unwrap().result;
+        assert_eq!(result["profileWriteback"], "not_applicable");
+        assert!(!core.store.incomplete_media_writeback("one").unwrap());
+        assert!(core
+            .store
+            .media_writeback_candidates("one", 10)
+            .unwrap()
+            .is_empty());
     }
 }

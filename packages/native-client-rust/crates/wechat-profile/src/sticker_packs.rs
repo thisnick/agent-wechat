@@ -284,7 +284,7 @@ pub fn apply_sticker_pack_content(
     for file in files {
         item_id(&file.id)?;
         if !seen.insert(&file.id)
-            || !matches!(file.file_type, 1..=3)
+            || !matches!(file.file_type, 0..=3)
             || file.sort_order < 1
             || file.original_size == 0
             || file.thumbnail_size == 0

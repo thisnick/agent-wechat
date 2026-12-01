@@ -34,17 +34,20 @@ impl Core {
         key: &str,
     ) -> Result<Vec<u8>> {
         if let Some(reference) = key.strip_prefix("sticker-message:") {
-            let (month, id) = reference
-                .split_once(':')
-                .context("unsupported_media_profile")?;
+            let mut parts = reference.split(':');
+            let month = parts.next().context("unsupported_media_profile")?;
+            let id = parts.next().context("unsupported_media_profile")?;
+            let external_md5 = parts.next();
+            ensure!(parts.next().is_none(), "unsupported_media_profile");
             let identity = self.profile_identity(account)?;
             let (location, _) = self.profile_location_keys(account)?;
-            let bytes = wechat_profile::read_message_sticker_cache(
+            let bytes = wechat_profile::read_message_sticker_cache_with_external_md5(
                 &location,
                 identity.uin,
                 &identity.username,
                 month,
                 id,
+                external_md5,
             )?;
             ensure!(
                 asset.kind == MediaKind::Sticker
