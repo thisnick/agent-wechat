@@ -13,7 +13,7 @@ pub fn independent_voice_parameters() -> Result<VoiceParameters> {
 }
 
 /// Independent Linux SDK metadata advertising Opus audio together with standard
-/// H.265/HEVC and H.264/AVC video codecs (`Vcodec1 = 0`).
+/// H.265/HEVC and H.264/AVC video codecs, and receiving (not sending) Vcodec1.
 pub fn independent_video_parameters(conference: bool) -> Result<VoiceParameters> {
     build_parameters(
         Some(VideoOfferOptions {
