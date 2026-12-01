@@ -1,7 +1,7 @@
 ---
 title: 语音与视频通话
 description: CLI 语音与视频通话、群会议控制，以及 OpenClaw 设置。
-sourceHash: "5217c4a61bd9"
+sourceHash: "2c5b355233dc"
 ---
 
 使用 `wx` 通过本机的麦克风、扬声器和摄像头，发起或加入单聊或群会议的语音与视频通话；也可以使用 `wx calls session` 以无头方式驱动通话，用于脚本和自动化。OpenClaw 设置（仅语音）请参考[设置通话](/openclaw/calling/)。
@@ -84,6 +84,7 @@ Bob   [..........] -60dB joined mic off
 | `wx calls session answer / reject / hangup --session NAME` | 应答或拒绝来电，或挂断当前通话 |
 | `wx calls session conference start / join / invite` | 发起或加入群会议，或邀请联系人加入群会议 |
 | `wx calls session mute / unmute / camera on\|off` | 开关本地麦克风或摄像头，并通知对方 |
+| `wx calls session watch on\|off [--track ID]` | 说明你是否在观看接收到的视频；关闭后，视频不会被解码或投递，并且会请求更少的视频数据 |
 | `wx calls session audio SOURCE` / `video SOURCE` | 通话中实时切换外发音频或视频 |
 | `wx calls session wait --session NAME [FILTERS]` | 阻塞等待，直到某个事件（`--event`、`--state`、`--peer-status`、`--control-kind`、`--participant`）或媒体指标（`--audio-frames`、`--dominant-hz`、`--video-frames`）匹配 |
 | `wx calls session status / events / snapshot / record` | 查看状态、读取 NDJSON 事件、保存解码后的 JPEG/PNG 帧，或录制 WAV/视频 |

@@ -1,7 +1,7 @@
 ---
 title: 通话 API
 description: 通话快照，以及完整的客户端与服务端 JSON 载荷示例。
-sourceHash: "9efdc0b36fca"
+sourceHash: "25d95e87401b"
 ---
 
 通话的命令与事件通过控制 WebSocket 收发。拥有所有权的控制连接可以附加独立的[二进制 `WXCM` v3 媒体 Socket](../calls-media/)。
@@ -316,6 +316,19 @@ curl -sS -H "Authorization: Bearer $TOKEN" \
   "callId": "example-call"
 }
 ```
+
+当没有人观看对方的视频时（例如你的通话窗口被隐藏时），发送 `enabled` 为 `false` 的 `call.watch`；有人重新观看时，发送 `true`：
+
+```json
+{
+  "type": "call.watch",
+  "requestId": "watch-1",
+  "callId": "example-call",
+  "enabled": false
+}
+```
+
+添加 `trackId` 可以只改变某一位参与人的视频。不带该字段时，命令会作用于所有接收视频音轨，包括之后新增的音轨。关闭观看的具体效果，请参见[停止观看](../calls-media/#stop-watching)。
 
 参与视频通话时，可在 `call.ready` 中加入可选的 `video` 能力（`sendCodecs`、`receiveCodecs`、`maxWidth`、`maxHeight`、`maxFps`）。在 `call.dial`、`call.answer` 和 `call.join` 中，还可以使用可选的 `cameraEnabled` 与 `muted` 标志。
 
