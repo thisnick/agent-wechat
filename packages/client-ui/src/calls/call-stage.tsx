@@ -653,6 +653,7 @@ function CallPipCard({
 
   return createPortal(
     <aside
+      tabIndex={-1}
       className={`call-pip-card ${dragPos ? "is-dragging" : ""} ${resizing ? "is-resizing" : ""} ${touchControlsOpen ? "show-controls" : ""} ${dims.width < 176 ? "is-compact" : ""} ${grip.vertical === "bottom" ? "has-bottom-grip" : ""}`}
       role="region"
       aria-label={t("calls.pipLabel", { name: peerName })}
@@ -849,6 +850,8 @@ export function CallStage({
   const rosterPopoverRef = useRef<HTMLDivElement>(null);
   const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const ownedBrowserFsRef = useRef(false);
+  const fsDesiredRef = useRef(false);
+  const fsRequestSeqRef = useRef(0);
 
   const [devicesOpen, setDevicesOpen] = useState(false);
   const [devicesPopoverStyle, setDevicesPopoverStyle] = useState<CSSProperties | null>(null);
@@ -885,27 +888,53 @@ export function CallStage({
     return () => observer.disconnect();
   }, []);
 
+  // Move keyboard focus into the full-app stage on mount and restore it cleanly on pop-out or hang-up.
+  useEffect(() => {
+    const previousFocus =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    stageRef.current?.focus({ preventScroll: true });
+    return () => {
+      queueMicrotask(() => {
+        const active = document.activeElement;
+        if (active && active !== document.body && active !== document.documentElement) {
+          return;
+        }
+        const popoutTarget = document.querySelector<HTMLElement>(
+          ".call-return-chip, .call-pip-card, .call-voice-strip button",
+        );
+        if (popoutTarget) {
+          popoutTarget.focus({ preventScroll: true });
+        } else if (previousFocus?.isConnected && previousFocus.offsetParent !== null) {
+          previousFocus.focus({ preventScroll: true });
+        }
+      });
+    };
+  }, []);
+
   // Sync browser Fullscreen API on documentElement (so portaled modals stay above) + native Tauri host fallback.
   useEffect(() => {
-    let cancelled = false;
     const root = document.documentElement;
+    fsDesiredRef.current = isFullscreen;
+    const seq = ++fsRequestSeqRef.current;
     if (isFullscreen) {
       if (document.fullscreenElement !== root) {
         if (typeof root.requestFullscreen === "function") {
-          ownedBrowserFsRef.current = true;
           void root
             .requestFullscreen()
             .then(() => {
-              if (cancelled && ownedBrowserFsRef.current && document.fullscreenElement === root) {
+              if (fsDesiredRef.current) {
+                if (document.fullscreenElement === root) {
+                  ownedBrowserFsRef.current = true;
+                }
+              } else if (document.fullscreenElement === root) {
                 ownedBrowserFsRef.current = false;
                 void document.exitFullscreen?.().catch(() => {});
               }
             })
             .catch(() => {
+              if (seq !== fsRequestSeqRef.current || !fsDesiredRef.current) return;
               ownedBrowserFsRef.current = false;
-              if (!cancelled) {
-                void controller.requestHostFullscreen(true);
-              }
+              void controller.requestHostFullscreen(true);
             });
         } else {
           void controller.requestHostFullscreen(true);
@@ -919,13 +948,12 @@ export function CallStage({
       void controller.requestHostFullscreen(false);
       setChromeHidden(false);
     }
-    return () => {
-      cancelled = true;
-    };
   }, [isFullscreen, controller]);
 
   useEffect(() => {
     return () => {
+      fsDesiredRef.current = false;
+      fsRequestSeqRef.current += 1;
       if (ownedBrowserFsRef.current && document.fullscreenElement === document.documentElement) {
         ownedBrowserFsRef.current = false;
         void document.exitFullscreen?.().catch(() => {});
@@ -1072,6 +1100,25 @@ export function CallStage({
         return;
       }
       const target = event.target as HTMLElement | null;
+      if (
+        event.key === "Escape" &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        target &&
+        ((devicesOpen && devicesPopoverRef.current?.contains(target)) ||
+          (rosterOpen && rosterPopoverRef.current?.contains(target)))
+      ) {
+        event.preventDefault();
+        if (devicesOpen) {
+          setDevicesOpen(false);
+          devicesAnchorRef.current?.querySelector("button")?.focus({ preventScroll: true });
+        } else if (rosterOpen) {
+          setRosterOpen(false);
+          rosterAnchorRef.current?.querySelector("button")?.focus({ preventScroll: true });
+        }
+        return;
+      }
       const tag = target?.tagName;
       if (
         tag === "INPUT" ||
@@ -1339,6 +1386,7 @@ export function CallStage({
   return (
     <section
       ref={stageRef}
+      tabIndex={-1}
       className={`call-stage-surface ${isFullscreen ? "is-fullscreen" : ""} ${chromeHidden ? "chrome-hidden" : ""} ${isConference ? "is-conference" : "is-direct"}`}
       role="region"
       aria-label={t("calls.callDialogLabel", { name: peerName })}

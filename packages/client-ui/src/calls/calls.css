@@ -617,6 +617,15 @@ dialog.call-picker-dialog::backdrop {
   transition: none;
 }
 
+.call-pip-card:focus {
+  outline: none;
+}
+
+.call-pip-card:focus-visible {
+  outline: 2px solid var(--accent, #bd5721);
+  outline-offset: 2px;
+}
+
 .call-pip-card.is-dragging {
   cursor: grabbing;
 }
@@ -761,7 +770,7 @@ dialog.call-picker-dialog::backdrop {
 }
 
 .call-pip-card:hover .call-pip-hover-bar,
-.call-pip-card:focus-within .call-pip-hover-bar,
+.call-pip-card:has(button:focus-visible, .call-pip-resize-grip:focus-visible) .call-pip-hover-bar,
 .call-pip-card.show-controls .call-pip-hover-bar {
   opacity: 1;
   transform: translateY(0);
@@ -930,6 +939,10 @@ dialog.call-picker-dialog::backdrop {
   color: #f4f4f1;
   overflow: hidden;
   user-select: none;
+}
+
+.call-stage-surface:focus {
+  outline: none;
 }
 
 .call-stage-canvas {
