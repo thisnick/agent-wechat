@@ -256,6 +256,11 @@ impl VideoNackTracker {
     }
 }
 
+/// P2S field 7 without a bandwidth estimate, as official receivers send until they have one.
+/// This client doesn't measure the link's capacity. A number derived from the received bitrate
+/// would keep the server from raising it, and the sender then lowers its frame rate.
+const NO_BANDWIDTH_ESTIMATE: u32 = 0;
+
 /// Sliding-window video receive/transmit telemetry accumulator feeding `0x0b` MP P2S QoS reports.
 ///
 /// Separates received frame rate (`recv_fps`) from decodable playback rate (`play_fps`) and
@@ -287,7 +292,6 @@ pub struct VideoP2sAccumulator {
     light_freeze_ms: u32,
     heavy_freeze_ms: u32,
     last_rx_codec: Option<VideoWireCodec>,
-    est_bw_kbps: u32,
     tx_bytes_in_window: u64,
     tx_frames_in_window: u32,
 }
@@ -318,13 +322,12 @@ impl VideoP2sAccumulator {
             light_freeze_ms: 0,
             heavy_freeze_ms: 0,
             last_rx_codec: None,
-            est_bw_kbps: 500,
             tx_bytes_in_window: 0,
             tx_frames_in_window: 0,
         }
     }
 
-    /// Reset all window counters, freeze anchors and bandwidth estimates at `now_ms`.
+    /// Reset all window counters and freeze anchors at `now_ms`.
     pub fn reset(&mut self, now_ms: u64) {
         *self = Self::new(now_ms);
     }
@@ -507,7 +510,7 @@ impl VideoP2sAccumulator {
         {
             // No inbound video packets arrived during this reporting window (either video
             // has not started or the remote camera is off/paused). Report idle instead of
-            // 100% loss/heavy freeze, preserve `est_bw_kbps`, and clear per-stream gap
+            // 100% loss/heavy freeze, and clear per-stream gap
             // anchors so resuming video does not record a synthetic freeze or loss spike. The
             // post-drop hold is kept, because the receive path keeps holding too.
             self.window_start_ms = now_ms;
@@ -536,7 +539,7 @@ impl VideoP2sAccumulator {
                 conn_id,
                 recv_data_interval_ms: 0,
                 delay_ms: 0,
-                est_bw_kbps: self.est_bw_kbps,
+                est_bw_kbps: NO_BANDWIDTH_ESTIMATE,
                 send_kbps,
                 recv_kbps: 0,
                 send_fps,
@@ -620,30 +623,13 @@ impl VideoP2sAccumulator {
             .unwrap_or(0)
             .min(100);
 
-        // The estimate follows received packets only, as in official receivers: a freeze says
-        // nothing about the bandwidth, and lowering the estimate would cut the sender's quality.
-        if short_loss_pct >= 5 {
-            let retention = 100u32.saturating_sub(short_loss_pct.min(70));
-            let base = recv_kbps.max(self.est_bw_kbps / 2).max(100);
-            self.est_bw_kbps = ((base.saturating_mul(retention)) / 100).clamp(100, 1500);
-        } else if self.rx_pkts_in_window > 0 {
-            // Keep the estimate at or above 500 kbps while loss is 0%, as official receivers
-            // do, so a slow first window does not ask the server to cut the sender's quality.
-            let target = (recv_kbps.saturating_mul(12) / 10).clamp(500, 1500);
-            self.est_bw_kbps = if self.est_bw_kbps < target {
-                self.est_bw_kbps.saturating_add(50).min(target)
-            } else {
-                target
-            };
-        }
-
         let report = VideoP2sReport {
             remote_member_id: u32::from(remote_member),
             stream_id: u32::from(stream_id),
             conn_id,
             recv_data_interval_ms,
             delay_ms,
-            est_bw_kbps: self.est_bw_kbps,
+            est_bw_kbps: NO_BANDWIDTH_ESTIMATE,
             send_kbps,
             recv_kbps,
             send_fps,
@@ -1237,14 +1223,12 @@ mod tests {
         assert_eq!(r_clean.play_fps, 15);
         assert_eq!(r_clean.heavy_freeze_cnt, 0);
         assert_eq!(r_clean.heavy_freeze_time_ratio, 0);
-        let bw_before_pause = r_clean.est_bw_kbps;
 
-        // Idle window (camera off) clears anchors without loss/freeze or bandwidth decay.
+        // Idle window (camera off) clears anchors without loss or freezes.
         let r_idle = tel.snapshot(7, 1, 1, 0x1d, 4250);
         assert_eq!(r_idle.loss_pct, 0);
         assert_eq!(r_idle.heavy_freeze_cnt, 0);
         assert_eq!(r_idle.actual_member_num, 0);
-        assert_eq!(r_idle.est_bw_kbps, bw_before_pause);
 
         // Video resumes: its first played frame ends no freeze.
         let observe = |tel: &mut VideoP2sAccumulator,
@@ -1333,7 +1317,7 @@ mod tests {
     }
 
     #[test]
-    fn p2s_bandwidth_follows_packets_not_freezes() {
+    fn p2s_reports_no_bandwidth_estimate() {
         let mut tel = VideoP2sAccumulator::new(0);
         let mut pktz = RsmVideoPacketizer::new(7, 1).with_orientation(1);
         // 1000 kbps in ten packets per second. `lost` of them do not arrive.
@@ -1367,18 +1351,20 @@ mod tests {
                 }
                 tel.snapshot(7, 1, 1, 0x1d, (second + 1) * 1_000)
             };
-        // Nothing is shown before the first keyframe, but the packets arrive.
-        assert_eq!(window(&mut tel, 0, 0, false, 10).est_bw_kbps, 550);
-        assert_eq!(window(&mut tel, 1, 0, true, 10).est_bw_kbps, 600);
-        // A window without a played frame, then one whose first frame ends the freeze.
-        let frozen = window(&mut tel, 2, 0, true, 0);
-        assert_eq!((frozen.play_frames, frozen.est_bw_kbps), (0, 650));
-        let thawed = window(&mut tel, 3, 0, true, 10);
-        assert_eq!((thawed.heavy_freeze_cnt, thawed.est_bw_kbps), (1, 700));
-        // Loss lowers it with or without a freeze.
-        let lossy = window(&mut tel, 4, 5, true, 10);
-        assert_eq!((lossy.loss_pct, lossy.heavy_freeze_cnt), (50, 0));
-        assert!(lossy.est_bw_kbps < thawed.est_bw_kbps);
+        // Before and after the first keyframe, without a played frame, after a freeze and with
+        // loss. Each report still tells its freezes and loss.
+        let reports = [
+            window(&mut tel, 0, 0, false, 10),
+            window(&mut tel, 1, 0, true, 10),
+            window(&mut tel, 2, 0, true, 0),
+            window(&mut tel, 3, 0, true, 10),
+            window(&mut tel, 4, 5, true, 10),
+        ];
+        assert!(reports.iter().all(|report| report.est_bw_kbps == 0));
+        assert!(reports.iter().all(|report| report.recv_kbps > 0));
+        assert_eq!(reports[2].play_frames, 0);
+        assert_eq!(reports[3].heavy_freeze_cnt, 1);
+        assert_eq!((reports[4].loss_pct, reports[4].heavy_freeze_cnt), (50, 0));
     }
 
     #[test]

@@ -430,7 +430,7 @@ pub struct VideoP2sReport {
     pub recv_data_interval_ms: u32,
     /// Smoothed inter-arrival delay/jitter estimate in milliseconds (`field 6`).
     pub delay_ms: u32,
-    /// Estimated receive bandwidth in kbps (`field 7`).
+    /// Estimated receive bandwidth in kbps, `0` without an estimate (`field 7`).
     pub est_bw_kbps: u32,
     /// This client's outbound video bitrate in kbps. Not encoded: P2S field 8 carries the
     /// remote sender's rate as received.
@@ -493,7 +493,7 @@ impl Default for VideoP2sReport {
             conn_id: 0,
             recv_data_interval_ms: 0,
             delay_ms: 0,
-            est_bw_kbps: 500,
+            est_bw_kbps: 0,
             send_kbps: 500,
             recv_kbps: 500,
             send_fps: 15,

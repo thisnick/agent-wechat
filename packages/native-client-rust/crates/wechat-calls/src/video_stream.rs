@@ -620,7 +620,7 @@ mod tests {
         assert!(rx.poll_due_irequests(3, 7, 2_100).is_empty());
         assert!(rx.poll_due_nack(2_100).is_none());
         let report = rx.snapshot_p2s(7, 1, 0x1c, 2_100);
-        assert!(report.recv_kbps > 0 && report.recv_fps > 0 && report.est_bw_kbps >= 500);
+        assert!(report.recv_kbps > 0 && report.recv_fps > 0 && report.est_bw_kbps == 0);
         assert_eq!((report.play_fps, report.play_frames), (0, 0));
         assert_eq!((report.heavy_freeze_cnt, report.loss_pct), (0, 0));
 
