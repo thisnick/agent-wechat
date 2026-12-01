@@ -582,7 +582,7 @@ pub fn apply_initialize_contact_requests(
     }
     db.execute_batch("PRAGMA cipher_compatibility=4;PRAGMA cipher_page_size=4096;PRAGMA kdf_iter=256000;PRAGMA synchronous=FULL;")?;
     crate::initialize::enable_wal(&db)?;
-    db.execute_batch(include_str!("layout/general.db.sql"))?;
+    db.execute_batch(crate::initialize::GENERAL_LAYOUT)?;
     let integrity: String = db.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
     if integrity != "ok" {
         return Err(ProfileError::Database);

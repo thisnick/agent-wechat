@@ -24,6 +24,7 @@ pub mod media_types;
 #[cfg(test)]
 mod native_compat_tests;
 mod pagination;
+mod payments;
 mod peer_classification;
 #[cfg(test)]
 mod peer_classification_tests;

@@ -196,6 +196,7 @@ fn message_blocker(message: &AddMessage) -> ProjectionBlocked {
                     Some("WeChatOut") => Some("WeChatOut"),
                     Some("ClientCheckGetExtInfo") => Some("ClientCheckGetExtInfo"),
                     Some("revokemsg") => Some("revokemsg"),
+                    Some("paymsg") => Some("paymsg"),
                     _ => Some("unknown"),
                 }
             } else if root.tag_name().name() == "appmsg" && root.tag_name().namespace().is_none() {
@@ -393,7 +394,11 @@ fn fields(message: &AddMessage, body: &[u8], sort: i64) -> Result<(RawFields, St
     );
     fields.insert("compress_content".into(), SqlValue::Text(String::new()));
     let summary = match message.message_type {
-        1 | 10000 => std::str::from_utf8(body)?.to_string(),
+        10000 => {
+            let text = std::str::from_utf8(body)?;
+            crate::payments::stored_notice(text).unwrap_or_else(|| text.to_string())
+        }
+        1 => std::str::from_utf8(body)?.to_string(),
         49 => title.unwrap_or_default(),
         _ => String::new(),
     };
@@ -618,7 +623,7 @@ impl Core {
         }
         let state = self.account_state(account)?;
         let parsed = if command.id == 5 {
-            let message =
+            let mut message =
                 wechat_protocol::wire::decode_add_message(&command.payload, &state.own_username)?;
             if self.apply_received_friend(account, &message, receipt)? {
                 return Ok(());
@@ -735,6 +740,29 @@ impl Core {
                 )?;
                 self.store.put_runtime(account, receipt, b"1")?;
                 return Ok(());
+            }
+            if let Some(control) = crate::payments::parse_control(&message) {
+                self.retain_control_raw(account, command, receipt)?;
+                match self.apply_payment_control(
+                    account,
+                    &message,
+                    control,
+                    &state.own_username,
+                    receipt,
+                    origin,
+                )? {
+                    crate::payments::PaymentOutcome::Done => {
+                        self.store.put_runtime(account, receipt, b"1")?;
+                        return Ok(());
+                    }
+                    crate::payments::PaymentOutcome::Notice(content) => {
+                        // Saved below like a system notice, under the control's
+                        // own message identity.
+                        message.message_type = 10000;
+                        message.content = content.into_bytes();
+                    }
+                    crate::payments::PaymentOutcome::Unsupported => {}
+                }
             }
             if ![1, 3, 34, 43, 47, 48, 49, 10000].contains(&message.message_type) {
                 // Skipped as handled; see `SKIPPED_BLOCKERS`.
@@ -1336,6 +1364,15 @@ impl Core {
                 self.store.append_event_once(account,&format!("voice-updated:{id}:{version}"),"message.updated",&json!({"messageId":id,"threadId":message.peer,"origin":origin,"direction":if message.outgoing{"outgoing"}else{"incoming"}}))?;
             }
         }
+        self.record_payment_message(
+            account,
+            &message,
+            &sender,
+            body,
+            &state.own_username,
+            receipt,
+            origin,
+        )?;
         self.store.put_runtime(account, receipt, b"1")?;
         Ok(())
     }
@@ -3954,6 +3991,9 @@ impl Core {
     }
 }
 
+#[cfg(test)]
+#[path = "payments_tests.rs"]
+mod payments_tests;
 #[cfg(test)]
 #[path = "incoming_recall_tests.rs"]
 mod recall_tests;

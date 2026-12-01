@@ -9,8 +9,13 @@ use rusqlite::Connection;
 use serde::Serialize;
 use std::{fs, io::Read, path::Path};
 
+/// The inspected friend-request and payment-status tables of `general.db`.
+pub(crate) const GENERAL_LAYOUT: &str = concat!(
+    include_str!("layout/general.db.sql"),
+    include_str!("layout/general_payments.sql")
+);
 pub(crate) const LAYOUTS: &[(&str, &str)] = &[
-    ("general/general.db", include_str!("layout/general.db.sql")),
+    ("general/general.db", GENERAL_LAYOUT),
     (
         "emoticon/emoticon.db",
         include_str!("layout/emoticon.db.sql"),

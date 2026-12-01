@@ -2270,6 +2270,31 @@ async function expectConsistentHeaderActionGaps(page, expect) {
   expect(gaps).toEqual([gaps[2], gaps[2], gaps[2]]);
 }
 
+/** Replace a chat's messages with read-only summary messages, oldest first. */
+async function routeSummaryMessages(page, summaryMessages) {
+  await page.route(/\/threads\/[^/]+\/messages(?:\?.*)?$/, async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    const template = body.items?.[0];
+    if (!template) return route.fulfill({ response, json: body });
+    const baseMs = Date.parse("2023-11-14T10:00:00.000Z");
+    const items = summaryMessages
+      .map((item, idx) => ({
+        ...template,
+        ...item,
+        createdAt: new Date(baseMs + idx * 60_000).toISOString(),
+        serverId: String(990200 + idx),
+        quote: item.quote ?? null,
+        link: null,
+        location: undefined,
+        recall: undefined,
+        media: [],
+      }))
+      .reverse();
+    await route.fulfill({ response, json: { ...body, items } });
+  });
+}
+
 scenes.push(
   {
     name: "call-incoming-offer",
@@ -2746,27 +2771,7 @@ scenes.push(
         const body = await response.json();
         await route.fulfill({ response, json: body?.id ? patchThread(body, -1) : body });
       });
-      await page.route(/\/threads\/[^/]+\/messages(?:\?.*)?$/, async (route) => {
-        const response = await route.fetch();
-        const body = await response.json();
-        const template = body.items?.[0];
-        if (!template) return route.fulfill({ response, json: body });
-        const baseMs = Date.parse("2023-11-14T10:00:00.000Z");
-        const items = summaryMessages
-          .map((item, idx) => ({
-            ...template,
-            ...item,
-            createdAt: new Date(baseMs + idx * 60_000).toISOString(),
-            serverId: String(990200 + idx),
-            quote: item.quote ?? null,
-            link: null,
-            location: undefined,
-            recall: undefined,
-            media: [],
-          }))
-          .reverse();
-        await route.fulfill({ response, json: { ...body, items } });
-      });
+      await routeSummaryMessages(page, summaryMessages);
     },
     ready: async ({ page, expect }) => {
       await expect(page.getByText("Got the transfer, thanks!")).toBeVisible();
@@ -2774,6 +2779,48 @@ scenes.push(
       await expect(page.locator(".summary-redpacket")).toHaveCount(1);
       await expect(page.locator(".summary-contact-card")).toHaveCount(2);
       await expect(page.locator(".summary-call")).toHaveCount(2);
+    },
+  },
+  {
+    name: "message-summaries-expired",
+    route: "chat",
+    description: "An expired transfer and an expired red packet, with the payer's expiry notice.",
+    viewports: ["desktop"],
+    setup: standardWorld,
+    target: (world) => ({ account: ACCOUNT.id, thread: world.mei }),
+    prepare: async ({ page, world }) => {
+      await routeSummaryMessages(page, [
+        {
+          id: "scene-sum-transfer-expired",
+          type: 49,
+          appMessageType: 2000,
+          direction: "outgoing",
+          senderId: "sim_self",
+          body: "[Transfer]\n¥0.02 · Expired",
+          summary: { kind: "transfer", status: "expired", amountText: "¥0.02", isGroup: false },
+        },
+        {
+          id: "scene-sum-redpacket-expired",
+          type: 49,
+          appMessageType: 2001,
+          direction: "incoming",
+          senderId: world.mei,
+          body: "[Red Packet]\nHappy Friday!",
+          summary: { kind: "red_packet", scene: "ordinary", status: "expired", greeting: "Happy Friday!" },
+        },
+        {
+          id: "scene-sum-expired-notice",
+          type: 10000,
+          direction: null,
+          senderId: null,
+          body: "Your transfer wasn't accepted within 24 hours and has expired",
+        },
+      ]);
+    },
+    ready: async ({ page, expect }) => {
+      await expect(page.locator(".summary-transfer.is-settled")).toHaveCount(1);
+      await expect(page.locator(".summary-redpacket.is-settled")).toHaveCount(1);
+      await expect(page.getByText("has expired")).toBeVisible();
     },
   },
 );

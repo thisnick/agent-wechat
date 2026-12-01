@@ -309,6 +309,7 @@ pub static RUNTIME_KINDS: &[RuntimeKind] = &[
     event("event:message-expanded:", MESSAGE),
     event("event:partial-thread-entry-read:", 32 + RECEIPT),
     event("event:partial-thread-exit-read:", 31 + RECEIPT),
+    event("event:payment-updated:", 22 + RECEIPT + 1 + MESSAGE),
     event("event:push:", 64),
     event("event:read-thread:", 18 + 64),
     event("event:received:", 15 + RECEIPT),

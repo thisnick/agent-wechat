@@ -165,7 +165,9 @@ export function MessageSummaryCard({
           <div className="summary-card-foot">
             <span>{t("messageSummary.redPacket")}</span>
             <span className="summary-badge is-redpacket">
-              {t("messageSummary.statusReadOnly")}
+              {summary.status === "expired"
+                ? t("messageSummary.statusExpired")
+                : t("messageSummary.statusReadOnly")}
             </span>
           </div>
         </div>

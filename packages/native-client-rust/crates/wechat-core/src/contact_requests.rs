@@ -627,7 +627,8 @@ impl Core {
         );
         Ok(v)
     }
-    fn ensure_request_database(&self, account: &str, intent: &str) -> Result<()> {
+    /// Make sure the profile has a readable `general.db`.
+    pub(crate) fn ensure_request_database(&self, account: &str, intent: &str) -> Result<()> {
         let (location, mut keys) = self.profile_location_keys(account)?;
         let rel = "general/general.db";
         if location.root().join("db_storage").join(rel).exists() && keys.databases.contains_key(rel)

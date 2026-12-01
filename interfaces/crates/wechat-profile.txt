@@ -3,6 +3,7 @@
 const wechat_profile::MAX_CACHED_FILE_BYTES | usize | MISSING DOC
 const wechat_profile::MAX_CACHED_MEDIA_BYTES | usize | MISSING DOC
 const wechat_profile::MAX_DAT_PLAINTEXT_BYTES | usize | MISSING DOC
+const wechat_profile::TRANSFER_EXPIRED | i64 | Stored transfer status that means the transfer expired.
 enum wechat_profile::AppMessageExpansion | enum | Replacement payload or terminal failure status for an unexpanded subtype-40 app message.
 enum wechat_profile::DatabaseState | enum | MISSING DOC
 enum wechat_profile::DecodeState | enum | MISSING DOC
@@ -306,6 +307,18 @@ field wechat_profile::ReadProjection::exact_ids_only | bool | MISSING DOC
 field wechat_profile::ReadProjection::removed_unread_rows | usize | MISSING DOC
 field wechat_profile::ReadProjection::unread_count_after | i64 | MISSING DOC
 field wechat_profile::ReadProjection::unread_count_before | i64 | MISSING DOC
+field wechat_profile::RedPacketRecord::kind | i64 | Red packet type reported with a status update, or 0 before one.
+field wechat_profile::RedPacketRecord::message_server_id | u64 | Unsigned server ID of the red packet message.
+field wechat_profile::RedPacketRecord::native_url | alloc::string::String | Red packet link from the message. Private.
+field wechat_profile::RedPacketRecord::receive_status | i64 | This account's receive status.
+field wechat_profile::RedPacketRecord::scene | i64 | Scene value from the message.
+field wechat_profile::RedPacketRecord::send_id | alloc::string::String | Red packet identity from that link. Private.
+field wechat_profile::RedPacketRecord::sender | alloc::string::String | Account that sent the red packet.
+field wechat_profile::RedPacketRecord::session | alloc::string::String | Conversation that holds the message.
+field wechat_profile::RedPacketRecord::status | i64 | Server status of the red packet.
+field wechat_profile::RedPacketUpdate::kind | i64 | Red packet type.
+field wechat_profile::RedPacketUpdate::receive_status | i64 | This account's receive status.
+field wechat_profile::RedPacketUpdate::status | i64 | Server status of the red packet.
 field wechat_profile::SavedKeyInfoPlan::database_present | bool | MISSING DOC
 field wechat_profile::SavedKeyInfoPlan::expected_legacy_sha256 | core::option::Option<alloc::string::String> | MISSING DOC
 field wechat_profile::SavedKeyInfoPlan::expected_selection_sha256 | core::option::Option<alloc::string::String> | MISSING DOC
@@ -400,6 +413,17 @@ field wechat_profile::ThreadReadProjection::session_present | bool | MISSING DOC
 field wechat_profile::ThreadReadProjection::unread_count_after | i64 | MISSING DOC
 field wechat_profile::ThreadReadProjection::unread_count_before | i64 | MISSING DOC
 field wechat_profile::ThreadReadProjection::whole_thread | bool | MISSING DOC
+field wechat_profile::TransferRecord::begin_time | i64 | Time the transfer was started, in seconds.
+field wechat_profile::TransferRecord::invalid_time | i64 | Time the transfer stops being claimable, in seconds.
+field wechat_profile::TransferRecord::message_server_id | u64 | Unsigned server ID of the payer's message, or 0 when not known.
+field wechat_profile::TransferRecord::modified_time | i64 | Time the status last changed, in seconds.
+field wechat_profile::TransferRecord::payer | alloc::string::String | Account that sent the money.
+field wechat_profile::TransferRecord::receiver | alloc::string::String | Account the transfer is for.
+field wechat_profile::TransferRecord::second_message_server_id | u64 | Unsigned server ID of the receiver's receipt or refund, or 0 when not known.
+field wechat_profile::TransferRecord::session | alloc::string::String | Conversation that holds the messages.
+field wechat_profile::TransferRecord::status | i64 | Stored `paysubtype` status value.
+field wechat_profile::TransferRecord::transaction_id | alloc::string::String | Payment transaction identity. Private.
+field wechat_profile::TransferRecord::transfer_id | alloc::string::String | Transfer identity shared by the request and its receipt. Private.
 field wechat_profile::VerifiedHardlink::byte_length | u64 | Size of the file in bytes.
 field wechat_profile::VerifiedHardlink::md5 | alloc::string::String | Lowercase hex MD5 of the file's content.
 field wechat_profile::VerifiedHardlink::modified | std::time::SystemTime | The file's modification time when checked, used to notice a later change.
@@ -461,6 +485,8 @@ fn wechat_profile::ProfileReader::messages_by_ids | fn(&self, ids: &[wechat_prof
 fn wechat_profile::ProfileReader::messages_by_server_id | fn(&self, chat: &str, server_id: &str, own_username: core::option::Option<&str>) -> wechat_profile::Result<alloc::vec::Vec<wechat_profile::model::Message>> | Resolve an unsigned server ID in one conversation only. Return up to two observations so callers can reject ambiguous IDs across shards.
 fn wechat_profile::ProfileReader::open | fn(location: wechat_profile::snapshot::ProfileLocation, keys: wechat_profile::keys::KeyFile, options: wechat_profile::snapshot::ReadOptions) -> wechat_profile::Result<Self> | MISSING DOC
 fn wechat_profile::ProfileReader::peer_metadata | fn(&self, peers: &[alloc::string::String]) -> wechat_profile::Result<alloc::collections::btree::map::BTreeMap<alloc::string::String, wechat_profile::peer_metadata::PeerMetadata>> | Read one page's saved metadata without refreshing contacts or catalogs. Missing peers are omitted. A malformed extra buffer affects only its peer; an incompatible database schema remains an error.
+fn wechat_profile::ProfileReader::recent_transfer_messages | fn(&self, chat: &str, own: core::option::Option<&str>) -> wechat_profile::Result<alloc::vec::Vec<wechat_profile::model::Message>> | The conversation's latest transfer messages, newest first, up to a fixed limit. Used to find a transfer recorded before its status was.
+fn wechat_profile::ProfileReader::red_packet_record | fn(&self, message_server_id: u64) -> wechat_profile::Result<core::option::Option<wechat_profile::payments::RedPacketRecord>> | Read one red packet message's stored status. None when it isn't recorded.
 fn wechat_profile::ProfileReader::require_writable | fn(&self) -> wechat_profile::Result<()> | MISSING DOC
 fn wechat_profile::ProfileReader::saved_sticker_record | fn(&self, id: &str) -> wechat_profile::Result<wechat_profile::stickers::SavedStickerRecord> | Read the private type-3 transport record for one Saved identity. The caller must keep its URLs and keys out of public representations.
 fn wechat_profile::ProfileReader::saved_stickers | fn(&self) -> wechat_profile::Result<wechat_profile::stickers::SavedStickers> | Read Saved membership in the supported Linux picker order. This does not fetch metadata or alter the account's collection.
@@ -471,6 +497,7 @@ fn wechat_profile::ProfileReader::thread_exists | fn(&self, username: &str) -> w
 fn wechat_profile::ProfileReader::thread_muted | fn(&self, threads: &[alloc::string::String]) -> wechat_profile::Result<alloc::collections::btree::map::BTreeMap<alloc::string::String, core::option::Option<bool>>> | Derive notification preferences for a page without refreshing contacts. Direct contacts and groups use different official fields; incomplete identities and unexpected values remain unknown.
 fn wechat_profile::ProfileReader::thread_pinned | fn(&self, threads: &[alloc::string::String]) -> wechat_profile::Result<alloc::collections::btree::map::BTreeMap<alloc::string::String, core::option::Option<bool>>> | Read the saved pin bit for ordinary contacts and active groups in one query. Incomplete identities and unsupported built-in peers stay unknown.
 fn wechat_profile::ProfileReader::threads | fn(&self, q: &wechat_profile::model::ListQuery) -> wechat_profile::Result<wechat_profile::model::Page<wechat_profile::model::Thread>> | MISSING DOC
+fn wechat_profile::ProfileReader::transfer_record | fn(&self, transfer_id: &str) -> wechat_profile::Result<core::option::Option<wechat_profile::payments::TransferRecord>> | Read one transfer's stored status. None when it isn't recorded.
 fn wechat_profile::ProfileReader::verified_hardlink_file | fn(&self, kind: wechat_profile::media::HardlinkKind, md5: &str) -> wechat_profile::Result<wechat_profile::media::media_payload::VerifiedHardlink> | [`Self::cached_hardlink_file`] without reading the file into memory: every candidate row is checked by size and content MD5 in steps, and all candidates must hold the same bytes. Returns the first match.
 fn wechat_profile::ProfileReader::visit_messages_by_server_ids | fn<E>(&self, targets: &[(alloc::string::String, alloc::string::String)], own_username: core::option::Option<&str>, visit: impl core::ops::function::FnMut(wechat_profile::model::Message) -> core::result::Result<(), E>) -> core::result::Result<(), E> where E: core::convert::From<wechat_profile::ProfileError> + core::convert::From<rusqlite::error::Error> | Read quoted originals for one page from this captured snapshot. Group by conversation/shard, decode only matching rows, and retain at most two observations per identity just like the single-reference lookup. The visitor consumes each row before the next, avoiding a page of large bodies.
 fn wechat_profile::SchemaReport::require_writable | fn(&self) -> wechat_profile::Result<()> | No generic writer is authorized merely by a readable or additive schema.
@@ -503,8 +530,11 @@ fn wechat_profile::apply_message_session_projection | fn(location: &wechat_profi
 fn wechat_profile::apply_message_sticker_cache | fn(location: &wechat_profile::snapshot::ProfileLocation, uin: u32, username: &str, month: &str, id: &str, bytes: &[u8], options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<bool> | Publish one verified outgoing GIF in the native message asset cache. The caller records the local calendar month before submission; no Saved or pack membership/metadata is created. Conflicting existing bytes are preserved.
 fn wechat_profile::apply_native_group_edit | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, room: &str, edit: wechat_profile::projection::NativeGroupEdit<'_>, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<()> | MISSING DOC
 fn wechat_profile::apply_native_roster_patch | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, input: &wechat_profile::projection::NativeRosterPatch, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<()> | Project a native roster patch into `chat_room.ext_buffer` and `chatroom_member`.
+fn wechat_profile::apply_payment_notice_update | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, source: &wechat_profile::model::SourceMessageId, peer: &str, server_seq: i64, content: &str, summary: &str, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<bool> | Replace a stored payment notice's text with a later one that arrived under the same server ID, keeping the row's identity, time and position. The official client refuses the later notice instead.
 fn wechat_profile::apply_recall_projection | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, peer: &str, server_id: &str, recalled_at: core::option::Option<i64>, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<core::option::Option<wechat_profile::model::SourceMessageId>> | Replace the live row while preserving its source/server identity and ordering. Media cache files and unknown official files have independent lifetimes.
 fn wechat_profile::apply_recall_projection_with_notice | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, peer: &str, server_id: &str, recalled_at: core::option::Option<i64>, replacement_text: core::option::Option<&str>, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<core::option::Option<wechat_profile::model::SourceMessageId>> | Preserve the server's replacement text as XML text, never as markup.
+fn wechat_profile::apply_red_packet_record | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, input: &wechat_profile::payments::RedPacketRecord, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<()> | Record a received or sent red packet message with the official initial status. An existing row is left alone.
+fn wechat_profile::apply_red_packet_update | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, send_id: &str, own: &str, update: wechat_profile::payments::RedPacketUpdate, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<core::option::Option<wechat_profile::payments::RedPacketRecord>> | Apply a red packet status update to the recorded message with this send ID. Returns the updated row, or None when it isn't recorded.
 fn wechat_profile::apply_remove_sticker_pack_cache | fn(location: &wechat_profile::snapshot::ProfileLocation, pack: &str, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<()> | Remove only one pack's three known persisted caches, after membership SQL removal. Other files and every custom Saved cache are preserved. Files are unlinked separately in icon/thumbnail/original order; a partial error is reported for local replay, which never contacts the server. Missing files are satisfied no-ops; links and special files are refused.
 fn wechat_profile::apply_saved_sticker_cache | fn(location: &wechat_profile::snapshot::ProfileLocation, uin: u32, username: &str, id: &str, bytes: &[u8], options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<bool> | Publish verified original bytes at the account's official persisted Saved cache path. Existing different bytes are preserved and reported as a conflict. No membership/order change, thumbnail synthesis or network access occurs.
 fn wechat_profile::apply_saved_stickers | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, projection: &wechat_profile::stickers::SavedStickerProjection, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<()> | Apply a complete Saved reconciliation in one emoticon-database transaction. Rebuilds favorite order, removes only supplied type-3 metadata keys and inserts/replaces supplied complete records. Other types, packs, caches and unknown files are preserved. Replay is idempotent for these logical values; SQLite rowids are not stable identities. Caller owns exclusive access and a durable receipt, and must fence stale receipts before invoking this writer.
@@ -513,6 +543,8 @@ fn wechat_profile::apply_sticker_pack_cache | fn(location: &wechat_profile::snap
 fn wechat_profile::apply_sticker_pack_captions | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, pack: &str, captions: &[wechat_profile::sticker_packs::StickerPackCaptionRecord], options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<()> | Insert/replace supplied captions only for products still referenced by a pack or any NonStore row. Unspecified languages remain intact. Empty language/text pairs are ignored; query failures never count as proof of no references.
 fn wechat_profile::apply_sticker_pack_content | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, pack: &str, files: &[wechat_profile::sticker_packs::StickerPackFileRecord], options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<()> | Register already verified, already published original/thumbnail aggregates. Replaces only supplied file rows, then changes only the existing package's download readiness. Other package fields and unspecified files are preserved. Missing membership fails; callers must not fabricate it from cached media. Filesystem publication precedes this SQL transaction and needs its own receipt.
 fn wechat_profile::apply_sticker_pack_membership | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, records: &[wechat_profile::sticker_packs::StickerPackRecord], removed: &[alloc::string::String], options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<()> | Reconcile package membership from a completed authoritative account list. New rows use complete supplied records with OR IGNORE; existing rows remain unchanged, including their readiness, timestamps and ordering. This does not implement the interactive manager's conditional full-record rank replacement. Selected removals delete package/file rows and only orphaned captions, while preserving every Saved/NonStore reference. The SQL changes use one transaction; cache cleanup is separate and remains the caller's durable responsibility. No media acquisition, purchase or account mutation is submitted here.
+fn wechat_profile::apply_transfer_expired | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, transfer_id: &str, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<core::option::Option<wechat_profile::payments::TransferRecord>> | Mark a recorded transfer expired. Returns None when it isn't recorded; no row is created. Only the status column changes.
+fn wechat_profile::apply_transfer_record | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, input: &wechat_profile::payments::TransferRecord, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<core::option::Option<wechat_profile::payments::TransferRecord>> | Record a transfer message's status, as the official client does when it saves the message: a new transfer is inserted, the other side's message completes the row, and anything else leaves it alone. Returns the row when it holds this message, including on a replay, or None when another message holds its place. The caller decides whether an already invalid pending transfer is recorded.
 fn wechat_profile::apply_voice_message_update | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, peer: &str, server_id: &str, content: &str, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<core::option::Option<wechat_profile::model::SourceMessageId>> | Update an existing type-34 voice message row's `message_content` in place when a streaming voice upload (`endflag="0"`) settles with its finalized `<voicemsg>` XML.
 fn wechat_profile::cache_file_projection | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, source: &wechat_profile::model::SourceMessageId, chat: &str, plaintext: &[u8], options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<wechat_profile::media::AppliedHardlinkCache> | Register an ordinary subtype6 attachment's verified bytes, resource row, filename pair and native hardlink. A new collision-bounded local name is an explicit allocation policy; an existing resource filename is retained.
 fn wechat_profile::cache_file_projection_payload | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, source: &wechat_profile::model::SourceMessageId, chat: &str, plaintext: wechat_profile::media::media_payload::MediaPayload<'_>, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<wechat_profile::media::AppliedHardlinkCache> | [`cache_file_projection`] for a payload that may be a large file. The file is hashed and copied in steps, never read into memory whole.
@@ -634,6 +666,8 @@ impl core::clone::Clone for wechat_profile::PeerOpenImWording | impl | -
 impl core::clone::Clone for wechat_profile::ProfileLocation | impl | -
 impl core::clone::Clone for wechat_profile::ReadOptions | impl | -
 impl core::clone::Clone for wechat_profile::ReadProjection | impl | -
+impl core::clone::Clone for wechat_profile::RedPacketRecord | impl | -
+impl core::clone::Clone for wechat_profile::RedPacketUpdate | impl | -
 impl core::clone::Clone for wechat_profile::SavedKeyInfoPlan | impl | -
 impl core::clone::Clone for wechat_profile::SavedKeyInfoPublication | impl | -
 impl core::clone::Clone for wechat_profile::SavedSticker | impl | -
@@ -654,6 +688,7 @@ impl core::clone::Clone for wechat_profile::Thread | impl | -
 impl core::clone::Clone for wechat_profile::ThreadExitReadOutcome | impl | -
 impl core::clone::Clone for wechat_profile::ThreadExitReadProjection | impl | -
 impl core::clone::Clone for wechat_profile::ThreadReadProjection | impl | -
+impl core::clone::Clone for wechat_profile::TransferRecord | impl | -
 impl core::clone::Clone for wechat_profile::VerifiedHardlink | impl | -
 impl core::clone::Clone for wechat_profile::VerifiedImageQuality | impl | -
 impl core::clone::Clone for wechat_profile::VideoQuality | impl | -
@@ -670,8 +705,10 @@ impl core::cmp::Eq for wechat_profile::KeyInfoSource | impl | -
 impl core::cmp::Eq for wechat_profile::NativeFieldPatch | impl<T: core::cmp::Eq> | -
 impl core::cmp::Eq for wechat_profile::PeerOpenImApplication | impl | -
 impl core::cmp::Eq for wechat_profile::PeerOpenImWording | impl | -
+impl core::cmp::Eq for wechat_profile::RedPacketRecord | impl | -
 impl core::cmp::Eq for wechat_profile::SourceMessageId | impl | -
 impl core::cmp::Eq for wechat_profile::ThreadExitReadOutcome | impl | -
+impl core::cmp::Eq for wechat_profile::TransferRecord | impl | -
 impl core::cmp::Eq for wechat_profile::VerifiedHardlink | impl | -
 impl core::cmp::Eq for wechat_profile::VerifiedImageQuality | impl | -
 impl core::cmp::Eq for wechat_profile::VideoQuality | impl | -
@@ -688,9 +725,11 @@ impl core::cmp::PartialEq for wechat_profile::KeyInfoSource | impl | -
 impl core::cmp::PartialEq for wechat_profile::NativeFieldPatch | impl<T: core::cmp::PartialEq> | -
 impl core::cmp::PartialEq for wechat_profile::PeerOpenImApplication | impl | -
 impl core::cmp::PartialEq for wechat_profile::PeerOpenImWording | impl | -
+impl core::cmp::PartialEq for wechat_profile::RedPacketRecord | impl | -
 impl core::cmp::PartialEq for wechat_profile::SourceMessageId | impl | -
 impl core::cmp::PartialEq for wechat_profile::SqlValue | impl | -
 impl core::cmp::PartialEq for wechat_profile::ThreadExitReadOutcome | impl | -
+impl core::cmp::PartialEq for wechat_profile::TransferRecord | impl | -
 impl core::cmp::PartialEq for wechat_profile::VerifiedHardlink | impl | -
 impl core::cmp::PartialEq for wechat_profile::VerifiedImageQuality | impl | -
 impl core::cmp::PartialEq for wechat_profile::VideoQuality | impl | -
@@ -770,6 +809,8 @@ impl core::fmt::Debug for wechat_profile::ProfileError | impl | -
 impl core::fmt::Debug for wechat_profile::ProfileLocation | impl | -
 impl core::fmt::Debug for wechat_profile::ReadOptions | impl | -
 impl core::fmt::Debug for wechat_profile::ReadProjection | impl | -
+impl core::fmt::Debug for wechat_profile::RedPacketRecord | impl | -
+impl core::fmt::Debug for wechat_profile::RedPacketUpdate | impl | -
 impl core::fmt::Debug for wechat_profile::SavedSticker | impl | -
 impl core::fmt::Debug for wechat_profile::SavedStickers | impl | -
 impl core::fmt::Debug for wechat_profile::SchemaReport | impl | -
@@ -784,6 +825,7 @@ impl core::fmt::Debug for wechat_profile::Thread | impl | -
 impl core::fmt::Debug for wechat_profile::ThreadExitReadOutcome | impl | -
 impl core::fmt::Debug for wechat_profile::ThreadExitReadProjection | impl | -
 impl core::fmt::Debug for wechat_profile::ThreadReadProjection | impl | -
+impl core::fmt::Debug for wechat_profile::TransferRecord | impl | -
 impl core::fmt::Debug for wechat_profile::VerifiedHardlink | impl | -
 impl core::fmt::Debug for wechat_profile::VerifiedImageQuality | impl | -
 impl core::fmt::Debug for wechat_profile::VideoQuality | impl | -
@@ -797,6 +839,7 @@ impl core::marker::Copy for wechat_profile::ImageQuality | impl | -
 impl core::marker::Copy for wechat_profile::KeyInfoSource | impl | -
 impl core::marker::Copy for wechat_profile::MediaPayload | impl<'a> | -
 impl core::marker::Copy for wechat_profile::NativeFieldPatch | impl<T: core::marker::Copy> | -
+impl core::marker::Copy for wechat_profile::RedPacketUpdate | impl | -
 impl core::marker::Copy for wechat_profile::SavedKeyInfoPublication | impl | -
 impl core::marker::Copy for wechat_profile::StickerPackCacheKind | impl | -
 impl core::marker::Copy for wechat_profile::VerifiedImageQuality | impl | -
@@ -812,9 +855,11 @@ impl core::marker::StructuralPartialEq for wechat_profile::KeyInfoSource | impl 
 impl core::marker::StructuralPartialEq for wechat_profile::NativeFieldPatch | impl<T> | -
 impl core::marker::StructuralPartialEq for wechat_profile::PeerOpenImApplication | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::PeerOpenImWording | impl | -
+impl core::marker::StructuralPartialEq for wechat_profile::RedPacketRecord | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::SourceMessageId | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::SqlValue | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::ThreadExitReadOutcome | impl | -
+impl core::marker::StructuralPartialEq for wechat_profile::TransferRecord | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::VerifiedHardlink | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::VerifiedImageQuality | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::VideoQuality | impl | -
@@ -986,6 +1031,8 @@ struct wechat_profile::ProfileReader | struct { private fields } | MISSING DOC
 struct wechat_profile::ProfileSavedLogin | struct { public fields } | Authorized saved material only; it does not imply a currently valid session. Values are zeroized and intentionally do not implement Debug or Serialize.
 struct wechat_profile::ReadOptions | struct { public fields } | MISSING DOC
 struct wechat_profile::ReadProjection | struct { public fields } | MISSING DOC
+struct wechat_profile::RedPacketRecord | struct { public fields } | A red packet's stored status.
+struct wechat_profile::RedPacketUpdate | struct { public fields } | Status values carried by a red packet update.
 struct wechat_profile::SavedKeyInfoPlan | struct { public fields } | Hash-only expected generations, suitable for embedding in a coordinator's encrypted journal. No credential bytes are returned by this plan.
 struct wechat_profile::SavedKeyInfoPublication | struct { public fields } | MISSING DOC
 struct wechat_profile::SavedLoginProjection | struct<'a> { public fields } | One accepted credential generation. No Debug/serde implementation is provided. The caller binds this generation to bootstrap username/UIN/device first.
@@ -1005,6 +1052,7 @@ struct wechat_profile::TableSchema | struct { public fields } | MISSING DOC
 struct wechat_profile::Thread | struct { public fields } | MISSING DOC
 struct wechat_profile::ThreadExitReadProjection | struct { public fields } | MISSING DOC
 struct wechat_profile::ThreadReadProjection | struct { public fields } | MISSING DOC
+struct wechat_profile::TransferRecord | struct { public fields } | A transfer's stored status and the messages it belongs to.
 struct wechat_profile::VerifiedHardlink | struct { public fields } | A file or video hardlink whose content was checked in steps.
 struct wechat_profile::WalConversionReport | struct { public fields } | Outcome of one conversion pass; every database lands in exactly one list.
 struct wechat_profile::WriteOptions | struct { public fields } | MISSING DOC

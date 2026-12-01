@@ -298,11 +298,11 @@ pub(crate) fn normalized_message(
     let mut text = if msg.message_type == 1 {
         msg.content.text.clone()
     } else if msg.message_type == 10000 {
-        msg.content
-            .text
-            .as_deref()
-            .and_then(plain_system_notice)
-            .map(str::to_owned)
+        msg.content.text.as_deref().and_then(|text| {
+            plain_system_notice(text)
+                .map(str::to_owned)
+                .or_else(|| crate::payments::stored_notice(text))
+        })
     } else {
         None
     };
