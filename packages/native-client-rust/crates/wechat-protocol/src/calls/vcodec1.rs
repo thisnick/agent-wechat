@@ -10,16 +10,20 @@
 //! - unit type 3: an inter (P) slice, optionally naming its reference by frame distance.
 //!
 //! Units carry no `0x03` emulation-prevention bytes. Slice data uses standard H.264
-//! entropy coding, so this module only rebuilds the parameter sets and slice headers and
-//! re-escapes the payload; the picture data is copied unchanged.
+//! entropy coding, so this module rebuilds the parameter sets and slice headers and re-escapes
+//! the payload. Picture data is copied unchanged, except in P slices: a skipped macroblock
+//! keeps its place in Vcodec1 but takes a predicted motion vector in H.264, so
+//! `vcodec1_cabac` codes such macroblocks again with an explicit vector. CAVLC P slices,
+//! which no observed sender uses, are copied without that correction.
 //!
 //! Two reconstruction details differ from H.264 (one luma sub-pel interpolation position
 //! and the strongest luma deblocking filter), so a stock decoder's P-frames can drift
 //! slightly from the sender's until the next intra frame. Mixed-resolution "MixVcodec1"
 //! (`codecType = 0x11`) is not handled.
 
+use super::vcodec1_cabac::{rewrite_skips, SliceInfo};
 use anyhow::{bail, ensure, Context, Result};
-use std::collections::BTreeMap;
+use std::{borrow::Cow, collections::BTreeMap};
 
 /// Separator before each Vcodec1 unit.
 const UNIT_SEPARATOR: [u8; 4] = [0x00, 0x01, 0x00, 0x01];
@@ -79,7 +83,7 @@ struct Slice<'a> {
 #[derive(Debug)]
 enum SliceData<'a> {
     /// CABAC data starts on a byte boundary.
-    Aligned(&'a [u8]),
+    Aligned(Cow<'a, [u8]>),
     /// CAVLC data runs from `bit_offset` through the RBSP stop bit at `stop_bit` within
     /// `bytes`. Both are found while parsing, so building the slice cannot fail.
     Unaligned {
@@ -154,7 +158,8 @@ impl Vcodec1Converter {
         self.header = header;
         if let (Some(first), Some(header)) = (slices.first(), header) {
             let numbers = self.number_picture(first, &header)?;
-            for slice in &slices {
+            for slice in &mut slices {
+                correct_skips(slice, &header);
                 out.extend(build_slice(slice, &header, numbers));
             }
         }
@@ -353,7 +358,7 @@ fn parse_slice<'a>(unit: &'a [u8], header: &Header) -> Result<Slice<'a>> {
     let slice_qp_delta = r.se()?;
     r.skip(1)?;
     let data = if header.cabac {
-        SliceData::Aligned(&body[r.position().div_ceil(8)..])
+        SliceData::Aligned(Cow::Borrowed(&body[r.position().div_ceil(8)..]))
     } else {
         let bit_offset = r.position();
         let stop_bit = (bit_offset..body.len() * 8)
@@ -376,6 +381,27 @@ fn parse_slice<'a>(unit: &'a [u8], header: &Header) -> Result<Slice<'a>> {
         slice_qp_delta,
         data,
     })
+}
+
+/// Code the skipped macroblocks of a P slice for a standard decoder. A slice that cannot be
+/// rewritten keeps its data: a picture with some misplaced blocks is better than none.
+fn correct_skips(slice: &mut Slice<'_>, header: &Header) {
+    let SliceData::Aligned(data) = &mut slice.data else {
+        return;
+    };
+    if slice.intra {
+        return;
+    }
+    let info = SliceInfo {
+        width_mbs: header.width_mbs_minus1 as usize + 1,
+        height_mbs: header.height_mbs_minus1 as usize + 1,
+        first_mb: slice.first_mb as usize,
+        qp: 26 + header.pic_init_qp_minus26 + slice.slice_qp_delta,
+        cabac_init_idc: slice.cabac_init_idc as usize,
+    };
+    if let Ok(Some(rewritten)) = rewrite_skips(&info, data) {
+        *data = Cow::Owned(rewritten);
+    }
 }
 
 fn build_sps(header: &Header) -> Vec<u8> {
@@ -464,7 +490,7 @@ fn build_slice(slice: &Slice<'_>, header: &Header, numbers: PictureNumbers) -> V
         w.se(0); // slice_alpha_c0_offset_div2
         w.se(0); // slice_beta_offset_div2
     }
-    match slice.data {
+    match &slice.data {
         SliceData::Aligned(data) => {
             while !w.is_aligned() {
                 w.bit(true); // cabac_alignment_one_bit
@@ -480,7 +506,7 @@ fn build_slice(slice: &Slice<'_>, header: &Header, numbers: PictureNumbers) -> V
             stop_bit,
         } => {
             // Copy the slice data bits up to and including the RBSP stop bit, then pad.
-            for bit in bit_offset..=stop_bit {
+            for bit in *bit_offset..=*stop_bit {
                 w.bit(bytes[bit / 8] & (0x80 >> (bit % 8)) != 0);
             }
             while !w.is_aligned() {
@@ -783,6 +809,36 @@ mod tests {
         // 1080p fits level 5.1 with 16 reference frames; 4K does not.
         assert!(parse_header(&header_unit_with(4, 119, 67, true, 0)[1..]).is_ok());
         assert!(parse_header(&header_unit_with(4, 239, 134, true, 0)[1..]).is_err());
+    }
+
+    #[test]
+    fn skipped_macroblocks_are_coded_again_for_standard_decoders() {
+        // A synthetic 96x64 P slice; see `vcodec1_cabac` for how the result was checked.
+        let received =
+            hex::decode("e48ebb343a0e4b095914078b8b407fe7bb6cfcf016276f25c7425e11c2bd1da70fc0")
+                .unwrap();
+        let rewritten =
+            hex::decode("e48ebb343a0e4b0959140596fff97fb3faddec39f0187c362342240ba1c8b0162ce780")
+                .unwrap();
+        let mut converter = Vcodec1Converter::new();
+        converter
+            .convert_frame(&frame(&[
+                header_unit_with(4, 5, 3, true, 12),
+                slice_unit(3, true, 1, None, 0, &[1]),
+            ]))
+            .unwrap();
+        let converted = converter
+            .convert_frame(&frame(&[slice_unit(2, false, 2, Some(1), 0, &received)]))
+            .unwrap();
+        let units = nal_units(&converted.annexb);
+        assert!(units[0].ends_with(&rewritten));
+
+        // Data that does not parse is passed on as it came.
+        let damaged = &received[..10];
+        let converted = converter
+            .convert_frame(&frame(&[slice_unit(2, false, 3, Some(1), 0, damaged)]))
+            .unwrap();
+        assert!(nal_units(&converted.annexb)[0].ends_with(damaged));
     }
 
     #[test]
