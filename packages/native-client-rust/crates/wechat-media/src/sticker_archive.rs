@@ -16,7 +16,7 @@ pub struct StickerArchiveItem {
     pub original: Vec<u8>,
     /// Verified still thumbnail.
     pub thumbnail: Vec<u8>,
-    /// Native file type: PNG 1, GIF 2 or JPEG 3.
+    /// Native file type: PNG 1, GIF 2, JPEG 3, or 0 for WXGF.
     pub file_type: i64,
 }
 /// Fully verified supported pack content. Membership is a separate operation.
@@ -121,10 +121,14 @@ pub fn decode_sticker_archive(
             "unsupported_sticker_archive"
         );
         let image = crate::inspect_image(&bytes)?;
+        // Official store packs can carry PNG or JPEG bytes under a `.gif`
+        // member name; classify the verified bytes while keeping thumbnails
+        // restricted to single-frame standard image formats.
         let file_type = match (extension, image.content_type.as_str()) {
-            ("gif", "image/gif") => 2,
-            ("png", "image/png") => 1,
-            ("jpg", "image/jpeg") => 3,
+            ("gif" | "png" | "jpg" | "jpeg", "image/png") => 1,
+            ("gif" | "png" | "jpg" | "jpeg", "image/gif") => 2,
+            ("gif" | "png" | "jpg" | "jpeg", "image/jpeg") => 3,
+            ("wxgf", "image/x-wxgf") if folder == "large" => 0,
             _ => anyhow::bail!("unsupported_sticker_archive"),
         };
         match folder {
@@ -175,6 +179,80 @@ fn hex_digest(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn wxgf_original_stays_intact_and_requires_a_matching_digest_and_still_thumbnail() {
+        let wxgf = include_bytes!("../tests/fixtures/static.wxgf");
+        let mut png = Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(2, 2)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let png = png.into_inner();
+        let make_zip = |original_name: &str, thumb_name: &str, thumb: &[u8]| {
+            let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+            for (name, content) in [
+                ("pack.fixture/icon.png", png.as_slice()),
+                (original_name, wxgf.as_slice()),
+                (thumb_name, thumb),
+            ] {
+                zip.start_file(name, zip::write::SimpleFileOptions::default())
+                    .unwrap();
+                zip.write_all(content).unwrap();
+            }
+            zip.finish().unwrap().into_inner()
+        };
+        let original = "pack.fixture/large/1.wxgf";
+        let thumb = "pack.fixture/thumb/1.png";
+        let archive = make_zip(original, thumb, &png);
+        let ids = [hex_digest(wxgf)];
+        let decoded = decode_sticker_archive(&archive, "pack.fixture", &ids).unwrap();
+        assert_eq!(decoded.items[0].original, wxgf);
+        assert_eq!(decoded.items[0].thumbnail, png);
+        assert_eq!(decoded.items[0].file_type, 0);
+
+        let error = decode_sticker_archive(&archive, "pack.fixture", &[hex_digest(&png)]);
+        assert_eq!(
+            error.err().unwrap().to_string(),
+            "sticker_archive_identity_mismatch"
+        );
+        for archive in [
+            make_zip("pack.fixture/large/1.gif", thumb, &png),
+            make_zip(original, "pack.fixture/thumb/1.wxgf", wxgf),
+        ] {
+            let error = decode_sticker_archive(&archive, "pack.fixture", &ids);
+            assert_eq!(
+                error.err().unwrap().to_string(),
+                "unsupported_sticker_archive"
+            );
+        }
+    }
+
+    #[test]
+    fn png_bytes_stored_under_gif_member_name_decode_as_png() {
+        let mut png = Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(4, 4)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let png = png.into_inner();
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, content) in [
+            ("pack.fixture/icon.png", png.as_slice()),
+            ("pack.fixture/large/01.gif", png.as_slice()),
+            ("pack.fixture/thumb/01.png", png.as_slice()),
+        ] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(content).unwrap();
+        }
+        let archive = zip.finish().unwrap().into_inner();
+        let decoded =
+            decode_sticker_archive(&archive, "pack.fixture", &[hex_digest(&png)]).unwrap();
+        assert_eq!(decoded.items.len(), 1);
+        assert_eq!(decoded.items[0].original, png);
+        assert_eq!(decoded.items[0].file_type, 1);
+    }
+
     #[test]
     fn independent_zip_orders_numeric_members_and_rejects_wrong_product_or_identity() {
         let zip = include_bytes!("../tests/fixtures/sticker-pack.zip");

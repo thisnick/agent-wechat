@@ -1,4 +1,5 @@
 //! Explicit pack acquisition. A locator never establishes account membership.
+use super::sticker_media::sticker_extension;
 use super::*;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use wechat_profile::StickerPackCacheKind as Cache;
@@ -50,6 +51,7 @@ impl Acquisition {
         })
     }
 }
+
 pub(super) fn pack_asset_id(pack: &str, item: &str, role: &str) -> String {
     format!(
         "sticker_pack_{}_{}_{}",
@@ -302,11 +304,13 @@ impl Core {
             retryable: false,
             job_id: Some(job.into()),
             content_url: Some(format!("/v1/accounts/{account}/media/{id}/content")),
-            animation_frames: (frames > 0).then_some(frames),
+            animation_frames: (frames > 0 && mime != "image/x-wxgf").then_some(frames),
             official_writeback: "not_applicable".into(),
             preview: None,
         };
-        if frames > 0 {
+        if mime == "image/x-wxgf" {
+            asset.preview = self.cache_wxgf_preview(account, id, bytes).ok();
+        } else if frames > 0 {
             if let Ok(preview) = wechat_media::sticker_preview(bytes) {
                 let sheet = preview.contact_sheet;
                 let extension = if sheet.inspection.content_type == "image/png" {
@@ -345,7 +349,12 @@ impl Core {
                 id: id.into(),
                 message_id: None,
                 variant: "original".into(),
-                kind: if frames == 0 { "file" } else { "sticker" }.into(),
+                kind: if mime == "application/zip" {
+                    "file"
+                } else {
+                    "sticker"
+                }
+                .into(),
                 metadata: metadata.clone(),
                 plan,
                 payload: Some(payload.clone()),
@@ -378,23 +387,24 @@ impl Core {
             .installed_sticker_packs()?
             .iter()
             .any(|p| p.id == plan.pack);
-        let mut originals = vec![];
-        let mut thumbnails = vec![];
-        let mut rows = vec![];
-        for item in &archive.items {
-            rows.push(wechat_profile::StickerPackFileRecord {
-                id: item.id.clone(),
-                file_type: item.file_type,
-                sort_order: i64::from(item.ordinal),
-                original_size: item.original.len() as u32,
-                original_offset: originals.len() as u32,
-                thumbnail_size: item.thumbnail.len() as u32,
-                thumbnail_offset: thumbnails.len() as u32,
-            });
-            originals.extend(&item.original);
-            thumbnails.extend(&item.thumbnail);
-        }
+        let profile_writeback = if added { "complete" } else { "not_applicable" };
         if added {
+            let mut originals = vec![];
+            let mut thumbnails = vec![];
+            let mut rows = vec![];
+            for item in &archive.items {
+                rows.push(wechat_profile::StickerPackFileRecord {
+                    id: item.id.clone(),
+                    file_type: item.file_type,
+                    sort_order: i64::from(item.ordinal),
+                    original_size: item.original.len() as u32,
+                    original_offset: originals.len() as u32,
+                    thumbnail_size: item.thumbnail.len() as u32,
+                    thumbnail_offset: thumbnails.len() as u32,
+                });
+                originals.extend(&item.original);
+                thumbnails.extend(&item.thumbnail);
+            }
             let identity = self.profile_identity(account)?;
             let (location, keys) = self.profile_location_keys(account)?;
             let options = self.write_options(account, job)?;
@@ -454,12 +464,8 @@ impl Core {
                 continue;
             }
             let inspection = wechat_media::inspect_image(&item.original)?;
-            let extension = match inspection.content_type.as_str() {
-                "image/gif" => "gif",
-                "image/png" => "png",
-                "image/jpeg" => "jpg",
-                _ => bail!("unsupported_sticker_archive"),
-            };
+            let extension = sticker_extension(&inspection.content_type)
+                .context("unsupported_sticker_archive")?;
             let asset = self.store_pack_bytes(
                 account,
                 job,
@@ -470,24 +476,18 @@ impl Core {
                 inspection.frames,
             )?;
             let thumb = wechat_media::inspect_image(&item.thumbnail)?;
+            let extension = sticker_extension(&thumb.content_type)
+                .context("unsupported_sticker_archive_thumbnail")?;
             self.store_pack_bytes(
                 account,
                 job,
                 &pack_asset_id(&plan.pack, &item.id, "thumbnail"),
-                &format!(
-                    "{}.thumb.{}",
-                    item.id,
-                    if thumb.content_type == "image/png" {
-                        "png"
-                    } else {
-                        "jpg"
-                    }
-                ),
+                &format!("{}.thumb.{extension}", item.id),
                 &item.thumbnail,
                 &thumb.content_type,
                 thumb.frames,
             )?;
-            if added {
+            if profile_writeback == "complete" {
                 self.pack_profile_asset(account, &plan.pack, &item.id, "original", &asset)?;
                 let id = pack_asset_id(&plan.pack, &item.id, "thumbnail");
                 self.pack_profile_asset(
@@ -510,7 +510,7 @@ impl Core {
             &icon_inspection.content_type,
             1,
         )?;
-        if added {
+        if profile_writeback == "complete" {
             self.pack_profile_asset(account, &plan.pack, "icon", "icon", &icon)?;
         }
         let mut row = self.store.media_job(account, job)?;
@@ -518,7 +518,7 @@ impl Core {
         row.phase = "completed".into();
         row.retryable = false;
         row.error_code = None;
-        row.data["profileWriteback"] = if added { "complete" } else { "not_applicable" }.into();
+        row.data["profileWriteback"] = profile_writeback.into();
         row.data["result"] = json!({"packId":plan.pack,"serverAcceptance":"accepted","profileWriteback":row.data["profileWriteback"],"membership":if added {"added"}else{"not_added"},"contentReadiness":"available","items":output});
         self.store.save_media_job(account, &row)?;
         Ok(())
@@ -677,12 +677,7 @@ impl Core {
         }
         let bytes = self.pack_cache_item(account, pack, item, role).ok()?;
         let image = wechat_media::inspect_image(&bytes).ok()?;
-        let extension = match image.content_type.as_str() {
-            "image/gif" => "gif",
-            "image/png" => "png",
-            "image/jpeg" => "jpg",
-            _ => return None,
-        };
+        let extension = sticker_extension(&image.content_type)?;
         let asset = self
             .store_pack_bytes(
                 account,
@@ -697,5 +692,170 @@ impl Core {
         self.pack_profile_asset(account, pack, item, role, &asset)
             .ok()?;
         self.media_asset(account, &id).ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{StickerSendKind, StickerSendRequest, StickerSendSource};
+    use md5::Md5;
+
+    fn has_ffmpeg() -> bool {
+        std::process::Command::new("ffmpeg")
+            .arg("-version")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok()
+    }
+
+    #[tokio::test]
+    async fn wxgf_pack_item_writes_back_to_profile_and_stays_sendable() {
+        let (_dir, core) = crate::media::storage_tests::profile_core();
+        let gif = include_bytes!("../../wechat-simulator/fixtures/sticker.gif");
+        let wxgf = include_bytes!("../../wechat-media/tests/fixtures/static.wxgf");
+        let png = wechat_media::sticker_preview(gif).unwrap().still.bytes;
+        let item = format!("{:x}", Md5::digest(wxgf));
+        let pack = "pack.fixture";
+        core.project_sticker_packs(
+            "one",
+            vec![wechat_profile::StickerPackRecord {
+                id: pack.into(),
+                ..Default::default()
+            }],
+        )
+        .unwrap();
+        // The current-thread runtime reaches no await, so workers cannot make network calls.
+        let job = core
+            .download_sticker_pack("one", "pack-fixture", pack, None)
+            .unwrap();
+        let mut plan = core.acquisition("one", &job.id).unwrap();
+        plan.contents = Some(PackContents {
+            items: vec![item.clone()],
+            captions: vec![],
+        });
+        core.finish_verified_pack_content(
+            "one",
+            &job.id,
+            &plan,
+            wechat_media::StickerArchive {
+                icon: png.clone(),
+                items: vec![wechat_media::StickerArchiveItem {
+                    id: item.clone(),
+                    ordinal: 1,
+                    original: wxgf.to_vec(),
+                    thumbnail: png.clone(),
+                    file_type: 0,
+                }],
+            },
+        )
+        .unwrap();
+        let result = core.media_job("one", &job.id).unwrap().result;
+        assert_eq!(result["profileWriteback"], "complete");
+        assert_eq!(result["contentReadiness"], "available");
+        assert!(!core.store.incomplete_media_writeback("one").unwrap());
+        let files = core
+            .profile_reader_owned("one")
+            .unwrap()
+            .sticker_pack_files(pack)
+            .unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].id, item);
+        assert_eq!(files[0].file_type, 0);
+
+        let original = core
+            .indexed_pack_asset("one", pack, &item, "original")
+            .unwrap();
+        assert_eq!(original.animation_frames, None);
+        let content = core.media_content("one", &original.id).unwrap();
+        assert_eq!(content.content_type, "image/x-wxgf");
+        assert_eq!(content.filename, Some(format!("{item}.wxgf")));
+        assert_eq!(content.bytes, wxgf);
+        if has_ffmpeg() {
+            let preview = core.media_preview_content("one", &original.id).unwrap();
+            assert_eq!(preview.content_type, "image/jpeg");
+            assert_eq!(preview.source_sha256, Some(content.sha256));
+        } else {
+            assert!(original.preview.is_none());
+        }
+        let thumb = core
+            .media_content("one", &pack_asset_id(pack, &item, "thumbnail"))
+            .unwrap();
+        assert_eq!(thumb.content_type, "image/png");
+        assert_eq!(thumb.filename, Some(format!("{item}.thumb.png")));
+        assert_eq!(thumb.bytes, png);
+
+        let send = core
+            .send_sticker(
+                "one",
+                "pack-send",
+                StickerSendRequest {
+                    kind: StickerSendKind::Sticker,
+                    thread_id: "filehelper".into(),
+                    source: StickerSendSource::Pack {
+                        pack_id: pack.into(),
+                        sticker_id: item,
+                    },
+                },
+            )
+            .unwrap();
+        let row = core.store.media_job("one", &send.id).unwrap();
+        let (source, bytes) = core
+            .source_bytes("one", row.data["sourceId"].as_str().unwrap())
+            .unwrap();
+        assert_eq!(source.media_type, "image/x-wxgf");
+        assert_eq!(bytes, wxgf);
+    }
+
+    #[tokio::test]
+    async fn unadded_pack_acquisition_does_not_block_export_or_queue_repair() {
+        let (_dir, core) = crate::media::storage_tests::profile_core();
+        let gif = include_bytes!("../../wechat-simulator/fixtures/sticker.gif");
+        let png = wechat_media::sticker_preview(gif).unwrap().still.bytes;
+        let item = format!("{:x}", Md5::digest(gif));
+        let pack = "pack.unadded";
+        let job = core
+            .download_sticker_pack("one", "pack-unadded", pack, None)
+            .unwrap();
+        let mut plan = core.acquisition("one", &job.id).unwrap();
+        plan.locator = Some(MediaDescriptor {
+            file_id: "30570201".into(),
+            aes_key: vec![0; 16],
+            quality: wechat_protocol::media::MediaQuality::File,
+            expected_bytes: Some(16),
+            expected_md5: None,
+            strict_size: true,
+            expires_at: None,
+        });
+        plan.contents = Some(PackContents {
+            items: vec![item.clone()],
+            captions: vec![],
+        });
+        core.save_acquisition("one", &job.id, &plan).unwrap();
+        core.finish_verified_pack_content(
+            "one",
+            &job.id,
+            &plan,
+            wechat_media::StickerArchive {
+                icon: png.clone(),
+                items: vec![wechat_media::StickerArchiveItem {
+                    id: item,
+                    ordinal: 1,
+                    original: gif.to_vec(),
+                    thumbnail: png,
+                    file_type: 2,
+                }],
+            },
+        )
+        .unwrap();
+        let result = core.media_job("one", &job.id).unwrap().result;
+        assert_eq!(result["profileWriteback"], "not_applicable");
+        assert!(!core.store.incomplete_media_writeback("one").unwrap());
+        assert!(core
+            .store
+            .media_writeback_candidates("one", 10)
+            .unwrap()
+            .is_empty());
     }
 }

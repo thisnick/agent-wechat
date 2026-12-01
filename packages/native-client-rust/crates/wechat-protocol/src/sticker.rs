@@ -29,11 +29,10 @@ pub(crate) fn public_ip(ip: IpAddr) -> bool {
         }
     }
 }
-/// Tencent CDN hosts accepted for received sticker downloads regardless of path: the SNS
-/// storage hosts (overseas, Hong Kong and mainland names) and the `wxapp` sticker hosts with
-/// their thumbnail and `.com.cn` names. Each appears in the official client's approved CDN
-/// host list. Callers must use `validate_sticker_url` for the full policy, which also accepts
-/// some hosts on one sticker path only.
+/// Known Tencent sticker CDN hosts, including the SNS storage hosts (overseas,
+/// Hong Kong and mainland names) and the `wxapp` sticker hosts with their
+/// thumbnail and `.com.cn` names. Callers must use [`validate_sticker_url`] for
+/// the full policy, which also accepts subdomains under Tencent CDN suffixes.
 pub const STICKER_HOSTS: &[&str] = &[
     "snsvideo.c2c.wechat.com",
     "snsvideo.hk.wechat.com",
@@ -44,57 +43,37 @@ pub const STICKER_HOSTS: &[&str] = &[
     "wxappthumb.tc.qq.com.cn",
 ];
 
-/// Tencent CDN hosts that also serve other media, so they are accepted for received stickers
-/// only on their numeric `/<region>/<id>/stodownload` endpoint.
-const STODOWNLOAD_STICKER_HOSTS: &[&str] = &[
-    "vweixinf.tc.qq.com",
-    "weixinf.tc.qq.com",
-    "weixinf.tc.qq.com.cn",
-    "vweixinthumb.tc.qq.com",
-    "vweixinthumb.tc.qq.com.cn",
-];
+/// Tencent CDN domain suffixes accepted for sticker downloads. Each entry
+/// requires at least one non-empty subdomain label before the suffix so bare
+/// apex domains and lookalike suffixes are refused.
+const STICKER_HOST_SUFFIXES: &[&str] = &[".qpic.cn", ".tc.qq.com", ".tc.qq.com.cn", ".wechat.com"];
 
-/// The Official Account image CDN. Received stickers can point at its emoticon path,
-/// `/mmemoticon/<id>/<digits>`; it also serves article images, so no other path is accepted.
-const MMEMOTICON_STICKER_HOST: &str = "mmbiz.qpic.cn";
-
-/// Restricts the `STODOWNLOAD_STICKER_HOSTS` to their numeric sticker download endpoint and
-/// `mmbiz.qpic.cn` to its emoticon path.
-fn allowed_sticker_source(url: &url::Url) -> bool {
-    let Some(host) = url.host_str() else {
+fn matches_host_suffix(host: &str, suffix: &str) -> bool {
+    let Some(prefix) = host.strip_suffix(suffix) else {
         return false;
     };
-    if host == MMEMOTICON_STICKER_HOST {
-        return url
-            .path()
-            .strip_prefix("/mmemoticon/")
-            .and_then(|path| path.split_once('/'))
-            .is_some_and(|(id, version)| {
-                !id.is_empty()
-                    && !version.is_empty()
-                    && id.bytes().all(|byte| byte.is_ascii_alphanumeric())
-                    && version.bytes().all(|byte| byte.is_ascii_digit())
-            });
-    }
-    if STODOWNLOAD_STICKER_HOSTS.contains(&host) {
-        return url
-            .path()
-            .strip_prefix('/')
-            .and_then(|path| path.strip_suffix("/stodownload"))
-            .and_then(|path| path.split_once('/'))
-            .is_some_and(|(region, id)| {
-                !region.is_empty()
-                    && !id.is_empty()
-                    && region.bytes().all(|byte| byte.is_ascii_digit())
-                    && id.bytes().all(|byte| byte.is_ascii_digit())
-            });
-    }
-    STICKER_HOSTS.contains(&host)
+    !prefix.is_empty()
+        && !prefix.starts_with('.')
+        && !prefix.ends_with('.')
+        && !prefix.contains("..")
 }
 
-/// Validates a sticker source URL before download: HTTP or HTTPS on `STICKER_HOSTS`,
-/// `/<region>/<id>/stodownload` on the other approved sticker CDN hosts, or
-/// `mmbiz.qpic.cn/mmemoticon/<id>/<digits>`; default port only, with no credentials or fragment.
+/// Accepts hosts in [`STICKER_HOSTS`] or valid subdomains matching
+/// `STICKER_HOST_SUFFIXES`.
+fn allowed_sticker_source(url: &url::Url) -> bool {
+    let Some(url::Host::Domain(host)) = url.host() else {
+        return false;
+    };
+    STICKER_HOSTS.contains(&host)
+        || STICKER_HOST_SUFFIXES
+            .iter()
+            .any(|suffix| matches_host_suffix(host, suffix))
+}
+
+/// Validates a sticker source URL before download: HTTP or HTTPS on
+/// [`STICKER_HOSTS`] or a subdomain of `.qpic.cn`, `.tc.qq.com`,
+/// `.tc.qq.com.cn` or `.wechat.com`; default port only, with no credentials or
+/// fragment.
 pub fn validate_sticker_url(value: &str) -> Result<url::Url> {
     ensure!(
         value.len() <= 8192 && !value.chars().any(|c| c.is_control()),
@@ -355,19 +334,46 @@ fn fetch_sticker_source(
 mod tests {
     use super::*;
     #[test]
-    fn both_receiving_transports_are_allowed() {
-        for u in [
-            "https://snsvideo.c2c.wechat.com/x",
-            "http://wxapp.tc.qq.com/275/20304/stodownload?m=318341a160b08b297892a0e5741cc553&filekey=3035020101042130&bizid=1023",
-            "https://wxapp.tc.qq.com:443/x",
+    fn sticker_cdn_hosts_and_suffixes_accept_http_and_https() {
+        for host in [
+            "snsvideo.c2c.wechat.com",
+            "snsvideo.c2c.qq.com.cn",
+            "wxapp.tc.qq.com",
+            "vweixinf.tc.qq.com",
+            "weixinf.tc.qq.com.cn",
+            "mmbiz.qpic.cn",
+            "emoji.qpic.cn",
+            "shmmsns.qpic.cn",
+            "szmmsns.qpic.cn",
+            "mmsns.qpic.cn",
+            "sub.emoji.qpic.cn",
+            "cdn.wechat.com",
         ] {
-            assert!(validate_sticker_url(u).is_ok(), "{u}");
+            for base in [format!("http://{host}:80"), format!("https://{host}:443")] {
+                let url = format!("{base}/sticker?fixture=1");
+                assert!(validate_sticker_url(&url).is_ok(), "{url}");
+            }
         }
+    }
+
+    #[test]
+    fn sticker_cdn_allowlist_rejects_apex_lookalikes_and_external_hosts() {
         for u in [
+            "http://qpic.cn/x",
+            "https://tc.qq.com/x",
+            "https://tc.qq.com.cn/x",
+            "https://wechat.com/x",
+            "http://evilqpic.cn/x",
+            "http://eviltc.qq.com/x",
             "http://wxapp.tc.qq.com.evil/x",
             "https://wxapp.tc.qq.com.cn.evil/x",
-            "http://evil.tc.qq.com/x",
-            "http://wxapp.tc.qq.com:8080/x",
+            "https://emoji.qpic.cn.example.invalid/x",
+            "https://emoji.qpic.cn./x",
+            "http://finder.video.qq.com/251/20302/stodownload",
+            "http://szwbwxsns.video.qq.com/102/20202/stodownload",
+            "https://example.invalid/sticker",
+            "https://127.0.0.1/x",
+            "https://[::1]/x",
         ] {
             assert!(validate_sticker_url(u).is_err(), "{u}");
         }
@@ -384,98 +390,18 @@ mod tests {
             }
             for url in [
                 format!("http://{host}.evil/x"),
-                format!("http://evil.{host}/x"),
                 format!("http://{host}:8080/x"),
                 format!("http://user@{host}/x"),
             ] {
                 assert!(validate_sticker_url(&url).is_err(), "{url}");
             }
         }
-        for host in STODOWNLOAD_STICKER_HOSTS {
-            assert!(!STICKER_HOSTS.contains(host));
-            for scheme in ["http", "https"] {
-                let url = format!("{scheme}://{host}/275/20304/stodownload?m=synthetic");
-                assert!(validate_sticker_url(&url).is_ok(), "{url}");
-            }
-            for url in [
-                format!("http://{host}/x"),
-                format!("http://{host}/275/20304/other"),
-                format!("http://{host}.evil/275/20304/stodownload"),
-            ] {
-                assert!(validate_sticker_url(&url).is_err(), "{url}");
-            }
-        }
-        // Tencent hosts outside the approved sticker CDN list stay refused.
-        for url in [
-            "http://emoji.qpic.cn/wx_emoji/synthetic/",
-            "http://finder.video.qq.com/251/20302/stodownload",
-            "http://szwbwxsns.video.qq.com/102/20202/stodownload",
-        ] {
-            assert!(validate_sticker_url(url).is_err(), "{url}");
-        }
-    }
-
-    #[test]
-    fn mmbiz_is_allowed_only_on_its_emoticon_path() {
         for url in [
             "http://mmbiz.qpic.cn/mmemoticon/SyntheticEmoticonId0123456789abcdefSyntheticEmoticonId012345/0",
-            "https://mmbiz.qpic.cn/mmemoticon/abc123/0",
-            "http://mmbiz.qpic.cn:80/mmemoticon/abc123/640",
+            "https://vweixinf.tc.qq.com/275/20304/stodownload?m=synthetic&filekey=synthetic",
+            "http://emoji.qpic.cn/wx_emoji/synthetic/",
         ] {
             assert!(validate_sticker_url(url).is_ok(), "{url}");
-        }
-        for url in [
-            "http://mmbiz.qpic.cn/mmbiz_png/abc123/0",
-            "http://mmbiz.qpic.cn/mmbiz_gif/abc123/0",
-            "http://mmbiz.qpic.cn/mmemoticon/abc123/",
-            "http://mmbiz.qpic.cn/mmemoticon//0",
-            "http://mmbiz.qpic.cn/mmemoticon/abc123/0/",
-            "http://mmbiz.qpic.cn/mmemoticon/abc123/0/x",
-            "http://mmbiz.qpic.cn/mmemoticon/abc-123/0",
-            "http://mmbiz.qpic.cn/mmemoticon/abc%2F123/0",
-            "http://mmbiz.qpic.cn/mmemoticon/abc123/x",
-            "http://mmbiz.qpic.cn/MMEMOTICON/abc123/0",
-            "http://mmbiz.qpic.cn/mmemoticon/abc123",
-            "http://mmbiz.qpic.cn.evil/mmemoticon/abc123/0",
-            "http://mmbiz.qpic.cn:8080/mmemoticon/abc123/0",
-            "http://user@mmbiz.qpic.cn/mmemoticon/abc123/0",
-            "http://mmbiz.qpic.cn/mmemoticon/abc123/0#fragment",
-        ] {
-            assert!(validate_sticker_url(url).is_err(), "{url}");
-        }
-    }
-
-    #[test]
-    fn vweixinf_requires_the_exact_sticker_download_path() {
-        assert!(!STICKER_HOSTS.contains(&"vweixinf.tc.qq.com"));
-        for url in [
-            "http://vweixinf.tc.qq.com/275/20304/stodownload?m=synthetic&filekey=synthetic",
-            "https://vweixinf.tc.qq.com/1/42/stodownload",
-            "http://vweixinf.tc.qq.com:80/275/20304/stodownload",
-            "https://vweixinf.tc.qq.com:443/275/20304/stodownload",
-        ] {
-            assert!(validate_sticker_url(url).is_ok(), "{url}");
-        }
-        for url in [
-            "http://vweixinf.tc.qq.com.evil/275/20304/stodownload",
-            "http://vweixinf.tc.qq.com/275/20304/other",
-            "http://vweixinf.tc.qq.com/275/20304/STODOWNLOAD",
-            "http://vweixinf.tc.qq.com/275/20304/stodownload/",
-            "http://vweixinf.tc.qq.com/stodownload",
-            "http://vweixinf.tc.qq.com/275/stodownload",
-            "http://vweixinf.tc.qq.com/275/20304/42/stodownload",
-            "http://vweixinf.tc.qq.com//42/stodownload",
-            "http://vweixinf.tc.qq.com/275//stodownload",
-            "http://vweixinf.tc.qq.com/275/abc/stodownload",
-            "http://vweixinf.tc.qq.com/%32/42/stodownload",
-            "http://vweixinf.tc.qq.com/275%2F20304/stodownload",
-            "http://user@vweixinf.tc.qq.com/275/20304/stodownload",
-            "http://vweixinf.tc.qq.com:8080/275/20304/stodownload",
-            "http://vweixinf.tc.qq.com:443/275/20304/stodownload",
-            "https://vweixinf.tc.qq.com:80/275/20304/stodownload",
-            "http://vweixinf.tc.qq.com/275/20304/stodownload#fragment",
-        ] {
-            assert!(validate_sticker_url(url).is_err(), "{url}");
         }
     }
 
@@ -485,8 +411,13 @@ mod tests {
             "https://127.0.0.1/x",
             "https://snsvideo.c2c.wechat.com.evil/x",
             "https://user@snsvideo.c2c.wechat.com/x",
+            "https://user@emoji.qpic.cn/x",
             "https://snsvideo.c2c.wechat.com:444/x",
-            "https://snsvideo.c2c.wechat.com/x#fragment",
+            "http://wxapp.tc.qq.com:8080/x",
+            "http://vweixinf.tc.qq.com:443/275/20304/stodownload",
+            "https://vweixinf.tc.qq.com:80/275/20304/stodownload",
+            "https://emoji.qpic.cn/x#fragment",
+            "ftp://emoji.qpic.cn/x",
         ] {
             assert!(validate_sticker_url(u).is_err());
         }

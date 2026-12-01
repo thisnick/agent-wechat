@@ -1,8 +1,10 @@
 //! Bounded media inspection shared by native transport and official profiles.
 //! Inspection retains source bytes, including application trailers. Explicit
 //! sticker preparation returns a separately validated output and previews.
-//! WXGF inspection decodes a representative still only. Its animation timing,
-//! frame count and alpha semantics remain unknown; the original stays WXGF.
+//! WXGF inspection validates the v2 container and HEVC framing without an
+//! external decoder; preview decoding produces a representative still only,
+//! while animation timing, frame count and alpha semantics remain unknown and
+//! the original stays WXGF.
 
 pub mod channels;
 mod image;
@@ -14,7 +16,6 @@ mod sticker_export;
 mod sticker_video;
 mod stickers;
 mod video;
-#[cfg(not(target_arch = "wasm32"))]
 mod wxgf;
 
 pub use image::ImageInspection;
@@ -43,19 +44,12 @@ pub struct DecodedImage {
     pub inspection: ImageInspection,
 }
 
-/// Inspect the retained source. For WXGF, dimensions describe its still preview;
-/// `frames` does not establish the source's animation frame count.
+/// Inspect the retained source. For WXGF, validates the v2 container and HEVC
+/// framing and reports container dimensions without invoking an external
+/// decoder; `frames` does not establish the source's animation frame count.
 pub fn inspect_image(bytes: &[u8]) -> anyhow::Result<ImageInspection> {
     if bytes.starts_with(b"wxgf") {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let mut inspection = wxgf_preview(bytes)?.inspection;
-            inspection.content_type = "image/x-wxgf".into();
-            inspection.animation_preserved = false;
-            return Ok(inspection);
-        }
-        #[cfg(target_arch = "wasm32")]
-        anyhow::bail!("wxgf_decoder_unavailable");
+        return wxgf::inspect_wxgf(bytes);
     }
     image::inspect_standard_image(bytes)
 }

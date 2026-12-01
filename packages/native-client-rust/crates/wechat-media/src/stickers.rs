@@ -301,18 +301,22 @@ pub struct StickerPreview {
 /// this does not claim that its full animation was watched or sampled.
 pub fn sticker_preview(bytes: &[u8]) -> Result<StickerPreview> {
     let info = crate::inspect_image(bytes)?;
-    #[cfg(not(target_arch = "wasm32"))]
     if info.content_type == "image/x-wxgf" {
-        let still = crate::wxgf_preview(bytes)?;
-        let contact_sheet = crate::DecodedImage {
-            bytes: still.bytes.clone(),
-            inspection: still.inspection.clone(),
-        };
-        return Ok(StickerPreview {
-            still,
-            contact_sheet,
-            sampled_frames: 1,
-        });
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let still = crate::wxgf_preview(bytes)?;
+            let contact_sheet = crate::DecodedImage {
+                bytes: still.bytes.clone(),
+                inspection: still.inspection.clone(),
+            };
+            return Ok(StickerPreview {
+                still,
+                contact_sheet,
+                sampled_frames: 1,
+            });
+        }
+        #[cfg(target_arch = "wasm32")]
+        anyhow::bail!("wxgf_decoder_unavailable");
     }
     ensure!(
         info.frames <= MAX_FRAMES as u32

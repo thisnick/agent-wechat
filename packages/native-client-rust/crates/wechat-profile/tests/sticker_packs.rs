@@ -86,6 +86,67 @@ fn message_original_is_independent_of_saved_membership_and_pack_cache_removal() 
     assert!(
         read_message_sticker_cache(&location, 8, "synthetic_self", "2026-11", &item.id).is_err()
     );
+
+    // Canonical-ID WXGF alternate verifies against external_md5 while keying by canonical ID.
+    let wxgf = include_bytes!("../../wechat-media/tests/fixtures/static.wxgf");
+    let canonical_id = "0123456789abcdef0123456789abcdef";
+    let wxgf_md5 = format!("{:x}", <md5::Md5 as md5::Digest>::digest(wxgf));
+    assert!(apply_message_sticker_cache_with_external_md5(
+        &location,
+        7,
+        "synthetic_self",
+        "2026-11",
+        canonical_id,
+        wxgf,
+        Some(&wxgf_md5),
+        &options,
+    )
+    .unwrap());
+    assert_eq!(
+        read_message_sticker_cache_with_external_md5(
+            &location,
+            7,
+            "synthetic_self",
+            "2026-11",
+            canonical_id,
+            Some(&wxgf_md5),
+        )
+        .unwrap(),
+        wxgf
+    );
+    // Reject mismatched external_md5 or using external_md5 for non-WXGF bytes.
+    assert!(apply_message_sticker_cache_with_external_md5(
+        &location,
+        7,
+        "synthetic_self",
+        "2026-11",
+        canonical_id,
+        wxgf,
+        Some("ffffffffffffffffffffffffffffffff"),
+        &options,
+    )
+    .is_err());
+    assert!(apply_message_sticker_cache_with_external_md5(
+        &location,
+        7,
+        "synthetic_self",
+        "2026-11",
+        canonical_id,
+        &item.original,
+        Some(&item.id),
+        &options,
+    )
+    .is_err());
+
+    // Canonical-ID Saved WXGF (extern_md5 absent) also round-trips cleanly.
+    assert!(
+        apply_saved_sticker_cache(&location, 7, "synthetic_self", &wxgf_md5, wxgf, &options)
+            .unwrap()
+    );
+    assert_eq!(
+        read_saved_sticker_cache(&location, 7, "synthetic_self", &wxgf_md5, None).unwrap(),
+        wxgf
+    );
 }
 #[test]
 fn membership_does_not_reset_existing_content_state_and_removal_preserves_saved_references() {

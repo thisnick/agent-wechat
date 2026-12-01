@@ -8,11 +8,14 @@
 //! partition supplies one representative frame; every original byte is retained
 //! by the caller independently of this lossy JPEG preview.
 
-use crate::{image::inspect_standard_image, DecodedImage, MAX_IMAGE_BYTES};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::{image::inspect_standard_image, DecodedImage};
+use crate::{ImageInspection, MAX_IMAGE_BYTES};
 use anyhow::{bail, ensure, Result};
+use std::ops::Range;
+#[cfg(not(target_arch = "wasm32"))]
 use std::{
     io::Write,
-    ops::Range,
     path::Path,
     process::{Child, Command, Stdio},
     time::{Duration, Instant},
@@ -21,9 +24,11 @@ use std::{
 const MAX_PARTITIONS: usize = 512;
 const MAX_NAL_UNITS: usize = 2048;
 const MAX_DECODED_PIXELS: u64 = 16_777_216;
+#[cfg(not(target_arch = "wasm32"))]
 const DECODE_TIMEOUT: Duration = Duration::from_secs(10);
 
 struct WxgfPartition {
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     range: Range<usize>,
     width: u32,
     height: u32,
@@ -144,6 +149,21 @@ fn partition(bytes: &[u8]) -> Result<WxgfPartition> {
     })
 }
 
+/// Validate the WXGF v2 envelope and HEVC framing without invoking an external
+/// decoder. Dimensions come from the container header; `frames` does not
+/// establish the source's animation frame count.
+pub(crate) fn inspect_wxgf(bytes: &[u8]) -> Result<ImageInspection> {
+    let selected = partition(bytes)?;
+    Ok(ImageInspection {
+        content_type: "image/x-wxgf".into(),
+        width: selected.width,
+        height: selected.height,
+        frames: 1,
+        animation_preserved: false,
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 /// Decode one representative JPEG without changing the WXGF source. This is a
 /// still preview, not a reconstruction of source animation timing or alpha.
 pub fn wxgf_preview(bytes: &[u8]) -> Result<DecodedImage> {
@@ -166,6 +186,7 @@ pub fn wxgf_preview(bytes: &[u8]) -> Result<DecodedImage> {
     })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn private_file(path: &Path, bytes: &[u8]) -> Result<()> {
     wechat_platform::OpenOptions::new()
         .write(true)
@@ -190,6 +211,7 @@ fn clamp_rlimit(current: libc::rlimit, limit: libc::rlim_t) -> libc::rlimit {
     libc::rlimit { rlim_cur, rlim_max }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn decoder_limits(command: &mut Command) {
     #[cfg(unix)]
     {
@@ -230,6 +252,7 @@ fn decoder_limits(command: &mut Command) {
     let _ = command;
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn classify_decoder_spawn_error(error: &std::io::Error) -> &'static str {
     if error.kind() == std::io::ErrorKind::NotFound {
         return "wxgf_decoder_unavailable";
@@ -248,6 +271,7 @@ fn classify_decoder_spawn_error(error: &std::io::Error) -> &'static str {
     "wxgf_decode_failed"
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn wait_for_preview(child: &mut Child, output: &Path, timeout: Duration) -> Result<()> {
     let deadline = Instant::now() + timeout;
     let result = (|| loop {
@@ -268,10 +292,12 @@ fn wait_for_preview(child: &mut Child, output: &Path, timeout: Duration) -> Resu
     result
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn decode_hevc(bytes: &[u8], program: &Path) -> Result<Vec<u8>> {
     decode_hevc_with_max_pixels(bytes, program, MAX_DECODED_PIXELS)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn decode_hevc_with_max_pixels(bytes: &[u8], program: &Path, max_pixels: u64) -> Result<Vec<u8>> {
     let directory = wechat_platform::private_tempdir("wechat-wxgf-")?;
     let input = directory.path().join("frame.hevc");
@@ -344,7 +370,7 @@ fn decode_hevc_with_max_pixels(bytes: &[u8], program: &Path, max_pixels: u64) ->
     Ok(std::fs::read(output)?)
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
     const FIXTURE: &[u8] = include_bytes!("../tests/fixtures/static.wxgf");
@@ -369,6 +395,22 @@ mod tests {
         with_trailer.extend_from_slice(b"opaque-wxgf-source-trailer");
         assert_eq!(partition(&with_trailer).unwrap().range, selected.range);
         assert_eq!(&with_trailer[..FIXTURE.len()], FIXTURE);
+    }
+
+    #[test]
+    fn inspect_image_validates_wxgf_without_decoder() {
+        let inspected = crate::inspect_image(FIXTURE).unwrap();
+        assert_eq!(inspected.content_type, "image/x-wxgf");
+        assert_eq!(
+            (inspected.width, inspected.height, inspected.frames),
+            (32, 24, 1)
+        );
+        assert!(!inspected.animation_preserved);
+        let mut odd_canvas = FIXTURE.to_vec();
+        odd_canvas[7..9].copy_from_slice(&31u16.to_be_bytes());
+        odd_canvas[9..11].copy_from_slice(&23u16.to_be_bytes());
+        let odd = crate::inspect_image(&odd_canvas).unwrap();
+        assert_eq!((odd.width, odd.height), (31, 23));
     }
 
     #[test]

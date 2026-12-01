@@ -11,6 +11,8 @@ struct StickerSendPlan {
     #[serde(default)]
     cache_month: String,
     content_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source_md5: Option<String>,
     source_id: Option<String>,
     original_url: Option<String>,
     xml: String,
@@ -22,9 +24,8 @@ struct StickerSendPlan {
     server_id: Option<String>,
 }
 impl Core {
-    /// Send an existing or prepared GIF sticker without client-side re-upload.
-    /// Missing canonical GIF bytes are acquired as part of this explicit send.
-    /// Existing alternate-format Saved caches remain unchanged.
+    /// Send verified GIF, PNG, JPEG or WXGF sticker bytes in their original format.
+    /// Acquire the canonical Saved original when no supported cached bytes exist.
     pub fn send_sticker(
         self: &Arc<Self>,
         account: &str,
@@ -46,17 +47,36 @@ impl Core {
             return Ok(public_job(account, &row));
         }
         self.validate_sticker_send_membership(account, &request.source)?;
-        let (bytes, original_url, product) = match &request.source {
+        let (source, original_url, product) = match &request.source {
             StickerSendSource::Saved { sticker_id } => {
                 let record = self
                     .profile_reader_owned(account)?
                     .saved_sticker_record(sticker_id)?;
+                let canonical_id = sticker_id.to_ascii_lowercase();
                 let cached = self
                     .saved_cache_bytes(account, sticker_id)
                     .ok()
-                    .filter(|bytes| {
-                        wechat_media::inspect_image(bytes)
-                            .is_ok_and(|image| image.content_type == "image/gif")
+                    .and_then(|bytes| {
+                        // Official Linux keeps the Saved sticker's canonical MD5
+                        // as CGI 175 field 1, `<emoji md5>`, and monthly cache
+                        // key even when sending a cached WXGF alternate.
+                        let sticker = validate_send_bytes(&bytes, None).ok()?;
+                        let source_md5 = if sticker.image.content_type == "image/x-wxgf" {
+                            if sticker.id.eq_ignore_ascii_case(&canonical_id) {
+                                None
+                            } else if !record.extern_md5.is_empty()
+                                && sticker.id.eq_ignore_ascii_case(&record.extern_md5)
+                            {
+                                Some(sticker.id.clone())
+                            } else {
+                                return None;
+                            }
+                        } else if sticker.id.eq_ignore_ascii_case(&canonical_id) {
+                            None
+                        } else {
+                            return None;
+                        };
+                        Some((canonical_id.clone(), source_md5, bytes, sticker))
                     });
                 if cached.is_none() {
                     wechat_protocol::media::validate_sticker_url(&record.cdn_url)?;
@@ -70,8 +90,10 @@ impl Core {
                 let asset = self
                     .indexed_pack_asset(account, pack_id, sticker_id, "original")
                     .context("sticker_source_unavailable")?;
+                let bytes = self.media_content(account, &asset.id)?.bytes;
+                let sticker = validate_send_bytes(&bytes, Some(sticker_id))?;
                 (
-                    Some(self.media_content(account, &asset.id)?.bytes),
+                    Some((sticker.id.clone(), None, bytes, sticker)),
                     None,
                     Some(pack_id.as_str()),
                 )
@@ -80,33 +102,22 @@ impl Core {
                 let prepared: crate::PreparedSticker = serde_json::from_value(
                     self.sticker_preparation(account, preparation_id)?.result,
                 )?;
-                (
-                    Some(self.media_content(account, &prepared.original.id)?.bytes),
-                    None,
-                    None,
-                )
+                let bytes = self.media_content(account, &prepared.original.id)?.bytes;
+                let sticker = validate_send_bytes(&bytes, None)?;
+                (Some((sticker.id.clone(), None, bytes, sticker)), None, None)
             }
         };
-        let expected_id = match &request.source {
-            StickerSendSource::Saved { sticker_id }
-            | StickerSendSource::Pack { sticker_id, .. } => Some(sticker_id.as_str()),
-            StickerSendSource::Prepared { .. } => None,
-        };
-        let (content_id, source_id, xml) = if let Some(bytes) = bytes {
-            let content_id = validate_send_bytes(&bytes, expected_id)?;
-            let xml = sticker_xml(&content_id, &bytes, product)?;
-            let source =
-                self.upload_source(account, &format!("{content_id}.gif"), "image/gif", &bytes)?;
-            (content_id, Some(source.id), xml)
-        } else {
-            (
-                expected_id
-                    .context("sticker_source_unavailable")?
-                    .to_owned(),
-                None,
-                String::new(),
-            )
-        };
+        let (content_id, source_md5, source_id, xml) =
+            if let Some((content_id, source_md5, bytes, sticker)) = source {
+                let (source_id, xml) =
+                    self.stage_sticker_send(account, &content_id, &bytes, &sticker, product)?;
+                (content_id, source_md5, Some(source_id), xml)
+            } else {
+                let StickerSendSource::Saved { sticker_id } = &request.source else {
+                    bail!("sticker_source_unavailable");
+                };
+                (sticker_id.to_ascii_lowercase(), None, None, String::new())
+            };
         let id = format!("job_{}", uuid::Uuid::new_v4());
         let plan = StickerSendPlan {
             request,
@@ -115,6 +126,7 @@ impl Core {
             created_at: wechat_protocol::wire::unix_time()?,
             cache_month: String::new(),
             content_id,
+            source_md5,
             source_id,
             original_url,
             xml,
@@ -134,6 +146,25 @@ impl Core {
             self.spawn_media_worker(account, &id);
         }
         Ok(public_job(account, &row))
+    }
+    fn stage_sticker_send(
+        &self,
+        account: &str,
+        content_id: &str,
+        bytes: &[u8],
+        sticker: &VerifiedSticker,
+        product: Option<&str>,
+    ) -> Result<(String, String)> {
+        let source = self.upload_source(
+            account,
+            &format!("{content_id}.{}", sticker.extension),
+            &sticker.image.content_type,
+            bytes,
+        )?;
+        Ok((
+            source.id,
+            sticker_xml(content_id, bytes, &sticker.image, product),
+        ))
     }
     fn validate_sticker_send_membership(
         &self,
@@ -223,25 +254,19 @@ impl Core {
             })?;
             self.resume_media_state(account, id, &plan.fence)?;
             self.validate_sticker_send_membership(account, &plan.request.source)?;
-            validate_send_bytes(&bytes, Some(&plan.content_id))?;
-            plan.xml = sticker_xml(&plan.content_id, &bytes, None)?;
-            plan.source_id = Some(
-                self.upload_source(
-                    account,
-                    &format!("{}.gif", plan.content_id),
-                    "image/gif",
-                    &bytes,
-                )?
-                .id,
-            );
+            let sticker = validate_send_bytes(&bytes, Some(&plan.content_id))?;
+            let (source_id, xml) =
+                self.stage_sticker_send(account, &plan.content_id, &bytes, &sticker, None)?;
+            plan.source_id = Some(source_id);
+            plan.xml = xml;
             self.save_sticker_send_plan(account, id, &plan)?;
         }
-        let bytes = self.sticker_send_bytes(account, &plan)?;
+        let (bytes, _) = self.sticker_send_bytes(account, &plan)?;
         if plan.cache_month.is_empty() {
             plan.cache_month = chrono::Local::now().format("%Y-%m").to_string();
             self.save_sticker_send_plan(account, id, &plan)?;
         }
-        self.write_sticker_message_cache(account, id, &plan)?;
+        self.write_sticker_message_cache(account, id, &plan, &bytes)?;
         let shared: Arc<[u8]> = Arc::from(bytes.as_slice());
         while plan.server_id.is_none() {
             self.phase_media(account, id, "submitting")?;
@@ -330,8 +355,8 @@ impl Core {
         })
     }
     fn finish_sticker_send(&self, account: &str, id: &str, plan: &StickerSendPlan) -> Result<()> {
-        self.write_sticker_message_cache(account, id, plan)?;
-        let bytes = self.sticker_send_bytes(account, plan)?;
+        let (bytes, sticker) = self.sticker_send_bytes(account, plan)?;
+        let cached_exact = self.write_sticker_message_cache(account, id, plan, &bytes)?;
         let server = plan
             .server_id
             .as_deref()
@@ -351,7 +376,7 @@ impl Core {
             .profile_reader_owned(account)?
             .message(&source, Some(&self.profile_identity(account)?.username))?;
         let asset_id = format!("asset_sticker_{}", &digest(message_id.as_bytes())[..40]);
-        let image = wechat_media::inspect_image(&bytes)?;
+        let wxgf = sticker.image.content_type == "image/x-wxgf";
         let asset = MediaAsset {
             id: asset_id.clone(),
             account_id: account.into(),
@@ -360,20 +385,24 @@ impl Core {
             variant: MediaVariant::Original,
             actual_variant: Some(MediaVariant::Original),
             state: "available".into(),
-            content_type: Some("image/gif".into()),
+            content_type: Some(sticker.image.content_type.clone()),
             byte_length: Some(bytes.len() as u64),
             advertised_byte_length: None,
             auto_download_allowed: Some(false),
             sha256: Some(digest(&bytes)),
-            filename: Some(format!("{}.gif", plan.content_id)),
+            filename: Some(format!("{}.{}", plan.content_id, sticker.extension)),
             expires_at: None,
             reason: None,
             retryable: false,
             job_id: Some(id.into()),
             content_url: Some(format!("/v1/accounts/{account}/media/{asset_id}/content")),
-            animation_frames: Some(image.frames),
+            animation_frames: (!wxgf).then_some(sticker.image.frames),
             official_writeback: "complete".into(),
-            preview: None,
+            preview: if wxgf {
+                self.cache_wxgf_preview(account, &asset_id, &bytes).ok()
+            } else {
+                None
+            },
         };
         let owned = self
             .vault
@@ -398,13 +427,21 @@ impl Core {
                 payload: Some(owned),
             },
         )?;
-        let month = self.sticker_send_month(plan)?;
-        self.store.save_media_asset_in_profile(
-            account,
-            &asset.id,
-            &serde_json::to_value(&asset)?,
-            &format!("sticker-message:{month}:{}", plan.content_id),
-        )?;
+        if cached_exact {
+            let month = self.sticker_send_month(plan)?;
+            let profile_key = match plan.source_md5.as_deref() {
+                Some(external) => {
+                    format!("sticker-message:{month}:{}:{external}", plan.content_id)
+                }
+                None => format!("sticker-message:{month}:{}", plan.content_id),
+            };
+            self.store.save_media_asset_in_profile(
+                account,
+                &asset.id,
+                &serde_json::to_value(&asset)?,
+                &profile_key,
+            )?;
+        }
         let mut row = self.store.media_job(account, id)?;
         row.state = "available".into();
         row.phase = "completed".into();
@@ -420,15 +457,20 @@ impl Core {
         self.finish_sticker_send(account, id, &plan)?;
         Ok(true)
     }
-    fn sticker_send_bytes(&self, account: &str, plan: &StickerSendPlan) -> Result<Vec<u8>> {
+    fn sticker_send_bytes(
+        &self,
+        account: &str,
+        plan: &StickerSendPlan,
+    ) -> Result<(Vec<u8>, VerifiedSticker)> {
         let (_, bytes) = self.source_bytes(
             account,
             plan.source_id
                 .as_deref()
                 .context("sticker_source_unavailable")?,
         )?;
-        validate_send_bytes(&bytes, Some(&plan.content_id))?;
-        Ok(bytes)
+        let expected_md5 = plan.source_md5.as_deref().unwrap_or(&plan.content_id);
+        let sticker = validate_send_bytes(&bytes, Some(expected_md5))?;
+        Ok((bytes, sticker))
     }
     fn sticker_send_month(&self, plan: &StickerSendPlan) -> Result<String> {
         if !plan.cache_month.is_empty() {
@@ -442,25 +484,76 @@ impl Core {
             .format("%Y-%m")
             .to_string())
     }
+    /// Publish `bytes` into the official local-month message cache.
+    ///
+    /// Returns `Ok(true)` when the profile cache holds these exact bytes.
+    /// Returns `Ok(false)` when the same canonical sticker ID already has a
+    /// verified alternate representation in this month's cache (for example,
+    /// the canonical GIF and its Saved WXGF alternate were both sent in the
+    /// same month): the existing profile file is preserved untouched and the
+    /// caller keeps this send's bytes in its sidecar asset so `sha256` matches.
     fn write_sticker_message_cache(
         &self,
         account: &str,
         id: &str,
         plan: &StickerSendPlan,
-    ) -> Result<()> {
+        bytes: &[u8],
+    ) -> Result<bool> {
         let identity = self.profile_identity(account)?;
         let (location, _) = self.profile_location_keys(account)?;
-        let bytes = self.sticker_send_bytes(account, plan)?;
-        wechat_profile::apply_message_sticker_cache(
+        let month = self.sticker_send_month(plan)?;
+        match wechat_profile::apply_message_sticker_cache_with_external_md5(
             &location,
             identity.uin,
             &identity.username,
-            &self.sticker_send_month(plan)?,
+            &month,
             &plan.content_id,
-            &bytes,
+            bytes,
+            plan.source_md5.as_deref(),
             &self.write_options(account, id)?,
-        )?;
-        Ok(())
+        ) {
+            Ok(_) => Ok(true),
+            Err(wechat_profile::ProfileError::SourceChanged) => {
+                // Canonical GIF/PNG/JPEG already cached while sending a WXGF alternate.
+                if plan.source_md5.is_some()
+                    && wechat_profile::read_message_sticker_cache(
+                        &location,
+                        identity.uin,
+                        &identity.username,
+                        &month,
+                        &plan.content_id,
+                    )
+                    .is_ok()
+                {
+                    return Ok(false);
+                }
+                // Saved WXGF alternate already cached while sending the canonical original.
+                if plan.source_md5.is_none() {
+                    if let StickerSendSource::Saved { sticker_id } = &plan.request.source {
+                        if let Ok(record) = self
+                            .profile_reader_owned(account)?
+                            .saved_sticker_record(sticker_id)
+                        {
+                            if !record.extern_md5.is_empty()
+                                && wechat_profile::read_message_sticker_cache_with_external_md5(
+                                    &location,
+                                    identity.uin,
+                                    &identity.username,
+                                    &month,
+                                    &plan.content_id,
+                                    Some(&record.extern_md5),
+                                )
+                                .is_ok()
+                            {
+                                return Ok(false);
+                            }
+                        }
+                    }
+                }
+                Err(wechat_profile::ProfileError::SourceChanged.into())
+            }
+            Err(error) => Err(error.into()),
+        }
     }
 }
 fn escape(value: &str) -> String {
@@ -472,24 +565,331 @@ fn escape(value: &str) -> String {
         .replace('\'', "&apos;")
 }
 
-fn validate_send_bytes(bytes: &[u8], expected: Option<&str>) -> Result<String> {
-    let inspected = wechat_media::inspect_image(bytes)?;
+struct VerifiedSticker {
+    id: String,
+    image: wechat_media::ImageInspection,
+    extension: &'static str,
+}
+
+fn validate_send_bytes(bytes: &[u8], expected: Option<&str>) -> Result<VerifiedSticker> {
     ensure!(
-        inspected.content_type == "image/gif" && bytes.len() <= 16 * 1024 * 1024,
+        !bytes.is_empty() && bytes.len() <= wechat_media::MAX_IMAGE_BYTES,
         "unsupported_sticker_send_format"
     );
+    let image = wechat_media::inspect_image(bytes)?;
+    let extension = super::sticker_media::sticker_extension(&image.content_type)
+        .context("unsupported_sticker_send_format")?;
     use md5::Md5;
     let id = format!("{:x}", Md5::digest(bytes));
     ensure!(
-        expected.is_none_or(|expected| expected == id),
+        expected.is_none_or(|expected| expected.eq_ignore_ascii_case(&id)),
         "media_integrity_failed"
     );
-    Ok(id)
+    Ok(VerifiedSticker {
+        id,
+        image,
+        extension,
+    })
 }
-fn sticker_xml(id: &str, bytes: &[u8], product: Option<&str>) -> Result<String> {
-    let image = wechat_media::inspect_image(bytes)?;
+fn sticker_xml(
+    id: &str,
+    bytes: &[u8],
+    image: &wechat_media::ImageInspection,
+    product: Option<&str>,
+) -> String {
+    let wire_type = wire::sticker_wire_type(bytes);
     let product = product
         .map(|id| format!(" productid=\"{}\"", escape(id)))
         .unwrap_or_default();
-    Ok(format!("<?xml version=\"1.0\"?><msg><emoji md5=\"{id}\" type=\"2\" len=\"{}\" width=\"{}\" height=\"{}\"{product}/><gameext type=\"0\" content=\"0\"/></msg>", bytes.len(), image.width, image.height))
+    format!(
+        "<?xml version=\"1.0\"?><msg><emoji md5=\"{id}\" type=\"{wire_type}\" len=\"{}\" width=\"{}\" height=\"{}\"{product}/><gameext type=\"0\" content=\"0\"/></msg>",
+        bytes.len(),
+        image.width,
+        image.height
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use md5::Md5;
+
+    const GIF: &[u8] = include_bytes!("../../wechat-simulator/fixtures/sticker.gif");
+    const JPEG: &[u8] = include_bytes!("../../wechat-media/tests/fixtures/progressive.jpg");
+    const WXGF: &[u8] = include_bytes!("../../wechat-media/tests/fixtures/static.wxgf");
+
+    fn has_ffmpeg() -> bool {
+        std::process::Command::new("ffmpeg")
+            .arg("-version")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok()
+    }
+
+    #[tokio::test]
+    async fn saved_sticker_send_preserves_each_source_through_staging_and_profile_readback() {
+        let (_dir, core) = crate::media::storage_tests::profile_core();
+        let (location, keys) = core.profile_location_keys("one").unwrap();
+        let identity = core.profile_identity("one").unwrap();
+        let options = core.write_options("one", "sticker-send-fixture").unwrap();
+        let png = wechat_media::sticker_preview(GIF).unwrap().still.bytes;
+        let cache_root = location.root().join("business/emoticon/Persist");
+
+        for (index, (bytes, mime, extension, expected_wire_type)) in [
+            (GIF, "image/gif", "gif", 2),
+            (png.as_slice(), "image/png", "png", 1),
+            (JPEG, "image/jpeg", "jpg", 5),
+            (WXGF, "image/x-wxgf", "wxgf", 2),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let content_id = format!("{:x}", Md5::digest(bytes));
+            let sticker_id = if mime == "image/x-wxgf" {
+                "0123456789abcdef0123456789abcdef".to_owned()
+            } else {
+                content_id.clone()
+            };
+            wechat_profile::apply_saved_sticker_cache(
+                &location,
+                identity.uin,
+                &identity.username,
+                &content_id,
+                bytes,
+                &options,
+            )
+            .unwrap();
+            if sticker_id != content_id {
+                let dir = cache_root.join(&sticker_id[..2]);
+                std::fs::create_dir_all(&dir).unwrap();
+                std::fs::copy(
+                    cache_root.join(&content_id[..2]).join(&content_id),
+                    dir.join(&sticker_id),
+                )
+                .unwrap();
+            }
+            wechat_profile::apply_saved_stickers(
+                &location,
+                &keys,
+                &wechat_profile::SavedStickerProjection {
+                    order: vec![sticker_id.clone()],
+                    removed_metadata: vec![],
+                    records: vec![wechat_profile::SavedStickerRecord {
+                        id: sticker_id.clone(),
+                        extern_md5: if sticker_id != content_id {
+                            content_id.clone()
+                        } else {
+                            String::new()
+                        },
+                        ..Default::default()
+                    }],
+                },
+                &options,
+            )
+            .unwrap();
+
+            // This test does not yield to the spawned worker or use the network.
+            let job = core
+                .send_sticker(
+                    "one",
+                    &format!("sticker-{extension}"),
+                    StickerSendRequest {
+                        kind: crate::StickerSendKind::Sticker,
+                        thread_id: "filehelper".into(),
+                        source: StickerSendSource::Saved {
+                            sticker_id: sticker_id.clone(),
+                        },
+                    },
+                )
+                .unwrap();
+            let mut plan = core.sticker_send_plan("one", &job.id).unwrap();
+            assert_eq!(plan.content_id, sticker_id);
+            assert_eq!(
+                plan.source_md5.as_deref(),
+                (sticker_id != content_id).then_some(content_id.as_str())
+            );
+            assert!(plan.xml.contains(&format!("md5=\"{sticker_id}\"")));
+            assert!(plan.xml.contains(&format!("type=\"{expected_wire_type}\"")));
+            assert!(plan.xml.contains(&format!("len=\"{}\"", bytes.len())));
+            let (source, owned) = core
+                .source_bytes("one", plan.source_id.as_deref().unwrap())
+                .unwrap();
+            let filename = format!("{sticker_id}.{extension}");
+            assert_eq!(source.name, filename);
+            assert_eq!(source.media_type, mime);
+            assert_eq!(source.sha256, digest(bytes));
+            assert_eq!(owned, bytes);
+
+            plan.server_id = Some((9_000_000_000_000_000_001_u64 + index as u64).to_string());
+            core.finish_sticker_send("one", &job.id, &plan).unwrap();
+            let job = core.media_job("one", &job.id).unwrap();
+            let asset: MediaAsset = serde_json::from_value(job.result["sticker"].clone()).unwrap();
+            assert_eq!(asset.content_type.as_deref(), Some(mime));
+            assert_eq!(asset.filename.as_deref(), Some(filename.as_str()));
+            assert_eq!(core.media_content("one", &asset.id).unwrap().bytes, bytes);
+            if mime == "image/x-wxgf" {
+                assert_eq!(asset.animation_frames, None);
+                if has_ffmpeg() {
+                    let preview = core.media_preview_content("one", &asset.id).unwrap();
+                    assert_eq!(preview.content_type, "image/jpeg");
+                    assert_eq!(
+                        preview.source_sha256.as_deref(),
+                        Some(source.sha256.as_str())
+                    );
+                } else {
+                    assert!(asset.preview.is_none());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn sticker_send_rejects_unsupported_oversized_and_wrong_identity_bytes() {
+        let webp = include_bytes!("../../wechat-media/tests/fixtures/two-frame.webp");
+        let oversized = vec![0; wechat_media::MAX_IMAGE_BYTES + 1];
+        for input in [webp.as_slice(), &oversized, b""] {
+            let error = validate_send_bytes(input, None).err().unwrap();
+            assert_eq!(error.to_string(), "unsupported_sticker_send_format");
+        }
+        let error = validate_send_bytes(JPEG, Some("00000000000000000000000000000000"))
+            .err()
+            .unwrap();
+        assert_eq!(error.to_string(), "media_integrity_failed");
+    }
+
+    #[tokio::test]
+    async fn saved_canonical_wxgf_and_same_month_alternate_coexist_without_clobbering() {
+        let (_dir, core) = crate::media::storage_tests::profile_core();
+        let (location, keys) = core.profile_location_keys("one").unwrap();
+        let identity = core.profile_identity("one").unwrap();
+        let options = core.write_options("one", "sticker-wxgf-coexist").unwrap();
+
+        // 1. Canonical-ID WXGF Saved sticker with empty extern_md5 stays readable and sendable.
+        let wxgf_id = format!("{:x}", Md5::digest(WXGF));
+        wechat_profile::apply_saved_sticker_cache(
+            &location,
+            identity.uin,
+            &identity.username,
+            &wxgf_id,
+            WXGF,
+            &options,
+        )
+        .unwrap();
+        wechat_profile::apply_saved_stickers(
+            &location,
+            &keys,
+            &wechat_profile::SavedStickerProjection {
+                order: vec![wxgf_id.clone()],
+                removed_metadata: vec![],
+                records: vec![wechat_profile::SavedStickerRecord {
+                    id: wxgf_id.clone(),
+                    extern_md5: String::new(),
+                    ..Default::default()
+                }],
+            },
+            &options,
+        )
+        .unwrap();
+        let item = core.custom_sticker("one", &wxgf_id).unwrap();
+        let orig = item.original.unwrap();
+        assert_eq!(orig.state, "available");
+        assert_eq!(orig.content_type.as_deref(), Some("image/x-wxgf"));
+        assert_eq!(orig.animation_frames, None);
+        let canonical_job = core
+            .send_sticker(
+                "one",
+                "canonical-wxgf",
+                StickerSendRequest {
+                    kind: crate::StickerSendKind::Sticker,
+                    thread_id: "filehelper".into(),
+                    source: StickerSendSource::Saved {
+                        sticker_id: wxgf_id.clone(),
+                    },
+                },
+            )
+            .unwrap();
+        let plan = core.sticker_send_plan("one", &canonical_job.id).unwrap();
+        assert_eq!(plan.content_id, wxgf_id);
+        assert_eq!(plan.source_md5, None);
+
+        // 2. When the canonical GIF is already in this month's message cache,
+        // sending a Saved WXGF alternate for the same canonical ID preserves the
+        // canonical cache file and still completes readback.
+        let gif_id = format!("{:x}", Md5::digest(GIF));
+        let month = chrono::Local::now().format("%Y-%m").to_string();
+        wechat_profile::apply_message_sticker_cache(
+            &location,
+            identity.uin,
+            &identity.username,
+            &month,
+            &gif_id,
+            GIF,
+            &options,
+        )
+        .unwrap();
+        let cache_root = location.root().join("business/emoticon/Persist");
+        let dir = cache_root.join(&gif_id[..2]);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::copy(
+            cache_root.join(&wxgf_id[..2]).join(&wxgf_id),
+            dir.join(&gif_id),
+        )
+        .unwrap();
+        wechat_profile::apply_saved_stickers(
+            &location,
+            &keys,
+            &wechat_profile::SavedStickerProjection {
+                order: vec![wxgf_id.clone(), gif_id.clone()],
+                removed_metadata: vec![],
+                records: vec![
+                    wechat_profile::SavedStickerRecord {
+                        id: wxgf_id.clone(),
+                        ..Default::default()
+                    },
+                    wechat_profile::SavedStickerRecord {
+                        id: gif_id.clone(),
+                        extern_md5: wxgf_id.clone(),
+                        ..Default::default()
+                    },
+                ],
+            },
+            &options,
+        )
+        .unwrap();
+        let alt_job = core
+            .send_sticker(
+                "one",
+                "alt-wxgf-same-month",
+                StickerSendRequest {
+                    kind: crate::StickerSendKind::Sticker,
+                    thread_id: "filehelper".into(),
+                    source: StickerSendSource::Saved {
+                        sticker_id: gif_id.clone(),
+                    },
+                },
+            )
+            .unwrap();
+        let mut alt_plan = core.sticker_send_plan("one", &alt_job.id).unwrap();
+        alt_plan.cache_month = month.clone();
+        alt_plan.server_id = Some("9000000000000000099".into());
+        core.finish_sticker_send("one", &alt_job.id, &alt_plan)
+            .unwrap();
+        // Existing canonical GIF in the monthly profile cache stays untouched.
+        assert_eq!(
+            wechat_profile::read_message_sticker_cache(
+                &location,
+                identity.uin,
+                &identity.username,
+                &month,
+                &gif_id,
+            )
+            .unwrap(),
+            GIF
+        );
+        // Sent job's asset still serves the submitted WXGF bytes cleanly.
+        let finished = core.media_job("one", &alt_job.id).unwrap();
+        let asset: MediaAsset = serde_json::from_value(finished.result["sticker"].clone()).unwrap();
+        assert_eq!(core.media_content("one", &asset.id).unwrap().bytes, WXGF);
+    }
 }

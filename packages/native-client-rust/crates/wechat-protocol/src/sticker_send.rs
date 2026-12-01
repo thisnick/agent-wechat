@@ -4,9 +4,23 @@ use anyhow::{ensure, Context, Result};
 
 /// Maximum native byte continuation; the initial probe has a present empty buffer.
 pub const STICKER_SEND_CHUNK: usize = 8192;
+/// Official CGI 175 (`sendemoji`) and `<emoji type="...">` format code derived
+/// from verified sticker bytes: PNG is `1`, JPEG is `5`, and GIF, WXGF or any
+/// other fallback is `2`.
+pub fn sticker_wire_type(bytes: &[u8]) -> i32 {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        1
+    } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        5
+    } else {
+        2
+    }
+}
+
 /// Journaled request identity and bytes, shared by the probe and all continuations.
 pub struct StickerSendChunk<'a> {
-    /// Lowercase original GIF MD5.
+    /// Canonical lowercase sticker MD5. For a Saved WXGF alternate, this is the
+    /// Saved sticker's canonical MD5 rather than the WXGF file's own MD5.
     pub id: &'a str,
     /// Intended chat identity.
     pub recipient: &'a str,
@@ -19,8 +33,10 @@ pub struct StickerSendChunk<'a> {
     /// Initial empty probe; only valid at offset zero.
     pub probe: bool,
 }
-/// Encode a type-2 send after the caller validates the complete GIF and MD5.
-/// Field4 is a nested buffer, not raw bytes; no source rehash occurs per chunk.
+/// Encode a sticker send chunk after the caller validates the complete sticker
+/// and identity, using [`sticker_wire_type`] for field 5 (`1` PNG, `5` JPEG,
+/// `2` GIF/WXGF). Field4 is a nested buffer, not raw bytes; no source rehash
+/// occurs per chunk.
 pub fn sticker_send_request(state: &AccountState, chunk: &StickerSendChunk<'_>) -> Result<Vec<u8>> {
     sticker_send_body(
         &crate::wire::base_request(&state.device, state.uin, 0)?,
@@ -54,7 +70,7 @@ fn sticker_send_body(base: &[u8], chunk: &StickerSendChunk<'_>) -> Result<Vec<u8
         p::int32(2, chunk.offset as i32),
         p::int32(3, chunk.source.len() as i32),
         p::bytes(4, &p::buffer(bytes)),
-        p::int32(5, 2),
+        p::int32(5, sticker_wire_type(chunk.source)),
         p::bytes(6, chunk.recipient.as_bytes()),
         p::bytes(7, b"<gameext type=\"0\" content=\"0\" ></gameext>"),
         p::bytes(9, chunk.client_id.as_bytes()),
@@ -134,6 +150,32 @@ mod tests {
         assert_eq!(hex::encode(sticker_send_body(&base,&chunk).unwrap()),"0a170a0010011a0664657669636520012a056c696e7578300010011a690a2039303031353039383363643234666230643639363366376432386531376637321000180322040800120028023204706565723a293c67616d6565787420747970653d22302220636f6e74656e743d223022203e3c2f67616d656578743e4a08696e74656e742d31");
         chunk.probe = false;
         assert_eq!(hex::encode(sticker_send_body(&base,&chunk).unwrap()),"0a170a0010011a0664657669636520012a056c696e7578300010011a6c0a2039303031353039383363643234666230643639363366376432386531376637321000180322070803120361626328023204706565723a293c67616d6565787420747970653d22302220636f6e74656e743d223022203e3c2f67616d656578743e4a08696e74656e742d31");
+    }
+
+    #[test]
+    fn wire_type_matches_official_format_codes_for_each_sticker_format() {
+        let base = hex::decode("0a0010011a0664657669636520012a056c696e75783000").unwrap();
+        let cases: &[(&[u8], i32)] = &[
+            (b"\x89PNG\r\n\x1a\nrest", 1),
+            (b"GIF89arest", 2),
+            (b"\xff\xd8\xff\xe0rest", 5),
+            (b"wxgf\x12\x00\x02rest", 2),
+        ];
+        for &(source, expected_type) in cases {
+            assert_eq!(sticker_wire_type(source), expected_type);
+            let chunk = StickerSendChunk {
+                id: "900150983cd24fb0d6963f7d28e17f72",
+                recipient: "peer",
+                client_id: "intent-1",
+                source,
+                offset: 0,
+                probe: true,
+            };
+            let encoded = sticker_send_body(&base, &chunk).unwrap();
+            let outer = p::decode(&encoded).unwrap();
+            let item = p::decode(p::data(&outer, 3).unwrap()).unwrap();
+            assert_eq!(p::scalar(&item, 5).unwrap(), expected_type as u64);
+        }
     }
     #[test]
     fn incomplete_progress_is_not_acceptance_and_ranges_cannot_fast_forward() {
