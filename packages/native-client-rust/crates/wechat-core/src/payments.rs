@@ -346,21 +346,16 @@ pub(crate) enum PaymentOutcome {
     Done,
     /// Save this content as a type 10000 notice with the control's envelope.
     Notice(String),
-    /// This profile can't hold the status; skip the control.
+    /// Part of the control can't be applied; skip it, keeping its bytes.
     Unsupported,
 }
-/// Errors that mean this profile or message can't record a payment status.
-/// They must not hold the sync batch that delivered the message.
+/// A profile problem while saving a payment status. The status is an addition
+/// to messages that are already saved, so it must not hold the sync batch; a
+/// later receipt or expiry recovers it from the saved messages.
 fn unrecordable(error: &anyhow::Error) -> bool {
-    matches!(
-        error.downcast_ref::<ProfileError>(),
-        Some(
-            ProfileError::UnsupportedSchema(_)
-                | ProfileError::UnsupportedFile
-                | ProfileError::KeyUnavailable(_)
-                | ProfileError::InvalidMetadata
-        )
-    )
+    error
+        .chain()
+        .any(|cause| cause.is::<ProfileError>() || cause.is::<std::io::Error>())
 }
 
 impl Core {
@@ -423,9 +418,22 @@ impl Core {
                 self.ensure_request_database(account, receipt)?;
                 let (location, keys) = self.profile_location_keys(account)?;
                 let options = self.write_options(account, receipt)?;
-                if let Some(saved) =
+                if let Some(mut saved) =
                     wechat_profile::apply_transfer_record(&location, &keys, &record, &options)?
                 {
+                    if saved.message_server_id == 0 {
+                        // The request was saved without a status: before this
+                        // was recorded, or already past its deadline.
+                        saved = self
+                            .recover_transfer(
+                                account,
+                                &saved.transfer_id,
+                                std::slice::from_ref(&message.peer),
+                                own,
+                                receipt,
+                            )?
+                            .unwrap_or(saved);
+                    }
                     self.announce_transfer(account, &saved, Some(server), own, receipt, origin)?;
                 }
             }
@@ -459,7 +467,9 @@ impl Core {
         Ok(())
     }
 
-    /// Apply a `paymsg` control's status. Replaying it is harmless.
+    /// Apply a `paymsg` control's status and notice. The status of a red
+    /// packet this account sent follows the official client, which can read
+    /// a repeated update differently from the first.
     pub(crate) fn apply_payment_control(
         &self,
         account: &str,
@@ -530,7 +540,7 @@ impl Core {
                 let mut saved = None;
                 if expired {
                     saved = expire()?;
-                    if saved.is_none() {
+                    if saved.as_ref().is_none_or(|row| row.message_server_id == 0) {
                         // A transfer received already past its deadline isn't
                         // recorded. The official client records it when its
                         // bubble is shown, after asking the server; here its
@@ -548,12 +558,16 @@ impl Core {
                 if payer_only && saved.is_none_or(|saved| saved.payer != own) {
                     return Ok(PaymentOutcome::Done);
                 }
+                if notice.trim().is_empty() {
+                    return Ok(PaymentOutcome::Done);
+                }
                 let (Some(row), Some(server), Some(sequence)) = (
                     notice_row(&notice),
                     message.server_message_id.as_deref(),
                     message.server_sequence,
                 ) else {
-                    return Ok(PaymentOutcome::Done);
+                    // The status above is applied; keep the notice's bytes.
+                    return Ok(PaymentOutcome::Unsupported);
                 };
                 let Some(source) = wechat_profile::find_projected_message(
                     &location,
@@ -565,7 +579,9 @@ impl Core {
                 else {
                     return Ok(PaymentOutcome::Notice(row));
                 };
-                let stored = self.profile_reader(account)?.message(&source, Some(own))?;
+                let stored = self
+                    .profile_reader_owned(account)?
+                    .message(&source, Some(own))?;
                 let text = stored.content.text.as_deref().unwrap_or_default();
                 let started = self
                     .store
@@ -611,58 +627,51 @@ impl Core {
         chats: &[String],
         own: &str,
         receipt: &str,
-    ) -> Result<()> {
-        let reader = self.profile_reader(account)?;
+    ) -> Result<Option<TransferRecord>> {
         for chat in chats {
-            let mut found = false;
-            for message in reader
+            // Read first: the reader is released before the profile is written.
+            let records: Vec<_> = self
+                .profile_reader_owned(account)?
                 .recent_transfer_messages(chat, Some(own))?
                 .iter()
                 .rev()
-            {
-                let Some(PaymentFields::Transfer(fields)) =
-                    message_body(message).and_then(payment_fields)
-                else {
-                    continue;
-                };
-                let (Some(sender), Some(server)) = (
-                    message.sender.as_deref(),
-                    message
-                        .server_message_id
-                        .as_deref()
-                        .and_then(|id| id.parse().ok()),
-                ) else {
-                    continue;
-                };
-                if fields.id != transfer_id {
-                    continue;
-                }
-                let record = transfer_record(
-                    fields,
-                    chat,
-                    sender,
-                    if message.outgoing == Some(true) {
-                        chat
-                    } else {
-                        own
-                    },
-                    server,
-                    message.create_time,
-                );
+                .filter_map(|message| {
+                    let PaymentFields::Transfer(fields) =
+                        message_body(message).and_then(payment_fields)?
+                    else {
+                        return None;
+                    };
+                    (fields.id == transfer_id).then_some(())?;
+                    Some(transfer_record(
+                        fields,
+                        chat,
+                        message.sender.as_deref()?,
+                        if message.outgoing == Some(true) {
+                            chat
+                        } else {
+                            own
+                        },
+                        message.server_message_id.as_deref()?.parse().ok()?,
+                        message.create_time,
+                    ))
+                })
+                .collect();
+            let mut saved = None;
+            for record in records {
                 let (location, keys) = self.profile_location_keys(account)?;
-                wechat_profile::apply_transfer_record(
+                let row = wechat_profile::apply_transfer_record(
                     &location,
                     &keys,
                     &record,
                     &self.write_options(account, receipt)?,
                 )?;
-                found = true;
+                saved = row.or(saved);
             }
-            if found {
-                break;
+            if saved.is_some() {
+                return Ok(saved);
             }
         }
-        Ok(())
+        Ok(None)
     }
     /// Tell clients the transfer's saved messages show a new status.
     fn announce_transfer(

@@ -2,6 +2,7 @@
 use super::encrypted_roundtrip::{add, state};
 use super::*;
 use crate::payments::{notice_row, parse_control, stored_notice};
+use wechat_profile::TransferRecord;
 
 const ME: &str = "synthetic_self";
 const LATER: i64 = 4_102_444_800;
@@ -210,6 +211,92 @@ fn a_receipt_settles_the_request_and_both_messages_share_its_status() {
     let changed = updates(&store);
     assert_eq!(changed.len(), 1);
     assert_eq!(changed[0]["messageId"], by_server(&core, "peer", 11)["id"]);
+}
+
+#[test]
+fn a_receipt_or_expiry_settles_a_request_saved_without_a_status() {
+    let seed_other_side = |core: &Core| {
+        let (location, keys) = core.profile_location_keys("one").unwrap();
+        wechat_profile::apply_transfer_record(
+            &location,
+            &keys,
+            &TransferRecord {
+                transfer_id: "tr1".into(),
+                transaction_id: String::new(),
+                message_server_id: 0,
+                second_message_server_id: 99,
+                session: "peer".into(),
+                status: 1,
+                receiver: ME.into(),
+                payer: "peer".into(),
+                begin_time: 0,
+                modified_time: 0,
+                invalid_time: 0,
+            },
+            &core.write_options("one", "seed").unwrap(),
+        )
+        .unwrap();
+    };
+    // A request past its deadline isn't recorded until its receipt arrives.
+    let (_temporary, store, core) = fixture();
+    apply(&core, &transfer("peer", ME, 1, 200, 11, 100), "t");
+    let receipt = transfer(ME, "peer", 3, 200, 13, 120);
+    apply(&core, &receipt, "r");
+    for server in [11, 13] {
+        assert_eq!(
+            by_server(&core, "peer", server)["summary"]["status"],
+            "accepted"
+        );
+    }
+    let request = by_server(&core, "peer", 11)["id"].clone();
+    assert!(updates(&store).iter().any(|e| e["messageId"] == request));
+    // A replay after a crash before the event announces the request again.
+    store.clear_runtime("one", "r").unwrap();
+    apply(&core, &receipt, "r");
+    assert_eq!(updates(&store).len(), 1);
+    // A row that only knows the other side is completed by an expiry.
+    let (_temporary, _store, core) = fixture();
+    apply(&core, &transfer("peer", ME, 1, 200, 11, 100), "t");
+    seed_other_side(&core);
+    apply(&core, &control("peer", ME, &expired(25, ""), 12), "c");
+    assert_eq!(by_server(&core, "peer", 11)["summary"]["status"], "expired");
+}
+
+#[test]
+fn an_unfamiliar_payment_database_never_holds_a_message() {
+    let (_temporary, store, core) = fixture();
+    let (location, _) = core.profile_location_keys("one").unwrap();
+    let db =
+        rusqlite::Connection::open(location.root().join("db_storage/general/general.db")).unwrap();
+    let password = state().database_password.clone();
+    assert_eq!(
+        unsafe {
+            rusqlite::ffi::sqlite3_key(db.handle(), password.as_ptr().cast(), password.len() as i32)
+        },
+        0
+    );
+    db.execute_batch("PRAGMA cipher_compatibility=4;PRAGMA cipher_page_size=4096;PRAGMA kdf_iter=256000;ALTER TABLE transferTable ADD COLUMN unknown TEXT;").unwrap();
+    drop(db);
+    apply(&core, &transfer("peer", ME, 1, LATER, 11, 100), "t");
+    assert_eq!(by_server(&core, "peer", 11)["summary"]["status"], "pending");
+    assert!(store
+        .events("one", 0, 200)
+        .unwrap()
+        .iter()
+        .any(|e| e.kind == "message.committed"));
+    apply(&core, &control("peer", ME, &expired(25, ""), 12), "c");
+    assert!(store.runtime("one", "skipped-control:c").unwrap().is_some());
+}
+
+#[test]
+fn a_refused_notice_keeps_its_bytes_and_still_expires_the_transfer() {
+    let (_temporary, store, core) = fixture();
+    apply(&core, &transfer(ME, "peer", 1, LATER, 11, 100), "t");
+    let inner = expired(25, "").replace("Not accepted", "Not < accepted");
+    apply(&core, &control("peer", ME, &inner, 12), "c");
+    assert_eq!(by_server(&core, "peer", 11)["summary"]["status"], "expired");
+    assert_eq!(messages(&core, "peer").len(), 1);
+    assert!(store.runtime("one", "skipped-control:c").unwrap().is_some());
 }
 
 #[test]

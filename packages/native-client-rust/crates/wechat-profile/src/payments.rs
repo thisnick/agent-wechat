@@ -198,8 +198,9 @@ fn red_packet_row(row: &Row<'_>) -> rusqlite::Result<RedPacketRecord> {
 
 /// Record a transfer message's status, as the official client does when it
 /// saves the message: a new transfer is inserted, the other side's message
-/// completes the row, and anything else leaves it alone. Returns the row after
-/// the change, or None when nothing changed. The caller decides whether an
+/// completes the row, and anything else leaves it alone. Returns the row when
+/// it holds this message, including on a replay, or None when another message
+/// holds its place. The caller decides whether an
 /// already invalid pending transfer is recorded.
 pub fn apply_transfer_record(
     location: &ProfileLocation,
@@ -251,6 +252,12 @@ pub fn apply_transfer_record(
                 params![input.transfer_id, input.message_server_id as i64],
             )?;
         }
+        Some(old)
+            if if first {
+                old.message_server_id == input.message_server_id
+            } else {
+                old.second_message_server_id == input.second_message_server_id
+            } => {}
         Some(_) => return Ok(None),
     }
     let row = read_transfer(&tx, &input.transfer_id)?;
@@ -545,12 +552,22 @@ mod tests {
             invalid_time: 3,
         };
         apply_transfer_record(&location, &keys, &record, &options).unwrap();
-        // Same-side duplicates leave the row alone, and an expiry is kept.
+        // Another message on the same side leaves the row alone, and a replay
+        // returns the row without undoing an expiry.
+        let mut other = record.clone();
+        other.message_server_id = 5;
         assert_eq!(
-            apply_transfer_record(&location, &keys, &record, &options).unwrap(),
+            apply_transfer_record(&location, &keys, &other, &options).unwrap(),
             None
         );
         apply_transfer_expired(&location, &keys, "tr1", &options).unwrap();
+        assert_eq!(
+            apply_transfer_record(&location, &keys, &record, &options)
+                .unwrap()
+                .unwrap()
+                .status,
+            TRANSFER_EXPIRED
+        );
         let saved = reader().transfer_record("tr1").unwrap().unwrap();
         assert_eq!(saved.status, TRANSFER_EXPIRED);
         assert_eq!(saved.message_server_id, u64::MAX);

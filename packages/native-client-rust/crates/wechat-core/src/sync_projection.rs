@@ -1302,15 +1302,6 @@ impl Core {
                 &options,
             )?;
         }
-        self.record_payment_message(
-            account,
-            &message,
-            &sender,
-            body,
-            &state.own_username,
-            receipt,
-            origin,
-        )?;
         let id = crate::message_id(&source)?;
         let mut defer_commit = false;
         if incoming_big_xml && !already_expanded && origin != "profile_import" {
@@ -1373,6 +1364,15 @@ impl Core {
                 self.store.append_event_once(account,&format!("voice-updated:{id}:{version}"),"message.updated",&json!({"messageId":id,"threadId":message.peer,"origin":origin,"direction":if message.outgoing{"outgoing"}else{"incoming"}}))?;
             }
         }
+        self.record_payment_message(
+            account,
+            &message,
+            &sender,
+            body,
+            &state.own_username,
+            receipt,
+            origin,
+        )?;
         self.store.put_runtime(account, receipt, b"1")?;
         Ok(())
     }

@@ -33,7 +33,7 @@ import { Aside } from '@astrojs/starlight/components';
 
 ## Transfer and red packet status
 
-A transfer or red packet message keeps the text it arrived with. When WeChat reports that one expired, or a transfer's receipt or refund arrives, the daemon saves the new status where the official app keeps it, and the message's `summary.status` and `body` change. Clients get a `message.updated` event.
+When WeChat reports that a transfer or red packet expired, or a transfer's receipt or refund arrives, the daemon saves the new status where the official app keeps it, beside the message. The message's `summary.status` changes, and so does a transfer's `body`. Clients get a `message.updated` event.
 
 Notices WeChat sends about a transfer appear as system notices in the chat. The payer gets one when the transfer expires. The receiver gets one notice that changes over time: a reminder to accept the transfer, a reminder two hours before it expires, and then that it expired. WeChat sends these under one message ID, so the notice keeps its place in the chat and its text is replaced. The official Linux app keeps the first text instead.
 
