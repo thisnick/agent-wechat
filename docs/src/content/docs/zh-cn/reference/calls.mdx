@@ -1,7 +1,7 @@
 ---
 title: 语音与视频通话
 description: CLI 语音与视频通话、群会议控制，以及 OpenClaw 设置。
-sourceHash: "2c5b355233dc"
+sourceHash: "70d3dfb31ac6"
 ---
 
 使用 `wx` 通过本机的麦克风、扬声器和摄像头，发起或加入单聊或群会议的语音与视频通话；也可以使用 `wx calls session` 以无头方式驱动通话，用于脚本和自动化。OpenClaw 设置（仅语音）请参考[设置通话](/openclaw/calling/)。
@@ -119,7 +119,7 @@ wx calls session stop alice && wx calls session stop bob
 :::note[使用提示]
 当前版本将原生通话限制为 20 分钟；更长的通话仍需验证。直接升级为会议和屏幕共享暂不可用。离开只会结束你自己的参与，不会结束房间。通话以未确定状态结束时，请先核实，再发起下一次通话。
 
-外发摄像头采集和守护进程端的视频转码需要 `ffmpeg` 位于 `PATH` 中（或设置 `WX_FFMPEG_BIN`），并支持 HEVC（`hevc`/`libx265`）、H.264（`h264`/`libx264`）或 MJPEG 编解码器。在 macOS 上，外发采集默认使用 Apple VideoToolbox 硬件编码（`hevc_videotoolbox` / `h264_videotoolbox`，在可用时）；如果硬件启动失败，会自动回退到软件编码。设置 `WX_CALL_SW_ENCODE=1` 可强制使用软件编码。CLI 使用独立的 JPEG 帧显示接收到的视频；对方改变方向时，CLI 会在本地旋转画面。
+外发摄像头采集和守护进程端的视频转码需要 `ffmpeg` 位于 `PATH` 中（或设置 `WX_FFMPEG_BIN`），并支持 HEVC（`hevc`/`libx265`）、H.264（`h264`/`libx264`）或 MJPEG 编解码器。在 macOS 上，当 `ffmpeg` 列出 `hevc_videotoolbox` 或 `h264_videotoolbox` 时，外发采集默认使用 Apple VideoToolbox 硬件编码；如果硬件启动失败，会自动回退到软件编码。设置 `WX_CALL_SW_ENCODE=1` 可强制使用软件编码。CLI 使用独立的 JPEG 帧显示接收到的视频；对方改变方向时，CLI 会在本地旋转画面。
 
 旧版微信中继可能会在不同发送方之间复用音频 Nonce 随机数。为了兼容，守护进程会继续通话，但这会削弱音频的机密性和完整性。
 
