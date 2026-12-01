@@ -827,7 +827,12 @@ impl Core {
         } else {
             None
         };
+        let payment =
+            (recalled.is_none() && crate::payments::payment_message(&msg)).then(|| msg.clone());
         let mut value = crate::profile::normalized_message(account, msg, own, reader.generation())?;
+        if let Some(payment) = payment {
+            crate::payments::apply_saved_status(reader, &payment, &mut value);
+        }
         if let Some(marker) = recalled {
             value["threadId"] = json!(marker.thread_id);
             value["peerId"] = json!(marker.thread_id);

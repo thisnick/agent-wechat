@@ -318,7 +318,7 @@ fn name_map(c: &Connection) -> Result<BTreeMap<i64, String>> {
     }
     Ok(map)
 }
-fn shard(name: &str) -> bool {
+pub(crate) fn shard(name: &str) -> bool {
     let b = name.rsplit('/').next().unwrap_or("");
     let stem = b.strip_suffix(".db").unwrap_or("");
     ["message_", "biz_message_"].iter().any(|p| {
