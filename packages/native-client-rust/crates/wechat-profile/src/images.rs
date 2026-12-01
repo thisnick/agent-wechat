@@ -426,19 +426,9 @@ mod codec_tests {
         let webp = include_bytes!("../tests/fixtures/two-frame.webp");
         assert_eq!(validate_image(webp).unwrap(), ("image/webp".into(), 12, 8));
         let wxgf = include_bytes!("../tests/fixtures/static.wxgf");
-        if std::process::Command::new("ffmpeg")
-            .arg("-version")
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .is_ok()
-        {
-            assert_eq!(
-                validate_image(wxgf).unwrap(),
-                ("image/x-wxgf".into(), 32, 24)
-            );
-        } else {
-            assert!(validate_image(wxgf).is_err());
-        }
+        assert_eq!(
+            validate_image(wxgf).unwrap(),
+            ("image/x-wxgf".into(), 32, 24)
+        );
     }
 }
