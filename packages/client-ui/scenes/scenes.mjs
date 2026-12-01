@@ -2381,20 +2381,20 @@ scenes.push(
       await page.getByRole("button", { name: "Video call", exact: true }).click();
       await expect(page.getByRole("dialog", { name: "Video call with Mei Chen" })).toBeVisible();
       await page.getByRole("button", { name: "Start video call" }).click();
-      const dialog = page.getByRole("dialog", { name: "Call with Mei Chen" });
-      await expect(dialog).toBeVisible();
-      await expect(dialog.locator(".call-direct-stage.is-ringing-self-view")).toBeVisible();
-      await expect(dialog.getByText("Preview only · not sent until connected")).toBeVisible();
-      await expect(dialog.getByRole("button", { name: "Camera on" })).toBeEnabled();
+      const stage = page.getByRole("region", { name: "Call with Mei Chen" });
+      await expect(stage).toBeVisible();
+      await expect(stage.locator(".call-direct-stage.is-ringing-self-view")).toBeVisible();
+      await expect(stage.getByText("Preview only · not sent until connected")).toBeVisible();
+      await expect(stage.getByRole("button", { name: "Camera on" })).toBeEnabled();
       await expect
-        .poll(() => dialog.locator("video.call-local-video").evaluate((v) => v.readyState))
+        .poll(() => stage.locator("video.call-local-video").evaluate((v) => v.readyState))
         .toBeGreaterThanOrEqual(2);
     },
   },
   {
     name: "call-video-theater",
     route: "chat",
-    description: "An active direct video call in the Theater dialog overlay showing decoded remote video, corner self-view and media controls.",
+    description: "An active direct video call filling the full-app stage with decoded remote video, draggable corner self-view, floating controls and Pop out action.",
     viewports: ["desktop", "narrow"],
     setup: standardWorld,
     target: (world) => ({ account: ACCOUNT.id, thread: world.mei }),
@@ -2431,21 +2431,137 @@ scenes.push(
       await page.getByRole("button", { name: "Video call", exact: true }).click();
       await expect(page.getByRole("dialog", { name: "Video call with Mei Chen" })).toBeVisible();
       await page.getByRole("button", { name: "Start video call" }).click();
-      const dialog = page.getByRole("dialog", { name: "Call with Mei Chen" });
-      await expect(dialog).toBeVisible();
-      await expect(dialog.locator("canvas.call-video-canvas")).toBeVisible();
+      const stage = page.getByRole("region", { name: "Call with Mei Chen" });
+      await expect(stage).toBeVisible();
+      await expect(stage.getByRole("button", { name: "Pop out" })).toBeVisible();
+      await expect(stage.getByRole("button", { name: "Chat" })).toBeVisible();
+      await expect(stage.locator("canvas.call-video-canvas")).toBeVisible();
       await expect
-        .poll(() => dialog.locator("canvas.call-video-canvas").evaluate((el) => el.width))
+        .poll(() => stage.locator("canvas.call-video-canvas").evaluate((el) => el.width))
         .toBeGreaterThan(0);
       await expect
-        .poll(() => dialog.locator("video.call-local-video").evaluate((v) => v.readyState))
+        .poll(() => stage.locator("video.call-local-video").evaluate((v) => v.readyState))
         .toBeGreaterThanOrEqual(2);
+      const box = await stage.boundingBox();
+      const vp = page.viewportSize();
+      expect(box?.width).toBe(vp?.width);
+      expect(box?.height).toBe(vp?.height);
+    },
+  },
+  {
+    name: "call-video-split-chat",
+    route: "chat",
+    description: "An active direct video call in the full-app stage paired with the real conversation pane and a resizable split divider.",
+    viewports: ["desktop", "narrow"],
+    setup: standardWorld,
+    target: (world) => ({ account: ACCOUNT.id, thread: world.mei }),
+    prepare: async ({ page }) => {
+      const cover = await readFile(new URL("../../../docs/demo/gallery/fixtures/media/afternoon-walk.jpg", import.meta.url));
+      const remoteTrack = {
+        id: 22,
+        generation: 1,
+        media: "video",
+        direction: "receive",
+        participantId: "p-mei",
+        format: { codec: "jpeg", mode: "transcoded", maxWidth: 640, maxHeight: 480, maxFps: 15 },
+        active: true,
+      };
+      await prepareCallScene(page, {
+        videoTracks: [remoteTrack],
+        mediaFrames: [encodeWxcmJpeg(22, 1, cover)],
+        onDial: () => ({
+          callId: "video-split-1",
+          revision: 2,
+          kind: "direct",
+          callType: "video",
+          direction: "outgoing",
+          state: "connected",
+          ownedByThisClient: true,
+          controls: [],
+        }),
+      });
+    },
+    ready: async ({ page, expect }) => {
+      await expect(page.getByRole("button", { name: "Video call", exact: true })).toBeEnabled();
+    },
+    actions: async ({ page, expect }) => {
+      await page.getByRole("button", { name: "Video call", exact: true }).click();
+      await page.getByRole("button", { name: "Start video call" }).click();
+      const stage = page.getByRole("region", { name: "Call with Mei Chen" });
+      await expect(stage).toBeVisible();
+      await expect
+        .poll(() => stage.locator("canvas.call-video-canvas").evaluate((el) => el.width))
+        .toBeGreaterThan(0);
+      await stage.getByRole("button", { name: "Chat" }).click();
+      await expect(page.getByRole("region", { name: "Conversation" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Close chat" })).toBeVisible();
+    },
+  },
+  {
+    name: "call-video-popout",
+    route: "chat",
+    description: "A popped-out resizable video call floating over another conversation with a live Return chip in the header.",
+    viewports: ["desktop", "narrow"],
+    setup: standardWorld,
+    target: (world) => ({ account: ACCOUNT.id, thread: world.mei }),
+    prepare: async ({ page }) => {
+      const cover = await readFile(new URL("../../../docs/demo/gallery/fixtures/media/afternoon-walk.jpg", import.meta.url));
+      const remoteTrack = {
+        id: 23,
+        generation: 1,
+        media: "video",
+        direction: "receive",
+        participantId: "p-mei",
+        format: { codec: "jpeg", mode: "transcoded", maxWidth: 640, maxHeight: 480, maxFps: 15 },
+        active: true,
+      };
+      await prepareCallScene(page, {
+        videoTracks: [remoteTrack],
+        mediaFrames: [encodeWxcmJpeg(23, 1, cover)],
+        onDial: () => ({
+          callId: "video-popout-1",
+          revision: 2,
+          kind: "direct",
+          callType: "video",
+          direction: "outgoing",
+          state: "connected",
+          ownedByThisClient: true,
+          controls: [],
+        }),
+      });
+    },
+    ready: async ({ page, expect }) => {
+      await expect(page.getByRole("button", { name: "Video call", exact: true })).toBeEnabled();
+    },
+    actions: async ({ page, expect }) => {
+      await page.getByRole("button", { name: "Video call", exact: true }).click();
+      await page.getByRole("button", { name: "Start video call" }).click();
+      const stage = page.getByRole("region", { name: "Call with Mei Chen" });
+      await expect(stage).toBeVisible();
+      await expect
+        .poll(() => stage.locator("canvas.call-video-canvas").evaluate((el) => el.width))
+        .toBeGreaterThan(0);
+      await stage.getByRole("button", { name: "Pop out" }).click();
+      const popout = page.getByRole("region", { name: "Active call with Mei Chen" });
+      await expect(popout).toBeVisible();
+      await expect(popout.getByRole("slider", { name: "Resize popped-out call" })).toBeVisible();
+      const backBtn = page.getByRole("button", { name: "Back to conversations" });
+      if (await backBtn.isVisible()) {
+        await backBtn.click();
+      }
+      await page.getByRole("button", { name: /Daniel Park/ }).click();
+      await expect(page.getByRole("heading", { name: "Daniel Park" })).toBeVisible();
+      await expect(popout).toBeVisible();
+      await expect
+        .poll(() => popout.locator("canvas.call-video-canvas").evaluate((el) => el.width))
+        .toBeGreaterThan(0);
+      await expect(page.getByRole("button", { name: /Mei Chen ·/ })).toBeVisible();
     },
   },
   {
     name: "call-conference-grid",
     route: "chat",
-    description: "An active group video conference in the Theater overlay with multi-participant tiles, mute/unknown indicators and Invite action.",
+    description: "An active group video conference filling the full-app stage with multi-participant tiles, mute/unknown indicators and Invite action.",
     viewports: ["desktop"],
     setup: standardWorld,
     target: (world) => ({ account: ACCOUNT.id, thread: world.group }),
@@ -2492,17 +2608,17 @@ scenes.push(
       await picker.getByRole("checkbox", { name: "Select Mei Chen" }).check();
       await picker.getByRole("checkbox", { name: "Select Daniel Park" }).check();
       await picker.getByRole("button", { name: "Start group video call" }).click();
-      const dialog = page.getByRole("dialog", { name: "Call with Weekend trip" });
-      await expect(dialog).toBeVisible();
-      await expect(dialog.locator(".call-tile")).toHaveCount(4);
-      await expect(dialog.locator(".call-self-view")).toHaveCount(0);
-      await expect(dialog.getByRole("button", { name: "Invite people" })).toBeVisible();
-      await expect(dialog.locator("canvas.call-video-canvas")).toBeVisible();
+      const stage = page.getByRole("region", { name: "Call with Weekend trip" });
+      await expect(stage).toBeVisible();
+      await expect(stage.locator(".call-tile")).toHaveCount(4);
+      await expect(stage.locator(".call-self-view")).toHaveCount(0);
+      await expect(stage.getByRole("button", { name: "Invite people" })).toBeVisible();
+      await expect(stage.locator("canvas.call-video-canvas")).toBeVisible();
       await expect
-        .poll(() => dialog.locator("canvas.call-video-canvas").evaluate((el) => el.width))
+        .poll(() => stage.locator("canvas.call-video-canvas").evaluate((el) => el.width))
         .toBeGreaterThan(0);
       await expect
-        .poll(() => dialog.locator(".call-tile.is-self video.call-local-video").evaluate((v) => v.readyState))
+        .poll(() => stage.locator(".call-tile.is-self video.call-local-video").evaluate((v) => v.readyState))
         .toBeGreaterThanOrEqual(2);
     },
   },

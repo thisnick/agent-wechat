@@ -31,12 +31,15 @@ import { GroupSettings } from "./group-settings.tsx";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
   useSyncExternalStore,
+  type CSSProperties,
   type FormEvent,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
 import {
@@ -116,8 +119,14 @@ import {
   CallDetailActions,
   CallHeaderActions,
   CallInlineBanners,
+  CallStage,
   CallWorkspaceChrome,
 } from "./calls/call-stage.tsx";
+import {
+  clampSplitChatWidth,
+  readSavedSplitWidth,
+  saveSplitWidth,
+} from "./calls/call-layout.ts";
 import type { CallControllerState } from "./calls/call-controller.ts";
 const NOOP_SUBSCRIBE = () => () => {};
 const NULL_CALL_SNAPSHOT = (): CallControllerState | null => null;
@@ -1219,6 +1228,18 @@ function Chats({
     groupName: string;
     callType: "voice" | "video";
   } | null>(null);
+  const [callInviteOpen, setCallInviteOpen] = useState(false);
+  const [callSplitChat, setCallSplitChat] = useState(false);
+  const [callSplitWidth, setCallSplitWidth] = useState(() => readSavedSplitWidth());
+  const [resizingCallSplit, setResizingCallSplit] = useState(false);
+  const callSplitDragRef = useRef<{
+    id: number;
+    startX: number;
+    startWidth: number;
+    latestWidth: number;
+  } | null>(null);
+  const closeCallSplitChat = useCallback(() => setCallSplitChat(false), []);
+  const closeCallInvite = useCallback(() => setCallInviteOpen(false), []);
   useEffect(() => {
     callController?.start();
     return () => {
@@ -1226,7 +1247,23 @@ function Chats({
     };
   }, [callController]);
   useEffect(()=>{const handler=(event:KeyboardEvent)=>{if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==="k"){event.preventDefault();setOmniScope("all");}};window.addEventListener("keydown",handler);return()=>window.removeEventListener("keydown",handler);},[]);
-  useEffect(()=>{setOmniScope(null);setRequestSelection(null);setGroupCallPicker(null);},[state.account,connection]);
+  useEffect(()=>{setOmniScope(null);setRequestSelection(null);setGroupCallPicker(null);setCallInviteOpen(false);setCallSplitChat(false);},[state.account,connection]);
+  const ownedCall = callState?.currentCall?.ownedByThisClient ? callState.currentCall : null;
+  const callStageOpen =
+    !!ownedCall &&
+    (callState?.presentationMode === "theater" || callState?.presentationMode === "fullscreen");
+  const callTargetThreadId = ownedCall?.groupId ?? callState?.activePeerId ?? null;
+  useEffect(() => {
+    if (!callStageOpen) setCallSplitChat(false);
+  }, [callStageOpen, ownedCall?.callId]);
+  useEffect(() => {
+    if (!callSplitChat) return;
+    const onResize = () => {
+      setCallSplitWidth((prev) => clampSplitChatWidth(prev, window.innerWidth));
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [callSplitChat]);
   const [categories, setCategories] = useState(() =>
     savedConversationCategories(state.account ? connection.cache.view(state.account) : {}),
   );
@@ -1239,6 +1276,7 @@ function Chats({
   const lastView = useRef<ViewRoute>({ name: "chats", ...here });
   if (isViewRoute(route)) lastView.current = route;
   const view = isViewRoute(route) ? route : lastView.current;
+  const callSplitActive = callStageOpen && callSplitChat && view.name !== "friend-requests";
   const section = view.name === "contacts" || view.name === "friend-requests" ? "contacts" : "chats";
   const routeThread = "thread" in view ? view.thread : null;
   const mobile = routeThread !== null || view.name === "friend-requests";
@@ -1269,12 +1307,12 @@ function Chats({
     if (!desktop || !connection.desktopId) return;
     const narrow = window.matchMedia("(max-width: 720px)");
     const report = () => { void desktopInvoke("notifications_context", {
-      focus: { connectionId: connection.desktopId, accountId: state.account, threadId: section === "chats" && (!narrow.matches || mobile) && !settings && !newChat && !accountMenu ? state.selected : null },
+      focus: { connectionId: connection.desktopId, accountId: state.account, threadId: section === "chats" && (!narrow.matches || mobile) && !settings && !newChat && !accountMenu && (!callStageOpen || callSplitActive) ? state.selected : null },
     }); };
     report();
     narrow.addEventListener("change", report);
     return () => { narrow.removeEventListener("change", report); void desktopInvoke("notifications_context", { focus: null }); };
-  }, [connection, state.account, state.selected, section, mobile, settings, newChat, accountMenu]);
+  }, [connection, state.account, state.selected, section, mobile, settings, newChat, accountMenu, callStageOpen, callSplitActive]);
   useEffect(() => {
     if (state.account)
       connection.cache.saveView(state.account, { section, categories });
@@ -1619,8 +1657,60 @@ function Chats({
       (thread.id.endsWith("@chatroom") && thread.id.toLowerCase().includes(search));
   });
   const firstPinned = threads.find((thread) => thread.pinned === true)?.id;
+  const callPeerName = callTargetThreadId ? name(callTargetThreadId) : t("calls.activeCallFallback");
+  const callChatUnread = Boolean(
+    callTargetThreadId &&
+      (state.threads.find((item) => item.id === callTargetThreadId)?.unreadCount ?? 0) > 0,
+  );
+  const effectiveCallSplitWidth = clampSplitChatWidth(
+    callSplitWidth,
+    typeof window !== "undefined" ? window.innerWidth : 1280,
+  );
+  const toggleCallSplitChat = () => {
+    if (!callSplitActive && callTargetThreadId) {
+      if (state.selected !== callTargetThreadId || view.name === "friend-requests") {
+        select(callTargetThreadId);
+      }
+      setCallSplitChat(true);
+    } else {
+      setCallSplitChat(false);
+    }
+  };
+  const onSplitResizerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setResizingCallSplit(true);
+    callSplitDragRef.current = {
+      id: event.pointerId,
+      startX: event.clientX,
+      startWidth: effectiveCallSplitWidth,
+      latestWidth: effectiveCallSplitWidth,
+    };
+  };
+  const onSplitResizerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = callSplitDragRef.current;
+    if (!drag || drag.id !== event.pointerId) return;
+    const next = clampSplitChatWidth(drag.startWidth + (drag.startX - event.clientX), window.innerWidth);
+    drag.latestWidth = next;
+    setCallSplitWidth(next);
+  };
+  const endSplitResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = callSplitDragRef.current;
+    if (!drag || drag.id !== event.pointerId) return;
+    callSplitDragRef.current = null;
+    setResizingCallSplit(false);
+    if (event.type === "pointerup") {
+      saveSplitWidth(drag.latestWidth);
+    }
+  };
   return (
-    <div className={`shell ${mobile ? "mobile-chat" : ""}`}>
+    <div
+      className={`shell ${mobile ? "mobile-chat" : ""} ${callStageOpen ? "call-stage-open" : ""} ${callSplitActive ? "call-split-open" : ""}`}
+      style={
+        callSplitActive
+          ? ({ "--call-split-width": `${effectiveCallSplitWidth}px` } as CSSProperties)
+          : undefined
+      }
+    >
       <nav className="rail" aria-label={t("main.mainNavigation")}>
         <div className="brand" title="AgentWechat">
           <Logo />
@@ -1782,6 +1872,53 @@ function Chats({
           )}
         </div>
       </aside>
+      {callController && state.account && ownedCall && callStageOpen && (
+        <CallStage
+          connection={connection}
+          account={state.account}
+          controller={callController}
+          call={ownedCall}
+          peerName={callPeerName}
+          peerId={callTargetThreadId}
+          resolveName={name}
+          splitChatOpen={callSplitActive}
+          canOpenChat={Boolean(callTargetThreadId)}
+          chatUnread={callChatUnread}
+          onToggleSplitChat={toggleCallSplitChat}
+          onCloseSplitChat={closeCallSplitChat}
+          onOpenInvite={() => setCallInviteOpen(true)}
+        />
+      )}
+      {callSplitActive && (
+        <div
+          className={`call-split-resizer ${resizingCallSplit ? "is-dragging" : ""}`}
+          role="separator"
+          aria-orientation="vertical"
+          aria-label={t("calls.resizeChatPane")}
+          tabIndex={0}
+          onPointerDown={onSplitResizerDown}
+          onPointerMove={onSplitResizerMove}
+          onPointerUp={endSplitResize}
+          onPointerCancel={endSplitResize}
+          onLostPointerCapture={() => {
+            callSplitDragRef.current = null;
+            setResizingCallSplit(false);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "ArrowLeft") {
+              event.preventDefault();
+              const next = clampSplitChatWidth(effectiveCallSplitWidth + 24, window.innerWidth);
+              setCallSplitWidth(next);
+              saveSplitWidth(next);
+            } else if (event.key === "ArrowRight") {
+              event.preventDefault();
+              const next = clampSplitChatWidth(effectiveCallSplitWidth - 24, window.innerWidth);
+              setCallSplitWidth(next);
+              saveSplitWidth(next);
+            }
+          }}
+        />
+      )}
       {view.name==="friend-requests" ? <FriendRequests connection={connection} account={state.account!} requests={requests} review={setRequestSelection} back={()=>router.push({name:"contacts",...here})}/> : <main className="workspace">
         <header className="chat-header">
           <Button
@@ -1815,12 +1952,13 @@ function Chats({
             </p>
           </div>
           <div className="header-actions">
-            {callController && state.selected && (
+            {callController && !callSplitActive && (
               <CallHeaderActions
                 controller={callController}
                 threadId={state.selected}
                 threadName={selectedName}
                 ownUsername={account?.ownUsername}
+                resolveName={name}
                 onOpenGroupPicker={(callType) =>
                   setGroupCallPicker({
                     groupId: state.selected!,
@@ -1847,6 +1985,13 @@ function Chats({
                   : state.selected && router.push({ name: "info", ...here, thread: state.selected })
               }
             />
+            {callSplitActive && (
+              <Button
+                icon="close"
+                label={t("calls.closeChat")}
+                onClick={closeCallSplitChat}
+              />
+            )}
           </div>
           {find && (
             <label className="search conversation-search">
@@ -2305,6 +2450,8 @@ function Chats({
           resolveName={name}
           groupPicker={groupCallPicker}
           onCloseGroupPicker={() => setGroupCallPicker(null)}
+          inviteOpen={callInviteOpen}
+          onCloseInvite={closeCallInvite}
         />
       )}
       {omniScope!==null && <OmniSearch key={state.account} connection={connection} account={state.account!} initialScope={omniScope} suspended={requestSelection!==null} requests={requests.items} close={()=>setOmniScope(null)} review={setRequestSelection} open={(thread,message)=>{if(message)router.push({name:"message",...here,thread,message});else select(thread);}}/>}

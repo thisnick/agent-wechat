@@ -171,16 +171,51 @@ export function RemoteVideoCanvas({
   trackId,
   label,
   className = "",
+  ambientCanvasRef,
+  onDimensionsChange,
 }: {
   controller: CallController;
   trackId: number;
   label: string;
   className?: string;
+  ambientCanvasRef?: RefObject<HTMLCanvasElement | null>;
+  onDimensionsChange?: (dims: { width: number; height: number } | null) => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const onDimensionsRef = useRef(onDimensionsChange);
+  onDimensionsRef.current = onDimensionsChange;
+  const lastDimsRef = useRef<{ width: number; height: number } | null>(null);
 
   useEffect(() => {
-    const jpegRenderer = createJpegCanvasRenderer(() => canvasRef.current);
+    lastDimsRef.current = null;
+    const syncAmbient = (source: HTMLCanvasElement) => {
+      const ambientEl = ambientCanvasRef?.current;
+      if (!ambientEl || source.width <= 0 || source.height <= 0) return;
+      const ctx = ambientEl.getContext("2d");
+      if (!ctx) return;
+      ctx.drawImage(source, 0, 0, ambientEl.width, ambientEl.height);
+    };
+    const clearAmbient = () => {
+      const ambientEl = ambientCanvasRef?.current;
+      if (!ambientEl) return;
+      ambientEl.getContext("2d")?.clearRect(0, 0, ambientEl.width, ambientEl.height);
+    };
+    const reportDims = (width: number, height: number) => {
+      if (width <= 0 || height <= 0) return;
+      if (lastDimsRef.current?.width === width && lastDimsRef.current?.height === height) return;
+      const next = { width, height };
+      lastDimsRef.current = next;
+      onDimensionsRef.current?.(next);
+    };
+
+    const jpegRenderer = createJpegCanvasRenderer(
+      () => canvasRef.current,
+      (width, height) => {
+        reportDims(width, height);
+        const canvas = canvasRef.current;
+        if (canvas) syncAmbient(canvas);
+      },
+    );
     const renderFrame = (frame: RemoteVideoFrame | null) => {
       const canvas = canvasRef.current;
       if (!canvas) return;
@@ -188,6 +223,11 @@ export function RemoteVideoCanvas({
         jpegRenderer.clear();
         const ctx = canvas.getContext("2d");
         ctx?.clearRect(0, 0, canvas.width, canvas.height);
+        clearAmbient();
+        if (lastDimsRef.current !== null) {
+          lastDimsRef.current = null;
+          onDimensionsRef.current?.(null);
+        }
         return;
       }
       if (frame.bitmap) {
@@ -199,6 +239,12 @@ export function RemoteVideoCanvas({
           frame.bitmap.height,
           frame.rotationDegrees,
         );
+        const swapped = frame.rotationDegrees === 90 || frame.rotationDegrees === 270;
+        reportDims(
+          swapped ? frame.bitmap.height : frame.bitmap.width,
+          swapped ? frame.bitmap.width : frame.bitmap.height,
+        );
+        syncAmbient(canvas);
       } else if (frame.jpegBytes) {
         jpegRenderer.enqueue(frame.jpegBytes, frame.rotationDegrees);
       }
@@ -210,7 +256,7 @@ export function RemoteVideoCanvas({
       jpegRenderer.dispose();
       unsubscribe();
     };
-  }, [controller, trackId]);
+  }, [controller, trackId, ambientCanvasRef]);
 
   return (
     <canvas
