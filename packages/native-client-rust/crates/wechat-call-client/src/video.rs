@@ -16,7 +16,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
         Arc, Condvar, Mutex, OnceLock,
     },
     thread::{self, JoinHandle},
@@ -39,6 +39,8 @@ use y4m::Y4mReader;
 const FFMPEG_PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_CAPTURE_BUFFER_BYTES: usize = MAX_VIDEO_PAYLOAD_BYTES * 2;
 const MAX_CAPTURE_STDERR_BYTES: usize = 4096;
+/// About three seconds of video.
+const MAX_UNANSWERED_PICTURES: u32 = 45;
 const MAX_DECODE_DIMENSION: u32 = 2048;
 const MAX_DECODE_ALLOC_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -1113,7 +1115,7 @@ impl LocalVideoCapture {
             let _ = child.wait();
         }
         if let Some(handle) = self.reader.take() {
-            let _ = handle.join();
+            join_reader(handle);
         }
         if let Some(handle) = self.stderr_reader.take() {
             let _ = handle.join();
@@ -1506,7 +1508,7 @@ fn spawn_capture(
     // (which apply +90° CW display rotation). Keep JPEG unrotated for local pre-call previews
     // and daemon-side transcoded TX.
     let pre_rotate_ccw = matches!(format.codec, CallVideoCodec::H265 | CallVideoCodec::H264);
-    let videotoolbox = resolve_h26x_encoder(ffmpeg, format.codec, allow_videotoolbox)?;
+    let using_videotoolbox = resolve_h26x_encoder(ffmpeg, format.codec, allow_videotoolbox)?;
 
     let mut cmd = Command::new(ffmpeg);
     cmd.args(["-hide_banner", "-loglevel", "error"]);
@@ -1522,7 +1524,7 @@ fn spawn_capture(
     )?;
 
     let rate = frame_rate_filter(fps);
-    let range = raw_range(videotoolbox);
+    let range = raw_range(using_videotoolbox);
     let scale = match format.codec {
         CallVideoCodec::H265 | CallVideoCodec::H264 => format!(
             "{rate},scale=w='min(iw,{width})':h='min(ih,{height})':force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2{range},transpose=2"
@@ -1533,8 +1535,7 @@ fn spawn_capture(
     };
     cmd.args(["-vf", &scale, "-an", "-sn", "-dn"]);
 
-    let using_videotoolbox = videotoolbox;
-    append_encoder_output_args(&mut cmd, ffmpeg, format, fps, videotoolbox, "7");
+    append_encoder_output_args(&mut cmd, ffmpeg, format, fps, using_videotoolbox, "7");
 
     #[cfg(windows)]
     {
@@ -1661,7 +1662,7 @@ impl AttachedEncoder {
             let _ = worker.child.kill();
             let _ = worker.child.wait();
             let _ = worker.writer.join();
-            let _ = worker.reader.join();
+            join_reader(worker.reader);
             if let Some(handle) = worker.stderr_reader {
                 let _ = handle.join();
             }
@@ -2279,7 +2280,7 @@ fn spawn_video_encoder(
     let width = format.max_width.clamp(160, 640) & !1;
     let height = format.max_height.clamp(120, 480) & !1;
     let fps = format.max_fps.clamp(1, 15);
-    let videotoolbox = resolve_h26x_encoder(ffmpeg, format.codec, allow_videotoolbox)?;
+    let using_videotoolbox = resolve_h26x_encoder(ffmpeg, format.codec, allow_videotoolbox)?;
 
     let mut cmd = Command::new(ffmpeg);
     cmd.args([
@@ -2299,13 +2300,12 @@ fn spawn_video_encoder(
     ]);
     // Pipe input has no capture times, so stamp frames as they arrive.
     let rate = frame_rate_filter(fps);
-    let range = raw_range(videotoolbox);
+    let range = raw_range(using_videotoolbox);
     let scale = format!(
         "settb=1/1000,setpts='(RTCTIME-RTCSTART)/1000',{rate},scale=w='min(iw,{width})':h='min(ih,{height})':force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2{range},transpose=2"
     );
     cmd.args(["-vf", &scale, "-an", "-sn", "-dn"]);
-    let using_videotoolbox = videotoolbox;
-    append_encoder_output_args(&mut cmd, ffmpeg, format, fps, videotoolbox, "7");
+    append_encoder_output_args(&mut cmd, ffmpeg, format, fps, using_videotoolbox, "7");
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -2498,6 +2498,20 @@ fn raw_range(videotoolbox: bool) -> &'static str {
     }
 }
 
+/// Wait for a reader whose FFmpeg has been stopped. One stuck inside VideoToolbox is left
+/// behind, so that it can't keep a call from ending.
+fn join_reader(handle: JoinHandle<()>) {
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while !handle.is_finished() {
+        if Instant::now() >= deadline {
+            debug_call("video", format_args!("video reader did not stop"));
+            return;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    let _ = handle.join();
+}
+
 /// Outgoing bitrate for a negotiated format.
 fn encoder_kbps(format: CallVideoFormat) -> u32 {
     format.bitrate_kbps.unwrap_or(350).clamp(120, 1500)
@@ -2549,6 +2563,8 @@ fn read_raw_stream(
         }
     };
     let failed = Arc::new(Mutex::new(None::<i32>));
+    // Pictures encoded since the last result.
+    let unanswered = Arc::new(AtomicU32::new(0));
     let mut pictures = Y4mReader::default();
     let mut encoder: Option<videotoolbox::HardwareEncoder> = None;
     let mut chunk = vec![0u8; 64 * 1024];
@@ -2562,7 +2578,7 @@ fn read_raw_stream(
             let picture = match pictures.next_picture() {
                 Ok(Some(picture)) => picture,
                 Ok(None) => break,
-                Err(error) => return fail(error),
+                Err(error) => return fail(&format!("VideoToolbox: {error}")),
             };
             let status = failed.lock().ok().and_then(|status| *status);
             if let Some(status) = status {
@@ -2572,6 +2588,7 @@ fn read_raw_stream(
                 let Some(size) = pictures.size() else { break };
                 let tx = tx.clone();
                 let failed = failed.clone();
+                let answered = unanswered.clone();
                 let codec = format.codec;
                 let mut wait_for_keyframe = false;
                 let created = videotoolbox::HardwareEncoder::new(
@@ -2579,21 +2596,24 @@ fn read_raw_stream(
                     size,
                     fps,
                     encoder_kbps(format),
-                    Box::new(move |result| match result {
-                        Ok(bytes) if bytes.len() > MAX_VIDEO_PAYLOAD_BYTES => {
-                            wait_for_keyframe = true;
-                        }
-                        Ok(bytes) => publish_encoded_frame(
-                            bytes,
-                            codec,
-                            rotation_flags,
-                            &mut wait_for_keyframe,
-                            started_at.elapsed().as_micros() as u64,
-                            &tx,
-                        ),
-                        Err(status) => {
-                            if let Ok(mut failed) = failed.lock() {
-                                *failed = Some(status);
+                    Box::new(move |result| {
+                        answered.store(0, Ordering::Release);
+                        match result {
+                            Ok(bytes) if bytes.len() > MAX_VIDEO_PAYLOAD_BYTES => {
+                                wait_for_keyframe = true;
+                            }
+                            Ok(bytes) => publish_encoded_frame(
+                                bytes,
+                                codec,
+                                rotation_flags,
+                                &mut wait_for_keyframe,
+                                started_at.elapsed().as_micros() as u64,
+                                &tx,
+                            ),
+                            Err(status) => {
+                                if let Ok(mut failed) = failed.lock() {
+                                    *failed = Some(status);
+                                }
                             }
                         }
                     }),
@@ -2606,6 +2626,9 @@ fn read_raw_stream(
             if let Some(encoder) = encoder.as_mut() {
                 if let Err(error) = encoder.encode(&picture) {
                     return fail(&error);
+                }
+                if unanswered.fetch_add(1, Ordering::AcqRel) > MAX_UNANSWERED_PICTURES {
+                    return fail("VideoToolbox: no frames came back");
                 }
             }
         }

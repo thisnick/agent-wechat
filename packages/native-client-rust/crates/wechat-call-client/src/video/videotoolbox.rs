@@ -126,6 +126,7 @@ extern "C" {
     static kVTCompressionPropertyKey_DataRateLimits: CFTypeRef;
     static kVTCompressionPropertyKey_ExpectedFrameRate: CFTypeRef;
     static kVTCompressionPropertyKey_MaxKeyFrameInterval: CFTypeRef;
+    static kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration: CFTypeRef;
     static kVTCompressionPropertyKey_ProfileLevel: CFTypeRef;
     static kVTProfileLevel_H264_High_AutoLevel: CFTypeRef;
     static kVTProfileLevel_HEVC_Main_AutoLevel: CFTypeRef;
@@ -186,7 +187,8 @@ type FrameSink = Box<dyn FnMut(Result<Vec<u8>, i32>) + Send>;
 
 struct CallbackContext {
     codec: CallVideoCodec,
-    sink: Mutex<FrameSink>,
+    /// Empty once the encoder is dropped.
+    sink: Mutex<Option<FrameSink>>,
 }
 
 /// One VideoToolbox compression session.
@@ -231,7 +233,7 @@ impl HardwareEncoder {
         });
         let context = Box::into_raw(Box::new(CallbackContext {
             codec,
-            sink: Mutex::new(sink),
+            sink: Mutex::new(Some(sink)),
         }));
         let mut session = ptr::null();
         // SAFETY: `context` stays allocated until `Drop` has invalidated the session, after
@@ -312,6 +314,11 @@ impl HardwareEncoder {
             set(kVTCompressionPropertyKey_ProfileLevel, profile);
             set(kVTCompressionPropertyKey_ExpectedFrameRate, fps.0);
             set(kVTCompressionPropertyKey_DataRateLimits, limits.0);
+            // Counts skipped pictures too.
+            set(
+                kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration,
+                limit_seconds.0,
+            );
             let status = VTCompressionSessionPrepareToEncodeFrames(self.session.0);
             if status != 0 {
                 return Err(format!("VideoToolbox: not ready to encode ({status})"));
@@ -422,12 +429,41 @@ impl HardwareEncoder {
 
 impl Drop for HardwareEncoder {
     fn drop(&mut self) {
-        // SAFETY: completing the frames and invalidating the session ends every callback, so
-        // the context is no longer used and this is its only owner.
+        // SAFETY: the context is only freed below, after the session has ended.
+        let sink = unsafe { &(*self.context).sink };
+        drop(sink.lock().unwrap_or_else(PoisonError::into_inner).take());
+        let closing = Closing {
+            session: Owned(std::mem::replace(&mut self.session.0, ptr::null())),
+            context: self.context,
+        };
+        // Ending a session waits for the hardware. Don't make a call that is ending wait too.
+        // If no thread starts, the session ends here instead.
+        let _ = std::thread::Builder::new()
+            .name("wx-call-vt-close".into())
+            .spawn(move || drop(closing));
+    }
+}
+
+/// A session and its context on the way out.
+struct Closing {
+    session: Owned,
+    context: *mut CallbackContext,
+}
+
+// SAFETY: VideoToolbox sessions may be used from any thread, and the context is `Send`.
+unsafe impl Send for Closing {}
+
+impl Drop for Closing {
+    fn drop(&mut self) {
+        // SAFETY: once every frame has completed and the session is invalidated, no callback
+        // runs, so this is the context's only owner. If the frames did not complete, a late
+        // callback could still use the context, so it is left allocated.
         unsafe {
-            VTCompressionSessionCompleteFrames(self.session.0, CMTIME_INVALID);
+            let status = VTCompressionSessionCompleteFrames(self.session.0, CMTIME_INVALID);
             VTCompressionSessionInvalidate(self.session.0);
-            drop(Box::from_raw(self.context));
+            if status == 0 {
+                drop(Box::from_raw(self.context));
+            }
         }
     }
 }
@@ -451,7 +487,9 @@ extern "C" fn on_encoded(
         unsafe { annexb_frame(context.codec, sample) }
     };
     let mut sink = context.sink.lock().unwrap_or_else(PoisonError::into_inner);
-    sink(result);
+    if let Some(sink) = sink.as_mut() {
+        sink(result);
+    }
 }
 
 /// Copy an encoded sample out as Annex B, with parameter sets before a keyframe.

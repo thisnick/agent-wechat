@@ -161,10 +161,11 @@ participation, not the room. Inspect an uncertain end before another call.
 
 Outgoing camera capture and daemon-side video transcoding require `ffmpeg` on
 `PATH` (or `WX_FFMPEG_BIN`) with HEVC (`hevc`/`libx265`), H.264
-(`h264`/`libx264`) or MJPEG codecs. On macOS, outgoing capture uses Apple VideoToolbox hardware encoding by default
-when `ffmpeg` lists `hevc_videotoolbox` or `h264_videotoolbox`, falling back
-automatically to software encoding if hardware startup fails; set
-`WX_CALL_SW_ENCODE=1` to force software encoding.
+(`h264`/`libx264`) or MJPEG codecs. On macOS, outgoing capture uses Apple
+VideoToolbox hardware encoding by default when `ffmpeg` lists
+`hevc_videotoolbox` or `h264_videotoolbox`, falling back automatically to
+software encoding if hardware startup fails; set `WX_CALL_SW_ENCODE=1` to force
+software encoding.
 The CLI displays received video using standalone JPEG frames and rotates frames
 locally when the peer changes orientation.
 
