@@ -5,6 +5,8 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { createPortal } from "react-dom";
@@ -33,16 +35,29 @@ import {
   type CallView,
 } from "./call-controller.ts";
 import {
+  computePipDimensions,
+  computePortraitStageFrame,
+  computeSelfViewSize,
+  conferenceGridColumns,
+  cornerPosition,
+  pipGripPlacement,
+  readSavedCorner,
+  readSavedPipWidth,
+  remoteVideoAspect,
+  saveCorner,
+  savePipWidth,
+  snapToNearestCorner,
+  type CallCorner,
+  type VideoDimensions,
+} from "./call-layout.ts";
+import {
   CallIncomingToast,
   CallPreviewPopover,
   GroupCallPickerModal,
   LocalVideoSurface,
   RemoteVideoCanvas,
 } from "./call-modals.tsx";
-import {
-  localVideoFrameLayout,
-  type LocalVideoDimensions,
-} from "./media-backend.ts";
+import type { LocalVideoDimensions } from "./media-backend.ts";
 
 function callErrorText(code: string): string {
   switch (code) {
@@ -86,18 +101,20 @@ function callStateLabel(call: CallView, elapsedSeconds: number): string {
   }
 }
 
-/** Voice & Video buttons placed in `.chat-header` (left of Search and Details). */
+/** Voice & Video buttons placed in `.chat-header` (or a live Return pill when a call is popped out). */
 export function CallHeaderActions({
   controller,
   threadId,
   threadName,
   ownUsername,
+  resolveName,
   onOpenGroupPicker,
 }: {
   controller: CallController;
   threadId: string | null;
   threadName: string;
   ownUsername: string | null | undefined;
+  resolveName?: (id: string) => string;
   onOpenGroupPicker: (callType: "voice" | "video") => void;
 }) {
   const callState = useSyncExternalStore(controller.subscribe, controller.snapshot);
@@ -107,6 +124,32 @@ export function CallHeaderActions({
   useEffect(() => {
     setPreviewOpen(false);
   }, [threadId]);
+
+  const ownedCall = callState.currentCall?.ownedByThisClient ? callState.currentCall : null;
+  if (ownedCall && callState.presentationMode === "pip") {
+    const activePeerId = ownedCall.groupId ?? callState.activePeerId;
+    const isSameThread = Boolean(threadId && activePeerId && threadId === activePeerId);
+    const activeName = activePeerId
+      ? (resolveName ? resolveName(activePeerId) : activePeerId)
+      : t("calls.activeCallFallback");
+    const status = callStateLabel(ownedCall, callState.elapsedSeconds);
+    const chipText = isSameThread
+      ? t("calls.returnToCallChip", { status })
+      : t("calls.returnToPeerCallChip", { name: activeName, status });
+    return (
+      <div className="call-header-actions">
+        <button
+          type="button"
+          className="call-return-chip"
+          title={t("calls.expandCall")}
+          onClick={() => controller.setPresentationMode("theater")}
+        >
+          <span className="call-live-dot" aria-hidden="true" />
+          <span>{chipText}</span>
+        </button>
+      </div>
+    );
+  }
 
   const eligibility = canCallThread(threadId, ownUsername, callState.capabilities);
   if (!threadId || (!eligibility.voice && !eligibility.video)) {
@@ -307,7 +350,14 @@ export function ConferenceJoinBar({
 function AudioLevelMeter({ level, label }: { level: number; label: string }) {
   const clamped = Math.max(0, Math.min(1, level));
   return (
-    <span className="call-meter" role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(clamped * 100)}>
+    <span
+      className="call-meter"
+      role="meter"
+      aria-label={label}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(clamped * 100)}
+    >
       <span className="call-meter-fill" style={{ width: `${Math.round(clamped * 100)}%` }} />
     </span>
   );
@@ -391,119 +441,371 @@ function VoiceCallStrip({
   );
 }
 
-/** Floating draggable Picture-in-Picture card when minimized from Theater. */
+/** Floating popped-out video card: stays visible across chats, snaps to all 4 corners, and resizes cleanly. */
 function CallPipCard({
+  connection,
+  account,
   controller,
   call,
   peerName,
+  peerId,
   primaryVideoTrack,
   elapsedSeconds,
 }: {
+  connection: Connection;
+  account: string;
   controller: CallController;
   call: CallView;
   peerName: string;
+  peerId: string | null;
   primaryVideoTrack: CallVideoTrack | null;
   elapsedSeconds: number;
 }) {
   const callState = useSyncExternalStore(controller.subscribe, controller.snapshot);
-  const [pos, setPos] = useState<{ right: number; bottom: number }>({ right: 20, bottom: 20 });
+  const [viewport, setViewport] = useState(() => ({
+    width: typeof window !== "undefined" ? window.innerWidth : 1280,
+    height: typeof window !== "undefined" ? window.innerHeight : 800,
+  }));
+  const [remoteDims, setRemoteDims] = useState<VideoDimensions | null>(null);
+  const [corner, setCorner] = useState<CallCorner>(() => readSavedCorner("pip", "br"));
+  const [preferredWidthPortrait, setPreferredWidthPortrait] = useState<number | null>(() =>
+    readSavedPipWidth(true),
+  );
+  const [preferredWidthLandscape, setPreferredWidthLandscape] = useState<number | null>(() =>
+    readSavedPipWidth(false),
+  );
+  const [dragPos, setDragPos] = useState<{ left: number; top: number } | null>(null);
+  const [resizing, setResizing] = useState(false);
+  const [touchControlsOpen, setTouchControlsOpen] = useState(false);
+
+  const hasRemoteFrame = Boolean(
+    primaryVideoTrack && callState.remoteTrackFrames[primaryVideoTrack.id],
+  );
+
+  useEffect(() => {
+    if (!hasRemoteFrame) setRemoteDims(null);
+  }, [hasRemoteFrame, primaryVideoTrack?.id]);
+
+  useEffect(() => {
+    const onResize = () => {
+      setViewport({ width: window.innerWidth, height: window.innerHeight });
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  const aspectInfo = remoteVideoAspect(hasRemoteFrame ? remoteDims : null);
+  const preferredWidth = aspectInfo.isPortrait ? preferredWidthPortrait : preferredWidthLandscape;
+  const dims = computePipDimensions(
+    preferredWidth,
+    hasRemoteFrame ? remoteDims : null,
+    viewport.width,
+    viewport.height,
+  );
+  const insets =
+    viewport.width <= 720
+      ? { top: 76, right: 12, bottom: 132, left: 68 }
+      : { top: 82, right: 18, bottom: 136, left: 88 };
+  const snapped = cornerPosition(
+    corner,
+    dims.width,
+    dims.height,
+    viewport.width,
+    viewport.height,
+    insets,
+  );
+  const left = dragPos?.left ?? snapped.left;
+  const top = dragPos?.top ?? snapped.top;
+  const grip = pipGripPlacement(corner);
+  const badgeOnLeft = !(grip.vertical === "top" && grip.horizontal === "left");
+
   const dragRef = useRef<{
     id: number;
-    startX: number;
-    startY: number;
-    startRight: number;
-    startBottom: number;
+    offsetX: number;
+    offsetY: number;
+    moved: boolean;
+    pointerType: string;
+    latestLeft: number;
+    latestTop: number;
   } | null>(null);
 
-  const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if ((event.target as Element).closest("button")) return;
+  const resizeRef = useRef<{
+    id: number;
+    startX: number;
+    startWidth: number;
+    isPortrait: boolean;
+    isRight: boolean;
+  } | null>(null);
+
+  const onCardPointerDown = (event: ReactPointerEvent<HTMLElement>) => {
+    const target = event.target as Element;
+    if (target.closest("button") || target.closest(".call-pip-resize-grip")) return;
     event.currentTarget.setPointerCapture(event.pointerId);
+    const rect = event.currentTarget.getBoundingClientRect();
     dragRef.current = {
       id: event.pointerId,
-      startX: event.clientX,
-      startY: event.clientY,
-      startRight: pos.right,
-      startBottom: pos.bottom,
+      offsetX: event.clientX - rect.left,
+      offsetY: event.clientY - rect.top,
+      moved: false,
+      pointerType: event.pointerType,
+      latestLeft: rect.left,
+      latestTop: rect.top,
     };
   };
 
-  const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+  const onCardPointerMove = (event: ReactPointerEvent<HTMLElement>) => {
     const drag = dragRef.current;
     if (!drag || drag.id !== event.pointerId) return;
-    const dx = event.clientX - drag.startX;
-    const dy = event.clientY - drag.startY;
-    const nextRight = Math.max(12, Math.min(window.innerWidth - 260, drag.startRight - dx));
-    const nextBottom = Math.max(12, Math.min(window.innerHeight - 180, drag.startBottom - dy));
-    setPos({ right: nextRight, bottom: nextBottom });
+    const nextLeft = Math.max(
+      8,
+      Math.min(viewport.width - dims.width - 8, event.clientX - drag.offsetX),
+    );
+    const nextTop = Math.max(
+      8,
+      Math.min(viewport.height - dims.height - 8, event.clientY - drag.offsetY),
+    );
+    if (!drag.moved && Math.hypot(nextLeft - drag.latestLeft, nextTop - drag.latestTop) > 4) {
+      drag.moved = true;
+    }
+    if (drag.moved) {
+      drag.latestLeft = nextLeft;
+      drag.latestTop = nextTop;
+      setDragPos({ left: Math.round(nextLeft), top: Math.round(nextTop) });
+    }
   };
 
-  const endDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (dragRef.current?.id === event.pointerId) {
-      dragRef.current = null;
+  const endCardDrag = (event: ReactPointerEvent<HTMLElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.id !== event.pointerId) return;
+    dragRef.current = null;
+    if (drag.moved) {
+      const nextCorner = snapToNearestCorner(
+        drag.latestLeft + dims.width / 2,
+        drag.latestTop + dims.height / 2,
+        viewport.width,
+        viewport.height,
+      );
+      setCorner(nextCorner);
+      saveCorner("pip", nextCorner);
+    } else if (drag.pointerType === "touch") {
+      setTouchControlsOpen((v) => !v);
     }
+    setDragPos(null);
+  };
+
+  const applyPipWidth = useCallback(
+    (nextRaw: number, isPortrait: boolean) => {
+      const bounded = computePipDimensions(
+        nextRaw,
+        hasRemoteFrame ? remoteDims : null,
+        viewport.width,
+        viewport.height,
+      );
+      if (isPortrait) setPreferredWidthPortrait(bounded.width);
+      else setPreferredWidthLandscape(bounded.width);
+      savePipWidth(isPortrait, bounded.width);
+    },
+    [hasRemoteFrame, remoteDims, viewport.width, viewport.height],
+  );
+
+  const onResizePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    event.stopPropagation();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setResizing(true);
+    resizeRef.current = {
+      id: event.pointerId,
+      startX: event.clientX,
+      startWidth: dims.width,
+      isPortrait: dims.isPortrait,
+      isRight: corner.endsWith("r"),
+    };
+  };
+
+  const onResizePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const state = resizeRef.current;
+    if (!state || state.id !== event.pointerId) return;
+    const dx = state.isRight ? state.startX - event.clientX : event.clientX - state.startX;
+    applyPipWidth(state.startWidth + dx, state.isPortrait);
+  };
+
+  const endResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (resizeRef.current?.id === event.pointerId) {
+      resizeRef.current = null;
+      setResizing(false);
+    }
+  };
+
+  const onResizeKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "ArrowUp" || event.key === "ArrowRight") {
+      event.preventDefault();
+      applyPipWidth(dims.width + 24, dims.isPortrait);
+    } else if (event.key === "ArrowDown" || event.key === "ArrowLeft") {
+      event.preventDefault();
+      applyPipWidth(dims.width - 24, dims.isPortrait);
+    }
+  };
+
+  const gripStyle: CSSProperties = {
+    [grip.horizontal]: 0,
+    [grip.vertical]: 0,
+    cursor: grip.cursor,
   };
 
   return createPortal(
     <aside
-      className="call-pip-card"
+      className={`call-pip-card ${dragPos ? "is-dragging" : ""} ${resizing ? "is-resizing" : ""} ${touchControlsOpen ? "show-controls" : ""} ${dims.width < 176 ? "is-compact" : ""} ${grip.vertical === "bottom" ? "has-bottom-grip" : ""}`}
       role="region"
       aria-label={t("calls.pipLabel", { name: peerName })}
-      style={{ right: `${pos.right}px`, bottom: `${pos.bottom}px` }}
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={endDrag}
-      onPointerCancel={endDrag}
+      style={{
+        left: `${left}px`,
+        top: `${top}px`,
+        width: `${dims.width}px`,
+        height: `${dims.height}px`,
+      }}
+      onPointerDown={onCardPointerDown}
+      onPointerMove={onCardPointerMove}
+      onPointerUp={endCardDrag}
+      onPointerCancel={endCardDrag}
       onLostPointerCapture={() => {
         dragRef.current = null;
+        setDragPos(null);
       }}
     >
-      <div className="call-pip-stage" onDoubleClick={() => controller.setPresentationMode("theater")}>
-        {primaryVideoTrack && callState.remoteTrackFrames[primaryVideoTrack.id] ? (
+      <div
+        className="call-pip-stage"
+        onDoubleClick={() => controller.setPresentationMode("theater")}
+      >
+        {primaryVideoTrack && hasRemoteFrame ? (
           <RemoteVideoCanvas
             controller={controller}
             trackId={primaryVideoTrack.id}
             label={peerName}
+            onDimensionsChange={setRemoteDims}
           />
         ) : (
           <div className="call-pip-fallback">
-            <Icon name={call.callType === "video" ? "video" : "phone"} />
+            {peerId ? (
+              <ConversationAvatar
+                connection={connection}
+                account={account}
+                username={peerId}
+                name={peerName}
+              />
+            ) : (
+              <Icon name={call.callType === "video" ? "video" : "phone"} />
+            )}
             <span>{peerName}</span>
           </div>
         )}
-        <div className="call-pip-badge">
+
+        <div
+          className={`call-pip-resize-grip corner-${grip.vertical}-${grip.horizontal}`}
+          role="slider"
+          tabIndex={0}
+          aria-label={t("calls.resizePopOut")}
+          aria-valuemin={dims.minWidth}
+          aria-valuemax={dims.maxWidth}
+          aria-valuenow={dims.width}
+          title={t("calls.resizePopOut")}
+          style={gripStyle}
+          onPointerDown={onResizePointerDown}
+          onPointerMove={onResizePointerMove}
+          onPointerUp={endResize}
+          onPointerCancel={endResize}
+          onLostPointerCapture={() => {
+            resizeRef.current = null;
+            setResizing(false);
+          }}
+          onKeyDown={onResizeKeyDown}
+        >
+          <svg
+            width="11"
+            height="11"
+            viewBox="0 0 12 12"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            aria-hidden="true"
+            style={{ transform: `rotate(${grip.rotationDeg}deg)` }}
+          >
+            <path d="M2 7V2h5M2 2l5 5" />
+          </svg>
+        </div>
+
+        <div className={`call-pip-badge ${badgeOnLeft ? "is-left" : "is-right"}`}>
           <span className="call-live-dot" aria-hidden="true" />
+          <span className="call-pip-badge-name">{peerName}</span>
+          <span>·</span>
           <span>{callStateLabel(call, elapsedSeconds)}</span>
         </div>
-      </div>
-      <div className="call-pip-controls">
-        <Button
-          icon={callState.localMuted ? "mic-off" : "mic"}
-          label={callState.localMuted ? t("calls.unmute") : t("calls.mute")}
-          className={callState.localMuted ? "call-ctrl-off" : ""}
-          onClick={() => void controller.toggleMute()}
-        />
-        <Button
-          icon="maximize"
-          label={t("calls.expandCall")}
-          onClick={() => controller.setPresentationMode("theater")}
-        />
-        <button
-          type="button"
-          className="call-strip-hangup"
-          aria-label={isCancellableCall(call) ? t("calls.cancelCall") : t("calls.hangUp")}
-          disabled={callState.actionPending}
-          onClick={() => void controller.hangupOrCancel()}
-        >
-          <Icon name="phone-off" />
-        </button>
+
+        {resizing && (
+          <div className="call-pip-size-tag" aria-hidden="true">
+            {dims.width} × {dims.height}
+          </div>
+        )}
+
+        <div className="call-pip-hover-bar">
+          <button
+            type="button"
+            className={`call-pip-btn ${callState.localMuted ? "is-off" : ""}`}
+            aria-label={callState.localMuted ? t("calls.unmute") : t("calls.mute")}
+            title={callState.localMuted ? t("calls.unmute") : t("calls.mute")}
+            aria-pressed={callState.localMuted}
+            onClick={() => void controller.toggleMute()}
+          >
+            <Icon name={callState.localMuted ? "mic-off" : "mic"} />
+          </button>
+          {call.callType === "video" && (
+            <button
+              type="button"
+              className={`call-pip-btn ${!callState.localCamera ? "is-off" : ""}`}
+              aria-label={callState.localCamera ? t("calls.cameraOn") : t("calls.cameraOff")}
+              title={callState.localCamera ? t("calls.cameraOn") : t("calls.cameraOff")}
+              aria-pressed={callState.localCamera}
+              disabled={
+                !(
+                  call.ownedByThisClient &&
+                  (call.state === "connected" ||
+                    call.state === "dialing" ||
+                    call.state === "ringing" ||
+                    call.state === "connecting")
+                )
+              }
+              onClick={() => void controller.toggleCamera()}
+            >
+              <Icon name={callState.localCamera ? "video" : "video-off"} />
+            </button>
+          )}
+          <button
+            type="button"
+            className="call-pip-btn"
+            aria-label={t("calls.expandCall")}
+            title={t("calls.expandCall")}
+            onClick={() => controller.setPresentationMode("theater")}
+          >
+            <Icon name="maximize" />
+          </button>
+          <button
+            type="button"
+            className="call-pip-btn is-hangup"
+            aria-label={isCancellableCall(call) ? t("calls.cancelCall") : t("calls.hangUp")}
+            title={isCancellableCall(call) ? t("calls.cancelCall") : t("calls.hangUp")}
+            disabled={callState.actionPending}
+            onClick={() => void controller.hangupOrCancel()}
+          >
+            <Icon name="phone-off" />
+          </button>
+        </div>
       </div>
     </aside>,
     document.body,
   );
 }
 
-/** Hybrid Theater <dialog> + True Fullscreen call stage with slide-over chat/roster drawer. */
-function CallTheaterDialog({
+/** Full-app non-modal Call Stage (replaces the fixed popup dialog) + seamless OS Fullscreen. */
+export function CallStage({
   connection,
   account,
   controller,
@@ -511,6 +813,11 @@ function CallTheaterDialog({
   peerName,
   peerId,
   resolveName,
+  splitChatOpen,
+  canOpenChat,
+  chatUnread,
+  onToggleSplitChat,
+  onCloseSplitChat,
   onOpenInvite,
 }: {
   connection: Connection;
@@ -520,6 +827,11 @@ function CallTheaterDialog({
   peerName: string;
   peerId: string | null;
   resolveName: (id: string) => string;
+  splitChatOpen: boolean;
+  canOpenChat: boolean;
+  chatUnread: boolean;
+  onToggleSplitChat: () => void;
+  onCloseSplitChat: () => void;
   onOpenInvite: () => void;
 }) {
   const callState = useSyncExternalStore(controller.subscribe, controller.snapshot);
@@ -527,62 +839,108 @@ function CallTheaterDialog({
     connection.session.subscribe,
     connection.session.snapshot,
   );
-  const dialogRef = useRef<HTMLDialogElement>(null);
-  const [devicesOpen, setDevicesOpen] = useState(false);
-  const [drawerTab, setDrawerTab] = useState<"chat" | "roster" | null>(null);
-  const [chromeHidden, setChromeHidden] = useState(false);
-  const [quickDraft, setQuickDraft] = useState("");
-  const [quickSending, setQuickSending] = useState(false);
-  const [quickError, setQuickError] = useState(false);
-  const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const isFullscreen = callState.presentationMode === "fullscreen";
 
-  // Open/close native <dialog> top-layer modal cleanly.
+  const stageRef = useRef<HTMLElement>(null);
+  const selfViewRef = useRef<HTMLDivElement>(null);
+  const ambientCanvasRef = useRef<HTMLCanvasElement>(null);
+  const devicesAnchorRef = useRef<HTMLDivElement>(null);
+  const devicesPopoverRef = useRef<HTMLDivElement>(null);
+  const rosterAnchorRef = useRef<HTMLDivElement>(null);
+  const rosterPopoverRef = useRef<HTMLDivElement>(null);
+  const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const ownedBrowserFsRef = useRef(false);
+
+  const [devicesOpen, setDevicesOpen] = useState(false);
+  const [devicesPopoverStyle, setDevicesPopoverStyle] = useState<CSSProperties | null>(null);
+  const [rosterOpen, setRosterOpen] = useState(false);
+  const [rosterPopoverStyle, setRosterPopoverStyle] = useState<CSSProperties | null>(null);
+  const [chromeHidden, setChromeHidden] = useState(false);
+  const [remoteDims, setRemoteDims] = useState<VideoDimensions | null>(null);
+  const [stageSize, setStageSize] = useState({ width: 960, height: 700 });
+  const [selfCorner, setSelfCorner] = useState<CallCorner>(() => readSavedCorner("self", "br"));
+  const [selfDragPos, setSelfDragPos] = useState<{ left: number; top: number } | null>(null);
+  const [selfHidden, setSelfHidden] = useState(false);
+
+  const isFullscreen = callState.presentationMode === "fullscreen";
+  const isConference = call.kind === "conference";
+  const isPreConnected =
+    call.state === "dialing" || call.state === "ringing" || call.state === "connecting";
+  const isPreConnectedVideo = !isConference && call.callType === "video" && isPreConnected;
+  const canToggleCamera =
+    call.ownedByThisClient && (call.state === "connected" || isPreConnected);
+
+  const popOutMode = call.callType === "voice" && !isConference ? "strip" : "pip";
+
+  // Track stage container size so corner-snapped self-view & conference grid respond smoothly to Split Chat & window resizes.
   useEffect(() => {
-    const el = dialogRef.current;
+    const el = stageRef.current;
     if (!el) return;
-    if (!el.open) {
-      try {
-        el.showModal();
-      } catch {
-        // Already open or detached.
-      }
-    }
-    return () => {
-      if (document.fullscreenElement === el) {
-        void document.exitFullscreen?.().catch(() => {});
-      }
-      if (el.open) el.close();
+    const measure = () => {
+      setStageSize({ width: el.clientWidth || 960, height: el.clientHeight || 700 });
     };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
   }, []);
 
-  // Sync browser Fullscreen API + native host fallback.
+  // Sync browser Fullscreen API on documentElement (so portaled modals stay above) + native Tauri host fallback.
   useEffect(() => {
-    const el = dialogRef.current;
-    if (!el) return;
+    let cancelled = false;
+    const root = document.documentElement;
     if (isFullscreen) {
-      if (document.fullscreenElement !== el) {
-        if (typeof el.requestFullscreen === "function") {
-          void el.requestFullscreen().catch(() => {
-            void controller.requestHostFullscreen(true);
-          });
+      if (document.fullscreenElement !== root) {
+        if (typeof root.requestFullscreen === "function") {
+          ownedBrowserFsRef.current = true;
+          void root
+            .requestFullscreen()
+            .then(() => {
+              if (cancelled && ownedBrowserFsRef.current && document.fullscreenElement === root) {
+                ownedBrowserFsRef.current = false;
+                void document.exitFullscreen?.().catch(() => {});
+              }
+            })
+            .catch(() => {
+              ownedBrowserFsRef.current = false;
+              if (!cancelled) {
+                void controller.requestHostFullscreen(true);
+              }
+            });
         } else {
           void controller.requestHostFullscreen(true);
         }
       }
     } else {
-      if (document.fullscreenElement === el) {
+      if (ownedBrowserFsRef.current && document.fullscreenElement === root) {
+        ownedBrowserFsRef.current = false;
         void document.exitFullscreen?.().catch(() => {});
       }
       void controller.requestHostFullscreen(false);
       setChromeHidden(false);
     }
+    return () => {
+      cancelled = true;
+    };
   }, [isFullscreen, controller]);
 
   useEffect(() => {
+    return () => {
+      if (ownedBrowserFsRef.current && document.fullscreenElement === document.documentElement) {
+        ownedBrowserFsRef.current = false;
+        void document.exitFullscreen?.().catch(() => {});
+      }
+      void controller.requestHostFullscreen(false);
+    };
+  }, [controller]);
+
+  useEffect(() => {
     const onFsChange = () => {
-      if (!document.fullscreenElement && controller.snapshot().presentationMode === "fullscreen") {
-        controller.setPresentationMode("theater");
+      if (!document.fullscreenElement) {
+        ownedBrowserFsRef.current = false;
+        if (controller.snapshot().presentationMode === "fullscreen") {
+          controller.setPresentationMode("theater");
+        }
       }
     };
     document.addEventListener("fullscreenchange", onFsChange);
@@ -593,10 +951,10 @@ function CallTheaterDialog({
   const wakeChrome = useCallback(() => {
     setChromeHidden(false);
     if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
-    if (isFullscreen && !devicesOpen && !drawerTab) {
+    if (isFullscreen && !devicesOpen && !rosterOpen && !splitChatOpen) {
       idleTimerRef.current = setTimeout(() => setChromeHidden(true), 3000);
     }
-  }, [isFullscreen, devicesOpen, drawerTab]);
+  }, [isFullscreen, devicesOpen, rosterOpen, splitChatOpen]);
 
   useEffect(() => {
     wakeChrome();
@@ -605,9 +963,181 @@ function CallTheaterDialog({
     };
   }, [wakeChrome]);
 
+  // Anchor portaled Devices & Participants popovers to their buttons so they never clip inside mobile Split Chat.
+  const updateDevicesPosition = useCallback(() => {
+    const anchor = devicesAnchorRef.current?.getBoundingClientRect();
+    if (!anchor) return;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const popWidth = Math.min(280, vw - 24);
+    const left = Math.round(Math.max(12, Math.min(vw - popWidth - 12, anchor.left + anchor.width / 2 - popWidth / 2)));
+    const openUp = anchor.top >= 260 || anchor.top >= vh - anchor.bottom;
+    if (openUp) {
+      setDevicesPopoverStyle({
+        left: `${left}px`,
+        bottom: `${Math.round(vh - anchor.top + 12)}px`,
+        width: `${popWidth}px`,
+        maxHeight: `${Math.max(140, Math.round(anchor.top - 24))}px`,
+      });
+    } else {
+      setDevicesPopoverStyle({
+        left: `${left}px`,
+        top: `${Math.round(anchor.bottom + 12)}px`,
+        width: `${popWidth}px`,
+        maxHeight: `${Math.max(140, Math.round(vh - anchor.bottom - 24))}px`,
+      });
+    }
+  }, []);
+
+  const updateRosterPosition = useCallback(() => {
+    const anchor = rosterAnchorRef.current?.getBoundingClientRect();
+    if (!anchor) return;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const popWidth = Math.min(272, vw - 24);
+    const left = Math.round(Math.max(12, Math.min(vw - popWidth - 12, anchor.right - popWidth)));
+    setRosterPopoverStyle({
+      left: `${left}px`,
+      top: `${Math.round(anchor.bottom + 10)}px`,
+      width: `${popWidth}px`,
+      maxHeight: `${Math.max(140, Math.min(360, Math.round(vh - anchor.bottom - 24)))}px`,
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!devicesOpen) {
+      setDevicesPopoverStyle(null);
+      return;
+    }
+    updateDevicesPosition();
+    window.addEventListener("resize", updateDevicesPosition);
+    return () => window.removeEventListener("resize", updateDevicesPosition);
+  }, [devicesOpen, stageSize.width, stageSize.height, updateDevicesPosition]);
+
+  useEffect(() => {
+    if (!rosterOpen) {
+      setRosterPopoverStyle(null);
+      return;
+    }
+    updateRosterPosition();
+    window.addEventListener("resize", updateRosterPosition);
+    return () => window.removeEventListener("resize", updateRosterPosition);
+  }, [rosterOpen, stageSize.width, stageSize.height, updateRosterPosition]);
+
+  // Close anchored Devices / Participants popovers on outside click.
+  useEffect(() => {
+    if (!devicesOpen && !rosterOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (
+        devicesOpen &&
+        !devicesAnchorRef.current?.contains(target) &&
+        !devicesPopoverRef.current?.contains(target)
+      ) {
+        setDevicesOpen(false);
+      }
+      if (
+        rosterOpen &&
+        !rosterAnchorRef.current?.contains(target) &&
+        !rosterPopoverRef.current?.contains(target)
+      ) {
+        setRosterOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [devicesOpen, rosterOpen]);
+
   const toggleFullscreen = useCallback(() => {
     controller.setPresentationMode(isFullscreen ? "theater" : "fullscreen");
   }, [controller, isFullscreen]);
+
+  const popOut = useCallback(() => {
+    setDevicesOpen(false);
+    setRosterOpen(false);
+    onCloseSplitChat();
+    controller.setPresentationMode(popOutMode);
+  }, [controller, onCloseSplitChat, popOutMode]);
+
+  // Stage keyboard shortcuts (M, V, C, P, F, Esc step-down — never hangs up!).
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.repeat || event.isComposing) return;
+      if (
+        document.querySelector(
+          'dialog[open], [role="dialog"][aria-modal="true"], .overlay-backdrop, [cmdk-dialog]',
+        )
+      ) {
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+
+      wakeChrome();
+      const key = event.key.toLowerCase();
+      if (event.key === "Escape") {
+        if (
+          target?.closest(".sticker-tray, details.message-menu[open]") ||
+          document.querySelector(".sticker-tray, details.message-menu[open]")
+        ) {
+          return;
+        }
+        event.preventDefault();
+        if (devicesOpen) {
+          setDevicesOpen(false);
+        } else if (rosterOpen) {
+          setRosterOpen(false);
+        } else if (isFullscreen) {
+          controller.setPresentationMode("theater");
+        } else if (splitChatOpen) {
+          onCloseSplitChat();
+        } else {
+          popOut();
+        }
+      } else if (key === "f") {
+        event.preventDefault();
+        toggleFullscreen();
+      } else if (key === "m") {
+        event.preventDefault();
+        void controller.toggleMute();
+      } else if (key === "v" && call.callType === "video" && canToggleCamera) {
+        event.preventDefault();
+        void controller.toggleCamera();
+      } else if (key === "c" && canOpenChat) {
+        event.preventDefault();
+        onToggleSplitChat();
+      } else if (key === "p") {
+        event.preventDefault();
+        popOut();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    wakeChrome,
+    devicesOpen,
+    rosterOpen,
+    isFullscreen,
+    splitChatOpen,
+    onCloseSplitChat,
+    onToggleSplitChat,
+    canOpenChat,
+    popOut,
+    toggleFullscreen,
+    controller,
+    call.callType,
+    canToggleCamera,
+  ]);
 
   const videoReceiveTracks = useMemo(
     () =>
@@ -637,16 +1167,29 @@ function CallTheaterDialog({
 
   const ownUsername =
     sessionState.accounts.find((item) => item.id === account)?.ownUsername ?? null;
-  const joinedParticipants: CallParticipant[] = useMemo(() => {
-    const list = (call.participants ?? []).filter((p) => p.membership !== "left");
-    return list;
-  }, [call.participants]);
+  const joinedParticipants: CallParticipant[] = useMemo(
+    () => (call.participants ?? []).filter((p) => p.membership !== "left"),
+    [call.participants],
+  );
   const visibleParticipants = joinedParticipants.slice(0, 9);
 
-  const isConference = call.kind === "conference";
   const singleRemoteVideo = !isConference ? videoReceiveTracks[0] ?? null : null;
+  const hasSingleRemoteFrame = Boolean(
+    singleRemoteVideo && callState.remoteTrackFrames[singleRemoteVideo.id],
+  );
+  useEffect(() => {
+    if (!hasSingleRemoteFrame) setRemoteDims(null);
+  }, [hasSingleRemoteFrame, singleRemoteVideo?.id]);
+
+  const remoteAspect = remoteVideoAspect(hasSingleRemoteFrame ? remoteDims : null);
+
   const directRemoteState = useMemo(() => {
-    if (isConference) return { muted: undefined as boolean | undefined, cameraEnabled: undefined as boolean | undefined };
+    if (isConference) {
+      return {
+        muted: undefined as boolean | undefined,
+        cameraEnabled: undefined as boolean | undefined,
+      };
+    }
     let muted: boolean | undefined;
     let cameraEnabled: boolean | undefined;
     for (const item of call.controls ?? []) {
@@ -655,36 +1198,6 @@ function CallTheaterDialog({
     }
     return { muted, cameraEnabled };
   }, [isConference, call.controls]);
-
-  const chatTargetId = call.groupId ?? peerId;
-  const chatMatchesSelected = !!chatTargetId && sessionState.selected === chatTargetId;
-  const recentMessages = useMemo(() => {
-    if (!chatMatchesSelected) return [];
-    return sessionState.messages.slice(-20);
-  }, [chatMatchesSelected, sessionState.messages]);
-
-  const sendQuickReply = async () => {
-    const trimmed = quickDraft.trim();
-    if (!trimmed || !chatTargetId || quickSending) return;
-    if (connection.session.snapshot().selected !== chatTargetId) {
-      setQuickError(true);
-      return;
-    }
-    setQuickSending(true);
-    setQuickError(false);
-    try {
-      const ok = await connection.session.send(trimmed);
-      if (ok) {
-        setQuickDraft("");
-      } else {
-        setQuickError(true);
-      }
-    } catch {
-      setQuickError(true);
-    } finally {
-      setQuickSending(false);
-    }
-  };
 
   const [hasLocalJpeg, setHasLocalJpeg] = useState(false);
   const [localVideoDims, setLocalVideoDims] = useState<LocalVideoDimensions | null>(null);
@@ -708,9 +1221,6 @@ function CallTheaterDialog({
     [controller],
   );
 
-  const isPreConnected =
-    call.state === "dialing" || call.state === "ringing" || call.state === "connecting";
-  const isPreConnectedVideo = !isConference && call.callType === "video" && isPreConnected;
   const showLocalVideo =
     call.callType === "video" &&
     callState.localCamera &&
@@ -720,9 +1230,6 @@ function CallTheaterDialog({
     isConference &&
     visibleParticipants.some((participant) => isSelfParticipant(participant, ownUsername));
   const showCornerSelfView = showLocalVideo && !hasSelfTile && !showRingingFullStageSelfView;
-  const canToggleCamera =
-    call.ownedByThisClient && (call.state === "connected" || isPreConnected);
-  const localVideoLayout = localVideoFrameLayout(localVideoDims);
 
   useEffect(() => {
     if (!showCornerSelfView) {
@@ -730,107 +1237,483 @@ function CallTheaterDialog({
     }
   }, [showCornerSelfView]);
 
-  return createPortal(
-    <dialog
-      ref={dialogRef}
-      className={`call-theater-dialog ${isFullscreen ? "is-fullscreen" : ""} ${chromeHidden ? "chrome-hidden" : ""}`}
+  // Self-view exact dimensions & corner-snapping coordinates inside stage (kept in sync with inline style).
+  const selfSize = computeSelfViewSize(stageSize.width, stageSize.height, localVideoDims);
+  const selfWidth = selfSize.width;
+  const selfHeight = selfSize.height;
+  const selfSnapped = cornerPosition(
+    selfCorner,
+    selfWidth,
+    selfHeight,
+    stageSize.width,
+    stageSize.height,
+    selfSize.isCompact
+      ? { top: 52, right: 12, bottom: 68, left: 12 }
+      : { top: 62, right: 16, bottom: 82, left: 16 },
+  );
+  const portraitFrame = remoteAspect.isPortrait
+    ? computePortraitStageFrame(
+        stageSize.width,
+        stageSize.height,
+        remoteAspect.ratio,
+        stageSize.width <= 720 ? 10 : 18,
+      )
+    : null;
+
+  const selfDragRef = useRef<{
+    id: number;
+    offsetX: number;
+    offsetY: number;
+    stageLeft: number;
+    stageTop: number;
+    latestLeft: number;
+    latestTop: number;
+    moved: boolean;
+  } | null>(null);
+
+  const onSelfPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if ((event.target as Element).closest("button")) return;
+    const stageEl = stageRef.current;
+    if (!stageEl) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    const rect = event.currentTarget.getBoundingClientRect();
+    const sRect = stageEl.getBoundingClientRect();
+    selfDragRef.current = {
+      id: event.pointerId,
+      offsetX: event.clientX - rect.left,
+      offsetY: event.clientY - rect.top,
+      stageLeft: sRect.left,
+      stageTop: sRect.top,
+      latestLeft: rect.left - sRect.left,
+      latestTop: rect.top - sRect.top,
+      moved: false,
+    };
+  };
+
+  const onSelfPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = selfDragRef.current;
+    if (!drag || drag.id !== event.pointerId) return;
+    const elW = selfViewRef.current?.offsetWidth ?? selfWidth;
+    const elH = selfViewRef.current?.offsetHeight ?? selfHeight;
+    const nextLeft = Math.max(
+      10,
+      Math.min(stageSize.width - elW - 10, event.clientX - drag.stageLeft - drag.offsetX),
+    );
+    const nextTop = Math.max(
+      52,
+      Math.min(stageSize.height - elH - 72, event.clientY - drag.stageTop - drag.offsetY),
+    );
+    if (!drag.moved && Math.hypot(nextLeft - drag.latestLeft, nextTop - drag.latestTop) > 4) {
+      drag.moved = true;
+    }
+    if (drag.moved) {
+      drag.latestLeft = nextLeft;
+      drag.latestTop = nextTop;
+      setSelfDragPos({ left: Math.round(nextLeft), top: Math.round(nextTop) });
+    }
+  };
+
+  const endSelfDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = selfDragRef.current;
+    if (!drag || drag.id !== event.pointerId) return;
+    selfDragRef.current = null;
+    if (drag.moved) {
+      const elW = selfViewRef.current?.offsetWidth ?? selfWidth;
+      const elH = selfViewRef.current?.offsetHeight ?? selfHeight;
+      const next = snapToNearestCorner(
+        drag.latestLeft + elW / 2,
+        drag.latestTop + elH / 2,
+        stageSize.width,
+        stageSize.height,
+      );
+      setSelfCorner(next);
+      saveCorner("self", next);
+    }
+    setSelfDragPos(null);
+  };
+
+  const confColumns = conferenceGridColumns(visibleParticipants.length || 1, stageSize.width);
+  const micSpeaking = !callState.localMuted && callState.levels.micLevel > 0.06;
+  const remoteSpeaking = !callState.speakerMuted && callState.levels.speakerLevel > 0.06;
+
+  return (
+    <section
+      ref={stageRef}
+      className={`call-stage-surface ${isFullscreen ? "is-fullscreen" : ""} ${chromeHidden ? "chrome-hidden" : ""} ${isConference ? "is-conference" : "is-direct"}`}
+      role="region"
       aria-label={t("calls.callDialogLabel", { name: peerName })}
-      onCancel={(event) => {
-        // Esc ONLY steps down Fullscreen -> Theater and NEVER hangs up or closes an active call!
-        event.preventDefault();
-        if (isFullscreen) {
-          controller.setPresentationMode("theater");
-        } else if (devicesOpen) {
-          setDevicesOpen(false);
-        } else if (drawerTab) {
-          setDrawerTab(null);
-        } else {
-          controller.setPresentationMode(call.callType === "voice" && !isConference ? "strip" : "pip");
-        }
-      }}
-      onClose={() => {
-        // Recover gracefully if the browser's CloseWatcher force-closes <dialog> on rapid Esc presses.
-        const currentMode = controller.snapshot().presentationMode;
-        if (currentMode === "theater" || currentMode === "fullscreen") {
-          controller.setPresentationMode(call.callType === "voice" && !isConference ? "strip" : "pip");
-        }
-      }}
       onPointerMove={wakeChrome}
       onPointerDown={wakeChrome}
-      onKeyDown={(event) => {
-        wakeChrome();
-        const target = event.target as HTMLElement | null;
-        const tag = target?.tagName;
-        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target?.isContentEditable) return;
-        if (event.key.toLowerCase() === "f" && !event.ctrlKey && !event.metaKey && !event.altKey) {
-          event.preventDefault();
-          toggleFullscreen();
-        }
-      }}
     >
-      <div className="call-theater-shell">
-        <header className="call-theater-header">
-          <div className="call-theater-title">
-            <span className="call-live-dot" aria-hidden="true" />
-            <div>
-              <h2>{peerName}</h2>
-              <p>
-                {call.callType === "video" ? t("calls.videoCall") : t("calls.voiceCall")}
-                {" · "}
-                {callStateLabel(call, callState.elapsedSeconds)}
-                {isConference && joinedParticipants.length > 0
-                  ? ` · ${t("calls.participantCount", { count: joinedParticipants.length })}`
-                  : ""}
-              </p>
-            </div>
-            {isPreConnectedVideo && callState.localCamera && (
-              <span className="call-preview-status-pill" role="status">
-                {t("calls.previewNotSentBadge")}
-              </span>
+      {/* Main Media Canvas (fills 100% of stage; top/bottom chrome floats above subtle edge scrims) */}
+      <div
+        className="call-stage-canvas"
+        onDoubleClick={(event) => {
+          if ((event.target as Element).closest("button, input, select, .call-self-view")) return;
+          toggleFullscreen();
+        }}
+      >
+        {isConference ? (
+          <div
+            className="call-conference-grid"
+            data-count={Math.min(9, Math.max(1, joinedParticipants.length || 1))}
+            style={{ "--conf-cols": confColumns } as CSSProperties}
+          >
+            {joinedParticipants.length === 0 ? (
+              <div className="call-tile call-tile-empty">
+                <ConversationAvatar
+                  connection={connection}
+                  account={account}
+                  username={call.groupId ?? peerId ?? ""}
+                  name={peerName}
+                />
+                <strong>{peerName}</strong>
+                <span>{callStateLabel(call, callState.elapsedSeconds)}</span>
+              </div>
+            ) : (
+              visibleParticipants.map((participant) => {
+                const isSelf = isSelfParticipant(participant, ownUsername);
+                const label = resolveName(participant.contactId);
+                const vTrack = !isSelf
+                  ? videoTrackByParticipant.get(participant.participantId)
+                  : undefined;
+                const hasFrame = !!vTrack && !!callState.remoteTrackFrames[vTrack.id];
+                const aTrackId = !isSelf
+                  ? audioTrackByParticipant.get(participant.participantId)
+                  : undefined;
+                const level = isSelf
+                  ? callState.localMuted
+                    ? 0
+                    : callState.levels.micLevel
+                  : aTrackId
+                    ? (callState.levels.trackLevels[aTrackId] ?? 0)
+                    : 0;
+                const speaking = level > 0.08;
+                const micEnabled = isSelf
+                  ? !callState.localMuted
+                  : participant.microphoneEnabled;
+                const cameraEnabled = isSelf
+                  ? callState.localCamera
+                  : participant.cameraEnabled;
+                return (
+                  <div
+                    key={participant.participantId}
+                    className={`call-tile ${isSelf ? "is-self" : ""} ${speaking ? "is-speaking" : ""}`}
+                  >
+                    {isSelf && showLocalVideo ? (
+                      <LocalVideoSurface
+                        stream={callState.localStream}
+                        subscribeJpeg={subscribeLocalJpeg}
+                        label={t("calls.selfView")}
+                      />
+                    ) : vTrack && hasFrame ? (
+                      <RemoteVideoCanvas
+                        controller={controller}
+                        trackId={vTrack.id}
+                        label={label}
+                      />
+                    ) : (
+                      <div className="call-tile-avatar">
+                        <HubAvatar
+                          connection={connection}
+                          account={account}
+                          username={participant.contactId}
+                          name={label}
+                        />
+                        {participant.membership === "invited" && (
+                          <span className="call-tile-ringing">{t("calls.invited")}</span>
+                        )}
+                      </div>
+                    )}
+                    <div className="call-tile-footer">
+                      <span className="call-tile-name">
+                        {speaking && <span className="call-live-dot" aria-hidden="true" />}
+                        {label}
+                      </span>
+                      <span className="call-tile-badges">
+                        {micEnabled === false ? (
+                          <span className="call-badge is-muted" title={t("calls.muted")}>
+                            <Icon name="mic-off" />
+                          </span>
+                        ) : micEnabled === true ? (
+                          <span className="call-badge" title={t("calls.microphoneOn")}>
+                            <Icon name="mic" />
+                          </span>
+                        ) : (
+                          <span
+                            className="call-badge is-neutral"
+                            title={t("calls.remoteStateUnknown")}
+                          >
+                            ·
+                          </span>
+                        )}
+                        {call.callType === "video" && cameraEnabled === false && (
+                          <span className="call-badge is-muted" title={t("calls.cameraOff")}>
+                            <Icon name="video-off" />
+                          </span>
+                        )}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })
             )}
           </div>
-          <div className="call-theater-top-actions">
-            {isConference && callState.capabilities.conferenceInvite && (
-              <Button
-                icon="user-plus"
-                label={t("calls.invitePeople")}
-                disabled={call.state !== "connected"}
-                onClick={onOpenInvite}
-              />
+        ) : (
+          <div
+            className={`call-direct-stage ${showRingingFullStageSelfView ? "is-ringing-self-view" : ""}`}
+          >
+            {hasSingleRemoteFrame && (
+              <div className="call-ambient-wrap" aria-hidden="true">
+                <canvas
+                  ref={ambientCanvasRef}
+                  className="call-ambient-canvas"
+                  width={32}
+                  height={32}
+                />
+              </div>
             )}
-            <Button
-              icon="people"
-              label={t("calls.participants")}
-              className={drawerTab === "roster" ? "is-active" : ""}
-              onClick={() => setDrawerTab((tab) => (tab === "roster" ? null : "roster"))}
-            />
-            {chatTargetId && (
-              <Button
-                icon="message-square"
-                label={t("calls.inCallChat")}
-                className={drawerTab === "chat" ? "is-active" : ""}
-                onClick={() => setDrawerTab((tab) => (tab === "chat" ? null : "chat"))}
-              />
+            {singleRemoteVideo && hasSingleRemoteFrame ? (
+              <div
+                className={`call-direct-media ${remoteAspect.isPortrait ? "is-portrait" : "is-landscape"}`}
+                style={
+                  portraitFrame
+                    ? { width: `${portraitFrame.width}px`, height: `${portraitFrame.height}px` }
+                    : undefined
+                }
+              >
+                <RemoteVideoCanvas
+                  controller={controller}
+                  trackId={singleRemoteVideo.id}
+                  label={peerName}
+                  className="call-remote-primary"
+                  ambientCanvasRef={ambientCanvasRef}
+                  onDimensionsChange={setRemoteDims}
+                />
+              </div>
+            ) : showRingingFullStageSelfView ? (
+              <>
+                <LocalVideoSurface
+                  stream={callState.localStream}
+                  subscribeJpeg={subscribeLocalJpeg}
+                  label={t("calls.selfView")}
+                  className="call-ringing-self-view"
+                />
+                <div className="call-ringing-overlay">
+                  {peerId ? (
+                    <HubAvatar
+                      connection={connection}
+                      account={account}
+                      username={peerId}
+                      name={peerName}
+                    />
+                  ) : (
+                    <Icon name="video" />
+                  )}
+                  <strong>{peerName}</strong>
+                  <span>{callStateLabel(call, callState.elapsedSeconds)}</span>
+                </div>
+              </>
+            ) : (
+              <div
+                className={`call-direct-placeholder ${remoteSpeaking ? "is-speaking" : ""}`}
+              >
+                <div className="call-placeholder-avatar-ring">
+                  {peerId ? (
+                    <HubAvatar
+                      connection={connection}
+                      account={account}
+                      username={peerId}
+                      name={peerName}
+                    />
+                  ) : (
+                    <Icon name="phone" />
+                  )}
+                </div>
+                <strong>{peerName}</strong>
+                <span>{callStateLabel(call, callState.elapsedSeconds)}</span>
+              </div>
             )}
-            <Button
-              icon="pip"
-              label={t("calls.minimizePip")}
-              onClick={() =>
-                controller.setPresentationMode(
-                  call.callType === "voice" && !isConference ? "strip" : "pip",
-                )
-              }
-            />
-            <Button
-              icon={isFullscreen ? "minimize" : "maximize"}
-              label={isFullscreen ? t("calls.exitFullscreen") : t("calls.enterFullscreen")}
-              onClick={toggleFullscreen}
-            />
+            {(directRemoteState.muted === true || directRemoteState.cameraEnabled === false) && (
+              <div className="call-direct-status-badges" aria-live="polite">
+                {directRemoteState.muted === true && (
+                  <span className="call-badge is-muted" title={t("calls.muted")}>
+                    <Icon name="mic-off" />
+                  </span>
+                )}
+                {call.callType === "video" && directRemoteState.cameraEnabled === false && (
+                  <span className="call-badge is-muted" title={t("calls.cameraOff")}>
+                    <Icon name="video-off" />
+                  </span>
+                )}
+                <span>{peerName}</span>
+              </div>
+            )}
           </div>
-        </header>
+        )}
+      </div>
 
-        {/* Honest banners for 18:30 cap warning, media warnings, and invite results */}
-        <div className="call-theater-notices">
+      {/* Subtle floating edge scrims */}
+      <div className="call-stage-scrim-top" aria-hidden="true" />
+      <div className="call-stage-scrim-bottom" aria-hidden="true" />
+
+      {/* Floating Top Bar */}
+      <header className="call-stage-topbar">
+        <div className="call-stage-identity-group">
+          <div className="call-stage-identity">
+            {peerId && (
+              <ConversationAvatar
+                connection={connection}
+                account={account}
+                username={peerId}
+                name={peerName}
+              />
+            )}
+            <h2 className="call-stage-name">{peerName}</h2>
+            <span className="call-stage-meta">
+              <span className="call-live-dot" aria-hidden="true" />
+              <span>{callStateLabel(call, callState.elapsedSeconds)}</span>
+              {isConference && joinedParticipants.length > 0 && (
+                <span>
+                  {" · "}
+                  {t("calls.participantCount", { count: joinedParticipants.length })}
+                </span>
+              )}
+            </span>
+          </div>
+          {isPreConnectedVideo && callState.localCamera && (
+            <span className="call-preview-status-pill" role="status">
+              {t("calls.previewNotSentBadge")}
+            </span>
+          )}
+        </div>
+
+        <div className="call-stage-top-actions">
+          {isConference && callState.capabilities.conferenceInvite && (
+            <button
+              type="button"
+              className="call-glass-btn is-icon-only"
+              aria-label={t("calls.invitePeople")}
+              title={t("calls.invitePeople")}
+              disabled={call.state !== "connected"}
+              onClick={onOpenInvite}
+            >
+              <Icon name="user-plus" />
+            </button>
+          )}
+
+          {isConference && (
+            <div ref={rosterAnchorRef} className="call-popover-anchor">
+              <button
+                type="button"
+                className={`call-glass-btn ${rosterOpen ? "is-active" : ""}`}
+                aria-label={t("calls.participants")}
+                title={t("calls.participants")}
+                aria-expanded={rosterOpen}
+                onClick={() => {
+                  setDevicesOpen(false);
+                  setRosterOpen((v) => !v);
+                }}
+              >
+                <Icon name="people" />
+                <span className="call-glass-count">
+                  {Math.max(1, joinedParticipants.length)}
+                </span>
+              </button>
+              {rosterOpen &&
+                rosterPopoverStyle &&
+                createPortal(
+                  <div
+                    ref={rosterPopoverRef}
+                    className="call-roster-popover"
+                    role="dialog"
+                    aria-label={t("calls.participants")}
+                    style={rosterPopoverStyle}
+                  >
+                    <div className="call-popover-head">
+                      <strong>{t("calls.participants")}</strong>
+                      <Button
+                        icon="close"
+                        label={t("calls.close")}
+                        onClick={() => setRosterOpen(false)}
+                      />
+                    </div>
+                    <ul className="call-roster-list">
+                      <li className="call-roster-row">
+                        <span>{t("calls.you")}</span>
+                        <span className="call-roster-status">
+                          {callState.localMuted ? t("calls.muted") : t("calls.microphoneOn")}
+                        </span>
+                      </li>
+                      {joinedParticipants
+                        .filter((p) => !isSelfParticipant(p, ownUsername))
+                        .map((p) => (
+                          <li key={p.participantId} className="call-roster-row">
+                            <span>{resolveName(p.contactId)}</span>
+                            <span className="call-roster-status">
+                              {p.membership === "invited"
+                                ? t("calls.invited")
+                                : p.microphoneEnabled === false
+                                  ? t("calls.muted")
+                                  : p.microphoneEnabled === true
+                                    ? t("calls.microphoneOn")
+                                    : t("calls.joined")}
+                            </span>
+                          </li>
+                        ))}
+                    </ul>
+                  </div>,
+                  document.body,
+                )}
+            </div>
+          )}
+
+          {canOpenChat && (
+            <button
+              type="button"
+              className={`call-glass-btn ${splitChatOpen ? "is-active" : ""}`}
+              aria-label={t("calls.inCallChat")}
+              aria-pressed={splitChatOpen}
+              title={t("calls.inCallChat")}
+              onClick={onToggleSplitChat}
+            >
+              <Icon name="message-square" />
+              <span className="call-glass-label">{t("calls.inCallChat")}</span>
+              {chatUnread && !splitChatOpen && (
+                <span className="call-unread-pip" aria-hidden="true" />
+              )}
+            </button>
+          )}
+
+          <button
+            type="button"
+            className="call-glass-btn"
+            aria-label={t("calls.popOut")}
+            title={t("calls.popOut")}
+            onClick={popOut}
+          >
+            <Icon name="pip" />
+            <span className="call-glass-label">{t("calls.popOut")}</span>
+          </button>
+
+          <button
+            type="button"
+            className="call-glass-btn is-icon-only"
+            aria-label={isFullscreen ? t("calls.exitFullscreen") : t("calls.enterFullscreen")}
+            title={isFullscreen ? t("calls.exitFullscreen") : t("calls.enterFullscreen")}
+            onClick={toggleFullscreen}
+          >
+            <Icon name={isFullscreen ? "minimize" : "maximize"} />
+          </button>
+        </div>
+      </header>
+
+      {/* Honest floating banners for 18:30 cap warning, media warnings, and invite results */}
+      {(callState.capWarning ||
+        callState.mediaWarning ||
+        callState.lastError ||
+        callState.invitationResults) && (
+        <div className="call-stage-notices">
           {callState.capWarning && (
             <Notice tone="neutral">
               <NoticeTitle>{t("calls.capWarningTitle")}</NoticeTitle>
@@ -876,375 +1759,132 @@ function CallTheaterDialog({
             </Notice>
           )}
         </div>
+      )}
 
-        <div className="call-theater-body">
-          <div className={`call-stage ${isConference ? "is-conference" : "is-direct"}`}>
-            {isConference ? (
-              <div
-                className="call-conference-grid"
-                data-count={Math.min(9, Math.max(1, joinedParticipants.length || 1))}
-              >
-                {joinedParticipants.length === 0 ? (
-                  <div className="call-tile call-tile-empty">
-                    <ConversationAvatar
-                      connection={connection}
-                      account={account}
-                      username={call.groupId ?? peerId ?? ""}
-                      name={peerName}
-                    />
-                    <strong>{peerName}</strong>
-                    <span>{callStateLabel(call, callState.elapsedSeconds)}</span>
-                  </div>
-                ) : (
-                  visibleParticipants.map((participant) => {
-                    const isSelf = isSelfParticipant(participant, ownUsername);
-                    const label = resolveName(participant.contactId);
-                    const vTrack = !isSelf
-                      ? videoTrackByParticipant.get(participant.participantId)
-                      : undefined;
-                    const hasFrame = !!vTrack && !!callState.remoteTrackFrames[vTrack.id];
-                    const aTrackId = !isSelf
-                      ? audioTrackByParticipant.get(participant.participantId)
-                      : undefined;
-                    const level = isSelf
-                      ? callState.localMuted
-                        ? 0
-                        : callState.levels.micLevel
-                      : aTrackId
-                        ? (callState.levels.trackLevels[aTrackId] ?? 0)
-                        : 0;
-                    const speaking = level > 0.08;
-                    const micEnabled = isSelf
-                      ? !callState.localMuted
-                      : participant.microphoneEnabled;
-                    const cameraEnabled = isSelf
-                      ? callState.localCamera
-                      : participant.cameraEnabled;
-                    return (
-                      <div
-                        key={participant.participantId}
-                        className={`call-tile ${isSelf ? "is-self" : ""} ${speaking ? "is-speaking" : ""}`}
-                      >
-                        {isSelf && showLocalVideo ? (
-                          <LocalVideoSurface
-                            stream={callState.localStream}
-                            subscribeJpeg={subscribeLocalJpeg}
-                            label={t("calls.selfView")}
-                          />
-                        ) : vTrack && hasFrame ? (
-                          <RemoteVideoCanvas
-                            controller={controller}
-                            trackId={vTrack.id}
-                            label={label}
-                          />
-                        ) : (
-                          <div className="call-tile-avatar">
-                            <HubAvatar
-                              connection={connection}
-                              account={account}
-                              username={participant.contactId}
-                              name={label}
-                            />
-                          </div>
-                        )}
-                        <div className="call-tile-footer">
-                          <span className="call-tile-name">{label}</span>
-                          <span className="call-tile-badges">
-                            {participant.membership === "invited" && (
-                              <span className="call-chip">{t("calls.invited")}</span>
-                            )}
-                            {micEnabled === false ? (
-                              <span className="call-badge is-muted" title={t("calls.muted")}>
-                                <Icon name="mic-off" />
-                              </span>
-                            ) : micEnabled === true ? (
-                              <span className="call-badge" title={t("calls.microphoneOn")}>
-                                <Icon name="mic" />
-                              </span>
-                            ) : (
-                              <span
-                                className="call-badge is-neutral"
-                                title={t("calls.remoteStateUnknown")}
-                              >
-                                ·
-                              </span>
-                            )}
-                            {call.callType === "video" && cameraEnabled === false && (
-                              <span className="call-badge is-muted" title={t("calls.cameraOff")}>
-                                <Icon name="video-off" />
-                              </span>
-                            )}
-                          </span>
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            ) : (
-              <div
-                className={`call-direct-stage ${showRingingFullStageSelfView ? "is-ringing-self-view" : ""}`}
-              >
-                {singleRemoteVideo && callState.remoteTrackFrames[singleRemoteVideo.id] ? (
-                  <RemoteVideoCanvas
-                    controller={controller}
-                    trackId={singleRemoteVideo.id}
-                    label={peerName}
-                    className="call-remote-primary"
-                  />
-                ) : showRingingFullStageSelfView ? (
-                  <>
-                    <LocalVideoSurface
-                      stream={callState.localStream}
-                      subscribeJpeg={subscribeLocalJpeg}
-                      label={t("calls.selfView")}
-                      className="call-ringing-self-view"
-                    />
-                    <div className="call-ringing-overlay">
-                      {peerId ? (
-                        <HubAvatar
-                          connection={connection}
-                          account={account}
-                          username={peerId}
-                          name={peerName}
-                        />
-                      ) : (
-                        <Icon name="video" />
-                      )}
-                      <strong>{peerName}</strong>
-                      <span>{callStateLabel(call, callState.elapsedSeconds)}</span>
-                    </div>
-                  </>
-                ) : (
-                  <div className="call-direct-placeholder">
-                    {peerId ? (
-                      <HubAvatar
-                        connection={connection}
-                        account={account}
-                        username={peerId}
-                        name={peerName}
-                      />
-                    ) : (
-                      <Icon name="phone" />
-                    )}
-                    <strong>{peerName}</strong>
-                    <span>{callStateLabel(call, callState.elapsedSeconds)}</span>
-                  </div>
-                )}
-                {(directRemoteState.muted === true || directRemoteState.cameraEnabled === false) && (
-                  <div className="call-direct-status-badges" aria-live="polite">
-                    {directRemoteState.muted === true && (
-                      <span className="call-badge is-muted" title={t("calls.muted")}>
-                        <Icon name="mic-off" />
-                      </span>
-                    )}
-                    {call.callType === "video" && directRemoteState.cameraEnabled === false && (
-                      <span className="call-badge is-muted" title={t("calls.cameraOff")}>
-                        <Icon name="video-off" />
-                      </span>
-                    )}
-                    <span>{peerName}</span>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Self-view corner tile once a local video stream or first JPEG frame is available,
-                unless the local participant already has a visible conference grid tile. */}
-            {showCornerSelfView && (
-              <div
-                className={`call-self-view ${localVideoLayout.isPortrait ? "is-portrait" : ""}`}
-                style={
-                  localVideoLayout.aspectRatio
-                    ? { aspectRatio: localVideoLayout.aspectRatio }
-                    : undefined
-                }
-                aria-label={t("calls.selfView")}
-              >
-                <LocalVideoSurface
-                  stream={callState.localStream}
-                  subscribeJpeg={subscribeLocalJpeg}
-                  label={t("calls.selfView")}
-                  onDimensionsChange={setLocalVideoDims}
-                />
-                <span className="call-self-label">{t("calls.you")}</span>
-              </div>
-            )}
-          </div>
-
-          {/* Translucent slide-over Chat or Roster drawer */}
-          {drawerTab && (
-            <aside
-              className="call-side-drawer"
-              aria-label={
-                drawerTab === "roster" ? t("calls.participants") : t("calls.inCallChat")
-              }
-            >
-              <div className="call-drawer-head">
-                <strong>
-                  {drawerTab === "roster" ? t("calls.participants") : t("calls.inCallChat")}
-                </strong>
-                <Button
-                  icon="close"
-                  label={t("calls.close")}
-                  onClick={() => setDrawerTab(null)}
-                />
-              </div>
-              {drawerTab === "roster" ? (
-                <ul className="call-roster-list">
-                  <li className="call-roster-row">
-                    <span>{t("calls.you")}</span>
-                    <span className="call-roster-status">
-                      {callState.localMuted ? t("calls.muted") : t("calls.microphoneOn")}
-                    </span>
-                  </li>
-                  {!isConference && joinedParticipants.length === 0 && (
-                    <li className="call-roster-row">
-                      <span>{peerName}</span>
-                      <span className="call-roster-status">
-                        {directRemoteState.muted === true
-                          ? t("calls.muted")
-                          : directRemoteState.muted === false
-                            ? t("calls.microphoneOn")
-                            : t("calls.joined")}
-                      </span>
-                    </li>
-                  )}
-                  {joinedParticipants
-                    .filter((p) => !isSelfParticipant(p, ownUsername))
-                    .map((p) => (
-                    <li key={p.participantId} className="call-roster-row">
-                      <span>{resolveName(p.contactId)}</span>
-                      <span className="call-roster-status">
-                        {p.membership === "invited"
-                          ? t("calls.invited")
-                          : p.microphoneEnabled === false
-                            ? t("calls.muted")
-                            : p.microphoneEnabled === true
-                              ? t("calls.microphoneOn")
-                              : t("calls.joined")}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <div className="call-drawer-chat">
-                  <div className="call-drawer-messages">
-                    {!chatMatchesSelected ? (
-                      <p className="call-drawer-empty">{t("calls.openChatToMessage")}</p>
-                    ) : recentMessages.length === 0 ? (
-                      <p className="call-drawer-empty">{t("calls.noRecentMessages")}</p>
-                    ) : (
-                      recentMessages.map((msg) => (
-                        <div
-                          key={msg.id}
-                          className={`call-drawer-msg ${msg.direction === "outgoing" ? "is-own" : ""}`}
-                        >
-                          <small>
-                            {msg.direction === "outgoing"
-                              ? t("calls.you")
-                              : resolveName(msg.senderId ?? "")}
-                          </small>
-                          <p>{msg.body || t("calls.mediaMessage")}</p>
-                        </div>
-                      ))
-                    )}
-                  </div>
-                  {quickError && (
-                    <p className="call-drawer-error" role="alert">
-                      {t("calls.inCallMessageFailed")}
-                    </p>
-                  )}
-                  {chatMatchesSelected && (
-                    <form
-                      className="call-drawer-composer"
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        void sendQuickReply();
-                      }}
-                    >
-                      <input
-                        aria-label={t("calls.sendInCallMessage")}
-                        placeholder={t("calls.sendInCallMessage")}
-                        disabled={quickSending}
-                        value={quickDraft}
-                        onChange={(e) => {
-                          setQuickError(false);
-                          setQuickDraft(e.target.value);
-                        }}
-                      />
-                      <button type="submit" disabled={!quickDraft.trim() || quickSending}>
-                        <Icon name="send" />
-                      </button>
-                    </form>
-                  )}
-                </div>
-              )}
-            </aside>
-          )}
+      {/* Draggable, corner-snapping, hideable self-view */}
+      {showCornerSelfView && !selfHidden && (
+        <div
+          ref={selfViewRef}
+          className={`call-self-view ${selfSize.isPortrait ? "is-portrait" : ""} ${selfSize.isCompact ? "is-compact" : ""} ${selfDragPos ? "is-dragging" : ""}`}
+          style={{
+            left: `${selfDragPos?.left ?? selfSnapped.left}px`,
+            top: `${selfDragPos?.top ?? selfSnapped.top}px`,
+            width: `${selfWidth}px`,
+            height: `${selfHeight}px`,
+          }}
+          aria-label={t("calls.selfView")}
+          onPointerDown={onSelfPointerDown}
+          onPointerMove={onSelfPointerMove}
+          onPointerUp={endSelfDrag}
+          onPointerCancel={endSelfDrag}
+          onLostPointerCapture={() => {
+            selfDragRef.current = null;
+            setSelfDragPos(null);
+          }}
+        >
+          <LocalVideoSurface
+            stream={callState.localStream}
+            subscribeJpeg={subscribeLocalJpeg}
+            label={t("calls.selfView")}
+            onDimensionsChange={setLocalVideoDims}
+          />
+          <button
+            type="button"
+            className="call-self-hide"
+            aria-label={t("calls.hideSelfView")}
+            title={t("calls.hideSelfView")}
+            onClick={() => setSelfHidden(true)}
+          >
+            <Icon name="close" />
+          </button>
+          <span className="call-self-label">
+            {callState.localMuted ? `${t("calls.you")} · ${t("calls.muted")}` : t("calls.you")}
+          </span>
         </div>
+      )}
 
-        {/* Bottom control bar */}
-        <footer className="call-theater-controls">
-          <div className="call-controls-group">
+      {showCornerSelfView && selfHidden && (
+        <button
+          type="button"
+          className="call-self-restore"
+          onClick={() => setSelfHidden(false)}
+        >
+          <Icon name="eye" />
+          <span>{t("calls.showSelfView")}</span>
+        </button>
+      )}
+
+      {/* Floating Bottom Control Capsule */}
+      <footer className="call-stage-dock-wrap">
+        <div className="call-stage-dock" role="toolbar" aria-label={t("calls.callControls")}>
+          <button
+            type="button"
+            className={`call-dock-btn ${callState.localMuted ? "is-off" : ""} ${micSpeaking ? "is-speaking" : ""}`}
+            aria-label={callState.localMuted ? t("calls.unmute") : t("calls.mute")}
+            title={callState.localMuted ? t("calls.unmute") : t("calls.mute")}
+            aria-pressed={callState.localMuted}
+            onClick={() => void controller.toggleMute()}
+          >
+            <Icon name={callState.localMuted ? "mic-off" : "mic"} />
+          </button>
+
+          {call.callType === "video" && (
             <button
               type="button"
-              className={`call-control-btn ${callState.localMuted ? "is-off" : ""}`}
-              aria-pressed={callState.localMuted}
-              onClick={() => void controller.toggleMute()}
+              className={`call-dock-btn ${!callState.localCamera ? "is-off" : ""}`}
+              aria-label={callState.localCamera ? t("calls.cameraOn") : t("calls.cameraOff")}
+              aria-pressed={callState.localCamera}
+              disabled={!canToggleCamera}
+              title={
+                !canToggleCamera && call.state !== "ending"
+                  ? t("calls.cameraToggleWaitConnected")
+                  : callState.localCamera
+                    ? t("calls.cameraOn")
+                    : t("calls.cameraOff")
+              }
+              onClick={() => void controller.toggleCamera()}
             >
-              <Icon name={callState.localMuted ? "mic-off" : "mic"} />
-              <span>{callState.localMuted ? t("calls.unmute") : t("calls.mute")}</span>
+              <Icon name={callState.localCamera ? "video" : "video-off"} />
             </button>
+          )}
 
-            {call.callType === "video" && (
-              <button
-                type="button"
-                className={`call-control-btn ${!callState.localCamera ? "is-off" : ""}`}
-                aria-pressed={callState.localCamera}
-                disabled={!canToggleCamera}
-                title={
-                  !canToggleCamera && call.state !== "ending"
-                    ? t("calls.cameraToggleWaitConnected")
-                    : undefined
-                }
-                onClick={() => void controller.toggleCamera()}
-              >
-                <Icon name={callState.localCamera ? "video" : "video-off"} />
-                <span>{callState.localCamera ? t("calls.cameraOn") : t("calls.cameraOff")}</span>
-              </button>
-            )}
+          <button
+            type="button"
+            className={`call-dock-btn ${callState.speakerMuted ? "is-off" : ""}`}
+            aria-label={callState.speakerMuted ? t("calls.unmuteSpeaker") : t("calls.muteSpeaker")}
+            title={callState.speakerMuted ? t("calls.speakerOff") : t("calls.speaker")}
+            aria-pressed={callState.speakerMuted}
+            onClick={() => controller.toggleSpeakerMuted()}
+          >
+            <Icon name={callState.speakerMuted ? "volume-off" : "volume"} />
+          </button>
 
+          <div ref={devicesAnchorRef} className="call-devices-anchor">
             <button
               type="button"
-              className={`call-control-btn ${callState.speakerMuted ? "is-off" : ""}`}
-              aria-pressed={callState.speakerMuted}
-              onClick={() => controller.toggleSpeakerMuted()}
+              className={`call-dock-btn ${devicesOpen ? "is-active" : ""}`}
+              aria-label={t("calls.devices")}
+              title={t("calls.devices")}
+              aria-expanded={devicesOpen}
+              onClick={() => {
+                setRosterOpen(false);
+                const next = !devicesOpen;
+                setDevicesOpen(next);
+                if (next) void controller.refreshDevices();
+              }}
             >
-              <Icon name={callState.speakerMuted ? "volume-off" : "volume"} />
-              <span>{callState.speakerMuted ? t("calls.speakerOff") : t("calls.speaker")}</span>
+              <Icon name="sliders" />
             </button>
 
-            <div className="call-devices-anchor">
-              <button
-                type="button"
-                className={`call-control-btn ${devicesOpen ? "is-active" : ""}`}
-                aria-expanded={devicesOpen}
-                onClick={() => {
-                  const next = !devicesOpen;
-                  setDevicesOpen(next);
-                  if (next) void controller.refreshDevices();
-                }}
-              >
-                <Icon name="sliders" />
-                <span>{t("calls.devices")}</span>
-              </button>
-
-              {devicesOpen && (
+            {devicesOpen &&
+              devicesPopoverStyle &&
+              createPortal(
                 <div
+                  ref={devicesPopoverRef}
                   className="call-devices-popover"
                   role="dialog"
                   aria-label={t("calls.audioVideoDevices")}
+                  style={devicesPopoverStyle}
                 >
                   <div className="call-device-meters">
                     <div>
@@ -1321,24 +1961,26 @@ function CallTheaterDialog({
                       </select>
                     </label>
                   )}
-                </div>
+                </div>,
+                document.body,
               )}
-            </div>
-
-            <button
-              type="button"
-              className="call-control-btn call-control-hangup"
-              disabled={callState.actionPending}
-              onClick={() => void controller.hangupOrCancel()}
-            >
-              <Icon name="phone-off" />
-              <span>{isCancellableCall(call) ? t("calls.cancelCall") : t("calls.hangUp")}</span>
-            </button>
           </div>
-        </footer>
-      </div>
-    </dialog>,
-    document.body,
+
+          <span className="call-dock-sep" aria-hidden="true" />
+
+          <button
+            type="button"
+            className="call-dock-hangup"
+            aria-label={isCancellableCall(call) ? t("calls.cancelCall") : t("calls.hangUp")}
+            title={isCancellableCall(call) ? t("calls.cancelCall") : t("calls.hangUp")}
+            disabled={callState.actionPending}
+            onClick={() => void controller.hangupOrCancel()}
+          >
+            <Icon name="phone-off" />
+          </button>
+        </div>
+      </footer>
+    </section>
   );
 }
 
@@ -1375,7 +2017,7 @@ export function CallInlineBanners({
   const peerId = ownedCall?.groupId ?? callState.activePeerId;
   const peerName = peerId ? resolveName(peerId) : t("calls.activeCallFallback");
 
-  const isTheaterOpen =
+  const isStageOpen =
     !!ownedCall &&
     (callState.presentationMode === "theater" || callState.presentationMode === "fullscreen");
 
@@ -1398,7 +2040,7 @@ export function CallInlineBanners({
         </div>
       )}
 
-      {!isTheaterOpen && callState.capWarning && ownedCall && (
+      {!isStageOpen && callState.capWarning && ownedCall && (
         <div className="call-passive-banner">
           <Notice tone="neutral">
             <NoticeTitle>{t("calls.capWarningTitle")}</NoticeTitle>
@@ -1407,7 +2049,7 @@ export function CallInlineBanners({
         </div>
       )}
 
-      {!isTheaterOpen && (callState.mediaWarning || callState.lastError) && (
+      {!isStageOpen && (callState.mediaWarning || callState.lastError) && (
         <div className="call-passive-banner">
           <Notice tone="error">
             <NoticeDescription>
@@ -1461,8 +2103,8 @@ export function CallInlineBanners({
 
 /**
  * Portal/overlay call chrome mounted at the shell level so incoming offers,
- * floating PiP, Theater/Fullscreen dialogs, and group pickers stay available
- * across mobile chat lists, contacts, and conversations.
+ * floating popped-out video, and group pickers stay available across mobile
+ * chat lists, contacts, and conversations.
  */
 export function CallWorkspaceChrome({
   connection,
@@ -1471,6 +2113,8 @@ export function CallWorkspaceChrome({
   resolveName,
   groupPicker,
   onCloseGroupPicker,
+  inviteOpen,
+  onCloseInvite,
 }: {
   connection: Connection;
   account: string;
@@ -1478,17 +2122,17 @@ export function CallWorkspaceChrome({
   resolveName: (id: string) => string;
   groupPicker: { groupId: string; groupName: string; callType: "voice" | "video" } | null;
   onCloseGroupPicker: () => void;
+  inviteOpen: boolean;
+  onCloseInvite: () => void;
 }) {
   const callState = useSyncExternalStore(controller.subscribe, controller.snapshot);
-  const [inviteOpen, setInviteOpen] = useState(false);
-
   const ownedCall = callState.currentCall?.ownedByThisClient ? callState.currentCall : null;
 
   useEffect(() => {
     if (!ownedCall || ownedCall.kind !== "conference") {
-      setInviteOpen(false);
+      onCloseInvite();
     }
-  }, [ownedCall?.callId, ownedCall?.kind]);
+  }, [ownedCall?.callId, ownedCall?.kind, onCloseInvite]);
 
   const peerId = ownedCall?.groupId ?? callState.activePeerId;
   const peerName = peerId ? resolveName(peerId) : t("calls.activeCallFallback");
@@ -1505,28 +2149,16 @@ export function CallWorkspaceChrome({
     <>
       {ownedCall && callState.presentationMode === "pip" && (
         <CallPipCard
+          connection={connection}
+          account={account}
           controller={controller}
           call={ownedCall}
           peerName={peerName}
+          peerId={peerId}
           primaryVideoTrack={primaryVideoTrack}
           elapsedSeconds={callState.elapsedSeconds}
         />
       )}
-
-      {ownedCall &&
-        (callState.presentationMode === "theater" ||
-          callState.presentationMode === "fullscreen") && (
-          <CallTheaterDialog
-            connection={connection}
-            account={account}
-            controller={controller}
-            call={ownedCall}
-            peerName={peerName}
-            peerId={peerId}
-            resolveName={resolveName}
-            onOpenInvite={() => setInviteOpen(true)}
-          />
-        )}
 
       <CallIncomingToast
         connection={connection}
@@ -1571,9 +2203,9 @@ export function CallWorkspaceChrome({
           excludeIds={(ownedCall.participants ?? [])
             .filter((p) => p.membership !== "left")
             .map((p) => p.contactId)}
-          onClose={() => setInviteOpen(false)}
+          onClose={onCloseInvite}
           onSubmit={({ invitees }) => {
-            setInviteOpen(false);
+            onCloseInvite();
             void controller.inviteMembers(invitees);
           }}
         />
