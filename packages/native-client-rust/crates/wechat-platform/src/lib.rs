@@ -374,26 +374,16 @@ pub fn publish_directory(source: &Path, destination: &Path) -> io::Result<()> {
     {
         let a = std::ffi::CString::new(path_bytes(source))?;
         let b = std::ffi::CString::new(path_bytes(destination))?;
-        #[cfg(all(target_os = "linux", not(target_env = "musl")))]
-        let result = unsafe {
-            libc::renameat2(
-                libc::AT_FDCWD,
-                a.as_ptr(),
-                libc::AT_FDCWD,
-                b.as_ptr(),
-                libc::RENAME_NOREPLACE,
-            )
-        };
-        // Rust 1.93.1 bundles musl 1.2.5, which has no renameat2 wrapper.
-        #[cfg(all(target_os = "linux", target_env = "musl"))]
+        // musl <= 1.2.5 omits the renameat2 libc wrapper even though libc declares it.
+        #[cfg(target_os = "linux")]
         let result = unsafe {
             libc::syscall(
                 libc::SYS_renameat2,
-                libc::AT_FDCWD,
+                libc::c_long::from(libc::AT_FDCWD),
                 a.as_ptr(),
-                libc::AT_FDCWD,
+                libc::c_long::from(libc::AT_FDCWD),
                 b.as_ptr(),
-                libc::RENAME_NOREPLACE,
+                libc::c_ulong::from(libc::RENAME_NOREPLACE),
             )
         };
         #[cfg(target_os = "macos")]
