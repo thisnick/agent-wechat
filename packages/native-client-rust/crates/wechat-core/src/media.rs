@@ -3065,7 +3065,7 @@ fn profile_error_variant_code(error: &wechat_profile::ProfileError) -> &'static 
         ProfileError::SnapshotRequired => "profile_snapshot_required",
         ProfileError::ParallelSnapshotUnavailable => "profile_snapshot_unavailable",
         ProfileError::SourceChanged => "profile_source_changed",
-        ProfileError::UnsupportedFile => "profile_unsupported_file",
+        ProfileError::UnsupportedFile => "profile_file_unsupported",
         ProfileError::ResourceLimit => "profile_resource_limit",
         ProfileError::KeysMissing => "profile_keys_missing",
         ProfileError::InsecureKeysFile => "profile_keys_insecure",
@@ -3075,7 +3075,7 @@ fn profile_error_variant_code(error: &wechat_profile::ProfileError) -> &'static 
         ProfileError::KeyMismatch(_) => "profile_key_mismatch",
         ProfileError::DatabaseOpen(_) => "profile_database_open_failed",
         ProfileError::SqlcipherUnavailable => "profile_sqlcipher_unavailable",
-        ProfileError::UnsupportedSchema(_) => "profile_unsupported_schema",
+        ProfileError::UnsupportedSchema(_) => "profile_schema_unsupported",
         ProfileError::WritesUnsupported => "profile_writes_unsupported",
         ProfileError::InvalidCursor => "profile_invalid_cursor",
         ProfileError::CursorExpired => "profile_cursor_expired",
@@ -5872,6 +5872,46 @@ mod tests {
         assert_eq!(
             classified_chain_codes(&wrapped),
             vec!["sticker_cache_unreadable", "profile_database_failed"]
+        );
+
+        // 5. Unsupported profile schema/file/write variants keep job state "unsupported".
+        make_job("saved-unsupported-schema");
+        let schema_err = anyhow::Error::new(wechat_profile::ProfileError::UnsupportedSchema(
+            "emoticon/emoticon.db".into(),
+        ));
+        let schema_reason = classify_error(&schema_err);
+        assert_eq!(schema_reason, "profile_schema_unsupported");
+        core.record_media_failure_diagnostics("one", "saved-unsupported-schema", &schema_err)
+            .unwrap();
+        core.fail_media_job("one", "saved-unsupported-schema", &schema_reason)
+            .unwrap();
+        let saved_schema = core
+            .store
+            .media_job("one", "saved-unsupported-schema")
+            .unwrap();
+        assert_eq!(saved_schema.state, "unsupported");
+        assert_eq!(
+            saved_schema.error_code.as_deref(),
+            Some("profile_schema_unsupported")
+        );
+        assert_eq!(
+            saved_schema.data["result"]["profileFailure"],
+            json!({
+                "code": "profile_schema_unsupported",
+                "database": "emoticon/emoticon.db"
+            })
+        );
+        assert_eq!(
+            classify_error(&anyhow::Error::new(
+                wechat_profile::ProfileError::UnsupportedFile
+            )),
+            "profile_file_unsupported"
+        );
+        assert_eq!(
+            classify_error(&anyhow::Error::new(
+                wechat_profile::ProfileError::WritesUnsupported
+            )),
+            "profile_writes_unsupported"
         );
     }
     // Large metadata with a tiny sealed fixture keeps admission tests from
