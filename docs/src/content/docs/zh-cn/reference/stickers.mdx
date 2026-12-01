@@ -1,7 +1,7 @@
 ---
 title: 表情 API
 description: 我的表情、准备内容、官方表情包、媒体获取与发送。
-sourceHash: 519d643649aa
+sourceHash: "583c021780ad"
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -23,7 +23,7 @@ import { Aside } from '@astrojs/starlight/components';
 | `/sticker-downloads` | POST：“我的表情”使用 `stickerId`，整个表情包使用 `packId`，表情包中的单个表情则同时使用两者；`assetId` 获取已公布的图标/封面/缩略图 |
 | `/sticker-syncs` | POST `{"scope":"saved"}`、`"added"` 或 `"all"` |
 
-读取元数据和媒体以及下载使用 `media` 权限范围。修改“我的表情”、成员关系和同步提交使用 `send` 权限范围。上传、任务、媒体内容、发送和事件复用普通 API 资源。发送表情时可能会获取缺失的标准 GIF；已有的其他格式“我的表情”缓存会被保留。
+读取元数据和媒体以及下载使用 `media` 权限范围。修改“我的表情”、成员关系和同步提交使用 `send` 权限范围。上传、任务、媒体内容、发送和事件复用普通 API 资源。若“我的表情”中的表情没有受支持的已缓存原图，发送时可以从其 CDN 地址获取原图。
 
 ## 准备、预览与保存 \{#prepare-review-and-save}
 
@@ -59,7 +59,7 @@ PATCH 和 DELETE 需要在 `If-Match` 中提供加引号的集合 revision。使
 {"kind":"sticker","threadId":"CHAT_ID","source":{"kind":"pack","packId":"PACK_ID","stickerId":"STICKER_ID"}}
 ```
 
-“我的表情”使用 `{"kind":"saved","stickerId":"STICKER_ID"}`；直接发送已准备的内容使用 `{"kind":"prepared","preparationId":"PREPARATION_ID"}`。发送不会将表情加入“我的表情”。已有的所选项需要可用的原图，并会在提交前重新校验。
+“我的表情”使用 `{"kind":"saved","stickerId":"STICKER_ID"}`；直接发送已准备的内容使用 `{"kind":"prepared","preparationId":"PREPARATION_ID"}`。发送不会将表情加入“我的表情”。发送前会重新校验原图，并保留 GIF、PNG、JPEG 和 WXGF 字节的原始格式。
 
 监听 `sticker-collections.changed` 并刷新受影响的视图。Daemon 会协调受支持的推送通知并重新连接；客户端无需持续轮询列表。
 
