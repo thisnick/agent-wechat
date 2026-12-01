@@ -27,7 +27,7 @@ field wechat_media::PreparedStickerImage::preview | alloc::vec::Vec<u8> | PNG co
 field wechat_media::PreparedStickerImage::transformations | alloc::vec::Vec<alloc::string::String> | Changes applied to the input; empty means original GIF bytes were retained.
 field wechat_media::StickerArchive::icon | alloc::vec::Vec<u8> | Independent package icon.
 field wechat_media::StickerArchive::items | alloc::vec::Vec<wechat_media::sticker_archive::StickerArchiveItem> | Complete paired content in numeric order.
-field wechat_media::StickerArchiveItem::file_type | i64 | Native file type: PNG 1, GIF 2 or JPEG 3.
+field wechat_media::StickerArchiveItem::file_type | i64 | Native file type: PNG 1, GIF 2 or JPEG 3. WXGF uses 0 to mark an unverified profile mapping.
 field wechat_media::StickerArchiveItem::id | alloc::string::String | Original content MD5, checked against the supplied detail list.
 field wechat_media::StickerArchiveItem::ordinal | u32 | One-based ordinal parsed from the numeric archive filename.
 field wechat_media::StickerArchiveItem::original | alloc::vec::Vec<u8> | Verified original bytes, with their original format preserved.

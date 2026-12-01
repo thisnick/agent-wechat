@@ -1,5 +1,16 @@
 //! Verified Saved media indexes point to canonical official cache files.
 use super::*;
+
+pub(super) fn sticker_extension(content_type: &str) -> Option<&'static str> {
+    match content_type {
+        "image/gif" => Some("gif"),
+        "image/png" => Some("png"),
+        "image/jpeg" => Some("jpg"),
+        "image/x-wxgf" => Some("wxgf"),
+        _ => None,
+    }
+}
+
 impl Core {
     /// Acquire an advertised pack preview through the ordinary download worker.
     /// This accepts only daemon-issued preview assets and never adds membership.
@@ -119,14 +130,13 @@ impl Core {
                 asset.byte_length = Some(bytes.len() as u64);
                 asset.sha256 = Some(digest(&bytes));
                 asset.animation_frames = Some(inspected.frames);
-                let extension = match inspected.content_type.as_str() {
-                    "image/gif" => "gif",
-                    "image/png" => "png",
-                    "image/jpeg" => "jpg",
-                    "image/webp" => "webp",
-                    "image/x-wxgf" => "wxgf",
-                    _ => "bin",
-                };
+                let extension = sticker_extension(&inspected.content_type).unwrap_or(
+                    if inspected.content_type == "image/webp" {
+                        "webp"
+                    } else {
+                        "bin"
+                    },
+                );
                 asset.filename = Some(format!("{id}.{extension}"));
                 asset.retryable = false;
                 asset.content_url =

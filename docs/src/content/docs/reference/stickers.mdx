@@ -26,8 +26,8 @@ they do not start acquisition or change account membership.
 
 Metadata/media reads and downloads use `media` scope. Saved mutations,
 membership and sync submissions use `send` scope. Uploads, jobs, media-content,
-sends and events reuse the ordinary API resources. A sticker send may acquire
-a missing canonical GIF; it preserves an existing alternate-format Saved cache.
+sends and events reuse the ordinary API resources. When a Saved sticker has no
+supported cached original, a send can acquire the original from its CDN URL.
 
 ## Prepare, review and save
 
@@ -85,8 +85,8 @@ POST `/sends` with the normal send idempotency header:
 
 Saved uses `{"kind":"saved","stickerId":"STICKER_ID"}`; direct prepared sends
 use `{"kind":"prepared","preparationId":"PREPARATION_ID"}`. Sending does not
-add Saved membership. Existing selections need an available original and are
-revalidated before submission.
+add Saved membership. Sends revalidate the original before submission and keep
+GIF, PNG, JPEG and WXGF bytes in their original format.
 
 Listen for `sticker-collections.changed` and refresh the affected view. The daemon
 reconciles supported push notifications and reconnects; clients do not need
@@ -95,7 +95,9 @@ continuous list polling.
 <Aside type="note" title="Good to know">
 Membership removal deletes the account's link to a product, not the product or
 chat history. Catalog coverage never establishes membership. Unadded acquisitions
-are temporary. Prepared outputs expire after 24 hours unless a pending operation
-still needs them. Official profiles hold settled state; existing operational
-storage holds jobs and recovery inputs without a new sticker schema.
+are temporary. Acquisitions containing WXGF originals also use temporary
+storage for added packs. Their job reports `profileWriteback: blocked` while
+the original and its still preview are available. Prepared outputs expire
+after 24 hours unless a pending operation still needs them. Official profiles
+hold settled state. Existing operational storage holds jobs and recovery inputs.
 </Aside>

@@ -6,7 +6,7 @@ use anyhow::{ensure, Context, Result};
 pub const STICKER_SEND_CHUNK: usize = 8192;
 /// Journaled request identity and bytes, shared by the probe and all continuations.
 pub struct StickerSendChunk<'a> {
-    /// Lowercase original GIF MD5.
+    /// Lowercase MD5 of the submitted sticker bytes.
     pub id: &'a str,
     /// Intended chat identity.
     pub recipient: &'a str,
@@ -19,7 +19,7 @@ pub struct StickerSendChunk<'a> {
     /// Initial empty probe; only valid at offset zero.
     pub probe: bool,
 }
-/// Encode a type-2 send after the caller validates the complete GIF and MD5.
+/// Encode a type-2 send after the caller validates the complete sticker and MD5.
 /// Field4 is a nested buffer, not raw bytes; no source rehash occurs per chunk.
 pub fn sticker_send_request(state: &AccountState, chunk: &StickerSendChunk<'_>) -> Result<Vec<u8>> {
     sticker_send_body(

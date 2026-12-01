@@ -30,10 +30,10 @@ pub(crate) fn public_ip(ip: IpAddr) -> bool {
     }
 }
 /// Tencent CDN hosts accepted for received sticker downloads regardless of path: the SNS
-/// storage hosts (overseas, Hong Kong and mainland names) and the `wxapp` sticker hosts with
-/// their thumbnail and `.com.cn` names. Each appears in the official client's approved CDN
-/// host list. Callers must use `validate_sticker_url` for the full policy, which also accepts
-/// some hosts on one sticker path only.
+/// storage hosts (overseas, Hong Kong and mainland names), the `wxapp` sticker hosts with
+/// their thumbnail and `.com.cn` names, and the Tencent emoji/SNS sticker CDN hosts. Callers
+/// must use `validate_sticker_url` for the full policy, which also accepts some hosts on one
+/// sticker path only.
 pub const STICKER_HOSTS: &[&str] = &[
     "snsvideo.c2c.wechat.com",
     "snsvideo.hk.wechat.com",
@@ -42,6 +42,10 @@ pub const STICKER_HOSTS: &[&str] = &[
     "wxapp.tc.qq.com.cn",
     "wxappthumb.tc.qq.com",
     "wxappthumb.tc.qq.com.cn",
+    "emoji.qpic.cn",
+    "shmmsns.qpic.cn",
+    "szmmsns.qpic.cn",
+    "mmsns.qpic.cn",
 ];
 
 /// Tencent CDN hosts that also serve other media, so they are accepted for received stickers
@@ -355,19 +359,32 @@ fn fetch_sticker_source(
 mod tests {
     use super::*;
     #[test]
-    fn both_receiving_transports_are_allowed() {
-        for u in [
-            "https://snsvideo.c2c.wechat.com/x",
-            "http://wxapp.tc.qq.com/275/20304/stodownload?m=318341a160b08b297892a0e5741cc553&filekey=3035020101042130&bizid=1023",
-            "https://wxapp.tc.qq.com:443/x",
+    fn sticker_cdn_hosts_accept_http_and_https() {
+        for host in [
+            "snsvideo.c2c.wechat.com",
+            "wxapp.tc.qq.com",
+            "emoji.qpic.cn",
+            "shmmsns.qpic.cn",
+            "szmmsns.qpic.cn",
+            "mmsns.qpic.cn",
         ] {
-            assert!(validate_sticker_url(u).is_ok(), "{u}");
+            for base in [format!("http://{host}:80"), format!("https://{host}:443")] {
+                let url = format!("{base}/sticker?fixture=1");
+                assert!(validate_sticker_url(&url).is_ok(), "{url}");
+            }
         }
+    }
+
+    #[test]
+    fn sticker_cdn_allowlist_does_not_extend_to_suffixes_or_subdomains() {
         for u in [
             "http://wxapp.tc.qq.com.evil/x",
             "https://wxapp.tc.qq.com.cn.evil/x",
             "http://evil.tc.qq.com/x",
-            "http://wxapp.tc.qq.com:8080/x",
+            "https://emoji.qpic.cn.example.invalid/x",
+            "https://other.emoji.qpic.cn/x",
+            "https://wework.qpic.cn/x",
+            "https://other.wechat.com/x",
         ] {
             assert!(validate_sticker_url(u).is_err(), "{u}");
         }
@@ -485,8 +502,11 @@ mod tests {
             "https://127.0.0.1/x",
             "https://snsvideo.c2c.wechat.com.evil/x",
             "https://user@snsvideo.c2c.wechat.com/x",
+            "https://user@emoji.qpic.cn/x",
             "https://snsvideo.c2c.wechat.com:444/x",
-            "https://snsvideo.c2c.wechat.com/x#fragment",
+            "http://wxapp.tc.qq.com:8080/x",
+            "https://emoji.qpic.cn/x#fragment",
+            "ftp://emoji.qpic.cn/x",
         ] {
             assert!(validate_sticker_url(u).is_err());
         }

@@ -32,7 +32,23 @@ fn message_path(month: &str, id: &str) -> Result<String> {
     }
     Ok(format!("cache/{month}/Emoticon/{}/{id}", &id[..2]))
 }
-/// Read an original GIF retained in the official local-month message cache.
+fn validate_message_sticker(bytes: &[u8], id: &str) -> Result<()> {
+    if bytes.is_empty()
+        || bytes.len() > wechat_media::MAX_IMAGE_BYTES
+        || format!("{:x}", Md5::digest(bytes)) != id
+        || !matches!(
+            wechat_media::inspect_image(bytes)
+                .map_err(|_| ProfileError::InvalidMetadata)?
+                .content_type
+                .as_str(),
+            "image/gif" | "image/png" | "image/jpeg" | "image/x-wxgf"
+        )
+    {
+        return Err(ProfileError::InvalidMetadata);
+    }
+    Ok(())
+}
+/// Read a verified original retained in the official local-month message cache.
 /// Membership and product caches are independent of this chat-rendering copy.
 pub fn read_message_sticker_cache(
     location: &ProfileLocation,
@@ -50,17 +66,10 @@ pub fn read_message_sticker_cache(
     let key = cache_key(uin, username)?;
     let bytes = decrypt(Cipher::aes_128_cbc(), &key, Some(&key), &encrypted)
         .map_err(|_| ProfileError::InvalidMetadata)?;
-    if format!("{:x}", Md5::digest(&bytes)) != id
-        || wechat_media::inspect_image(&bytes)
-            .map_err(|_| ProfileError::InvalidMetadata)?
-            .content_type
-            != "image/gif"
-    {
-        return Err(ProfileError::InvalidMetadata);
-    }
+    validate_message_sticker(&bytes, id)?;
     Ok(bytes)
 }
-/// Publish one verified outgoing GIF in the native message asset cache. The
+/// Publish one verified outgoing GIF, PNG, JPEG or WXGF in the native message asset cache. The
 /// caller records the local calendar month before submission; no Saved or pack
 /// membership/metadata is created. Conflicting existing bytes are preserved.
 pub fn apply_message_sticker_cache(
@@ -76,16 +85,7 @@ pub fn apply_message_sticker_cache(
         return Err(ProfileError::SnapshotRequired);
     }
     let path = message_path(month, id)?;
-    if bytes.is_empty()
-        || bytes.len() > wechat_media::MAX_IMAGE_BYTES
-        || format!("{:x}", Md5::digest(bytes)) != id
-        || wechat_media::inspect_image(bytes)
-            .map_err(|_| ProfileError::InvalidMetadata)?
-            .content_type
-            != "image/gif"
-    {
-        return Err(ProfileError::InvalidMetadata);
-    }
+    validate_message_sticker(bytes, id)?;
     let key = cache_key(uin, username)?;
     let encrypted = encrypt(Cipher::aes_128_cbc(), &key, Some(&key), bytes)
         .map_err(|_| ProfileError::InvalidMetadata)?;

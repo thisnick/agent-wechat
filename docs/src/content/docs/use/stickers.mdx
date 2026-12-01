@@ -86,8 +86,10 @@ use `--cursor` for the next page. The feed is not a guaranteed global inventory.
 
 `packs download` exports **one selected pack**, with `001.gif`, `002.gif`, … and
 `index.json`. The index records IDs, captions, ordering, checksums, transformations
-and per-item outcomes. Existing GIF bytes are preserved; supported alternatives
-are converted. Export does not add membership.
+and per-item outcomes. Existing GIF bytes are preserved and supported
+alternatives are converted. WXGF originals are available through their media
+links and appear as per-item conversion failures in the GIF export. Export does
+not add membership.
 
 Resume the same export with `--resume`. The CLI verifies the product, ordered
 identities and existing checksums, preserves completed items and leaves unrelated
@@ -102,8 +104,6 @@ partial file after a failed transfer and never overwrites an unrelated output.
 Saved captions are optional official metadata, not editable names. Membership and
 media readiness are separate. Free-pack activation does not download its archive.
 Only eligible free packs are supported; purchases and unverified global search
-are excluded. Sends currently use verified GIF originals; unsupported original
-formats remain downloadable and exportable. A Saved alternate cache is preserved
-when the daemon acquires its canonical GIF for sending. Originals keep their real
-formats. An image-only preview does not mean a model watched the animation.
+are excluded. Sticker sends keep verified GIF, PNG, JPEG and WXGF originals in
+their original formats. WXGF previews display one decoded still.
 </Aside>
