@@ -1,7 +1,7 @@
 ---
 title: 消息类型
 description: 文本、媒体、引用回复、合并转发、链接分享卡片及撤回消息的处理方式。
-sourceHash: "c844aea8522e"
+sourceHash: "cd49fd8aa1d6"
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -31,6 +31,14 @@ import { Aside } from '@astrojs/starlight/components';
 | 普通系统通知 | 附带的文字，无消息作者 | 不会开启新的智能体轮次 |
 | 已撤回的消息 | `[Message recalled]` | 从待处理工作中移除 |
 | 其他 | 标记为不支持 | 不发送给智能体 |
+
+## 转账和红包状态 \{#transfer-and-red-packet-status}
+
+当微信报告转账或红包已过期，或转账的收款或退款到账时，守护进程会把新状态保存到官方应用保存状态的位置，即该消息旁边。消息的 `summary.status` 随之更改，转账的 `body` 也会更改。客户端会收到 `message.updated` 事件。
+
+微信发送的有关转账的通知会以系统通知的形式出现在聊天中。付款方在转账过期时会收到一条通知。收款方收到的是一条会随时间变化的通知：先是提醒收款方收下转账，然后是转账到期前两小时的提醒，最后是转账已过期。微信对这些通知使用同一个消息 ID，因此通知会保留在聊天中的原位置，其文字会被替换。官方 Linux 应用则保留最初的文字。
+
+守护进程从不向微信查询状态，也不会根据时钟判定付款已过期。在收到更新之前，转账保持 `pending` 状态，红包保持 `unknown` 状态。微信可能完全不会发送红包的更新。
 
 ## 文本表情 \{#text-emoji}
 
