@@ -121,7 +121,9 @@ pub fn probe_ffmpeg_capabilities(override_path: Option<&Path>) -> FfmpegVideoCap
                 hevc_videotoolbox: has_codec(&encoders, "hevc_videotoolbox"),
                 h264_videotoolbox: has_codec(&encoders, "h264_videotoolbox"),
                 jpeg_encode: has_codec(&encoders, "mjpeg"),
-                fps_mode: has_fps_mode(&run_ffmpeg_text(ffmpeg, &["-version"])),
+                fps_mode: run_ffmpeg_text(ffmpeg, &["-hide_banner", "-h", "long"])
+                    .lines()
+                    .any(|line| line.starts_with("-fps_mode")),
             }
         }
         None => FfmpegVideoCapabilities::default(),
@@ -192,22 +194,6 @@ fn run_ffmpeg_text(ffmpeg: &Path, args: &[&str]) -> String {
         combined.push_str(&String::from_utf8_lossy(&stderr));
     }
     combined
-}
-
-/// Builds without a release number are development builds, newer than the option.
-fn has_fps_mode(version_output: &str) -> bool {
-    let release = version_output
-        .strip_prefix("ffmpeg version ")
-        .map(|rest| rest.trim_start_matches('n'))
-        .and_then(|rest| {
-            let mut parts = rest.split(|c: char| !c.is_ascii_digit());
-            let major: u32 = parts.next()?.parse().ok()?;
-            let minor: u32 = parts.next().and_then(|part| part.parse().ok()).unwrap_or(0);
-            rest[major.to_string().len()..]
-                .starts_with('.')
-                .then_some((major, minor))
-        });
-    release.is_none_or(|release| release >= (5, 1))
 }
 
 fn has_codec(listing: &str, name: &str) -> bool {
@@ -1364,11 +1350,21 @@ fn append_camera_input_args(
     }
 }
 
+/// FFmpeg's option for repeating or dropping frames to fit the output rate.
+fn frame_sync_option(ffmpeg: &Path) -> &'static str {
+    if probe_ffmpeg_capabilities(Some(ffmpeg)).fps_mode {
+        "-fps_mode"
+    } else {
+        "-vsync"
+    }
+}
+
 /// Limit frames to `fps` without holding any back. FFmpeg's `fps` filter only passes a frame
-/// on once the next one arrives. A quarter of a frame period is allowed for timing jitter.
+/// on once the next one arrives. A quarter of a frame period is allowed for timing jitter, and
+/// frames that arrive together after a stall still keep a minimum spacing.
 fn frame_rate_filter(fps: u8) -> String {
     format!(
-        "select='if(isnan(t),1,if(gte(t,ld(0)-0.25/{fps}),st(0,max(ld(0)+1/{fps},t-0.5/{fps}));1,0))'"
+        "select='if(isnan(t),1,if(gte(t,ld(0)-0.25/{fps})*(isnan(prev_selected_t)+gte(t-prev_selected_t,0.4/{fps})),st(0,max(ld(0)+1/{fps},t-0.5/{fps}));1,0))'"
     )
 }
 
@@ -1388,13 +1384,10 @@ fn append_encoder_output_args(
 
     // Repeat frames for a slow camera, to keep the bitrate and the one-second keyframe interval.
     // Independent images gain nothing from it, and the repeats would hide newer ones.
-    let frame_sync = if probe_ffmpeg_capabilities(Some(ffmpeg)).fps_mode {
-        "-fps_mode"
-    } else {
-        "-vsync"
-    };
+    let frame_sync = frame_sync_option(ffmpeg);
     if format.codec == CallVideoCodec::Jpeg {
-        cmd.args([frame_sync, "passthrough"]);
+        // Frames keep their own times; the default time base could round two to the same one.
+        cmd.args([frame_sync, "passthrough", "-enc_time_base", "1/1000"]);
     } else {
         cmd.args(["-r", &fps.to_string(), frame_sync, "cfr"]);
     }
@@ -3614,19 +3607,30 @@ exit 1
     }
 
     #[test]
-    fn fps_mode_is_used_from_ffmpeg_5_1() {
-        for (version, expected) in [
-            ("ffmpeg version 4.4.2-0ubuntu0.22.04.1 Copyright", false),
-            ("ffmpeg version n5.0.1 Copyright", false),
-            ("ffmpeg version 5.1.6 Copyright", true),
-            ("ffmpeg version n7.1 Copyright", true),
-            ("ffmpeg version 10.0 Copyright", true),
-            ("ffmpeg version N-118000-gabcdef Copyright", true),
-            ("ffmpeg version 2024-05-01-git-abcdef Copyright", true),
-            ("", true),
-        ] {
-            assert_eq!(has_fps_mode(version), expected, "{version}");
-        }
+    fn frames_after_a_stall_keep_increasing_times() {
+        let Some(ffmpeg) = find_ffmpeg(None) else {
+            return;
+        };
+        // A 30 fps camera that stalls, then delivers frames in pairs with the same time.
+        let output = Command::new(&ffmpeg)
+            .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i"])
+            .arg("testsrc2=size=64x64:rate=30:duration=3")
+            .arg("-vf")
+            .arg(format!(
+                "settb=1/30,setpts='if(lt(N,10),N,N+20-mod(N,2))',{}",
+                frame_rate_filter(15)
+            ))
+            .args([frame_sync_option(&ffmpeg), "passthrough"])
+            .args(["-c:v", "rawvideo", "-f", "framecrc", "pipe:1"])
+            .output()
+            .unwrap();
+        let times: Vec<i64> = String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .map(|line| line.split(',').nth(2).unwrap().trim().parse().unwrap())
+            .collect();
+        assert!(times.len() > 30, "{times:?}");
+        assert!(times.windows(2).all(|pair| pair[0] < pair[1]), "{times:?}");
     }
 
     /// Each image is sent only after the frame before it came out, so a frame held until the
