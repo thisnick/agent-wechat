@@ -933,6 +933,10 @@ export function CallStage({
             })
             .catch(() => {
               if (seq !== fsRequestSeqRef.current || !fsDesiredRef.current) return;
+              if (document.fullscreenElement === root) {
+                ownedBrowserFsRef.current = true;
+                return;
+              }
               ownedBrowserFsRef.current = false;
               void controller.requestHostFullscreen(true);
             });
