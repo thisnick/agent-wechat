@@ -54,9 +54,8 @@ const COEFFICIENTS: [usize; 5] = [16, 15, 16, 4, 15];
 
 /// Longest Exp-Golomb escape accepted in motion vector differences and coefficient levels.
 const MAX_ESCAPE: u32 = 16;
-/// Motion vectors and differences are clamped like official decoders store them, so a
-/// malformed slice cannot overflow.
-const MAX_VECTOR: i32 = 1 << 14;
+/// Largest motion vector component H.264 allows, in quarter samples.
+const MAX_VECTOR: i32 = 1 << 13;
 
 /// What the rewrite needs to know about a slice.
 #[derive(Clone, Copy, Debug)]
@@ -69,14 +68,26 @@ pub(super) struct SliceInfo {
     pub(super) cabac_init_idc: usize,
 }
 
+/// The result of [`rewrite_skips`].
+#[derive(Debug)]
+pub(super) struct Rewritten {
+    /// New slice data, or `None` when no skipped macroblock needs a different coding and the
+    /// received data can be used as it is.
+    pub(super) data: Option<Vec<u8>>,
+    /// The macroblock after the slice's last one.
+    pub(super) end_mb: usize,
+}
+
 /// Re-encode the CABAC slice data of a Vcodec1 P slice for a standard H.264 decoder.
 ///
-/// Returns `None` when no skipped macroblock needs a different coding, so the data can be
-/// used as it is.
-pub(super) fn rewrite_skips(info: &SliceInfo, data: &[u8]) -> Result<Option<Vec<u8>>> {
+/// Time and memory grow with the macroblocks in the slice, not with the picture size.
+pub(super) fn rewrite_skips(info: &SliceInfo, data: &[u8]) -> Result<Rewritten> {
     let mut rewriter = Rewriter::new(info, data)?;
     rewriter.run()?;
-    Ok(rewriter.changed.then_some(rewriter.encoder.bytes))
+    Ok(Rewritten {
+        end_mb: info.first_mb + rewriter.mbs.len(),
+        data: rewriter.changed.then_some(rewriter.encoder.bytes),
+    })
 }
 
 /// One adaptive binary context.
@@ -92,7 +103,7 @@ fn init_contexts(cabac_init_idc: usize, qp: i32) -> Result<Contexts> {
     let table = P_CONTEXT_INIT
         .get(cabac_init_idc)
         .context("Invalid Vcodec1 CABAC init index")?;
-    let qp = qp.clamp(0, 51);
+    ensure!((0..=51).contains(&qp), "Invalid Vcodec1 quantizer");
     Ok(std::array::from_fn(|index| {
         let (m, n) = table[index];
         let state = ((i32::from(m) * qp) >> 4) + i32::from(n);
@@ -394,7 +405,10 @@ struct Rewriter<'a> {
     first_mb: usize,
     decoder: Decoder<'a>,
     encoder: Encoder,
-    mbs: Vec<Option<Macroblock>>,
+    /// The slice's finished macroblocks, from `first_mb` on.
+    mbs: Vec<Macroblock>,
+    /// Motion of the finished 4x4 blocks, 16 per macroblock from `first_mb` on. The macroblock
+    /// being read has entries too, `None` until a block's partition is read.
     motion: Vec<Option<BlockMotion>>,
     last_qp_delta: bool,
     changed: bool,
@@ -414,15 +428,16 @@ impl<'a> Rewriter<'a> {
             first_mb: info.first_mb,
             decoder: Decoder::new(data, contexts),
             encoder: Encoder::new(data.len() + 64, contexts),
-            mbs: vec![None; count],
-            motion: vec![None; count * 16],
+            mbs: Vec::new(),
+            motion: Vec::new(),
             last_qp_delta: false,
             changed: false,
         })
     }
 
     fn run(&mut self) -> Result<()> {
-        for index in self.first_mb..self.mbs.len() {
+        for index in self.first_mb..self.width * self.height {
+            self.motion.resize(self.motion.len() + 16, None);
             self.macroblock(index)?;
             self.decoder.check()?;
             let end = self.decoder.terminate();
@@ -452,11 +467,21 @@ impl<'a> Rewriter<'a> {
         if index.is_multiple_of(self.width) {
             return None;
         }
-        self.mbs[index - 1].as_ref()
+        self.finished(index - 1)
     }
 
     fn above(&self, index: usize) -> Option<&Macroblock> {
-        self.mbs[index.checked_sub(self.width)?].as_ref()
+        self.finished(index.checked_sub(self.width)?)
+    }
+
+    /// Macroblock `index`, if it belongs to this slice and is finished.
+    fn finished(&self, index: usize) -> Option<&Macroblock> {
+        self.mbs.get(index.checked_sub(self.first_mb)?)
+    }
+
+    /// Entries of `motion` of macroblock `index` of this slice.
+    fn motion_start(&self, index: usize) -> usize {
+        (index - self.first_mb) * 16
     }
 
     fn macroblock(&mut self, index: usize) -> Result<()> {
@@ -553,13 +578,15 @@ impl<'a> Rewriter<'a> {
             let ctx = self.cbp_chroma_context(index, false);
             self.encoder.decision(ctx, false);
         }
-        self.motion[index * 16..(index + 1) * 16].fill(Some(motion));
-        self.mbs[index] = Some(mb);
+        let start = self.motion_start(index);
+        self.motion[start..start + 16].fill(Some(motion));
+        self.mbs.push(mb);
         self.last_qp_delta = false;
     }
 
     fn intra(&mut self, index: usize) -> Result<()> {
-        self.motion[index * 16..(index + 1) * 16].fill(Some(BlockMotion::INTRA));
+        let start = self.motion_start(index);
+        self.motion[start..start + 16].fill(Some(BlockMotion::INTRA));
         let ctx = CTX_MB_TYPE_INTRA;
         if !self.decision(ctx) {
             for _ in 0..16 {
@@ -662,11 +689,9 @@ impl<'a> Rewriter<'a> {
     fn block_motion(&self, x: isize, y: isize) -> Option<&BlockMotion> {
         let x = usize::try_from(x).ok().filter(|&x| x < self.width * 4)?;
         let y = usize::try_from(y).ok().filter(|&y| y < self.height * 4)?;
-        self.motion[self.block_index(x, y)].as_ref()
-    }
-
-    fn block_index(&self, x: usize, y: usize) -> usize {
-        ((y / 4) * self.width + x / 4) * 16 + (y % 4) * 4 + x % 4
+        let index = (y / 4) * self.width + x / 4;
+        let start = index.checked_sub(self.first_mb)? * 16;
+        self.motion.get(start + (y % 4) * 4 + x % 4)?.as_ref()
     }
 
     fn block_origin(&self, index: usize, x: usize, y: usize) -> (isize, isize) {
@@ -761,13 +786,16 @@ impl<'a> Rewriter<'a> {
             let difference = decode_difference(&mut self.decoder, ctx, component)?;
             let ctx = base + self.difference_context(index, x, y, component, false);
             encode_difference(&mut self.encoder, ctx, component, difference);
-            motion.vector[component] =
-                (motion.vector[component] + difference).clamp(-MAX_VECTOR, MAX_VECTOR);
+            motion.vector[component] += difference;
+            ensure!(
+                motion.vector[component].abs() <= MAX_VECTOR,
+                "Vcodec1 motion vector out of range"
+            );
             motion.difference_in[component] = difference.abs();
             motion.difference_out[component] = difference.abs();
         }
         for row in y..y + height {
-            let start = index * 16 + row * 4 + x;
+            let start = self.motion_start(index) + row * 4 + x;
             self.motion[start..start + width].fill(Some(motion));
         }
         Ok(())
@@ -777,7 +805,7 @@ impl<'a> Rewriter<'a> {
     fn residual(&mut self, index: usize, mut mb: Macroblock) -> Result<()> {
         if mb.cbp == 0 && mb.kind != MbKind::Intra16 {
             self.last_qp_delta = false;
-            self.mbs[index] = Some(mb);
+            self.mbs.push(mb);
             return Ok(());
         }
         let mut ctx = usize::from(self.last_qp_delta);
@@ -838,7 +866,7 @@ impl<'a> Rewriter<'a> {
                 }
             }
         }
-        self.mbs[index] = Some(mb);
+        self.mbs.push(mb);
         Ok(())
     }
 
@@ -1132,87 +1160,111 @@ const P_CONTEXT_INIT: [[(i8, i8); CONTEXTS]; 3] = [
 mod tests {
     use super::*;
 
-    /// 96x64 pixels.
-    const INFO: SliceInfo = SliceInfo {
-        width_mbs: 6,
-        height_mbs: 4,
-        first_mb: 0,
-        qp: 38,
-        cabac_init_idc: 0,
-    };
-
-    /// Slice data of P slices from a synthetic test clip, and the rewritten data. Checked
-    /// outside this repository: a stock H.264 decoder shows the rewritten clip exactly as a
-    /// decoder changed to give skipped macroblocks the vector (0, 0) shows the original.
-    const SLICES: [(&str, &str); 3] = [
-        (
-            "fc73055bc4897e7931ac1c506d16d1f4f531d4e677488ad4a337d8f120fb73a29f8b83b1e2aa6f3ef7\
-             893416745b131ddf9c7e2d43b3dc9b22e2d8bc1a5850eb846a120f7581efa7c9f33d998fbf0f315a33\
-             76638ec832ac8cc2294a76a1f0b7e81d621ab7604b81e0f76248a57c3399b5936726a91a2917293bfd\
-             ece8172c8a358bd021",
-            "fc73055bc4897e7931ac1c506d16d1f4f531d4e677488ad4a337d8f120fb73a29f8b83b1e2aa6f3ef7\
-             893416745b131ddf9c7e2d43b3dc9b22e2d8bc1a5850eb846a120f7581efa7c9f33d998fbf0f315a33\
-             76638ec832ac8cc2294a76a1f0b7e81d621ab7604b81e0f76248a55a12e3c4c073504b49e2bce9f00e\
-             8c1748ffbe4a09dd701a742ff8",
-        ),
-        (
-            "ea30d40345ac20dee8d46369bd22996dbaeb2cf692a28a8e90271a51a443f3d27acd41d0b08cdb3b2b\
-             5ff98cfa4be5745d63692f586e4899f750b88b302ac3fa2f0bc7b05944bb67bbdeb7d27a7025a5b1b3\
-             0ae57dfdfa8c2d29fa3863",
-            "ea30d40345ac20dee8d46369bd22996dbaeb2cf692a28a8e90271a51a443f3d27acd41d0b08cdb3b2b\
-             00cedc77ad957d7cae8bc6126e84a49b740b6fb2ee6f42e0fa46033e4d85944bb67e4869dc37a6fd61\
-             283830ae57dfdfa8c2d29fa38630",
-        ),
-        (
-            "e48fbbd87dce7e11c13b141795715a583cecc1bc938cade399c1ebf3df30b1b462418600b3",
-            "e48fbbd87dce7e11c12144b358b9a46c71f231322de5c18d76f262c7cfac7b03952942af0471aa2980",
-        ),
-    ];
-
-    fn slices() -> impl Iterator<Item = (Vec<u8>, Vec<u8>)> {
-        SLICES.into_iter().map(|(received, rewritten)| {
-            (
-                hex::decode(received).unwrap(),
-                hex::decode(rewritten).unwrap(),
-            )
-        })
+    struct Sample {
+        info: SliceInfo,
+        received: Vec<u8>,
+        rewritten: Option<Vec<u8>>,
     }
 
-    fn vectors(data: &[u8]) -> Vec<Option<(bool, Vector)>> {
-        let mut rewriter = Rewriter::new(&INFO, data).unwrap();
+    /// P slices of the kinds and sizes x264 produces; see the fixture's description.
+    fn samples() -> Vec<Sample> {
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("../../fixtures/vcodec1-p-slices.json")).unwrap();
+        let number = |value: &serde_json::Value| value.as_u64().unwrap() as usize;
+        let samples: Vec<_> = fixture["slices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|slice| Sample {
+                info: SliceInfo {
+                    width_mbs: number(&fixture["widthMbs"]),
+                    height_mbs: number(&fixture["heightMbs"]),
+                    first_mb: number(&slice["firstMb"]),
+                    qp: number(&slice["qp"]) as i32,
+                    cabac_init_idc: number(&slice["cabacInitIdc"]),
+                },
+                received: hex::decode(slice["received"].as_str().unwrap()).unwrap(),
+                rewritten: slice["rewritten"]
+                    .as_str()
+                    .map(|data| hex::decode(data).unwrap()),
+            })
+            .collect();
+        assert!(samples.iter().any(|sample| sample.rewritten.is_none()));
+        assert!((0..3).all(|idc| samples
+            .iter()
+            .any(|sample| sample.info.cabac_init_idc == idc && sample.rewritten.is_some())));
+        samples
+    }
+
+    fn run<'a>(info: &SliceInfo, data: &'a [u8]) -> Rewriter<'a> {
+        let mut rewriter = Rewriter::new(info, data).unwrap();
         rewriter.run().unwrap();
         rewriter
-            .motion
-            .iter()
-            .map(|block| block.map(|block| (block.inter, block.vector)))
-            .collect()
     }
 
     #[test]
     fn skipped_macroblocks_name_their_vector() {
-        for (received, rewritten) in slices() {
-            assert_eq!(rewrite_skips(&INFO, &received).unwrap(), Some(rewritten));
+        for sample in samples() {
+            let rewritten = rewrite_skips(&sample.info, &sample.received).unwrap();
+            assert_eq!(rewritten.data, sample.rewritten);
+            let end = if sample.info.first_mb == 0 { 12 } else { 24 };
+            assert_eq!(rewritten.end_mb, end);
+        }
+    }
+
+    #[test]
+    fn slices_without_such_macroblocks_are_coded_the_same() {
+        for sample in samples() {
+            if sample.rewritten.is_none() {
+                let rewriter = run(&sample.info, &sample.received);
+                // Encoders may choose the bits that follow the last bin differently.
+                let length = sample.received.len();
+                assert_eq!(rewriter.encoder.bytes.len(), length);
+                assert_eq!(
+                    rewriter.encoder.bytes[..length - 1],
+                    sample.received[..length - 1]
+                );
+            }
         }
     }
 
     #[test]
     fn rewritten_slices_keep_every_vector_and_need_no_further_change() {
-        for (received, rewritten) in slices() {
-            assert_eq!(rewrite_skips(&INFO, &rewritten).unwrap(), None);
-            assert_eq!(vectors(&received), vectors(&rewritten));
+        let vectors = |info: &SliceInfo, data: &[u8]| -> Vec<_> {
+            run(info, data)
+                .motion
+                .iter()
+                .map(|block| block.map(|block| (block.inter, block.vector)))
+                .collect()
+        };
+        for Sample {
+            info,
+            received,
+            rewritten,
+        } in samples()
+        {
+            let Some(rewritten) = rewritten else { continue };
+            assert_eq!(rewrite_skips(&info, &rewritten).unwrap().data, None);
+            assert_eq!(vectors(&info, &received), vectors(&info, &rewritten));
         }
     }
 
     #[test]
     fn still_pictures_stay_as_they_are() {
         // Every macroblock skipped: the predicted vectors are all (0, 0).
-        let mut encoder = Encoder::new(16, init_contexts(0, INFO.qp).unwrap());
-        let count = INFO.width_mbs * INFO.height_mbs;
-        for index in 0..count {
+        let info = SliceInfo {
+            width_mbs: 6,
+            height_mbs: 4,
+            first_mb: 0,
+            qp: 30,
+            cabac_init_idc: 0,
+        };
+        let mut encoder = Encoder::new(16, init_contexts(0, info.qp).unwrap());
+        for index in 0..24 {
             encoder.decision(CTX_MB_SKIP, true);
-            encoder.terminate(index + 1 == count);
+            encoder.terminate(index == 23);
         }
-        assert_eq!(rewrite_skips(&INFO, &encoder.bytes).unwrap(), None);
+        assert_eq!(rewrite_skips(&info, &encoder.bytes).unwrap().data, None);
     }
 
     #[test]
@@ -1239,28 +1291,37 @@ mod tests {
 
     #[test]
     fn damaged_slices_fail_without_panicking() {
-        for (received, _) in slices() {
-            for length in 0..received.len() - 8 {
-                assert!(rewrite_skips(&INFO, &received[..length]).is_err());
+        for sample in samples() {
+            // x264 ends a slice with the byte that holds the stop bit, so every shorter slice
+            // is incomplete.
+            for length in 0..sample.received.len() {
+                assert!(rewrite_skips(&sample.info, &sample.received[..length]).is_err());
             }
-            for bit in 0..received.len() * 8 {
-                let mut damaged = received.clone();
+            for bit in 0..sample.received.len() * 8 {
+                let mut damaged = sample.received.clone();
                 damaged[bit / 8] ^= 0x80 >> (bit % 8);
-                let _ = rewrite_skips(&INFO, &damaged);
+                let _ = rewrite_skips(&sample.info, &damaged);
             }
         }
-        assert!(rewrite_skips(&INFO, &[]).is_err());
+    }
+
+    #[test]
+    fn invalid_slice_headers_fail() {
+        let sample = &samples()[0];
+        let info = sample.info;
         for info in [
             SliceInfo {
                 first_mb: 24,
-                ..INFO
+                ..info
             },
             SliceInfo {
                 cabac_init_idc: 3,
-                ..INFO
+                ..info
             },
+            SliceInfo { qp: 52, ..info },
+            SliceInfo { qp: -1, ..info },
         ] {
-            assert!(rewrite_skips(&info, &hex::decode(SLICES[0].0).unwrap()).is_err());
+            assert!(rewrite_skips(&info, &sample.received).is_err());
         }
     }
 }

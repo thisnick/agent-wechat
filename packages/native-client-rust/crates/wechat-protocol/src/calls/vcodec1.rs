@@ -158,8 +158,8 @@ impl Vcodec1Converter {
         self.header = header;
         if let (Some(first), Some(header)) = (slices.first(), header) {
             let numbers = self.number_picture(first, &header)?;
-            for slice in &mut slices {
-                correct_skips(slice, &header);
+            correct_skips(&mut slices, &header);
+            for slice in &slices {
                 out.extend(build_slice(slice, &header, numbers));
             }
         }
@@ -383,24 +383,35 @@ fn parse_slice<'a>(unit: &'a [u8], header: &Header) -> Result<Slice<'a>> {
     })
 }
 
-/// Code the skipped macroblocks of a P slice for a standard decoder. A slice that cannot be
-/// rewritten keeps its data: a picture with some misplaced blocks is better than none.
-fn correct_skips(slice: &mut Slice<'_>, header: &Header) {
-    let SliceData::Aligned(data) = &mut slice.data else {
-        return;
-    };
-    if slice.intra {
-        return;
-    }
-    let info = SliceInfo {
-        width_mbs: header.width_mbs_minus1 as usize + 1,
-        height_mbs: header.height_mbs_minus1 as usize + 1,
-        first_mb: slice.first_mb as usize,
-        qp: 26 + header.pic_init_qp_minus26 + slice.slice_qp_delta,
-        cabac_init_idc: slice.cabac_init_idc as usize,
-    };
-    if let Ok(Some(rewritten)) = rewrite_skips(&info, data) {
-        *data = Cow::Owned(rewritten);
+/// Code the skipped macroblocks of a P picture for a standard decoder. A slice that cannot be
+/// rewritten keeps its data, and so do the slices after it: a picture with some misplaced
+/// blocks is better than none. Slices come in macroblock order, so each macroblock is read at
+/// most once.
+fn correct_skips(slices: &mut [Slice<'_>], header: &Header) {
+    let mut next_mb = 0;
+    for slice in slices {
+        let SliceData::Aligned(data) = &mut slice.data else {
+            return;
+        };
+        let first_mb = slice.first_mb as usize;
+        let qp = (26 + header.pic_init_qp_minus26).checked_add(slice.slice_qp_delta);
+        let (false, true, Some(qp)) = (slice.intra, first_mb >= next_mb, qp) else {
+            return;
+        };
+        let info = SliceInfo {
+            width_mbs: header.width_mbs_minus1 as usize + 1,
+            height_mbs: header.height_mbs_minus1 as usize + 1,
+            first_mb,
+            qp,
+            cabac_init_idc: slice.cabac_init_idc as usize,
+        };
+        let Ok(rewritten) = rewrite_skips(&info, data) else {
+            return;
+        };
+        next_mb = rewritten.end_mb;
+        if let Some(rewritten) = rewritten.data {
+            *data = Cow::Owned(rewritten);
+        }
     }
 }
 
@@ -839,6 +850,26 @@ mod tests {
             .convert_frame(&frame(&[slice_unit(2, false, 3, Some(1), 0, damaged)]))
             .unwrap();
         assert!(nal_units(&converted.annexb)[0].ends_with(damaged));
+
+        // So is data with an impossible quantizer, and a slice that repeats macroblocks.
+        let converted = converter
+            .convert_frame(&frame(&[slice_unit(
+                2,
+                false,
+                4,
+                Some(1),
+                i32::MAX,
+                &received,
+            )]))
+            .unwrap();
+        assert!(nal_units(&converted.annexb)[0].ends_with(&received));
+        let repeated = slice_unit(2, false, 5, Some(1), 0, &received);
+        let converted = converter
+            .convert_frame(&frame(&[repeated.clone(), repeated]))
+            .unwrap();
+        let units = nal_units(&converted.annexb);
+        assert!(units[0].ends_with(&rewritten));
+        assert!(units[1].ends_with(&received));
     }
 
     #[test]
