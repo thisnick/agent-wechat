@@ -157,6 +157,12 @@ impl RxTrackBridge {
         self.frames_pushed_since_output = 0;
     }
 
+    /// Record that the transcoder starts with the access unit `first`.
+    fn note_transcoder_start(&mut self, codec: VideoCodec, first: &[u8], now: Instant) {
+        self.transcoder_started_at = Some(now);
+        self.transcoder_size = sequence_picture_size(codec, first);
+    }
+
     /// Start the transcoder again when the keyframe `frame` has a picture it would show at the
     /// wrong size. The keyframe carries its parameter sets, so the new one starts with it.
     ///
@@ -229,7 +235,10 @@ fn sequence_picture_size(codec: VideoCodec, annexb: &[u8]) -> Option<(u32, u32)>
             let profile = bits.read(8)?;
             bits.skip(16)?; // constraint flags and level
             bits.ue()?;
-            if matches!(profile, 100 | 110 | 122 | 244 | 44 | 83 | 86 | 118 | 128) {
+            if matches!(
+                profile,
+                100 | 110 | 122 | 244 | 44 | 83 | 86 | 118 | 128 | 138 | 139 | 134 | 135
+            ) {
                 if bits.ue()? == 3 {
                     bits.skip(1)?;
                 }
@@ -1154,8 +1163,7 @@ fn process_rx_video_frame(
         }) {
             Ok(transcoder) => {
                 state.transcoder = Some(transcoder);
-                state.transcoder_started_at = Some(Instant::now());
-                state.transcoder_size = sequence_picture_size(src_codec, push_bytes);
+                state.note_transcoder_start(src_codec, push_bytes, Instant::now());
             }
             Err(error) => {
                 if std::env::var("WX_CALL_VIDEO_TRACE").as_deref() == Ok("1") {
@@ -1822,6 +1830,31 @@ mod tests {
         assert!(!restarts(small, &frame(false, H264_640)), "no keyframe");
         assert!(!restarts(small, &frame(true, "")), "no parameters");
         assert!(!restarts(None, &frame(true, H264_640)), "unknown size");
+
+        // The size shown comes from the bytes the decoder starts with, also when its parameter
+        // sets arrived earlier and were put in front of the keyframe.
+        let mut state = RxTrackBridge::new(1);
+        let mut idr = frame(true, "000000016588");
+        idr.has_codec_config = false;
+        state.cached_codec_config = Some(hex(H264_320));
+        let prepared = prepare_rx_video_frame_at(&mut state, VideoCodec::H264, false, &idr, t0);
+        let RxFramePrep::Deliver {
+            prepended: Some(first),
+            ..
+        } = prepared
+        else {
+            panic!("the keyframe is delivered with the parameter sets");
+        };
+        state.note_transcoder_start(VideoCodec::H264, &first, t0);
+        assert_eq!(state.transcoder_size, small);
+        let grown = frame(true, H264_640);
+        assert!(state.restart_for_picture_size(VideoCodec::H264, &grown, t0));
+        assert_eq!(
+            (state.transcoder_size, state.started_keyframe),
+            (None, false)
+        );
+        state.note_transcoder_start(VideoCodec::H264, &grown.payload, t0);
+        assert_eq!(state.transcoder_size, Some((640, 352)));
 
         // A second one waits, and the caller learns that it has to ask for a keyframe.
         let mut state = RxTrackBridge::new(1);
