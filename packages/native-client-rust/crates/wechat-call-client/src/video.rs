@@ -56,6 +56,8 @@ pub struct FfmpegVideoCapabilities {
     /// Whether FFmpeg exposes the macOS VideoToolbox H.264 encoder.
     pub h264_videotoolbox: bool,
     pub jpeg_encode: bool,
+    /// Whether FFmpeg has the `-fps_mode` option, which replaced `-vsync` in 5.1.
+    pub fps_mode: bool,
 }
 
 /// Locate the `ffmpeg` binary via explicit override, `WX_FFMPEG_BIN`, or `PATH`.
@@ -119,6 +121,7 @@ pub fn probe_ffmpeg_capabilities(override_path: Option<&Path>) -> FfmpegVideoCap
                 hevc_videotoolbox: has_codec(&encoders, "hevc_videotoolbox"),
                 h264_videotoolbox: has_codec(&encoders, "h264_videotoolbox"),
                 jpeg_encode: has_codec(&encoders, "mjpeg"),
+                fps_mode: has_fps_mode(&run_ffmpeg_text(ffmpeg, &["-version"])),
             }
         }
         None => FfmpegVideoCapabilities::default(),
@@ -189,6 +192,22 @@ fn run_ffmpeg_text(ffmpeg: &Path, args: &[&str]) -> String {
         combined.push_str(&String::from_utf8_lossy(&stderr));
     }
     combined
+}
+
+/// Builds without a release number are development builds, newer than the option.
+fn has_fps_mode(version_output: &str) -> bool {
+    let release = version_output
+        .strip_prefix("ffmpeg version ")
+        .map(|rest| rest.trim_start_matches('n'))
+        .and_then(|rest| {
+            let mut parts = rest.split(|c: char| !c.is_ascii_digit());
+            let major: u32 = parts.next()?.parse().ok()?;
+            let minor: u32 = parts.next().and_then(|part| part.parse().ok()).unwrap_or(0);
+            rest[major.to_string().len()..]
+                .starts_with('.')
+                .then_some((major, minor))
+        });
+    release.is_none_or(|release| release >= (5, 1))
 }
 
 fn has_codec(listing: &str, name: &str) -> bool {
@@ -1355,6 +1374,7 @@ fn frame_rate_filter(fps: u8) -> String {
 
 fn append_encoder_output_args(
     cmd: &mut Command,
+    ffmpeg: &Path,
     format: CallVideoFormat,
     fps: u8,
     videotoolbox: Option<(&str, &str)>,
@@ -1366,8 +1386,18 @@ fn append_encoder_output_args(
     let maxrate = format!("{}k", kbps.saturating_mul(3) / 2);
     let bufsize = format!("{kbps}k");
 
-    // Encode at a constant rate: input frames already carry real times.
-    cmd.args(["-r", &fps.to_string()]);
+    // Repeat frames for a slow camera, to keep the bitrate and the one-second keyframe interval.
+    // Independent images gain nothing from it, and the repeats would hide newer ones.
+    let frame_sync = if probe_ffmpeg_capabilities(Some(ffmpeg)).fps_mode {
+        "-fps_mode"
+    } else {
+        "-vsync"
+    };
+    if format.codec == CallVideoCodec::Jpeg {
+        cmd.args([frame_sync, "passthrough"]);
+    } else {
+        cmd.args(["-r", &fps.to_string(), frame_sync, "cfr"]);
+    }
     match (format.codec, videotoolbox) {
         (_, Some((encoder, profile))) => {
             cmd.args([
@@ -1534,7 +1564,7 @@ fn spawn_capture(
     cmd.args(["-vf", &scale, "-an", "-sn", "-dn"]);
 
     let using_videotoolbox = videotoolbox.is_some();
-    append_encoder_output_args(&mut cmd, format, fps, videotoolbox, "7");
+    append_encoder_output_args(&mut cmd, ffmpeg, format, fps, videotoolbox, "7");
 
     #[cfg(windows)]
     {
@@ -2140,7 +2170,7 @@ fn spawn_camera_stage(
         max_fps: fps,
         bitrate_kbps: None,
     };
-    append_encoder_output_args(&mut cmd, mjpeg_format, fps, None, "4");
+    append_encoder_output_args(&mut cmd, ffmpeg, mjpeg_format, fps, None, "4");
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -2291,7 +2321,7 @@ fn spawn_video_encoder(
     );
     cmd.args(["-vf", &scale, "-an", "-sn", "-dn"]);
     let using_videotoolbox = videotoolbox.is_some();
-    append_encoder_output_args(&mut cmd, format, fps, videotoolbox, "7");
+    append_encoder_output_args(&mut cmd, ffmpeg, format, fps, videotoolbox, "7");
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -3581,6 +3611,22 @@ exit 1
             fresh,
             "fresh listing must refresh the cache"
         );
+    }
+
+    #[test]
+    fn fps_mode_is_used_from_ffmpeg_5_1() {
+        for (version, expected) in [
+            ("ffmpeg version 4.4.2-0ubuntu0.22.04.1 Copyright", false),
+            ("ffmpeg version n5.0.1 Copyright", false),
+            ("ffmpeg version 5.1.6 Copyright", true),
+            ("ffmpeg version n7.1 Copyright", true),
+            ("ffmpeg version 10.0 Copyright", true),
+            ("ffmpeg version N-118000-gabcdef Copyright", true),
+            ("ffmpeg version 2024-05-01-git-abcdef Copyright", true),
+            ("", true),
+        ] {
+            assert_eq!(has_fps_mode(version), expected, "{version}");
+        }
     }
 
     /// Each image is sent only after the frame before it came out, so a frame held until the

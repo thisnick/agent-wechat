@@ -542,9 +542,10 @@ fn spawn_worker(
         )
     };
     let scale = if config.from == VideoCodec::Jpeg {
-        // Pipe input has no times of its own; give every image its own frame slot.
+        // `mpjpeg` input is stamped at 25 fps; give every image its own frame slot. `setpts=N`
+        // would start again whenever the image size changes.
         cmd.args(["-r", &config.fps.to_string()]);
-        format!("setpts=N/({}*TB),{scale}", config.fps)
+        format!("setpts=PTS*25/{},{scale}", config.fps)
     } else {
         scale
     };
@@ -1174,6 +1175,15 @@ mod tests {
         let jpegs: Vec<_> = (0..6u8)
             .map(|i| synthetic_test_jpeg(320, 240, i * 25).unwrap())
             .collect();
+        // A rotated phone changes the image size during a call.
+        let turned = (0..6u8).map(|i| synthetic_test_jpeg(240, 320, i * 25).unwrap());
+        let resized: Vec<_> = jpegs.iter().cloned().chain(turned).collect();
+        push_one_by_one(
+            VideoCodec::Jpeg,
+            VideoCodec::H264,
+            VideoRotation::Deg0,
+            &resized,
+        );
         let h264 = push_one_by_one(
             VideoCodec::Jpeg,
             VideoCodec::H264,

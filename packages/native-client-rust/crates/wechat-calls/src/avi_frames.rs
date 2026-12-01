@@ -82,6 +82,9 @@ impl AviFrameReader {
             }
             let size =
                 u32::from_le_bytes([self.buf[4], self.buf[5], self.buf[6], self.buf[7]]) as usize;
+            if size > self.max_frame_bytes.saturating_mul(16) {
+                return Err("invalid AVI chunk size");
+            }
             let is_video = matches!(&id[2..], b"dc" | b"db");
             if !is_video || size == 0 || size > self.max_frame_bytes {
                 self.consume(8 + size + (size & 1));
@@ -179,6 +182,11 @@ mod tests {
         let mut reader = AviFrameReader::new(64);
         reader.push(&header());
         reader.push(&[0, 0, 0, 1, 0x40, 1, 2, 3]);
+        assert!(reader.next_frame().is_err());
+
+        let mut reader = AviFrameReader::new(64);
+        reader.push(&header());
+        reader.push(b"00dc\xff\xff\xff\x7f");
         assert!(reader.next_frame().is_err());
     }
 }
