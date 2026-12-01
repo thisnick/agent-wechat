@@ -517,8 +517,10 @@ impl Core {
                     return Ok(PaymentOutcome::Unsupported);
                 };
                 if let Some(saved) = saved {
-                    // Not retried: a second update of this account's own red
-                    // packet can be read differently from the first.
+                    // A profile error here isn't retried: a second update of
+                    // this account's own red packet can be read differently
+                    // from the first. A failing sidecar store also can't save
+                    // the receipt, so that retry is unavoidable.
                     recorded(self.announce_payment(
                         account,
                         &saved.session,
