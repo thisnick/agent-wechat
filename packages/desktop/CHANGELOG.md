@@ -1,5 +1,21 @@
 # @agent-wechat/desktop
 
+## 3.7.0
+
+### Minor Changes
+
+- [#847](https://github.com/thisnick/agent-wechat/pull/847) [`fc1bd59`](https://github.com/thisnick/agent-wechat/commit/fc1bd596f44560c23314e265a10a87a121210eaf) Thanks [@thisnick](https://github.com/thisnick)! - Show when a transfer or red packet expires. WeChat's expiry updates are saved in the profile's payment tables like the official app does, the original message's status changes, and WeChat's notices about a transfer appear in the chat: the payer's expiry notice, and the receiver's reminder, which becomes the expiry notice. The official Linux app leaves the receiver's first reminder unchanged. A transfer's receipt or refund now also updates the original request's status.
+
+### Patch Changes
+
+- [#841](https://github.com/thisnick/agent-wechat/pull/841) [`99efbb6`](https://github.com/thisnick/agent-wechat/commit/99efbb65bd95c1a3e626f09ebbdc6e80049a66ce) Thanks [@thisnick](https://github.com/thisnick)! - Calls: receive phone video at up to 640 wide instead of 320. The call setup now says that Vcodec1, the format phones often send, can be received.
+
+- [#841](https://github.com/thisnick/agent-wechat/pull/841) [`4029af5`](https://github.com/thisnick/agent-wechat/commit/4029af5dee291b62f4ef9fa5f7fa04c42227c233) Thanks [@thisnick](https://github.com/thisnick)! - Calls: receive smoother video from phones. Reports to the server no longer carry a made-up bandwidth estimate, which made phones send 10 frames a second instead of 15 at 640 wide.
+
+- [#841](https://github.com/thisnick/agent-wechat/pull/841) [`e1daf98`](https://github.com/thisnick/agent-wechat/commit/e1daf98f111a040415e520da7857fecd3b513f86) Thanks [@thisnick](https://github.com/thisnick)! - Calls: show incoming video from phones with far fewer misplaced blocks. Phones often send WeChat's own Vcodec1 format, where a block marked as skipped does not move; the converted H.264 stream let decoders guess a movement for it.
+
+- [#841](https://github.com/thisnick/agent-wechat/pull/841) [`e6c557e`](https://github.com/thisnick/agent-wechat/commit/e6c557eb7fa854cd649c255e994ae10f91aa3289) Thanks [@thisnick](https://github.com/thisnick)! - Calls: show incoming video at its new size when the picture grows or turns during a call. The decoder kept the first size, so a video that started small stayed small.
+
 ## 3.6.0
 
 ### Minor Changes
