@@ -110,6 +110,10 @@ struct RxTrackBridge {
     rotation: VideoRotation,
     transcoder: Option<VideoTranscoder>,
     transcoder_started_at: Option<Instant>,
+    /// Picture size the running transcoder started with.
+    transcoder_size: Option<(u32, u32)>,
+    /// When the transcoder was last started again for a picture size.
+    last_size_restart: Option<Instant>,
     pending_meta: VecDeque<(u64, VideoRotation)>,
     frames_pushed_since_output: u32,
     last_timestamp_us: u64,
@@ -131,6 +135,8 @@ impl RxTrackBridge {
             rotation: VideoRotation::Deg0,
             transcoder: None,
             transcoder_started_at: None,
+            transcoder_size: None,
+            last_size_restart: None,
             pending_meta: VecDeque::with_capacity(16),
             frames_pushed_since_output: 0,
             last_timestamp_us: 0,
@@ -140,6 +146,7 @@ impl RxTrackBridge {
     fn reset_transcoder(&mut self) {
         self.transcoder = None;
         self.transcoder_started_at = None;
+        self.transcoder_size = None;
         self.pending_meta.clear();
         self.started_keyframe = false;
         self.decoder_initialized = false;
@@ -148,6 +155,45 @@ impl RxTrackBridge {
         self.awaiting_idr_after_resume = false;
         self.last_background_ireq = None;
         self.frames_pushed_since_output = 0;
+    }
+
+    /// Record that the transcoder starts with the access unit `first`.
+    fn note_transcoder_start(&mut self, codec: VideoCodec, first: &[u8], now: Instant) {
+        self.transcoder_started_at = Some(now);
+        self.transcoder_size = sequence_picture_size(codec, first);
+    }
+
+    /// Start the transcoder again when the keyframe `frame` has a picture it would show at the
+    /// wrong size. The keyframe carries its parameter sets, so the new one starts with it.
+    ///
+    /// Returns `false` when the last such restart is too recent, so the caller can ask for
+    /// another keyframe.
+    fn restart_for_picture_size(
+        &mut self,
+        codec: VideoCodec,
+        frame: &ReassembledVideoFrame,
+        now: Instant,
+    ) -> bool {
+        if !frame.is_keyframe || !frame.has_codec_config {
+            return true;
+        }
+        let Some(shown) = self.transcoder_size else {
+            return true;
+        };
+        if !sequence_picture_size(codec, &frame.payload)
+            .is_some_and(|new| needs_new_decoder(shown, new))
+        {
+            return true;
+        }
+        if self
+            .last_size_restart
+            .is_some_and(|last| now.saturating_duration_since(last) < MIN_RX_SIZE_RESTART_INTERVAL)
+        {
+            return false;
+        }
+        self.reset_transcoder();
+        self.last_size_restart = Some(now);
+        true
     }
 }
 
@@ -166,6 +212,137 @@ fn should_reset_stalled_transcoder(
 /// from an Annex-B access unit so later IDR keyframes without inline headers can still
 /// initialize the FFmpeg decoder.
 fn extract_codec_config_nalus(codec: VideoCodec, annexb: &[u8]) -> Option<Vec<u8>> {
+    extract_nalus(annexb, |header| match codec {
+        VideoCodec::H265 => matches!((header >> 1) & 0x3f, 32..=34),
+        VideoCodec::H264 => matches!(header & 0x1f, 7 | 8),
+        VideoCodec::Jpeg => false,
+    })
+}
+
+/// Coded picture size `(width, height)` in the first sequence parameter set of an access unit.
+/// Cropping is not applied.
+fn sequence_picture_size(codec: VideoCodec, annexb: &[u8]) -> Option<(u32, u32)> {
+    let nalus = extract_nalus(annexb, |header| match codec {
+        VideoCodec::H265 => (header >> 1) & 0x3f == 33,
+        VideoCodec::H264 => header & 0x1f == 7,
+        VideoCodec::Jpeg => false,
+    })?;
+    let start = nalus.iter().position(|&byte| byte == 1)? + 1;
+    let mut bits = SequenceBits::new(nalus.get(start..)?);
+    match codec {
+        VideoCodec::H264 => {
+            bits.skip(8)?; // NAL header
+            let profile = bits.read(8)?;
+            bits.skip(16)?; // constraint flags and level
+            bits.ue()?;
+            if matches!(
+                profile,
+                100 | 110 | 122 | 244 | 44 | 83 | 86 | 118 | 128 | 138 | 139 | 134 | 135
+            ) {
+                if bits.ue()? == 3 {
+                    bits.skip(1)?;
+                }
+                bits.ue()?;
+                bits.ue()?;
+                bits.skip(1)?;
+                if bits.read(1)? == 1 {
+                    return None; // scaling lists
+                }
+            }
+            bits.ue()?;
+            match bits.ue()? {
+                0 => {
+                    bits.ue()?;
+                }
+                1 => return None,
+                _ => {}
+            }
+            bits.ue()?;
+            bits.skip(1)?;
+            let width = bits.ue()?.checked_add(1)?.checked_mul(16)?;
+            let height = bits.ue()?.checked_add(1)?.checked_mul(16)?;
+            let frames_only = bits.read(1)?;
+            Some((width, height.checked_mul(2 - frames_only)?))
+        }
+        VideoCodec::H265 => {
+            bits.skip(16 + 4)?; // NAL header and VPS id
+            let sub_layers = bits.read(3)?;
+            if sub_layers != 0 {
+                return None;
+            }
+            bits.skip(1 + 88 + 8)?; // nesting flag, general profile and level
+            bits.ue()?;
+            if bits.ue()? == 3 {
+                bits.skip(1)?;
+            }
+            Some((bits.ue()?, bits.ue()?))
+        }
+        VideoCodec::Jpeg => None,
+    }
+}
+
+/// Reads a parameter set's bits without its emulation prevention bytes.
+struct SequenceBits {
+    bytes: Vec<u8>,
+    position: usize,
+}
+
+impl SequenceBits {
+    fn new(nalu: &[u8]) -> Self {
+        let mut bytes = Vec::with_capacity(nalu.len());
+        let mut zeros = 0;
+        for &byte in nalu {
+            if zeros >= 2 && byte == 3 {
+                zeros = 0;
+                continue;
+            }
+            bytes.push(byte);
+            zeros = if byte == 0 { zeros + 1 } else { 0 };
+        }
+        Self { bytes, position: 0 }
+    }
+
+    fn skip(&mut self, count: usize) -> Option<()> {
+        self.position += count;
+        (self.position <= self.bytes.len() * 8).then_some(())
+    }
+
+    /// `count` bits, at most 31.
+    fn read(&mut self, count: u32) -> Option<u32> {
+        let mut value = 0;
+        for _ in 0..count {
+            let byte = *self.bytes.get(self.position / 8)?;
+            value = (value << 1) | u32::from((byte >> (7 - self.position % 8)) & 1);
+            self.position += 1;
+        }
+        Some(value)
+    }
+
+    fn ue(&mut self) -> Option<u32> {
+        let mut zeros = 0;
+        while self.read(1)? == 0 {
+            zeros += 1;
+            if zeros > 24 {
+                return None;
+            }
+        }
+        Some((1 << zeros) - 1 + self.read(zeros)?)
+    }
+}
+
+/// Shortest time between two decoder restarts for a new picture size.
+const MIN_RX_SIZE_RESTART_INTERVAL: Duration = Duration::from_secs(1);
+
+/// Whether a decoder whose output has size `shown` has to be started again to show pictures of
+/// size `new`. FFmpeg scales its output to the first picture size, which loses detail when the
+/// picture grows and distorts it when it turns. A smaller picture that isn't turned keeps the
+/// decoder, so a sender that changes between two sizes doesn't restart it each time.
+fn needs_new_decoder(shown: (u32, u32), new: (u32, u32)) -> bool {
+    new.0 > shown.0 || new.1 > shown.1 || (new.0 > new.1) != (shown.0 > shown.1)
+}
+
+/// Extract the NALUs whose first header byte `wanted` accepts, with their start codes.
+fn extract_nalus(annexb: &[u8], wanted: impl Fn(u8) -> bool) -> Option<Vec<u8>> {
     let mut starts = Vec::new();
     let mut i = 0usize;
     while i + 3 <= annexb.len() {
@@ -190,13 +367,7 @@ fn extract_codec_config_nalus(codec: VideoCodec, annexb: &[u8]) -> Option<Vec<u8
         if start + sc_len >= end {
             continue;
         }
-        let header = annexb[start + sc_len];
-        let is_param = match codec {
-            VideoCodec::H265 => matches!((header >> 1) & 0x3f, 32..=34),
-            VideoCodec::H264 => matches!(header & 0x1f, 7 | 8),
-            VideoCodec::Jpeg => false,
-        };
-        if is_param {
+        if wanted(annexb[start + sc_len]) {
             out.extend_from_slice(&annexb[start..end]);
         }
     }
@@ -894,6 +1065,9 @@ fn process_rx_video_frame(
     }
     state.rotation = rotation;
     let is_passthrough = wire_call_codec == target_format.codec;
+    if !state.restart_for_picture_size(src_codec, &frame, Instant::now()) {
+        let _ = self_keyframe_tx.try_send(track_id);
+    }
     let was_started = state.started_keyframe;
     let (prepended, effective_has_codec_config) = match prepare_rx_video_frame_at(
         state,
@@ -989,7 +1163,7 @@ fn process_rx_video_frame(
         }) {
             Ok(transcoder) => {
                 state.transcoder = Some(transcoder);
-                state.transcoder_started_at = Some(Instant::now());
+                state.note_transcoder_start(src_codec, push_bytes, Instant::now());
             }
             Err(error) => {
                 if std::env::var("WX_CALL_VIDEO_TRACE").as_deref() == Ok("1") {
@@ -1576,6 +1750,125 @@ mod tests {
         assert_eq!(
             extract_codec_config_nalus(VideoCodec::H265, &bare_idr),
             None
+        );
+    }
+
+    // Parameter sets of x264 and x265 test clips of 320x176 and 640x352.
+    const H264_320: &str =
+        "00000001674d400ceca0a0bd8088000003000800000300f078a14cb00000000168ebe3cb20";
+    const H264_640: &str =
+        "00000001674d4016eca05016d80880000003008000000f078b16cb0000000168ebe3cb20";
+    const H264_TALL: &str =
+        "00000001674d400ceca1614d8088000003000800000300f078a14cb00000000168ebe3cb20";
+    const H264_HIGH_640: &str =
+        "0000000167640016acd940a02db0110000030001000003001e0f162d960000000168ebe3cb22c0";
+    const H265_320: &str = "0000000142010101600000030090000003000003003ca00a080b165959a4932bc05a020000030002000003001e10";
+    const H265_640: &str = "0000000142010101600000030090000003000003003fa00502016165959a4932bc05a020000003002000000301e1";
+
+    fn hex(text: &str) -> Vec<u8> {
+        (0..text.len())
+            .step_by(2)
+            .map(|at| u8::from_str_radix(&text[at..at + 2], 16).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn sequence_parameter_sets_tell_the_picture_size() {
+        for (codec, data, size) in [
+            (VideoCodec::H264, H264_320, (320, 176)),
+            (VideoCodec::H264, H264_640, (640, 352)),
+            (VideoCodec::H264, H264_TALL, (176, 320)),
+            (VideoCodec::H264, H264_HIGH_640, (640, 352)),
+            (VideoCodec::H265, H265_320, (320, 176)),
+            (VideoCodec::H265, H265_640, (640, 352)),
+        ] {
+            let data = hex(data);
+            assert_eq!(sequence_picture_size(codec, &data), Some(size));
+            for length in 0..data.len() {
+                let _ = sequence_picture_size(codec, &data[..length]);
+            }
+        }
+        assert_eq!(
+            sequence_picture_size(VideoCodec::H264, &[0, 0, 0, 1, 0x65, 0x88]),
+            None
+        );
+    }
+
+    #[test]
+    fn a_growing_or_turned_picture_restarts_the_decoder() {
+        let frame = |is_keyframe: bool, data: &str| ReassembledVideoFrame {
+            codec: VideoWireCodec::H264,
+            member_id: 1,
+            stream_id: 1,
+            frame_index: 1,
+            timestamp_ms: 0,
+            orientation: 0,
+            prior_frames_dropped: false,
+            fec_recovered: false,
+            is_keyframe,
+            has_codec_config: !data.is_empty(),
+            payload: hex(data),
+        };
+        let t0 = Instant::now();
+        let restarts = |shown: Option<(u32, u32)>, frame: &ReassembledVideoFrame| {
+            let mut state = RxTrackBridge::new(1);
+            state.started_keyframe = true;
+            state.transcoder_size = shown;
+            assert!(state.restart_for_picture_size(VideoCodec::H264, frame, t0));
+            assert_eq!(state.last_size_restart.is_some(), !state.started_keyframe);
+            !state.started_keyframe
+        };
+        let small = Some((320, 176));
+        // The first restart may come right after the first picture.
+        assert!(restarts(small, &frame(true, H264_640)), "grows");
+        assert!(restarts(small, &frame(true, H264_TALL)), "turns");
+        assert!(!restarts(small, &frame(true, H264_320)), "same size");
+        assert!(
+            !restarts(Some((640, 352)), &frame(true, H264_320)),
+            "shrinks"
+        );
+        assert!(!restarts(small, &frame(false, H264_640)), "no keyframe");
+        assert!(!restarts(small, &frame(true, "")), "no parameters");
+        assert!(!restarts(None, &frame(true, H264_640)), "unknown size");
+
+        // The size shown comes from the bytes the decoder starts with, also when its parameter
+        // sets arrived earlier and were put in front of the keyframe.
+        let mut state = RxTrackBridge::new(1);
+        let mut idr = frame(true, "000000016588");
+        idr.has_codec_config = false;
+        state.cached_codec_config = Some(hex(H264_320));
+        let prepared = prepare_rx_video_frame_at(&mut state, VideoCodec::H264, false, &idr, t0);
+        let RxFramePrep::Deliver {
+            prepended: Some(first),
+            ..
+        } = prepared
+        else {
+            panic!("the keyframe is delivered with the parameter sets");
+        };
+        state.note_transcoder_start(VideoCodec::H264, &first, t0);
+        assert_eq!(state.transcoder_size, small);
+        let grown = frame(true, H264_640);
+        assert!(state.restart_for_picture_size(VideoCodec::H264, &grown, t0));
+        assert_eq!(
+            (state.transcoder_size, state.started_keyframe),
+            (None, false)
+        );
+        state.note_transcoder_start(VideoCodec::H264, &grown.payload, t0);
+        assert_eq!(state.transcoder_size, Some((640, 352)));
+
+        // A second one waits, and the caller learns that it has to ask for a keyframe.
+        let mut state = RxTrackBridge::new(1);
+        let mut check = |shown, at| {
+            state.started_keyframe = true;
+            state.transcoder_size = Some(shown);
+            let due = state.restart_for_picture_size(VideoCodec::H264, &frame(true, H264_640), at);
+            (due, !state.started_keyframe)
+        };
+        assert_eq!(check((320, 176), t0), (true, true));
+        assert_eq!(check((320, 176), t0), (false, false));
+        assert_eq!(
+            check((320, 176), t0 + MIN_RX_SIZE_RESTART_INTERVAL),
+            (true, true)
         );
     }
 

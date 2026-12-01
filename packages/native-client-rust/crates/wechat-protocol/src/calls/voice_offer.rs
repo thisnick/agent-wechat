@@ -44,8 +44,8 @@ impl VoiceOffer {
         Self::build(owner_version, random32, None)
     }
 
-    /// Build a fresh offer advertising Opus audio together with the selected
-    /// standard video codecs. Proprietary video codec bits remain unset.
+    /// Build a fresh offer advertising Opus audio together with the selected standard video
+    /// codecs, and that Vcodec1 can be received. Proprietary video codec bits remain unset.
     pub fn from_owned_random_video(
         owner_version: i32,
         random32: [u8; 32],
@@ -103,6 +103,11 @@ impl VoiceOffer {
                     (8, Some(_)) => 4,
                     (9, Some(_)) => 30,
                     (10, Some(_)) => 0x41,
+                    // Largest Vcodec1 picture this client decodes (640 wide), as official
+                    // Linux clients report. The server can switch a phone to Vcodec1 whatever
+                    // is offered here; without it the phone then sends the smallest size, 320
+                    // wide. The encoder field (11) stays 0: this client does not send Vcodec1.
+                    (12, Some(_)) => 8,
                     (13, Some(v)) if v.hevc => 6,
                     (14, Some(v)) if v.hevc => 8,
                     (19, Some(v)) if v.h264 => 6,
@@ -190,7 +195,7 @@ mod tests {
     }
 
     #[test]
-    fn video_offer_advertises_standard_hevc_and_h264_without_proprietary_vcodec1() {
+    fn video_offer_advertises_standard_codecs_and_receiving_vcodec1() {
         let offer =
             VoiceOffer::from_owned_random_video(0x01020300, [9; 32], VideoOfferOptions::default())
                 .unwrap();
@@ -202,7 +207,7 @@ mod tests {
         // u32AExtcap stays 0 on video offers, matching voice offers.
         assert_eq!(p::scalar(&fields, 7).unwrap(), 0);
         assert_eq!(p::scalar(&fields, 11).unwrap(), 0);
-        assert_eq!(p::scalar(&fields, 12).unwrap(), 0);
+        assert_eq!(p::scalar(&fields, 12).unwrap(), 8);
         assert_eq!(p::scalar(&fields, 13).unwrap(), 6);
         assert_eq!(p::scalar(&fields, 14).unwrap(), 8);
         assert_eq!(p::scalar(&fields, 19).unwrap(), 6);
