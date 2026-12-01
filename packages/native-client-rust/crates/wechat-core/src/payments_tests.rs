@@ -289,6 +289,41 @@ fn an_unfamiliar_payment_database_never_holds_a_message() {
 }
 
 #[test]
+fn a_failed_notice_update_is_retried() {
+    let (_temporary, store, core) = fixture();
+    apply(&core, &transfer("peer", ME, 1, LATER, 11, 100), "t");
+    let notice = |sequence| sequenced(control("peer", ME, &expired(45, ""), 12), sequence);
+    apply(&core, &notice(20), "n1");
+    let (location, _) = core.profile_location_keys("one").unwrap();
+    let session = location.root().join("db_storage/session/session.db");
+    let aside = session.with_extension("aside");
+    let second = sequenced(
+        control(
+            "peer",
+            ME,
+            &expired(45, "").replace("Not accepted", "Still not accepted"),
+            12,
+        ),
+        21,
+    );
+    std::fs::rename(&session, &aside).unwrap();
+    assert!(core
+        .apply_sync_command("one", &second, "n2", "live")
+        .is_err());
+    assert!(store.runtime("one", "n2").unwrap().is_none());
+    assert!(store
+        .runtime("one", "skipped-control:n2")
+        .unwrap()
+        .is_none());
+    std::fs::rename(&aside, &session).unwrap();
+    apply(&core, &second, "n2");
+    assert_eq!(
+        by_server(&core, "peer", 12)["body"],
+        "Still not accepted in 24 hours. Refunded"
+    );
+}
+
+#[test]
 fn a_refused_notice_keeps_its_bytes_and_still_expires_the_transfer() {
     let (_temporary, store, core) = fixture();
     apply(&core, &transfer(ME, "peer", 1, LATER, 11, 100), "t");

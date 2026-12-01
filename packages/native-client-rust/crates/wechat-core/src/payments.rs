@@ -349,13 +349,22 @@ pub(crate) enum PaymentOutcome {
     /// Part of the control can't be applied; skip it, keeping its bytes.
     Unsupported,
 }
-/// A profile problem while saving a payment status. The status is an addition
-/// to messages that are already saved, so it must not hold the sync batch; a
-/// later receipt or expiry recovers it from the saved messages.
-fn unrecordable(error: &anyhow::Error) -> bool {
-    error
-        .chain()
-        .any(|cause| cause.is::<ProfileError>() || cause.is::<std::io::Error>())
+/// The result of saving a payment status, or None after a profile problem. The
+/// status is an addition to messages that are already saved, so it must not
+/// hold the sync batch; a later receipt or expiry recovers it from the saved
+/// messages. Announcing a status and saving a notice use the ordinary message
+/// databases and keep their errors, so the batch retries.
+fn recorded<T>(result: Result<T>) -> Result<Option<T>> {
+    match result {
+        Err(error)
+            if error
+                .chain()
+                .any(|cause| cause.is::<ProfileError>() || cause.is::<std::io::Error>()) =>
+        {
+            Ok(None)
+        }
+        result => result.map(Some),
+    }
 }
 
 impl Core {
@@ -377,12 +386,15 @@ impl Core {
         let Some(fields) = std::str::from_utf8(body).ok().and_then(payment_fields) else {
             return Ok(());
         };
-        match self.save_payment_message(account, message, sender, fields, own, receipt, origin) {
-            Err(error) if unrecordable(&error) => Ok(()),
-            result => result,
+        let saved =
+            recorded(self.save_payment_message(account, message, sender, fields, own, receipt))?;
+        if let Some(Some((saved, server))) = saved {
+            self.announce_transfer(account, &saved, Some(server), own, receipt, origin)?;
         }
+        Ok(())
     }
-    #[allow(clippy::too_many_arguments)]
+    /// Returns a transfer whose other message may show a new status, and this
+    /// message's server ID.
     fn save_payment_message(
         &self,
         account: &str,
@@ -391,21 +403,20 @@ impl Core {
         fields: PaymentFields,
         own: &str,
         receipt: &str,
-        origin: &str,
-    ) -> Result<()> {
+    ) -> Result<Option<(TransferRecord, u64)>> {
         let Some(server) = message
             .server_message_id
             .as_deref()
             .and_then(|id| id.parse().ok())
         else {
-            return Ok(());
+            return Ok(None);
         };
         match fields {
             PaymentFields::Transfer(fields) => {
                 let expired_pending = matches!(fields.status, 0 | 1 | 5 | 7)
                     && fields.invalid <= chrono::Utc::now().timestamp();
                 if expired_pending {
-                    return Ok(());
+                    return Ok(None);
                 }
                 let record = transfer_record(
                     fields,
@@ -434,7 +445,7 @@ impl Core {
                             )?
                             .unwrap_or(saved);
                     }
-                    self.announce_transfer(account, &saved, Some(server), own, receipt, origin)?;
+                    return Ok(Some((saved, server)));
                 }
             }
             PaymentFields::RedPacket(fields) => {
@@ -442,7 +453,7 @@ impl Core {
                 if fields.scene != 1002
                     || (!group && (message.peer.contains('@') || message.peer.starts_with("gh_")))
                 {
-                    return Ok(());
+                    return Ok(None);
                 }
                 self.ensure_request_database(account, receipt)?;
                 let (location, keys) = self.profile_location_keys(account)?;
@@ -464,7 +475,7 @@ impl Core {
                 )?;
             }
         }
-        Ok(())
+        Ok(None)
     }
 
     /// Apply a `paymsg` control's status and notice. The status of a red
@@ -479,23 +490,6 @@ impl Core {
         receipt: &str,
         origin: &str,
     ) -> Result<PaymentOutcome> {
-        match self.save_payment_control(account, message, control, own, receipt, origin) {
-            Err(error) if unrecordable(&error) => Ok(PaymentOutcome::Unsupported),
-            result => result,
-        }
-    }
-    fn save_payment_control(
-        &self,
-        account: &str,
-        message: &AddMessage,
-        control: PaymentControl,
-        own: &str,
-        receipt: &str,
-        origin: &str,
-    ) -> Result<PaymentOutcome> {
-        self.ensure_request_database(account, receipt)?;
-        let (location, keys) = self.profile_location_keys(account)?;
-        let options = self.write_options(account, receipt)?;
         match control {
             PaymentControl::RedPacket {
                 send_id,
@@ -503,18 +497,25 @@ impl Core {
                 kind,
                 receive_status,
             } => {
-                let saved = wechat_profile::apply_red_packet_update(
-                    &location,
-                    &keys,
-                    &send_id,
-                    own,
-                    RedPacketUpdate {
-                        status,
-                        kind,
-                        receive_status,
-                    },
-                    &options,
-                )?;
+                let update = || {
+                    self.ensure_request_database(account, receipt)?;
+                    let (location, keys) = self.profile_location_keys(account)?;
+                    Ok(wechat_profile::apply_red_packet_update(
+                        &location,
+                        &keys,
+                        &send_id,
+                        own,
+                        RedPacketUpdate {
+                            status,
+                            kind,
+                            receive_status,
+                        },
+                        &self.write_options(account, receipt)?,
+                    )?)
+                };
+                let Some(saved) = recorded(update())? else {
+                    return Ok(PaymentOutcome::Unsupported);
+                };
                 if let Some(saved) = saved {
                     self.announce_payment(
                         account,
@@ -534,23 +535,22 @@ impl Core {
                 notice,
                 mut chats,
             } => {
-                let expire = || {
-                    wechat_profile::apply_transfer_expired(&location, &keys, &transfer_id, &options)
-                };
                 let mut saved = None;
                 if expired {
-                    saved = expire()?;
-                    if saved.as_ref().is_none_or(|row| row.message_server_id == 0) {
-                        // A transfer received already past its deadline isn't
-                        // recorded. The official client records it when its
-                        // bubble is shown, after asking the server; here its
-                        // own messages are enough.
-                        chats.insert(0, message.peer.clone());
-                        chats.retain(|chat| chat != own);
-                        chats.dedup();
-                        self.recover_transfer(account, &transfer_id, &chats, own, receipt)?;
-                        saved = expire()?;
-                    }
+                    chats.insert(0, message.peer.clone());
+                    chats.retain(|chat| chat != own);
+                    chats.dedup();
+                    let Some(row) = recorded(self.expire_transfer(
+                        account,
+                        &transfer_id,
+                        &chats,
+                        own,
+                        receipt,
+                    ))?
+                    else {
+                        return Ok(PaymentOutcome::Unsupported);
+                    };
+                    saved = row;
                     if let Some(saved) = &saved {
                         self.announce_transfer(account, saved, None, own, receipt, origin)?;
                     }
@@ -569,6 +569,8 @@ impl Core {
                     // The status above is applied; keep the notice's bytes.
                     return Ok(PaymentOutcome::Unsupported);
                 };
+                let (location, keys) = self.profile_location_keys(account)?;
+                let options = self.write_options(account, receipt)?;
                 let Some(source) = wechat_profile::find_projected_message(
                     &location,
                     &keys,
@@ -618,6 +620,30 @@ impl Core {
                 Ok(PaymentOutcome::Done)
             }
         }
+    }
+    /// Mark a transfer expired, recording it from its own messages if needed.
+    fn expire_transfer(
+        &self,
+        account: &str,
+        transfer_id: &str,
+        chats: &[String],
+        own: &str,
+        receipt: &str,
+    ) -> Result<Option<TransferRecord>> {
+        self.ensure_request_database(account, receipt)?;
+        let (location, keys) = self.profile_location_keys(account)?;
+        let options = self.write_options(account, receipt)?;
+        let expire =
+            || wechat_profile::apply_transfer_expired(&location, &keys, transfer_id, &options);
+        let saved = expire()?;
+        if saved.as_ref().is_some_and(|row| row.message_server_id != 0) {
+            return Ok(saved);
+        }
+        // A transfer received already past its deadline isn't recorded. The
+        // official client records it when its bubble is shown, after asking
+        // the server; here its own messages are enough.
+        self.recover_transfer(account, transfer_id, chats, own, receipt)?;
+        Ok(expire()?)
     }
     /// Record a transfer from its own saved messages.
     fn recover_transfer(
@@ -703,15 +729,18 @@ impl Core {
         origin: &str,
     ) -> Result<()> {
         let (location, keys) = self.profile_location_keys(account)?;
-        let Some(source) = wechat_profile::find_projected_message(
+        let found = wechat_profile::find_projected_message(
             &location,
             &keys,
             session,
             &server.to_string(),
             &self.write_options(account, receipt)?,
-        )?
-        else {
-            return Ok(());
+        );
+        let source = match found {
+            Ok(Some(source)) => source,
+            // The saved row names no usable chat or an ambiguous message.
+            Ok(None) | Err(ProfileError::InvalidMetadata) => return Ok(()),
+            Err(error) => return Err(error.into()),
         };
         let id = message_id(&source)?;
         self.store.append_event_once(
