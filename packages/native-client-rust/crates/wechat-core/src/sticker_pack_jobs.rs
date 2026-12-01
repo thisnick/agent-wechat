@@ -199,6 +199,14 @@ impl Core {
             })?;
             self.retain_pack_read(account, id, plan, &raw)?;
             self.resume_media_state(account, id, &plan.fence)?;
+            let code = pb::base_code(&pb::decode(&raw)?)?;
+            if !matches!(code, 0 | 2 | 3) {
+                return Err(anyhow::Error::new(StickerServiceRejected {
+                    stage: "sticker_pack_list",
+                    code,
+                })
+                .context("sticker_pack_list_rejected"));
+            }
             let page = wire::decode_sticker_pack_page(&raw)?;
             ensure!(!page.restart, "sticker_pack_list_restarted");
             for summary in page.items {
@@ -307,6 +315,14 @@ impl Core {
                     })
                 })?;
                 self.retain_pack_read(account, id, &mut plan, &raw)?;
+                let code = pb::base_code(&pb::decode(&raw)?)?;
+                if code != 0 {
+                    return Err(anyhow::Error::new(StickerServiceRejected {
+                        stage: "sticker_pack_detail",
+                        code,
+                    })
+                    .context("sticker_pack_detail_rejected"));
+                }
                 let detail = wire::decode_sticker_pack_detail(&raw, &pack)?;
                 ensure!(
                     super::sticker_catalog::eligible_pack(&detail.summary),
@@ -329,7 +345,11 @@ impl Core {
                     let code = pb::base_code(&pb::decode(&raw)?)?;
                     if code != 0 {
                         self.reject_pack_job(account, id, code, "acquisition")?;
-                        bail!("sticker_pack_acquisition_rejected");
+                        return Err(anyhow::Error::new(StickerServiceRejected {
+                            stage: "acquisition",
+                            code,
+                        })
+                        .context("sticker_pack_acquisition_rejected"));
                     }
                     wire::decode_sticker_pack_acquisition(&raw)?;
                     plan.grant_accepted = true;
@@ -349,7 +369,11 @@ impl Core {
                 let code = pb::base_code(&pb::decode(&raw)?)?;
                 if code != 0 {
                     self.reject_pack_job(account, id, code, "membership")?;
-                    bail!("sticker_pack_membership_rejected");
+                    return Err(anyhow::Error::new(StickerServiceRejected {
+                        stage: "membership",
+                        code,
+                    })
+                    .context("sticker_pack_membership_rejected"));
                 }
                 plan.accepted = true;
                 self.save_pack_job(account, id, &plan)?;

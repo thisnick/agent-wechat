@@ -1758,16 +1758,20 @@ impl Core {
         id: &str,
         error: &anyhow::Error,
     ) -> Result<()> {
-        let service = service_diagnostic(error);
+        let service = service_diagnostic(error).or_else(|| sticker_service_diagnostic(error));
         let cdn = cdn_download_failure(error);
         let channels = channels_download_failure(error);
         let voice = voice::voice_download_failure(error);
         let upload = cdn_upload_failure(error);
+        let profile = profile_failure_diagnostic(error);
+        let codes = classified_chain_codes(error);
         if service.is_none()
             && cdn.is_none()
             && channels.is_none()
             && voice.is_none()
             && upload.is_none()
+            && profile.is_none()
+            && codes.is_empty()
         {
             return Ok(());
         }
@@ -1787,6 +1791,12 @@ impl Core {
         }
         if let Some(detail) = upload {
             row.data["result"]["cdnUploadFailure"] = detail;
+        }
+        if let Some(detail) = profile {
+            row.data["result"]["profileFailure"] = detail;
+        }
+        if !codes.is_empty() {
+            row.data["result"]["failureCodes"] = json!(codes);
         }
         self.store.save_media_job(account, &row)?;
         Ok(())
@@ -1907,6 +1917,7 @@ impl Core {
         }
         .into();
         row.retryable = !uncertain
+            && row.phase != "rejected"
             && row.attempts < 3
             && matches!(
                 code,
@@ -3026,6 +3037,232 @@ pub(crate) fn is_media_auth_rejected(error: &anyhow::Error) -> bool {
         ))
     )
 }
+/// Fixed stage and numeric `BaseResponse.Ret` from a sticker RPC rejection.
+/// Never carries raw response bodies, URLs, keys, or account text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct StickerServiceRejected {
+    stage: &'static str,
+    code: i32,
+}
+impl std::fmt::Display for StickerServiceRejected {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "sticker {} returned {}", self.stage, self.code)
+    }
+}
+impl std::error::Error for StickerServiceRejected {}
+
+fn sticker_service_diagnostic(error: &anyhow::Error) -> Option<(&'static str, i32)> {
+    let failure = error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<StickerServiceRejected>())?;
+    Some((failure.stage, failure.code))
+}
+
+fn profile_error_variant_code(error: &wechat_profile::ProfileError) -> &'static str {
+    use wechat_profile::ProfileError;
+    match error {
+        ProfileError::InvalidProfile => "profile_invalid",
+        ProfileError::SnapshotRequired => "profile_snapshot_required",
+        ProfileError::ParallelSnapshotUnavailable => "profile_snapshot_unavailable",
+        ProfileError::SourceChanged => "profile_source_changed",
+        ProfileError::UnsupportedFile => "profile_unsupported_file",
+        ProfileError::ResourceLimit => "profile_resource_limit",
+        ProfileError::KeysMissing => "profile_keys_missing",
+        ProfileError::InsecureKeysFile => "profile_keys_insecure",
+        ProfileError::InvalidKeysFile => "profile_keys_invalid",
+        ProfileError::AccountMismatch => "profile_account_mismatch",
+        ProfileError::KeyUnavailable(_) => "profile_key_unavailable",
+        ProfileError::KeyMismatch(_) => "profile_key_mismatch",
+        ProfileError::DatabaseOpen(_) => "profile_database_open_failed",
+        ProfileError::SqlcipherUnavailable => "profile_sqlcipher_unavailable",
+        ProfileError::UnsupportedSchema(_) => "profile_unsupported_schema",
+        ProfileError::WritesUnsupported => "profile_writes_unsupported",
+        ProfileError::InvalidCursor => "profile_invalid_cursor",
+        ProfileError::CursorExpired => "profile_cursor_expired",
+        ProfileError::InvalidQuery => "profile_invalid_query",
+        ProfileError::NotCached => "profile_not_cached",
+        ProfileError::ImageQualityUnavailable => "profile_image_quality_unavailable",
+        ProfileError::ImageKeyUnavailable => "profile_image_key_unavailable",
+        ProfileError::InvalidDat => "profile_invalid_dat",
+        ProfileError::InvalidMetadata => "profile_invalid_metadata",
+        ProfileError::Io(_) => "profile_io_failed",
+        ProfileError::Database => "profile_database_failed",
+    }
+}
+
+fn profile_error_code(error: &anyhow::Error) -> Option<&'static str> {
+    error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<wechat_profile::ProfileError>())
+        .map(profile_error_variant_code)
+}
+
+fn profile_failure_diagnostic(error: &anyhow::Error) -> Option<serde_json::Value> {
+    use wechat_profile::ProfileError;
+    let failure = error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<ProfileError>())?;
+    let mut detail = json!({ "code": profile_error_variant_code(failure) });
+    if let ProfileError::KeyMismatch(relative)
+    | ProfileError::KeyUnavailable(relative)
+    | ProfileError::DatabaseOpen(relative)
+    | ProfileError::UnsupportedSchema(relative) = failure
+    {
+        // Relative profile inventory names are useful for diagnostics; never
+        // include HOME paths, SQL, parameters, or credential material.
+        if !relative.is_empty()
+            && relative.len() <= 4096
+            && !relative.chars().any(char::is_control)
+            && std::path::Path::new(relative)
+                .components()
+                .all(|component| matches!(component, std::path::Component::Normal(_)))
+            && !relative.contains('\\')
+        {
+            detail["database"] = json!(relative);
+        }
+    }
+    Some(detail)
+}
+
+const EXACT_MEDIA_ERROR_CODES: &[&str] = &[
+    "channels_post_unavailable",
+    "channels_unsupported_media",
+    "channels_route_unsupported",
+    "channels_rejected",
+    "channels_media_too_large",
+    "channels_download_failed",
+    "channels_integrity_failed",
+    "channels_ticket_failed",
+    "channels_page_failed",
+    "channels_detail_failed",
+    "channels_ticket_unreadable",
+    "channels_page_unreadable",
+    "channels_detail_unreadable",
+    "sticker_pack_not_eligible",
+    "sticker_pack_membership_rejected",
+    "sticker_pack_readback_mismatch",
+    "sticker_pack_list_restarted",
+    "sticker_pack_list_invalid",
+    "sticker_pack_list_rejected",
+    "sticker_pack_detail_rejected",
+    "sticker_pack_captions_rejected",
+    "sticker_pack_acquisition_rejected",
+    "sticker_pack_identity_mismatch",
+    "sticker_pack_duplicate_item",
+    "sticker_pack_item_limit",
+    "sticker_pack_item_not_found",
+    "sticker_pack_not_added",
+    "sticker_caption_duplicate_language",
+    "invalid_sticker_pack_id",
+    "invalid_sticker_pack_record",
+    "invalid_sticker_pack_scalar",
+    "invalid_sticker_pack_locator",
+    "sticker_submission_needs_review",
+    "sticker_revision_mismatch",
+    "sticker_readback_mismatch",
+    "sticker_version_unavailable",
+    "custom_stickers_rejected",
+    "custom_sticker_mutation_rejected",
+    "custom_sticker_not_found",
+    "custom_sticker_anchor_not_found",
+    "invalid_sticker_id",
+    "invalid_sticker_ids",
+    "invalid_sticker_cursor",
+    "invalid_sticker_completion",
+    "invalid_sticker_metadata",
+    "invalid_sticker_placement",
+    "invalid_sticker_source",
+    "invalid_sticker_consumer",
+    "sticker_cursor_limit",
+    "sticker_cursor_missing",
+    "sticker_cursor_not_advancing",
+    "sticker_page_limit",
+    "sticker_receipt_limit",
+    "sticker_request_limit",
+    "sticker_list_invalid",
+    "sticker_metadata_limit",
+    "sticker_metadata_incomplete",
+    "unrequested_sticker_metadata",
+    "sticker_preparation_not_available",
+    "sticker_source_message_mismatch",
+    "sticker_source_size_limit",
+    "sticker_source_unavailable",
+    "sticker_source_changed",
+    "sticker_preview_size_limit",
+    "sticker_projection_conflict",
+    "sticker_archive_expansion_limit",
+    "sticker_archive_pair_missing",
+    "sticker_response_too_large",
+    "sticker_content_encoding_refused",
+    "unsupported_sticker_source",
+    "sticker_send_rejected",
+    "sticker_send_reply_mismatch",
+    "sticker_send_final_id_missing",
+    "invalid_sticker_send_source",
+    "invalid_sticker_send_identity",
+    "invalid_sticker_cache_month",
+    "sticker_upload_rejected",
+    "sticker_upload_item_rejected",
+    "sticker_upload_reply_invalid",
+    "sticker_upload_identity_mismatch",
+    "sticker_upload_progress_invalid",
+    "sticker_upload_offset_invalid",
+    "sticker_cache_unreadable",
+    "sticker_trim_invalid",
+    "sticker_encoder_unavailable",
+    "sticker_encoder_timeout",
+    "sticker_encoder_failed",
+    "sticker_encoder_output_limit",
+    "sticker_duration_changed",
+    "sticker_preparation_expired",
+    "sticker_adjustment_required",
+    "sticker_input_unsupported",
+    "sticker_output_size_limit",
+    "sticker_decoded_size_limit",
+    "sticker_frame_limit",
+    "sticker_timing_invalid",
+    "file_reservation_needs_review",
+    "media_authorization_changed",
+    "source_size_limit",
+    "image_size_limit",
+    "image_decode_limit",
+    "image_decode_failed",
+    "image_no_frames",
+    "jpeg_trailer_missing",
+    "png_trailer_missing",
+    "gif_trailer_missing",
+    "webp_length_invalid",
+    "wxgf_invalid",
+    "wxgf_partition_missing",
+    "wxgf_partition_limit",
+    "wxgf_decode_failed",
+    "wxgf_decoder_unavailable",
+    "wxgf_decode_timeout",
+    "wxgf_preview_limit",
+];
+
+fn classified_chain_codes(error: &anyhow::Error) -> Vec<&'static str> {
+    let mut codes = Vec::new();
+    for cause in error.chain() {
+        let matched = cause
+            .downcast_ref::<wechat_profile::ProfileError>()
+            .map(profile_error_variant_code)
+            .or_else(|| {
+                let message = cause.to_string();
+                EXACT_MEDIA_ERROR_CODES
+                    .iter()
+                    .copied()
+                    .find(|&code| code == message)
+            });
+        if let Some(code) = matched {
+            if !codes.contains(&code) {
+                codes.push(code);
+            }
+        }
+    }
+    codes
+}
+
 pub(crate) fn classify_error(error: &anyhow::Error) -> String {
     if let Some((stage, code)) = service_diagnostic(error) {
         if is_media_auth_rejected(error) {
@@ -3039,76 +3276,17 @@ pub(crate) fn classify_error(error: &anyhow::Error) -> String {
         }
         return "media_service_rejected".into();
     }
+    if let Some((_, code)) = sticker_service_diagnostic(error) {
+        if code == wechat_protocol::ServiceRejected::SESSION_REJECTED {
+            return "auth_required".into();
+        }
+    }
     if video_representation_mismatch(error).is_some() {
         return "media_integrity_failed".into();
     }
     for cause in error.chain() {
         let message = cause.to_string();
-        if [
-            "channels_post_unavailable",
-            "channels_unsupported_media",
-            "channels_route_unsupported",
-            "channels_rejected",
-            "channels_media_too_large",
-            "channels_download_failed",
-            "channels_integrity_failed",
-            "channels_ticket_failed",
-            "channels_page_failed",
-            "channels_detail_failed",
-            "channels_ticket_unreadable",
-            "channels_page_unreadable",
-            "channels_detail_unreadable",
-            "sticker_pack_not_eligible",
-            "sticker_pack_membership_rejected",
-            "sticker_pack_readback_mismatch",
-            "sticker_pack_list_restarted",
-            "sticker_pack_list_invalid",
-            "sticker_submission_needs_review",
-            "sticker_revision_mismatch",
-            "sticker_readback_mismatch",
-            "sticker_version_unavailable",
-            "custom_sticker_mutation_rejected",
-            "sticker_metadata_incomplete",
-            "sticker_upload_rejected",
-            "sticker_upload_item_rejected",
-            "sticker_upload_reply_invalid",
-            "sticker_upload_identity_mismatch",
-            "sticker_upload_progress_invalid",
-            "sticker_cache_unreadable",
-            "sticker_trim_invalid",
-            "sticker_encoder_unavailable",
-            "sticker_encoder_timeout",
-            "sticker_encoder_failed",
-            "sticker_encoder_output_limit",
-            "sticker_duration_changed",
-            "sticker_preparation_expired",
-            "sticker_adjustment_required",
-            "sticker_input_unsupported",
-            "sticker_output_size_limit",
-            "sticker_decoded_size_limit",
-            "sticker_frame_limit",
-            "sticker_timing_invalid",
-            "file_reservation_needs_review",
-            "media_authorization_changed",
-            "source_size_limit",
-            "image_size_limit",
-            "image_decode_limit",
-            "image_decode_failed",
-            "image_no_frames",
-            "jpeg_trailer_missing",
-            "png_trailer_missing",
-            "gif_trailer_missing",
-            "webp_length_invalid",
-            "wxgf_invalid",
-            "wxgf_partition_missing",
-            "wxgf_partition_limit",
-            "wxgf_decode_failed",
-            "wxgf_decoder_unavailable",
-            "wxgf_decode_timeout",
-            "wxgf_preview_limit",
-        ]
-        .contains(&message.as_str())
-        {
+        if EXACT_MEDIA_ERROR_CODES.contains(&message.as_str()) {
             return message;
         }
     }
@@ -3148,6 +3326,9 @@ pub(crate) fn classify_error(error: &anyhow::Error) -> String {
         if message.contains(code) {
             return code.into();
         }
+    }
+    if let Some(code) = profile_error_code(error) {
+        return code.into();
     }
     // Delivered bytes or reply metadata disagree with the advertised tuple.
     if message.contains("checksum")
@@ -5522,6 +5703,176 @@ mod tests {
                 code
             );
         }
+    }
+    #[test]
+    fn saved_sticker_and_profile_errors_classify_and_record_safe_diagnostics() {
+        for code in [
+            "custom_stickers_rejected",
+            "invalid_sticker_id",
+            "invalid_sticker_cursor",
+            "invalid_sticker_completion",
+            "invalid_sticker_metadata",
+            "sticker_cursor_limit",
+            "sticker_metadata_limit",
+            "invalid_sticker_ids",
+            "sticker_receipt_limit",
+            "sticker_list_invalid",
+            "sticker_cursor_missing",
+            "sticker_cursor_not_advancing",
+            "sticker_page_limit",
+            "unrequested_sticker_metadata",
+            "sticker_pack_list_rejected",
+            "sticker_pack_detail_rejected",
+            "sticker_pack_acquisition_rejected",
+            "sticker_send_rejected",
+            "unsupported_sticker_source",
+        ] {
+            let err = anyhow::anyhow!(code).context("opaque wrapper");
+            assert_eq!(classify_error(&err), code);
+            assert_eq!(classified_chain_codes(&err), vec![code]);
+        }
+
+        let (_dir, core) = test_core();
+        let make_job = |id: &str| {
+            let (mut row, created) = core
+                .store
+                .create_media_job(
+                    "one",
+                    id,
+                    &format!("saved:{id}"),
+                    &digest(id.as_bytes()),
+                    "sticker_saved",
+                    &json!({
+                        "serverAcceptance": "pending",
+                        "profileWriteback": "pending",
+                        "result": {
+                            "serverAcceptance": "pending",
+                            "profileWriteback": "pending"
+                        }
+                    }),
+                    b"",
+                )
+                .unwrap();
+            assert!(created);
+            row.state = "running".into();
+            row.phase = "preparing".into();
+            core.store.save_media_job("one", &row).unwrap();
+        };
+
+        // 1. Sticker RPC rejection carries stage, numeric Ret, and exact reason without leaking text.
+        make_job("saved-rpc");
+        let secret = "https://private.invalid/token=secret";
+        let rpc_err = anyhow::Error::new(StickerServiceRejected {
+            stage: "custom_stickers",
+            code: -1,
+        })
+        .context("custom_stickers_rejected")
+        .context(secret);
+        let reason = classify_error(&rpc_err);
+        assert_eq!(reason, "custom_stickers_rejected");
+        core.record_media_failure_diagnostics("one", "saved-rpc", &rpc_err)
+            .unwrap();
+        core.fail_media_job("one", "saved-rpc", &reason).unwrap();
+        let saved = core.store.media_job("one", "saved-rpc").unwrap();
+        assert_eq!(
+            saved.error_code.as_deref(),
+            Some("custom_stickers_rejected")
+        );
+        assert_eq!(saved.data["result"]["serviceStage"], "custom_stickers");
+        assert_eq!(saved.data["result"]["serviceCode"], -1);
+        assert_eq!(
+            saved.data["result"]["failureCodes"],
+            json!(["custom_stickers_rejected"])
+        );
+        assert!(!serde_json::to_string(&saved.data).unwrap().contains(secret));
+
+        // 2. Session rejection (-13) on a sticker RPC still maps to auth_required,
+        // and a post-submission rejected phase is never marked retryable.
+        make_job("saved-rejected-auth");
+        let mut rejected_row = core.store.media_job("one", "saved-rejected-auth").unwrap();
+        rejected_row.phase = "rejected".into();
+        core.store.save_media_job("one", &rejected_row).unwrap();
+        let auth_err = anyhow::Error::new(StickerServiceRejected {
+            stage: "custom_sticker_mutation",
+            code: wechat_protocol::ServiceRejected::SESSION_REJECTED,
+        })
+        .context("custom_sticker_mutation_rejected");
+        let auth_reason = classify_error(&auth_err);
+        assert_eq!(auth_reason, "auth_required");
+        core.record_media_failure_diagnostics("one", "saved-rejected-auth", &auth_err)
+            .unwrap();
+        core.fail_media_job("one", "saved-rejected-auth", &auth_reason)
+            .unwrap();
+        let failed_rejected = core.store.media_job("one", "saved-rejected-auth").unwrap();
+        assert_eq!(failed_rejected.state, "failed");
+        assert!(!failed_rejected.retryable);
+        assert_eq!(failed_rejected.error_code.as_deref(), Some("auth_required"));
+        assert_eq!(
+            failed_rejected.data["result"]["serviceStage"],
+            "custom_sticker_mutation"
+        );
+        assert_eq!(
+            failed_rejected.data["result"]["serviceCode"],
+            wechat_protocol::ServiceRejected::SESSION_REJECTED
+        );
+
+        // 3. ProfileError classifies to a fixed code and keeps only a validated relative database name.
+        make_job("saved-profile");
+        let profile_err = anyhow::Error::new(wechat_profile::ProfileError::KeyUnavailable(
+            "emoticon/emoticon.db".into(),
+        ))
+        .context(secret);
+        let reason = classify_error(&profile_err);
+        assert_eq!(reason, "profile_key_unavailable");
+        core.record_media_failure_diagnostics("one", "saved-profile", &profile_err)
+            .unwrap();
+        core.fail_media_job("one", "saved-profile", &reason)
+            .unwrap();
+        let saved = core.store.media_job("one", "saved-profile").unwrap();
+        assert_eq!(saved.error_code.as_deref(), Some("profile_key_unavailable"));
+        assert_eq!(
+            saved.data["result"]["profileFailure"],
+            json!({
+                "code": "profile_key_unavailable",
+                "database": "emoticon/emoticon.db"
+            })
+        );
+        assert_eq!(
+            saved.data["result"]["failureCodes"],
+            json!(["profile_key_unavailable"])
+        );
+        assert!(!serde_json::to_string(&saved.data).unwrap().contains(secret));
+
+        // 4. Unsafe paths, empty names, control chars, and OS I/O strings are stripped;
+        // outer explicit codes take precedence.
+        for unsafe_name in [
+            "/Users/alice/private/emoticon.db",
+            "",
+            "emoticon/\nemoticon.db",
+        ] {
+            let unsafe_path_err = anyhow::Error::new(wechat_profile::ProfileError::DatabaseOpen(
+                unsafe_name.into(),
+            ));
+            assert_eq!(
+                profile_failure_diagnostic(&unsafe_path_err),
+                Some(json!({ "code": "profile_database_open_failed" }))
+            );
+        }
+        let io_err = anyhow::Error::new(wechat_profile::ProfileError::Io(std::io::Error::other(
+            "/Users/alice/secret-path",
+        )));
+        assert_eq!(classify_error(&io_err), "profile_io_failed");
+        assert_eq!(
+            profile_failure_diagnostic(&io_err),
+            Some(json!({ "code": "profile_io_failed" }))
+        );
+        let wrapped = anyhow::Error::new(wechat_profile::ProfileError::Database)
+            .context("sticker_cache_unreadable");
+        assert_eq!(classify_error(&wrapped), "sticker_cache_unreadable");
+        assert_eq!(
+            classified_chain_codes(&wrapped),
+            vec!["sticker_cache_unreadable", "profile_database_failed"]
+        );
     }
     // Large metadata with a tiny sealed fixture keeps admission tests from
     // allocating hundreds of MiB. Full worker source authentication is tested
