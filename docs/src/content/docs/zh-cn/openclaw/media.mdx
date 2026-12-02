@@ -1,0 +1,67 @@
+---
+title: 语音消息与媒体
+description: 说明你的 OpenClaw 智能体如何接收照片、文件和语音消息并转写，以及如何发回文件、语音消息和视频。
+sourceHash: "3e92f7d753c5"
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+你的智能体可以查看别人发给它的照片、文件和语音消息，也可以把文件、图片、视频和语音消息发回去。本页说明需要做哪些配置，以及配置后智能体能做什么。CLI 和 API 的对应操作见 [发送与下载附件](/use/media/) 和 [视频与图片画质](/use/quality/)。
+
+## 智能体接收什么 \{#what-the-agent-receives}
+
+智能体只下载它有权回复的聊天中的附件。它忽略的消息不会被下载或转写。参见 [哪些聊天由智能体回复](/openclaw/access/)。
+
+| 附件 | 智能体拿到的内容 |
+| --- | --- |
+| 图片 | 文件路径，以及供模型查看的图片本身 |
+| 文件 | 文件路径 |
+| 视频 | 文件路径 |
+| 语音消息 | 设置了转写时，消息中会附带转写文字 |
+| 视频号卡片 | 发布者、描述和视频时长，以及封面图 |
+
+**语音转写**使用 OpenClaw 的媒体理解功能，因此需要在 OpenClaw 中设置转写服务提供方。转写结果会以 `[Voice transcript: ...]` 的形式出现在消息中。如果转写失败或未设置，消息中会显示 `[Voice transcription unavailable]`，语音文件仍然可以使用。
+
+只有智能体主动请求时，才会下载视频号视频。不下载视频也能获取封面图。
+
+## 智能体可以调用的工具 \{#tools-the-agent-can-call}
+
+| 工具 | 用途 |
+| --- | --- |
+| `wechat_media` | 下载本聊天中的附件，或视频号视频。用 `quality` 选择副本。图片会展示给模型查看。 |
+| `wechat_message` | 查询一条消息。媒体只做描述，不下载。 |
+| `wechat_archive_media` | 下载任意聊天中的媒体。仅在你授予归档工具权限后可用。参见 [智能体工具](/openclaw/tools/)。 |
+
+`wechat_media` 的 `quality` 可选值为：`best`（默认）、`original`、`standard`、`thumbnail`、`normal`（视频）和 `encoded`（语音）。指定具体值时是严格匹配的，如果该副本不可用，会返回错误，而不会换成其他副本。返回 `pending` 表示下载已经开始，请稍后再查询。下载需要令牌具有 `media` 权限。每个参数的说明见 [工具参考](/reference/openclaw-tools/)。
+
+沙箱中的智能体（例如 shell 通过 SSH 运行的智能体）无法打开媒体工具下载的文件。工具结果会返回 `reachableFromSandbox: false`，而不是文件路径。随消息一起到达的附件仍然可以提供给沙箱中的智能体。
+
+## 智能体发送什么 \{#what-the-agent-sends}
+
+智能体通过常规的消息工具发送附件，使用 `media` 字段：
+
+| 智能体发送的内容 | 结果 |
+| --- | --- |
+| 图片 | 原始画质。JPEG 保留原始字节；其他格式会转为全分辨率 JPEG。 |
+| 文件，设置 `asDocument: true`（或 `forceDocument`） | 原样发送的文件附件 |
+| 普通音频 | 文件附件 |
+| 音频，设置 `audioAsVoice: true` | 语音消息 |
+| 视频，将 `channelData` 设为 `{"agent-wechat": {"videoQuality": "original"}}` | 播放用副本和未经处理的原始视频 |
+
+视频画质可选 `normal` 或 `original`，每次发送视频时只能包含一个附件。视频画质不能与文件模式同时使用。
+
+如果发送结果为 `needs_review`，智能体应检查该次发送，而不是重新发送文件。发送使用稳定的幂等键，因此在响应丢失后重试不会重复发送。
+
+## 设置 \{#settings}
+
+| 设置 | 作用 |
+| --- | --- |
+| `channels.agent-wechat.mediaMaxMb` | 插件可发送的最大附件大小，范围 1 至 1024 MB。默认为 50 MB。 |
+
+插件会取 `mediaMaxMb` 与该类发送的大小上限中较小的值。`mediaMaxMb` 不能超过守护进程的限制。例如发送 512 MB 的文件，请设为 `512`。其他配置项见 [OpenClaw 配置](/reference/openclaw-config/)。
+
+<Aside title="使用提示">
+- **大文件需要较长时间。** 发送或下载最长可能持续一小时。如果智能体停止等待，请保存任务 ID 并查询任务状态，不要重新发送。
+- **原图 JPEG 会保留元数据。** 如果照片包含相机和位置信息，这些信息也会保留。
+- **语音通话是独立的。** 语音通话使用自己的设置。参见 [语音通话](/openclaw/calling/)。
+</Aside>

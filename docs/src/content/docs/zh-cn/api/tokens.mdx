@@ -1,43 +1,58 @@
 ---
 title: API 令牌
-description: 为 Daemon 的 HTTP API 创建、限制权限范围及撤销访问令牌。
-sourceHash: "78a7f42726c7"
+description: 为每个客户端创建只包含所需权限范围的令牌，不再需要时撤销。
+sourceHash: "0fd2e50ac0cc"
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
-Daemon 首次启动时会在 `dataDir/api-token` 自动生成一个管理员所有者令牌。运行在同一台设备上的 CLI 会默认自动读取使用。对于其他客户端或第三方系统，建议创建按需限定权限范围的独立令牌：
+Daemon 首次启动时会在 `dataDir/api-token` 中创建所有者令牌。同一台机器上的 CLI 会自动使用它。其他每个客户端都应使用各自的令牌，并限定在所需的账号和权限范围内。
 
-```bash
-wx tokens create my-script --accounts ACCOUNT_ID --scopes read --scopes send
-wx tokens list
-wx tokens revoke TOKEN_ID
-```
+1. 创建令牌：
 
-生成的全新令牌仅在创建时的 `token` 字段中展示一次，请妥善保存。
+   ```bash
+   wx tokens create my-script --accounts ACCOUNT_ID --scopes read --scopes send
+   ```
 
-| 权限范围 (Scope) | 赋予的操作权限 |
+   令牌只会在响应的 `token` 字段中显示一次，请立即保存。
+2. 列出令牌以查找 ID。列表中从不显示令牌的值：
+
+   ```bash
+   wx tokens list
+   ```
+
+3. 客户端不再需要某个令牌时，将其撤销：
+
+   ```bash
+   wx tokens revoke TOKEN_ID
+   ```
+
+同样的操作也可通过 HTTP 完成。所有者令牌使用 `POST /v1/access-tokens` 创建令牌，使用 `DELETE /v1/access-tokens/{id}` 撤销令牌。参见[令牌参考](/reference/http/tokens/)。
+
+## 权限范围 \{#scopes}
+
+| 权限范围 | 允许的操作 |
 | --- | --- |
-| `read` | 查阅会话、消息、联系人、群聊及事件流 |
-| `media` | 下载多媒体附件资源 |
-| `send` | 发送与撤回消息 |
-| `read-state` | 标记会话已读 |
-| `login` | 登录授权、连接与断开网络 |
-| `admin` | 管理令牌和账号体系，以及编辑群聊（只读群聊仅需 `read`） |
-| `calls` | 查阅[通话状态与事件](/use/calls/)、注册接听就绪状态、控制呼叫以及交换所属通话的音频流 |
+| `read` | 会话、消息、联系人、群聊和事件 |
+| `media` | 下载附件 |
+| `send` | 发送和撤回消息 |
+| `read-state` | 将会话标记为已读 |
+| `login` | 登录、连接和断开连接 |
+| `admin` | 修改类操作：添加、重命名或移除账号，编辑群聊（创建、重命名、成员、退出），修改联系人、好友申请，以及置顶或设置会话免打扰。读取仍使用 `read`。不包括管理令牌：只有所有者令牌可以执行该操作。 |
+| `calls` | 读取[通话状态和事件](/use/calls/)、登记就绪状态、控制通话，以及交换所有者的通话音频 |
 
-OpenClaw 至少需要 `read`、`media`、`send` 与 `login` 权限；除非 `readPolicy` 设置为 `never`，否则还需要 `read-state` 权限。若使用通话功能，还需要补充 `calls` 权限。
+OpenClaw 需要 `read`、`media`、`send` 和 `login`；除非 `readPolicy` 为 `never`，还需要 `read-state`。通话功能还需要 `calls` 权限范围。
 
-如需创建专用于通话的独立令牌，可向选定账号授予 `calls` 作用域：
+如果令牌只负责通话，请为一个账号授予 `calls`：
 
 ```bash
 wx tokens create my-calls --accounts ACCOUNT_ID --scopes calls
 ```
 
-向各通话命令传入 `--account ACCOUNT_ID`。即使该令牌允许通话控制，执行 `wx calls status` 与 `wx calls monitor --json` 仍保持被动监听模式。它们无需读取聊天历史或账号列表的权限。通话音频传输仍需要取得该通话的独占所有权。
+即使使用此令牌，`wx calls status` 和 `wx calls monitor --json` 也只做观察。它们不需要聊天记录或账号目录的访问权限。控制通话音频仍需要拥有该通话。
 
 <Aside title="使用提示">
-- **API 令牌与微信登录状态相互独立。** 撤销某个 API 令牌不会导致微信账号被登出；反之微信账号退出登录也不会导致已签发的 API 令牌失效。
-- 令牌由 32 至 1,024 位可打印字符组成。切勿将其拼接入 URL 参数或提交到公共代码仓库中。
-- Daemon 默认仅监听本地环回地址。针对远程客户端，请务必启用 HTTPS 或加密网络隧道，防止令牌在局域网内明文传输。
+- **API 令牌与微信登录相互独立。** 撤销令牌不会退出微信登录，退出登录也不会撤销令牌。
+- 令牌为 32 到 1,024 个可打印字符。不要把它们放进 URL 或源代码管理中。
+- Daemon 只监听本机回环地址。对于远程客户端，请使用 HTTPS 或隧道，避免令牌以明文传输。
 </Aside>
