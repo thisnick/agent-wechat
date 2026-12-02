@@ -1,39 +1,65 @@
 ---
-title: 准备条件
-description: 在安装 agent-wechat 前需准备的机器、环境工具和微信账号。
-sourceHash: "2aa532e9ad73"
+title: 选择运行方式
+description: 选择适合你的 agent-wechat 运行方式，并了解每种方式所需的条件。
+sourceHash: "d54a118e5b23"
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
-| 需求项 | 说明 |
+agent-wechat 无需微信应用即可运行你的微信账号。它直接与微信通信，并以微信自己的数据格式保存你的聊天记录。你可以通过桌面应用、`wx` 命令行工具、OpenClaw 智能体或你自己的代码来使用它。
+
+需要有一个程序一直与微信保持连接：这个程序叫作 Daemon（`wx serve`），也称为 Hub。所有客户端都通过 HTTP API 与它通信。
+
+```mermaid
+flowchart LR
+  App[Desktop app]
+  CLI[wx CLI]
+  OC[OpenClaw]
+  Code[Your code]
+  D["Daemon (hub)"]
+  W[WeChat servers]
+  App --> D
+  CLI --> D
+  OC --> D
+  Code --> D
+  D <--> W
+```
+
+## 四种运行方式 \{#four-ways-to-run-it}
+
+从上往下看，选第一个适合你的即可。
+
+| 方式 | 适用于 | 你需要 | 参考 |
+| --- | --- | --- | --- |
+| **桌面应用** | 试用，或在屏幕上查看聊天 | 应用本身，以及手机上的微信。应用会运行并管理自己的本地 Hub。 | [桌面应用](/start/desktop/) |
+| **单台机器上的 CLI** | 脚本和终端使用 | 在一台保持开机的机器上安装 `wx` | [安装](/start/install/)，然后[连接账号](/start/connect/) |
+| **OpenClaw 插件** | 自动回复你聊天的智能体 | OpenClaw，以及它能访问到的 Daemon | [OpenClaw 快速接入](/start/openclaw/) |
+| **服务器上的 Daemon** | 始终在线，并供其他机器上的客户端使用 | 一台服务器。建议使用 Docker 以保持隔离，并建议使用 Tailscale 来访问。 | [在服务器上运行](/start/run/)，然后[从其他机器访问](/start/remote/) |
+
+## 你需要准备什么 \{#what-you-need}
+
+| 你需要 | 原因 |
 | --- | --- |
-| **运行 Daemon 的设备**：Linux、macOS (Apple Silicon) 或 Windows | 用于持续运行 `wx serve` 并保持微信在线。Linux 要求 glibc 2.36+（Debian 12、Ubuntu 24.04 或更新版本）。 |
-| **手机微信** | 用于扫码或在手机端确认授权登录。 |
-| **FFmpeg 与 FFprobe** | 用于发送语音和视频以及部分图片预览。Docker 镜像中已内置。 |
-| **Node 24.16+** | 仅在通过 npm 或 pnpm 安装 CLI 时需要。 |
-| **可选：Linux 版微信数据** | 如需保留历史聊天记录，agent-wechat 可直接使用现有的 Linux 版微信数据目录；若不提供，则会创建全新的 Profile。 |
+| **手机上的微信** | 你需要扫描二维码，或在手机上确认来登录。 |
+| **一台运行 Daemon 的电脑**：Linux（x64 或 ARM64）、macOS（Apple 芯片）或 Windows（x64 或 ARM64） | Daemon 在这台电脑上与微信保持连接。在 Linux 上使用 CLI 需要 glibc 2.36+（Debian 12、Ubuntu 24.04 或更新版本）。 |
+| **仅桌面应用：** Apple 芯片的 macOS、Windows 或 Ubuntu 24.04 | 各平台的下载方式见[桌面应用](/start/desktop/)。 |
+| **仅 CLI：** Node 24.16+ | 仅在通过 npm 或 pnpm 安装时需要。直接下载独立二进制则无需 Node。 |
+| **FFmpeg 和 FFprobe** | 用于发送语音和视频，以及生成部分图片预览。Docker 镜像中已包含。 |
+| **可选：Linux 版微信数据** | 如需保留现有的聊天记录，agent-wechat 可以使用 Linux 版微信的数据目录。不使用时，将从一个新的 Profile 开始。 |
 
-同样支持 Docker 部署，适用于 Linux 或 macOS/Windows 上的 Docker Desktop。
-
-下一步：[安装](/start/install/)。
-
-## 功能支持现状 \{#what-works}
+## 已支持的功能 \{#what-works}
 
 | 已支持 | 暂不支持 |
 | --- | --- |
-| 二维码扫码或手机端确认授权登录 | 通过群邀请链接加群、发布群公告 |
-| 读取本地聊天历史、联系人、群聊及群成员 | 从微信服务器主动拉取旧历史记录 |
-| 实时接收新收到的消息 | 发送超过 512 MiB 上限的文件 |
-| 发送文本、图片、文件、视频、语音、表情和链接卡片 | 直接读取 macOS 或 Windows 版微信的数据目录 |
-| 下载图片、文件、视频及语音 | 针对外发网络连接的代理配置 |
-| 撤回自己发送的消息 | |
-| 携带管理令牌[创建并编辑普通群聊](/use/groups/) | 手机端群编辑事件的主动推送 |
-| 标记会话已读并同步已读状态至其他设备 | |
+| 通过二维码或手机确认登录 | 通过邀请链接加入群聊、发布群公告 |
+| 读取历史记录、联系人、群聊和群成员 | 从微信服务器获取旧的历史记录 |
+| 实时接收新消息 | 发送超过 512 MiB 上限的文件 |
+| 发送文本、图片、文件、视频、语音、表情和链接卡片 | 使用 macOS 或 Windows 版微信的数据 |
+| 下载图片、文件、视频和语音 | 为外发连接设置代理 |
+| 撤回自己发送的消息、将聊天标记为已读并通知你的其他设备 | 自动同步手机端对群聊的每一项修改 |
+| 使用管理员令牌[创建并编辑普通群聊](/use/groups/) | |
 
-<Aside title="使用提示">
-- **历史记录来自本地微信数据，而非云端。** 微信不会向新登录的设备重新发送旧聊天记录，因此新创建的 Profile 仅记录自登录起收到的消息。
-- **数据保留微信官方原生格式。** agent-wechat 直接读写 Linux 版微信使用的数据文件，因此可以接续该应用的数据。
-- OpenClaw 和其他客户端可以运行在能访问 Daemon 端口的任意机器上。
-- 发送不同类型的附件具有[不同的体积限制](/use/media/)；较大的普通文件通道具有单独的验证状态。
+<Aside title="注意事项">
+- **历史记录来自你的微信数据，而不是服务器。** 微信不会向新登录的设备重新发送旧聊天记录，因此新 Profile 只会从现在开始积累消息。
+- 不同类型的发送方式有[不同的附件限制](/use/media/)。
 </Aside>

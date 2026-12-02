@@ -1,17 +1,60 @@
 ---
-title: 后台持续运行
-description: 通过 wx daemon、systemd 或 Docker Compose 在后台持续运行服务。
-sourceHash: "082e5f9b2d29"
+title: 在服务器上运行
+description: 通过 Docker Compose、wx daemon 或 systemd 用户服务，在保持开机的机器上运行 Daemon。
+sourceHash: "99b0f9c5d090"
 ---
 
-import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
+import { Aside } from '@astrojs/starlight/components';
 
-请选择 **其中一种** 方式来托管 Daemon 进程。每种方式都拥有进程的生命周期控制权，请勿混用。
+按本页在一台保持开机的机器上运行 Daemon，并在那里登录微信。请选择 **一种** 方式。每种方式都会接管 Daemon 进程，因此请勿混用。
 
-<Tabs>
-<TabItem label="wx daemon">
+| 方式 | 适合的情况 |
+| --- | --- |
+| [Docker Compose](#docker-compose) | 你希望 Daemon 及其数据与主机的其余部分隔离。推荐使用。 |
+| [`wx daemon`](#wx-daemon) | 你想在任意操作系统上快速在后台运行。 |
+| [systemd 用户服务](#systemd) | 你在 Linux 上直接运行 `wx`，并希望它在失败时自动重启。 |
 
-在任何操作系统上都最简单的方案。它会为当前用户在后台守护启动 `wx serve`。
+## Docker Compose \{#docker-compose}
+
+镜像为 `ghcr.io/thisnick/agent-wechat-native`（`linux/amd64` 和 `linux/arm64`）。它以用户 10001 运行，文件系统为只读，数据保存在 Docker 卷中。请从示例 [`compose.yaml`](https://github.com/thisnick/agent-wechat/blob/main/deploy/native/compose.yaml) 和 [`server.toml`](https://github.com/thisnick/agent-wechat/blob/main/deploy/native/server.toml) 开始。
+
+1. 把这两个文件放到同一个文件夹中。在 `compose.yaml` 中，将 `image:` 设为 `ghcr.io/thisnick/agent-wechat-native:latest`，并删除 `build:` 部分。
+2. 创建 API 令牌：一份供你的 CLI 使用，一份归容器用户所有。
+
+   ```bash
+   umask 077; mkdir -p ~/.config/agent-wechat secrets
+   head -c 32 /dev/urandom | base64 > ~/.config/agent-wechat/box-token
+   sudo install -m 600 -o 10001 -g 10001 ~/.config/agent-wechat/box-token secrets/api-token
+   ```
+
+3. 启动容器。
+
+   ```bash
+   docker compose up -d
+   ```
+
+4. 在容器内创建账号并登录。令牌挂载在 `/run/secrets/wechat-api-token`。请按[连接账号](/start/connect/)中的说明扫描二维码。
+
+   ```bash
+   docker compose exec agent-wechat-native wx --token-file /run/secrets/wechat-api-token accounts create --alias me
+   docker compose exec agent-wechat-native wx --token-file /run/secrets/wechat-api-token auth login
+   ```
+
+5. 要在主机上使用该 Daemon，请把它保存为一个服务器。Daemon 监听主机的 `127.0.0.1:6174`。
+
+   ```bash
+   wx config servers add box --url http://127.0.0.1:6174 \
+     --token-file ~/.config/agent-wechat/box-token
+   wx --server-name box accounts get
+   ```
+
+如需使用现有的 Linux 版微信数据，请把它的文件夹（包含 `xwechat_files` 和 `.xwechat` 的那个）以 `/home/you:/profiles/wechat` 的形式添加到 `volumes:` 下，然后使用 `--official=/profiles/wechat` 登录。容器用户需要对该文件夹有写入权限，并且必须先退出微信应用。
+
+在 macOS 和 Windows 上，Docker Desktop 运行的是同一个镜像。示例使用 host 网络模式，请在 **Settings › Resources › Network** 中开启。
+
+## wx daemon \{#wx-daemon}
+
+`wx daemon` 会为当前用户在后台启动 `wx serve`。它适用于任何操作系统，但失败或重启后不会自动重新启动。
 
 ```bash
 wx daemon start
@@ -21,69 +64,49 @@ wx daemon logs --follow
 wx daemon stop
 ```
 
-</TabItem>
-<TabItem label="systemd">
+然后按[连接账号](/start/connect/)登录。
 
-在 Linux 上，systemd 用户服务会在失败时自动重启，并随你的用户会话启动。请先停止正在运行的 Daemon（执行 `wx daemon stop`，或退出桌面应用），然后再安装：
+## systemd \{#systemd}
 
-1. 预览单元文件，但不安装：
+在 Linux 上，systemd 用户服务会在失败时重启 Daemon，并随你的用户会话启动。它需要先安装 `wx`（见[安装](/start/install/)）。请先停止正在运行的 Daemon（执行 `wx daemon stop`，或退出桌面应用）。
+
+1. 预览单元文件，但不安装。
 
    ```bash
    wx daemon install --dry-run
    ```
 
-2. 安装并启动服务（写入单元文件或调用 `systemctl` 前会先询问你）：
+2. 安装并启动服务。写入单元文件或调用 `systemctl` 之前会先询问你；加上 `--yes` 可跳过询问。
 
    ```bash
    wx daemon install
    ```
 
-   此命令会根据随附的[用户单元文件](https://github.com/thisnick/agent-wechat/blob/main/deploy/native/agent-wechat-native.service)生成 `~/.config/systemd/user/agent-wechat-native.service`。生成的文件包含稳定的原生程序路径、你的数据目录和服务器配置，并授予对所有已注册 `--official` Profile 的写入权限。
+   此命令会根据随附的[用户单元文件](https://github.com/thisnick/agent-wechat/blob/main/deploy/native/agent-wechat-native.service)生成 `~/.config/systemd/user/agent-wechat-native.service`，其中包含 `wx` 的路径、你的数据目录和服务器配置，以及对你已注册的所有 `--official` Profile 目录的写入权限。
 
-3. 之后管理服务：
+3. 在无图形界面的服务器上，让服务在没有登录会话时也能运行。
+
+   ```bash
+   loginctl enable-linger
+   ```
+
+4. 按[连接账号](/start/connect/)登录。之后可以这样管理服务：
 
    ```bash
    wx daemon status
    wx daemon restart
-   wx daemon uninstall   # 移除服务单元；保留你的数据
+   wx daemon uninstall   # removes the service unit; keeps your data
    ```
 
-在无图形界面的服务器上，请执行 `loginctl enable-linger`，使服务在未登录时依然保持运行。如果安装后再添加 `--official` Profile，请先运行 `wx daemon uninstall`，然后重新运行 `wx daemon install`，以便 `ReadWritePaths=` 包含微信的目录。
+如果安装之后又添加了 `--official` Profile，请先运行 `wx daemon uninstall`，再运行 `wx daemon install`，这样单元才能写入微信的目录。
 
-</TabItem>
-<TabItem label="Docker Compose" id="docker-compose">
+## 后续步骤 \{#next-steps}
 
-基于示例配置 [`compose.yaml`](https://github.com/thisnick/agent-wechat/blob/main/deploy/native/compose.yaml) 与 [`server.toml`](https://github.com/thisnick/agent-wechat/blob/main/deploy/native/server.toml) 开始：
+- Daemon 只监听 `127.0.0.1:6174`。要从其他机器访问它，请参阅[从其他机器访问](/start/remote/)。
+- 数据保存在 Daemon 的数据目录和微信 Profile 中。需要备份哪些内容，请参阅[备份与维护](/use/maintain/)。
 
-1. 将 `image:` 指定为 `ghcr.io/thisnick/agent-wechat-native:latest` 并移除 `build:` 部分。
-2. 创建 API 访问令牌：一份供本地 CLI 使用，一份归属容器内部用户（UID 10001）。
-
-   ```bash
-   umask 077; mkdir -p ~/.config/agent-wechat secrets
-   head -c 32 /dev/urandom | base64 > ~/.config/agent-wechat/box-token
-   sudo install -m 600 -o 10001 -g 10001 ~/.config/agent-wechat/box-token secrets/api-token
-   ```
-
-3. 启动容器并从宿主机登录：
-
-   ```bash
-   docker compose up -d
-   wx config servers add box --url http://127.0.0.1:6174 \
-     --token-file ~/.config/agent-wechat/box-token
-   wx --server-name box accounts create --alias me
-   wx --server-name box auth login
-   ```
-
-如需使用现有的 Linux 版微信数据，将包含 `xwechat_files` 和 `.xwechat` 的目录以挂载卷的形式挂载到 `volumes:`（例如 `/home/you:/profiles/wechat`），然后使用 `--official=/profiles/wechat` 登录。容器以 UID 10001 运行，需确保该用户拥有目录读写权限。
-
-在 macOS 和 Windows 上，Docker Desktop 可以运行相同的镜像。由于示例采用了 host 网络模式，请在 **Settings › Resources › Network** 中启用对应支持。
-
-</TabItem>
-</Tabs>
-
-<Aside title="使用提示">
-- **停止服务不会导致微信退出登录。** 历史记录和登录会话在服务重启后依然有效。如需彻底下线，请使用 `wx auth logout`。
-- **默认监听仅绑定本地环回地址** (`127.0.0.1:6174`)。如需从其他机器远程连接，请配置额外的 [HTTPS 监听端口](/reference/configuration/#daemon)，或使用 HTTPS 反向代理与 SSH/VPN 隧道。
-- **OpenClaw 也可以为你托管运行 Daemon。** 详见[托管模式](/start/openclaw-modes/)。切换前请先停止其他守护进程。
-- 建议定期备份 Profile 目录和 Daemon 数据目录。参考[数据存储与备份](/how-it-works/storage/)。
+<Aside title="注意事项">
+- **停止服务后仍保持登录。** 历史记录和已保存的登录信息在重启后依然有效。如需退出登录，请使用 `wx auth logout`。
+- **Daemon 无法启动，或端口被占用？** 请运行 `wx daemon doctor`，并参阅[故障排查](/use/troubleshooting/#starting-the-daemon)。
+- **OpenClaw 可以替你运行 Daemon。** 参见[托管模式](/start/openclaw-modes/)，并先停止其他占用者。
 </Aside>

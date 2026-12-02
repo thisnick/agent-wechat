@@ -1,89 +1,47 @@
 ---
 title: 桌面应用
-description: 使用本地 agent-wechat Hub 或将桌面端连接到其他 Hub 节点。
-sourceHash: "0e2a769a5817"
+description: 下载桌面应用，扫描二维码登录，并发送第一条消息。
+sourceHash: "245dc00992eb"
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
-桌面应用程序集成了图形聊天界面、本地 agent-wechat Hub 节点以及 `wx` 命令行工具。独立 npm CLI 依然保持单独维护。
+桌面应用是最快的上手方式。它会在你的电脑上运行自己的本地 Hub，因此无需搭建服务器。
 
-1. 从 [GitHub Releases](https://github.com/thisnick/agent-wechat/releases) 下载适合你平台的应用安装包。
+1. **下载适合你平台的应用**，下载地址为 [GitHub Releases](https://github.com/thisnick/agent-wechat/releases)。
 
-   | 平台系统 | 下载格式 | 安装方式 |
+   | 平台 | 下载 | 安装 |
    | --- | --- | --- |
-   | macOS (Apple Silicon) | `.dmg` | 将 AgentWechat 拖入“应用程序”文件夹。 |
-   | Windows x64 或 ARM64 | 对应架构的 `-setup.exe` | 为当前用户运行安装程序。 |
-   | Ubuntu 24.04 x64 或 ARM64 | `.deb` | 使用系统软件包管理器安装。 |
+   | macOS，Apple 芯片 | `.dmg` | 将 AgentWechat 拖入“应用程序”文件夹。 |
+   | Windows，x64 或 ARM64 | 与你的处理器对应的 `-setup.exe` | 为当前用户运行安装程序。 |
+   | Ubuntu 24.04，x64 或 ARM64 | `.deb` | 使用系统的软件包安装程序打开。 |
 
-2. 打开 AgentWechat，选择 **使用当前设备 (Use this device)** 启动本地 Hub，或者选择 **连接到其他 Hub (Connect to another hub)** 输入节点地址及访问密钥。
-3. 添加微信 Profile 并按照提示完成登录。
-4. 打开 **设置 (Settings)** 配置网络访问权限、安装全局 `wx` 命令，或导出访问密钥供其他客户端使用。
+2. **打开 AgentWechat**，选择 **使用此设备**。
+3. **添加微信账号。** 点击 **添加微信账号**，会出现一个二维码。
+4. **扫描二维码。** 在手机微信中点击 **+**，再点击 **扫一扫**，然后在手机上确认登录。
+5. **发送第一条消息。** 在会话列表中选择一个聊天，在底部输入框中输入内容，然后按 Enter 键发送。按 Shift+Enter 可换行。如果要给不在列表中的人发消息，请先选择 **发起新聊天**。
 
-该应用在当前用户权限下运行，使用系统原生凭据管理和文件对话框；网络访问权限和开机自启均为可选配置。开启其他设备的访问后，可能需要允许 Hub 通过系统防火墙。
+## 将 wx 连接到应用 \{#connect-wx-to-the-app}
 
-## 本地 Hub 何时运行 \{#when-the-local-hub-runs}
+桌面应用把访问密钥保存在系统密钥环中，单独安装的 `wx` 无法读取。要将 `wx` 连接到应用的 Hub：
 
-本地 Hub 仅在应用打开且需要它时运行：
+1. 在应用中打开 **设置**，选择 **导出 CLI 密钥**。应用会保存一个受保护的令牌文件。
+2. 使用该文件注册 Hub。如果你修改过应用的端口，请使用应用显示的地址。
 
-| 情况 | 本地 Hub |
-| --- | --- |
-| 选择了 **使用此设备** | 运行，包括窗口关闭到托盘或状态栏时 |
-| 选择了其他 Hub | 停止，除非开启了 **设置 → 保持此设备的 Hub 运行** |
-| 退出 AgentWechat：菜单、⌘Q、程序坞、注销 | 停止 |
-| 应用崩溃或被强制退出 | 片刻后自行停止 |
-| 本地 Hub 停止或崩溃，而应用仍保持打开 | 保持停止。选择了 **使用此设备** 时，会话中会显示 **故障排查** 链接；**设置 → 故障排查** 始终会显示状态，而不会静默重启 |
+   ```bash
+   wx config servers add desktop --url http://127.0.0.1:6174 --token-file /path/to/exported-key
+   wx --server-name desktop status
+   ```
 
-如果希望在窗口显示其他 Hub 时，`wx` 命令或其他应用仍能连接此设备的 Hub，请开启 **保持此设备的 Hub 运行**。打开 **设置 → 故障排查**，可以检查此设备的 Hub 为何停止、手动启动、重启或停止它、取消较慢的启动，或报告崩溃。如果之前的会话留下了仍在运行的 Hub，应用会提示并提供 **停止遗留的 Hub**（它只会停止使用此应用数据和访问密钥的 Hub）。如果其他 Hub（例如通过 `wx daemon install` 安装的）已占用端口 6174，应用会保持其不变，你可以选择其他端口，或改为连接该 Hub。
+应用的 **设置** 中还有 **安装 wx**，以及 **为其他设备开启 HTTPS 访问**，可让其他机器访问此 Hub（参见[从其他机器访问](/start/remote/)）。
 
-## 连接命令行工具 (CLI) \{#connect-the-cli}
+消息通知和通知声音可在[设置](/use/settings/#notifications)中调整。
 
-桌面端的访问密钥保存在系统的安全密钥环（Keyring）中。独立的 CLI 安装则使用受保护的文件凭据：
-
-```bash
-wx config servers add desktop --url http://127.0.0.1:6174 --token-file /path/to/exported-key
-wx --server-name desktop status
-```
-
-状态返回信息中将包含该 Hub 及其 Native 后端详情。如果修改了桌面端监听端口，请使用实际显示的地址。
-
-## 开启局域网或远程访问 \{#allow-network-access}
-
-网络访问采用 HTTPS 协议。桌面端会自动生成自签名证书，无需手动提供 TLS 证书文件。独立的 `wx serve` 同样支持 `--tls-cert-file` 与 `--tls-key-file`，方便接入已有证书（例如为局域网主机名签发的证书）。受公共信任的 HTTPS 地址（包括 Tailscale Serve 等）无需额外配置证书。若 Hub 使用私有证书，可从该 Hub 的桌面端设置中复制证书内容，并在客户端桌面端的 **高级 (Advanced) → 私有证书 (Private certificate，可选)** 中粘贴配置。浏览器使用其自身的证书信任设置，而 CLI 可以在单次调用中显式指定受信任证书：
-
-```bash
-wx --server-name desktop --ca-cert-file /path/to/certificate.pem status
-```
-
-在配置远程连接时，请将对应的 HTTPS 地址保存为服务器 URL。
-
-## 通过地址打开指定视图 \{#open-a-view-by-its-address}
-
-Web 客户端为每个视图提供了独立的 URL 路径，因此刷新、后退与书签都能保留当前位置。会话、消息和图片均使用经过 URL 编码的 ID 命名。请在这些路径前加上 `#`：
-
-| 打开目标 | 路径 |
-| --- | --- |
-| 账号列表 | `/{server}/accounts` |
-| 会话列表 | `/{server}/{account}/chats` |
-| 指定会话 | `/{server}/{account}/chats/{chat}` |
-| 高亮显示指定消息 | `/{server}/{account}/chats/{chat}/message/{message}` |
-| 图片或视频查看器 | `/{server}/{account}/chats/{chat}/media/{message}` |
-| 会话或群聊详情 | `/{server}/{account}/chats/{chat}/info` |
-| 通讯录、发起新聊天、设置 | `/{server}/{account}/contacts`, `/new-chat`, `/settings` |
-
-`{server}` 为 Hub 的服务器 ID；可直接从浏览器地址栏中复制它与账号 ID。若该账号已登出，应用会展示登录界面并在登录成功后跳转到目标地址。若未找到对应会话或消息，应用会打开会话列表或聊天界面并进行提示。
-
-## 消息通知 \{#message-notifications}
-
-点击消息通知可直接定位并打开该消息所在的会话。在 macOS 上：
-
-- 通知中心会按会话对通知进行分组折叠，在应用中打开会话会自动清除该会话的所有通知。
-- **标记已读 (Mark as Read)** 会将该会话标记为已读并清除通知。若此后收到了更新的消息，该会话仍将保持未读。
-- **回复 (Reply)** 会将输入的文本作为对该消息的引用回复发出，并随后将该会话标记为已读。该操作仅在消息支持被引用时显示。
-- 应用重启后，点击通知仍可正常打开对应的会话。
-
-若未弹出通知，请前往 **系统设置 → 通知** 中允许 AgentWechat 发送通知。
-
-<Aside title="使用提示">
-退出程序不会导致微信退出登录或删除 Profile。Linux 桌面端需要运行未锁定的 Secret Service 密钥环。单独安装的 CLI 无法直接读取桌面密钥环，需导出密钥文件或创建独立的 [API 令牌](/api/tokens/)。
+<Aside title="注意事项">
+- 选择 **此设备** 期间，本地 Hub 会一直运行，窗口关闭到托盘或菜单栏时也是如此。退出 AgentWechat（或应用崩溃）时，以及选择了其他 Hub 时，它会停止，除非开启了 **设置 → 保持此设备的 Hub 运行**。如果之前的会话留下了仍在运行的 Hub，应用会提供 **停止遗留的 Hub**，它只会停止使用此应用数据和访问密钥的 Hub。
+- 如果应用打开期间本地 Hub 停止或崩溃，它会保持停止，而不会静默重启。选择 **此设备** 时，聊天界面会显示 **故障排查** 链接；**设置 → 故障排查** 会显示它的状态，并可让你启动、重启或停止它。
+- 如果其他 Hub（例如通过 `wx daemon install` 安装的）已占用端口 6174，应用不会去动它。你可以换一个端口，或改为连接那个 Hub。
+- 退出应用不会退出微信登录，也不会删除 Profile。
+- Linux 桌面需要已解锁的 Secret Service 密钥环。
+- 单独安装的 CLI 不会读取桌面应用的密钥环。请按上文使用 **设置 → 导出 CLI 密钥**；`wx tokens create` 需要所有者令牌，而它保存在密钥环中。
 </Aside>
