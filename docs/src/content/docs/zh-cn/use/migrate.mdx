@@ -1,55 +1,55 @@
 ---
 title: 从旧容器迁移
-description: 从基于 Docker 的旧方案 (agent-wechat 0.x) 迁移到 Native Daemon，保留登录状态和历史记录。
-sourceHash: "bd994ecc8f0e"
+description: 从在 Docker 中运行微信的旧方案（agent-wechat 0.x）迁移到 Native Daemon，保留你的登录状态和历史记录。
+sourceHash: "eb7a725c9795"
 ---
 
 import { Aside, Steps, Tabs, TabItem } from '@astrojs/starlight/components';
 
-0.x 版本在 Docker 容器内运行 Linux 版微信桌面程序并通过驱动图形界面进行操作。Native Daemon 则直接与微信底层协议交互，并能直接沿用原有的 Profile 数据文件，因此你的登录会话和历史记录都能完整保留。
+0.x 版本在 Docker 容器中运行 Linux 版微信。Native Daemon 直接与微信通信，并且可以使用同一份 Profile 文件，因此你的登录状态和历史记录都会保留。
 
 ```mermaid
 flowchart LR
-  Old["0.x 容器<br/>微信桌面程序 + UI 服务"] -. "停止并备份" .-> P[("Profile 目录<br/>包含登录与历史")]
-  P -- "wx auth login --official" --> New["wx serve<br/>宿主机或新容器"]
+  Old["0.x 容器<br/>微信应用 + UI 服务"] -. "停止并备份" .-> P[("Profile<br/>登录与历史")]
+  P -- "wx auth login --official" --> New["wx serve<br/>宿主机或容器"]
 ```
 
 <Steps>
 
-1. **找到原 Profile 目录。** 该目录即原容器的主目录：通常为 Bind Mount 挂载目录或 Named Volume 数据卷。
+1. **找到 Profile。** 它就是旧容器的主目录，可能是绑定挂载（bind mount）目录，也可能是命名卷（named volume）。
 
    ```bash
    docker inspect OLD_CONTAINER --format '{{json .Mounts}}'
    ```
 
-2. **停止旧容器并备份数据。** 停止前请确保所有进行中的发送已结束。请妥善保存原容器及数据卷，切勿直接删除。
+2. **停止旧容器并备份 Profile。** 请先等待正在进行的发送完成。请保留旧容器及其数据卷，不要删除。
 
    ```bash
    docker stop OLD_CONTAINER
-   # 若为 Named Volume 数据卷：
+   # 命名卷：
    docker run --rm -v OLD_VOLUME:/src:ro -v "$PWD":/out busybox \
      tar -czf /out/wechat-profile-backup.tgz -C /src .
-   # 若为 Bind Mount 挂载目录：
+   # 绑定挂载：
    tar -czf wechat-profile-backup.tgz -C /path/to/old/bind-mount .
    ```
 
-3. **将 Native Daemon 指向该 Profile。**
+3. **让 Native Daemon 使用这份 Profile。**
 
    <Tabs>
-   <TabItem label="宿主机运行 Daemon">
+   <TabItem label="在宿主机上运行 Daemon">
 
-   [安装 `wx`](/start/install/)，启动 `wx serve`，然后在第二个终端中执行：
+   [安装 `wx`](/start/install/)，运行 `wx serve`，然后在第二个终端中执行：
 
    ```bash
    wx auth login --official=/path/to/old/bind-mount
    ```
 
-   如果原本使用的是 Named Volume，请先将其解压复制到宿主机的某个目录，或参考下方的容器方案。
+   如果使用的是命名卷，请先把它的内容复制到宿主机的某个文件夹，或者使用容器方式。
 
    </TabItem>
-   <TabItem label="容器中运行 Daemon">
+   <TabItem label="在容器中运行 Daemon">
 
-   参考 [Compose 示例](/start/run/#docker-compose)，将旧数据卷挂载进新服务：
+   先按 [Compose 示例](/start/run/#docker-compose)设置，然后挂载旧数据卷，而不是宿主机文件夹：
 
    ```yaml
    services:
@@ -69,31 +69,30 @@ flowchart LR
    </TabItem>
    </Tabs>
 
-4. **在修改其他配置前，先验证聊天记录和联系人。**
+4. **在修改其他内容之前，先检查历史记录和联系人。**
 
    ```bash
    wx accounts list
    wx messages list filehelper --limit 5
    ```
 
-5. **更新 OpenClaw 配置**（如果使用了 OpenClaw）。将旧版的 `serverUrl` 与 `token` 配置替换为 `native` 配置块，参考 [OpenClaw 快速接入](/start/openclaw/)。移除旧的 `serverUrl`、`token`、`pollIntervalMs` 以及 `authPollIntervalMs`。保留 `dmPolicy`、`allowFrom` 和 `groups` 设置，在通道启动后确认功能正常。
+5. **更新 OpenClaw**（如果你在使用）。请按 [OpenClaw 快速设置](/start/openclaw/)，把 `serverUrl` 和 `token` 替换为 `native` 配置块。移除 `pollIntervalMs` 和 `authPollIntervalMs`。保留 `dmPolicy`、`allowFrom` 和 `groups`，并在通道运行后确认它们的行为仍符合你的预期。
 
 </Steps>
 
-## 版本变更对照 \{#what-changed}
+## 有哪些变化 \{#what-changed}
 
-| 0.x 版本 | 1.x 原生版本 |
+| 0.x | 1.x |
 | --- | --- |
-| `wx up` / `wx down` 管理容器 | `wx serve` 或 `wx daemon start` |
-| API 路径为 `/api` | API 路径为 `/v1`，具备全新路由与 ID 规范。详见 [HTTP API](/api/overview/)。 |
-| OpenClaw 配置 `serverUrl` + `token` | OpenClaw 配置 `native` 块与令牌引用 |
-| 屏幕截图、VNC 桌面、窗口焦点选择 | 已移除；Daemon 纯协议运行，无图形界面 |
-| Wechaty puppet 支持 | 已废弃并归档 |
-| 代理网络配置 | 暂不支持 |
+| `wx up` / `wx down` 启动容器 | `wx serve` 或 `wx daemon start` |
+| API 位于 `/api` | API 位于 `/v1`，路由和 ID 都不同。请参阅 [HTTP API](/api/overview/)。 |
+| OpenClaw 的 `serverUrl` + `token` | OpenClaw 的 `native` 配置块，使用令牌引用 |
+| 截图、VNC、选择聊天 | 已移除；Daemon 没有界面 |
+| 代理设置 | 暂不支持 |
 
 <Aside title="使用提示">
-- **账号 ID 采用新规范。** 请使用 `wx accounts list` 返回的新 ID，不再使用旧的 Session ID。
-- **不再需要旧版的 `agent.db`。** Daemon 的内部运行时状态存储在独立的数据目录中。
-- **权限注意：** Native 镜像以 UID 10001 运行；你的旧 Profile 可能归属其他用户。建议赋予其读取写权限，避免盲目递归修改所属用户。
-- **回滚操作：** 停止 Daemon，将第 2 步制作的备份解压还原到旧容器中。请勿直接用旧版客户端读取已被 Daemon 修改过的文件。
+- **账号 ID 是新的。** 请使用 `wx accounts list` 返回的 ID，而不是旧的会话 ID。
+- **不再需要旧的 `agent.db`。** Daemon 把自己的状态保存在单独的数据文件夹中。
+- **权限：** Native 容器以 UID 10001 运行，而你的旧 Profile 可能属于其他用户。请授予访问权限，而不要递归地更改所有者。
+- **回退：** 先停止 Daemon，再把第 2 步的备份恢复到旧容器中。不要让旧应用使用 Daemon 写入过的文件。
 </Aside>

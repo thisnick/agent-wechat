@@ -1,7 +1,7 @@
 ---
 title: 连接账号
 description: 使用微信扫码登录，可创建新 Profile，也可沿用现有的微信数据。
-sourceHash: "d3e1735796a4"
+sourceHash: "111e870983d0"
 ---
 
 import { Aside, Steps, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -80,32 +80,11 @@ import qrLogin from '../../../../assets/qr-login.svg';
 
 连接完成！接下来，可以让 Daemon [在后台持续运行](/start/run/)，然后通过 [CLI](/use/read/)、[OpenClaw](/start/openclaw/) 或[你自己的代码](/api/overview/)使用它。
 
-## 退出登录或删除 Profile \{#sign-out-or-remove-a-profile}
-
-使用 `wx accounts list` 列出 Profile，并使用返回结果中的账号 ID：
-
-```bash
-wx --account ACCOUNT_ID auth login
-wx --account ACCOUNT_ID auth logout
-```
-
-使用 `wx --account ACCOUNT_ID auth logout --local` 可以在 Daemon 本地退出登录，并保留已保存的登录凭据，不会向微信发送退出请求。两种方式都会停止自动重连。
-
-退出登录完成后，请重复输入完整的账号 ID，从 Hub 中移除该 Profile：
-
-```bash
-wx accounts remove ACCOUNT_ID --confirm ACCOUNT_ID
-```
-
-```json
-{ "accountId": "ACCOUNT_ID", "removed": true, "filesRetained": true }
-```
-
-移除操作会注销该 Profile，并保留其本地文件。`wx auth forget --yes` 是另一项独立操作，用于删除已保存的登录凭据；它不会移除 Profile。
+退出登录和删除 Profile 的方法见[备份与维护](/use/maintain/#sign-out-or-remove-a-profile)。
 
 <Aside title="注意事项">
 - **新 Profile 不包含旧的聊天记录。** 微信不会向新登录下发完整的历史消息，因此新 Profile 只会从登录之后的新消息开始记录。
-- **使用 `--official` 时，Daemon 运行期间请勿打开官方微信。** 两者同时写入同一批文件可能导致数据损坏。
+- **使用 `--official` 时，Daemon 运行期间请保持微信关闭。** 两者同时写入同一批文件可能导致数据损坏。
 - **账号必须一致。** 使用 `--official` 时，请用这些文件所属的微信账号登录；Daemon 不会把其他账号的消息写入这些文件。
 - **正在使用 AgentWechat 桌面应用？** 其内置的 Hub 使用相同的默认端口（`127.0.0.1:6174`）。请在 **设置 → 导出 CLI 密钥** 中导出密钥，而不要另外启动一个 Daemon。
 - **下次启动 Daemon 时会自动重连。** 只有微信结束登录会话后，才需要重新登录。

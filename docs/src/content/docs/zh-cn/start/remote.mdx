@@ -1,0 +1,80 @@
+---
+title: 从其他设备访问
+description: 使用 Tailscale，将 CLI、桌面应用或 OpenClaw 连接到运行在另一台机器上的 Daemon。
+sourceHash: "5978d032bd72"
+---
+
+import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
+
+你在服务器上运行了 Daemon（[在服务器上运行](/start/run/)），并希望另一台机器上的 CLI、桌面应用或 OpenClaw 使用它。本页通过把两台机器放进同一个 [Tailscale](https://tailscale.com) 网络（tailnet），让 Daemon 不暴露在公网上。
+
+## 为什么 Daemon 需要 HTTPS \{#why-the-daemon-needs-https}
+
+Daemon 只在 localhost 上接受明文 HTTP：`--listen` 必须是回环地址，CLI 也会拒绝其他主机的 `http://` URL。要让其他机器访问，Daemon 需要一个 HTTPS 地址。有两种方式：
+
+| 方式 | 做法 | 适用情况 |
+| --- | --- | --- |
+| **Tailscale Serve** | 通过你的 tailnet 名称，以 HTTPS 提供 Daemon 的 localhost 端口。Daemon 配置不变。 | 你想要最少的设置。 |
+| **Daemon 自带的 HTTPS 监听** | 在 Daemon 配置中设置 `networkListen`、`tlsCertFile` 和 `tlsKeyFile`（或给 `wx serve` 传 `--network-listen`、`--tls-cert-file` 和 `--tls-key-file`）。三项都必须设置，且端口必须与 `listen` 不同。参见[配置](/reference/configuration/#daemon)。 | 你已有服务器域名的证书。 |
+
+Tailscale 自己的命令由 Tailscale 提供文档。请按它的 Serve 指南发布 `http://127.0.0.1:6174`，并记下它给你的 `https://` 地址。下面把这个地址当作 `URL` 使用。
+
+## 1. 为客户端创建令牌 \{#1-create-a-token-for-the-client}
+
+在服务器上运行此命令（使用 Docker 时，在前面加上 `docker compose exec agent-wechat-native`，并加上 `--token-file /run/secrets/wechat-api-token`）。为每个客户端使用单独的令牌，只限于一个账号和它需要的权限范围。权限范围列表见 [API 令牌](/api/tokens/)。
+
+```bash
+wx tokens create laptop --accounts ACCOUNT_ID --scopes read --scopes send
+```
+
+令牌只会在 `token` 字段中打印一次。在客户端机器上，把它保存到只有你能读取的文件中：
+
+```bash
+umask 077
+mkdir -p ~/.config/agent-wechat
+printf '%s\n' 'PASTE_TOKEN_HERE' > ~/.config/agent-wechat/box-token
+```
+
+## 2. 连接客户端 \{#2-connect-a-client}
+
+<Tabs syncKey="client">
+<TabItem label="App">
+
+1. 打开 AgentWechat，选择**连接到其他 Hub**。
+2. 输入 Hub 的 `https://` 地址，并把令牌作为访问密钥填入。
+3. 如果 Hub 使用私有证书，请粘贴到**高级 → 私有证书（可选）**中。公开受信任的地址（例如 Tailscale Serve 地址）不需要证书。
+
+</TabItem>
+<TabItem label="CLI">
+
+```bash
+wx config servers add box --url https://URL --token-file ~/.config/agent-wechat/box-token
+wx config servers select box
+wx status
+```
+
+`wx status` 会显示服务器的健康状况和身份。如果服务器使用私有证书，可以给命令加上 `--ca-cert-file /path/to/certificate.pem`，让它在这次运行中信任该证书。
+
+</TabItem>
+<TabItem label="OpenClaw">
+
+使用[外部模式](/start/openclaw-modes/)：Gateway 连接到你自己运行的 Daemon。把 `native.mode` 设为 `external`，把 `native.endpoint` 设为 Daemon 的 `https://` 地址。通过 `native.token` 以密钥引用的方式传入令牌，例如环境变量。令牌需要 `read`、`media`、`send` 和 `login`；除非 `readPolicy` 为 `never`，否则还需要 `read-state`。参见 [OpenClaw 设置](/reference/configuration/#openclaw)。
+
+</TabItem>
+</Tabs>
+
+## 3. 检查是否可用 \{#3-check-it-works}
+
+```bash
+wx accounts list
+```
+
+你应该能看到令牌可使用的账号。如果出现连接错误，请确认两台机器都在 Tailscale 中在线，并且使用的是 `https://` 地址。
+
+<Aside title="须知">
+- **把令牌保存在文件里**，不要放在 URL、shell 历史记录或源代码管理中。请使用 `--token-file`，不要在命令中直接输入令牌。
+- **限定每个令牌的范围。** 只给客户端它会用到的账号和权限范围。用 `wx tokens revoke TOKEN_ID` 吊销令牌。
+- **不要把端口暴露到公网。** 让 Daemon 只绑定到 localhost 或你的 tailnet，不要在路由器或云防火墙上转发它的端口。
+- **令牌不是微信登录。** 吊销令牌不会让账号退出登录。
+- **桌面应用把密钥保存在系统钥匙串中。** 单独安装的 CLI 不会读取它们，而且 `wx tokens create` 需要所有者令牌。对于由桌面应用托管的 Hub，请使用**设置 → 导出 CLI 密钥**（[桌面应用](/start/desktop/#connect-wx-to-the-app)），并在应用的设置中打开**允许其他设备通过 HTTPS 访问**，以便从其他机器访问。
+</Aside>
