@@ -692,10 +692,10 @@ struct MediaSyncState {
     clock: MediaSyncClock,
     audio: SyncedAudioQueue,
     video: VecDeque<QueuedSyncedVideo>,
-    /// Set when single-GOP queue overflow drops an incoming tail P-frame in
-    /// the recorded clock epoch; subsequent non-keyframes in that epoch are
-    /// dropped until a fresh keyframe, clear, or epoch change arrives.
-    video_drop_until_keyframe_epoch: Option<u64>,
+    /// Set when single-GOP queue overflow or an epoch purge drops non-JPEG
+    /// frames; subsequent non-keyframes are dropped across clock epoch changes
+    /// until a fresh keyframe, `call.clear_video`, or camera toggle arrives.
+    video_drop_until_keyframe: bool,
     video_notify: Arc<tokio::sync::Notify>,
 }
 
@@ -1720,7 +1720,7 @@ impl CallService {
             media.video_started_generation = None;
             if let Some(sync) = media.sync.as_mut() {
                 sync.video.clear();
-                sync.video_drop_until_keyframe_epoch = None;
+                sync.video_drop_until_keyframe = false;
                 sync.clock.on_video_cleared();
                 sync.video_notify.notify_one();
             }
@@ -3056,7 +3056,7 @@ impl CallService {
                             clock: MediaSyncClock::new(config),
                             audio: SyncedAudioQueue::new(fmt.sample_rate, fmt.frame_ms),
                             video: VecDeque::new(),
-                            video_drop_until_keyframe_epoch: None,
+                            video_drop_until_keyframe: false,
                             video_notify: notify.clone(),
                         }),
                         Some(notify),

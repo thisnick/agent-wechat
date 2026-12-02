@@ -165,6 +165,7 @@ impl CallService {
             }
             let ending = call.state == CallState::Ending;
             let camera_enabled = call.camera_enabled;
+            let call_id = call.identity.call_id().to_owned();
             let identity = call.identity.clone();
             let lease = call.video_lease.clone();
             let media = state.media.get_mut(id).expect("current media");
@@ -194,20 +195,34 @@ impl CallService {
                 let epoch =
                     sync.clock
                         .observe(SyncStream::Video, timestamp_micros, Instant::now(), lead);
+                let mut dropped_interframe = false;
                 while sync.video.front().is_some_and(|item| item.epoch != epoch) {
-                    sync.video.pop_front();
+                    if let Some(dropped) = sync.video.pop_front() {
+                        if dropped.request.codec != CallVideoCodec::Jpeg {
+                            dropped_interframe = true;
+                        }
+                    }
                 }
                 let is_keyframe =
                     format.codec == CallVideoCodec::Jpeg || (flags & frame::FLAG_KEYFRAME) != 0;
-                if let Some(drop_epoch) = sync.video_drop_until_keyframe_epoch {
-                    if drop_epoch != epoch {
-                        sync.video_drop_until_keyframe_epoch = None;
-                    } else if !is_keyframe {
-                        // Keep dropping the truncated GOP's remaining P-frames
-                        // even after the pacer frees queue slots.
-                        return Ok(());
+                if dropped_interframe && !is_keyframe {
+                    if !sync.video_drop_until_keyframe {
+                        sync.video_drop_until_keyframe = true;
+                        let _ = media.frames.control(CallEvent::VideoKeyframeRequested {
+                            call_id,
+                            track_id: VIDEO_SEND_TRACK_ID,
+                            generation,
+                        });
+                    }
+                    return Ok(());
+                }
+                if sync.video_drop_until_keyframe {
+                    if is_keyframe {
+                        sync.video_drop_until_keyframe = false;
                     } else {
-                        sync.video_drop_until_keyframe_epoch = None;
+                        // Keep dropping the truncated GOP's remaining P-frames
+                        // across clock epoch changes and even after slots free.
+                        return Ok(());
                     }
                 }
                 if sync.video.len() >= MAX_SYNCED_VIDEO_FRAMES {
@@ -228,7 +243,14 @@ impl CallService {
                     } else {
                         // Drop the incoming tail P-frame and the rest of this GOP until a
                         // fresh keyframe arrives so no frame references a dropped frame.
-                        sync.video_drop_until_keyframe_epoch = Some(epoch);
+                        if !sync.video_drop_until_keyframe {
+                            sync.video_drop_until_keyframe = true;
+                            let _ = media.frames.control(CallEvent::VideoKeyframeRequested {
+                                call_id,
+                                track_id: VIDEO_SEND_TRACK_ID,
+                                generation,
+                            });
+                        }
                         return Ok(());
                     }
                 }
@@ -353,6 +375,7 @@ impl CallService {
     fn next_synced_video(&self, id: &str) -> Result<SyncedVideoStep> {
         let mut state = self.lock()?;
         let call = self.media_transport(&state, id)?;
+        let call_id = call.identity.call_id().to_owned();
         let current_gen = call.video_send_generation;
         let active = call.state == CallState::Connected && call.camera_enabled;
         let media = state.media.get_mut(id).expect("current media");
@@ -361,17 +384,29 @@ impl CallService {
         };
         if !active {
             sync.video.clear();
-            sync.video_drop_until_keyframe_epoch = None;
+            sync.video_drop_until_keyframe = false;
             return Ok(SyncedVideoStep::WaitEmpty);
         }
         let now = Instant::now();
         let current_epoch = sync.clock.epoch();
         while let Some(front) = sync.video.front() {
-            if front.request.generation != current_gen
-                || front.epoch != current_epoch
-                || !front.request.is_current()
-            {
+            if front.request.generation != current_gen || !front.request.is_current() {
                 sync.video.pop_front();
+                continue;
+            }
+            if front.epoch != current_epoch {
+                if let Some(dropped) = sync.video.pop_front() {
+                    if dropped.request.codec != CallVideoCodec::Jpeg
+                        && !sync.video_drop_until_keyframe
+                    {
+                        sync.video_drop_until_keyframe = true;
+                        let _ = media.frames.control(CallEvent::VideoKeyframeRequested {
+                            call_id: call_id.clone(),
+                            track_id: VIDEO_SEND_TRACK_ID,
+                            generation: current_gen,
+                        });
+                    }
+                }
                 continue;
             }
             let due = sync

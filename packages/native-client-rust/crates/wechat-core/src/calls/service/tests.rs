@@ -2189,7 +2189,7 @@ async fn shared_clock_single_long_gop_overflow_drops_until_next_keyframe() {
     let token = owner_token.unwrap();
     let attempt = next_attempt(&mut attempts).await;
     attempt.sink.connected().await.unwrap();
-    let media = service
+    let mut media = service
         .attach_media_with_options(
             "a",
             "owner",
@@ -2275,6 +2275,27 @@ async fn shared_clock_single_long_gop_overflow_drops_until_next_keyframe() {
         .await
         .unwrap();
 
+    // Trigger an audio clock re-anchor (+20 s forward jump) which advances the
+    // clock epoch without starting a new video GOP. A P-frame (0xEF) arriving
+    // in the new epoch must still be dropped because the overflow latch survives
+    // epoch changes.
+    service
+        .submit_pcm_at(&media.id, AUDIO_SEND_TRACK_ID, 1, 20_000_000, &[0u8; 640])
+        .await
+        .unwrap();
+    service
+        .submit_video(
+            &media.id,
+            VIDEO_SEND_TRACK_ID,
+            1,
+            frame::MediaPayloadKind::H265AnnexB,
+            frame::FLAG_ROTATE_90,
+            20_020_000,
+            &[0, 0, 0, 1, 0x02, 0x01, 0xEF],
+        )
+        .await
+        .unwrap();
+
     // A fresh keyframe (marker 0xAA) clears the drop latch, and its following P-frame (0xBB) is admitted.
     service
         .submit_video(
@@ -2283,7 +2304,7 @@ async fn shared_clock_single_long_gop_overflow_drops_until_next_keyframe() {
             1,
             frame::MediaPayloadKind::H265AnnexB,
             frame::FLAG_ROTATE_90 | frame::FLAG_KEYFRAME,
-            120_000 + ((MAX_SYNCED_VIDEO_FRAMES + 2) as u64) * 20_000,
+            20_080_000,
             &[0, 0, 0, 1, 0x26, 0x01, 0xAA],
         )
         .await
@@ -2295,7 +2316,7 @@ async fn shared_clock_single_long_gop_overflow_drops_until_next_keyframe() {
             1,
             frame::MediaPayloadKind::H265AnnexB,
             frame::FLAG_ROTATE_90,
-            120_000 + ((MAX_SYNCED_VIDEO_FRAMES + 3) as u64) * 20_000,
+            20_100_000,
             &[0, 0, 0, 1, 0x02, 0x01, 0xBB],
         )
         .await
@@ -2304,7 +2325,7 @@ async fn shared_clock_single_long_gop_overflow_drops_until_next_keyframe() {
     let queued_markers: Vec<u8> = {
         let state = service.lock().unwrap();
         let sync = state.media.get(&media.id).unwrap().sync.as_ref().unwrap();
-        assert_eq!(sync.video_drop_until_keyframe_epoch, None);
+        assert!(!sync.video_drop_until_keyframe);
         sync.video
             .iter()
             .map(|item| *item.request.payload.last().unwrap())
@@ -2326,11 +2347,107 @@ async fn shared_clock_single_long_gop_overflow_drops_until_next_keyframe() {
         "later P-frame 0xEE of the same truncated GOP must stay dropped after space frees"
     );
     assert!(
+        !queued_markers.contains(&0xEF) && !sent_markers.contains(&0xEF),
+        "P-frame 0xEF after an epoch re-anchor must stay dropped until a fresh keyframe"
+    );
+    assert!(
         queued_markers.contains(&0xAA) || sent_markers.contains(&0xAA),
         "subsequent keyframe 0xAA must be admitted"
     );
     assert!(
         queued_markers.contains(&0xBB) || sent_markers.contains(&0xBB),
         "P-frame 0xBB following the fresh keyframe must be admitted"
+    );
+
+    // Next, queue a fresh non-JPEG GOP without overflowing, then trigger an
+    // audio re-anchor (+40 s) so the epoch purge drops those queued frames.
+    // A subsequent P-frame (0xF1) must be dropped and video.keyframe_requested
+    // emitted, while a new keyframe (0xCC) resumes cleanly.
+    service
+        .submit_pcm_at(&media.id, AUDIO_SEND_TRACK_ID, 1, 60_000_000, &[0u8; 640])
+        .await
+        .unwrap();
+    service
+        .submit_video(
+            &media.id,
+            VIDEO_SEND_TRACK_ID,
+            1,
+            frame::MediaPayloadKind::H265AnnexB,
+            frame::FLAG_ROTATE_90,
+            60_020_000,
+            &[0, 0, 0, 1, 0x02, 0x01, 0xF1],
+        )
+        .await
+        .unwrap();
+    {
+        let state = service.lock().unwrap();
+        let sync = state.media.get(&media.id).unwrap().sync.as_ref().unwrap();
+        assert!(
+            sync.video_drop_until_keyframe,
+            "epoch purge of queued non-JPEG video must latch drop-until-keyframe"
+        );
+        assert!(sync.video.is_empty());
+    }
+    service
+        .submit_video(
+            &media.id,
+            VIDEO_SEND_TRACK_ID,
+            1,
+            frame::MediaPayloadKind::H265AnnexB,
+            frame::FLAG_ROTATE_90 | frame::FLAG_KEYFRAME,
+            60_060_000,
+            &[0, 0, 0, 1, 0x26, 0x01, 0xCC],
+        )
+        .await
+        .unwrap();
+    let (kf_admitted, f1_present) = {
+        let state = service.lock().unwrap();
+        let sync = state.media.get(&media.id).unwrap().sync.as_ref().unwrap();
+        assert!(!sync.video_drop_until_keyframe);
+        let q: Vec<u8> = sync
+            .video
+            .iter()
+            .map(|item| *item.request.payload.last().unwrap())
+            .collect();
+        let s: Vec<u8> = backend
+            .submitted_video
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|req| *req.3.last().unwrap())
+            .collect();
+        (
+            q.contains(&0xCC) || s.contains(&0xCC),
+            q.contains(&0xF1) || s.contains(&0xF1),
+        )
+    };
+    assert!(
+        !f1_present,
+        "P-frame 0xF1 after epoch purge must be dropped"
+    );
+    assert!(
+        kf_admitted,
+        "fresh keyframe 0xCC after epoch purge must be admitted"
+    );
+
+    let mut saw_kf_req = false;
+    while let Ok(Ok(delivery)) =
+        tokio::time::timeout(Duration::from_millis(50), media.frames.recv_delivery()).await
+    {
+        if matches!(
+            delivery,
+            MediaDelivery::Control(CallEvent::VideoKeyframeRequested {
+                track_id: VIDEO_SEND_TRACK_ID,
+                generation: 1,
+                ..
+            })
+        ) {
+            saw_kf_req = true;
+            break;
+        }
+    }
+    assert!(
+        saw_kf_req,
+        "expected video.keyframe_requested when synced queue drops non-JPEG frames"
     );
 }
