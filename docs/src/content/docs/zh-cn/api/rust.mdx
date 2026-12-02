@@ -1,0 +1,112 @@
+---
+title: 使用 Rust 库
+description: 在 Rust 中读取已停止的 Profile、发送文字消息，并处理媒体和通话，无需 Daemon。
+sourceHash: "3e0be7eb0d5a"
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+使用这些 crate，可以在你自己的 Rust 程序中与微信通信，无需 Daemon，也不需要官方微信可执行程序。要调用正在运行的 Daemon，请改用 [HTTP API](/api/overview/)。每个 crate 的完整 API 见 docs.rs。
+
+| Crate | 用途 | API |
+| --- | --- | --- |
+| `wechat-protocol` | 登录、传输、同步和消息编解码 | [docs.rs](https://docs.rs/wechat-protocol) |
+| `wechat-profile` | 读取官方 Profile，以及经过校验的写入 | [docs.rs](https://docs.rs/wechat-profile) |
+| `wechat-calls` | 通话会话和媒体基础组件、PCM 混音及可选的 Opus | [docs.rs](https://docs.rs/wechat-calls) |
+| `wechat-media` | 图片检查、解码和表情准备 | [docs.rs](https://docs.rs/wechat-media) |
+| `wechat-platform` | 私有文件与操作系统支持 | [docs.rs](https://docs.rs/wechat-platform) |
+
+## 添加依赖 \{#add-dependencies}
+
+所有 crate 使用同一个版本。在 [crates.io](https://crates.io/crates/wechat-protocol) 上查找当前版本，并替换 `VERSION`：
+
+```bash
+cargo add wechat-protocol@=VERSION wechat-profile@=VERSION
+```
+
+你需要 Rust 1.93.1 或更高版本、C 编译器、Make 和 Perl。原生 Opus 还需要 CMake 和 C++ 编译器。在 `wechat-protocol` 中，`voice-silk` 和 `openssl-crypto` 特性默认启用。要跳过 C 语言的 SILK 编解码器或内置的 OpenSSL，请关闭默认特性并启用 `pure-rust-crypto`（或 `openssl-crypto`）。如果需要 `silk::encode` 或 `silk::decode`，再加上 `voice-silk`。
+
+## 读取已停止的 Profile \{#read-a-stopped-profile}
+
+停止写入该 Profile 的官方应用，或者给读取器一份一致的副本。然后加载受保护的密钥文件。`stopped_or_consistent_snapshot` 标志只记录你的承诺，它不会停止其他进程。
+
+```rust
+use wechat_profile::{KeyFile, ListQuery, ProfileLocation, ProfileReader, ReadOptions};
+
+fn contacts(profile: &str, keys_path: &str) -> wechat_profile::Result<()> {
+    let reader = ProfileReader::open(
+        ProfileLocation::new(profile)?, KeyFile::load(keys_path)?, ReadOptions {
+            stopped_or_consistent_snapshot: true,
+            ..Default::default()
+        },
+    )?;
+    println!("{} contacts", reader.contacts(&ListQuery::default())?.items.len());
+    Ok(())
+}
+```
+
+`contacts` 列出当前的记录行。用 `reader.contact(username)` 可以获取某一条确切的已存储记录，包括仍被保留的已删除联系人和群聊。在修改联系人或群聊之前，请先检查记录上的标志。仅仅被存储，并不代表它可以被修改。
+
+## 发送单条文字消息 \{#send-one-text-message}
+
+协议操作都是 `NativeClient` 上的方法。你的应用负责保存凭据、处理恢复，并回写 Profile。
+
+1. 用 `NativeClient::with_transport(options, ProtocolTransport::native()?)` 创建客户端。调用 `start_qr_login_async`，再调用 `poll_login_async` 直到登录获得批准，然后调用 `complete_login_async`。把返回的账号状态传给 `NativeClient::from_account_with_transport`。克隆出的客户端共享同一个账号所有者。
+2. 提交之前，先记录这次操作、一个唯一的任务 ID 和以秒为单位的 Unix 时间。收件人请使用其确切的微信用户名：
+
+   ```rust
+   use wechat_protocol::{wire, NativeClient, TextSendOptions, TextSendResult};
+
+   async fn send_once(
+       client: &NativeClient, recipient: &str, text: &str,
+       task_id: &str, created_at: u32,
+   ) -> anyhow::Result<TextSendResult> {
+       let client_id = wire::client_message_id(task_id.as_bytes());
+       anyhow::ensure!(client_id != 0, "Choose another task ID");
+       client.send_text(recipient, text, TextSendOptions {
+           created_at, client_message_id: client_id, source: None,
+       }).await
+   }
+   ```
+
+3. 检查结果中的 `accepted`、`returned_destination_matches` 和 `returned_client_id_matches`。`server_message_id` 是服务器的回执。它不能说明收件人已经收到或读过这条消息，也不能说明它已进入你 Profile 的历史记录。
+
+在代码仓库中，有一个示例程序会显示登录二维码并发送一次消息：
+
+```bash
+cargo run --manifest-path packages/native-client-rust/Cargo.toml -p wechat-protocol \
+  --example send_text -- RECIPIENT UNIQUE_TASK_ID "Hello from Rust"
+```
+
+发送成功时会输出 `"accepted": true`。加上 `--help` 运行，可以查看用法，而不会发起任何网络请求。`qr_login`、`sync_once` 和 `protobuf` 示例分别演示登录、单页同步和本地编解码。`sync_once` 不会保存游标。持续运行的接收程序必须先保存每条命令，再推进游标。
+
+## 发送图片和视频 \{#send-images-and-videos}
+
+先上传各个副本，再把结果传给发送方法。`NativeClient::send_image(destination, client_id, &UploadedImage)` 和 `send_video(destination, client_id, &UploadedVideo, play_seconds)` 会发送你上传的内容。`UploadedImage::original` 是可选的：保持为 `None` 时只提供标准副本和缩略图副本，设置它则会包含完整的原图。使用 Daemon 的应用改为在请求中选择质量。
+
+## 使用通话媒体 \{#use-calling-media}
+
+`wechat-calls` 不会打开任何设备，也不会启动运行时，所以你可以在自己的通话代码中使用它。它的特性开关决定你能得到什么：
+
+| 特性 | 用途 |
+| --- | --- |
+| 默认的 `native-runtime` | 原生会话和媒体集成、协议和 Opus |
+| 关闭默认特性，加上 `native-opus` | 不含账号代码的编解码器和 PCM 工具 |
+| 关闭默认特性 | 可移植的 PCM 队列、节奏控制和混音，包括 WebAssembly |
+
+目前要完成完整的通话操作，请使用[通话 API](/api/calls/)。[crate 架构](/how-it-works/rust-crates/)说明了各个 crate 之间如何相互依赖。
+
+## 表情 \{#stickers}
+
+`wechat-media` 会准备归你所有的图片、GIF 和视频，可选择裁剪和适配，并导出 GIF 和表情包。`NativeClient` 提供“我的表情”和表情包相关的调用。你的应用负责提交日志和 Profile 回写。完整的函数签名见 [docs.rs](https://docs.rs/wechat-media)。如果想通过 HTTP 使用表情，请参见[表情指南](/api/stickers/)。
+
+## Profile 写入 \{#profile-writes}
+
+`stage_*` 函数准备字节数据。`apply_*` 函数应用逻辑更新。`publish_*` 函数把字节安装到 Profile 中的路径。这些名称是本库自己的，不是官方客户端的。`apply_*` 和 `publish_*` 不会对整个 Profile 提供单一的原子操作。MMKV 暂存会写入加密数据和匹配的 `.crc` 文件。发布会经过临时文件。请把 `WriteOptions::durable_intent_id` 设为你已保存的恢复记录的 ID。该库无法检查这条记录是否存在。
+
+<Aside title="须知">
+- 阻塞式的登录、请求、推送、CDN 和下载方法已弃用，将在 4.0 中移除。每条弃用说明都会指明对应的异步替代方法。
+- 测试登录可能会替换已有的桌面会话。示例只在内存中保留凭据。请加密你保存的任何凭据，并且在重试可能已被接受的发送之前，先检查它。
+- Profile 写入器需要独占该 Profile、密钥匹配，并且架构受支持。
+- Linux 上的 Profile 支持不代表 Windows 或 macOS 的 Profile 也能用。部分媒体路径需要 FFmpeg。请固定确切的版本，并在升级前阅读发布说明。
+</Aside>

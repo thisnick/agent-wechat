@@ -17,5 +17,5 @@ selected pack's archive against supplied content identities. Caller-side
 `export_sticker_pack` writes numbered GIFs and a checksum index with partial
 outcomes and verified resumption. These functions do not establish membership.
 
-See the [Rust libraries reference](https://thisnick.github.io/agent-wechat/reference/rust-libraries/)
+See the [Rust libraries reference](https://thisnick.github.io/agent-wechat/api/rust/)
 for dependencies, compatibility and examples.

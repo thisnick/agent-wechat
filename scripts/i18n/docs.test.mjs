@@ -99,3 +99,31 @@ test('helpers', () => {
   assert.deepEqual(resolveLink('/agent-wechat/', 'setup/install.mdx'), { page: 'index.mdx', anchor: '' });
   assert.equal(resolveLink('https://example.com', 'index.mdx'), null);
 });
+
+test('the sidebar lists every page once by slug, with group labels in every language', async () => {
+  const { checkSidebar } = await import('./docs.mjs');
+  const ok = [{ label: 'Set up', translations: { 'zh-CN': '安装' }, items: ['setup/install', 'setup/run', 'use/api'] }];
+  assert.deepEqual(checkSidebar(ok, pages, ['zh-CN']), []);
+  const bad = [
+    { label: 'Set up', translations: {}, items: ['setup/install', { slug: 'setup/run', label: 'Run' }, 'setup/install', 'gone'] },
+  ];
+  const messages = checkSidebar(bad, pages, ['zh-CN']).map(problem => problem.message);
+  assert.deepEqual(messages.sort(), [
+    'gone is not an English page',
+    'group "Set up" has an item that is not a slug; the sidebar shows each page\'s own title',
+    'group "Set up" has no zh-CN label',
+    'setup/install is listed 2 times',
+    'setup/run is not in the sidebar',
+    'use/api is not in the sidebar',
+  ].sort());
+});
+
+test('English links must point to existing pages and headings', async () => {
+  const { checkEnglishLinks } = await import('./docs.mjs');
+  assert.deepEqual(checkEnglishLinks(pages, ['zh-cn']), []);
+  const broken = { ...pages, 'setup/install.mdx': en.replace('/use/api/#routes', '/use/gone/').replace('../run/', '../run/#nope') };
+  assert.deepEqual(checkEnglishLinks(broken, ['zh-cn']).map(problem => problem.message), [
+    'link /use/gone/ points to a page that does not exist',
+    'link ../run/#nope: no heading with ID #nope',
+  ]);
+});

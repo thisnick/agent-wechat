@@ -169,7 +169,7 @@ A task ID is not a server idempotency guarantee: investigate an uncertain send
 before running it again. Production applications must save the operation and
 its timestamp before submitting and keep secret account state encrypted.
 
-See the [Rust libraries guide](https://thisnick.github.io/agent-wechat/reference/rust-libraries/#send-one-text-message)
+See the [Rust libraries guide](https://thisnick.github.io/agent-wechat/api/rust/#send-one-text-message)
 for a short text-send example using an already authenticated account.
 
 ## Transport and supported operations
@@ -225,17 +225,20 @@ membership and single-intent GIF sends. `StickerId` and `StickerPackId` validate
 caller identities. Retain raw mutation/send acknowledgements before interpreting
 acceptance; the protocol crate does not supply an application recovery journal.
 
-The native ordinary-file implementation selects the four-phase
-apply/uploadblock/fin/complete carrier when PKCS#7 ciphertext reaches 25 MiB.
-This uses the reference's supported multiphase policy for the 16-byte padding
-band below 25 MiB plaintext; the reference's default binary-stream `uploadbig`
-carrier is not implemented. Plaintext above 25 MiB selects filetype 7 and final
-app-message field 6=7. Upload and download independently select the authenticated
-safe C2C routing table with their respective operation selectors; upload routing
-type 7 is separate from the request's actual filetype 5 or 7. Filetype7 readback uses
-`downloadbig`, exact encrypted and plaintext sizes, source MD5 and caller-owned
-SHA-256 verification before final submission. Ordinary image/video/voice upload
-limits remain 26,214,383 bytes.
+The native ordinary-file implementation uses the reference client's default
+four-phase `apply`/`uploadblock`/`fin`/`complete` carrier for files of 25 MiB
+and above, and also selects it across the 16-byte PKCS#7 padding band just
+below 25 MiB plaintext (`26,214,384..=26,214,399` bytes) where the ciphertext
+reaches 25 MiB. The reference's binary-stream `uploadbig` carrier used only in
+that 16-byte padding band is not implemented. Plaintext above 25 MiB selects
+filetype 7 and final app-message field 6=7. Upload and download independently
+select the authenticated safe C2C routing table with their respective operation
+selectors; upload routing type 7 is separate from the request's actual filetype
+5 or 7. Async multiphase uploads pipeline `uploadblock` requests and async
+multi-range downloads pipeline range reads across up to four concurrent
+connections. Filetype 7 readback uses `downloadbig`, exact encrypted and
+plaintext sizes, source MD5 and caller-owned SHA-256 verification before final
+submission. Ordinary image/video/voice upload limits remain 26,214,383 bytes.
 
 `NativeClient::reserve_file_upload` submits CGI6691 once using a separate,
 caller-persisted progress ID. Its `FileUploadReservation` contains secret token

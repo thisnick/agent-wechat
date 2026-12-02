@@ -1,0 +1,178 @@
+---
+title: Make and answer calls
+description: Check call availability, place and answer direct or conference calls, and use in-call controls.
+---
+
+import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
+
+Place or answer a voice or video call with this computer's microphone, speakers
+and camera, or start a group conference. To have an OpenClaw agent handle calls,
+see [Set up calling](/openclaw/calling/).
+
+## Check availability
+
+1. Check the account's calling features:
+
+   <Tabs syncKey="client">
+   <TabItem label="CLI">
+
+   ```sh
+   wx calls status
+   ```
+
+   </TabItem>
+   <TabItem label="HTTP API">
+
+   ```sh
+   curl "$BASE/v1/accounts/$ACCOUNT/calls/current" -H "Authorization: Bearer $TOKEN"
+   ```
+
+   </TabItem>
+   </Tabs>
+
+   Read the `capabilities` object. Accounts without a current session report none.
+   Each operation needs its own capability: `directAudio`, `directVideo`,
+   `conferenceAudio`, `conferenceVideo`, `conferenceCreate` or `conferenceJoin`.
+2. List local devices with `wx calls devices`.
+
+## Make a direct call
+
+Start a call with `wx calls dial`. Use a contact ID from `wx contacts list`.
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```sh
+wx calls dial CONTACT_ID
+wx calls dial CONTACT_ID --video --camera off
+```
+
+`--camera` takes `auto`, `off`, `test`, `file:PATH` or a device name. Add `--muted`
+to start muted.
+
+</TabItem>
+<TabItem label="HTTP API">
+
+Open the control socket at `GET /v1/accounts/{account}/calls/socket` with the
+`calls` token, send `call.hello` within five seconds, then dial:
+
+```json
+{ "type": "call.hello", "supportedProtocolVersions": [3, 4] }
+{ "type": "call.dial", "requestId": "dial-1", "callType": "voice",
+  "target": { "kind": "direct", "contactId": "CONTACT_ID" } }
+```
+
+</TabItem>
+</Tabs>
+
+To answer, run `wx calls monitor` and wait for an invitation, or `wx calls answer`
+for the current offer. Use `wx calls monitor --json` to watch events without opening
+devices. Over HTTP, send `call.answer` with the offer's `callId` and `revision`.
+
+## Conference calls
+
+Start a conference in a group, with contacts to invite, or join an invitation you
+already have. Joining never creates a room.
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```sh
+wx calls conference start GROUP_ID --invite CONTACT_A --invite CONTACT_B
+wx calls conference start GROUP_ID --invite CONTACT_A --video
+wx calls conference join GROUP_ID
+```
+
+Speak after the status line shows **Connected**. Incoming audio is mixed for
+playback, and incoming video renders in the terminal.
+
+</TabItem>
+<TabItem label="HTTP API">
+
+Use the same control socket. Start a conference with `call.dial` and a `conference`
+target of 1 to 100 invitees:
+
+```json
+{ "type": "call.dial", "requestId": "conf-1", "callType": "voice",
+  "target": { "kind": "conference", "groupId": "GROUP_ID@chatroom",
+              "invitees": ["CONTACT_A", "CONTACT_B"] } }
+```
+
+Join with `call.join`, using an `invitationId` and `invitationRevision` from the
+socket's `conferenceInvitations`.
+
+</TabItem>
+</Tabs>
+
+## In-call controls
+
+Choose devices before you dial with `--input-device` and `--output-device`, using the
+IDs from `wx calls devices`. Without them, the system defaults are used.
+
+An interactive call shows these keys. Press Enter after each one:
+
+```text
+m  Microphone          v  Camera (video calls)
+s  Speaker             i  Invite
+p  Participants        d  Devices
+l  Leave call          ?  Help
+Ctrl-C  Leave and exit
+```
+
+Meters show outgoing microphone level and mixed speaker level. Participant meters
+show each source before mixing. Silence doesn't prove someone is muted or has left.
+Use `p` for the full participant list.
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+Press `i`, then search contacts, or type `invite CONTACT_ID`. An invitation only
+means the request was sent; check `p` to see who joined. `d` opens the device picker.
+
+</TabItem>
+<TabItem label="HTTP API">
+
+Send `call.mute` with `muted`, `call.camera` with `enabled`, or `call.invite` to add
+contacts to a connected conference. Send `call.hangup` to leave. In a conference
+this leaves the call for you, while others stay in it.
+
+</TabItem>
+</Tabs>
+
+## Headless sessions for automation
+
+For scripts, `wx calls session start` runs a call client in the background with
+synthetic audio and video, so no microphone or camera is needed. For example, this
+starts a session, dials a contact, and hangs up:
+
+```sh
+wx calls session start --name bot --ready --audio tone:440 --video test
+wx calls session dial --session bot CONTACT_ID --json
+wx calls session hangup --session bot
+wx calls session stop bot
+```
+
+While nobody looks at the other side's video, turn watching off so the daemon stops decoding it and asks for less:
+
+```sh
+wx calls session watch off --session bot
+wx calls session watch on --session bot
+```
+
+Add `--track ID` to change one participant's video. See the [CLI reference](/reference/cli/calls/) for every session command and the
+[Calls API](/api/calls/) for the socket messages.
+
+<Aside title="Good to know">
+- Native calls are limited to 20 minutes in this build.
+- Direct-call promotion to a conference and screen sharing aren't available.
+- Outgoing camera capture and video transcoding need `ffmpeg` on `PATH` (or
+  `WX_FFMPEG_BIN`). On macOS, capture uses hardware encoding by default when
+  `ffmpeg` lists `hevc_videotoolbox` or `h264_videotoolbox`, and falls back to
+  software encoding if it fails to start. Set `WX_CALL_SW_ENCODE=1` to force
+  software encoding.
+- Linux local audio needs PulseAudio or PipeWire-Pulse. The `wx calls --help`
+  command doesn't connect to the daemon.
+- The legacy WeChat relay can reuse an audio nonce across senders. The daemon
+  continues the call for compatibility, which weakens audio confidentiality and
+  integrity.
+</Aside>

@@ -1,0 +1,144 @@
+---
+title: 备份与维护
+description: 备份数据文件夹、升级 wx、退出登录或移除 Profile、轮换 API 令牌，以及移动数据文件夹。
+sourceHash: "db256629e339"
+---
+
+import { Aside, Steps, Tabs, TabItem } from '@astrojs/starlight/components';
+
+## 备份 \{#back-up}
+
+请在 Daemon 停止时复制数据文件夹。用启动它的方式停止它：
+
+| 启动方式 | 停止方式 |
+| --- | --- |
+| `wx daemon start` | `wx daemon stop` |
+| systemd（`wx daemon install`） | `systemctl --user stop agent-wechat-native` |
+| Docker Compose | `docker compose stop` |
+
+然后打包该文件夹：
+
+```bash
+tar -czf wechat-backup.tgz -C ~ .local/share/agent-wechat
+```
+
+如果你是用 `--official` 登录的，微信文件位于该文件夹之外。请把它们也加到命令中：
+
+```bash
+tar -czf wechat-backup.tgz -C ~ .local/share/agent-wechat xwechat_files .xwechat
+```
+
+两者都要备份。数据文件夹保存排队中的发送和撤回记录，但不保存聊天记录。微信 Profile 保存聊天记录，但如果没有数据文件夹，其余内容就会丢失。
+
+使用 Docker Compose 时，数据文件夹是 `native-data` 卷（容器内为 `/var/lib/agent-wechat`），而不是你主目录中的文件夹。请改为备份该卷。如果你使用 OpenClaw，还要备份它的 `consumerStateDir`；它记录了 OpenClaw 在消息流中的位置。
+
+## 升级 \{#upgrade}
+
+请先备份。升级可能会改变数据文件夹的格式，旧版本的 `wx` 无法打开已被新版本升级过的文件夹。参见[存储与备份](/how-it-works/storage/)。
+
+1. **安装新版本**，使用与你当初安装时相同的方式。
+
+   <Tabs>
+   <TabItem label="npm">
+
+   ```bash
+   npm install -g --allow-scripts=@agent-wechat/cli @agent-wechat/cli
+   ```
+
+   </TabItem>
+   <TabItem label="pnpm">
+
+   ```bash
+   pnpm add -g @agent-wechat/cli
+   pnpm approve-builds -g        # select @agent-wechat/cli
+   ```
+
+   </TabItem>
+   <TabItem label="Binary">
+
+   从[最新版本](https://github.com/thisnick/agent-wechat/releases/latest)下载新文件，对照 `wx-vVERSION-checksums.json` 检查它的 SHA-256，然后替换 `PATH` 中旧的 `wx`。
+
+   </TabItem>
+   <TabItem label="Docker">
+
+   ```bash
+   docker pull ghcr.io/thisnick/agent-wechat-native:latest
+   ```
+
+   这是[保持运行](/start/run/#docker-compose)要求你在 `compose.yaml` 中使用的标签。预发布版本不会更新 `latest`。
+
+   </TabItem>
+   </Tabs>
+
+2. **重启 Daemon**，让它运行新版本。
+
+   ```bash
+   wx daemon restart
+   wx --json version
+   ```
+
+   `wx daemon restart` 也会重启由 `wx daemon install` 创建的 systemd 服务。使用 Docker Compose 时，运行 `docker compose pull` 和 `docker compose up -d`，用新镜像重新创建容器。如果由 OpenClaw 为你运行 Daemon（托管模式），请重启 Gateway。
+
+<Aside title="须知">
+- **升级后 Daemon 无法启动？** 运行 `wx daemon doctor`，参见[故障排查](/use/troubleshooting/#starting-the-daemon)。
+- **如果你安装了 systemd 服务**，且升级后 `wx` 的路径变了，请重新运行 `wx daemon install`。
+- **重启后检查版本**，运行 `wx --json version`。
+- **从 0.x 升级？** 请改为按[从旧容器迁移](/use/migrate/)操作。
+</Aside>
+
+## 退出登录或移除 Profile \{#sign-out-or-remove-a-profile}
+
+用 `wx accounts list` 列出 Profile。使用该响应中的账号 ID：
+
+```bash
+wx --account ACCOUNT_ID auth login
+wx --account ACCOUNT_ID auth logout
+```
+
+使用 `wx --account ACCOUNT_ID auth logout --local`，可以在 Daemon 上退出登录并保留已保存的凭据，同时不向微信发送退出登录请求。两种方式都会停止自动重连。
+
+退出登录完成后，重复输入它的准确 ID，从 Hub 中移除该 Profile：
+
+```bash
+wx accounts remove ACCOUNT_ID --confirm ACCOUNT_ID
+```
+
+```json
+{ "accountId": "ACCOUNT_ID", "removed": true, "filesRetained": true }
+```
+
+移除只会注销该 Profile 的注册，并保留它的本地文件。`wx auth forget --yes` 是另一个操作，用于忘记已保存的登录凭据；它不会移除 Profile。
+
+## 轮换或吊销 API 令牌 \{#rotate-or-revoke-api-tokens}
+
+1. **为新客户端创建令牌**，只限于它需要的账号和权限范围。权限范围列表见 [API 令牌](/api/tokens/)。
+
+   ```bash
+   wx tokens create my-script --accounts ACCOUNT_ID --scopes read --scopes send
+   ```
+
+   令牌只会在 `token` 字段中打印一次。请把它保存到客户端的配置中。
+
+2. **找到旧令牌的 ID** 并吊销它。
+
+   ```bash
+   wx tokens list
+   wx tokens revoke TOKEN_ID
+   ```
+
+<Aside title="须知">
+- **吊销令牌不会让微信退出登录**，退出登录也不会吊销令牌。
+</Aside>
+
+## 更改数据存放位置 \{#change-where-data-is-kept}
+
+更改位置时，`wx` 不会移动任何文件。除非你先把旧数据复制过去，否则新文件夹是空的，带有新的所有者 API 令牌，也没有 Profile。
+
+1. **停止 Daemon 并备份数据文件夹**（参见[备份](#back-up)）。
+2. **自己把数据文件夹复制**到新位置。
+3. **设置新位置**：在 `~/.config/agent-wechat/server/config.toml` 中设置 `dataDir`，或给 `wx` 传 `--data-dir`。参见[配置](/reference/configuration/)。
+4. **启动 Daemon**，并检查 `wx accounts list`。
+
+用 `--official` 添加的 Profile 保持在原处；只有数据文件夹会移动。
+
+各平台的默认位置见[存储与备份](/how-it-works/storage/)。

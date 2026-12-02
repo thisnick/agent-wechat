@@ -5,9 +5,10 @@
   "license": "MIT",
   "private": true,
   "scripts": {
-    "dev": "astro dev",
-    "start": "astro dev",
-    "build": "astro build",
+    "reference": "node scripts/generate-reference.mjs",
+    "dev": "node scripts/generate-reference.mjs && astro dev",
+    "start": "node scripts/generate-reference.mjs && astro dev",
+    "build": "node scripts/generate-reference.mjs && astro build",
     "preview": "astro preview",
     "astro": "astro"
   },

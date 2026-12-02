@@ -1,0 +1,54 @@
+---
+title: 托管或外部
+description: 让 OpenClaw 自己启动 Daemon，或连接到你单独运行的 Daemon。
+sourceHash: "87298be833c7"
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+```mermaid
+flowchart LR
+  subgraph External
+    G1[OpenClaw Gateway] -- HTTP + token --> D1["wx serve (yours)"]
+  end
+  subgraph Managed
+    G2[OpenClaw Gateway] -- starts and stops --> D2["wx serve (child process)"]
+  end
+```
+
+| | 外部 | 托管 |
+| --- | --- | --- |
+| 谁来运行 `wx serve` | 你：`wx daemon`、systemd 或 Docker | OpenClaw，作为子进程 |
+| 可以在哪里运行 | Gateway 能访问到的任何地方 | 与 Gateway 在同一台机器上 |
+| Gateway 所在主机是否需要 `wx` | 否 | 是 |
+| Gateway 停止或崩溃时 | Daemon 继续运行 | Daemon 随之停止 |
+| 适用场景 | 你还会使用 CLI，或在 Docker 中运行 Daemon | 你希望只管理一个进程 |
+
+**外部** 是默认选择。[快速接入](/start/openclaw/)使用的就是它。
+
+## 托管模式 \{#managed-mode}
+
+先停止使用同一数据目录的其他 Daemon，然后替换 `native` 配置块：
+
+```json
+"native": {
+  "mode": "managed",
+  "accountId": "ACCOUNT_ID",
+  "dataDir": "/home/you/.local/share/agent-wechat",
+  "listen": "127.0.0.1:6174",
+  "token": { "source": "env", "provider": "default", "id": "AGENT_WECHAT_TOKEN" },
+  "consumerStateDir": "/home/you/.openclaw/agent-wechat"
+}
+```
+
+OpenClaw 会在 `PATH` 中查找 `wx`，你也可以把 `executable` 设为它的完整路径。切换到托管模式之前，请先[用 CLI](/start/connect/) 登录该账号；插件不会替你登录。
+
+<Aside title="注意事项">
+- **托管模式不会重启崩溃的 Daemon。** Gateway 会报告故障；重启 Gateway 即可恢复。
+- **如果 Gateway 崩溃或被强制结束，Daemon 会在片刻后自行停止，** 因此重启时端口是空闲的。旧版 `wx` 则会继续运行；当 `wx --json version` 列出 `serve-exit-with-parent` 时，说明你的版本支持这一行为。
+- **它不会接管已被占用的端口，** 也绝不会停止并非由它启动的进程。
+- **令牌通过管道传给子进程，** 而不是以文件、参数或环境变量的形式。与托管模式搭配使用的 `serverConfig` 不能设置 `tokenFile`。
+- **外部模式绝不会停止或退出登录** Daemon。停止 Gateway 只会关闭它与 Daemon 的连接。
+- **如果 Daemon 在远程机器上，** 请参阅[从其他机器访问](/start/remote/)了解 HTTPS 和令牌的设置。
+- 一个 OpenClaw 通道对应一个微信账号。
+</Aside>

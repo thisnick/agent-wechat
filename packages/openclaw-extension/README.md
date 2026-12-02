@@ -63,7 +63,7 @@ before claiming a call. Agent consultation is off by default; safe read-only
 consultation additionally requires `allowConsultSessionPersistence: true` because
 OpenClaw can store its separate per-call agent session. The native backend remains
 restricted to expiring isolated tests; integrated phone validation is incomplete.
-See the [calling guide](https://thisnick.github.io/agent-wechat/reference/calls/)
+See the [calling guide](https://thisnick.github.io/agent-wechat/use/calls/)
 for connections and limits.
 
 ## Native messaging lifecycle and validation limits

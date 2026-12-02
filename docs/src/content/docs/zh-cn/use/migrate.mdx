@@ -1,0 +1,98 @@
+---
+title: 从旧容器迁移
+description: 从在 Docker 中运行微信的旧方案（agent-wechat 0.x）迁移到 Native Daemon，保留你的登录状态和历史记录。
+sourceHash: "eb7a725c9795"
+---
+
+import { Aside, Steps, Tabs, TabItem } from '@astrojs/starlight/components';
+
+0.x 版本在 Docker 容器中运行 Linux 版微信。Native Daemon 直接与微信通信，并且可以使用同一份 Profile 文件，因此你的登录状态和历史记录都会保留。
+
+```mermaid
+flowchart LR
+  Old["0.x 容器<br/>微信应用 + UI 服务"] -. "停止并备份" .-> P[("Profile<br/>登录与历史")]
+  P -- "wx auth login --official" --> New["wx serve<br/>宿主机或容器"]
+```
+
+<Steps>
+
+1. **找到 Profile。** 它就是旧容器的主目录，可能是绑定挂载（bind mount）目录，也可能是命名卷（named volume）。
+
+   ```bash
+   docker inspect OLD_CONTAINER --format '{{json .Mounts}}'
+   ```
+
+2. **停止旧容器并备份 Profile。** 请先等待正在进行的发送完成。请保留旧容器及其数据卷，不要删除。
+
+   ```bash
+   docker stop OLD_CONTAINER
+   # 命名卷：
+   docker run --rm -v OLD_VOLUME:/src:ro -v "$PWD":/out busybox \
+     tar -czf /out/wechat-profile-backup.tgz -C /src .
+   # 绑定挂载：
+   tar -czf wechat-profile-backup.tgz -C /path/to/old/bind-mount .
+   ```
+
+3. **让 Native Daemon 使用这份 Profile。**
+
+   <Tabs>
+   <TabItem label="在宿主机上运行 Daemon">
+
+   [安装 `wx`](/start/install/)，运行 `wx serve`，然后在第二个终端中执行：
+
+   ```bash
+   wx auth login --official=/path/to/old/bind-mount
+   ```
+
+   如果使用的是命名卷，请先把它的内容复制到宿主机的某个文件夹，或者使用容器方式。
+
+   </TabItem>
+   <TabItem label="在容器中运行 Daemon">
+
+   先按 [Compose 示例](/start/run/#docker-compose)设置，然后挂载旧数据卷，而不是宿主机文件夹：
+
+   ```yaml
+   services:
+     agent-wechat-native:
+       volumes:
+         - old-home:/profiles/wechat
+   volumes:
+     old-home:
+       external: true
+       name: YOUR_OLD_VOLUME
+   ```
+
+   ```bash
+   wx --server-name box auth login --official=/profiles/wechat
+   ```
+
+   </TabItem>
+   </Tabs>
+
+4. **在修改其他内容之前，先检查历史记录和联系人。**
+
+   ```bash
+   wx accounts list
+   wx messages list filehelper --limit 5
+   ```
+
+5. **更新 OpenClaw**（如果你在使用）。请按 [OpenClaw 快速设置](/start/openclaw/)，把 `serverUrl` 和 `token` 替换为 `native` 配置块。移除 `pollIntervalMs` 和 `authPollIntervalMs`。保留 `dmPolicy`、`allowFrom` 和 `groups`，并在通道运行后确认它们的行为仍符合你的预期。
+
+</Steps>
+
+## 有哪些变化 \{#what-changed}
+
+| 0.x | 1.x |
+| --- | --- |
+| `wx up` / `wx down` 启动容器 | `wx serve` 或 `wx daemon start` |
+| API 位于 `/api` | API 位于 `/v1`，路由和 ID 都不同。请参阅 [HTTP API](/api/overview/)。 |
+| OpenClaw 的 `serverUrl` + `token` | OpenClaw 的 `native` 配置块，使用令牌引用 |
+| 截图、VNC、选择聊天 | 已移除；Daemon 没有界面 |
+| 代理设置 | 暂不支持 |
+
+<Aside title="使用提示">
+- **账号 ID 是新的。** 请使用 `wx accounts list` 返回的 ID，而不是旧的会话 ID。
+- **不再需要旧的 `agent.db`。** Daemon 把自己的状态保存在单独的数据文件夹中。
+- **权限：** Native 容器以 UID 10001 运行，而你的旧 Profile 可能属于其他用户。请授予访问权限，而不要递归地更改所有者。
+- **回退：** 先停止 Daemon，再把第 2 步的备份恢复到旧容器中。不要让旧应用使用 Daemon 写入过的文件。
+</Aside>
