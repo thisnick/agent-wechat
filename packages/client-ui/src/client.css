@@ -966,7 +966,7 @@ input:focus-visible {
   line-height: 1.55;
   margin: 8px 0 16px;
 }
-.group-settings button:not(.text-button):not(.group-toggle) {
+.group-settings button:not(.text-button):not(.group-toggle):not(.member-button) {
   border: 1px solid var(--line);
   border-radius: 7px;
   padding: 7px 10px;
@@ -1110,6 +1110,42 @@ input:focus-visible {
   min-height: 45px;
   margin: 0;
   padding: 8px 0;
+}
+.group-settings .member-button {
+  width: calc(100% + 16px);
+  margin: 0 -8px;
+  padding: 8px;
+  border-radius: 8px;
+  text-align: left;
+  transition: background 0.12s;
+}
+.group-settings .member-button:hover,
+.group-settings .member-button:focus-visible {
+  background: #efefed;
+}
+.dark .group-settings .member-button:hover,
+.dark .group-settings .member-button:focus-visible {
+  background: #3a3c38;
+}
+.group-settings .member-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.group-settings .member-button > span:not(.avatar) {
+  flex: 1;
+}
+.group-settings .member-button > .icon {
+  width: 15px;
+  height: 15px;
+  color: var(--muted);
+  margin-left: auto;
+  flex-shrink: 0;
+  opacity: 0.7;
+}
+.group-settings .member-button:hover > .icon,
+.group-settings .member-button:focus-visible > .icon {
+  color: var(--ink);
+  opacity: 1;
 }
 
 @media (min-width: 1100px) {

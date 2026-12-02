@@ -1,6 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { GroupMutations, validGroupReceipt } from "../src/group-creation.ts";
+import {
+  addableGroupContacts,
+  GroupMutations,
+  isSavedDirectContact,
+  isSavedGroupContact,
+  matchesContactQuery,
+  validGroupReceipt,
+} from "../src/group-creation.ts";
 const input = { name: "Team", members: ["daniel", "mei"] };
 const operation = (state = "succeeded", accountId = "a") => ({
   id: "group-op",
@@ -215,4 +222,48 @@ test("a foreign stored operation is recovered by key without rendering it", asyn
   await creation.check();
   assert.ok(reads >= 1);
   assert.equal(creation.snapshot().receipt.operation.accountId, "a");
+});
+
+test("group member picker lists only eligible saved contacts not already in the group", () => {
+  const contacts = [
+    { id: "self_user", relation: "friend" },
+    { id: "sim_mei", relation: "friend", classification: { category: "unknown", namespace: "wechat" } },
+    { id: "sim_sara", relation: "friend" },
+    { id: "stranger_1", relation: "non_contact" },
+    { id: "history_1", relation: "unknown" },
+    { id: "filehelper", relation: "friend", classification: { category: "system", namespace: "wechat" } },
+    { id: "weixin", relation: "friend", classification: { category: "system", namespace: "wechat" } },
+    { id: "gh_news", relation: "friend", classification: { category: "business", namespace: "wechat" } },
+    { id: "verified_service", relation: "friend", classification: { category: "unknown", namespace: "wechat" }, privacyUnavailable: "ordinary_contact_required" },
+    { id: "work@openim", relation: "friend", classification: { category: "openim", namespace: "openim" } },
+    { id: "room@chatroom", relation: "friend", classification: { category: "group", namespace: "wechat" } },
+    { id: "wecom@im.chatroom", relation: "friend", classification: { category: "group", namespace: "im_chatroom" } },
+  ];
+  const members = [{ id: "self_user" }, { id: "sim_mei" }];
+  assert.deepEqual(
+    addableGroupContacts(contacts, members, "self_user").map((c) => c.id),
+    ["sim_sara"],
+  );
+  assert.deepEqual(
+    contacts.filter((c) => isSavedGroupContact(c, "self_user")).map((c) => c.id),
+    ["sim_mei", "sim_sara"],
+  );
+  assert.deepEqual(
+    contacts.filter((c) => isSavedDirectContact(c, "self_user")).map((c) => c.id),
+    ["sim_mei", "sim_sara", "weixin", "gh_news", "verified_service", "work@openim"],
+  );
+});
+
+test("contact picker search matches names and aliases without matching null fields", () => {
+  const item = {
+    id: "wxid_sara",
+    username: "wxid_sara",
+    displayName: null,
+    nickname: "Sara Lin",
+    alias: "sara.lin",
+  };
+  assert.equal(matchesContactQuery(item, ""), true);
+  assert.equal(matchesContactQuery(item, "  SARA.LIN  "), true);
+  assert.equal(matchesContactQuery(item, "lin"), true);
+  assert.equal(matchesContactQuery(item, "null"), false);
 });
