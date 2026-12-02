@@ -2137,3 +2137,200 @@ async fn clear_video_drops_queued_synced_frames_keeps_camera_on_and_requests_key
         "old queued synced video frames must be discarded on clear_video"
     );
 }
+
+#[tokio::test]
+async fn shared_clock_single_long_gop_overflow_drops_until_next_keyframe() {
+    let (backend, mut attempts) = FakeBackend::new();
+    backend.video_enabled.store(true, Ordering::Release);
+    let service = Arc::new(CallService::new(backend.clone()));
+    let mut owner = service
+        .connect_with_protocol("a", "owner", true, CALL_PROTOCOL_VERSION)
+        .await
+        .unwrap();
+    let _ = owner.events.recv().await.unwrap();
+    service
+        .command(
+            &owner.client_id,
+            CallCommand::Ready {
+                request_id: "r-gop".into(),
+                ready: true,
+                scope: None,
+                format: CallAudioFormat::default(),
+                video: Some(CallVideoCapabilities {
+                    send_codecs: vec![CallVideoCodec::H265],
+                    receive_codecs: vec![CallVideoCodec::H265],
+                    max_width: Some(640),
+                    max_height: Some(480),
+                    max_fps: Some(15),
+                }),
+            },
+        )
+        .await
+        .unwrap();
+    let _ = result(&mut owner, "r-gop").await;
+    service
+        .command(
+            &owner.client_id,
+            CallCommand::Dial {
+                request_id: "d-gop".into(),
+                call_type: CallType::Video,
+                target: CallTarget::Direct {
+                    contact_id: "peer-1".into(),
+                },
+                camera_enabled: Some(true),
+                muted: None,
+            },
+        )
+        .await
+        .unwrap();
+    let (status, call_id, owner_token, _) = result(&mut owner, "d-gop").await;
+    assert_eq!(status, CallCommandStatus::Accepted);
+    let call_id = call_id.unwrap();
+    let token = owner_token.unwrap();
+    let attempt = next_attempt(&mut attempts).await;
+    attempt.sink.connected().await.unwrap();
+    let media = service
+        .attach_media_with_options(
+            "a",
+            "owner",
+            &call_id,
+            &owner.client_id,
+            &token,
+            CALL_PROTOCOL_VERSION,
+            Some(MediaSyncConfig {
+                mode: CallMediaSyncMode::SharedClock,
+                max_skew: Duration::from_millis(400),
+            }),
+        )
+        .await
+        .unwrap();
+    service
+        .start_media_track(&media.id, AUDIO_SEND_TRACK_ID, 1)
+        .await
+        .unwrap();
+    service
+        .start_media_track(&media.id, VIDEO_SEND_TRACK_ID, 1)
+        .await
+        .unwrap();
+
+    // Anchor at pts=0 with audio, then saturate the synced video queue with one
+    // long GOP (1 keyframe + MAX_SYNCED_VIDEO_FRAMES - 1 P-frames) scheduled in
+    // the future so none pop while filling.
+    service
+        .submit_pcm_at(&media.id, AUDIO_SEND_TRACK_ID, 1, 0, &[0u8; 640])
+        .await
+        .unwrap();
+    for i in 0..MAX_SYNCED_VIDEO_FRAMES {
+        let flags = frame::FLAG_ROTATE_90 | if i == 0 { frame::FLAG_KEYFRAME } else { 0 };
+        service
+            .submit_video(
+                &media.id,
+                VIDEO_SEND_TRACK_ID,
+                1,
+                frame::MediaPayloadKind::H265AnnexB,
+                flags,
+                120_000 + (i as u64) * 20_000,
+                &[0, 0, 0, 1, 0x26, 0x01, 0x01],
+            )
+            .await
+            .unwrap();
+    }
+    // Frame MAX_SYNCED_VIDEO_FRAMES (marker 0xED) overflows the single-GOP backlog.
+    service
+        .submit_video(
+            &media.id,
+            VIDEO_SEND_TRACK_ID,
+            1,
+            frame::MediaPayloadKind::H265AnnexB,
+            frame::FLAG_ROTATE_90,
+            120_000 + (MAX_SYNCED_VIDEO_FRAMES as u64) * 20_000,
+            &[0, 0, 0, 1, 0x02, 0x01, 0xED],
+        )
+        .await
+        .unwrap();
+
+    // Wait for the pacer to release at least one queued frame so len() < MAX_SYNCED_VIDEO_FRAMES.
+    let mut popped = false;
+    for _ in 0..40 {
+        if !backend.submitted_video.lock().unwrap().is_empty() {
+            popped = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(popped, "expected pacer to release at least one video frame");
+
+    // Another P-frame (marker 0xEE) of the same truncated GOP arrives after space
+    // opened up. It must still be dropped because it references the dropped 0xED frame.
+    service
+        .submit_video(
+            &media.id,
+            VIDEO_SEND_TRACK_ID,
+            1,
+            frame::MediaPayloadKind::H265AnnexB,
+            frame::FLAG_ROTATE_90,
+            120_000 + ((MAX_SYNCED_VIDEO_FRAMES + 1) as u64) * 20_000,
+            &[0, 0, 0, 1, 0x02, 0x01, 0xEE],
+        )
+        .await
+        .unwrap();
+
+    // A fresh keyframe (marker 0xAA) clears the drop latch, and its following P-frame (0xBB) is admitted.
+    service
+        .submit_video(
+            &media.id,
+            VIDEO_SEND_TRACK_ID,
+            1,
+            frame::MediaPayloadKind::H265AnnexB,
+            frame::FLAG_ROTATE_90 | frame::FLAG_KEYFRAME,
+            120_000 + ((MAX_SYNCED_VIDEO_FRAMES + 2) as u64) * 20_000,
+            &[0, 0, 0, 1, 0x26, 0x01, 0xAA],
+        )
+        .await
+        .unwrap();
+    service
+        .submit_video(
+            &media.id,
+            VIDEO_SEND_TRACK_ID,
+            1,
+            frame::MediaPayloadKind::H265AnnexB,
+            frame::FLAG_ROTATE_90,
+            120_000 + ((MAX_SYNCED_VIDEO_FRAMES + 3) as u64) * 20_000,
+            &[0, 0, 0, 1, 0x02, 0x01, 0xBB],
+        )
+        .await
+        .unwrap();
+
+    let queued_markers: Vec<u8> = {
+        let state = service.lock().unwrap();
+        let sync = state.media.get(&media.id).unwrap().sync.as_ref().unwrap();
+        assert_eq!(sync.video_drop_until_keyframe_epoch, None);
+        sync.video
+            .iter()
+            .map(|item| *item.request.payload.last().unwrap())
+            .collect()
+    };
+    let sent_markers: Vec<u8> = backend
+        .submitted_video
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|req| *req.3.last().unwrap())
+        .collect();
+    assert!(
+        !queued_markers.contains(&0xED) && !sent_markers.contains(&0xED),
+        "overflowing tail P-frame 0xED must be dropped"
+    );
+    assert!(
+        !queued_markers.contains(&0xEE) && !sent_markers.contains(&0xEE),
+        "later P-frame 0xEE of the same truncated GOP must stay dropped after space frees"
+    );
+    assert!(
+        queued_markers.contains(&0xAA) || sent_markers.contains(&0xAA),
+        "subsequent keyframe 0xAA must be admitted"
+    );
+    assert!(
+        queued_markers.contains(&0xBB) || sent_markers.contains(&0xBB),
+        "P-frame 0xBB following the fresh keyframe must be admitted"
+    );
+}

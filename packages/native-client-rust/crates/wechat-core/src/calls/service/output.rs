@@ -197,6 +197,19 @@ impl CallService {
                 while sync.video.front().is_some_and(|item| item.epoch != epoch) {
                     sync.video.pop_front();
                 }
+                let is_keyframe =
+                    format.codec == CallVideoCodec::Jpeg || (flags & frame::FLAG_KEYFRAME) != 0;
+                if let Some(drop_epoch) = sync.video_drop_until_keyframe_epoch {
+                    if drop_epoch != epoch {
+                        sync.video_drop_until_keyframe_epoch = None;
+                    } else if !is_keyframe {
+                        // Keep dropping the truncated GOP's remaining P-frames
+                        // even after the pacer frees queue slots.
+                        return Ok(());
+                    } else {
+                        sync.video_drop_until_keyframe_epoch = None;
+                    }
+                }
                 if sync.video.len() >= MAX_SYNCED_VIDEO_FRAMES {
                     if format.codec == CallVideoCodec::Jpeg {
                         sync.video.pop_front();
@@ -209,11 +222,13 @@ impl CallService {
                     {
                         // Evict the entire oldest GOP so remaining P-frames keep intact references.
                         sync.video.drain(..next_kf);
-                    } else if (flags & frame::FLAG_KEYFRAME) != 0 {
+                    } else if is_keyframe {
                         // Incoming keyframe replaces the saturated single-GOP backlog cleanly.
                         sync.video.clear();
                     } else {
-                        // Drop the incoming tail P-frame rather than breaking the queued GOP.
+                        // Drop the incoming tail P-frame and the rest of this GOP until a
+                        // fresh keyframe arrives so no frame references a dropped frame.
+                        sync.video_drop_until_keyframe_epoch = Some(epoch);
                         return Ok(());
                     }
                 }
@@ -346,6 +361,7 @@ impl CallService {
         };
         if !active {
             sync.video.clear();
+            sync.video_drop_until_keyframe_epoch = None;
             return Ok(SyncedVideoStep::WaitEmpty);
         }
         let now = Instant::now();
