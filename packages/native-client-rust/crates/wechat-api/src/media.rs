@@ -630,6 +630,20 @@ pub(super) async fn send(
     if input.get("quote").is_some() && input.get("kind").is_some_and(|v| v != "text") {
         return Err(ApiError(StatusCode::BAD_REQUEST, "invalid_request"));
     }
+    if input.get("kind").is_some_and(|v| v == "contact_card") {
+        let request: wechat_core::ContactCardSendRequest = serde_json::from_value(input)
+            .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "invalid_request"))?;
+        request
+            .validate()
+            .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "invalid_contact_card_request"))?;
+        return Ok((
+            StatusCode::ACCEPTED,
+            Json(
+                serde_json::to_value(app.core.send_contact_card(&a, key, request).await?)
+                    .map_err(anyhow::Error::from)?,
+            ),
+        ));
+    }
     if input.get("kind").is_some_and(|v| v == "share") {
         let request: wechat_core::ShareSendRequest = serde_json::from_value(input)
             .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "invalid_request"))?;

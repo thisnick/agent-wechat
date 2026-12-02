@@ -95,6 +95,7 @@ mod errors;
 pub use errors::{is_session_rejected, AccountInterrupted, Service, ServiceRejected};
 mod lan_login;
 pub use lan_login::login_lan_error_reason;
+pub mod contact_card;
 pub mod contact_sync;
 pub mod crypto;
 pub mod file_upload;

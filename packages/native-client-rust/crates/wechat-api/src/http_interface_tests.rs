@@ -77,6 +77,7 @@ payloads! {
     "MediaSendRequest" => wechat_core::MediaSendRequest,
     "StickerSendRequest" => wechat_core::StickerSendRequest,
     "ShareSendRequest" => wechat_core::ShareSendRequest,
+    "ContactCardSendRequest" => wechat_core::ContactCardSendRequest,
     "MediaJob" => wechat_core::media_types::MediaJob,
     "MediaAsset" => wechat_core::media_types::MediaAsset,
     "AccountSettings" => wechat_store::AccountSettings,

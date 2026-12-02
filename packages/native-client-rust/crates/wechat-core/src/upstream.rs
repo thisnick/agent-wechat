@@ -350,6 +350,24 @@ pub trait Upstream: Send + Sync {
             }
         )
     }
+    fn send_contact_card(
+        &self,
+        _state: &mut AccountState,
+        _destination: &str,
+        _content: &str,
+        _msg_type: u32,
+        _created_at: u32,
+        _client_message_id: u32,
+    ) -> Result<TextSendResult> {
+        bail!(
+            "{}",
+            if self.kind() == UpstreamKind::Simulator {
+                "unsupported_simulator_operation"
+            } else {
+                "account_runtime_required"
+            }
+        )
+    }
     fn media_transport_route(
         &self,
         _state: &mut AccountState,

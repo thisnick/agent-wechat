@@ -861,6 +861,7 @@ pub fn typescript() -> String {
         wechat_core::TextMentions::decl(),
         NativeTextSendRequest::decl(),
         wechat_core::ShareSendRequest::decl(),
+        wechat_core::ContactCardSendRequest::decl(),
         NativeRecallRequest::decl(),
         NativeReadRequest::decl(),
         NativeForgetRequest::decl(),

@@ -6,6 +6,7 @@ pub mod call_types;
 
 pub mod calls;
 mod contact_cards;
+pub use contact_cards::ContactCardSendRequest;
 mod format;
 mod forwarded;
 mod links;

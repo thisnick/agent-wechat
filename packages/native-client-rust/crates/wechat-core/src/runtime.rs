@@ -51,8 +51,7 @@ mod read_sync;
 mod saved_login;
 #[path = "session_auth.rs"]
 mod session_auth;
-use session_auth::authentication_required;
-pub(crate) use session_auth::SessionFence;
+pub(crate) use session_auth::{authentication_required, SessionFence};
 #[path = "status_control.rs"]
 mod status_control;
 #[path = "system_control.rs"]
@@ -213,6 +212,8 @@ pub struct CoreShared {
     /// Attachments whose whole content was checked, so a byte range of them can
     /// be served without reading the rest; see `media_content_stream`.
     pub(crate) verified_content: Mutex<crate::media::VerifiedContent>,
+    /// Bounded in-memory cache of proxied contact-card avatar images keyed by `(account, url)`.
+    pub(crate) card_avatars: Mutex<crate::profile::CardAvatarCache>,
 }
 pub(crate) struct DownloadPermit {
     _account: tokio::sync::OwnedSemaphorePermit,
@@ -330,12 +331,15 @@ struct SendPayload {
     quote: Option<crate::quote_send::ResolvedQuote>,
     #[serde(default)]
     mentions: Option<crate::mention_send::ResolvedMentions>,
+    #[serde(default)]
+    contact_card: Option<crate::contact_cards::ResolvedContactCardSend>,
 }
 #[derive(Default)]
 struct SendOptions {
     share: Option<crate::ShareSendRequest>,
     quote: Option<crate::QuoteSendReference>,
     mentions: Option<crate::TextMentions>,
+    contact_card: Option<crate::contact_cards::ResolvedContactCardSend>,
 }
 #[path = "recall_send_author.rs"]
 mod recall_send_author;
@@ -454,6 +458,7 @@ impl Core {
                 stopping: AtomicBool::new(false),
                 read_pools: Mutex::new(BTreeMap::new()),
                 verified_content: Mutex::new(Default::default()),
+                card_avatars: Mutex::new(Default::default()),
             }),
         });
         for account in core.store.accounts()? {
@@ -579,6 +584,9 @@ impl Core {
             .lock()
             .map_err(|_| anyhow::anyhow!("recall cache unavailable"))?
             .remove(account);
+        if let Ok(mut cache) = self.card_avatars.lock() {
+            cache.clear_account(account);
+        }
         Ok(())
     }
     pub(crate) fn owns_profile(&self, account: &str) -> Result<bool> {
@@ -865,6 +873,9 @@ impl Core {
     }
     pub fn logout_local(&self, account: &str) -> Result<()> {
         self.sticker_metadata.invalidate_account(account);
+        if let Ok(mut cache) = self.card_avatars.lock() {
+            cache.clear_account(account);
+        }
         self.disconnect(account)?;
         let stamp = now();
         let mut op = Operation {
@@ -1542,6 +1553,149 @@ impl Core {
         )
         .await
     }
+    /// Send a native WeChat contact card (`contactId`) to a chat.
+    pub async fn send_contact_card(
+        self: &Arc<Self>,
+        account: &str,
+        key: &str,
+        request: crate::ContactCardSendRequest,
+    ) -> Result<SendIntent> {
+        request.validate()?;
+        // Replay check before any upstream lookup or profile read so an already
+        // queued/accepted send stays idempotent even if the contact or source
+        // message later changes or is removed.
+        if let Ok(prior) = self.store.send_by_key(account, key) {
+            let sealed = self.store.send_payload(account, &prior.id)?;
+            let old: SendPayload = serde_json::from_slice(&self.vault.open_record(
+                account,
+                "send-payload",
+                &sealed,
+            )?)?;
+            if old.thread_id != request.destination()
+                || !old.text.is_empty()
+                || old.share.is_some()
+                || old.quote.is_some()
+                || old.mentions.is_some()
+                || old.contact_card.as_ref().map(|c| &c.request) != Some(&request)
+            {
+                bail!("idempotency_conflict");
+            }
+            return Ok(prior);
+        }
+        if self.media_job_by_key(account, key).is_ok() {
+            bail!("idempotency_conflict");
+        }
+        if self.account_status(account)?["authenticated"] != true {
+            bail!("auth_required");
+        }
+        let resolved = self.resolve_contact_card(account, &request).await?;
+        let destination = request.destination().to_owned();
+        self.queue_message_send(
+            account,
+            key,
+            &destination,
+            "",
+            SendOptions {
+                contact_card: Some(resolved),
+                ..Default::default()
+            },
+        )
+        .await
+    }
+    async fn resolve_contact_card(
+        self: &Arc<Self>,
+        account: &str,
+        request: &crate::ContactCardSendRequest,
+    ) -> Result<crate::contact_cards::ResolvedContactCardSend> {
+        let crate::ContactCardSendRequest::ContactCard { contact_id, .. } = request;
+        let state = self.account_state(account)?;
+        let target_username = if contact_id == "self" {
+            state.own_username.clone()
+        } else {
+            contact_id.clone()
+        };
+        anyhow::ensure!(
+            !target_username.is_empty()
+                && !target_username.ends_with("@openim")
+                && !target_username.ends_with("@kefu.openim")
+                && !target_username.ends_with("@stranger"),
+            "unsupported_contact_card_target"
+        );
+
+        let profile = self
+            .session_request(account, "contact_card_lookup", |fence| {
+                let core = self.clone();
+                let account = account.to_owned();
+                let target_username = target_username.clone();
+                async move {
+                    let guard = core.lock_account(&account).await?;
+                    blocking(move || {
+                        let mut permit = crate::account_network::AccountNetworkPermit {
+                            guard: Some(guard),
+                            runtime: tokio::runtime::Handle::current(),
+                        };
+                        let mut state = core.session_state(&account, &fence)?;
+                        let expected = core
+                            .store
+                            .runtime(&account, "account-state")?
+                            .context("auth_required")?;
+                        let desired = core.store.runtime(&account, "desired")?;
+                        let ids = vec![target_username.clone()];
+                        let native = core.account_upstream(&account)?;
+                        let raw = permit.transfer(&core, &account, || {
+                            native.lookup_contacts_raw(&mut state, &ids)
+                        })?;
+                        core.save_network_state(
+                            &account,
+                            &state,
+                            &expected,
+                            &fence,
+                            desired.as_deref(),
+                        )?;
+                        let lookup = wechat_protocol::wire::decode_contacts(&raw, &ids)?;
+                        anyhow::ensure!(
+                            lookup.results.iter().all(|code| *code == 0),
+                            "contact_not_found"
+                        );
+                        let record = lookup
+                            .contacts
+                            .into_iter()
+                            .find(|c| c.username == target_username)
+                            .context("contact_not_found")?;
+                        let mut profile =
+                            wechat_protocol::contact_card::decode_contact_card_profile(
+                                &record.raw,
+                            )?;
+                        if profile.nickname.is_empty() {
+                            if let Ok(reader) = core.profile_reader_owned(&account) {
+                                if let Ok(local) = reader.contact(&target_username) {
+                                    if let Some(nick) = local
+                                        .nickname
+                                        .as_deref()
+                                        .map(str::trim)
+                                        .filter(|s| !s.is_empty())
+                                    {
+                                        profile.nickname = nick.to_owned();
+                                    }
+                                }
+                            }
+                        }
+                        Ok(profile)
+                    })
+                    .await
+                }
+            })
+            .await?;
+
+        let xml = wechat_protocol::contact_card::contact_card_xml(&profile)?;
+        let summary = crate::contact_cards::session_summary_for_card(42, &xml);
+        Ok(crate::contact_cards::ResolvedContactCardSend {
+            request: request.clone(),
+            msg_type: 42,
+            xml,
+            summary,
+        })
+    }
     pub async fn send_quoted_text(
         self: &Arc<Self>,
         account: &str,
@@ -1591,16 +1745,17 @@ impl Core {
             share,
             quote,
             mentions,
+            contact_card,
         } = options;
         let gate = self.gate(account)?;
-        let _guard = if quote.is_some() || mentions.is_some() {
+        let _guard = if quote.is_some() || mentions.is_some() || contact_card.is_some() {
             Some(gate.lock().await)
         } else {
             None
         };
         // A replay uses the sealed reference even if the profile row was later
         // removed or changed. It must never create a second submission.
-        if quote.is_some() || mentions.is_some() {
+        if quote.is_some() || mentions.is_some() || contact_card.is_some() {
             if let Ok(prior) = self.store.send_by_key(account, key) {
                 let sealed = self.store.send_payload(account, &prior.id)?;
                 let old: SendPayload = serde_json::from_slice(&self.vault.open_record(
@@ -1613,6 +1768,8 @@ impl Core {
                     || old.share.is_some()
                     || old.quote.as_ref().map(|q| &q.target) != quote.as_ref()
                     || old.mentions.as_ref().map(|m| &m.request) != mentions.as_ref()
+                    || old.contact_card.as_ref().map(|c| &c.request)
+                        != contact_card.as_ref().map(|c| &c.request)
                 {
                     bail!("idempotency_conflict");
                 }
@@ -1626,7 +1783,7 @@ impl Core {
         if self.account_status(account)?["authenticated"] != true {
             bail!("auth_required");
         }
-        if (share.is_none() && text.is_empty())
+        if (share.is_none() && contact_card.is_none() && text.is_empty())
             || text.len() > 64 * 1024
             || destination.is_empty()
             || destination.len() > 256
@@ -1664,12 +1821,14 @@ impl Core {
                 })
                 .transpose()?,
             mentions: resolved_mentions,
+            contact_card,
         };
         let hash = format!(
             "{:x}",
-            Sha256::digest(match &payload.share {
-                Some(share) => serde_json::to_vec(share)?,
-                None => match &quote {
+            Sha256::digest(match (&payload.share, &payload.contact_card) {
+                (Some(share), _) => serde_json::to_vec(share)?,
+                (_, Some(card)) => serde_json::to_vec(&card.request)?,
+                (None, None) => match &quote {
                     Some(reference) => {
                         let mut input =
                             json!({"threadId":destination,"text":text,"quote":reference});
@@ -1797,6 +1956,7 @@ impl Core {
             let plain_text = payload.quote.is_none()
                 && payload.share.is_none()
                 && payload.mentions.is_none()
+                && payload.contact_card.is_none()
                 && native.kind() == crate::upstream::UpstreamKind::Native;
             let plain_authority = if plain_text {
                 Some((
@@ -1832,6 +1992,22 @@ impl Core {
                         accepted: result.status
                             == wechat_protocol::media_send::SendStatus::ServerAccepted,
                         correlated: result.client_id_matches == Some(true),
+                        server_message_id: result.server_message_id,
+                    })
+            } else if let Some(card) = &payload.contact_card {
+                native
+                    .send_contact_card(
+                        &mut state,
+                        &payload.thread_id,
+                        &card.xml,
+                        card.msg_type,
+                        payload.created_at,
+                        payload.client_id,
+                    )
+                    .map(|result| SendReceipt {
+                        accepted: result.accepted,
+                        correlated: result.returned_destination_matches
+                            && result.returned_client_id_matches,
                         server_message_id: result.server_message_id,
                     })
             } else if let Some(share) = &payload.share {
@@ -2014,6 +2190,17 @@ impl Core {
                 server,
                 &receipt,
                 payload.mentions.as_ref().map(|m| m.source.as_str()),
+            )?
+        } else if let Some(card) = &payload.contact_card {
+            self.project_accepted_media(
+                account,
+                &payload.thread_id,
+                card.msg_type,
+                &card.xml,
+                &card.summary,
+                u64::from(payload.created_at),
+                server,
+                &receipt,
             )?
         } else if let Some(share) = &payload.share {
             let state = self.account_state(account)?;
@@ -3338,6 +3525,220 @@ pub(crate) mod tests {
         assert!(old.share.is_none());
         core.logout_local("one").unwrap();
         assert!(core.send_share("one", "new-key", request).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn contact_card_send_resolves_contacts_forwards_cards_and_proxies_avatar() {
+        use wechat_protocol::protobuf as p;
+        struct CardUpstream {
+            sent: Mutex<Vec<(String, u32, String)>>,
+            avatar_downloads: std::sync::atomic::AtomicUsize,
+        }
+        impl crate::upstream::Upstream for CardUpstream {
+            fn kind(&self) -> crate::upstream::UpstreamKind {
+                crate::upstream::UpstreamKind::Native
+            }
+            fn lookup_contacts_raw(&self, _: &mut AccountState, ids: &[String]) -> Result<Vec<u8>> {
+                let sk = |s: &str| p::message(&[p::bytes(1, s.as_bytes())]).unwrap();
+                let mut fields = vec![p::bytes(1, &p::uint(1, 0))];
+                let mut slots = vec![];
+                let mut results = vec![];
+                for id in ids {
+                    match id.as_str() {
+                        "synthetic_self" => {
+                            let mc = p::message(&[
+                                p::bytes(1, &sk("synthetic_self")),
+                                p::bytes(2, &sk("Self Display")),
+                                p::uint(5, 1),
+                                p::bytes(19, b"California"),
+                                p::bytes(20, b"San Jose"),
+                                p::bytes(30, b"self_alias"),
+                                p::bytes(40, b"https://example.invalid/self.png"),
+                            ])?;
+                            slots.push(mc);
+                            results.push(0u64);
+                        }
+                        "gh_example" => {
+                            let mc = p::message(&[
+                                p::bytes(1, &sk("gh_example")),
+                                p::bytes(2, &sk("Example News")),
+                                p::uint(24, 24),
+                                p::bytes(25, b"Verified News Account"),
+                                p::bytes(40, b"https://example.invalid/oa.png"),
+                            ])?;
+                            slots.push(mc);
+                            results.push(0u64);
+                        }
+                        _ => {
+                            slots.push(p::message(&[p::bytes(1, b"")])?);
+                            results.push(1u64);
+                        }
+                    }
+                }
+                fields.push(p::uint(2, slots.len() as u64));
+                for slot in slots {
+                    fields.push(p::bytes(3, &slot));
+                }
+                for result in results {
+                    fields.push(p::uint(4, result));
+                }
+                p::message(&fields)
+            }
+            fn send_contact_card(
+                &self,
+                _: &mut AccountState,
+                destination: &str,
+                content: &str,
+                msg_type: u32,
+                _: u32,
+                _: u32,
+            ) -> Result<wechat_protocol::wire::TextSendResult> {
+                let mut sent = self.sent.lock().unwrap();
+                sent.push((destination.to_owned(), msg_type, content.to_owned()));
+                let sid = 90_000 + sent.len();
+                Ok(wechat_protocol::wire::TextSendResult {
+                    accepted: true,
+                    outer_code: 0,
+                    item_code: Some(0),
+                    server_message_id: Some(sid.to_string()),
+                    returned_destination_matches: true,
+                    returned_client_id_matches: true,
+                })
+            }
+            fn download_avatar(&self, _: &mut AccountState, _: &str) -> Result<Vec<u8>> {
+                self.avatar_downloads.fetch_add(1, Ordering::SeqCst);
+                Ok(b"\x89PNG\r\n\x1a\nfake-png-bytes".to_vec())
+            }
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(&tmp.path().join("data")).unwrap());
+        let upstream = Arc::new(CardUpstream {
+            sent: Mutex::new(vec![]),
+            avatar_downloads: std::sync::atomic::AtomicUsize::new(0),
+        });
+        let core = Core::with_upstream(store.clone(), None, upstream.clone()).unwrap();
+        core.create_account("one").unwrap();
+        let mut accepted = state();
+        accepted.database_password = vec![7; 32];
+        accepted.key_info = vec![8; 32];
+        accepted.auto_auth_key = p::message(&[
+            p::bytes(1, &p::buffer(&[1; 16])),
+            p::bytes(2, &p::buffer(&[2; 16])),
+        ])
+        .unwrap();
+        core.test_managed_profile("one", &accepted).unwrap();
+        store.put_runtime("one", "desired", b"connected").unwrap();
+        store
+            .mark_validated_if_active("one", &core.ownership_generation)
+            .unwrap();
+
+        // Unknown contact returns contact_not_found without queuing a send.
+        let missing = crate::ContactCardSendRequest::ContactCard {
+            thread_id: "peer".into(),
+            contact_id: "wxid_missing".into(),
+        };
+        assert_eq!(
+            core.send_contact_card("one", "missing-key", missing)
+                .await
+                .unwrap_err()
+                .to_string(),
+            "contact_not_found"
+        );
+
+        // Sending "self" resolves own_username, submits type 42 XML, and projects locally.
+        let self_req = crate::ContactCardSendRequest::ContactCard {
+            thread_id: "peer".into(),
+            contact_id: "self".into(),
+        };
+        let first = core
+            .send_contact_card("one", "card-self-key", self_req.clone())
+            .await
+            .unwrap();
+        let replay = core
+            .send_contact_card("one", "card-self-key", self_req.clone())
+            .await
+            .unwrap();
+        assert_eq!(first.id, replay.id);
+        let conflict = crate::ContactCardSendRequest::ContactCard {
+            thread_id: "peer".into(),
+            contact_id: "gh_example".into(),
+        };
+        assert!(core
+            .send_contact_card("one", "card-self-key", conflict)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("idempotency_conflict"));
+
+        let receipt = tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                let r = store.send("one", &first.id).unwrap();
+                if r.state == "accepted" && r.local_message_id.is_some() {
+                    break r;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        {
+            let sent = upstream.sent.lock().unwrap();
+            assert_eq!(sent.len(), 1);
+            assert_eq!(sent[0].0, "peer");
+            assert_eq!(sent[0].1, 42);
+            assert!(sent[0].2.contains("username=\"synthetic_self\""));
+            assert!(sent[0].2.contains("nickname=\"Self Display\""));
+        }
+
+        // Single-message read marks self-card with isSelf and contactId, and proxies its avatar once.
+        let msg_id = receipt.local_message_id.unwrap();
+        let single = core.message("one", &msg_id).unwrap();
+        assert_eq!(single["summary"]["kind"], "contact_card");
+        assert_eq!(single["summary"]["isSelf"], true);
+        assert_eq!(single["summary"]["contactId"], "synthetic_self");
+        assert_eq!(single["summary"]["avatarAvailable"], true);
+        assert!(single["summary"].get("recipientRef").is_none());
+
+        let first_avatar = core.message_card_avatar("one", &msg_id).await.unwrap();
+        let second_avatar = core.message_card_avatar("one", &msg_id).await.unwrap();
+        assert_eq!(first_avatar.media_type, "image/png");
+        assert_eq!(first_avatar.bytes, second_avatar.bytes);
+        assert_eq!(upstream.avatar_downloads.load(Ordering::SeqCst), 1);
+
+        // Project an incoming stranger personal card via sync_projection path and verify
+        // single-message read mints recipientRef (always sealing scene 17 even if XML supplies
+        // another scene) while thread list omits it, and forwarding works.
+        let stranger_xml = "<msg username=\"v3_stranger_tok@stranger\" nickname=\"Lin Mei\" city=\"San Francisco\" province=\"California\" antispamticket=\"v4_ticket_tok@stranger\" scene=\"30\" smallheadimgurl=\"https://example.invalid/stranger.png\" />";
+        let stranger_source = core
+            .project_accepted_media(
+                "one",
+                "peer",
+                42,
+                stranger_xml,
+                "[Contact card] Lin Mei",
+                1_700_000_050,
+                "91001",
+                "test-stranger-card",
+            )
+            .unwrap();
+        let stranger_id = crate::message_id(&stranger_source).unwrap();
+        let detail = core.message("one", &stranger_id).unwrap();
+        assert_eq!(detail["summary"]["kind"], "contact_card");
+        assert_eq!(detail["summary"]["nickname"], "Lin Mei");
+        assert!(detail["summary"].get("username").is_none());
+        assert!(detail["summary"].get("contactId").is_none());
+        let recipient_ref = detail["summary"]["recipientRef"].as_str().unwrap();
+        assert_eq!(core.test_recipient_scene("one", recipient_ref).unwrap(), 17);
+
+        let page = core.messages("one", "peer", Some(10), None).unwrap();
+        let listed = page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"] == stranger_id)
+            .unwrap();
+        assert!(listed["summary"].get("recipientRef").is_none());
     }
     #[test]
     fn auth_fallback_requires_a_whole_rejection_from_a_known_protocol_boundary() {

@@ -598,6 +598,7 @@ pub async fn send(
     title: Option<String>,
     description: Option<String>,
     thumbnail_url: Option<String>,
+    contact_card: Option<String>,
     text: Option<String>,
     quote_message_id: Option<String>,
     quote_server_id: Option<String>,
@@ -621,6 +622,7 @@ pub async fn send(
         title,
         description,
         thumbnail_url,
+        contact_card,
         text,
         quote_message_id,
         quote_server_id,
@@ -649,6 +651,7 @@ pub async fn send_with_replay_status(
     title: Option<String>,
     description: Option<String>,
     thumbnail_url: Option<String>,
+    contact_card: Option<String>,
     text: Option<String>,
     quote_message_id: Option<String>,
     quote_server_id: Option<String>,
@@ -708,10 +711,22 @@ pub async fn send_with_replay_status(
     .into_iter()
     .flatten()
     .collect::<Vec<_>>();
-    if inputs.len() + usize::from(text.is_some()) + usize::from(share.is_some()) != 1 {
-        bail!("choose exactly one of --text/--share/--image/--file/--video/--voice");
+    if inputs.len()
+        + usize::from(text.is_some())
+        + usize::from(share.is_some())
+        + usize::from(contact_card.is_some())
+        != 1
+    {
+        bail!("choose exactly one of --text/--share/--contact-card/--image/--file/--video/--voice");
     }
-    let (kind, bytes, name) = if let Some(url) = share {
+    let (kind, bytes, name) = if let Some(contact_id) = contact_card {
+        let request = wechat_core::ContactCardSendRequest::ContactCard {
+            thread_id: thread.clone(),
+            contact_id,
+        };
+        request.validate()?;
+        ("contact_card", serde_json::to_vec(&request)?, None)
+    } else if let Some(url) = share {
         let request = wechat_core::ShareSendRequest::Share {
             thread_id: thread.clone(),
             title: title.context("--share requires --title")?,
@@ -797,13 +812,17 @@ pub async fn send_with_replay_status(
         value["receiptPath"] = json!(path);
         return Ok((value, true));
     }
-    let (mut result, resource) = if kind == "text" || kind == "share" {
+    let (mut result, resource) = if kind == "text" || kind == "share" || kind == "contact_card" {
         (
             r.request(
                 reqwest::Method::POST,
                 &r.path("sends")?,
                 Some(
-                    if kind == "share" || quote.is_some() || mentions.is_some() {
+                    if kind == "share"
+                        || kind == "contact_card"
+                        || quote.is_some()
+                        || mentions.is_some()
+                    {
                         serde_json::from_slice(&bytes)?
                     } else {
                         json!({"threadId":thread,"text":std::str::from_utf8(&bytes)?})
@@ -1170,6 +1189,23 @@ mod tests {
         }
     }
     #[test]
+    fn contact_card_flags_are_mutually_exclusive_with_other_payloads() {
+        assert!(
+            Cli::try_parse_from(["wx", "messages", "send", "peer", "--contact-card", "self",])
+                .is_ok()
+        );
+        for flags in [
+            vec!["--contact-card", "self", "--text", "hi"],
+            vec!["--contact-card", "self", "--mention-all"],
+        ] {
+            assert!(Cli::try_parse_from(
+                ["wx", "messages", "send", "peer"].into_iter().chain(flags)
+            )
+            .is_err());
+        }
+    }
+
+    #[test]
     fn quote_flags_require_both_ids_and_a_text_payload() {
         let base = ["wx", "messages", "send", "peer", "--text", "Reply"];
         let valid = [
@@ -1253,6 +1289,7 @@ mod tests {
                 remote,
                 config,
                 "peer".into(),
+                None,
                 None,
                 None,
                 None,
@@ -1467,6 +1504,7 @@ mod tests {
                 &remote,
                 &config,
                 "filehelper".into(),
+                None,
                 None,
                 None,
                 None,

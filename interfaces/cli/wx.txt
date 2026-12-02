@@ -595,7 +595,8 @@ wx messages recall --idempotency-key | takes <IDEMPOTENCY_KEY> | Reuse this key 
 wx messages recall --server-id | required, takes <SERVER_ID> | Exact server ID of the message, from wx messages list --json (serverId)
 wx messages recall --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
 wx messages recall <ID> | position 1, required | Message ID from wx messages list --json (the id field)
-wx messages send | - | Send text, a URL share, an image, a file, a video or a voice note
+wx messages send | - | Send text, a URL share, a contact card, an image, a file, a video or a voice note
+wx messages send --contact-card | takes <CONTACT_ID> | Send a contact card for a contact ID, Official Account ID, or "self"
 wx messages send --description | takes <DESCRIPTION> | Description shown on the shared link card
 wx messages send --detach | switch | Return as soon as the work is queued instead of waiting for it
 wx messages send --file | takes <FILE> | Send this file as an attachment

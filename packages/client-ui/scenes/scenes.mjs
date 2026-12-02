@@ -774,7 +774,8 @@ export const scenes = [
       await expect(card.getByRole("heading", { name: "Alex Rivera", exact: true })).toBeVisible();
       await expect(card.getByText("WeChat ID: alex.rivera", { exact: true })).toBeVisible();
       await expect(card.locator(".contact-detail-identity p")).toHaveCount(1);
-      await expect(card.getByRole("button", { name: "Message", exact: true })).toBeVisible();
+      await expect(card.getByRole("button", { name: "Message", exact: true })).toHaveCount(0);
+      await expect(card.getByRole("button", { name: "Share card…", exact: true })).toHaveCount(0);
       await expect(card.getByRole("button", { name: "Add contact", exact: true })).toBeVisible();
       await expect(card.getByRole("radio")).toHaveCount(0);
       // 1) Stale request without recipientRef stays on the card and shows requestUnavailable.
@@ -1131,11 +1132,14 @@ export const scenes = [
       const nonContact = otherPeople.locator("[cmdk-item]").filter({ hasText: "Mei Rivera" });
       await expect(unknown).toContainText("From local history");
       await expect(nonContact).toContainText("Not friends yet");
-      await expect(unknown.getByRole("button", { name: "Message", exact: true })).toBeVisible();
+      await expect(unknown.getByRole("button", { name: "Message", exact: true })).toHaveCount(0);
+      await expect(nonContact.getByRole("button", { name: "Message", exact: true })).toHaveCount(0);
       expect(new Set(reads.map(url => url.searchParams.get("relation")))).toEqual(new Set(["friend", "non_contact", "unknown"]));
       await unknown.getByRole("button", { name: "Details for Mei Chen", exact: true }).click();
       const cachedCard = page.getByRole("dialog", { name: "Contact details" });
       await expect(cachedCard.getByRole("button", { name: "Add contact", exact: true })).toBeVisible();
+      await expect(cachedCard.getByRole("button", { name: "Message", exact: true })).toHaveCount(0);
+      await expect(cachedCard.getByRole("button", { name: "Share card…", exact: true })).toHaveCount(0);
       await expect(cachedCard.getByRole("radio")).toHaveCount(0);
       await cachedCard.getByRole("button", { name: "Close", exact: true }).click();
       await expect(otherPeople).toBeVisible();
@@ -1189,7 +1193,8 @@ export const scenes = [
       if (name === "non-contact") await expect(card.locator(".contact-detail-identity p")).toHaveText("Not friends yet");
       await expect(card.getByRole("radio")).toHaveCount(0);
       await expect(card.getByRole("button", { name: "Remove contact", exact: true })).toHaveCount(0);
-      await expect(card.getByRole("button", { name: "Message", exact: true })).toBeVisible();
+      await expect(card.getByRole("button", { name: "Message", exact: true })).toHaveCount(0);
+      await expect(card.getByRole("button", { name: "Share card…", exact: true })).toHaveCount(0);
       await expect(card.getByRole("button", { name: "Add contact", exact: true })).toBeVisible();
       if (name === "unknown-contact-add") {
         await card.getByRole("button", { name: "Add contact", exact: true }).click();
@@ -3101,6 +3106,57 @@ scenes.push(
       await expect(page.locator(".summary-transfer.is-settled")).toHaveCount(1);
       await expect(page.locator(".summary-redpacket.is-settled")).toHaveCount(1);
       await expect(page.getByText("has expired")).toBeVisible();
+    },
+  },
+  {
+    name: "contact-card-detail",
+    route: "chat",
+    description: "Contact detail dialog opened from an unsaved personal contact card with Add contact action.",
+    viewports: ["desktop"],
+    setup: standardWorld,
+    target: (world) => ({ account: ACCOUNT.id, thread: world.mei }),
+    prepare: async ({ page, world }) => {
+      const cardMessage = {
+        id: "scene-card-stranger",
+        type: 42,
+        direction: "incoming",
+        senderId: world.mei,
+        body: "[Shared contact]\nLin Mei",
+        summary: {
+          kind: "contact_card",
+          cardKind: "personal",
+          nickname: "Lin Mei",
+          region: "San Francisco, California",
+          recipientRef: "scene-card-recipient-ref",
+        },
+      };
+      await routeSummaryMessages(page, [cardMessage]);
+    },
+    ready: async ({ page, expect }) => {
+      await expect(page.locator(".summary-contact-card")).toHaveCount(1);
+    },
+    actions: async ({ page, expect }) => {
+      await page.locator(".summary-contact-card").click();
+      const dialog = page.getByRole("dialog", { name: "Contact details" });
+      await expect(dialog).toBeVisible();
+      await expect(dialog.getByRole("button", { name: "Add contact" })).toBeVisible();
+    },
+  },
+  {
+    name: "contact-card-picker",
+    route: "chat",
+    description: "Composer contact card picker popover showing My contact card and saved contacts.",
+    viewports: ["desktop"],
+    setup: standardWorld,
+    target: (world) => ({ account: ACCOUNT.id, thread: world.mei }),
+    ready: async ({ page, expect }) => {
+      await expect(page.getByRole("button", { name: "Share contact card" })).toBeEnabled();
+    },
+    actions: async ({ page, expect }) => {
+      await page.getByRole("button", { name: "Share contact card" }).click();
+      const picker = page.getByRole("dialog", { name: "Share a contact card" });
+      await expect(picker).toBeVisible();
+      await expect(picker.getByText("Share your own card")).toBeVisible();
     },
   },
 );

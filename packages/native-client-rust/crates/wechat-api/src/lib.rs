@@ -154,6 +154,10 @@ impl From<anyhow::Error> for ApiError {
             ("invalid_recipient_reference", StatusCode::BAD_REQUEST),
             ("invalid_contact_request_id", StatusCode::BAD_REQUEST),
             ("invalid_contact_idempotency_key", StatusCode::BAD_REQUEST),
+            ("invalid_contact_card_request", StatusCode::BAD_REQUEST),
+            ("unsupported_contact_card_target", StatusCode::BAD_REQUEST),
+            ("contact_not_found", StatusCode::NOT_FOUND),
+            ("contact_card_avatar_unavailable", StatusCode::NOT_FOUND),
             ("sticker_preparation_not_found", StatusCode::NOT_FOUND),
             ("custom_sticker_not_found", StatusCode::NOT_FOUND),
             ("sticker_revision_mismatch", StatusCode::PRECONDITION_FAILED),
@@ -1102,6 +1106,26 @@ async fn image(
     )
         .into_response())
 }
+async fn card_avatar(
+    State(app): State<App>,
+    Extension(c): Extension<Claims>,
+    Path((a, id)): Path<(String, String)>,
+) -> ApiResult<Response> {
+    c.require(Some(&a), "media")?;
+    let media = app
+        .core
+        .message_card_avatar(&a, &id)
+        .await
+        .map_err(ApiError::from)?;
+    Ok((
+        [
+            ("content-type", media.media_type),
+            ("cache-control", "private, no-store".into()),
+        ],
+        media.bytes,
+    )
+        .into_response())
+}
 /// Request to look up one or two contacts live on WeChat.
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -1445,6 +1469,10 @@ pub fn router(core: Arc<Core>, token: &str) -> Router {
         .api_route("/v1/accounts/{a}/messages/{id}", get(message))
         .api_route("/v1/accounts/{a}/avatars/{id}", get(avatar))
         .api_route("/v1/accounts/{a}/messages/{id}/image", get(image))
+        .api_route(
+            "/v1/accounts/{a}/messages/{id}/card-avatar",
+            get(card_avatar),
+        )
         .api_route("/v1/accounts/{a}/sends", post(media::send))
         .api_route("/v1/accounts/{a}/sends/{id}", get(send_status))
         .api_route(
@@ -2103,6 +2131,91 @@ mod tests {
             );
         }
     }
+    #[tokio::test]
+    async fn contact_card_send_and_avatar_validate_scopes_and_inputs() {
+        let (_temp, core, app) = setup();
+        let send_only = "cccccccccccccccccccccccccccccccc";
+        let read_only = "dddddddddddddddddddddddddddddddd";
+        for (token, scope) in [(send_only, "send"), (read_only, "read")] {
+            core.store
+                .issue_token(
+                    scope,
+                    &format!("{:x}", Sha256::digest(token.as_bytes())),
+                    &["one".into()],
+                    &[scope.into()],
+                    None,
+                )
+                .unwrap();
+        }
+        // Read-only token cannot send a contact card.
+        let card = json!({"kind":"contact_card","threadId":"peer","contactId":"self"});
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/accounts/one/sends")
+                    .header("authorization", format!("Bearer {read_only}"))
+                    .header("idempotency-key", "card-scope-key")
+                    .header("content-type", "application/json")
+                    .body(Body::from(card.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+
+        // Invalid contact_card payloads (missing contactId, unknown field, chatroom target) return 400.
+        for bad in [
+            json!({"kind":"contact_card","threadId":"peer"}),
+            json!({"kind":"contact_card","threadId":"peer","sourceMessageId":"msg-1"}),
+            json!({"kind":"contact_card","threadId":"peer","contactId":"room@chatroom"}),
+            json!({"kind":"contact_card","threadId":"peer","contactId":"self","extra":true}),
+        ] {
+            let res = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/v1/accounts/one/sends")
+                        .header("authorization", format!("Bearer {OWNER}"))
+                        .header("idempotency-key", "bad-card-key")
+                        .header("content-type", "application/json")
+                        .body(Body::from(bad.to_string()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+        }
+
+        // Card avatar route requires media scope.
+        assert_eq!(
+            call(
+                app.clone(),
+                "GET",
+                "/v1/accounts/one/messages/opaque-msg-id/card-avatar",
+                None,
+                None
+            )
+            .await
+            .0,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            call(
+                app.clone(),
+                "GET",
+                "/v1/accounts/one/messages/opaque-msg-id/card-avatar",
+                Some(read_only),
+                None
+            )
+            .await
+            .0,
+            StatusCode::FORBIDDEN
+        );
+    }
+
     #[tokio::test]
     async fn share_send_validates_scope_and_metadata_before_account_or_network_access() {
         let (_temp, core, app) = setup();

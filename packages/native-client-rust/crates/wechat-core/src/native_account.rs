@@ -408,6 +408,28 @@ impl crate::upstream::Upstream for BoundUpstream {
                 .await
         })
     }
+    fn send_contact_card(
+        &self,
+        state: &mut AccountState,
+        destination: &str,
+        content: &str,
+        msg_type: u32,
+        created_at: u32,
+        client_message_id: u32,
+    ) -> Result<wechat_protocol::TextSendResult> {
+        mirror(&self.client, state, async |request| {
+            request
+                .send_contact_card_guarded(
+                    destination,
+                    content,
+                    msg_type,
+                    created_at,
+                    client_message_id,
+                    || Ok(()),
+                )
+                .await
+        })
+    }
     fn renew_session(&self, _state: &AccountState, computer_name: &str) -> Result<AccountState> {
         if let Err(error) = block_on(self.client.renew_session(computer_name)) {
             if error.is::<wechat_protocol::AccountPersistenceFailed>() {

@@ -549,9 +549,41 @@ pub fn text_send_request(
     text_send_request_with_source(destination, content, created_at, client_id, None)
 }
 
+/// Encode a CGI `522` (`newsendmsg`) request for a text message with optional `MsgSource`.
 pub fn text_send_request_with_source(
     destination: &str,
     content: &str,
+    created_at: u32,
+    client_id: u32,
+    source: Option<&str>,
+) -> Result<Vec<u8>> {
+    typed_send_request_with_source(destination, content, 1, created_at, client_id, source)
+}
+
+/// Encode a CGI `522` (`newsendmsg`) request for a contact-card message (`Type` 42, 66, or 67).
+pub fn contact_card_send_request(
+    destination: &str,
+    content: &str,
+    msg_type: u32,
+    created_at: u32,
+    client_id: u32,
+) -> Result<Vec<u8>> {
+    ensure!(
+        matches!(msg_type, 42 | 66 | 67),
+        "Unsupported contact card message type"
+    );
+    ensure!(
+        !content.trim().is_empty(),
+        "Contact card content must not be empty"
+    );
+    typed_send_request_with_source(destination, content, msg_type, created_at, client_id, None)
+}
+
+/// Encode a CGI `522` (`newsendmsg`) request with an explicit WeChat message type.
+pub fn typed_send_request_with_source(
+    destination: &str,
+    content: &str,
+    msg_type: u32,
     created_at: u32,
     client_id: u32,
     source: Option<&str>,
@@ -563,7 +595,7 @@ pub fn text_send_request_with_source(
     let mut fields = vec![
         p::bytes(1, &p::bytes(1, text(destination, 256, false)?)),
         p::bytes(2, text(content, 64 * 1024, false)?),
-        p::uint(3, 1),
+        p::uint(3, msg_type as u64),
         p::uint(4, created_at as u64),
         p::uint(5, client_id as u64),
     ];
@@ -1856,5 +1888,65 @@ mod tests {
             ServiceRejected::find(&err),
             Some(&ServiceRejected::new(Service::Voice, -13))
         );
+    }
+
+    #[test]
+    fn contact_card_send_request_encodes_expected_cgi522_wire_shape_and_bounds() {
+        // Independent CGI 522 (NewSendMsgRequest -> MicroMsgRequestNew) protobuf layout:
+        //   NewSendMsgRequest { 1: Count (uint32), 2: List (MicroMsgRequestNew) }
+        //   MicroMsgRequestNew {
+        //     1: ToUserName (SKBuiltinString_t { 1: String }),
+        //     2: Content (string),
+        //     3: Type (uint32),
+        //     4: CreateTime (uint32),
+        //     5: ClientMsgId (uint32),
+        //     6: MsgSource (optional string)
+        //   }
+        let xml =
+            "<msg username=\"wxid_alice\" nickname=\"Alice\" antispamticket=\"\" scene=\"17\" />";
+        for msg_type in [42u32, 66, 67] {
+            let encoded =
+                contact_card_send_request("wxid_bob", xml, msg_type, 1_700_000_000, 4242).unwrap();
+            let outer = p::decode(&encoded).unwrap();
+            assert_eq!(p::scalar(&outer, 1).unwrap(), 1);
+            let item = p::decode(p::data(&outer, 2).unwrap()).unwrap();
+            let to_user = p::decode(p::data(&item, 1).unwrap()).unwrap();
+            assert_eq!(p::data(&to_user, 1).unwrap(), b"wxid_bob");
+            assert_eq!(p::data(&item, 2).unwrap(), xml.as_bytes());
+            assert_eq!(p::scalar(&item, 3).unwrap(), u64::from(msg_type));
+            assert_eq!(p::scalar(&item, 4).unwrap(), 1_700_000_000);
+            assert_eq!(p::scalar(&item, 5).unwrap(), 4242);
+            assert!(
+                p::optional(&item, 6).unwrap().is_none(),
+                "MsgSource field 6 must be omitted when source is None"
+            );
+        }
+
+        // typed_send_request_with_source includes field 6 only when non-empty.
+        let with_source = typed_send_request_with_source(
+            "room@chatroom",
+            xml,
+            42,
+            1_700_000_001,
+            4243,
+            Some("<msgsource/>"),
+        )
+        .unwrap();
+        let outer = p::decode(&with_source).unwrap();
+        let item = p::decode(p::data(&outer, 2).unwrap()).unwrap();
+        assert_eq!(p::scalar(&item, 3).unwrap(), 42);
+        assert_eq!(p::data(&item, 6).unwrap(), b"<msgsource/>");
+
+        // Enforce 64 KiB Content limit, type allowlist, and non-empty/non-zero guards.
+        let max_content = "x".repeat(64 * 1024);
+        assert!(contact_card_send_request("wxid_bob", &max_content, 42, 1, 1).is_ok());
+        let oversized = "x".repeat(64 * 1024 + 1);
+        assert!(contact_card_send_request("wxid_bob", &oversized, 42, 1, 1).is_err());
+        assert!(contact_card_send_request("wxid_bob", "   ", 42, 1, 1).is_err());
+        assert!(contact_card_send_request("wxid_bob", xml, 1, 1, 1).is_err());
+        assert!(contact_card_send_request("wxid_bob", xml, 43, 1, 1).is_err());
+        assert!(contact_card_send_request("wxid_bob", xml, 42, 0, 1).is_err());
+        assert!(contact_card_send_request("wxid_bob", xml, 42, 1, 0).is_err());
+        assert!(contact_card_send_request("wxid_bob", "<msg\0/>", 42, 1, 1).is_err());
     }
 }

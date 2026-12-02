@@ -113,6 +113,33 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 
 The card shows the title you give. Nothing is fetched from the linked page.
 
+## Share a contact card
+
+Send your own card (`self`), a contact (`wxid_...`) or an Official Account (`gh_...`) as a WeChat contact card.
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx messages send CHAT_ID --contact-card self
+wx messages send CHAT_ID --contact-card CONTACT_ID
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -H "Idempotency-Key: contact-card-001" \
+  -d '{"kind": "contact_card", "threadId": "CHAT_ID", "contactId": "self"}' \
+  "$WX/accounts/$ACCOUNT/sends"
+```
+
+The token needs `send` scope. Use `GET /messages/{id}/card-avatar` (with `media` scope) to fetch a card's avatar image.
+
+</TabItem>
+</Tabs>
+
 ## Recall a message
 
 Recall a message you sent. You need its full `id` and `serverId`, which you can get from `wx messages list CHAT_ID --json`.

@@ -682,7 +682,7 @@ impl Core {
         own: Option<&str>,
         reader: &wechat_profile::ProfileReader,
     ) -> Result<Value> {
-        self.normalize_recalled_with_quote_status(account, msg, own, reader, None, false)
+        self.normalize_recalled_with_quote_status(account, msg, own, reader, None, false, true)
     }
 
     pub(crate) fn normalize_recalled_batch<'a>(
@@ -777,10 +777,12 @@ impl Core {
                 reader,
                 Some(quoted_recalled),
                 marker_absent,
+                false,
             )
         }))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn normalize_recalled_with_quote_status(
         &self,
         account: &str,
@@ -789,6 +791,7 @@ impl Core {
         reader: &wechat_profile::ProfileReader,
         quoted_status: Option<bool>,
         marker_absent: bool,
+        include_card_recipient_ref: bool,
     ) -> Result<Value> {
         let recalled = if marker_absent {
             None
@@ -829,9 +832,21 @@ impl Core {
         };
         let payment =
             (recalled.is_none() && crate::payments::payment_message(&msg)).then(|| msg.clone());
+        let contact_card_msg =
+            (recalled.is_none() && matches!(msg.message_type, 42 | 66 | 67)).then(|| msg.clone());
         let mut value = crate::profile::normalized_message(account, msg, own, reader.generation())?;
         if let Some(payment) = payment {
             crate::payments::apply_saved_status(reader, &payment, &mut value);
+        }
+        if let Some(card_msg) = contact_card_msg {
+            self.enrich_contact_card_summary(
+                account,
+                reader,
+                &card_msg,
+                own,
+                include_card_recipient_ref,
+                &mut value,
+            );
         }
         if let Some(marker) = recalled {
             value["threadId"] = json!(marker.thread_id);

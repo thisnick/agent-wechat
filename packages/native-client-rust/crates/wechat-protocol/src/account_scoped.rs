@@ -487,6 +487,32 @@ impl AsyncAccountRequest {
             .await
     }
 
+    /// Submit one contact-card message (`Type` 42, 66, or 67) with a final check
+    /// right before transport handoff.
+    pub async fn send_contact_card_guarded<F>(
+        &mut self,
+        destination: &str,
+        content: &str,
+        msg_type: u32,
+        created_at: u32,
+        client_message_id: u32,
+        before_submit: F,
+    ) -> Result<crate::TextSendResult>
+    where
+        F: FnOnce() -> Result<()> + MaybeSend + 'static,
+    {
+        self.client
+            .send_contact_card_guarded_impl(
+                destination,
+                content,
+                msg_type,
+                created_at,
+                client_message_id,
+                before_submit,
+            )
+            .await
+    }
+
     /// Execute one call request, retaining the verified reply before its
     /// cookie is adopted. See [`NativeClient::call_rpc_observed`].
     pub async fn call_rpc<F, O>(

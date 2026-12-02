@@ -19,7 +19,8 @@ fn label(username: &str) -> &str {
 }
 pub(super) fn contact(db: &Connection, account: &str, username: &str) -> Result<Vec<u8>> {
     let group = username.ends_with("@chatroom");
-    let (remark, privacy) = if group {
+    let is_self = username == super::own(account);
+    let (remark, privacy) = if group || is_self {
         (String::new(), 0)
     } else {
         super::contacts::settings(db, account, username)?
@@ -39,7 +40,7 @@ pub(super) fn contact(db: &Connection, account: &str, username: &str) -> Result<
             8,
             (if group {
                 2
-            } else if username == "filehelper" {
+            } else if username == "filehelper" || is_self {
                 0
             } else {
                 let muted: bool = db
@@ -84,10 +85,12 @@ pub(super) fn contact(db: &Connection, account: &str, username: &str) -> Result<
     }
     fields.push(p::bytes(6, &p::buffer(b"")));
     fields.push(p::bytes(2, &p::bytes(1, name.as_bytes())));
-    fields.push(p::bytes(
-        40,
-        format!("agentwechat-simulator://avatar/{username}").as_bytes(),
-    ));
+    if !is_self {
+        fields.push(p::bytes(
+            40,
+            format!("agentwechat-simulator://avatar/{username}").as_bytes(),
+        ));
+    }
     p::message(&fields)
 }
 fn member_reply(username: &str, remove: bool, status: u64) -> Result<Vec<u8>> {

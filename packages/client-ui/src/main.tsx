@@ -71,6 +71,19 @@ import { messageDate as date, messageTime as time } from "./message-time.ts";
 import { PendingMessage, type PendingStatus } from "./pending-send.tsx";
 import { AttachmentPicker, AttachmentTray } from "./attachment-picker.tsx";
 import { StickerPicker, StickerDraftPreview, waitStickerJob, type StickerDraft } from "./stickers.tsx";
+import {
+  ContactCardPicker,
+  ContactCardDraftPreview,
+  ShareContactCardDialog,
+  waitContactCardSend,
+} from "./contact-cards.tsx";
+import {
+  shouldResetContactCardSendKey,
+  type ContactCardDraft,
+  type ContactCardSummary,
+  type ShareCardAttempt,
+  type ShareCardTarget,
+} from "./contact-card-helpers.ts";
 import { sendAttachmentBatch } from "./attachment-drafts.ts";
 import { ComposerHelp } from "./composer-help.tsx";
 import { ConversationAvatar, HubAvatar } from "./avatars.tsx";
@@ -1381,6 +1394,69 @@ function Chats({
       if (current?.key === draft.key) putSticker(target, { ...current, busy: false, error: readableError(error) });
     }
   }
+  const [contactCardDrafts, setContactCardDrafts] = useState<Record<string, ContactCardDraft>>({});
+  const contactCardDraftsNow = useRef(contactCardDrafts);
+  const contactCardDraft = contactCardDrafts[draftKey];
+  const cardSendAbort = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    cardSendAbort.current = controller;
+    return () => {
+      controller.abort();
+    };
+  }, [state.account, connection]);
+  function putContactCard(target: string, draft?: ContactCardDraft) {
+    const next = { ...contactCardDraftsNow.current };
+    if (draft) next[target] = draft; else delete next[target];
+    contactCardDraftsNow.current = next; setContactCardDrafts(next);
+  }
+  async function sendStagedContactCard(account: string, target: string, conversation: string, draft: ContactCardDraft) {
+    if (contactCardDraftsNow.current[target]?.key !== draft.key || contactCardDraftsNow.current[target]?.busy) return;
+    const signal = cardSendAbort.current?.signal;
+    putContactCard(target, { ...draft, busy: true, error: undefined });
+    let hadSendId = !!draft.sendId;
+    try {
+      const intent = draft.sendId
+        ? await session.client.send(account, draft.sendId, signal)
+        : await session.client.sendContactCard(
+            account,
+            { kind: "contact_card", threadId: conversation, contactId: draft.contactId },
+            draft.key,
+            signal,
+          );
+      hadSendId = true;
+      if (contactCardDraftsNow.current[target]?.key === draft.key) {
+        putContactCard(target, { ...draft, busy: true, sendId: intent.id });
+      }
+      await waitContactCardSend(session.client, account, intent, signal);
+      if (signal?.aborted) return;
+      if (contactCardDraftsNow.current[target]?.key === draft.key) putContactCard(target);
+      if (session.snapshot().account === account) void session.refresh().catch(() => {});
+    } catch (error) {
+      const current = contactCardDraftsNow.current[target];
+      if (current?.key === draft.key) {
+        if (signal?.aborted) {
+          putContactCard(target, { ...current, busy: false });
+        } else if (shouldResetContactCardSendKey(error, hadSendId)) {
+          putContactCard(target, {
+            ...current,
+            key: crypto.randomUUID(),
+            sendId: undefined,
+            busy: false,
+            error: readableError(error),
+          });
+        } else {
+          putContactCard(target, { ...current, busy: false, error: readableError(error) });
+        }
+      }
+    }
+  }
+  const [shareCardTarget, setShareCardTarget] = useState<ShareCardTarget | null>(null);
+  const shareCardAttempts = useRef(new Map<string, ShareCardAttempt>());
+  useEffect(() => {
+    setShareCardTarget(null);
+    shareCardAttempts.current.clear();
+  }, [state.account, connection]);
   const [attachmentSendError, setAttachmentSendError] = useState<{ target: string; message: string } | null>(null);
   const draftMentions = mentionDrafts[draftKey] ?? EMPTY_MENTIONS;
   const allowAllMention = canMentionAll(state.selectedGroup, state.selected);
@@ -1505,6 +1581,8 @@ function Chats({
     !!draft.trim() ||
     attachments.files.length > 0 ||
     !!stickerDraft ||
+    !!contactCardDraft ||
+    shareCardTarget !== null ||
     settings ||
     newChat ||
     omniScope !== null ||
@@ -1528,8 +1606,9 @@ function Chats({
   function send() {
     const text = draftsNow.current[draftKey] ?? draft;
     if (
-      (!text.trim() && !attachments.files.length && !stickerDraft) ||
+      (!text.trim() && !attachments.files.length && !stickerDraft && !contactCardDraft) ||
       !!stickerDraft?.busy ||
+      !!contactCardDraft?.busy ||
       (!text.trim() && !!reply) ||
       !!attachments.submission ||
       !state.account ||
@@ -1541,7 +1620,7 @@ function Chats({
       || allMentionBlocked
     )
       return;
-    const stickerAccount = state.account, stickerConversation = state.selected, stagedSticker = stickerDraft;
+    const stickerAccount = state.account, stickerConversation = state.selected, stagedSticker = stickerDraft, stagedCard = contactCardDraft;
     const batch = attachments.files.length ? connection.attachmentDrafts.claim(state.account, state.selected) : null;
     if (attachments.files.length && !batch) return;
     const outbox = batch ? connection.mediaOutbox(batch.account) : null;
@@ -1566,6 +1645,7 @@ function Chats({
       const current = batch ? connection.attachmentDrafts.finish(batch, queued) : true;
       if (queued) {
         if (stagedSticker) await sendStagedSticker(stickerAccount, draftKey, stickerConversation, stagedSticker);
+        if (stagedCard) await sendStagedContactCard(stickerAccount, draftKey, stickerConversation, stagedCard);
         if (current && batch && outbox) {
           void session.readOnInteraction(batch.account, batch.thread);
           await sendAttachmentBatch(outbox, batch);
@@ -1599,7 +1679,9 @@ function Chats({
           );
         const stickerAccepted =
           !!stagedSticker && !stickerDraftsNow.current[draftKey]?.error;
-        if (textAccepted || mediaAccepted || stickerAccepted) {
+        const cardAccepted =
+          !!stagedCard && !contactCardDraftsNow.current[draftKey]?.error;
+        if (textAccepted || mediaAccepted || stickerAccepted || cardAccepted) {
           supportPrompt.onMessageSent();
         }
         return;
@@ -2267,6 +2349,9 @@ function Chats({
                               message={m}
                               connection={connection}
                               name={name}
+                              onOpenContactCard={(messageId, summary) =>
+                                setRequestSelection({ card: { messageId, summary } })
+                              }
                             />
                             {state.messages[index + 1] &&
                               date(m.createdAt).toDateString() !==
@@ -2323,6 +2408,7 @@ function Chats({
                   <div className="composer-wrap">
                     <div className="composer" ref={composerInput}>
                       {state.account && stickerDraft && <StickerDraftPreview connection={connection} account={state.account} draft={stickerDraft} remove={() => putSticker(draftKey)} />}
+                      {state.account && contactCardDraft && <ContactCardDraftPreview connection={connection} account={state.account} draft={contactCardDraft} remove={() => putContactCard(draftKey)} />}
                       {!reply && pendingQuote.current && (
                         <div className="composer-reply">
                           <span className="reply-source">
@@ -2404,8 +2490,8 @@ function Chats({
                       {allMentionBlocked && <p className="mention-error" role="alert">{allMentionProblem(state.selectedGroup, state.selected)} <button type="button" onClick={() => { const next = removeAllMentions(draft, draftMentions); changeDraft(next.text, next.tokens); }}>{t("main.removeEveryone")}</button> <button type="button" disabled={!active || state.opening} onClick={() => { void session.refreshConversations(state.account, false, state.selected ?? undefined).catch(() => {}); }}>{t("main.refresh")}</button></p>}
                       <div className="composer-bottom">
                         <div className="composer-tools" role="group" aria-label={t("main.messageActions")}>
-                          {state.account && state.capabilities.stickers===true && <StickerPicker key={JSON.stringify([state.account, state.selected])} connection={connection} account={state.account} enabled={active && !!state.selected && !stickerDraft?.busy} stage={draft => { putSticker(draftKey, draft); focusMessage(); }} />}
-                          {state.account && <AttachmentPicker key={JSON.stringify([state.account, state.selected])} connection={connection} account={state.account} threadId={state.selected}
+                          {state.account && state.capabilities.stickers===true && <StickerPicker key={`sticker:${JSON.stringify([state.account, state.selected])}`} connection={connection} account={state.account} enabled={active && !!state.selected && !stickerDraft?.busy} stage={draft => { putSticker(draftKey, draft); focusMessage(); }} />}
+                          {state.account && <AttachmentPicker key={`attachment:${JSON.stringify([state.account, state.selected])}`} connection={connection} account={state.account} threadId={state.selected}
                             composerRef={composerInput} mediaKinds={Array.isArray(state.capabilities.mediaKinds) ? state.capabilities.mediaKinds : []}
                             capabilities={state.capabilities}
                             focusMessage={focusMessage}
@@ -2413,6 +2499,7 @@ function Chats({
                           <Button icon="mention" label={t("main.mentionSomeone")}
                             title={!state.selected?.endsWith("@chatroom") ? t("main.mentionsAvailableGroupChats") : !inlineCapable ? t("main.updateHubUseInlineMentions") : t("main.mentionSomeone")}
                             disabled={!inlineCapable || !active} onClick={() => setMentionOpen(value => value + 1)} />
+                          {state.account && state.capabilities.contactCardSend===true && <ContactCardPicker key={`contact-card:${JSON.stringify([state.account, state.selected])}`} connection={connection} account={state.account} enabled={active && !!state.selected && !contactCardDraft?.busy} stage={draft => { putContactCard(draftKey, draft); focusMessage(); }} />}
                         </div>
                         {simulator && <span className="composer-hint">{t("main.messagesStaySimulator")}</span>}
                         <ComposerHelp label={t("main.keyboardShortcuts")}><span><kbd>Enter</kbd> {t("main.send")}</span><span><kbd>Shift</kbd> + <kbd>Enter</kbd> {t("main.newLine")}</span></ComposerHelp>
@@ -2420,8 +2507,9 @@ function Chats({
                           className="send-btn"
                           disabled={
                             !state.selected ||
-                            (!draft.trim() && !attachments.files.length && !stickerDraft) ||
+                            (!draft.trim() && !attachments.files.length && !stickerDraft && !contactCardDraft) ||
                             !!stickerDraft?.busy ||
+                            !!contactCardDraft?.busy ||
                             (!draft.trim() && !!reply) ||
                             !!attachments.submission ||
                             !active ||
@@ -2442,6 +2530,7 @@ function Chats({
                     connection={connection}
                     threadId={state.selected}
                     name={selectedName}
+                    onShareCard={(target) => setShareCardTarget(target)}
                     onOpenContact={openContactCard}
                     onOpenGroupCallPicker={(callType) =>
                       setGroupCallPicker({
@@ -2470,7 +2559,21 @@ function Chats({
         />
       )}
       {omniScope!==null && <OmniSearch key={state.account} connection={connection} account={state.account!} initialScope={omniScope} suspended={requestSelection!==null} requests={requests.items} close={()=>setOmniScope(null)} review={setRequestSelection} open={(thread,message)=>{if(message)router.push({name:"message",...here,thread,message});else select(thread);}}/>}
-      {requestSelection && <ContactDetailDialog key={contactSelectionKey(requestSelection)} connection={connection} account={state.account!} review={setRequestSelection} selection={"request" in requestSelection ? { request: requests.items.find(item => item.id === requestSelection.request.id) ?? requestSelection.request } : requestSelection} close={()=>setRequestSelection(null)} changed={()=>{requests.refresh();void session.refresh().catch(()=>{});}} open={(id)=>select(id,"push",false)} remove={contact=>setRequestSelection({removeContact:contact})}/>}
+      {requestSelection && <ContactDetailDialog key={contactSelectionKey(requestSelection)} connection={connection} account={state.account!} review={setRequestSelection} selection={"request" in requestSelection ? { request: requests.items.find(item => item.id === requestSelection.request.id) ?? requestSelection.request } : requestSelection} close={()=>setRequestSelection(null)} changed={()=>{requests.refresh();void session.refresh().catch(()=>{});}} open={(id)=>select(id,"push",false)} remove={contact=>setRequestSelection({removeContact:contact})} onShareCard={target=>{setRequestSelection(null);setShareCardTarget(target);}}/>}
+      {shareCardTarget && state.account && (
+        <ShareContactCardDialog
+          connection={connection}
+          account={state.account}
+          target={shareCardTarget}
+          attempts={shareCardAttempts.current}
+          resolveName={name}
+          close={() => setShareCardTarget(null)}
+          sent={(threadId) => {
+            void session.refresh().catch(() => {});
+            select(threadId);
+          }}
+        />
+      )}
 
 
       {accountMenu && (
@@ -2874,10 +2977,12 @@ function Message({
   message: m,
   connection,
   name,
+  onOpenContactCard,
 }: {
   message: NativeMessage;
   connection: Connection;
   name: (id: string) => string;
+  onOpenContactCard?: (messageId: string, summary: ContactCardSummary) => void;
 }) {
   const navigation = useConversationNavigation();
   const own = m.direction === "outgoing";
@@ -2965,7 +3070,14 @@ function Message({
             ) : presentation === "location" && m.location ? (
               <LocationMessage location={m.location} />
             ) : presentation === "summary" && m.summary ? (
-              <MessageSummaryCard summary={m.summary} direction={m.direction} />
+              <MessageSummaryCard
+                summary={m.summary}
+                direction={m.direction}
+                connection={connection}
+                account={m.accountId}
+                messageId={m.id}
+                onOpenContactCard={onOpenContactCard}
+              />
             ) : presentation === "media" ? (
               <MediaCard message={m} connection={connection} />
             ) : (
@@ -2993,12 +3105,14 @@ function Details({
   name,
   onOpenContact,
   onOpenGroupCallPicker,
+  onShareCard,
 }: {
   connection: Connection;
   threadId: string;
   name: string;
   onOpenContact: (contact: ContactCardTarget) => void;
   onOpenGroupCallPicker: (callType: "voice" | "video") => void;
+  onShareCard?: (target: ShareCardTarget) => void;
 }) {
   const state = connection.session.snapshot();
   const callController = state.account ? connection.calls(state.account) : null;
@@ -3052,7 +3166,7 @@ function Details({
         />
       )}
       {state.account && <ThreadNotifications key={state.account+threadId} connection={connection} account={state.account} threadId={threadId} />}
-      {state.account && !threadId.endsWith("@chatroom") && threadId!=="filehelper" && threadId!==state.accounts.find(a=>a.id===state.account)?.ownUsername && state.contacts.some(c=>c.id===threadId) && <ContactDetails connection={connection} account={state.account} id={threadId} name={name}/>}
+      {state.account && !threadId.endsWith("@chatroom") && threadId!=="filehelper" && threadId!==state.accounts.find(a=>a.id===state.account)?.ownUsername && state.contacts.some(c=>c.id===threadId) && <ContactDetails connection={connection} account={state.account} id={threadId} name={name} onShareCard={onShareCard}/>}
       {state.account && threadId.endsWith("@chatroom") && (
         <GroupSettings
           connection={connection}

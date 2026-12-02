@@ -20,7 +20,7 @@ WeChat has many kinds of message. The daemon handles each one in one of three wa
 | Link card (article, music, video) | Title, description, link, source and thumbnail when available | Card text and thumbnail |
 | Static location | Coordinates, name and address when shared, and a readable description | Location text |
 | Live location notice | The sender's title for the share | A notice only. It doesn't start live tracking |
-| Contact card | Card type (person, Official Account, WeCom), display name, and organization or verification when present | Read-only text. Doesn't start a turn |
+| Contact card | Card type (person, Official Account, WeCom), display name, and organization or verification when present; send via CLI, HTTP API or desktop app | Incoming cards are read-only and don't start a turn; send with `wechat_send_contact_card` |
 | Call record | Voice or video, the outcome and the duration | Read-only text. Doesn't start a turn |
 | Note | Title and excerpt | Note text |
 | Mini Program | App name, title and description | A passive summary |

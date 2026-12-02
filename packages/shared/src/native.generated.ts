@@ -1326,7 +1326,7 @@ cardKind: ContactCardKind,
  */
 nickname?: string,
 /**
- * Contact username carried on the card. Omitted when absent.
+ * Contact username carried on the card. Opaque `@stranger` tokens are omitted.
  */
 username?: string,
 /**
@@ -1344,7 +1344,27 @@ verified?: boolean,
 /**
  * Certification description carried on an Official Account card. Omitted when absent.
  */
-certInfo?: string, } | { "kind": "call",
+certInfo?: string,
+/**
+ * Region text formatted from city and province when carried on the card. Omitted when absent.
+ */
+region?: string,
+/**
+ * Resolved canonical local contact ID when the card matches a saved contact or the signed-in account.
+ */
+contactId?: string,
+/**
+ * True when the card represents the signed-in account itself. Omitted otherwise.
+ */
+isSelf?: boolean,
+/**
+ * True when an avatar image is available through the message card-avatar or contact avatar route.
+ */
+avatarAvailable?: boolean,
+/**
+ * Account-bound opaque handle accepted by `POST /contacts/requests` for adding an unsaved personal card. Populated on single-message reads when eligible.
+ */
+recipientRef?: string, } | { "kind": "call",
 /**
  * Whether the call record represents a video or voice call.
  */
@@ -2409,6 +2429,16 @@ description?: string,
  * port or fragment.
  */
 thumbnailUrl?: string, };
+export type ContactCardSendRequest = { "kind": "contact_card",
+/**
+ * ID of the chat to send to.
+ */
+threadId: string,
+/**
+ * Contact username to share (`"self"` for the signed-in account, a `wxid_*` contact,
+ * or a `gh_*` Official Account).
+ */
+contactId: string, };
 export type NativeRecallRequest = {
 /**
  * The message's `serverId`, copied as a string. The recall is refused if it does not match the

@@ -1,4 +1,5 @@
 import { Command } from "cmdk";
+import { Share2 } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   NativeApiError,
@@ -14,6 +15,15 @@ import type { Connection } from "./connection.ts";
 import { t, formatLocale } from "./i18n.ts";
 import { pause, readableError } from "./session.ts";
 import { HubAvatar } from "./avatars.tsx";
+import { MessageCardAvatar } from "./message-summary.tsx";
+import { contactCardLabel } from "./message-summary-text.ts";
+import {
+  contactToCardSummary,
+  isOfficialAccountContact,
+  isShareableContactId,
+  type ContactCardSummary,
+  type ShareCardTarget,
+} from "./contact-card-helpers.ts";
 import { Icon } from "./ui.tsx";
 import { ComposerHelp } from "./composer-help.tsx";
 
@@ -37,7 +47,8 @@ export type RequestSelection =
   | { request: NativeContactRequest }
   | { discovery: NativeContactSearch }
   | { contact: ContactCardTarget }
-  | { removeContact: { id: string; displayName: string } };
+  | { removeContact: { id: string; displayName: string } }
+  | { card: { messageId: string; summary: ContactCardSummary } };
 export function contactSelectionKey(selection: RequestSelection) {
   return "request" in selection
     ? selection.request.id
@@ -45,7 +56,9 @@ export function contactSelectionKey(selection: RequestSelection) {
       ? (selection.discovery.recipientRef ?? selection.discovery.displayName)
       : "contact" in selection
         ? selection.contact.id
-        : `remove:${selection.removeContact.id}`;
+        : "card" in selection
+          ? `card:${selection.card.messageId}`
+          : `remove:${selection.removeContact.id}`;
 }
 export function useContactRequests(connection: Connection, account: string) {
   const [items, setItems] = useState<NativeContactRequest[]>([]),
@@ -413,6 +426,7 @@ export function OmniSearch({
   const activate = (h: Hit) => {
     if (h.discovery) review({ discovery: h.discovery });
     else if (h.request && !h.request.isContact) review({ request: h.request });
+    else if (h.kind === "otherPeople") details(h);
     else {
       close();
       open(h.thread ?? h.id, h.kind === "messages" ? h.id : undefined);
@@ -475,16 +489,18 @@ export function OmniSearch({
                     !h.discovery &&
                     (!h.request || h.request.isContact) ? (
                       <span className="omni-result-actions">
-                        <button
-                          className="omni-action"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            activate(h);
-                          }}
-                        >
-                          <Icon name="chat" />
-                          {t("contactsUi.message")}
-                        </button>
+                        {h.kind === "contacts" && (
+                          <button
+                            className="omni-action"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              activate(h);
+                            }}
+                          >
+                            <Icon name="chat" />
+                            {t("contactsUi.message")}
+                          </button>
+                        )}
                         <button
                           className="omni-action"
                           aria-label={t("contactsUi.detailsFor", {
@@ -662,6 +678,7 @@ export function ContactDetailDialog({
   open,
   remove,
   review,
+  onShareCard,
 }: {
   connection: Connection;
   account: string;
@@ -671,6 +688,7 @@ export function ContactDetailDialog({
   open?: (id: string) => void;
   remove?: (contact: { id: string; displayName: string }) => void;
   review: (selection: RequestSelection) => void;
+  onShareCard?: (target: ShareCardTarget) => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const actions = useMemo(
@@ -687,16 +705,73 @@ export function ContactDetailDialog({
   const discovery = "discovery" in selection ? selection.discovery : null;
   const contact = "contact" in selection ? selection.contact : null;
   const removal = "removeContact" in selection ? selection.removeContact : null;
-  const savedContact = contact && connection.session.snapshot().contacts.find((row) => row.id === contact.id);
+  const card = "card" in selection ? selection.card : null;
+  const [cardDetail, setCardDetail] = useState<ContactCardSummary | null>(null);
+  const [loadingCardDetail, setLoadingCardDetail] = useState(false);
+  const [cardAddExpanded, setCardAddExpanded] = useState(false);
+
+  const cardSummary = cardDetail ?? card?.summary ?? null;
+  const cardIsSelf = cardSummary?.isSelf === true;
+  const cardContactId = !cardIsSelf ? (cardSummary?.contactId ?? null) : null;
+  const cardRecipientRef =
+    !cardIsSelf && !cardContactId && cardSummary?.cardKind === "personal"
+      ? (cardSummary.recipientRef ?? null)
+      : null;
+
+  useEffect(() => {
+    if (
+      !card ||
+      card.summary.isSelf ||
+      card.summary.contactId ||
+      card.summary.cardKind !== "personal" ||
+      card.summary.recipientRef
+    ) {
+      return;
+    }
+    let cancelled = false;
+    setLoadingCardDetail(true);
+    void connection.session.client
+      .message(account, card.messageId)
+      .then((msg) => {
+        if (cancelled) return;
+        if (msg.summary && msg.summary.kind === "contact_card") {
+          setCardDetail(msg.summary);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoadingCardDetail(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [card, connection, account]);
+
+  const snap = connection.session.snapshot();
+  const resolvedContactId = contact?.id ?? cardContactId;
+  const savedContact = resolvedContactId
+    ? snap.contacts.find((row) => row.id === resolvedContactId)
+    : undefined;
   const nickname = savedContact?.nickname ?? contact?.nickname ?? null;
   const alias = savedContact?.alias ?? contact?.alias ?? null;
-  const friendId = (savedContact?.relation === "friend" ? contact?.id : null) ?? (request?.isContact ? request.peerId : null);
+  const friendId =
+    (savedContact?.relation === "friend" ? resolvedContactId : null) ??
+    (cardContactId && !savedContact ? cardContactId : null) ??
+    (request?.isContact ? request.peerId : null);
   const relationshipLabel = friendId || removal
     ? t("contactsUi.saved")
-    : request ? requestLabel(request)
-    : savedContact?.relation === "non_contact" ? t("contactsUi.notFriendsYet")
-    : null;
-  const peer = contact?.id ?? friendId ?? removal?.id ?? request?.peerId;
+    : cardIsSelf
+      ? t("contactsUi.yourAccount")
+      : cardSummary
+        ? cardSummary.cardKind === "personal"
+          ? t("contactsUi.notFriendsYet")
+          : contactCardLabel(cardSummary.cardKind)
+        : request
+          ? requestLabel(request)
+          : savedContact?.relation === "non_contact"
+            ? t("contactsUi.notFriendsYet")
+            : null;
+  const peer = contact?.id ?? cardContactId ?? friendId ?? removal?.id ?? request?.peerId;
   const [contactRefreshing, setContactRefreshing] = useState(false);
   // Friend edits (remark and privacy) autosave through their own queries and mutations.
   const editor = useContactEditor({
@@ -710,7 +785,7 @@ export function ContactDetailDialog({
   });
   const [receiptId] = useState(
     () =>
-      `contact-change:${removal ? `remove:${removal.id}` : contact ? `privacy:${contact.id}` : request ? `${request.id}:${request.version}` : discovery?.recipientRef}`,
+      `contact-change:${removal ? `remove:${removal.id}` : contact ? `privacy:${contact.id}` : card ? `card:${card.messageId}` : request ? `${request.id}:${request.version}` : discovery?.recipientRef}`,
   );
   const [receipt, setReceipt] = useState<ContactChange | undefined>(() => {
     const saved = restoreContactChange(
@@ -753,13 +828,78 @@ export function ContactDetailDialog({
     || (liveRemark === null && savedContact?.remark ? nickname : null)
     || undefined;
   const name =
-    remarkName ??
-    savedContact?.displayName ??
-    contact?.displayName ??
-    removal?.displayName ??
-    request?.displayName ??
-    discovery?.displayName ??
+    remarkName ||
+    savedContact?.displayName?.trim() ||
+    contact?.displayName?.trim() ||
+    cardSummary?.nickname?.trim() ||
+    (cardSummary?.username?.trim() && !cardSummary.username.trim().endsWith("@stranger")
+      ? cardSummary.username.trim()
+      : "") ||
+    (cardSummary ? contactCardLabel(cardSummary.cardKind) : "") ||
+    removal?.displayName?.trim() ||
+    request?.displayName?.trim() ||
+    discovery?.displayName?.trim() ||
     "";
+  const shareTarget: ShareCardTarget | null = useMemo(() => {
+    if (removal || snap.capabilities.contactCardSend !== true) return null;
+    if (card && cardSummary) {
+      if (cardIsSelf) {
+        return {
+          summary: cardSummary,
+          contactId: "self",
+          previewMessageId: card.messageId,
+        };
+      }
+      const shareId =
+        (cardContactId && isShareableContactId(cardContactId)
+          ? cardContactId
+          : null) ??
+        (cardSummary.username?.trim() &&
+        isShareableContactId(cardSummary.username.trim())
+          ? cardSummary.username.trim()
+          : null);
+      if (shareId) {
+        return {
+          summary: cardSummary,
+          contactId: shareId,
+          previewMessageId: card.messageId,
+        };
+      }
+      return null;
+    }
+    const shareContactId =
+      friendId ??
+      (contact?.id &&
+      isOfficialAccountContact({
+        id: contact.id,
+        classification: savedContact?.classification,
+      })
+        ? contact.id
+        : null);
+    if (shareContactId && isShareableContactId(shareContactId)) {
+      return {
+        summary: contactToCardSummary(
+          savedContact ?? {
+            id: shareContactId,
+            displayName: name || shareContactId,
+          },
+        ),
+        contactId: shareContactId,
+      };
+    }
+    return null;
+  }, [
+    removal,
+    snap.capabilities.contactCardSend,
+    card,
+    cardSummary,
+    cardIsSelf,
+    cardContactId,
+    contact,
+    friendId,
+    savedContact,
+    name,
+  ]);
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [retryOriginal, setRetryOriginal] = useState(false);
@@ -891,13 +1031,14 @@ export function ContactDetailDialog({
     )
       return;
     const key = crypto.randomUUID();
+    const activeRecipientRef = discovery?.recipientRef ?? cardRecipientRef;
     let pending: ContactChange;
-    if (action === "send" && discovery?.recipientRef)
+    if (action === "send" && activeRecipientRef)
       pending = {
         key,
         action,
         input: {
-          recipientRef: discovery.recipientRef,
+          recipientRef: activeRecipientRef,
           message: greeting,
           privacy: { ...privacy },
         },
@@ -995,9 +1136,12 @@ export function ContactDetailDialog({
   const title = removal
     ? t("contactsUi.removeContact")
     : t("contactsUi.contactDetails");
+  const showCardAddForm =
+    !!cardRecipientRef && (cardAddExpanded || receipt?.action === "send");
   const showPrivacy = !removal && (friendId
     ? !!(editor.snapshot || editor.privacyEdited || editor.loading || editor.readError || editor.status("privacy"))
-    : !!(discovery?.recipientRef || request?.actionable));
+    : !!(discovery?.recipientRef || showCardAddForm || request?.actionable));
+  const shownAlias = alias ?? cardSummary?.alias ?? null;
   return (
     <dialog
       ref={ref}
@@ -1026,18 +1170,52 @@ export function ContactDetailDialog({
         </button>
       </div>
       <div className="contact-detail-identity">
-        <HubAvatar
-          connection={connection}
-          account={account}
-          username={peer ?? name}
-          name={name}
-        />
+        {card && cardSummary ? (
+          <MessageCardAvatar
+            connection={connection}
+            account={account}
+            messageId={card.messageId}
+            contactId={cardSummary.contactId}
+            avatarAvailable={cardSummary.avatarAvailable}
+            cardKind={cardSummary.cardKind}
+            name={name}
+          />
+        ) : (
+          <HubAvatar
+            connection={connection}
+            account={account}
+            username={peer ?? name}
+            name={name}
+          />
+        )}
         <div>
-          <h3>{name}</h3>
+          <h3>
+            {name}
+            {cardSummary?.verified && (
+              <>
+                {" "}
+                <span className="summary-badge is-verified">
+                  {t("messageSummary.verified")}
+                </span>
+              </>
+            )}
+            {cardSummary?.organization?.trim() && (
+              <>
+                {" "}
+                <span className="summary-badge is-org">
+                  {cardSummary.organization.trim()}
+                </span>
+              </>
+            )}
+          </h3>
           {shownRemark && nickname && nickname !== shownRemark && (
             <p>{t("contactsUi.nicknameValue", { name: nickname })}</p>
           )}
-          {alias && <p>{t("contactsUi.wechatIdValue", { id: alias })}</p>}
+          {shownAlias && <p>{t("contactsUi.wechatIdValue", { id: shownAlias })}</p>}
+          {cardSummary?.region && (
+            <p>{t("contactsUi.regionValue", { region: cardSummary.region })}</p>
+          )}
+          {cardSummary?.certInfo && <p>{cardSummary.certInfo}</p>}
           {relationshipLabel && <p>{relationshipLabel}</p>}
         </div>
       </div>
@@ -1046,7 +1224,19 @@ export function ContactDetailDialog({
       {discovery && !discovery.recipientRef && (
         <p>{t("contactsUi.requestUnavailable")}</p>
       )}
-      {discovery?.recipientRef && (
+      {card && !cardIsSelf && !friendId && cardSummary?.cardKind === "personal" && loadingCardDetail && (
+        <p role="status">{t("contactsUi.loadingResults")}</p>
+      )}
+      {card && !cardIsSelf && !friendId && cardSummary?.cardKind === "personal" && !loadingCardDetail && !cardRecipientRef && !receipt && (
+        <p>{t("contactsUi.cardAddUnavailable")}</p>
+      )}
+      {card && !cardIsSelf && !friendId && cardSummary?.cardKind === "official_account" && (
+        <p>{t("contactsUi.officialAccountFollowNote")}</p>
+      )}
+      {card && !cardIsSelf && !friendId && (cardSummary?.cardKind === "wecom" || cardSummary?.cardKind === "customer_support") && (
+        <p>{t("contactsUi.wecomCardNote")}</p>
+      )}
+      {(discovery?.recipientRef || showCardAddForm) && (
         <label className="contact-greeting">
           {t("contactsUi.greeting")}
           <textarea
@@ -1143,20 +1333,26 @@ export function ContactDetailDialog({
       )}
       {error && <p role="alert">{error}</p>}
       <div className="contact-request-actions">
-        {(friendId || contact?.id) && open && (
+        {shareTarget && onShareCard && (
           <button
+            type="button"
+            disabled={busy}
             onClick={() => {
-              closeCard();
-              open(friendId ?? contact!.id);
+              editor.flush();
+              onShareCard(shareTarget);
             }}
           >
-            <Icon name="chat" />
-            {t("contactsUi.message")}
+            <Share2 className="icon" aria-hidden="true" strokeWidth={1.7} />
+            {t("contactsUi.shareCard")}
           </button>
         )}
-        {contact && !friendId && !receipt && (
-          <button className="contact-primary-action" disabled={busy} onClick={() => void findForRequest()}>
-            {t("contactsUi.addContact")}
+        {cardRecipientRef && cardAddExpanded && !receipt && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => setCardAddExpanded(false)}
+          >
+            {t("contactsUi.cancel")}
           </button>
         )}
         {receipt && retryOriginal && (
@@ -1169,22 +1365,57 @@ export function ContactDetailDialog({
             {t("contactsUi.checkStatus")}
           </button>
         )}
+        {friendId && open && (
+          <button
+            className="contact-primary-action"
+            onClick={() => {
+              closeCard();
+              open(friendId);
+            }}
+          >
+            <Icon name="chat" />
+            {t("contactsUi.message")}
+          </button>
+        )}
+        {cardRecipientRef && !cardAddExpanded && !receipt && (
+          <button
+            type="button"
+            className="contact-primary-action"
+            disabled={busy}
+            onClick={() => setCardAddExpanded(true)}
+          >
+            <Icon name="user-plus" />
+            {t("contactsUi.addContact")}
+          </button>
+        )}
+        {contact && !friendId && !receipt && (
+          <button className="contact-primary-action" disabled={busy} onClick={() => void findForRequest()}>
+            <Icon name="user-plus" />
+            {t("contactsUi.addContact")}
+          </button>
+        )}
         {!receipt &&
-          (removal || discovery?.recipientRef || request?.actionable) && (
+          (removal || discovery?.recipientRef || (cardRecipientRef && cardAddExpanded) || request?.actionable) && (
             <button
               className="contact-primary-action"
               disabled={
                 busy ||
                 (!removal && permissionDenied) ||
-                (!!discovery && !greeting.trim())
+                ((!!discovery || (!!cardRecipientRef && cardAddExpanded)) && !greeting.trim())
               }
               onClick={() =>
-                void change(removal ? "remove" : discovery ? "send" : "accept")
+                void change(
+                  removal
+                    ? "remove"
+                    : discovery || (cardRecipientRef && cardAddExpanded)
+                      ? "send"
+                      : "accept",
+                )
               }
             >
               {removal
                 ? t("contactsUi.removeContact")
-                : discovery
+                : discovery || (cardRecipientRef && cardAddExpanded)
                   ? t("contactsUi.sendRequest")
                   : t("contactsUi.accept")}
             </button>
@@ -1200,11 +1431,13 @@ export function ContactDetails({
   account,
   id,
   name,
+  onShareCard,
 }: {
   connection: Connection;
   account: string;
   id: string;
   name: string;
+  onShareCard?: (target: ShareCardTarget) => void;
 }) {
   const [selection, setSelection] = useState<RequestSelection | null>(null);
   return (
@@ -1225,6 +1458,14 @@ export function ContactDetails({
           close={() => setSelection(null)}
           open={() => setSelection(null)}
           remove={(contact) => setSelection({ removeContact: contact })}
+          onShareCard={
+            onShareCard
+              ? (target) => {
+                  setSelection(null);
+                  onShareCard(target);
+                }
+              : undefined
+          }
           changed={() => {
             void connection.session.refresh().catch(() => {});
           }}
