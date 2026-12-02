@@ -3,7 +3,26 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-pub const CALL_PROTOCOL_VERSION: u32 = 3;
+/// Latest call WebSocket JSON protocol version spoken by this build.
+pub const CALL_PROTOCOL_VERSION: u32 = 4;
+/// Previous call WebSocket JSON protocol version still accepted for backwards compatibility.
+pub const CALL_LEGACY_PROTOCOL_VERSION: u32 = 3;
+/// Call WebSocket JSON protocol versions accepted by this build, oldest to newest.
+pub const CALL_SUPPORTED_PROTOCOL_VERSIONS: [u32; 2] =
+    [CALL_LEGACY_PROTOCOL_VERSION, CALL_PROTOCOL_VERSION];
+/// Default upper bound (ms) on arrival skew absorbed in `shared_clock` media sync mode.
+pub const DEFAULT_CALL_SYNC_SKEW_MS: u32 = 400;
+/// Maximum allowed `maxSyncSkewMs` value accepted on `media.attach`.
+pub const MAX_CALL_SYNC_SKEW_MS: u32 = 1_000;
+
+/// Optional cross-stream pacing mode for outgoing call media.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, TS, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CallMediaSyncMode {
+    /// Align outgoing audio and video on the wire using a shared monotonic
+    /// microsecond timeline stamped in each `WXCM` frame's `timestampMicros`.
+    SharedClock,
+}
 
 /// Fixed track ID for outgoing call audio.
 pub const AUDIO_SEND_TRACK_ID: u32 = 1;
@@ -24,9 +43,9 @@ pub enum CallClientHello {
     /// seconds of opening the control socket, before any command.
     #[serde(rename = "call.hello")]
     Hello {
-        /// One to eight distinct positive version numbers. The daemon speaks a
-        /// single version and answers `protocol.error` when the list does not
-        /// include it.
+        /// One to eight distinct positive version numbers. The daemon picks the
+        /// highest supported version (currently 3 or 4) and answers
+        /// `protocol.error` when the list does not include one it speaks.
         #[serde(rename = "supportedProtocolVersions")]
         supported_protocol_versions: Vec<u32>,
     },
@@ -36,7 +55,7 @@ pub enum CallClientHello {
 #[derive(Clone, Copy, Serialize, Deserialize, TS, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CallProtocolErrorCode {
-    /// The list does not include the version the daemon speaks, or no list was
+    /// The list does not include a version the daemon speaks, or no list was
     /// sent (a missing list means version 1).
     UnsupportedProtocolVersion,
     /// The list is empty, null, has duplicates or is otherwise malformed.
@@ -731,6 +750,20 @@ pub enum CallCommand {
         #[serde(rename = "callId")]
         call_id: String,
     },
+    /// Discard queued outgoing video without turning the camera off for the
+    /// remote party, for example to interrupt a synthetic video reply. Starts
+    /// a new video send generation announced by `track.updated` and asks the
+    /// sender for a fresh keyframe with parameter sets. Requires call protocol
+    /// version 4 or newer.
+    #[serde(rename = "call.clear_video")]
+    ClearVideo {
+        /// Your ID for this command. The `command.result` repeats it.
+        #[serde(rename = "requestId")]
+        request_id: String,
+        /// ID of the call.
+        #[serde(rename = "callId")]
+        call_id: String,
+    },
     /// Turn your outgoing camera on or off during a video or conference call.
     /// Starts a new video send generation, announced by `track.updated`.
     #[serde(rename = "call.camera")]
@@ -780,6 +813,7 @@ impl CallCommand {
             | Self::Hangup { request_id, .. }
             | Self::Mute { request_id, .. }
             | Self::ClearAudio { request_id, .. }
+            | Self::ClearVideo { request_id, .. }
             | Self::Camera { request_id, .. }
             | Self::Watch { request_id, .. } => request_id,
         }
@@ -849,8 +883,8 @@ pub enum CallTrack {
         /// Track ID to use in `track.start`, `video.request_keyframe` and binary `WXCM` frames.
         id: u32,
         /// Version of the stream. Frames for an older generation are discarded; a
-        /// new generation starts after `call.clear_audio`, a mute change, a camera
-        /// toggle, or a format change.
+        /// new generation starts after `call.clear_audio`, `call.clear_video`, a
+        /// mute change, a camera toggle, or a format change.
         generation: u32,
         /// Whether you send or receive media on this track.
         direction: CallTrackDirection,
@@ -868,8 +902,8 @@ pub enum CallTrack {
         /// Track ID to use in `track.start`, `video.request_keyframe` and binary `WXCM` frames.
         id: u32,
         /// Version of the stream. Frames for an older generation are discarded; a
-        /// new generation starts after `call.clear_audio`, a mute change, a camera
-        /// toggle, or a format change.
+        /// new generation starts after `call.clear_audio`, `call.clear_video`, a
+        /// mute change, a camera toggle, or a format change.
         generation: u32,
         /// Whether you send or receive media on this track.
         direction: CallTrackDirection,
@@ -1135,8 +1169,8 @@ pub enum CallEvent {
         track: CallTrack,
     },
     /// A track moved to a new generation or state, for example after
-    /// `call.clear_audio`, a mute change, or `call.camera`. Send new frames on
-    /// the new generation.
+    /// `call.clear_audio`, `call.clear_video`, a mute change, or `call.camera`.
+    /// Send new frames on the new generation.
     #[serde(rename = "track.updated")]
     TrackUpdated {
         /// ID of the call.
@@ -1217,6 +1251,19 @@ pub enum CallMediaCommand {
         /// call. Do not log it.
         #[serde(rename = "ownerToken")]
         owner_token: String,
+        /// Optional cross-stream audio/video pacing mode (call protocol v4+).
+        /// Omit for ordinary live microphone and camera calls.
+        #[serde(rename = "mediaSync")]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(rename = "mediaSync", optional)]
+        media_sync: Option<CallMediaSyncMode>,
+        /// Maximum audio/video arrival skew in milliseconds absorbed in
+        /// `shared_clock` mode (`0..=1000`, default `400`). Valid only when
+        /// `mediaSync` is set on call protocol v4+.
+        #[serde(rename = "maxSyncSkewMs")]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(rename = "maxSyncSkewMs", optional)]
+        max_sync_skew_ms: Option<u32>,
     },
     /// Start sending media on one of your send tracks for a generation. Send it
     /// before the first binary frame, and again after each new generation.

@@ -4,10 +4,16 @@
 use super::ownership::{
     self, AccountAuthority, CallIdentity, Decision, Operation, Ownership, Phase, Ticket,
 };
-use super::pcm_envelope::{self as frame, MediaFrame, MediaHeader, MediaStream};
+use super::pcm_envelope::{
+    self as frame, video_rotation_degrees, MediaFrame, MediaHeader, MediaStream,
+};
+use super::sync_clock::{
+    MediaSyncClock, MediaSyncConfig, SyncStream, SyncedAudioQueue, MAX_SYNCED_VIDEO_FRAMES,
+    VIDEO_TRANSCODE_LEAD,
+};
 use crate::call_types::*;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     future::Future,
     pin::Pin,
     sync::{
@@ -676,17 +682,34 @@ struct LiveCall {
     last_peer_status: Option<CallParticipantStatus>,
     cancellation_requested: bool,
 }
+struct QueuedSyncedVideo {
+    request: BackendVideoRequest,
+    lead: Duration,
+    epoch: u64,
+}
+
+struct MediaSyncState {
+    clock: MediaSyncClock,
+    audio: SyncedAudioQueue,
+    video: VecDeque<QueuedSyncedVideo>,
+    video_notify: Arc<tokio::sync::Notify>,
+}
+
 struct MediaPeer {
     client: String,
     identity: CallIdentity,
     stream: MediaStream,
     output: wechat_calls::pcm_output::PcmOutput,
     video_started_generation: Option<u32>,
+    sync: Option<MediaSyncState>,
     frames: Arc<MediaQueue>,
     last_enqueued_at: Option<Instant>,
 }
 impl Drop for MediaPeer {
     fn drop(&mut self) {
+        if let Some(sync) = &self.sync {
+            sync.video_notify.notify_one();
+        }
         self.frames.close();
     }
 }
@@ -716,6 +739,7 @@ struct Prepared {
     invite: Option<BackendInviteRequest>,
     submit: Option<BackendRequest>,
     clear: Option<(CallIdentity, u32)>,
+    clear_video: Option<(CallIdentity, u32)>,
     wake_incoming: bool,
 }
 pub struct CallService {
@@ -1292,6 +1316,17 @@ impl CallService {
         principal: &str,
         can_control: bool,
     ) -> Result<ControlConnection> {
+        self.connect_with_protocol(account, principal, can_control, CALL_PROTOCOL_VERSION)
+            .await
+    }
+    /// Open a control connection announcing the negotiated call protocol version.
+    pub async fn connect_with_protocol(
+        self: &Arc<Self>,
+        account: &str,
+        principal: &str,
+        can_control: bool,
+        protocol_version: u32,
+    ) -> Result<ControlConnection> {
         if self.shutdown_state.load(Ordering::Acquire) != 0 {
             return Err(error(CallErrorCode::Closed));
         }
@@ -1306,7 +1341,7 @@ impl CallService {
         let conference_invitations = snap.conference_invitations.clone();
         tx.try_send(CallEvent::Hello {
             conference_invitations: snap.conference_invitations,
-            protocol_version: CALL_PROTOCOL_VERSION,
+            protocol_version,
             client_id: client_id.clone(),
             capabilities: snap.capabilities,
             availability: snap.availability,
@@ -1635,6 +1670,11 @@ impl CallService {
                 .stream
                 .advance_generation(generation)
                 .map_err(|_| error(CallErrorCode::Stale))?;
+            if let Some(sync) = media.sync.as_mut() {
+                sync.audio.clear(generation);
+                sync.clock.on_audio_cleared();
+                sync.video_notify.notify_one();
+            }
         }
         let event = CallEvent::TrackUpdated {
             call_id: call_id.into(),
@@ -1674,6 +1714,11 @@ impl CallService {
             .filter(|media| media.identity == identity)
         {
             media.video_started_generation = None;
+            if let Some(sync) = media.sync.as_mut() {
+                sync.video.clear();
+                sync.clock.on_video_cleared();
+                sync.video_notify.notify_one();
+            }
         }
         if let Some(format) = format {
             let event = CallEvent::TrackUpdated {
@@ -1785,6 +1830,19 @@ impl CallService {
                 tokio::time::timeout(
                     std::time::Duration::from_secs(2),
                     self.backend.clear_audio(identity.clone(), generation)
+                )
+                .await,
+                Ok(Ok(()))
+            ) {
+                self.mark_uncertain(&identity);
+                return Err(error(CallErrorCode::OutcomeUnknown));
+            }
+        }
+        if let Some((identity, generation)) = dispatch.clear_video {
+            if !matches!(
+                tokio::time::timeout(
+                    std::time::Duration::from_secs(2),
+                    self.backend.clear_video(identity.clone(), generation)
                 )
                 .await,
                 Ok(Ok(()))
@@ -2326,6 +2384,38 @@ impl CallService {
                 result_identity = Some(identity);
                 None
             }
+            CallCommand::ClearVideo { call_id, .. } => {
+                Self::owner(&s, client, &call_id)?;
+                let (state, has_video, enabled) = {
+                    let call = s.call.as_ref().expect("owner call");
+                    (
+                        call.state,
+                        call.video_send_format.is_some(),
+                        call.camera_enabled,
+                    )
+                };
+                if state != CallState::Connected {
+                    return Err(error(CallErrorCode::InvalidRequest));
+                }
+                if !has_video {
+                    return Err(error(CallErrorCode::Unsupported));
+                }
+                let (identity, generation) =
+                    self.interrupt_video(&mut s, client, &call_id, enabled)?;
+                if enabled {
+                    let kf_event = CallEvent::VideoKeyframeRequested {
+                        call_id: call_id.clone(),
+                        track_id: VIDEO_SEND_TRACK_ID,
+                        generation,
+                    };
+                    for media in s.media.values().filter(|media| media.identity == identity) {
+                        let _ = media.frames.control(kf_event.clone());
+                    }
+                }
+                prepared.clear_video = Some((identity.clone(), generation));
+                result_identity = Some(identity);
+                None
+            }
             CallCommand::Camera {
                 call_id, enabled, ..
             } => {
@@ -2835,8 +2925,40 @@ impl CallService {
         client: &str,
         owner_token: &str,
     ) -> Result<MediaConnection> {
+        self.attach_media_with_options(
+            account,
+            principal,
+            call_id,
+            client,
+            owner_token,
+            CALL_PROTOCOL_VERSION,
+            None,
+        )
+        .await
+    }
+    /// Attach a media socket with a negotiated call protocol version and optional
+    /// cross-stream A/V sync configuration.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn attach_media_with_options(
+        &self,
+        account: &str,
+        principal: &str,
+        call_id: &str,
+        client: &str,
+        owner_token: &str,
+        protocol_version: u32,
+        sync_config: Option<MediaSyncConfig>,
+    ) -> Result<MediaConnection> {
         self.maintenance().await;
-        let (id, identity, frames, send_tracks, receive_tracks, missing_keyframe_tracks) = {
+        let (
+            id,
+            identity,
+            frames,
+            send_tracks,
+            receive_tracks,
+            missing_keyframe_tracks,
+            video_notify,
+        ) = {
             let mut s = self.lock()?;
             // A media socket cannot reuse control identity from another account.
             let peer = s
@@ -2920,6 +3042,22 @@ impl CallService {
                 }
             }
             let id = uuid::Uuid::new_v4().to_string();
+            let (sync, video_notify) = match sync_config {
+                Some(config) => {
+                    let notify = Arc::new(tokio::sync::Notify::new());
+                    let fmt = Self::format();
+                    (
+                        Some(MediaSyncState {
+                            clock: MediaSyncClock::new(config),
+                            audio: SyncedAudioQueue::new(fmt.sample_rate, fmt.frame_ms),
+                            video: VecDeque::new(),
+                            video_notify: notify.clone(),
+                        }),
+                        Some(notify),
+                    )
+                }
+                None => (None, None),
+            };
             s.media.insert(
                 id.clone(),
                 MediaPeer {
@@ -2933,6 +3071,7 @@ impl CallService {
                     )
                     .map_err(|_| error(CallErrorCode::InvalidRequest))?,
                     video_started_generation: None,
+                    sync,
                     frames: frames.clone(),
                     last_enqueued_at: None,
                 },
@@ -2944,9 +3083,13 @@ impl CallService {
                 send_tracks,
                 receive_tracks,
                 missing_keyframe_tracks,
+                video_notify,
             )
         };
         self.start_output(id.clone());
+        if let Some(notify) = video_notify {
+            self.start_video_output(id.clone(), notify);
+        }
         for track_id in missing_keyframe_tracks {
             let _ = self
                 .backend
@@ -2957,7 +3100,7 @@ impl CallService {
             id,
             frames: MediaReceiveQueue(frames),
             ready: CallEvent::MediaReady {
-                protocol_version: CALL_PROTOCOL_VERSION,
+                protocol_version,
                 send_tracks,
                 receive_tracks,
             },

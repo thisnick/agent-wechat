@@ -828,10 +828,14 @@ impl CallBackend for NativeCallBackend {
         let inner = self.inner.clone();
         Box::pin(async move {
             let worker = active(&inner, &request.identity)?;
-            if !worker.authorized()
-                || !request.is_current()
-                || request.generation != worker.video_generation.load(Ordering::Acquire)
-            {
+            if !worker.authorized() || !request.is_current() {
+                return Err(service_error(CallErrorCode::Stale));
+            }
+            let current_gen = worker
+                .video_generation
+                .fetch_max(request.generation, Ordering::AcqRel)
+                .max(request.generation);
+            if request.generation != current_gen {
                 return Err(service_error(CallErrorCode::Stale));
             }
             if !worker.camera_enabled.load(Ordering::Acquire)

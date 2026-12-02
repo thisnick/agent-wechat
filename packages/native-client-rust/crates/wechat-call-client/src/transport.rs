@@ -26,7 +26,7 @@ use wechat_call_contracts::call_types::{
     CallAudioFormat, CallCapabilities, CallClientHello, CallCommand, CallCommandStatus,
     CallConferenceInvitation, CallEvent, CallInvitationResult, CallOffer, CallParticipantControl,
     CallParticipantStatus, CallPendingOffer, CallState, CallTrack, CallVideoCapabilities, CallView,
-    CallsAvailability, CALL_PROTOCOL_VERSION,
+    CallsAvailability, CALL_PROTOCOL_VERSION, CALL_SUPPORTED_PROTOCOL_VERSIONS,
 };
 
 pub type Socket = WebSocketStream<reqwest::Upgraded>;
@@ -288,14 +288,18 @@ pub fn parse_call_event_str(text: &str) -> Result<Option<CallEvent>> {
             serde_json::to_value(code)?
         );
     }
-    if kind == "hello"
-        && value["protocolVersion"].as_u64().unwrap_or(1) != u64::from(CALL_PROTOCOL_VERSION)
-    {
-        bail!(
-            "unsupported call protocol version: client [{}], daemon [{}]",
-            CALL_PROTOCOL_VERSION,
-            value["protocolVersion"].as_u64().unwrap_or(1)
-        );
+    if kind == "hello" {
+        let ver = value["protocolVersion"].as_u64().unwrap_or(1);
+        if !CALL_SUPPORTED_PROTOCOL_VERSIONS
+            .iter()
+            .any(|&v| u64::from(v) == ver)
+        {
+            bail!(
+                "unsupported call protocol version: client {:?}, daemon [{}]",
+                CALL_SUPPORTED_PROTOCOL_VERSIONS,
+                ver
+            );
+        }
     }
     if !is_known_call_event_type(kind) {
         debug_call(
@@ -384,10 +388,11 @@ pub struct OwnerResult {
     pub owner_token: Option<String>,
 }
 
-/// Calls Protocol v3 control WebSocket client and authoritative state mirror.
+/// Calls Protocol control WebSocket client and authoritative state mirror.
 pub struct ControlClient {
     pub socket: Socket,
     pub cancellation: Option<Cancellation>,
+    pub protocol_version: u32,
     pub client_id: String,
     pub capabilities: CallCapabilities,
     pub conference_invitations: Vec<CallConferenceInvitation>,
@@ -404,12 +409,18 @@ pub struct ControlClient {
 }
 
 impl ControlClient {
+    /// Whether the negotiated daemon protocol supports `call.clear_video` and
+    /// `shared_clock` media sync.
+    pub fn supports_synthetic_media(&self) -> bool {
+        self.protocol_version >= CALL_PROTOCOL_VERSION
+    }
+
     pub async fn connect(endpoint: &CallEndpoint) -> Result<(Self, CallEvent)> {
         let mut socket = open_socket(endpoint, "calls/socket").await?;
         send_json(
             &mut socket,
             &CallClientHello::Hello {
-                supported_protocol_versions: vec![CALL_PROTOCOL_VERSION],
+                supported_protocol_versions: CALL_SUPPORTED_PROTOCOL_VERSIONS.to_vec(),
             },
         )
         .await?;
@@ -420,7 +431,7 @@ impl ControlClient {
         .await
         .context("call socket hello timed out")??;
         let CallEvent::Hello {
-            protocol_version: CALL_PROTOCOL_VERSION,
+            protocol_version,
             conference_invitations,
             client_id,
             capabilities,
@@ -434,10 +445,14 @@ impl ControlClient {
         else {
             bail!("unsupported call socket hello");
         };
+        if !CALL_SUPPORTED_PROTOCOL_VERSIONS.contains(protocol_version) {
+            bail!("unsupported call socket hello version {protocol_version}");
+        }
         Ok((
             Self {
                 socket,
                 cancellation: None,
+                protocol_version: *protocol_version,
                 client_id: client_id.clone(),
                 capabilities: *capabilities,
                 conference_invitations: conference_invitations.clone(),
@@ -582,6 +597,13 @@ impl ControlClient {
     }
 
     pub async fn command(&mut self, command: CallCommand) -> Result<OwnerResult> {
+        if matches!(&command, CallCommand::ClearVideo { .. }) && !self.supports_synthetic_media() {
+            bail!(
+                "call.clear_video requires call protocol v{} (connected daemon negotiated v{})",
+                CALL_PROTOCOL_VERSION,
+                self.protocol_version
+            );
+        }
         let cancellation = self.cancellation.clone();
         if cancellation
             .as_ref()

@@ -17,8 +17,9 @@ use tokio_tungstenite::{
     MaybeTlsStream, WebSocketStream,
 };
 use wechat_core::call_types::{
-    CallCapabilities, CallTicketResponse, AUDIO_SEND_TRACK_ID, CALL_PROTOCOL_VERSION,
-    VIDEO_RECEIVE_TRACK_BASE, VIDEO_SEND_TRACK_ID,
+    CallCapabilities, CallTicketResponse, AUDIO_SEND_TRACK_ID, CALL_LEGACY_PROTOCOL_VERSION,
+    CALL_PROTOCOL_VERSION, CALL_SUPPORTED_PROTOCOL_VERSIONS, VIDEO_RECEIVE_TRACK_BASE,
+    VIDEO_SEND_TRACK_ID,
 };
 use wechat_core::{
     calls::{
@@ -317,7 +318,10 @@ async fn protocol_negotiation_rejects_legacy_and_invalid_lists_before_actions() 
         assert_eq!(error["type"], "protocol.error");
         assert_eq!(error["code"], code);
         assert_eq!(error["clientVersions"], versions);
-        assert_eq!(error["serverVersions"], json!([CALL_PROTOCOL_VERSION]));
+        assert_eq!(
+            error["serverVersions"],
+            json!(CALL_SUPPORTED_PROTOCOL_VERSIONS)
+        );
         assert!(
             matches!(socket.next().await.unwrap().unwrap(), ClientMessage::Close(Some(frame)) if u16::from(frame.code) == 1002)
         );
@@ -335,6 +339,16 @@ async fn protocol_negotiation_rejects_legacy_and_invalid_lists_before_actions() 
     .await;
     assert_eq!(
         json_event(&mut socket).await["protocolVersion"],
+        CALL_LEGACY_PROTOCOL_VERSION
+    );
+    let mut socket_v4 = f.raw_socket("/v1/accounts/one/calls/socket", OWNER).await;
+    command(
+        &mut socket_v4,
+        json!({"type":"call.hello","supportedProtocolVersions":[3,4]}),
+    )
+    .await;
+    assert_eq!(
+        json_event(&mut socket_v4).await["protocolVersion"],
         CALL_PROTOCOL_VERSION
     );
 }
@@ -350,7 +364,7 @@ async fn control_socket_delivers_peer_status_and_control_events() {
     .await;
     assert_eq!(
         json_event(&mut socket).await["protocolVersion"],
-        CALL_PROTOCOL_VERSION
+        CALL_LEGACY_PROTOCOL_VERSION
     );
 
     ready(&mut socket, "r1").await;
@@ -902,7 +916,7 @@ async fn binary_wxcm_limits_tracks_and_generations_are_checked_before_audio_admi
     let mut oversized_audio =
         Vec::with_capacity(pcm_envelope::HEADER_BYTES + MAX_AUDIO_PAYLOAD_BYTES + 2);
     oversized_audio.extend_from_slice(b"WXCM");
-    oversized_audio.push(CALL_PROTOCOL_VERSION as u8);
+    oversized_audio.push(pcm_envelope::VERSION);
     oversized_audio.push(MediaPayloadKind::PcmS16le as u8);
     oversized_audio.extend_from_slice(&0u16.to_be_bytes());
     oversized_audio.extend_from_slice(&1u32.to_be_bytes());
@@ -1622,4 +1636,161 @@ async fn call_tickets_enforce_ttl_socket_binding_origin_and_account_aliases() {
     )
     .await;
     assert_eq!(json_event(&mut sock_b).await["type"], "hello");
+}
+
+#[tokio::test]
+async fn protocol_v4_clear_video_and_shared_clock_attach_validation() {
+    let f = Fixture::new(true).await;
+    f.backend.direct_video.store(true, Ordering::Release);
+    let mut control = f.socket("/v1/accounts/one/calls/socket", OWNER).await;
+    let hello = json_event(&mut control).await;
+    assert_eq!(hello["protocolVersion"], CALL_PROTOCOL_VERSION);
+
+    command(
+        &mut control,
+        json!({
+            "type":"call.ready",
+            "requestId":"rv4",
+            "ready":true,
+            "format":{"sampleRate":16000,"channels":1,"frameMs":20},
+            "video":{
+                "sendCodecs":["h265"],
+                "receiveCodecs":["h265"],
+                "maxWidth":640,
+                "maxHeight":480,
+                "maxFps":15
+            }
+        }),
+    )
+    .await;
+    let _ = until(&mut control, |v| {
+        v["type"] == "command.result" && v["requestId"] == "rv4"
+    })
+    .await;
+
+    command(
+        &mut control,
+        json!({
+            "type":"call.dial",
+            "requestId":"dv4",
+            "callType":"video",
+            "cameraEnabled":true,
+            "target":{"kind":"direct","contactId":"peer-1"}
+        }),
+    )
+    .await;
+    let owner = until(&mut control, |v| {
+        v["type"] == "command.result" && v["requestId"] == "dv4"
+    })
+    .await;
+    assert_eq!(owner["status"], "accepted");
+    let call_id = owner["callId"].as_str().unwrap().to_owned();
+    let owner_token = owner["ownerToken"].as_str().unwrap().to_owned();
+    let client_id = hello["clientId"].as_str().unwrap().to_owned();
+    let _ = until(&mut control, |v| {
+        v["type"] == "call.state" && v["call"]["state"] == "connected"
+    })
+    .await;
+
+    // v3 media.attach rejecting v4-only mediaSync field.
+    let mut bad_v3 = f
+        .raw_socket(&format!("/v1/accounts/one/calls/{call_id}/media"), OWNER)
+        .await;
+    command(
+        &mut bad_v3,
+        json!({
+            "type":"media.attach",
+            "supportedProtocolVersions":[3],
+            "clientId":client_id,
+            "ownerToken":owner_token,
+            "mediaSync":"shared_clock"
+        }),
+    )
+    .await;
+    assert_eq!(json_event(&mut bad_v3).await["code"], "invalid_request");
+
+    // v4 media.attach rejecting out-of-range maxSyncSkewMs.
+    let mut bad_skew = f
+        .raw_socket(&format!("/v1/accounts/one/calls/{call_id}/media"), OWNER)
+        .await;
+    command(
+        &mut bad_skew,
+        json!({
+            "type":"media.attach",
+            "supportedProtocolVersions":[3, 4],
+            "clientId":client_id,
+            "ownerToken":owner_token,
+            "mediaSync":"shared_clock",
+            "maxSyncSkewMs":1500
+        }),
+    )
+    .await;
+    assert_eq!(json_event(&mut bad_skew).await["code"], "invalid_request");
+
+    // Valid v4 media.attach with shared_clock sync.
+    let mut media = f
+        .raw_socket(&format!("/v1/accounts/one/calls/{call_id}/media"), OWNER)
+        .await;
+    command(
+        &mut media,
+        json!({
+            "type":"media.attach",
+            "supportedProtocolVersions":[3, 4],
+            "clientId":client_id,
+            "ownerToken":owner_token,
+            "mediaSync":"shared_clock",
+            "maxSyncSkewMs":300
+        }),
+    )
+    .await;
+    let ready_ev = json_event(&mut media).await;
+    assert_eq!(ready_ev["type"], "media.ready");
+    assert_eq!(ready_ev["protocolVersion"], CALL_PROTOCOL_VERSION);
+
+    // call.clear_video advances video generation without toggling camera off and
+    // sends video.keyframe_requested on the media socket.
+    command(
+        &mut control,
+        json!({
+            "type":"call.clear_video",
+            "requestId":"cv1",
+            "callId":call_id
+        }),
+    )
+    .await;
+    let track_ev = until(&mut control, |v| v["type"] == "track.updated").await;
+    assert_eq!(track_ev["track"]["id"], VIDEO_SEND_TRACK_ID);
+    assert_eq!(track_ev["track"]["generation"], 2);
+    assert_eq!(track_ev["track"]["active"], true);
+    let res = until(&mut control, |v| {
+        v["type"] == "command.result" && v["requestId"] == "cv1"
+    })
+    .await;
+    assert_eq!(res["status"], "accepted");
+
+    let media_track = until(&mut media, |v| v["type"] == "track.updated").await;
+    assert_eq!(media_track["track"]["generation"], 2);
+    let kf_req = until(&mut media, |v| v["type"] == "video.keyframe_requested").await;
+    assert_eq!(kf_req["trackId"], VIDEO_SEND_TRACK_ID);
+    assert_eq!(kf_req["generation"], 2);
+
+    // A v3 control socket rejects the v4-only call.clear_video command.
+    let mut v3_control = f.raw_socket("/v1/accounts/one/calls/socket", OWNER).await;
+    command(
+        &mut v3_control,
+        json!({"type":"call.hello","supportedProtocolVersions":[3]}),
+    )
+    .await;
+    let v3_hello = json_event(&mut v3_control).await;
+    assert_eq!(v3_hello["protocolVersion"], 3);
+    command(
+        &mut v3_control,
+        json!({
+            "type":"call.clear_video",
+            "requestId":"cv-v3",
+            "callId":call_id
+        }),
+    )
+    .await;
+    assert_eq!(json_event(&mut v3_control).await["code"], "invalid_request");
 }

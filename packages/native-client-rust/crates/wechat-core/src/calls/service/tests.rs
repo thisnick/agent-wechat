@@ -22,6 +22,7 @@ struct FakeBackend {
     watch_updates: Arc<Mutex<Vec<VideoWatch>>>,
     keyframe_requests: Arc<Mutex<Vec<(CallIdentity, u32)>>>,
     cleared: Arc<Mutex<Vec<(CallIdentity, u32)>>>,
+    cleared_video: Arc<Mutex<Vec<(CallIdentity, u32)>>>,
     held_audio: Mutex<Option<oneshot::Receiver<()>>>,
     audio_started: Arc<Notify>,
     stopped: Arc<Mutex<Vec<CallIdentity>>>,
@@ -48,6 +49,7 @@ impl FakeBackend {
                 watch_updates: Arc::new(Mutex::new(Vec::new())),
                 keyframe_requests: Arc::new(Mutex::new(Vec::new())),
                 cleared: Arc::new(Mutex::new(Vec::new())),
+                cleared_video: Arc::new(Mutex::new(Vec::new())),
                 held_audio: Mutex::new(None),
                 audio_started: Arc::new(Notify::new()),
                 stopped: Arc::new(Mutex::new(Vec::new())),
@@ -156,6 +158,13 @@ impl CallBackend for FakeBackend {
     }
     fn clear_audio(&self, identity: CallIdentity, generation: u32) -> BackendFuture<Result<()>> {
         self.cleared.lock().unwrap().push((identity, generation));
+        Box::pin(async { Ok(()) })
+    }
+    fn clear_video(&self, identity: CallIdentity, generation: u32) -> BackendFuture<Result<()>> {
+        self.cleared_video
+            .lock()
+            .unwrap()
+            .push((identity, generation));
         Box::pin(async { Ok(()) })
     }
     fn set_camera(&self, identity: CallIdentity, enabled: bool) -> BackendFuture<Result<()>> {
@@ -1963,4 +1972,168 @@ fn video_watch_keeps_single_tracks_apart_from_the_rest() {
     assert!(watch.watches(1) && !watch.watches(2) && !watch.watches(3));
     watch.set(None, true);
     assert_eq!(watch, VideoWatch::default());
+}
+
+#[tokio::test]
+async fn clear_video_drops_queued_synced_frames_keeps_camera_on_and_requests_keyframe() {
+    let (backend, mut attempts) = FakeBackend::new();
+    backend.video_enabled.store(true, Ordering::Release);
+    let service = Arc::new(CallService::new(backend.clone()));
+    let mut owner = service.connect("a", "owner", true).await.unwrap();
+    let _ = owner.events.recv().await;
+    service
+        .command(
+            &owner.client_id,
+            CallCommand::Ready {
+                request_id: "r-sync".into(),
+                ready: true,
+                scope: None,
+                format: CallService::format(),
+                video: Some(CallVideoCapabilities {
+                    send_codecs: vec![CallVideoCodec::H265],
+                    receive_codecs: vec![CallVideoCodec::H265],
+                    max_width: Some(640),
+                    max_height: Some(480),
+                    max_fps: Some(15),
+                }),
+            },
+        )
+        .await
+        .unwrap();
+    let _ = result(&mut owner, "r-sync").await;
+    service
+        .command(
+            &owner.client_id,
+            CallCommand::Dial {
+                request_id: "d-sync".into(),
+                call_type: CallType::Video,
+                target: CallTarget::Direct {
+                    contact_id: "peer-1".into(),
+                },
+                camera_enabled: Some(true),
+                muted: None,
+            },
+        )
+        .await
+        .unwrap();
+    let (status, call_id, owner_token, _) = result(&mut owner, "d-sync").await;
+    assert_eq!(status, CallCommandStatus::Accepted);
+    let call_id = call_id.unwrap();
+    let token = owner_token.unwrap();
+    let attempt = next_attempt(&mut attempts).await;
+    attempt.sink.connected().await.unwrap();
+    let mut media = service
+        .attach_media_with_options(
+            "a",
+            "owner",
+            &call_id,
+            &owner.client_id,
+            &token,
+            CALL_PROTOCOL_VERSION,
+            Some(MediaSyncConfig {
+                mode: CallMediaSyncMode::SharedClock,
+                max_skew: Duration::from_millis(400),
+            }),
+        )
+        .await
+        .unwrap();
+    service
+        .start_media_track(&media.id, AUDIO_SEND_TRACK_ID, 1)
+        .await
+        .unwrap();
+    service
+        .start_media_track(&media.id, VIDEO_SEND_TRACK_ID, 1)
+        .await
+        .unwrap();
+
+    // Push a 1.0s burst of future video frames (pts = 0ms..933ms) alongside audio pts=0.
+    service
+        .submit_pcm_at(&media.id, AUDIO_SEND_TRACK_ID, 1, 0, &[0u8; 640])
+        .await
+        .unwrap();
+    for i in 0u64..15 {
+        service
+            .submit_video(
+                &media.id,
+                VIDEO_SEND_TRACK_ID,
+                1,
+                frame::MediaPayloadKind::H265AnnexB,
+                frame::FLAG_ROTATE_90 | if i == 0 { frame::FLAG_KEYFRAME } else { 0 },
+                i * 66_667,
+                &[0, 0, 0, 1, 0x26, 0x01, i as u8],
+            )
+            .await
+            .unwrap();
+    }
+    // Because shared_clock paces video to match audio's wire time, the 1s burst
+    // must NOT fire all 15 frames immediately.
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let sent_before_clear = backend.submitted_video.lock().unwrap().len();
+    assert!(
+        sent_before_clear <= 2,
+        "expected synced video burst to be held in pacer, got {sent_before_clear} frames sent immediately"
+    );
+
+    // Clear video without toggling camera off.
+    service
+        .command(
+            &owner.client_id,
+            CallCommand::ClearVideo {
+                request_id: "cv-sync".into(),
+                call_id: call_id.clone(),
+            },
+        )
+        .await
+        .unwrap();
+    let (cv_status, _, _, _) = result(&mut owner, "cv-sync").await;
+    assert_eq!(cv_status, CallCommandStatus::Accepted);
+
+    // Backend received clear_video(gen=2) and NEVER received set_camera(false).
+    assert_eq!(backend.cleared_video.lock().unwrap().len(), 1);
+    assert_eq!(backend.cleared_video.lock().unwrap()[0].1, 2);
+    assert!(backend.camera_updates.lock().unwrap().is_empty());
+
+    // Media socket received track.updated (gen=2, active=true) and video.keyframe_requested(gen=2).
+    let mut saw_track_updated = false;
+    let mut saw_kf_req = false;
+    for _ in 0..4 {
+        let Ok(Ok(delivery)) =
+            tokio::time::timeout(Duration::from_millis(200), media.frames.recv_delivery()).await
+        else {
+            break;
+        };
+        if let MediaDelivery::Control(event) = delivery {
+            match event {
+                CallEvent::TrackUpdated {
+                    track:
+                        CallTrack::Video {
+                            id: VIDEO_SEND_TRACK_ID,
+                            generation: 2,
+                            active: true,
+                            ..
+                        },
+                    ..
+                } => saw_track_updated = true,
+                CallEvent::VideoKeyframeRequested {
+                    track_id: VIDEO_SEND_TRACK_ID,
+                    generation: 2,
+                    ..
+                } => saw_kf_req = true,
+                _ => {}
+            }
+        }
+    }
+    assert!(
+        saw_track_updated,
+        "expected track.updated gen=2 active=true"
+    );
+    assert!(saw_kf_req, "expected video.keyframe_requested gen=2");
+
+    // Wait past the original 1s burst schedule and verify no old gen=1 frames leaked out.
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    assert_eq!(
+        backend.submitted_video.lock().unwrap().len(),
+        sent_before_clear,
+        "old queued synced video frames must be discarded on clear_video"
+    );
 }

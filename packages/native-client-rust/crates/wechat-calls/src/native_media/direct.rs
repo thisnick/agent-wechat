@@ -164,6 +164,7 @@ pub fn run_direct_media_with_preconnected_relay<H: DirectMediaHost>(
     let mut pacer = FramePacer::new(format, started.elapsed());
     let mut tx_audio_buf = TxAudioJitterBuffer::<H::Frame>::new();
     let mut pending: Option<(Vec<u8>, H::Frame)> = None;
+    let mut pending_gap_slots = 0u64;
     let mut rtp_sequence = 0u32;
     let mut rtp_timestamp = 0u64;
     let mut rx_order = RtpOrder::new();
@@ -822,6 +823,7 @@ pub fn run_direct_media_with_preconnected_relay<H: DirectMediaHost>(
             let current_generation = host.generation();
             if encoder_generation != current_generation {
                 tx_audio_buf.clear();
+                pending_gap_slots = 0;
             }
             synchronize_encoder_generation(
                 &mut encoder,
@@ -834,6 +836,7 @@ pub fn run_direct_media_with_preconnected_relay<H: DirectMediaHost>(
                 .is_some_and(|(_, item)| !host.frame_current(item))
             {
                 pending = None;
+                pending_gap_slots = 0;
                 host.record(MediaMetric::StaleFrames, 1);
                 encoder.reset()?;
             }
@@ -844,8 +847,28 @@ pub fn run_direct_media_with_preconnected_relay<H: DirectMediaHost>(
                 |item| host.frame_current(item),
                 || host.record(MediaMetric::StaleFrames, 1),
             );
+            let skipped_before = pacer.skipped_slots();
             if !pacer.poll(started.elapsed())? {
                 continue;
+            }
+            // Discard an unpaired half-packet only after a sustained silence gap
+            // (500 ms), preserving brief 20 ms scheduling jitter without dropping
+            // live speech frames in `frames_per_packet == 2` mode.
+            const MAX_PENDING_PAIR_GAP_SLOTS: u64 = 25;
+            let skipped_now = pacer.skipped_slots().saturating_sub(skipped_before);
+            if rtp_sequence > 0 && skipped_now > 0 {
+                if pending.is_some() {
+                    pending_gap_slots = pending_gap_slots.saturating_add(skipped_now);
+                    if pending_gap_slots >= MAX_PENDING_PAIR_GAP_SLOTS {
+                        pending = None;
+                        encoder.reset()?;
+                        rtp_timestamp =
+                            rtp_timestamp.saturating_add(pending_gap_slots.saturating_mul(320));
+                        pending_gap_slots = 0;
+                    }
+                } else {
+                    rtp_timestamp = rtp_timestamp.saturating_add(skipped_now.saturating_mul(320));
+                }
             }
             let item = tx_audio_buf.pop(
                 now,
@@ -853,6 +876,7 @@ pub fn run_direct_media_with_preconnected_relay<H: DirectMediaHost>(
                 || host.record(MediaMetric::StaleFrames, 1),
             );
             if let Some(item) = item {
+                pending_gap_slots = 0;
                 ensure!(
                     rtp_sequence <= u32::from(u16::MAX) && rtp_timestamp <= u64::from(u32::MAX),
                     "Call RTP sequence exhausted"
@@ -896,8 +920,24 @@ pub fn run_direct_media_with_preconnected_relay<H: DirectMediaHost>(
                 } else {
                     pending = Some((encoded, item));
                 }
-            } else if !tx_audio_buf.is_priming() {
-                host.record(MediaMetric::InputUnderruns, 1);
+            } else {
+                if pending.is_some() {
+                    pending_gap_slots = pending_gap_slots.saturating_add(1);
+                    if pending_gap_slots >= MAX_PENDING_PAIR_GAP_SLOTS {
+                        pending = None;
+                        encoder.reset()?;
+                        if rtp_sequence > 0 {
+                            rtp_timestamp =
+                                rtp_timestamp.saturating_add(pending_gap_slots.saturating_mul(320));
+                        }
+                        pending_gap_slots = 0;
+                    }
+                } else if rtp_sequence > 0 {
+                    rtp_timestamp = rtp_timestamp.saturating_add(320);
+                }
+                if !tx_audio_buf.is_priming() {
+                    host.record(MediaMetric::InputUnderruns, 1);
+                }
             }
         }
         Ok(())

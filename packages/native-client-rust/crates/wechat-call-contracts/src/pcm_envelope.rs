@@ -1,5 +1,6 @@
 //! Binary `WXCM` v3 media envelopes shared between the daemon runtime and the
-//! v3 `/media` WebSocket. These headers are separate from WeChat wire packets.
+//! `/media` WebSocket (call protocol v3 and v4). These headers are separate
+//! from WeChat wire packets.
 //!
 //! All header integers are big endian; PCM samples are signed 16-bit little
 //! endian; video frames carry raw Annex-B H.265/H.264 access units or complete
@@ -18,7 +19,7 @@ pub const MAX_AUDIO_PAYLOAD_BYTES: usize = 64 * 1024;
 pub const MAX_VIDEO_PAYLOAD_BYTES: usize = 512 * 1024;
 /// Maximum total binary frame bytes (`HEADER_BYTES + MAX_VIDEO_PAYLOAD_BYTES`).
 pub const MAX_FRAME_BYTES: usize = HEADER_BYTES + MAX_VIDEO_PAYLOAD_BYTES;
-/// `WXCM` binary framing version (matches `CALL_PROTOCOL_VERSION`).
+/// `WXCM` binary framing version (stays `3` across call JSON protocol v3 and v4).
 pub const VERSION: u8 = 3;
 /// Video frame flag bit 0: frame is a keyframe (IDR / standalone JPEG).
 pub const FLAG_KEYFRAME: u16 = 0x0001;

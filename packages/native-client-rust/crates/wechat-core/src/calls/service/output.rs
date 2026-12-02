@@ -1,5 +1,4 @@
 use super::*;
-use tokio::time::{interval, MissedTickBehavior};
 
 impl CallService {
     /// Start an application send generation for an audio (`1`) or video (`65537`) track.
@@ -9,10 +8,13 @@ impl CallService {
         let call = self.media_transport(&state, id)?;
         if track == AUDIO_SEND_TRACK_ID {
             let current = call.send_generation;
-            return state
-                .media
-                .get_mut(id)
-                .expect("current media")
+            let media = state.media.get_mut(id).expect("current media");
+            if let Some(sync) = media.sync.as_mut() {
+                sync.audio
+                    .start(generation, current)
+                    .map_err(|_| error(CallErrorCode::Stale))?;
+            }
+            return media
                 .output
                 .start(generation, current)
                 .map_err(|_| error(CallErrorCode::Stale));
@@ -66,6 +68,19 @@ impl CallService {
         generation: u32,
         bytes: &[u8],
     ) -> Result<usize> {
+        self.submit_pcm_at(id, track, generation, 0, bytes).await
+    }
+
+    /// Accept a whole variable-size PCM chunk tagged with its sender-clock
+    /// `timestamp_micros` (used when `mediaSync: "shared_clock"` is enabled).
+    pub async fn submit_pcm_at(
+        &self,
+        id: &str,
+        track: u32,
+        generation: u32,
+        timestamp_micros: u64,
+        bytes: &[u8],
+    ) -> Result<usize> {
         let mut state = self.lock()?;
         let call = self.media_transport(&state, id)?;
         let current = call.send_generation;
@@ -81,7 +96,29 @@ impl CallService {
             }
             return Ok(0);
         }
-        let output = &mut state.media.get_mut(id).expect("current media").output;
+        let media = state.media.get_mut(id).expect("current media");
+        if let Some(sync) = media.sync.as_mut() {
+            let now = Instant::now();
+            sync.audio
+                .push(
+                    generation,
+                    current,
+                    timestamp_micros,
+                    bytes,
+                    now,
+                    &mut sync.clock,
+                )
+                .map_err(|full| {
+                    if full {
+                        error(CallErrorCode::Capacity)
+                    } else {
+                        error(CallErrorCode::InvalidRequest)
+                    }
+                })?;
+            sync.video_notify.notify_one();
+            return Ok(sync.audio.pending_bytes());
+        }
+        let output = &mut media.output;
         output
             .push(generation, current, bytes)
             .map_err(|error_value| match error_value {
@@ -104,8 +141,8 @@ impl CallService {
         payload: &[u8],
     ) -> Result<()> {
         self.maintenance().await;
-        let request = {
-            let state = self.lock()?;
+        let immediate = {
+            let mut state = self.lock()?;
             let call = self.media_transport(&state, id)?;
             if track != VIDEO_SEND_TRACK_ID {
                 return Err(error(CallErrorCode::InvalidRequest));
@@ -126,23 +163,78 @@ impl CallService {
                 // Frame from a superseded camera generation still in flight on the media socket.
                 return Ok(());
             }
-            let media = state.media.get(id).expect("current media");
+            let ending = call.state == CallState::Ending;
+            let camera_enabled = call.camera_enabled;
+            let identity = call.identity.clone();
+            let lease = call.video_lease.clone();
+            let media = state.media.get_mut(id).expect("current media");
             if media.video_started_generation != Some(generation) {
                 return Err(error(CallErrorCode::Stale));
             }
-            if call.state == CallState::Ending || !call.camera_enabled {
+            if ending || !camera_enabled {
                 return Ok(());
             }
-            BackendVideoRequest {
-                identity: call.identity.clone(),
+            let request = BackendVideoRequest {
+                identity,
                 codec: format.codec,
                 generation,
                 flags,
                 timestamp_micros,
                 payload: payload.to_vec(),
-                lease: call.video_lease.clone(),
+                lease,
+            };
+            if let Some(sync) = media.sync.as_mut() {
+                let passthrough = format.mode == CallVideoMode::Passthrough
+                    && video_rotation_degrees(flags) == 90;
+                let lead = if passthrough {
+                    Duration::ZERO
+                } else {
+                    VIDEO_TRANSCODE_LEAD
+                };
+                let epoch =
+                    sync.clock
+                        .observe(SyncStream::Video, timestamp_micros, Instant::now(), lead);
+                while sync.video.front().is_some_and(|item| item.epoch != epoch) {
+                    sync.video.pop_front();
+                }
+                if sync.video.len() >= MAX_SYNCED_VIDEO_FRAMES {
+                    if format.codec == CallVideoCodec::Jpeg {
+                        sync.video.pop_front();
+                    } else if let Some(next_kf) = sync
+                        .video
+                        .iter()
+                        .skip(1)
+                        .position(|item| (item.request.flags & frame::FLAG_KEYFRAME) != 0)
+                        .map(|idx| idx + 1)
+                    {
+                        // Evict the entire oldest GOP so remaining P-frames keep intact references.
+                        sync.video.drain(..next_kf);
+                    } else if (flags & frame::FLAG_KEYFRAME) != 0 {
+                        // Incoming keyframe replaces the saturated single-GOP backlog cleanly.
+                        sync.video.clear();
+                    } else {
+                        // Drop the incoming tail P-frame rather than breaking the queued GOP.
+                        return Ok(());
+                    }
+                }
+                sync.video.push_back(QueuedSyncedVideo {
+                    request,
+                    lead,
+                    epoch,
+                });
+                sync.video_notify.notify_one();
+                None
+            } else {
+                Some(request)
             }
         };
+        let Some(request) = immediate else {
+            return Ok(());
+        };
+        self.dispatch_video_request(id, request).await
+    }
+
+    async fn dispatch_video_request(&self, id: &str, request: BackendVideoRequest) -> Result<()> {
         let generation = request.generation;
         let identity = request.identity.clone();
         let result = self.backend.send_video(request).await;
@@ -202,10 +294,26 @@ impl CallService {
         if call.state != CallState::Connected {
             return Ok(None);
         }
-        let frame = state
-            .media
-            .get_mut(id)
-            .expect("current media")
+        let media = state.media.get_mut(id).expect("current media");
+        if let Some(sync) = media.sync.as_mut() {
+            let Some(frame) = sync.audio.pop_due(generation, Instant::now(), &sync.clock) else {
+                return Ok(None);
+            };
+            return frame::encode_pcm(
+                MediaHeader {
+                    track_id: AUDIO_SEND_TRACK_ID,
+                    generation,
+                    sequence: frame.sequence,
+                    timestamp_micros: frame.sample_timestamp * 1_000_000
+                        / u64::from(Self::format().sample_rate),
+                },
+                Self::media_format(),
+                &frame.samples,
+            )
+            .map(Some)
+            .map_err(|_| error(CallErrorCode::InvalidRequest));
+        }
+        let frame = media
             .output
             .pop(generation)
             .map_err(|_| error(CallErrorCode::Capacity))?;
@@ -227,17 +335,62 @@ impl CallService {
             .transpose()
     }
 
+    fn next_synced_video(&self, id: &str) -> Result<SyncedVideoStep> {
+        let mut state = self.lock()?;
+        let call = self.media_transport(&state, id)?;
+        let current_gen = call.video_send_generation;
+        let active = call.state == CallState::Connected && call.camera_enabled;
+        let media = state.media.get_mut(id).expect("current media");
+        let Some(sync) = media.sync.as_mut() else {
+            return Ok(SyncedVideoStep::Exit);
+        };
+        if !active {
+            sync.video.clear();
+            return Ok(SyncedVideoStep::WaitEmpty);
+        }
+        let now = Instant::now();
+        let current_epoch = sync.clock.epoch();
+        while let Some(front) = sync.video.front() {
+            if front.request.generation != current_gen
+                || front.epoch != current_epoch
+                || !front.request.is_current()
+            {
+                sync.video.pop_front();
+                continue;
+            }
+            let due = sync
+                .clock
+                .release_time(front.request.timestamp_micros, front.lead)
+                .unwrap_or(now);
+            if due <= now {
+                let item = sync.video.pop_front().expect("checked front");
+                return Ok(SyncedVideoStep::Send(item.request));
+            }
+            return Ok(SyncedVideoStep::WaitUntil(due));
+        }
+        Ok(SyncedVideoStep::WaitEmpty)
+    }
+
     pub(super) fn start_output(&self, id: String) {
         let Some(service) = self.self_weak.get().cloned() else {
             return;
         };
         tokio::spawn(async move {
-            let mut tick = interval(Duration::from_millis(u64::from(
-                CallService::format().frame_ms,
-            )));
-            tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+            let step_ms = u64::from(CallService::format().frame_ms).max(1);
+            let frame_step = Duration::from_millis(step_ms);
+            let mut next_tick = tokio::time::Instant::now() + frame_step;
             loop {
-                tick.tick().await;
+                tokio::time::sleep_until(next_tick).await;
+                let now = tokio::time::Instant::now();
+                // Keep a fixed cadence grid so sub-millisecond timer wake overshoots
+                // do not accumulate into multi-second audio latency drift. Skip past
+                // missed slots on long stalls instead of bursting.
+                next_tick += frame_step;
+                if next_tick < now {
+                    let behind_ms = (now - next_tick).as_millis() as u64;
+                    let skip = (behind_ms / step_ms).saturating_add(1);
+                    next_tick += frame_step.saturating_mul(u32::try_from(skip).unwrap_or(u32::MAX));
+                }
                 let Some(service) = service.upgrade() else {
                     return;
                 };
@@ -253,4 +406,51 @@ impl CallService {
             }
         });
     }
+
+    pub(super) fn start_video_output(&self, id: String, notify: Arc<tokio::sync::Notify>) {
+        let Some(service) = self.self_weak.get().cloned() else {
+            return;
+        };
+        tokio::spawn(async move {
+            loop {
+                let Some(service) = service.upgrade() else {
+                    return;
+                };
+                // Register interest before checking queue state so a Drop/push/clear
+                // between releasing the mutex and awaiting can never lose a wakeup.
+                let notified = notify.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
+                let step = match service.next_synced_video(&id) {
+                    Ok(step) => step,
+                    Err(_) => return,
+                };
+                match step {
+                    SyncedVideoStep::Exit => return,
+                    SyncedVideoStep::Send(request) => {
+                        if service.dispatch_video_request(&id, request).await.is_err() {
+                            service.detach_media(&id).await;
+                            return;
+                        }
+                    }
+                    SyncedVideoStep::WaitEmpty => {
+                        notified.await;
+                    }
+                    SyncedVideoStep::WaitUntil(due) => {
+                        tokio::select! {
+                            _ = tokio::time::sleep_until(tokio::time::Instant::from_std(due)) => {}
+                            _ = notified => {}
+                        }
+                    }
+                }
+            }
+        });
+    }
+}
+
+enum SyncedVideoStep {
+    Send(BackendVideoRequest),
+    WaitUntil(Instant),
+    WaitEmpty,
+    Exit,
 }

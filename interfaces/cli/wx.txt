@@ -142,6 +142,9 @@ wx calls session camera <STATE> | position 1, required, values on|off | Desired 
 wx calls session clear-audio | - | Clear queued outgoing audio and advance the send audio track generation
 wx calls session clear-audio --dir | takes <DIR> | Explicit private session directory instead of the default runtime directory
 wx calls session clear-audio --session | takes <SESSION>, default default | Named session to target (defaults to "default")
+wx calls session clear-video | - | Clear queued outgoing video without turning the camera off and advance the send video track generation
+wx calls session clear-video --dir | takes <DIR> | Explicit private session directory instead of the default runtime directory
+wx calls session clear-video --session | takes <SESSION>, default default | Named session to target (defaults to "default")
 wx calls session conference | - | Start, join, or invite contacts into a group conference from a running session
 wx calls session conference invite | - | Invite one or more contacts into the session's active conference
 wx calls session conference invite --dir | takes <DIR> | Explicit private session directory instead of the default runtime directory

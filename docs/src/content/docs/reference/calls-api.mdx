@@ -20,7 +20,7 @@ put bearer tokens in URLs.
 | --- | --- | --- |
 | GET | `/v1/accounts/{account}/calls/current` | JSON snapshot |
 | POST | `/v1/accounts/{account}/calls/tickets` | Single-use WebSocket ticket (`socket`: `control` or `media`, plus `callId` for `media`) |
-| WebSocket | `/v1/accounts/{account}/calls/socket` | JSON control messages (protocol 3) |
+| WebSocket | `/v1/accounts/{account}/calls/socket` | JSON control messages (protocol 3 or 4) |
 | WebSocket | `/v1/accounts/{account}/calls/{callId}/media` | JSON track lifecycle + binary `WXCM` v3 audio/video frames |
 
 ```bash
@@ -172,22 +172,24 @@ promotion is unavailable in this version.
 Within five seconds of opening the control socket, announce supported versions:
 
 ```json
-{"type": "call.hello", "supportedProtocolVersions": [3]}
+{"type": "call.hello", "supportedProtocolVersions": [3, 4]}
 ```
 
 Wait for the server's `hello` and check `protocolVersion` before sending commands.
-The daemon supports version 3 only. An omitted announcement means version 1;
-there is no compatibility fallback. A mismatch returns this before closing with
+The daemon supports versions 3 and 4 and picks the highest version both sides
+support. Version 4 adds `call.clear_video` and opt-in `shared_clock` media sync
+on `media.attach`; version 3 clients continue to work unchanged. An omitted
+announcement means version 1. A mismatch returns this before closing with
 WebSocket code 1002:
 
 ```json
-{"type":"protocol.error","code":"unsupported_protocol_version","clientVersions":[2],"serverVersions":[3]}
+{"type":"protocol.error","code":"unsupported_protocol_version","clientVersions":[2],"serverVersions":[3,4]}
 ```
 
 Empty, null, duplicate or malformed version lists return
 `invalid_protocol_version`. The CLI, shared SDK and OpenClaw plugin announce
-version 3 and reject an unsupported server. Media attachment negotiates
-independently.
+`[3, 4]` and gate v4-only commands when talking to a v3 daemon. Media attachment
+negotiates independently.
 
 ## Client messages
 
@@ -362,6 +364,20 @@ generation. Neither controls another participant's devices.
 }
 ```
 
+On protocol version 4 or newer, send `call.clear_video` to drop queued outgoing
+video without turning the camera off for the other person. The daemon advances
+the video send track's generation, emits `track.updated`, asks your encoder for
+a fresh keyframe via `video.keyframe_requested`, and waits for a keyframe with
+parameter sets before sending new frames:
+
+```json
+{
+  "type": "call.clear_video",
+  "requestId": "clear-video-1",
+  "callId": "example-call"
+}
+```
+
 Send `call.watch` with `enabled: false` when nobody looks at the other person's
 video, for example while your call window is hidden, and `true` when someone
 looks again:
@@ -396,7 +412,7 @@ The first event includes the connection's `clientId` and a current snapshot:
 ```json
 {
   "type": "hello",
-  "protocolVersion": 3,
+  "protocolVersion": 4,
   "clientId": "example-client",
   "conferenceInvitations": [{
     "invitationId": "invitation-example",
@@ -778,8 +794,8 @@ disconnect active calls.
 
 ### Track generations and errors
 
-After successful `call.clear_audio`, `call.mute` or `call.camera`, the affected
-send track advances:
+After successful `call.clear_audio`, `call.clear_video`, `call.mute` or
+`call.camera`, the affected send track advances:
 
 ```json
 {
