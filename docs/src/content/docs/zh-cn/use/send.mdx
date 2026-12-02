@@ -1,7 +1,7 @@
 ---
 title: 发送消息
 description: 发送文本、引用回复、@ 提醒和链接卡片，并撤回你发出的消息。
-sourceHash: "aa79b39f3c0b"
+sourceHash: "f57700abf501"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -113,6 +113,33 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 </Tabs>
 
 卡片显示你设置的标题，不会抓取链接页面的内容。
+
+## 分享联系人名片 \{#share-a-contact-card}
+
+将你自己的名片（`self`）、一位联系人（`wxid_...`）或一个公众号（`gh_...`）作为微信联系人名片发送。
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx messages send CHAT_ID --contact-card self
+wx messages send CHAT_ID --contact-card CONTACT_ID
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -H "Idempotency-Key: contact-card-001" \
+  -d '{"kind": "contact_card", "threadId": "CHAT_ID", "contactId": "self"}' \
+  "$WX/accounts/$ACCOUNT/sends"
+```
+
+令牌需要 `send` 权限范围。使用 `GET /messages/{id}/card-avatar`（需要 `media` 权限范围）可获取名片的头像图片。
+
+</TabItem>
+</Tabs>
 
 ## 撤回消息 \{#recall-a-message}
 
