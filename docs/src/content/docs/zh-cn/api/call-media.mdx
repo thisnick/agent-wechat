@@ -1,30 +1,32 @@
 ---
 title: 通话媒体 API
-description: 通过已认证的 WebSocket，以二进制 WXCM v3 帧收发 PCM 音频和编码后的视频。
-sourceHash: "247e7b280345"
+description: 附加媒体 Socket，启动外发音轨，并在你拥有的通话中收发二进制 WXCM 帧。
+sourceHash: "d712b2458778"
 ---
 
-在二进制 `WXCM` v3 WebSocket 帧中收发 PCM16 小端序音频，以及 H.265、H.264 或 JPEG 视频。JSON 音轨生命周期消息与之配合使用。每一帧都带有 36 字节的大端序头部，包含音轨 ID、代际、载荷类型、标志位、序号、时间戳和载荷长度。守护进程负责为外发音频计时、协商直通或转码的视频编解码器，并处理微信连接。
+import { Aside } from '@astrojs/starlight/components';
 
-为兼容旧版对端，单聊和会议通话都能容忍已认证接收方 Nonce 随机数的重复使用。守护进程会统计重复次数，过滤重复数据包，并在接收媒体前验证受保护的发送方。外发计数器仍有上限，耗尽后需要新的密钥代际。
+通话的音频和视频通过媒体 WebSocket 传输，它与[控制 Socket](/api/calls/)是分开的。JSON 文本消息用于管理音轨。二进制消息承载音频和视频，每条消息都带有 36 字节的 `WXCM` 头部。所有消息都列在[通话 WebSocket 参考](/reference/calls-websocket/)中。
 
 ## 附加媒体并交换数据 \{#attach-and-exchange-media}
 
-1. 在[控制 Socket](/api/calls/#protocol-version) 上协商版本 3 或 4，认领通话，并等待 `state: "connected"` 的 `call.state`。保持所有者控制 Socket 打开。
-2. 打开 `/v1/accounts/{account}/calls/{callId}/media`。可以在 `Authorization` 请求头中使用账号的 `calls` Bearer 令牌，也可以使用由 `POST /v1/accounts/{account}/calls/tickets`（`socket: "media"`，`callId`）生成的一次性 `?ticket=`。连接后五秒内，发送：
+1. 在[控制 Socket](/api/calls/#protocol-version) 上协商版本 3 或 4，认领通话，并等待 `call.state` 中 `"state": "connected"`。保持拥有该通话的控制 Socket 打开。
+2. 打开 `/v1/accounts/{account}/calls/{callId}/media`，使用 `calls` Bearer 令牌，或使用 `POST /v1/accounts/{account}/calls/tickets` 获取的票据（`"socket": "media"` 和 `callId`）。连接后五秒内，发送：
 
    ```json
    {
      "type": "media.attach",
      "supportedProtocolVersions": [3, 4],
-     "clientId": "example-client",
-     "ownerToken": "<secret owner token>"
+     "clientId": "CLIENT_ID",
+     "ownerToken": "OWNER_TOKEN"
    }
    ```
 
-   如果是需要在协议版本 4 上进行口型同步的合成音视频，请添加 `"mediaSync": "shared_clock"`（还可以选择添加 `"maxSyncSkewMs": 400`，上限为 `1000`），并在 `timestampMicros` 中为对应的音频和视频 `WXCM` 帧标记相同的单调微秒时钟。对于实时麦克风和摄像头通话，请省略 `mediaSync`，以便帧立即发送，不增加任何延迟。
+   使用控制 Socket 的 `hello` 中的 `clientId`，以及认领通话时 `command.result` 中的 `ownerToken`。切勿记录该令牌。
 
-3. 等待 `media.ready`。方向相对于你的应用。`sendTracks` 和 `receiveTracks` 都是数组：音频通话包含音频音轨，视频通话还包含视频音轨。
+   对于需要保持口型同步的合成音视频（协议版本 4），请添加 `"mediaSync": "shared_clock"`，还可以选择添加 `"maxSyncSkewMs": 400`（上限为 `1000`）。对匹配的音频帧和视频帧，请在 `timestampMicros` 中使用相同的单调微秒时钟打时间戳。对于实时麦克风和摄像头通话，请省略 `mediaSync`，使帧立即发出，不增加任何延迟。
+
+3. 等待 `media.ready`。其中的 `sendTracks` 和 `receiveTracks` 列出可用的音轨。下面是一个节选示例，包含一条外发音频音轨：
 
    ```json
    {
@@ -37,66 +39,32 @@ sourceHash: "247e7b280345"
          "generation": 1,
          "direction": "send",
          "format": {"sampleRate": 16000, "channels": 1, "frameMs": 20}
-       },
-       {
-         "media": "video",
-         "id": 65537,
-         "generation": 1,
-         "direction": "send",
-         "format": {
-           "codec": "h265",
-           "mode": "passthrough",
-           "maxWidth": 640,
-           "maxHeight": 480,
-           "maxFps": 15
-         },
-         "active": true
        }
      ],
-     "receiveTracks": [
-       {
-         "media": "audio",
-         "id": 2,
-         "generation": 1,
-         "direction": "receive",
-         "format": {"sampleRate": 16000, "channels": 1, "frameMs": 20}
-       },
-       {
-         "media": "video",
-         "id": 65538,
-         "generation": 1,
-         "direction": "receive",
-         "format": {
-           "codec": "jpeg",
-           "mode": "transcoded",
-           "maxWidth": 640,
-           "maxHeight": 480,
-           "maxFps": 15
-         },
-         "active": true
-       }
-     ]
+     "receiveTracks": []
    }
    ```
 
-4. 为每个要发送的外发音轨发送 `track.start`，然后发送二进制 `WXCM` 帧：
+   视频通话还会列出视频音轨。在宣布视频编解码器之前，请检查 `directVideo` 或 `conferenceVideo`。
+
+4. 在发送帧之前，先为每条外发音轨启动，然后发送二进制帧：
 
    ```json
    {"type": "track.start", "trackId": 1, "generation": 1}
    ```
 
-   只接收音视频时，不需要启动外发音轨。
+   接收不需要 `track.start`。
 
 ## 二进制 `WXCM` v3 帧结构 \{#binary-wxcm-v3-frame-layout}
 
-每条二进制 WebSocket 消息都以 36 字节的大端序头部开始。载荷中的 PCM16 采样仍为小端序：
+每条二进制消息都以 36 字节的大端序头部开始。载荷中的 PCM16 采样保持小端序。
 
 | 偏移 | 大小 | 字段 | 含义 |
 | ---: | ---: | --- | --- |
 | `0` | 4 | `magic` | ASCII `WXCM`（`57 58 43 4d`） |
 | `4` | 1 | `version` | `3` |
 | `5` | 1 | `kind` | `1` = `pcm_s16le`，`2` = `h265`，`3` = `h264`，`4` = `jpeg` |
-| `6` | 2 | `flags` | `0x0001` 关键帧，`0x0002` 编解码器配置（VPS/SPS/PPS），位 `0x000c` 为顺时针旋转（`0x0000` = 0°，`0x0004` = 90°，`0x0008` = 180°，`0x000c` = 270°） |
+| `6` | 2 | `flags` | `0x0001` 为关键帧，`0x0002` 为编解码器配置（VPS/SPS/PPS），`0x000c` 位为顺时针旋转（`0x0000` = 0°，`0x0004` = 90°，`0x0008` = 180°，`0x000c` = 270°） |
 | `8` | 4 | `trackId` | 来自 `media.ready` 或 `track.added` 的音轨 ID |
 | `12` | 4 | `generation` | 当前有效的音轨代际 |
 | `16` | 8 | `sequence` | 每条音轨单调递增的帧序号（客户端发送时可为 `0`） |
@@ -104,20 +72,17 @@ sourceHash: "247e7b280345"
 | `32` | 4 | `payloadLength` | `payload` 的字节长度（必须等于帧中剩余的长度） |
 | `36` | *N* | `payload` | 原始 PCM16LE 采样、Annex-B 格式的 H.265/H.264 访问单元，或独立的 JPEG |
 
-| 属性 | 当前值 |
+| 属性 | 限制 |
 | --- | --- |
-| 音频编码 | PCM16 小端序，16,000 Hz 单声道，20 ms 守护进程帧（640 字节） |
-| 音频载荷上限 | 65,536 字节（完整采样） |
-| 外发音频队列 | 八秒（256,000 字节）；参见[控制外发音频节奏](#pace-outgoing-audio) |
-| 视频载荷上限 | 每帧 512 KiB（`524,288` 字节） |
-| WebSocket 帧上限 | `524,324` 字节（`36` + `512 KiB`） |
-| 视频编解码器协商 | 客户端与线路编解码器一致时优先直通；否则回退到 FFmpeg 转码 |
-
-音频数据块不需要与 20 ms 编解码器帧边界对齐。守护进程会合并较小的数据块，并拆分较大的数据块。
+| 音频 | PCM16 小端序，16,000 Hz 单声道，20 ms Daemon 帧（640 字节） |
+| 最大音频载荷 | 65,536 字节 |
+| 外发音频队列 | 八秒（256,000 字节）。参见[控制外发音频节奏](#pace-outgoing-audio) |
+| 最大视频载荷 | 每帧 512 KiB（`524,288` 字节） |
+| 最大 WebSocket 帧 | `524,324` 字节（`36` + 512 KiB） |
 
 ## 控制外发音频节奏 \{#pace-outgoing-audio}
 
-守护进程会以实时速度播放外发音频，并最多缓存八秒。这个缓存用于应对网络抖动，而不是整段回复：文本转语音通常生成音频的速度是播放速度的数倍。无法放入队列的音频数据块会导致通话结束。守护进程会在媒体 Socket 上发送以下消息，然后关闭两个 Socket：
+Daemon 以实时速度播放外发音频，并最多排队八秒。这一缓冲用于应对网络抖动，而不是用来容纳整段回复：文本转语音通常生成音频的速度是播放速度的数倍。放不进队列的数据块会结束通话。Daemon 会在媒体 Socket 上发送以下消息，然后关闭两个 Socket：
 
 ```json
 {"type": "call.error", "code": "capacity"}
@@ -126,71 +91,61 @@ sourceHash: "247e7b280345"
 如需播放任意长度的回复：
 
 1. 将回复保留在你自己的缓冲区中。
-2. 一旦有数据，立即发送第一个数据块。
-3. 随着音频播放，继续发送其余数据，并保持领先数百毫秒。
-4. 如需打断播放，请清空缓冲区并发送 `call.clear_audio`。然后在发送新音频前，启动[新的代际](#mute-camera-toggle-and-interrupt)。
+2. 一旦有了第一块，立即发送。
+3. 随着音频播放，发送其余部分，并保持领先几百毫秒。
+4. 如需打断播放，请清空你的缓冲区并发送 `call.clear_audio`。然后在发送新音频之前，先启动[新的代际](#mute-camera-toggle-and-interrupt)。
 
-守护进程不会上报已播放的内容。对方实际听到了被打断回复的多少内容，需要你根据自己的发送节奏来判断。
+Daemon 不会报告已播放的内容，因此对方实际听到了被打断回复的多少，需要你根据自己的发送节奏来判断。
 
 ## 接收音轨与视频关键帧 \{#receive-tracks-and-video-keyframes}
 
-当 `conferenceAudio` 或 `conferenceVideo` 可用时，会议中的每个参与人都有独立的接收音轨。守护进程不会混合音频音轨。每条音轨都可以带有可选的 `participantId`，用于关联名单中的参与人。音源可能在通话中出现或消失，控制 Socket 与媒体 Socket 都会通过 `track.added`、`track.updated` 和 `track.removed` 消息通知。请按照媒体 Socket 上的事件顺序处理二进制帧：新增事件先于该音源的帧，移除事件则会停止该代际的投递。
+会议中每位参与人都有一条接收音轨，其 `participantId` 将音轨与名单关联。音轨会通过两个 Socket 上的 `track.added` 和 `track.removed` 出现和消失。请按顺序将这些事件应用到二进制帧上。
 
-如果需要远端接收视频音轨的新关键帧（例如本地解码器重置后），请在媒体 Socket 上发送：
+若要请求远端发送者提供新的关键帧（例如解码器重置之后），请在媒体 Socket 上发送：
 
 ```json
 {"type": "video.request_keyframe", "trackId": 65538}
 ```
 
-当远端对等方请求你的外发摄像头流关键帧时，守护进程会在媒体 Socket 上发出：
-
-```json
-{"type": "video.keyframe_requested", "callId": "example-call", "trackId": 65537, "generation": 1}
-```
+当远端对等方请求你的摄像头提供关键帧时，Daemon 会在媒体 Socket 上发送 `video.keyframe_requested`，其中包含 `trackId` 和 `generation`。
 
 ### 停止观看 \{#stop-watching}
 
-观看功能在通话连接时开启。通过 [`call.watch`](/api/calls/#audio-and-video-controls) 将其关闭后，守护进程不再解码或投递新的视频；仍在途中的少量帧可能继续到达。音频、你的摄像头以及音轨列表保持不变。
+通话连接时，观看功能即已开启。通过 [`call.watch`](/api/calls/#video-controls) 将其关闭后，Daemon 不再解码或投递新的视频；已在途中的少量帧仍可能到达。音频、你的摄像头和音轨列表保持不变。
 
 | 通话 | 你不观看时，向对方请求什么 |
 | --- | --- |
-| 单聊 | 更低的码率：在我们的测试中约低 30%。对方仍会继续发送 |
-| 会议 | 守护进程会取消订阅你不再观看的每位参与人。服务端仍可能发送其视频；在两人测试中确实如此 |
+| 单聊 | 更低的码率，在我们的测试中约低 30%。对方仍会继续发送 |
+| 会议 | Daemon 会取消订阅你不观看的每位参与人。服务端仍可能发送他们的视频；在两人测试中确实如此 |
 
-重新开启观看后，会请求一张完整的画面。在它到达之前，不会投递新的帧。
+重新开始观看时会请求完整画面。在它到达之前，不会投递新的帧。
 
-## 静音、摄像头切换与打断 \{#mute-camera-toggle-and-interrupt}
+## 静音、切换摄像头与打断 \{#mute-camera-toggle-and-interrupt}
 
-通过控制 Socket 发送 `call.mute`、`call.camera`、`call.clear_audio`，或（协议版本 4）`call.clear_video`。变更静音或清空音频会发出 `track.updated`，其中包含音频发送音轨的新代际；切换摄像头或清空视频会发出 `track.updated`，其中包含视频发送音轨的新代际和 `active` 标志（`call.clear_video` 保持 `active` 的值不变，并在媒体 Socket 上发出 `video.keyframe_requested`）：
+`call.mute`、`call.camera`、`call.clear_audio` 以及（协议版本 4 上的）`call.clear_video` 都通过控制 Socket 发送。每个成功的命令都会启动新的发送代际，并发出 `track.updated`。`call.clear_video` 保持 `active` 不变，并且还会在媒体 Socket 上发送 `video.keyframe_requested`：
 
 ```json
 {
   "type": "track.updated",
-  "callId": "example-call",
+  "callId": "CALL_ID",
   "track": {
     "media": "video",
     "id": 65537,
     "generation": 2,
     "direction": "send",
-    "format": {
-      "codec": "h265",
-      "mode": "passthrough",
-      "maxWidth": 640,
-      "maxHeight": 480,
-      "maxFps": 15
-    },
+    "format": {"codec": "h265", "mode": "passthrough", "maxWidth": 640, "maxHeight": 480, "maxFps": 15},
     "active": false
   }
 }
 ```
 
-停止旧的生产者；如果新代际为激活状态，则为其发送 `track.start`，然后发送全新的 `WXCM` 帧。旧代际的帧会被丢弃；未来的或未知的音轨 ID 会被拒绝。
+要在变更后恢复，请停止旧的生产者；如果新代际为激活状态，则为其发送 `track.start`，然后发送全新的帧。Daemon 会丢弃旧代际的帧，并拒绝未知的音轨 ID。
 
-## 使用提示 \{#good-to-know}
-
-- 省略 `supportedProtocolVersions` 视为版本 1。Daemon 支持版本 3 和 4；若两者没有重叠，会在以代码 1002 关闭前返回 `protocol.error`。空列表、null 或格式错误的列表均无效。
-- 在发送 `call.clear_video` 或在 `media.attach` 上使用 `mediaSync` 之前，请先检查 `hello.protocolVersion` 是否为 `4`。较旧的 v3 Daemon 遇到未知命令或字段时会关闭 Socket。
-- 只能向版本 3.6.0 或更高版本的守护进程发送 `call.watch`。较旧的守护进程在收到无法识别的命令时会关闭控制 Socket，从而结束通话。
-- 在 `call.ready` 中声明视频编解码器之前，请先检查 `directVideo` / `conferenceVideo` 和 `videoCapabilities`。屏幕共享和单聊升级为会议暂不可用。原生通话目前有 20 分钟的安全时长限制。
-- 视频旋转标志（`0x000c` 掩码）表示顺时针的显示旋转，接收方无需重启守护进程的视频解码器即可旋转解码后的帧。
-- 音频和视频队列溢出时，会保留最近收到的帧。控制端读取过慢时，连接会被关闭。失去控制连接的所有者会触发通话清理。
+<Aside title="使用提示">
+- 在发送 `call.clear_video` 或 `mediaSync` 之前，请检查 `hello.protocolVersion` 是否为 `4`。v3 版 Daemon 遇到它不认识的命令或字段时会关闭 Socket。
+- `flags` 中的旋转位告诉接收方如何旋转解码后的帧，因此解码器无需重启。
+- 当音频或视频到达的速度快于你读取的速度时，Daemon 会保留最新收到的帧。控制端读取过慢时，连接会被断开。
+- 失去拥有该通话的控制连接，会启动通话清理。
+- 与控制 Socket 一样，请忽略媒体 Socket 上你不认识的消息 `type`。
+- Daemon 负责媒体加密。它能容忍对端重复使用接收 Nonce，会过滤重复的数据包，并在外发计数器耗尽时启动新的密钥代际。你的帧不受影响，你也无需处理密钥。
+</Aside>

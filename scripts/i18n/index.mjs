@@ -276,12 +276,22 @@ async function docsLocaleMap() {
   return Object.fromEntries(translatedLocales.map(folder => [folder, locales[folder].lang]));
 }
 
+/**
+ * The generated reference pages (`{ 'reference/cli.mdx': text, … }`) and the test for
+ * their paths. They are built from interfaces/ before each docs build, so they may not
+ * be on disk, but other pages link to them.
+ */
+export async function generatedDocs() {
+  const { generatePages, isGenerated } = await import(pathToFileURL(join(root, 'docs/scripts/generate-reference.mjs')).href);
+  return { pages: generatePages(), isGenerated };
+}
+
 /** The docs pages, including the generated reference pages, which may not be on disk yet. */
 async function readDocsWithGenerated(list, read) {
-  const { generatePages, isGenerated } = await import(pathToFileURL(join(root, 'docs/scripts/generate-reference.mjs')).href);
+  const { pages, isGenerated } = await generatedDocs();
   // Ignore generated pages left on disk by an earlier build; use freshly generated ones.
   const onDisk = Object.entries(readDocs(list, read)).filter(([path]) => !isGenerated(path));
-  return { ...Object.fromEntries(onDisk), ...generatePages() };
+  return { ...Object.fromEntries(onDisk), ...pages };
 }
 
 function readDocs(list, read) {

@@ -3,7 +3,12 @@ import type { Connection } from "./connection.ts";
 import { HubAvatar } from "./avatars.tsx";
 import { t } from "./i18n.ts";
 import { Button } from "./ui.tsx";
-import { groupEnded } from "./group-creation.ts";
+import {
+  groupEnded,
+  isSavedDirectContact,
+  isSavedGroupContact,
+  matchesContactQuery,
+} from "./group-creation.ts";
 import { GroupResult } from "./group-settings.tsx";
 import { pause, readableError } from "./session.ts";
 
@@ -40,16 +45,13 @@ export function NewChat({
     };
   }, []);
   const own = state.accounts.find((item) => item.id === account)?.ownUsername;
-  const contacts = state.contacts.filter(
-    (contact) =>
-      contact.id !== own &&
-      contact.id !== "filehelper" &&
-      !contact.id.endsWith("@chatroom"),
+  const contacts = state.contacts.filter((contact) =>
+    group
+      ? isSavedGroupContact(contact, own)
+      : isSavedDirectContact(contact, own),
   );
   const visible = contacts.filter((contact) =>
-    `${contact.displayName ?? ""} ${contact.username ?? contact.id}`
-      .toLowerCase()
-      .includes(query.toLowerCase()),
+    matchesContactQuery(contact, query),
   );
   const operation = result.receipt?.operation;
   const roomId = (operation?.result as { groupId?: string })?.groupId;

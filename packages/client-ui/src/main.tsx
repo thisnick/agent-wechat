@@ -1,4 +1,4 @@
-import { OmniSearch, FriendRequests, ContactDetails, ContactDetailDialog, contactSelectionKey, useContactRequests, type RequestSelection } from "./contact-requests.tsx";
+import { OmniSearch, FriendRequests, ContactDetails, ContactDetailDialog, contactSelectionKey, useContactRequests, type ContactCardTarget, type RequestSelection } from "./contact-requests.tsx";
 import "./contact-requests.css";
 import { ConversationRow } from "./conversation-row.tsx";
 import { ConversationFilterBar } from "./conversation-filter-bar.tsx";
@@ -1717,16 +1717,30 @@ function Chats({
     });
     focusMessage();
   }
-  function select(id: string, mode: "push" | "replace" = "push") {
+  function select(id: string, mode: "push" | "replace" = "push", keepInfo = true) {
     // Commit the selected composer within the click gesture, including on mobile.
     // History continues loading without delaying focus or stealing it later.
     flushSync(() => {
       setInChat("");
       void session.select(id);
       // The details panel stays open while switching conversations, as it did before routes.
-      router[mode](view.name === "info" ? { name: "info", ...here, thread: id } : chatRoute(id));
+      router[mode](keepInfo && view.name === "info" ? { name: "info", ...here, thread: id } : chatRoute(id));
     });
     focusMessage();
+  }
+  function openContactCard(contact: ContactCardTarget) {
+    const saved = state.contacts.find((row) => row.id === contact.id);
+    if (saved?.relation !== "friend") {
+      const request = requests.items.find(
+        (item) =>
+          item.peerId === contact.id && !item.isContact && item.actionable,
+      );
+      if (request) {
+        setRequestSelection({ request });
+        return;
+      }
+    }
+    setRequestSelection({ contact });
   }
   const unreadCounts = useMemo(() => conversationUnreadCounts(state.threads), [state.threads]);
   const search = query.toLowerCase();
@@ -2517,6 +2531,7 @@ function Chats({
                     threadId={state.selected}
                     name={selectedName}
                     onShareCard={(target) => setShareCardTarget(target)}
+                    onOpenContact={openContactCard}
                     onOpenGroupCallPicker={(callType) =>
                       setGroupCallPicker({
                         groupId: state.selected!,
@@ -2544,7 +2559,7 @@ function Chats({
         />
       )}
       {omniScope!==null && <OmniSearch key={state.account} connection={connection} account={state.account!} initialScope={omniScope} suspended={requestSelection!==null} requests={requests.items} close={()=>setOmniScope(null)} review={setRequestSelection} open={(thread,message)=>{if(message)router.push({name:"message",...here,thread,message});else select(thread);}}/>}
-      {requestSelection && <ContactDetailDialog key={contactSelectionKey(requestSelection)} connection={connection} account={state.account!} review={setRequestSelection} selection={"request" in requestSelection ? { request: requests.items.find(item => item.id === requestSelection.request.id) ?? requestSelection.request } : requestSelection} close={()=>setRequestSelection(null)} changed={()=>{requests.refresh();void session.refresh().catch(()=>{});}} open={select} remove={contact=>setRequestSelection({removeContact:contact})} onShareCard={target=>{setRequestSelection(null);setShareCardTarget(target);}}/>}
+      {requestSelection && <ContactDetailDialog key={contactSelectionKey(requestSelection)} connection={connection} account={state.account!} review={setRequestSelection} selection={"request" in requestSelection ? { request: requests.items.find(item => item.id === requestSelection.request.id) ?? requestSelection.request } : requestSelection} close={()=>setRequestSelection(null)} changed={()=>{requests.refresh();void session.refresh().catch(()=>{});}} open={(id)=>select(id,"push",false)} remove={contact=>setRequestSelection({removeContact:contact})} onShareCard={target=>{setRequestSelection(null);setShareCardTarget(target);}}/>}
       {shareCardTarget && state.account && (
         <ShareContactCardDialog
           connection={connection}
@@ -3088,12 +3103,14 @@ function Details({
   connection,
   threadId,
   name,
+  onOpenContact,
   onOpenGroupCallPicker,
   onShareCard,
 }: {
   connection: Connection;
   threadId: string;
   name: string;
+  onOpenContact: (contact: ContactCardTarget) => void;
   onOpenGroupCallPicker: (callType: "voice" | "video") => void;
   onShareCard?: (target: ShareCardTarget) => void;
 }) {
@@ -3156,6 +3173,7 @@ function Details({
           account={state.account}
           groupId={threadId}
           title={name}
+          onOpenContact={onOpenContact}
         />
       )}
     </aside>

@@ -1,10 +1,97 @@
 import {
   NativeApiError,
+  type NativeContact,
   type NativeGroupCreateRequest,
   type NativeOperation,
   type NativeWeChatClient,
 } from "@agent-wechat/shared";
 import { pause, readableError } from "./session.ts";
+
+const NON_ORDINARY_GROUP_CATEGORIES = new Set([
+  "business",
+  "system",
+  "group",
+  "openim",
+  "openim_customer_service",
+]);
+
+/** Saved contacts that can start a direct conversation from the New chat picker. */
+export function isSavedDirectContact(
+  contact: Pick<NativeContact, "id" | "relation" | "classification">,
+  ownUsername?: string | null,
+): boolean {
+  return (
+    contact.relation === "friend" &&
+    contact.id !== ownUsername &&
+    contact.id !== "filehelper" &&
+    !contact.id.endsWith("@chatroom") &&
+    contact.classification?.category !== "group"
+  );
+}
+
+/** Saved contacts eligible to create or be added to an ordinary group. */
+export function isSavedGroupContact(
+  contact: Pick<
+    NativeContact,
+    "id" | "relation" | "classification" | "privacyUnavailable"
+  >,
+  ownUsername?: string | null,
+): boolean {
+  if (!isSavedDirectContact(contact, ownUsername)) return false;
+  if (contact.id.includes("@")) return false;
+  if (contact.privacyUnavailable === "ordinary_contact_required") return false;
+  if (
+    contact.classification?.category &&
+    NON_ORDINARY_GROUP_CATEGORIES.has(contact.classification.category)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/** Saved contacts eligible to be added to an existing group (excluding current members). */
+export function addableGroupContacts<
+  T extends Pick<
+    NativeContact,
+    "id" | "relation" | "classification" | "privacyUnavailable"
+  >,
+>(
+  contacts: readonly T[],
+  members: readonly { id: string }[],
+  ownUsername?: string | null,
+): T[] {
+  const existing = new Set(members.map((member) => member.id));
+  return contacts.filter(
+    (contact) =>
+      !existing.has(contact.id) && isSavedGroupContact(contact, ownUsername),
+  );
+}
+
+/** Match a contact or group member against a picker search query. */
+export function matchesContactQuery(
+  item: {
+    id: string;
+    username?: string | null;
+    displayName?: string | null;
+    roomDisplayName?: string | null;
+    nickname?: string | null;
+    remark?: string | null;
+    alias?: string | null;
+  },
+  query: string,
+): boolean {
+  const term = query.trim().toLowerCase();
+  if (!term) return true;
+  return [
+    item.roomDisplayName,
+    item.displayName,
+    item.remark,
+    item.nickname,
+    item.alias,
+    item.username,
+    item.id,
+  ].some((part) => typeof part === "string" && part.toLowerCase().includes(term));
+}
 export type GroupAction =
   | { action: "create"; members: string[]; name?: string }
   | { action: "rename"; groupId: string; name: string }

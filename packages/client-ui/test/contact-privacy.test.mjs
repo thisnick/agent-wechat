@@ -5,6 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   contactDetailActions,
+  contactSearchTransition,
   restoreContactChange,
   sameContactPrivacy,
   readContactPrivacyWithPendingRetry,
@@ -379,3 +380,34 @@ for (const sameSession of [true, false]) {
     }
   });
 }
+
+test("contactSearchTransition opens request review for actionable or existing-contact requests and preserves requestUnavailable errors", () => {
+  const actionable = { id: "fr_1", peerId: "p1", actionable: true, isContact: false };
+  const alreadyContact = { id: "fr_2", peerId: "p2", actionable: false, isContact: true };
+  const stale = { id: "fr_3", peerId: "p3", actionable: false, isContact: false };
+  const discoveryWithStale = { displayName: "Alex", recipientRef: "ref-1", request: stale };
+  const discoveryPlain = { displayName: "Alex", recipientRef: "ref-2", request: null };
+
+  assert.deepEqual(
+    contactSearchTransition({ displayName: "Alex", recipientRef: "ref-0", request: actionable }),
+    { request: actionable },
+  );
+  assert.deepEqual(
+    contactSearchTransition({ displayName: "Alex", recipientRef: null, request: actionable }),
+    { request: actionable },
+  );
+  assert.deepEqual(
+    contactSearchTransition({ displayName: "Alex", recipientRef: null, request: alreadyContact }),
+    { request: alreadyContact },
+  );
+  assert.deepEqual(contactSearchTransition(discoveryWithStale), { discovery: discoveryWithStale });
+  assert.equal(
+    contactSearchTransition({ displayName: "Alex", recipientRef: null, request: stale }),
+    null,
+  );
+  assert.deepEqual(contactSearchTransition(discoveryPlain), { discovery: discoveryPlain });
+  assert.equal(
+    contactSearchTransition({ displayName: "Alex", recipientRef: null, request: null }),
+    null,
+  );
+});

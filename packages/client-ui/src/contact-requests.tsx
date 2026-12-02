@@ -30,16 +30,23 @@ import { ComposerHelp } from "./composer-help.tsx";
 import {
   contactDetailActions,
   contactChangeActions,
+  contactSearchTransition,
   restoreContactChange,
   defaultContactPrivacy,
   type ContactChange,
   type ContactPrivacy,
 } from "./contact-privacy.ts";
 import { useContactEditor, type EditField, type SaveState } from "./contact-editor.ts";
+export type ContactCardTarget = {
+  id: string;
+  displayName: string;
+  nickname?: string | null;
+  alias?: string | null;
+};
 export type RequestSelection =
   | { request: NativeContactRequest }
   | { discovery: NativeContactSearch }
-  | { contact: { id: string; displayName: string } }
+  | { contact: ContactCardTarget }
   | { removeContact: { id: string; displayName: string } }
   | { card: { messageId: string; summary: ContactCardSummary } };
 export function contactSelectionKey(selection: RequestSelection) {
@@ -745,6 +752,8 @@ export function ContactDetailDialog({
   const savedContact = resolvedContactId
     ? snap.contacts.find((row) => row.id === resolvedContactId)
     : undefined;
+  const nickname = savedContact?.nickname ?? contact?.nickname ?? null;
+  const alias = savedContact?.alias ?? contact?.alias ?? null;
   const friendId =
     (savedContact?.relation === "friend" ? resolvedContactId : null) ??
     (cardContactId && !savedContact ? cardContactId : null) ??
@@ -816,7 +825,7 @@ export function ContactDetailDialog({
     : undefined;
   const shownRemark = liveRemark !== undefined ? liveRemark : savedContact?.remark;
   const remarkName = liveRemark
-    || (liveRemark === null && savedContact?.remark ? savedContact.nickname : null)
+    || (liveRemark === null && savedContact?.remark ? nickname : null)
     || undefined;
   const name =
     remarkName ||
@@ -904,10 +913,11 @@ export function ContactDetailDialog({
     setError("");
     try {
       const result = await connection.session.client.searchContacts(
-        account, savedContact?.alias || contact.id, abort.signal,
+        account, alias || contact.id, abort.signal,
       );
       if (abort.signal.aborted || connection.session.snapshot().account !== account) return;
-      if (result.recipientRef) review({ discovery: result });
+      const next = contactSearchTransition(result);
+      if (next) review(next);
       else setError(t("contactsUi.requestUnavailable"));
     } catch (error) {
       if (!abort.signal.aborted) setError(error instanceof NativeApiError && error.code === "contact_discovery_rejected"
@@ -1131,7 +1141,7 @@ export function ContactDetailDialog({
   const showPrivacy = !removal && (friendId
     ? !!(editor.snapshot || editor.privacyEdited || editor.loading || editor.readError || editor.status("privacy"))
     : !!(discovery?.recipientRef || showCardAddForm || request?.actionable));
-  const shownAlias = savedContact?.alias ?? cardSummary?.alias ?? null;
+  const shownAlias = alias ?? cardSummary?.alias ?? null;
   return (
     <dialog
       ref={ref}
@@ -1198,8 +1208,8 @@ export function ContactDetailDialog({
               </>
             )}
           </h3>
-          {shownRemark && savedContact?.nickname && savedContact.nickname !== shownRemark && (
-            <p>{t("contactsUi.nicknameValue", { name: savedContact.nickname })}</p>
+          {shownRemark && nickname && nickname !== shownRemark && (
+            <p>{t("contactsUi.nicknameValue", { name: nickname })}</p>
           )}
           {shownAlias && <p>{t("contactsUi.wechatIdValue", { id: shownAlias })}</p>}
           {cardSummary?.region && (

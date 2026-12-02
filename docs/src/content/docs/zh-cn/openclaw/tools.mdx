@@ -1,115 +1,33 @@
 ---
-title: 智能体工具
-description: OpenClaw 智能体可调用的微信工具，以及如何授权访问所有会话。
-sourceHash: "fdb56c03803a"
+title: 智能体可以做什么
+description: OpenClaw 智能体可以使用的微信工具、哪些是可选工具，以及如何授予其访问所有聊天的权限。
+sourceHash: "bc3f536e4103"
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
-除了被动回复消息，智能体还会获得一套针对 **当前会话** 的专属工具。消息历史类工具无法读取其他会话或账号。仅限所有者使用的表情工具可管理已配置账号上的“我的表情”。
+除了回复之外，你的智能体还可以回看所在的聊天、打开他人发送的文件，并发送链接卡片。大多数工具仅适用于 **当前聊天**。可选工具可以访问其他聊天、联系人或通话，需要你手动开启。
 
-| 工具名称 | 功能描述 |
-| --- | --- |
-| `wechat_history` | 获取当前会话更早的历史消息（最新在前） |
-| `wechat_search` | 在当前会话中搜索包含指定关键词的消息 |
-| `wechat_message` | 按 ID 获取单条消息详情 |
-| `wechat_media` | 下载某条消息的图片、文件、视频或语音，并为智能体提供本地文件路径。图片还会直接作为多模态输入呈现给大模型。 |
-| `wechat_send_share` | 发送分享卡片（标题、链接、可选摘要及缩略图） |
-| `wechat_recall` | 撤回你的账号在当前会话中发出的消息 |
-| `wechat_stickers` | 仅限所有者：列出“我的表情”、查看元数据、图片预览、下载原图、准备、添加、调整位置及移除 |
+历史记录和搜索只读取保存在你电脑上的内容。它们不会从微信获取更早的消息，这些工具也都不会把聊天标记为已读。
 
-例如当用户提问“Sam 刚才发的地址是什么？”时，智能体可以调用 `wechat_search` 传入 `{"query": "地址"}`，并对匹配到的照片调用 `wechat_media` 提取图像内容。
+| 智能体可以 | 工具 | 可用性 |
+| --- | --- | --- |
+| 读取本聊天的历史记录 | `wechat_history`、`wechat_search`、`wechat_message` | 开启 |
+| 打开照片、文件、视频或语音 | `wechat_media`（见[语音留言与媒体](/openclaw/media/)） | 开启 |
+| 发送链接卡片 | `wechat_send_share` | 开启 |
+| 撤回它自己发出的消息 | `wechat_recall` | 开启 |
+| 管理你的“我的表情” | `wechat_stickers`（见[表情](/openclaw/stickers/)） | 开启，仅限你作为所有者使用 |
+| 读取群的详情和成员 | `wechat_group_info` | 开启，仅限你作为所有者使用 |
+| 查看或更改你的微信登录状态 | `wechat_login` | 开启，需要 `login` 令牌权限范围 |
+| 查找联系人，以及发送或接受好友申请 | `wechat_contacts`、`wechat_contact_request` | 可选。仅限所有者的私聊 |
+| 拨打或加入语音通话 | `wechat_call` | 可选。需要通话权限 |
+| 读取任何聊天，而不只是本聊天 | `wechat_archive_threads`、`wechat_archive_search`、`wechat_archive_history`、`wechat_archive_message`、`wechat_archive_media` | 可选。授权前关闭 |
 
-## 自定义表情 \{#custom-stickers}
+例如，如果你问“Sam 发的那个地址是什么？”，智能体可以调用 `wechat_search`，参数为 `{"query": "address"}`，然后对匹配的照片调用 `wechat_media`。每个工具的完整参数列表见 [OpenClaw 工具参考](/reference/openclaw-tools/)。
 
-使用 [`wechat_stickers`](../stickers/) 准备执行工作区中的文件、检查实际的图片预览并管理“我的表情”。它支持八种操作：`list`、`get`、`preview`、`download`、`prepare`、`add`、`move` 和 `remove`。浏览官方表情包及管理成员关系可在桌面应用和 CLI 中完成。
+## 授予智能体访问所有聊天的权限 \{#give-the-agent-access-to-all-chats}
 
-## 联系人与好友申请 \{#contacts-and-friend-requests}
-
-可选的 `wechat_contacts` 和 `wechat_contact_request` 工具可用于已配置的账号。请仅将它们授权给面向所有者的智能体，并保留其现有的工具授权：
-
-```json
-{ "tools": { "alsoAllow": ["wechat_contacts", "wechat_contact_request"] } }
-```
-
-这两个工具都要求 OpenClaw 的可信所有者身份，以及当前的**私人所有者会话**，即所有者本人与该智能体之间的单聊。它们不会出现在群聊、定时运行、子智能体或其他人的会话中。模型无法选择其他账号，也无法自行提供所有者标记。OpenClaw 内置的智能体运行时会自行标记所有者私聊。Claude CLI 等 CLI 后端不会把这一信息传给工具，因此插件会检查已保存的会话：必须是一对一私聊、仍然有效，且回复发往所有者。
-
-`wechat_contacts` 支持 `list`、`get`、本地 `find`、精确 ID 的 `lookup`、服务器 `search` 和 `remove`。`wechat_contact_request` 支持 `list`、`get`、`send`、`accept`、删除本地记录的 `delete` 以及操作的 `status`。发送时使用搜索得到的 `recipientRef`；通过和删除时需要已检查的 `expectedVersion`。修改操作需要稳定的 `idempotencyKey`。出现不确定结果后，请查询原始操作，而不是再次发送。
-
-守护进程令牌还需要读取权限 `read` 和修改权限 `admin`。通过好友申请不会改变 OpenClaw 的允许列表或所有者权限。CLI、API 和搜索限制请参阅[联系人与好友申请](/use/contacts/)。
-
-## 语音通话 \{#calling}
-
-可选的 `wechat_call` 工具支持查询通话状态、向允许的联系人发起单聊语音呼叫、发起或加入配置好的语音会议、邀请允许的联系人，或挂断当前插件拥有的通话。使用该工具需要单独的通话权限和已授权的所有者；仅有文字消息收发权限无法使用。
-关于工具授权、凭据配置与对话模型设置，请参考[配置语音通话](../calling/)。
-
-语音通话与智能体工具访问属于不同的独立配置项。将 `wechat_call` 添加到所选智能体的 `tools.alsoAllow` 中，或在需要所有智能体都具备该工具时添加到全局 `tools.alsoAllow` 中。请保留现有已配置的条目：
-
-```json
-{
-  "tools": {
-    "alsoAllow": ["wechat_login", "wechat_call"]
-  }
-}
-```
-
-智能体级别的 `alsoAllow` 会完全覆盖继承的全局列表。在添加智能体级别覆盖时，请将该智能体需要保留的所有全局条目一并复制过来。
-
-修改配置后请重启或重载 Gateway。经过所有者授权的通话协同咨询随后即可使用通话控制功能，无需像普通文字聊天请求那样通过额外的 `outboundToolAllowFrom` 检查。只读通话无法使用该工具。发送目标/群聊白名单、宿主工具限制与授权审批依然生效。在会议通话中，所有者兼邀请者的权限适用于整场通话；混音音频无法确切区分具体是哪位参与者发出了指令。挂断操作会使智能体退出会议，其他参会成员仍可继续通话。
-
-## 指定消息发送目标 \{#choose-a-message-destination}
-
-在使用 OpenClaw 内置的 `message` 工具时，请将 `wx contacts find 姓名` 或 `wx chats find 群名` 返回的联系人或会话 ID 作为 `target`。支持 `wechat:ID` 与 `agent-wechat:ID` 两种格式前缀。若 Daemon 本地已有该确切联系人或单聊会话记录，也支持不带 `wxid_` 前缀的联系人 ID。微信昵称和可修改的微信号不能作为发送目标 ID。
-
-## 引用某条消息 \{#quote-a-message}
-
-使用 OpenClaw 内置的 `message` 工具，并将 `replyTo` 设为历史消息或搜索返回的存储消息 `id`：
-
-```json
-{
-  "action": "send",
-  "channel": "agent-wechat",
-  "target": "CHAT_ID",
-  "message": "好的，就按这个办。",
-  "replyTo": "STORED_MESSAGE_ID"
-}
-```
-
-这会在单聊或群聊中发送一条带引用的文本回复。Hub 节点会自动装填被引用消息的内容，并校验其确实属于当前账号与当前会话。请使用本地存储的消息 ID，而非其 `serverId` 或发送任务 ID。若目标消息不存在、已被撤回或格式不支持，将返回错误。引用回复不支持同时附带附件或群 @ 提醒。
-
-## 让智能体协助处理登录 \{#log-in-through-your-agent}
-
-当微信掉线时，可以通过另一个通道调用 `wechat_login` 工具引导重新上线（需智能体具备相应工具权限）：
-
-1. 调用 `{"action":"status"}` 检查配置的微信账号在线状态。
-2. 调用 `{"action":"start"}` 获取并展示登录二维码。使用手机微信扫码并确认登录。
-3. 调用 `{"action":"wait","timeoutMs":30000}` 等待登录完成。结果将包含操作 ID、状态和 `connected` 标记。
-
-重复调用 `start` 将持续跟随当前登录流。若要强制重新扫码，传入 `force: true` 将使用新二维码而非沿用信任。`disconnect` 断开连接但保留已保存的信任；`logout` 退出登录；`forget` 配合 `confirm: true` 删除本地身份验证凭证，但保留聊天历史。该工具需要令牌具备 `login` [权限范围](/api/tokens/)。
-
-## 仅限所有者查询的群组信息 \{#group-information-for-the-owner}
-
-`wechat_group_info` 用于查看指定群聊及其缓存的群成员单页列表，或使用 `username` 查阅特定成员。它严格要求 OpenClaw 具备受信任的 owner/admin 执行上下文，且 Daemon 令牌具备 `read` 权限。普通群主身份并不自动代表具备此权限。建议仅向私有管理智能体开放此工具；该工具不支持创建群或修改设置。
-
-```json
-{ "groupId": "123456@chatroom", "limit": 50 }
-```
-
-未在本地缓存中确认的成员将被标记为 `unconfirmed`。如需刷新最新数据，请参考 [CLI 或 API](/use/groups/)。本插件未注册任何群修改变更工具。
-
-## 跨会话全局检索工具 \{#reading-all-chats}
-
-系统还提供了 5 个可选的全局工具，可跨越当前微信账号下的 **所有** 会话使用。默认处于关闭状态，除非你显式授权给某个智能体：
-
-| 全局工具名称 | 功能描述 |
-| --- | --- |
-| `wechat_archive_threads` | 列出全部会话及其未读数 |
-| `wechat_archive_search` | 在全部会话或指定会话中搜索消息 |
-| `wechat_archive_history` | 读取任意会话的聊天记录 |
-| `wechat_archive_message` | 跨会话按 ID 读取任意消息 |
-| `wechat_archive_media` | 跨会话下载任意消息的多媒体附件 |
-
-在 `~/.openclaw/openclaw.json` 中按需授权：
+五个存档工具会读取账号上的所有聊天，包括群聊以及从未与你的智能体对话过的人。除非你授权，否则它们是关闭的。请在 `~/.openclaw/openclaw.json` 中授权：
 
 ```json
 {
@@ -123,16 +41,77 @@ import { Aside } from '@astrojs/starlight/components';
 }
 ```
 
-<Aside type="caution" title="全局存档工具拥有最高数据权限">
-获得全局存档工具的智能体能够查阅你整个微信账号的所有聊天内容（无论对话者是谁，包括群聊里的所有人）。请务必仅授权给只有你本人对话的私有智能体。`profile: "full"`、`"*"` 以及 `group:plugins` 同样会授予这些工具，因此请为不应拥有它们的智能体显式配置 `deny`。
+<Aside type="caution" title="存档工具可以看到一切">
+拥有存档工具的智能体可以读取你整个微信账号的内容，无论是谁在与它对话。请只把这些工具授予只有你会与之对话的智能体，并为不应拥有它们的智能体添加明确的 `deny`。`profile: "full"`、`"*"` 和 `group:plugins` 也会授予这些工具。
 </Aside>
 
+## 选择消息目标 \{#choose-a-message-destination}
+
+要使用 OpenClaw 内置的 `message` 工具发送消息，请把 `target` 设为 `wx contacts find NAME` 或 `wx chats find NAME` 返回的联系人或聊天 ID。`wechat:ID` 和 `agent-wechat:ID` 两种写法都可以使用。不接受昵称，也不接受可以更改的微信号。
+
+## 引用消息 \{#quote-a-message}
+
+将 `replyTo` 设为已存消息的 `id`，该 ID 可从历史记录、搜索或消息查询中获取：
+
+```json
+{
+  "action": "send",
+  "channel": "agent-wechat",
+  "target": "CHAT_ID",
+  "message": "Agreed, let's do that.",
+  "replyTo": "STORED_MESSAGE_ID"
+}
+```
+
+这会在单聊或群聊中发送一条引用的文字回复。附件不能与引用回复合用，但群文字回复可以同时带有 @ 提醒。请使用已存消息的 `id`，而不是服务器 ID。已撤回或不可用的消息会返回错误。
+
+## 在群里提及成员 \{#mention-people-in-a-group}
+
+要提及群成员，请在 `message` 工具的 `channelData` 中放入成员 ID：
+
+```json
+{
+  "action": "send",
+  "channel": "agent-wechat",
+  "target": "GROUP_ID",
+  "message": "Please check this",
+  "channelData": {
+    "agent-wechat": { "mentions": { "userIds": ["MEMBER_ID"] } }
+  }
+}
+```
+
+使用 `"mentions": { "all": true }` 可以提及所有人。提及只适用于群文字消息，不适用于单聊、附件、语音或视频。它可以与 `replyTo` 同时使用。
+
+## 通话 \{#calling}
+
+通话有单独的权限。在插件中开启语音，并不会给智能体 `wechat_call` 工具。请将其添加到智能体的 `tools.alsoAllow` 中，并保留其中已有的条目：
+
+```json
+{
+  "tools": {
+    "alsoAllow": ["wechat_login", "wechat_call"]
+  }
+}
+```
+
+智能体级别的 `alsoAllow` 会替换全局列表，因此请复制该智能体应保留的全局条目。修改文件后请重启或重新加载 Gateway。设置步骤见[设置通话](/openclaw/calling/)。
+
+## 联系人 \{#contacts}
+
+`wechat_contacts` 和 `wechat_contact_request` 同样是可选的。它们只在你与智能体的私聊中生效。添加方式与 `wechat_call` 相同。通过好友申请不会改变 OpenClaw 的允许列表或所有者权限。守护进程令牌进行查询需要 `read`，进行修改需要 `admin`。参见[管理联系人](/use/contacts/)。
+
+使用 CLI 后端时，每个人都需要各自的私聊会话：请将 `session.dmScope` 设为 `per-peer`、`per-channel-peer` 或 `per-account-channel-peer`。使用默认值 `main` 时，所有私聊共享同一个会话，插件无法判断该聊天是否只属于你，因此联系人工具会保持不可用。
+
+## 通过智能体登录 \{#log-in-through-your-agent}
+
+如果账号离线，你的智能体可以在另一个聊天中帮你重新登录。令牌需要 `login` 权限范围。步骤如下：
+
+1. 让它检查状态。它会调用 `wechat_login`，参数为 `{"action":"status"}`。
+2. 让它开始登录。它会显示二维码。用手机扫码并确认。
+3. 智能体会等待登录完成，并报告账号是否已连接。
+
 <Aside title="使用提示">
-- **搜索全部基于本地。** 仅检索已保存在本地 Profile 中的记录，绝不向微信发起全量旧历史同步。
-- **文件下载需要时间。** 若资源尚未缓存，`wechat_media` 会启动后台下载并返回 `pending`；稍后再次调用即可取得下载结果。已缓存的媒体在微信的副本过期后仍然可用。
-- **上述所有工具均不会将会话标为已读，** 也不会推进入站游标。
-- **消息发送与撤回** 使用稳定的幂等键，因此响应丢失后的重试绝不会重复发送。结果不确定时将返回 `needs_review`，而不会被自动重试。
-- 在 OpenClaw 精简工具模式下，历史记录、搜索与消息查询可通过 `tool_search` 发现。`wechat_media` 保持直接可调用状态，以便图像能够以图片形式送入大模型。
-- 工具必须搭配对应的 [令牌权限](/api/tokens/)：查询需 `read`，下载需 `media`，分享卡片和撤回需 `send`。
-- **使用 CLI 后端的联系人工具** 需要每个人各自拥有独立的私聊会话（`session.dmScope` 设为 `per-peer`、`per-channel-peer` 或 `per-account-channel-peer`）。使用默认值 `main` 时，所有私聊共享同一会话，插件无法判断该会话是否只属于你。
+- **下载可能需要一些时间。** 如果媒体尚未保存，`wechat_media` 会开始下载并返回 `pending`。稍后再次请求即可获得文件。你已有的媒体在微信的副本过期后仍然可用。
+- **发送和撤回不会重复执行。** 每次发送都使用稳定的键，因此回复丢失后的重试绝不会发送两次。结果不确定时会返回 `needs_review`。
 </Aside>
