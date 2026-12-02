@@ -1,109 +1,162 @@
 ---
-title: Use and manage stickers
-description: Import custom media, arrange Saved and browse or export official packs.
+title: Save and send stickers
+description: Save your own stickers, send Saved or official pack stickers, and export a pack.
 ---
 
-import { Aside } from '@astrojs/starlight/components';
+import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
 
-Open **Stickers** beside the message box. **Saved** holds custom stickers;
-labeled tabs hold added official packs. **All added** includes packs beyond the
-visible tabs. Choosing a sticker stages a removable draft. The regular **Send**
-button sends it.
+Save your own images, GIFs or short videos as stickers, send a sticker in a chat,
+or add and export an official pack.
 
-## Add and arrange Saved
+## Save a sticker
 
-1. Choose **Add stickers**, or drop files into the open tray. Images and GIFs up
-   to 64 MiB and MOV/MP4 videos up to 512 MiB appear in **Add to Saved** for
-   preview and review.
-2. Each file shows its prepared size, file size and length. **Size** makes a
-   sticker smaller: images start at their original size (or 1024 pixels if
-   larger), videos at 240 pixels. The mark near 384 pixels is about the largest
-   size phones show; bigger stickers mainly cost bytes. Videos also have
-   **Smoothness** (frames per second), **Start** and **Length**. The preview
-   updates shortly after you stop moving a control.
-3. Exclude unwanted files, then choose **Add N**.
-   The button shows **Saving…** until the selected items are saved, then the dialog
-   closes and **Saved** shows the refreshed list. If an item fails, the dialog stays
-   open; retrying skips items that already succeeded.
-4. Choose **Edit**, or hold a Saved sticker. Drag to reorder; arrow controls
-   provide keyboard placement. The dragged sticker follows your pointer and a
-   marker shows where it will land. **Escape** cancels a drag. Remove controls
-   delete individual Saved items.
-   **Done** exits editing. Editing does not stage a send.
+Images and GIFs up to 64 MiB and MOV/MP4 videos up to 512 MiB can become Saved
+stickers.
+
+<Tabs syncKey="client">
+<TabItem label="App">
+
+1. Open **Stickers** beside the message box. Choose **Add stickers**, or drop files
+   into the open tray.
+2. In **Add to Saved**, check each file's preview. Use **Size** to make it smaller.
+   Videos also have **Smoothness**, **Start** and **Length**. Phones show stickers
+   up to about 384 pixels, so larger sizes mainly add bytes.
+3. Choose up to 20 files at a time. Uncheck files you don't want, then choose
+   **Add N**. If an item fails, the dialog stays open, and retrying skips items
+   that already saved.
+4. To reorder, open the **Saved** tab, choose **Edit** and drag a sticker. Choose
+   **Done** when finished.
 
 A received sticker's message menu also offers **Save to stickers**.
 
-The equivalent CLI workflow uses paths on the CLI's machine:
+</TabItem>
+<TabItem label="CLI">
+
+Paths are on the machine running `wx`:
 
 ```sh
-wx stickers list
 wx stickers prepare clip.mp4 --start 1 --duration 2 --max-edge 360 --fps 12
 wx stickers preview --prepared PREPARATION_ID --output preview.png
 wx stickers add --prepared PREPARATION_ID
 wx stickers move STICKER_ID --last
-wx stickers download STICKER_ID --output original.gif
-wx stickers remove STICKER_ID
 ```
 
-Images and GIFs keep their size and encoding up to 1024 pixels, the largest
-sticker WeChat saves. A larger file needs `--fit`, which shrinks it to 1024, or
-`--max-edge N` for a smaller longest side. Videos are always converted to a GIF:
-240 pixels and 10 frames per second unless you set `--max-edge` and `--fps` (up
-to 30). Every sticker must stay within 1 MiB, 200 frames and 10 seconds; use
-`--start` and `--duration` to keep part of a longer clip.
+`prepare` waits up to 30 seconds. Add `--detach` to return the job at once, and
+`--json` for machine-readable output.
 
-Preparation returns a job. Its completed result includes an original, preview,
-sampled-frame sheet, dimensions, transformations and expiry. Keep the operation's
-idempotency key if its response is uncertain. Use `--detach` to return a job
-immediately or `--wait SECONDS` to wait. `--json` keeps results machine-readable.
+</TabItem>
+<TabItem label="HTTP API">
 
-## Browse and use official packs
+1. Upload the file with `POST /v1/accounts/{account}/uploads` and keep the returned
+   source ID.
+2. Start preparation with `POST /v1/accounts/{account}/sticker-preparations`, sending
+   `Idempotency-Key`:
 
-Choose **Browse packs** for available packs, or **Added** for the complete account
-list. Pack details show their contents, optional official captions, previews,
-membership and copyable ID. Visible tiles load previews as you scroll. Selecting
-an unadded pack’s sticker previews its animation separately from **Add pack**.
-Recently viewed catalog pages and pack details reopen without another request
-for up to a minute; collection changes invalidate those saved views. Added items
-can stage a sticker; **Remove pack** removes membership
-while preserving chat history.
+   ```json
+   { "sourceId": "SOURCE_ID", "maxEdge": 360, "fps": 12,
+     "trim": { "startMs": 1000, "durationMs": 2000 } }
+   ```
+
+3. Read `GET /v1/accounts/{account}/sticker-preparations/{id}` until the job completes.
+4. Save the result with `POST /v1/accounts/{account}/custom-stickers`, sending
+   `Idempotency-Key`:
+
+   ```json
+   { "source": { "kind": "prepared", "preparationId": "PREPARATION_ID" } }
+   ```
+
+</TabItem>
+</Tabs>
+
+Images and GIFs keep their size up to 1024 pixels. Use `--fit` or `--max-edge` for
+larger sources. Every sticker must stay within 1 MiB, 200 frames and 10 seconds.
+
+## Send a sticker
+
+<Tabs syncKey="client">
+<TabItem label="App">
+
+Choose a sticker from **Saved** or an added pack. It appears as a removable draft
+in the message box. Choose **Send**.
+
+</TabItem>
+<TabItem label="CLI">
 
 ```sh
-wx stickers sync --scope all
-wx stickers packs list
+wx stickers list
+wx stickers send STICKER_ID --to CONTACT_ID
+wx stickers send STICKER_ID --pack PACK_ID --to CONTACT_ID
+```
+
+Omit `--pack` to send from Saved. Add `--idempotency-key` to resend safely after a
+timeout.
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```sh
+curl -X POST "$BASE/v1/accounts/$ACCOUNT/sends" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Idempotency-Key: sticker-1234" \
+  -H "Content-Type: application/json" \
+  -d '{"kind":"sticker","threadId":"CONTACT_OR_CHAT_ID",
+       "source":{"kind":"saved","stickerId":"STICKER_ID"}}'
+```
+
+Use `"kind":"pack"` with a `packId` to send from an added pack.
+
+</TabItem>
+</Tabs>
+
+## Add and remove official packs
+
+<Tabs syncKey="client">
+<TabItem label="App">
+
+Choose **Browse packs**, then **Browse** for available packs or **Added** for your
+list. Open a pack to preview it, then choose **Add pack** or **Remove pack**.
+
+</TabItem>
+<TabItem label="CLI">
+
+```sh
 wx stickers packs browse
 wx stickers packs show PACK_ID
-wx stickers packs items PACK_ID
 wx stickers packs add PACK_ID
-wx stickers packs download PACK_ID --output ./pack
-wx stickers send STICKER_ID --pack PACK_ID --to CONTACT_ID
 wx stickers packs remove PACK_ID
 ```
 
-`packs list` includes every added pack, independently of catalog coverage.
-`packs browse` returns an available-feed page and an optional continuation cursor;
-use `--cursor` for the next page. The feed is not a guaranteed global inventory.
+</TabItem>
+<TabItem label="HTTP API">
 
-`packs download` exports **one selected pack**, with `001.gif`, `002.gif`, … and
-`index.json`. The index records IDs, captions, ordering, checksums, transformations
-and per-item outcomes. Existing GIF bytes are preserved and supported
-alternatives are converted. WXGF originals are available through their media
-links and appear as per-item conversion failures in the GIF export. Export does
-not add membership.
+Add with `PUT /v1/accounts/{account}/sticker-packs/{id}/membership`, and remove with
+`DELETE` on the same path. Both send `Idempotency-Key`.
 
-Resume the same export with `--resume`. The CLI verifies the product, ordered
-identities and existing checksums, preserves completed items and leaves unrelated
-files alone.
+</TabItem>
+</Tabs>
 
-Individual `stickers download` also accepts `--resume`. A matching `.wx-part`
-file and identity record continue through an authenticated byte-range read. The
-CLI verifies the final checksum before installing the output; it preserves a
-partial file after a failed transfer and never overwrites an unrelated output.
+## Export a pack or one sticker
 
-<Aside type="note" title="Good to know">
-Saved captions are optional official metadata, not editable names. Membership and
-media readiness are separate. Free-pack activation does not download its archive.
-Only eligible free packs are supported; purchases and unverified global search
-are excluded. Sticker sends keep verified GIF, PNG, JPEG and WXGF originals in
-their original formats. WXGF previews display one decoded still.
+To export one official pack, run:
+
+```sh
+wx stickers packs download PACK_ID --output ./pack
+```
+
+The folder gets numbered GIFs and an `index.json` with captions, order and checksums.
+Export does not add the pack to your account. To export a single Saved sticker, run
+`wx stickers download STICKER_ID --output original.gif`. Add `--resume` to continue
+an interrupted export.
+
+<Aside title="Good to know">
+- Sends keep verified GIF, PNG, JPEG and WXGF originals in their own format. A WXGF
+  preview shows one decoded still.
+- In a pack export, WXGF originals aren't converted to GIF. They show as per-item
+  conversion failures in the export, and stay available through their media links.
+- Only eligible free packs can be added. Purchases are not supported.
+- Captions are official metadata and can't be edited.
+- Stickers you prepare but don't save can be sent, but they don't join Saved.
+
+For every flag and route, see the [CLI reference](/reference/cli/stickers/) and
+[Stickers API](/api/stickers/).
 </Aside>

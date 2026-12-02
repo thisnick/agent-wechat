@@ -1,0 +1,144 @@
+---
+title: Send messages
+description: Send text, quoted replies, mentions and link cards, and recall a message you sent.
+---
+
+import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
+
+Send messages from the CLI or the HTTP API. Files, images, video and voice notes are on the [attachments page](/use/media/), and stickers are on the [stickers page](/use/stickers/).
+
+## Send text
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx messages send CHAT_ID --text "On my way"
+```
+
+The command waits up to 30 seconds for WeChat to accept the message. Add `--detach` to return right away. If the wait ends first, it exits with code 7 and the send keeps going; check it with `wx messages sends get SEND_ID`. See [exit codes](/reference/cli/#exit-codes).
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -H "Idempotency-Key: order-1234-confirmation" \
+  -d '{"threadId": "filehelper", "text": "Order 1234 confirmed"}' \
+  "$WX/accounts/$ACCOUNT/sends"
+```
+
+Every send needs an `Idempotency-Key`. Reusing a key returns the original send instead of sending twice. Check progress with `GET /sends/{id}`.
+
+</TabItem>
+</Tabs>
+
+## Quote a message
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+1. Copy the `id` and `serverId` of the message you're replying to:
+
+   ```bash
+   wx messages list CHAT_ID --json
+   ```
+
+2. Send the reply with both quote flags:
+
+   ```bash
+   wx messages send CHAT_ID --text "Agreed" \
+     --quote-message-id MESSAGE_ID --quote-server-id SERVER_ID --detach
+   ```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+Copy `id` and `serverId` from `GET /threads/{id}/messages`, then send them in a `quote` object:
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -H "Idempotency-Key: agreed-001" \
+  -d '{"threadId": "filehelper", "text": "Agreed",
+       "quote": {"messageId": "MESSAGE_ID", "serverId": "SERVER_ID"}}' \
+  "$WX/accounts/$ACCOUNT/sends"
+```
+
+The token needs `read` and `send` scope.
+
+</TabItem>
+</Tabs>
+
+The original has to be saved in the same chat. Missing, recalled or mismatched originals are rejected. These kinds can be quoted:
+
+| Original | Can be quoted |
+| --- | --- |
+| Text, image, voice, video, file, sticker or shared link | Yes |
+| Shared contact or static location | Yes, in the saved forms that can be checked |
+| Existing quoted reply | Yes, its own comment is quoted |
+| Forwarded chat history | Yes, its summary only |
+| System messages, upload notices and other cards | No |
+
+## Mention group members
+
+In a group, add `--mention MEMBER_ID` or `--mention-all` to a text message or a quoted reply. Over HTTP, use `mentions` with `userIds` or `all`. Member IDs and the permissions that apply are on the [groups page](/use/groups/#mention-group-members).
+
+```bash
+wx messages send GROUP_ID --text "Meeting moved to 3pm" --mention MEMBER_ID
+```
+
+## Share a link
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx messages send CHAT_ID --share https://example.com/post --title "Worth a read"
+```
+
+Add `--description` for the text under the title, and `--thumbnail-url` for a preview image.
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -H "Idempotency-Key: post-share-001" \
+  -d '{"kind": "share", "threadId": "CHAT_ID", "url": "https://example.com/post", "title": "Worth a read"}' \
+  "$WX/accounts/$ACCOUNT/sends"
+```
+
+</TabItem>
+</Tabs>
+
+The card shows the title you give. Nothing is fetched from the linked page.
+
+## Recall a message
+
+Recall a message you sent. You need its full `id` and `serverId`, which you can get from `wx messages list CHAT_ID --json`.
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx messages recall MESSAGE_ID --server-id SERVER_ID
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -H "Idempotency-Key: recall-001" -d '{"serverId": "SERVER_ID"}' \
+  "$WX/accounts/$ACCOUNT/messages/MESSAGE_ID/recall"
+```
+
+The token needs `send` scope. The request returns `202` with an operation to poll.
+
+</TabItem>
+</Tabs>
+
+<Aside title="Good to know">
+- **A lost response doesn't mean a lost send.** Before sending, `wx` saves a receipt with the idempotency key. If the network drops, look the send up with `wx messages sends lookup --idempotency-key KEY` instead of sending again. Over HTTP, use `GET /sends/by-idempotency-key?key=`. See [Sends and recovery](/how-it-works/sends/).
+- **Quoted replies are experimental.** Server acceptance and how the phone shows them haven't been fully verified. Text is limited to 16 KiB, mention names included. Quoting a media message doesn't guarantee it can be downloaded later.
+</Aside>

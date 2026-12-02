@@ -62,19 +62,9 @@ wx store usage --account ID
 
 It lists the file size, the largest tables and `runtime` key families, and unfinished work that cleanup has to keep.
 
-## Back up
+Backing up is covered in [Back up and maintain](/use/maintain/#back-up).
 
-Stop the daemon (`wx daemon stop`, `systemctl --user stop agent-wechat-native` or `docker compose stop`), then copy the data folder:
-
-```bash
-tar -czf wechat-backup.tgz -C ~ .local/share/agent-wechat
-```
-
-With `--official`, add `xwechat_files .xwechat` to that command. The profile alone would lose queued sends, OpenClaw's progress and recall records; the data folder alone would have no history.
-
-## Change locations
-
-Set `dataDir` in `~/.config/agent-wechat/server/config.toml`, or pass `--data-dir`. See [Configuration](/reference/configuration/).
+Moving the data folder is covered in [Back up and maintain](/use/maintain/#change-where-data-is-kept).
 
 <Aside title="Good to know">
 - **The running daemon reads its owned profile directly.** It reuses read-only database connections and short read transactions. Offline inspection uses private database copies (up to 2 GiB each, 8 GiB in total), so keep `$TMPDIR` on a disk with room, and never point it at the profile.

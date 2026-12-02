@@ -40,7 +40,7 @@ https://github.com/user-attachments/assets/764bc53f-cea2-4b3e-99a1-34fdcb43ec09
 3. Add a WeChat profile and follow the sign-in instructions on your phone.
 
 The app includes the chat interface, native hub, and `wx` CLI. See the
-[desktop guide](https://thisnick.github.io/agent-wechat/setup/desktop/) for
+[desktop guide](https://thisnick.github.io/agent-wechat/start/desktop/) for
 installers, system requirements, connection keys, and networking. Desktop
 packaging and installed-app acceptance vary by platform; check the
 [platform status](RELEASING.md#platform-release-candidate-acceptance) and release notes for the build you use.
@@ -56,7 +56,7 @@ wx serve
 ```
 
 Allow the package's install script so it can download and verify the native
-executable. [Installation alternatives](https://thisnick.github.io/agent-wechat/setup/install/)
+executable. [Installation alternatives](https://thisnick.github.io/agent-wechat/start/install/)
 include pnpm, standalone binaries, and Docker. Install FFmpeg and FFprobe on the
 daemon host for voice/video preparation; the desktop app bundles them.
 
@@ -71,7 +71,7 @@ wx messages list filehelper --limit 5
 ```
 
 Keep the official app closed while the daemon uses that profile. To create a
-separate profile instead, see [Connect your account](https://thisnick.github.io/agent-wechat/setup/connect/).
+separate profile instead, see [Connect your account](https://thisnick.github.io/agent-wechat/start/connect/).
 A new profile does not receive your complete old chat history. With several
 accounts, select one using `--account ID_OR_ALIAS`.
 
@@ -83,9 +83,9 @@ wx messages list CHAT_ID --limit 20
 wx messages media CHAT_ID MESSAGE_ID --output ./saved-image.jpg
 ```
 
-See [CLI examples](https://thisnick.github.io/agent-wechat/use/cli/),
-[API documentation](https://thisnick.github.io/agent-wechat/use/api/), and
-[hosting options](https://thisnick.github.io/agent-wechat/setup/run/).
+See [CLI examples](https://thisnick.github.io/agent-wechat/use/read/) and [sending](https://thisnick.github.io/agent-wechat/use/send/),
+[API documentation](https://thisnick.github.io/agent-wechat/api/overview/), and
+[hosting options](https://thisnick.github.io/agent-wechat/start/run/).
 
 ## WeChat features
 
@@ -95,7 +95,7 @@ See [CLI examples](https://thisnick.github.io/agent-wechat/use/cli/),
 | Messages | Send and receive text, images, videos, files, and voice notes; receive images, videos, files, and stickers from WeCom (Enterprise WeChat) users, including in external groups; recall eligible own messages and display incoming recalls. |
 | Images and video | Preview and download available quality variants, including original images/video; send compressed or full-resolution original images, and normal or original-quality video. |
 | Voice notes | Play received notes, including notes longer than 60 seconds, and send audio as native voice notes. Longer audio can split into multiple notes; playback validation for longer notes remains incomplete. |
-| Calls | Make and answer direct and group voice and video calls in the desktop app and with the [`wx calls` CLI](https://thisnick.github.io/agent-wechat/reference/calls/). The [OpenClaw plugin](https://thisnick.github.io/agent-wechat/openclaw/calling/) can make and answer voice calls after you enable calling in the plugin; it doesn't handle video. |
+| Calls | Make and answer direct and group voice and video calls in the desktop app and with the [`wx calls` CLI](https://thisnick.github.io/agent-wechat/use/calls/). The [OpenClaw plugin](https://thisnick.github.io/agent-wechat/openclaw/calling/) can make and answer voice calls after you enable calling in the plugin; it doesn't handle video. |
 | Rich content | Read embedded quotes, link-card metadata, and forwarded conversations, including large ones that WeChat sends as a separate download. Forwarded bundles become text; their nested attachments remain placeholders. A large bundle that can't be downloaded shows as unavailable. |
 | WeChat Channels | Receive Channels cards with their cover, publisher, description, and length, and download the post's video. |
 | Stickers | Receive stickers, including animated originals. Save images, GIFs, and MOV/MP4 clips as custom stickers; reorder or remove Saved stickers; browse and add eligible free official packs and export a pack as GIFs; send stickers from Saved or added packs. Sends use GIF originals; paid packs are unsupported. |
@@ -149,7 +149,7 @@ Connect an agent to WeChat with the `@agent-wechat/agent-wechat` plugin:
 openclaw plugins install @agent-wechat/agent-wechat
 ```
 
-Then follow [OpenClaw setup](https://thisnick.github.io/agent-wechat/openclaw/setup/)
+Then follow [OpenClaw setup](https://thisnick.github.io/agent-wechat/start/openclaw/)
 to select the account, create a scoped token, and configure who the agent answers.
 DMs and groups are disabled until configured. Replies use the connected account.
 
@@ -174,7 +174,7 @@ account-wide reads, including from other channels, so grant them only to agents
 that should have that access. Media understanding and generation depend on your
 configured models and tools. See [agent tools](https://thisnick.github.io/agent-wechat/openclaw/tools/),
 [access policies](https://thisnick.github.io/agent-wechat/openclaw/access/), and
-[hosting modes](https://thisnick.github.io/agent-wechat/openclaw/modes/).
+[hosting modes](https://thisnick.github.io/agent-wechat/start/openclaw-modes/).
 
 ## How it works
 
@@ -202,11 +202,11 @@ scripts, integrations, and clients. Read the
 for the component boundaries and storage model.
 
 To work without the daemon, use the
-[Rust libraries](https://thisnick.github.io/agent-wechat/reference/rust-libraries/)
+[Rust libraries](https://thisnick.github.io/agent-wechat/api/rust/)
 for the protocol, profiles, and calls, published on crates.io. `wechat-protocol`
 can be built without OpenSSL and for WebAssembly (`wasm32`).
 
-Upgrading an older installation? Follow the [migration guide](https://thisnick.github.io/agent-wechat/setup/migrate/) and retain your profiles and backups.
+Upgrading an older installation? Follow the [migration guide](https://thisnick.github.io/agent-wechat/use/migrate/) and retain your profiles and backups.
 
 ## Related projects
 
@@ -227,7 +227,7 @@ See the [client preview guide](packages/client-ui/README.md) and
 [simulator guide](packages/native-client-rust/crates/wechat-simulator/README.md)
 for prerequisites and scenario controls. To build and test changes, start with
 [AGENTS.md](AGENTS.md) and the
-[build guide](https://thisnick.github.io/agent-wechat/reference/build/).
+[build guide](https://thisnick.github.io/agent-wechat/contribute/build/).
 
 The [demo assets and gallery source](docs/demo/gallery/README.md) include the
 finished video, screenshots, synthetic visual fixtures, and image-generation

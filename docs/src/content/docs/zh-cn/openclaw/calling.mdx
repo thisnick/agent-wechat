@@ -1,7 +1,7 @@
 ---
 title: 配置语音通话
 description: 配置语音通话、对话模式、认证凭据与智能体协同咨询。
-sourceHash: d7a96e6502cb
+sourceHash: "a5b3f58d1195"
 ---
 
 在 `channels.agent-wechat.calls` 下配置通话功能。语音与视频功能默认均为禁用状态。语音通话支持单聊呼叫以及独立配置的群语音会议。
@@ -9,7 +9,7 @@ sourceHash: d7a96e6502cb
 
 ## 连接守护进程 \{#connect-the-daemon}
 
-1. 完成[快速接入](../setup/)并执行 `wx calls status`。对于单聊呼叫，守护进程必须声明 `directAudio: true`；对于群语音会议，必须声明对应的 `conferenceJoin`、`conferenceCreate`、`conferenceInvite` 与 `conferenceAudio` 能力；参见[实时通话](/reference/calls/)。
+1. 完成[快速接入](/start/openclaw/)并执行 `wx calls status`。对于单聊呼叫，守护进程必须声明 `directAudio: true`；对于群语音会议，必须声明对应的 `conferenceJoin`、`conferenceCreate`、`conferenceInvite` 与 `conferenceAudio` 能力；参见[实时通话](/use/calls/)。
 2. 为通道令牌赋予 `calls` 权限作用域（与现有消息收发作用域并列）：
 
    ```bash

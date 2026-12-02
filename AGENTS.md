@@ -12,7 +12,7 @@ This repository provides a standalone native WeChat daemon, Rust CLI and OpenCla
 | `packages/openclaw-extension/` | OpenClaw native hosting, event custody, model handoff and media |
 | `deploy/native/` | Native-only image, Compose and optional user-service examples |
 | `scripts/` | Repository tooling: CI helpers, release scripts, cross-package smoke tests, translation and interface tooling. See `scripts/AGENTS.md` |
-| `docs/` | Public documentation site |
+| `docs/` | Public documentation site. See `docs/AGENTS.md` |
 
 Native routes/contracts live in `packages/native-client-rust/crates/wechat-api/`; run `pnpm generate-types` after exported Rust contract changes. The README is a concise user guide, not an exhaustive API specification. The former UI server, image, container CLI and Wechaty integrations are retired; Git history retains their implementation.
 
@@ -25,7 +25,7 @@ Native routes/contracts live in `packages/native-client-rust/crates/wechat-api/`
 - Preserve existing container data, official profiles and backups unless removal is explicitly requested. Retiring runtime source does not authorize deleting deployed containers, registry tags or volumes.
 - Use one writer per official profile. Stop the official app before takeover; a caller assertion is not proof that an unmanaged app stopped. Do not infer arbitrary official-build or live ARM64 compatibility from synthetic tests.
 - Add a changeset for user-facing behavior or package changes. Documentation-only edits do not need one.
-- UI text lives in `packages/client-ui/locales/en.json` and is shown with `t()`; docs are written in English under `docs/src/content/docs/`. Change only the English: translations, `<lang>.meta.json` and `sourceHash` are maintained by translators and the translation bot (see `docs/src/content/docs/reference/translate.mdx`). Run `pnpm i18n check` after changing UI text or docs.
+- UI text lives in `packages/client-ui/locales/en.json` and is shown with `t()`; docs are written in English under `docs/src/content/docs/`. Change only the English: translations, `<lang>.meta.json` and `sourceHash` are maintained by translators and the translation bot (see `docs/src/content/docs/contribute/translate.mdx`). Run `pnpm i18n check` after changing UI text or docs.
 - Every PR must run `pnpm interfaces` and commit the result; see [Public interfaces](#public-interfaces).
 - For new Rust code in `wechat-protocol` and workspace callers, prefer the pure-Rust crypto backend (`pure-rust-crypto`, `crypto::Curve`, `Ecdh::generate_for`, `Ecdh::from_private_for`, `cbc_encrypt`, `cbc_decrypt`) and async `ProtocolTransport` / `HttpTransport` APIs (`NativeClient::*_async`, `open_push_connection`, `CdnClient::*_async`, `AsyncUploadSource`, `AsyncDownloadSink`, `fetch_*_async`). Do not add new callers or features on the legacy OpenSSL-typed crypto helpers or blocking `std::net` / `reqwest::blocking` backends tracked for retirement in `#701` (SQLCipher in `wechat-profile`/`wechat-store` remains OpenSSL-backed separately). See `packages/native-client-rust/AGENTS.md`.
 - Follow the official client's verified implementation and storage for existing WeChat features. Settled message/contact/group state belongs in the supported official profile; read or derive it there instead of creating a parallel settled-state model in a sidecar. Sidecars may track pending work, raw receipts, deduplication, idempotency and recovery. Keep those operational records separate from canonical state and document why each is needed. An API may derive additional information from existing evidence without persisting a second copy. Treat behavior or retention beyond the official client as a separate proposed feature, state that difference, and obtain user agreement before implementing it. Missing or incomplete analysis is not evidence that extra storage is necessary.
@@ -82,14 +82,7 @@ echo "https://raw.githubusercontent.com/thisnick/agent-wechat/$commit/"
 
 ## Documentation site
 
-`docs/` is for people setting it up, people using it from the CLI, OpenClaw or their own code, and people who want to know how it works. When a change affects users, update the one page that owns the topic; don't append a paragraph to whichever page is nearest.
-
-- Start each page with the task or answer. Use numbered steps and show the command's output. Caveats and edge cases go in a "Good to know" aside at the end.
-- Write plain sentences for a reader who hasn't seen the code. Avoid "explicit", "bounded", "durable", "custody", "projection" and similar internal terms unless the page defines them.
-- Prefer a table, diagram (a `mermaid` code block, rendered at build time) or example over a paragraph.
-- Keep task pages short, roughly 600 words; split a page that grows past that.
-- Internal test evidence, CI scripts and release mechanics belong in `RELEASING.md` or `deploy/native/README.md`, not in the `docs/` site.
-- Moving or renaming a page needs an entry in `moved` in `docs/astro.config.mjs` so old links keep working.
+`docs/` is for people setting it up, people using it from the CLI, OpenClaw or their own code, and people who want to know how it works. Before adding or changing a docs page, read `docs/AGENTS.md`. It lists what each section is for, which page owns each topic, and how much detail goes in. Update the one page that owns the topic; don't add a page for a single feature, and don't hand-write flag, route or config lists that the code generates.
 
 ## Runtime boundaries
 

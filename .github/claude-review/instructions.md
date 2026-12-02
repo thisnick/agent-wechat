@@ -170,8 +170,11 @@ Cover all of these:
   shown to fix the problem; report it as a **Nit** when it is a side remark. If
   measuring isn't possible, the PR should say so and drop the claim.
 - **Docs and text.** Does a user-facing change update the docs page that owns
-  the topic? Is UI text added only to `en.json`? Do docs follow the style in
-  `AGENTS.md`?
+  the topic, as listed in `docs/AGENTS.md`? Flag a new page for a single
+  feature, content in the wrong section (steps in How it works, internal
+  states or protocol detail in Use it), and hand-written flag, route or config
+  lists that the reference generates. Is UI text added only to `en.json`? Do
+  docs follow the style in `docs/AGENTS.md`?
 
 What a failure looks like differs by kind of file:
 

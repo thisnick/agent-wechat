@@ -1,0 +1,47 @@
+---
+title: 桌面应用
+description: 下载桌面应用，扫描二维码登录，并发送第一条消息。
+sourceHash: "245dc00992eb"
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+桌面应用是最快的上手方式。它会在你的电脑上运行自己的本地 Hub，因此无需搭建服务器。
+
+1. **下载适合你平台的应用**，下载地址为 [GitHub Releases](https://github.com/thisnick/agent-wechat/releases)。
+
+   | 平台 | 下载 | 安装 |
+   | --- | --- | --- |
+   | macOS，Apple 芯片 | `.dmg` | 将 AgentWechat 拖入“应用程序”文件夹。 |
+   | Windows，x64 或 ARM64 | 与你的处理器对应的 `-setup.exe` | 为当前用户运行安装程序。 |
+   | Ubuntu 24.04，x64 或 ARM64 | `.deb` | 使用系统的软件包安装程序打开。 |
+
+2. **打开 AgentWechat**，选择 **使用此设备**。
+3. **添加微信账号。** 点击 **添加微信账号**，会出现一个二维码。
+4. **扫描二维码。** 在手机微信中点击 **+**，再点击 **扫一扫**，然后在手机上确认登录。
+5. **发送第一条消息。** 在会话列表中选择一个聊天，在底部输入框中输入内容，然后按 Enter 键发送。按 Shift+Enter 可换行。如果要给不在列表中的人发消息，请先选择 **发起新聊天**。
+
+## 将 wx 连接到应用 \{#connect-wx-to-the-app}
+
+桌面应用把访问密钥保存在系统密钥环中，单独安装的 `wx` 无法读取。要将 `wx` 连接到应用的 Hub：
+
+1. 在应用中打开 **设置**，选择 **导出 CLI 密钥**。应用会保存一个受保护的令牌文件。
+2. 使用该文件注册 Hub。如果你修改过应用的端口，请使用应用显示的地址。
+
+   ```bash
+   wx config servers add desktop --url http://127.0.0.1:6174 --token-file /path/to/exported-key
+   wx --server-name desktop status
+   ```
+
+应用的 **设置** 中还有 **安装 wx**，以及 **为其他设备开启 HTTPS 访问**，可让其他机器访问此 Hub（参见[从其他机器访问](/start/remote/)）。
+
+消息通知和通知声音可在[设置](/use/settings/#notifications)中调整。
+
+<Aside title="注意事项">
+- 选择 **此设备** 期间，本地 Hub 会一直运行，窗口关闭到托盘或菜单栏时也是如此。退出 AgentWechat（或应用崩溃）时，以及选择了其他 Hub 时，它会停止，除非开启了 **设置 → 保持此设备的 Hub 运行**。如果之前的会话留下了仍在运行的 Hub，应用会提供 **停止遗留的 Hub**，它只会停止使用此应用数据和访问密钥的 Hub。
+- 如果应用打开期间本地 Hub 停止或崩溃，它会保持停止，而不会静默重启。选择 **此设备** 时，聊天界面会显示 **故障排查** 链接；**设置 → 故障排查** 会显示它的状态，并可让你启动、重启或停止它。
+- 如果其他 Hub（例如通过 `wx daemon install` 安装的）已占用端口 6174，应用不会去动它。你可以换一个端口，或改为连接那个 Hub。
+- 退出应用不会退出微信登录，也不会删除 Profile。
+- Linux 桌面需要已解锁的 Secret Service 密钥环。
+- 单独安装的 CLI 不会读取桌面应用的密钥环。请按上文使用 **设置 → 导出 CLI 密钥**；`wx tokens create` 需要所有者令牌，而它保存在密钥环中。
+</Aside>

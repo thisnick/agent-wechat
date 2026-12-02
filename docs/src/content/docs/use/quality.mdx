@@ -1,65 +1,48 @@
 ---
 title: Video and image quality
-description: Choose image and video send quality, then download an available copy.
+description: Choose how images and videos are sent, and download a copy of a quality you need.
 ---
 
-import { Aside } from '@astrojs/starlight/components';
+import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
 
-Image sends default to **standard** quality in the desktop and web client, CLI and HTTP API. OpenClaw sends images at **original** quality automatically. Video sends default to normal quality.
+Images send at **standard** quality by default, and videos at **normal** quality. Choose **original** when the recipient needs the full-resolution file. Files are always sent unchanged. For sending files in general, see [Send and download attachments](/use/media/).
 
-## Choose send quality
+## What each choice sends
 
-| Send | Copies offered to the recipient |
+| Send | Copies the recipient can get |
 | --- | --- |
-| Image, `standard` (default) | Compressed `standard` and `thumbnail`; no original |
-| Image, `original` | Full-resolution `original`, plus standard and thumbnail |
-| Video, `normal` (default) | Prepared playback and thumbnail |
-| Video, `original` | Playback and thumbnail, plus unchanged original |
-| File attachment | Unchanged source bytes |
+| Image, `standard` (default) | Compressed standard and thumbnail copies |
+| Image, `original` | Full-resolution original, plus standard and thumbnail |
+| Video, `normal` (default) | Prepared playback copy and thumbnail |
+| Video, `original` | Playback copy and thumbnail, plus the unchanged original |
 
-**Images:** original quality preserves JPEG source bytes. PNG, GIF and WebP sources become JPEGs at full resolution. Generated standard and thumbnail copies start at 640 and 160 pixels on the longest edge; preparation lowers JPEG quality and then dimensions until each fits 65,520 bytes. Small images are not enlarged.
+**Images:** `original` keeps JPEG source bytes. PNG, GIF and WebP sources become full-resolution JPEGs. Generated standard and thumbnail copies start at 640 and 160 pixels on the longest edge, and are reduced until each fits the size WeChat accepts. Small images are never enlarged. Image sources can be up to 26,214,383 bytes; JPEGs up to 64 million pixels and 8,192 pixels per edge, other formats up to 16,777,216 pixels. For larger images or unchanged non-JPEG bytes, send a file attachment.
 
-The image source limit is 26,214,383 bytes. JPEGs allow 64 million pixels and 8,192 pixels per edge; large RGB and grayscale JPEGs use a reduced decode for previews. Other formats allow 16,777,216 pixels. For larger images or unchanged non-JPEG bytes, send a file attachment.
+**Videos:** MOV, MP4, 3GP, 3G2 and MJ2 files up to 512 MiB are accepted. The playback copy uses H.264 at up to 720 pixels and 30 frames per second. Videos are never shortened. Playback copies must fit in 25 MiB, which allows video with audio up to about 29 minutes. Preparation times out after five minutes.
 
-**Videos:** MOV, MP4, 3GP, 3G2 and MJ2 sources allow 512 MiB. Playback uses H.264 Main at up to 720 pixels on the longest edge and 30 fps, with AAC audio when present. Preparation never shortens a video. Container support depends on its codecs.
+## Send
 
-## Send from the desktop or web client
+<Tabs syncKey="client">
+<TabItem label="App">
 
 1. Attach, paste or drop images and videos into the message box.
-2. Check **Original media quality** below the staged files. It applies to every image and video in that message. Files are always sent unchanged.
+2. Turn on **Original media quality** below the staged files. It applies to every image and video in that message.
 3. Select **Send**.
 
-## Send from the CLI
+</TabItem>
+<TabItem label="CLI">
 
-1. Send a compressed image, or include its full-resolution original:
+```bash
+wx messages send filehelper --image ./photo.jpg --image-quality original --wait 3600
+wx messages send filehelper --video ./clip.mp4 --video-quality original --wait 3600
+```
 
-   ```bash
-   wx messages send filehelper --image ./photo.jpg \
-     --idempotency-key photo-standard --wait 3600
-   wx messages send filehelper --image ./photo.jpg --image-quality original \
-     --idempotency-key photo-original --wait 3600
-   ```
+Leave out the quality flag for the default. The job's result shows whether the original was offered; for example, `imagePreparation.originalAdvertised` is `true` for an original image.
 
-2. Choose video quality:
+</TabItem>
+<TabItem label="HTTP API">
 
-   ```bash
-   wx messages send filehelper --video ./clip.mp4 --video-quality normal \
-     --idempotency-key clip-normal --wait 3600
-   wx messages send filehelper --video ./clip.mp4 --video-quality original \
-     --idempotency-key clip-original --wait 3600
-   ```
-
-3. Inspect the returned job with `wx --json jobs get JOB_ID`. Successful sends include these fields:
-
-   ```json
-   {"state":"accepted","result":{"uploadReadbackVerified":true}}
-   ```
-
-   Image jobs also report `imagePreparation.originalAdvertised` and `imagePreparation.sourcePreserved` inside `result`.
-
-## HTTP API and SDK
-
-[Upload a source](/use/media/#http-api-and-sdk), then submit to `POST /sends` with an `Idempotency-Key` header:
+Upload the source as described in [Send and download attachments](/use/media/), then submit it to `POST /v1/accounts/{account}/sends` with an `Idempotency-Key` header:
 
 ```json
 {
@@ -70,43 +53,38 @@ The image source limit is 26,214,383 bytes. JPEGs allow 64 million pixels and 8,
 }
 ```
 
-Omit `imageQuality` for standard images. For videos, use `kind: "video"` and optional `videoQuality: "original"`. The SDK's `sendMedia` accepts the same fields.
+Omit `imageQuality` for standard images. For a video, use `"kind": "video"` with an optional `"videoQuality": "original"`.
 
-Optional `standardSourceId` and `thumbnailSourceId` accept separately uploaded JPEG copies of at most 65,520 bytes. Omitted copies are generated.
-
-## OpenClaw
-
-The regular message tool's `media` field sends images at original quality automatically. JPEGs keep their source bytes; other supported image formats become full-resolution JPEGs. Use `asDocument: true` for unchanged bytes as a file attachment.
-
-For an original video, add:
-
-```json
-{
-  "channelData": {
-    "agent-wechat": { "videoQuality": "original" }
-  }
-}
-```
-
-Set `mediaMaxMb` high enough for the source. Video quality options cannot combine with document mode.
+</TabItem>
+</Tabs>
 
 ## Download a copy
 
-1. Request `best` (the default) or an advertised variant:
+<Tabs syncKey="client">
+<TabItem label="CLI">
 
-   ```bash
-   wx messages media CHAT_ID IMAGE_ID --quality standard --output ./standard.jpg
-   wx messages media CHAT_ID IMAGE_ID --quality original --output ./original.jpg
-   ```
+Request `best` (the default) or a specific copy:
 
-   `--cached-only` prevents downloads. A missing cached copy reports `state: "not_cached"`.
+```bash
+wx messages media CHAT_ID IMAGE_ID --quality standard --output ./standard.jpg
+wx messages media CHAT_ID IMAGE_ID --quality original --output ./original.jpg
+```
 
-2. Check `state` and `actualVariant` in the returned asset. An original request cannot substitute a preview or recover detail removed before sending. For API and SDK download steps, see [Media](/use/media/). In OpenClaw, use `wechat_media` with `quality: "original"` when the message offers one.
+Images offer `thumbnail`, `standard` and `original`. Videos offer `normal` and `original`. Add `--cached-only` to use only a copy the daemon already has. If it doesn't have one, the result reports `state: "not_cached"`.
+
+</TabItem>
+<TabItem label="HTTP API">
+
+Start a download with `POST /v1/accounts/{account}/messages/{id}/media-transfers` and set `quality` in the body. The [media reference](/reference/http/media/) lists the values.
+
+</TabItem>
+</Tabs>
+
+Check `state` and `actualVariant` in the result. An `original` request can't recover detail that was removed before sending.
 
 <Aside title="Good to know">
-- New standard sends have no Original download option. Older saved sends retain the copies they originally offered.
-- Original JPEGs keep embedded metadata, including possible camera and location information. This also applies to OpenClaw image sends.
-- Keep job IDs after timeouts. Changing quality while reusing a send key conflicts; see [Sends and recovery](/how-it-works/sends/).
-- Video playback must fit in 25 MiB, limiting video with audio to about 29 minutes. Preparation times out after five minutes.
-- Download policy affects automatic caching; see [Settings](/use/settings/). Server acceptance and recipient playback are separate checks.
+- **Older sends.** New standard image sends offer no original. Sends made before that keep the copies they originally offered.
+- **Metadata.** Original JPEGs keep their embedded metadata, which can include a camera model and location. This also applies to images sent from OpenClaw.
+- **Changing quality.** Reusing an idempotency key with a different quality is rejected. Use a new key for a different quality. See [Sends and recovery](/how-it-works/sends/).
+- **OpenClaw.** Images sent by the agent use original quality automatically. See [Voice notes and media](/openclaw/media/).
 </Aside>

@@ -1,0 +1,119 @@
+---
+title: HTTP API
+description: Make your first request, then learn how the daemon's /v1 API is organized, how to receive events and how to send safely.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+Everything the `wx` CLI and the OpenClaw plugin do goes through this API, so your own bot, agent plugin or app can do the same. The daemon serves JSON at `http://127.0.0.1:6174/v1`. Every request except `GET /health` needs a bearer token.
+
+## Make your first request
+
+1. Create a token limited to what you need. It is printed once, in the `token` field ([more on scopes](/api/tokens/)):
+
+   ```bash
+   wx tokens create my-bot --accounts '*' --scopes read --scopes send
+   ```
+
+2. Check that the daemon is running. This is the only route that needs no token:
+
+   ```bash
+   export HOST=http://127.0.0.1:6174 TOKEN=...
+   export WX=$HOST/v1
+   curl $HOST/health
+   ```
+
+3. List accounts and pick the `id` of yours:
+
+   ```bash
+   curl -H "Authorization: Bearer $TOKEN" $WX/accounts
+   export ACCOUNT=...
+   ```
+
+4. List chats, then read one chat's messages:
+
+   ```bash
+   curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/threads?limit=2"
+   curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/threads/filehelper/messages?limit=1"
+   ```
+
+   Lists return `items` and a `nextCursor`. Pass it back as `cursor=` with the same query for the next page. An abridged response:
+
+   ```json
+   {
+     "items": [{
+       "id": "filehelper", "kind": "system", "displayName": "File Transfer",
+       "unreadCount": 0, "muted": false, "pinned": false,
+       "lastMessage": { "id": "MESSAGE_ID", "direction": "incoming", "type": 1, "text": "hello" }
+     }],
+     "nextCursor": "OPAQUE_CURSOR"
+   }
+   ```
+
+## How the API is organized
+
+Everything about an account lives under `/v1/accounts/{account}/{resource}` for a collection and `/v1/accounts/{account}/{resource}/{id}` for one item. `{account}` is the daemon's account ID from `GET /v1/accounts`, not a WeChat username. Use standard methods: `GET` to read, `POST` to create, `PATCH` or `PUT` to change, `DELETE` to remove. Each [resource group](/reference/http/) has a reference page listing its routes, scopes and fields.
+
+| Group | What it covers |
+| --- | --- |
+| [accounts](/reference/http/accounts/) | Accounts, their settings and background operations |
+| [auth](/reference/http/auth/) | Signing in, connecting and signing out |
+| [calls](/reference/http/calls/) | Voice and video calls ([guide](/api/calls/)) |
+| [contacts](/reference/http/contacts/) | Saved contacts and their avatars |
+| [events](/reference/http/events/) | The replayable event log and stream |
+| [groups](/reference/http/groups/) | Saved groups, their members and group changes |
+| [media](/reference/http/media/) | Uploads, media assets, downloads and jobs |
+| [messages](/reference/http/messages/) | Saved messages, sending and recall |
+| [stickers](/reference/http/stickers/) | Saved stickers and official packs ([guide](/api/stickers/)) |
+| [system](/reference/http/system/) | Daemon health, status and shutdown |
+| [threads](/reference/http/threads/) | Chats, read state and chat settings |
+| [tokens](/reference/http/tokens/) | API tokens, managed with the owner token ([guide](/api/tokens/)) |
+
+IDs are opaque strings. Server message IDs can exceed JavaScript's safe integer range, so never parse them as numbers.
+
+## Receive messages
+
+Follow the event stream, and fetch each new message when its event arrives:
+
+```bash
+curl -N -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/events/stream?newest=true"
+```
+
+A new message arrives as a `message.committed` event whose `data` holds `messageId` and `threadId`. Fetch it with `GET /messages/{messageId}`. Every event has a `cursor` that only increases.
+
+Other events report changes to saved data. For example, `group.updated` fires when a saved group's name, notification setting, announcement or members change. Re-read the group when it arrives.
+
+- **Start point.** Without a cursor the stream starts at the beginning of the log. Add `?newest=true` to receive only events from now on.
+- **Resume.** After a disconnect or restart, reconnect with `?after=CURSOR` or the standard `Last-Event-ID` header, and the daemon replays what you missed.
+- **Acknowledge.** `POST /consumers/{name}/ack` with `{"cursor": "..."}` records how far a named consumer has processed. An ack never marks a message read.
+- **Expiry.** The daemon keeps about the newest 10,000 events per account. An older cursor returns `410 event_cursor_expired`: restart with `newest=true` and reread the chats you care about.
+
+## Send reliably
+
+Every send needs an `Idempotency-Key` header. Repeat the same key after a timeout and you get the original send back, not a second message:
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -H "Idempotency-Key: order-1234-confirmation" \
+  -d '{"threadId": "filehelper", "text": "Order 1234 confirmed"}' \
+  "$WX/accounts/$ACCOUNT/sends"
+```
+
+The reply is `202` with a send. Poll `GET /sends/{id}`, or look it up by key with `GET /sends/by-idempotency-key?key=...`. Media sends are jobs: stage the bytes with `POST /uploads`, send the source ID, and poll `GET /jobs/{id}`. Other slow work, such as sign-in, returns an operation to poll at `GET /operations/{id}`. Closing your request does not cancel it.
+
+A send in state `needs_review` has an unknown outcome: WeChat may have accepted it. Check the chat; don't resend with a new key. [Sends and recovery](/how-it-works/sends/) explains the states.
+
+## Clients
+
+- **Rust:** the protocol, profile and voice-media crates are described in [Rust libraries](/api/rust/).
+- **OpenAPI:** [`openapi.json`](https://github.com/thisnick/agent-wechat/blob/main/interfaces/http/openapi.json) describes every route and schema; generate a client in any language from it.
+- **Calls** use WebSockets instead: see [Calls API](/api/calls/).
+
+<Aside title="Good to know">
+- The daemon listens on localhost only. For other machines, see [Reach it from other machines](/start/remote/).
+- Reads come from saved data and don't contact WeChat.
+- **Retry with the same idempotency key.** After a timeout or an unclear result from a send or other change, repeat the request with the key you used. A new key can send or apply it twice.
+- **`unknown` doesn't mean a friend or a personal account.** A contact's `relation` is `friend` or `non_contact` when the saved data establishes it, and `unknown` when it can't. A peer's `classification` can be `unknown` or missing. Don't treat either as a friend, personal-account or Official Account signal.
+- **A forwarded chat history can arrive late.** Its card may show up after later messages, and when its body is fetched afterward you get a `message.updated` event. Fetch `GET /messages/{messageId}` again to read the update.
+- A media `state` can be `pending`, `available`, `failed`, `cancelled`, `expired` or `unsupported`. `retryable` says whether asking again can still work: a failed image, voice note or sticker can be requested again. See [Send and download attachments](/use/media/).
+</Aside>

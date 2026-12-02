@@ -1,7 +1,7 @@
 ---
 title: 配置参考
 description: Daemon 服务端配置、OpenClaw 通道设置与环境变量全览。
-sourceHash: 8b842d53c971
+sourceHash: "e8100808b27c"
 ---
 
 ## Daemon 服务端配置 \{#daemon}
@@ -46,7 +46,7 @@ tlsKeyFile = "/srv/secrets/private-key.pem"
 | `dmPolicy`, `allowFrom` | `disabled` | [单聊控制策略](/openclaw/access/#direct-messages) |
 | `groupPolicy`, `groupAllowFrom`, `groups` | `disabled` | [群聊控制策略](/openclaw/access/#groups) |
 | `mediaMaxMb` | `50` | 附件大小上限 (MiB)，同时作用于拉取与外发源文件；外发时仍受 Daemon 各类型的硬性上限约束。参见[附件大小限制](/use/media/)。 |
-| `native.mode` | | `external`（外部模式）或 `managed`（托管模式）。参见[托管与外部模式](/openclaw/modes/)。 |
+| `native.mode` | | `external`（外部模式）或 `managed`（托管模式）。参见[托管与外部模式](/start/openclaw-modes/)。 |
 | `native.accountId` | | 账号 ID（通过 `wx accounts list` 获取） |
 | `native.endpoint` | | Daemon 服务 URL（仅用于外部模式） |
 | `native.executable`, `native.listen`, `native.dataDir`, `native.serverConfig` | | 仅用于托管模式的相关路径与参数 |
@@ -65,7 +65,7 @@ tlsKeyFile = "/srv/secrets/private-key.pem"
 
 ## CLI 客户端配置 \{#cli}
 
-`~/.config/agent-wechat/client.toml` 用于存储通过 `wx config servers add` 添加的服务器列表以及每个服务器的默认账号。CLI 独立读取各服务器配置的令牌文件。`--token-stdin` 支持通过私有管道标准输入传入令牌（适用于单次 HTTP 调用或 `serve`），该标志不可与 `--token-file` 混用。环境变量对应关系参见[全局标志](/reference/cli/#global-flags)。
+`~/.config/agent-wechat/client.toml` 用于存储通过 `wx config servers add` 添加的服务器列表以及每个服务器的默认账号。CLI 独立读取各服务器配置的令牌文件。`--token-stdin` 支持通过私有管道标准输入传入令牌（适用于单次 HTTP 调用或 `serve`），该标志不可与 `--token-file` 混用。环境变量对应关系参见[全局标志](/reference/cli/#flags-for-every-command)。
 
 使用 `wx config servers list` 中展示的名称移除已保存的服务器配置：
 

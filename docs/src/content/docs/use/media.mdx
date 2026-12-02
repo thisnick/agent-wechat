@@ -1,68 +1,49 @@
 ---
 title: Send and download attachments
-description: File, image, video and voice limits, longer sends, and the CLI, API and SDK interfaces.
+description: Send files, images, videos and voice notes, check the limits, and download what you receive.
 ---
 
-import { Aside } from '@astrojs/starlight/components';
+import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
 
-In the desktop or web client, use the attachment button, paste a file or image, or drop files into the message box. Review or remove the staged files, then select **Send** to send your text and each file as separate messages. JPEG, PNG, GIF and WebP files become images; MOV, MP4, 3GP, 3G2 and MJ2 files become videos; other formats become file attachments. The client checks the connected hub's limits; the synthetic preview has a smaller file limit than a native hub.
+Send a file, image, video or voice note from the app, the CLI or the HTTP API. Each file becomes its own message. To choose image or video quality, see [Video and image quality](/use/quality/).
 
-Send attachments through the CLI, HTTP API or OpenClaw. The ordinary-file source limit is **512 MiB (536,870,912 bytes)**. Limits depend on the selected send kind:
+## Send attachments
 
-| Send kind | Maximum source size |
-| --- | --- |
-| Ordinary file | 536,870,912 bytes |
-| Video source | 536,870,912 bytes (512 MiB) |
-| Image or voice | 26,214,383 bytes each (25 MiB minus 17 bytes) |
-| Sticker | Prepared GIFs and available Saved/added-pack references; see [stickers](/use/stickers/) |
+<Tabs syncKey="client">
+<TabItem label="App">
 
-File attachments preserve source bytes. Image sends can resize/re-encode them. Voice sends take WAV, MP3, M4A, AAC, FLAC, Ogg (including `.opus`), WebM, CAF or AMR audio and convert it to a WeChat voice note. See [Video and image quality](/use/quality/) for outgoing preparation and how to request received copies.
+1. Use the attachment button, paste a file or image, or drop files into the message box.
+2. Review the staged files and remove any you don't want.
+3. Select **Send**.
 
-## CLI
+The app sends JPEG, PNG, GIF and WebP files as images, and MOV, MP4, 3GP, 3G2 and MJ2 files as videos. Other files, including audio, are sent as file attachments. To send a voice note, use the CLI or the API.
 
-1. Send a file and allow an hour for upload, download verification and submission:
+</TabItem>
+<TabItem label="CLI">
+
+1. Send a file. Allow up to an hour for upload and verification:
 
    ```bash
    wx messages send filehelper --file ./report.pdf --wait 3600 \
      --idempotency-key report-2026-10
    ```
 
-   `--wait` is in seconds; its default is 30 and attachment jobs allow up to 3,600. `--detach` returns the job immediately.
-
-2. If the wait ends, inspect the returned job:
+2. Send an image, a video, or a voice note from an audio file:
 
    ```bash
-   wx jobs get JOB_ID
+   wx messages send filehelper --image ./photo.jpg --wait 3600
+   wx messages send filehelper --video ./clip.mp4 --wait 3600
+   wx messages send filehelper --voice ./note.mp3 --wait 3600
    ```
 
-   While the daemon verifies the uploaded bytes, the job shows these fields:
+See the [`wx messages send` reference](/reference/cli/messages/) for every flag.
 
-   ```text
-   Phase: readback
-   State: running
-   ```
+</TabItem>
+<TabItem label="HTTP API">
 
-   Keep the job ID and key. Ending the wait leaves the daemon working.
+1. Check the limits the connected daemon accepts with `GET /v1/accounts/{account}/capabilities`. The `mediaSendMaxBytes` object gives a limit for each kind.
 
-## HTTP API and SDK
-
-1. Inspect the connected daemon's limits with `GET /v1/accounts/{account}/capabilities`. The relevant response fields are:
-
-   ```json
-   {
-     "mediaUploadMaxBytes": 536870912,
-     "mediaSendMaxBytes": {
-       "file": 536870912,
-       "image": 26214383,
-       "video": 536870912,
-       "voice": 26214383
-     }
-   }
-   ```
-
-   `mediaUploadMaxBytes` limits staging. Check `mediaSendMaxBytes[kind]` before staging bytes for a particular send.
-
-2. Stage one file, then submit its returned `id` as `sourceId`:
+2. Upload the file, then submit its returned `id` as `sourceId`:
 
    ```bash
    curl -H "Authorization: Bearer $TOKEN" -F 'file=@report.pdf' \
@@ -73,63 +54,87 @@ File attachments preserve source bytes. Image sends can resize/re-encode them. V
      "$WX/accounts/$ACCOUNT/sends"
    ```
 
-   Here, `WX` ends in `/v1`. The send returns HTTP 202 with a job. Poll `GET /jobs/{id}`; allow up to an hour for larger files.
+   `WX` is your API base URL ending in `/v1`. Use `kind` `image`, `video` or `voice` for the other types. The send returns `202` with a job to poll.
 
-   The TypeScript SDK exposes the same workflow:
+The TypeScript SDK's `client.upload` and `client.sendMedia` do the same two steps. See the [HTTP reference](/reference/http/messages/) for the full request.
 
-   ```ts
-   const source = await client.upload(accountId, bytes, "report.pdf");
-   const job = await client.sendMedia(accountId, {
-     threadId: "filehelper", kind: "file", sourceId: source.id,
-     standardSourceId: null, thumbnailSourceId: null,
-     playSeconds: null, durationMs: null,
-   }, "report-2026-10");
-   const progress = await client.job(accountId, job.id);
-   ```
+</TabItem>
+</Tabs>
 
-   SDK uploads accept bytes or a `Blob`; Node’s `openAsBlob` avoids loading the source into memory. `NATIVE_MAX_SOURCE_BYTES`, exported by `@agent-wechat/shared`, is the staging ceiling.
+## Limits
+
+| Kind | Maximum source size |
+| --- | --- |
+| File | 512 MiB (536,870,912 bytes) |
+| Video | 512 MiB |
+| Image | 26,214,383 bytes (25 MiB minus 17 bytes) |
+| Voice note | 26,214,383 bytes |
+
+Voice notes accept WAV, MP3, M4A, AAC, FLAC, Ogg (including `.opus`), WebM, CAF and AMR audio. The daemon converts them to a WeChat voice note. Sticker limits are on the [stickers](/use/stickers/) page.
+
+File attachments keep the source bytes. Image sends may resize or re-encode the image. The app checks the limits of the daemon it is connected to.
+
+Voice and video sends, and some image previews, need FFmpeg and FFprobe on the daemon's machine. The Docker image includes them; see [Choose how to run it](/start/requirements/). Videos are limited by what fits after preparation: see [Video and image quality](/use/quality/#what-each-choice-sends).
+
+## Longer sends
+
+Large files can take a while to upload and verify. A send keeps going after your wait ends.
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+`--wait` is in seconds. The default is 30, and attachment jobs allow up to 3,600. Use `--detach` to return at once. If the wait ends first, inspect the job:
+
+```bash
+wx jobs get JOB_ID
+```
+
+While the daemon checks the uploaded bytes, the output shows `Phase: readback` and `State: running`. Keep the job ID and the idempotency key. Retrying with the same key never sends the file twice.
+
+</TabItem>
+<TabItem label="HTTP API">
+
+Poll the job until it finishes:
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/jobs/JOB_ID"
+```
+
+Allow up to an hour for large files.
+
+</TabItem>
+</Tabs>
 
 ## Download files
 
-Ordinary files and received videos download up to 512 MiB. Files and original video copies must match the size and MD5 in the message. For a normal video, WeChat can select another copy; the daemon checks its returned checksum and size before making it available:
+Files and videos you receive download on demand. Each download is checked against the size and MD5 in the message, and the CLI also checks the SHA-256 before it writes the output.
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
 
 ```bash
 wx messages media filehelper MESSAGE_ID --output ./saved.pdf --wait 3600
 ```
 
-The CLI verifies size and SHA-256 before publishing the output. SDK clients can use `mediaContentStream` with `{ maxBytes: NATIVE_MAX_SOURCE_BYTES }`; the default retrieval bound is 128 MiB. Check the selected asset’s size and SHA-256 when saving the stream.
+`--output` writes a new file and never overwrites an existing one. Use `--cached-only` to use a copy the daemon already has, without starting a download.
 
-A WeChat Channels card lists two assets: its cover (an `image` thumbnail) and the post's video (`video`, `normal`). The video is never downloaded automatically. Request it like any other attachment:
+</TabItem>
+<TabItem label="HTTP API">
 
-```bash
-wx messages media filehelper MESSAGE_ID --quality normal --output ./post.mp4 --wait 600
-```
+Start a download for one attachment of a message with `POST /v1/accounts/{account}/messages/{id}/media-transfers`, then poll the job. Check the file's size and SHA-256 when you save it. The [media reference](/reference/http/media/) lists the fields.
 
-Each request asks WeChat for a fresh copy of the post, so a deleted or private post fails with `channels_post_unavailable`. A downloaded video stays in the daemon's own media files, not in the WeChat profile. If that file is removed, the next request downloads it again.
+</TabItem>
+</Tabs>
 
-## OpenClaw
-
-Set [`channels.agent-wechat.mediaMaxMb`](/reference/configuration/#openclaw) to allow the intended attachment size. For example, `512` permits files up to 512 MiB. The extension applies the smaller of this setting and the selected send kind's limit before staging. Raising it cannot extend the daemon’s per-kind limits.
-
-Ordinary audio is sent as a file; `audioAsVoice` selects voice. Larger ordinary files get up to an hour of job polling. If polling ends, retain the reported job ID and inspect it instead of starting another send.
-
-Use OpenClaw’s `asDocument`/`forceDocument` option to send media as an ordinary file. Video quality options apply only to video sends.
-
-When someone sends a Channels card, the agent gets the post's publisher, description and length, plus the cover image. It downloads the video only by calling `wechat_media` (or `wechat_archive_media`) with the card's message ID; `quality: "thumbnail"` returns the cover instead.
+A WeChat Channels post card has two attachments: a cover image and the post's video. The video downloads only when you ask for it, with `--quality normal` in the CLI, for example `wx messages media filehelper MESSAGE_ID --quality normal --output ./post.mp4`. Each request asks WeChat for a fresh copy, so a deleted or private post fails with `channels_post_unavailable`. A downloaded video stays in the daemon's own media files. If that file is removed, the next request downloads it again.
 
 <Aside title="Good to know">
-- File detection uses the browser's media type first, then the extension when the type is missing or generic. A supported video container can still contain an unsupported codec; export it as MP4 if preparation fails. Some videos cannot be previewed by the browser before sending.
-- Large files and original-quality videos are sent, downloaded and served in small steps, so the daemon's memory use stays about the same whatever the size. While one is sent or downloaded, the daemon keeps a private copy in the system temporary directory (`TMPDIR`), so leave room there for your largest attachment.
-- Video players can seek in a downloaded video. The first seek checks the whole file once; later ones read only the part they ask for.
-- Staged uploads are written to disk as they arrive, so staging does not hold the file in memory. The daemon deletes an upload a day after every send that used it has finished. To delete one sooner, call `DELETE /uploads/{id}`; it returns 409 `upload_in_use` while a send or sticker preparation still needs it.
-- The daemon downloads and checks uploaded bytes before submitting the attachment message. `accepted` confirms WeChat accepted the message; it does not confirm recipient opening.
-- Server-side duplicate-file shortcuts are not supported. Uncertain reservations and sends require review; another send is never started automatically.
-- After a job stops during verification, `wx jobs retry JOB_ID --reuse-completed-upload` can reuse its saved object. This requires proof that submission never started; API clients use `POST /jobs/{id}/retry-completed-upload` with `reuseCompletedUpload: true`; the SDK accepts this option on `retryJob`.
-- Gateway and proxy timeouts also apply. After a lost response, inspect the same key; see [Sends and recovery](/how-it-works/sends/).
-- A normal video whose verified bytes differ from the message metadata can be downloaded through the daemon while its `officialWriteback` remains `blocked`. The official-profile cache keeps its existing identity checks.
-- A received attachment shows `pending` while its download waits or runs; each account downloads two at a time. A download that ends without bytes shows `failed` or `cancelled` with a `reason`. To try a failed image, voice note or sticker again (it reports `retryable: true`), request it again: `wx messages media`, or `POST /messages/{id}/media-transfers`, starts a fresh download. A cancelled download keeps its job; run it again with `wx jobs retry JOB_ID` or `POST /jobs/{id}/retry`. In the desktop and web client, select **Retry**.
-- Unrecognized video responses that differ from the message's size or MD5 stop the download. The job may include `result.cdnDownloadFailure` with advertised and delivered sizes and which checks matched. These diagnostics exclude file bytes and hashes.
-- Files and original videos over 25 MiB are uploaded in blocks whose size WeChat sets, usually 1 MiB. Dropped connections, unreadable replies and server errors that WeChat marks as retryable are retried automatically, up to 8 server errors per upload. If the upload stops during the transfer, the job's `result.cdnUploadFailure` names the request (`apply`, `uploadblock`, `fin` or `complete`), the block number, the attempts for that request, the server errors already retried (`serverRetries`) and a `cause` such as `service_rejected` or `transport`. A server rejection also sets `serviceStage: "large_file_upload"` and its `serviceCode`.
-- When a media or sticker job fails on a protocol, sticker or profile check, `reason` names the specific code and `result.failureCodes` lists the matching codes from the failure chain. Sticker server rejections also record `result.serviceStage` and `result.serviceCode`, and profile errors record `result.profileFailure` with its fixed `code` and, when applicable, the relative `database` name.
-- A sandboxed OpenClaw agent, such as one that runs its shell over SSH, can't open files the media tools download. The tool result says so (`reachableFromSandbox: false`) instead of giving a path. Received attachments still reach a sandbox with the message.
+- **Gateways and proxies.** Their own timeouts also apply. After a lost response, inspect the job for the same idempotency key instead of sending again. See [Sends and recovery](/how-it-works/sends/).
+- **Sent is not opened.** `accepted` means WeChat accepted the message. It doesn't confirm the recipient has opened it.
+- **Temporary space.** While the daemon sends or downloads a large file, it keeps a private copy in `TMPDIR`. Leave room there for your biggest attachment.
+- **Upload cleanup.** The daemon deletes an uploaded source a day after every send that used it has finished. To delete one sooner, call `DELETE /v1/accounts/{account}/uploads/{id}`. It fails with `upload_in_use` while a send still needs it.
+- **File types.** A video container can hold a codec the daemon can't prepare. If a video send fails during preparation, export it as MP4 and try again.
+- **Retries.** After a verification failure, `wx jobs retry JOB_ID --reuse-completed-upload` reuses the uploaded file. Use it only when the message was never submitted. A send with an uncertain result needs review; the daemon never sends it again on its own.
+- **Pending and failed downloads.** A received attachment shows `pending` while its download waits or runs; each account downloads two at a time. A download that ends without bytes shows `failed` or `cancelled`, with a `reason`. To try a failed image, voice note or sticker again (it reports `retryable: true`), request it again with `wx messages media` or `POST /v1/accounts/{account}/messages/{id}/media-transfers`. A cancelled download keeps its job: run `wx jobs retry JOB_ID` or `POST /jobs/{id}/retry`. In the app, select **Retry**.
+- **Automatic downloads.** The account setting `--auto-download-max-mb` controls which files download without you asking. See [Settings](/use/settings/).
 </Aside>

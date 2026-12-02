@@ -1,168 +1,219 @@
 ---
-title: Contacts
-description: Find people, send and accept friend requests, and manage saved contacts.
+title: Find and manage contacts
+description: Find people on WeChat, send and accept friend requests, rename contacts and choose privacy settings.
 ---
 
-import { Aside } from '@astrojs/starlight/components';
+import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
 
-Use the same account for discovery and the resulting friend request. Discovery returns a short-lived `recipientRef`; keep tickets and request history private.
+## Find someone
 
-## List saved contacts
+Search your saved contacts, or look someone up on WeChat by WeChat ID.
+
+<Tabs syncKey="client">
+<TabItem label="App">
+
+Press Command/Ctrl+K to search. Contacts search opens **Friends**. For someone who isn't a contact yet, use **Add someone on WeChat** under the search results.
+
+</TabItem>
+<TabItem label="CLI">
 
 ```bash
-wx contacts list
-wx contacts list --all
+wx contacts find Alice
+wx --json contacts search WECHAT_ID
 ```
 
-The default lists confirmed saved contacts. `--all` includes cached non-contacts and people whose relationship is unknown. Exact contact reads still work for cached people.
+`search` returns a `recipientRef` for the next step. It expires, so use it soon.
 
-## Find and add someone
+</TabItem>
+<TabItem label="HTTP API">
 
-1. Search your saved contacts or discover someone by WeChat ID:
+```http
+POST /v1/accounts/ACCOUNT_ID/search/contacts
+{ "query": "WECHAT_ID" }
+```
 
-   ```bash
-   wx contacts find Alice
-   wx --json contacts search WECHAT_ID
-   ```
+</TabItem>
+</Tabs>
 
-   Server discovery returns `recipientRef`, `displayName` and `expiresAt`. The displayed name is your query. A match does not establish friendship. If `recipientRef` is null, that response cannot send a request. `contactId` identifies an already saved contact.
+A match doesn't mean you're friends. If `recipientRef` is null, you can't send a request with that result.
 
-2. Send a greeting using the returned reference:
+## Send a friend request
 
-   ```bash
-   wx --json contacts requests send RECIPIENT_REF \
-     --message "Hello, it's Alice" --idempotency-key add-alice-1
-   ```
+<Tabs syncKey="client">
+<TabItem label="App">
 
-   The command returns an operation with `kind: "contact_mutation"`. Retain the operation ID and key if the response is lost. Reuse that key to follow the original attempt.
+On the contact card, choose **Add contact**. The app looks them up and shows a greeting and privacy choices. Nothing is sent until you choose **Send request**.
 
-3. List incoming and outgoing history:
+</TabItem>
+<TabItem label="CLI">
 
-   ```bash
-   wx contacts requests list
-   wx contacts requests list --direction incoming --actionable
-   wx --json contacts requests get REQUEST_ID
-   ```
+```bash
+wx --json contacts requests send RECIPIENT_REF \
+  --message "Hello, it's Alice" --idempotency-key add-alice-1
+```
+
+If the response is lost, run the same command again with the same key. The request is then applied only once.
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```http
+POST /v1/accounts/ACCOUNT_ID/contact-requests
+Idempotency-Key: add-alice-1
+
+{ "recipientRef": "RECIPIENT_REF", "message": "Hello, it's Alice" }
+```
+
+The response is an operation. Follow it at `GET /v1/accounts/ACCOUNT_ID/operations/OPERATION_ID`. If you lost the operation ID, look it up by key at `contact-mutations/by-idempotency-key?key=add-alice-1`.
+
+</TabItem>
+</Tabs>
 
 ## Accept or remove
 
-Accept the version you just inspected:
+<Tabs syncKey="client">
+<TabItem label="App">
+
+Friend requests appear in the Contacts sidebar, and the Contacts icon counts incoming requests that need a decision. Choose **Accept request** on a request to accept it.
+
+</TabItem>
+<TabItem label="CLI">
+
+Read the request first. Its `version` is the value to pass as `--expected-version`:
 
 ```bash
+wx contacts requests list --direction incoming --actionable
+wx --json contacts requests get REQUEST_ID
 wx contacts requests accept REQUEST_ID --expected-version VERSION \
   --idempotency-key accept-alice-1
 ```
 
-A changed row returns `stale_contact_request`; read it again before deciding. An accepted server response and a confirmed saved contact are separate states. The contact sync stream confirms membership.
+</TabItem>
+<TabItem label="HTTP API">
 
-Delete a request's entire local conversation, or remove an existing contact:
+```http
+POST /v1/accounts/ACCOUNT_ID/contact-requests/REQUEST_ID/accept
+Idempotency-Key: accept-alice-1
 
-```bash
-wx contacts requests delete REQUEST_ID --expected-version VERSION \
-  --idempotency-key delete-alice-history-1
-wx contacts remove CONTACT_ID --idempotency-key remove-alice-1
+{ "expectedVersion": "VERSION" }
 ```
 
-Deleting local history does not withdraw a sent request or notify the other person of rejection. Removing a contact preserves your chat history; the other person manages their own list.
+</TabItem>
+</Tabs>
 
-## In the app
+If the request changed after you read it, the accept is refused. Read the request again before you decide.
 
-Focus sidebar search or press Command/Ctrl+K. Tabs separate **All**, **Friends**, **Other people**, **Groups** and **Messages**. Contacts search opens Friends; Contacts + opens Other people for adding someone. In All, typing also searches cached people under Other people. Server discovery appears under **Add someone on WeChat**. Friends say Contact; confirmed non-contacts say Not friends yet; unknown membership uses a local-history source label in search.
+To remove a contact, or delete a request's local history:
 
-Each section loads independently and has its own **Load more** control. Message results show their original date and time in your local timezone when available. Choose Message to open the conversation or Details to open the shared contact card.
+<Tabs syncKey="client">
+<TabItem label="App">
 
-Friend requests appears in the Contacts sidebar. The Contacts icon also shows the number of incoming requests needing review while Chats is open. A saved contact or group opens its conversation with Message. Contact rows also expose Details on hover or keyboard focus. See [Privacy](#privacy) for privacy updates.
+Open the contact and choose **Remove contact**. The app asks you to confirm.
 
-The saved-contact list includes only people with stored friendship evidence. A cached person with an unknown relationship can still be messaged or added from their contact card. **Add contact** first looks them up on WeChat, then opens the greeting and privacy choices; it does not send until you choose **Send request**.
+</TabItem>
+<TabItem label="CLI">
 
-## HTTP and Rust
+```bash
+wx contacts remove CONTACT_ID --idempotency-key remove-alice-1
+wx contacts requests delete REQUEST_ID --expected-version VERSION \
+  --idempotency-key delete-alice-history-1
+```
 
-All paths below are relative to `/v1/accounts/ACCOUNT_ID/`:
+</TabItem>
+<TabItem label="HTTP API">
 
-| Method and path | Purpose |
-| --- | --- |
-| `GET contacts` | List confirmed saved contacts; `relation=friend` is the default |
-| `GET contacts?relation=all` | Include all cached people; `unknown` and `non_contact` select those categories |
-| `POST search/contacts` | Discover with `{ "query": "WECHAT_ID" }` |
-| `GET contact-requests` | Page incoming and outgoing history; supports `direction`, `actionable`, `search`, `limit`, `cursor` |
-| `GET contact-requests/ID` | Inspect history and its current `version` |
-| `POST contact-requests` | Send with `recipientRef` and `message` |
-| `POST contact-requests/ID/accept` | Accept with `expectedVersion` |
-| `DELETE contact-requests/ID` | Delete local history with `expectedVersion` |
-| `DELETE contacts/ID` | Remove the saved contact |
-| `GET contact-mutations/by-idempotency-key?key=KEY` | Recover the original operation |
+```http
+DELETE /v1/accounts/ACCOUNT_ID/contacts/CONTACT_ID
+DELETE /v1/accounts/ACCOUNT_ID/contact-requests/REQUEST_ID
+```
 
-Keep `relation` and the search text unchanged when following `nextCursor`; filtering occurs before pagination. The Friends tab uses the saved-friend default; Other people searches the other local relationship categories.
+Both take an `Idempotency-Key` header. The request delete also takes `expectedVersion`.
 
-Reads require `read`; mutations and operation-by-key recovery require `admin`. Every mutation requires `Idempotency-Key`. Follow the returned ID through `GET operations/ID`. An uncertain operation stops at `needs_review`; recovery never resends automatically.
+</TabItem>
+</Tabs>
 
-The protocol crate exposes typed discovery, send, accept and removal operations. The profile crate reads official-format request history and applies staged, version-checked changes. The daemon coordinates credentials, idempotency and sync; applications should use its API when it owns the profile.
-
-<Aside title="Good to know">
-WeChat-ID discovery is verified. The official client advertises phone lookup, but phone formatting and privacy-dependent results have not been verified here. Email and broad nickname directory searches are unsupported. Request sent means a successful send was recorded; it does not prove a request remains pending on the server. Accepting a contact does not grant OpenClaw access.
-</Aside>
-
+Removing a contact keeps your chat history. The other person manages their own list.
 
 ## Rename a contact
 
-Your private name for a contact (WeChat calls it a remark) is shown instead of the name they chose, as `displayName`.
+A remark is your private name for a contact. It replaces the name they chose.
 
-In the app, open the friend's contact card and type in **Remark**. It saves when you stop typing or leave the field, and the heading shows **Saving…**, then **Syncing with WeChat…**, then **Saved**. Empty the field to clear it. From the CLI:
+<Tabs syncKey="client">
+<TabItem label="App">
+
+Open the friend's contact card and type in **Remark**. It saves when you stop typing or leave the field. Empty the field to clear it.
+
+</TabItem>
+<TabItem label="CLI">
 
 ```bash
 wx contacts set CONTACT_ID --remark "Monster"
 wx contacts set CONTACT_ID --clear-remark
 ```
 
-`wx --json contacts get CONTACT_ID` shows `remark` and `displayName`. The new name appears a few seconds after WeChat accepts it; until then the contact has `remarkPending: true`. Change privacy and the name in separate commands.
+</TabItem>
+<TabItem label="HTTP API">
+
+```http
+PATCH /v1/accounts/ACCOUNT_ID/contacts/CONTACT_ID
+Idempotency-Key: rename-monster-1
+
+{ "remark": "Monster", "expectedVersion": "PRIVACY_VERSION" }
+```
+
+`PRIVACY_VERSION` is the contact's `privacyVersion`. Send `null` as the remark to clear it.
+
+</TabItem>
+</Tabs>
+
+The new name can take a few seconds to appear. Until then, the contact shows `remarkPending: true`.
 
 ## Privacy
 
-Use the contact card to choose Chats Only, Hide My Posts and Hide Their Posts. Open it from a contact's Details button, a group member in Conversation details, a search result, or a friend request. Initial settings are submitted with Send request or Accept. For an existing friend, changes save on their own; the Privacy heading shows when a change is saving, saved or needs a retry. Remove contact requires confirmation and preserves chat history.
+Privacy has three options: **Chats Only**, **Hide My Posts** and **Hide Their Posts**. Set them when you send or accept a request, or change them later for a friend. Omitted options default to full access, with both hide options off.
 
-### Change privacy from the CLI
+<Tabs syncKey="client">
+<TabItem label="App">
 
-Read the current settings:
+Open the contact card from a contact's **Details** button, a group member in Conversation details, a search result or a friend request. For an existing friend, each change saves on its own. The **Privacy** heading shows whether the change is saving, saved or needs a retry.
 
-```bash
-wx --json contacts get CONTACT_ID
-```
+</TabItem>
+<TabItem label="CLI">
 
-The response contains `privacy` and `privacyVersion`. Change only the options you specify:
+Change only the options you name:
 
 ```bash
 wx contacts set CONTACT_ID --chats-only true \
   --idempotency-key privacy-alice-1
 ```
 
-Omitted flags retain their current values. Use `--hide-my-posts true|false` and `--hide-their-posts true|false` for the other settings. The command saves its resolved settings before submission. Reusing the same key follows that original edit, even if newer settings exist.
+Use `--hide-my-posts true|false` and `--hide-their-posts true|false` for the other two. To set privacy with a request, add the same flags to `contacts requests send` or `contacts requests accept`.
 
-For a new request or acceptance, the same optional flags select initial privacy. Omitted initial options use the default full-access/off/off settings. Changing to Chats Only retains the hide selections, so changing back can restore them.
+</TabItem>
+<TabItem label="HTTP API">
 
-### Privacy API and Rust
+Send the complete `privacy` object and the contact's current `privacyVersion`:
 
-Reading and refreshing contacts require `read`. Edits require `admin` for the selected account. Paths are relative to `/v1/accounts/ACCOUNT_ID/`.
+```http
+PATCH /v1/accounts/ACCOUNT_ID/contacts/CONTACT_ID
+Idempotency-Key: privacy-alice-1
 
-| Method and path | Purpose |
-| --- | --- |
-| `GET contacts` | List contacts with `privacy` and `privacyVersion` where available. |
-| `GET contacts/CONTACT_ID` | Read a contact with `remark`, `privacy` and `privacyVersion`. `privacyPending` or `remarkPending` is `true` while an earlier change is still settling. |
-| `POST contacts/CONTACT_ID/refresh` | Refresh contact details and privacy together. Poll the returned operation, then read the contact. |
-| `PATCH contacts/CONTACT_ID` | Update `privacy` or `remark` with `expectedVersion` (the contact's `privacyVersion`); requires `Idempotency-Key` |
-
-The PATCH takes either a complete privacy value or a remark, not both:
-
-```json
 {
   "privacy": { "chatsOnly": true, "hideMyPosts": false, "hideTheirPosts": false },
-  "expectedVersion": "PRIVACY_VERSION_FROM_CONTACT"
+  "expectedVersion": "PRIVACY_VERSION"
 }
 ```
 
-```json
-{ "remark": "Monster", "expectedVersion": "PRIVACY_VERSION_FROM_CONTACT" }
-```
+</TabItem>
+</Tabs>
 
-A `null` remark clears it. Other contact fields remain unchanged. A stale version returns `stale_contact_privacy`; read the contact again before deciding on another edit. When a friend has no `privacy` or `privacyVersion`, `privacyUnavailable` says why: `contact_privacy_unresolved` means refresh the contact first, and `ordinary_contact_required` means this kind of contact can't be edited. The returned operation distinguishes server acceptance from confirmation in the saved contact.
+<Aside title="Good to know">
+- If a friend has no `privacyVersion`, refresh the contact first. Some contact types can't be edited.
+- Reusing an idempotency key replays the original edit, even if you have changed the settings since.
+- Discovery works by WeChat ID only. Email and nickname search aren't supported, and phone lookup isn't verified.
+- "Sent" means the request was recorded. It doesn't prove the request is still pending on WeChat.
+- Deleting request history doesn't cancel the request or notify the other person.
+- Accepting a friend doesn't give OpenClaw access to their chats. See [OpenClaw access](/openclaw/access/).
+</Aside>
 
-The Rust protocol crate provides `ContactPrivacySettings`, `contact_remark_request`, request builders and correlated reply decoding. The core crate provides `ContactUpdate` and `update_contact`, coordinating idempotency, account ownership and saved-contact confirmation. In OpenClaw, private owner sessions can see available settings through `wechat_contacts` list, find, and get.
+For every flag, see the [`wx contacts` reference](/reference/cli/contacts/). For every route, see the [contacts HTTP reference](/reference/http/contacts/).

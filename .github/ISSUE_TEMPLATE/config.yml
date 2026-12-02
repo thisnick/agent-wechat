@@ -4,7 +4,7 @@ contact_links:
     url: https://github.com/thisnick/agent-wechat/discussions
     about: Ask how to set up or use agent-wechat.
   - name: Troubleshooting guide
-    url: https://thisnick.github.io/agent-wechat/reference/troubleshooting/
+    url: https://thisnick.github.io/agent-wechat/use/troubleshooting/
     about: Fixes for common install, login, profile, media and OpenClaw problems.
   - name: Documentation
     url: https://thisnick.github.io/agent-wechat/

@@ -5,6 +5,8 @@ on:
     paths:
       - 'packages/**'
       - 'docs/**'
+      # The docs reference pages are generated from these listings.
+      - 'interfaces/**'
       - '.node-version'
       - 'pnpm-lock.yaml'
       - 'package.json'
@@ -101,6 +103,9 @@ jobs:
               - '.github/workflows/desktop.yml'
             docs:
               - 'docs/**'
+              # Generated reference pages read these.
+              - 'interfaces/**'
+              - 'packages/native-client-rust/crates/*/Cargo.toml'
               - 'scripts/i18n/**'
               - '.node-version'
               - 'pnpm-lock.yaml'
