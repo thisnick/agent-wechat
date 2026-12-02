@@ -407,6 +407,29 @@ impl ServerRetries {
         Some(delay)
     }
 
+    /// Evaluate a sibling rejection that was already in flight to the same IP
+    /// before failover without consuming another retry count, charging only any
+    /// additional wait beyond what the wave already accounted for.
+    fn coalesce_sibling(
+        &self,
+        reply: &CdnFields,
+        error: &anyhow::Error,
+        wave_retry_index: u32,
+        wave_delay: Duration,
+    ) -> Option<Duration> {
+        let code = ServiceRejected::find(error)?.code;
+        let delay = server_retry_delay(reply, code, wave_retry_index)?;
+        if delay > wave_delay {
+            let extra_ms = (delay - wave_delay).as_millis() as u64;
+            let waited_ms = self.waited_ms.load(Ordering::Relaxed) + extra_ms;
+            if waited_ms > MAX_SERVER_RETRY_WAIT.as_millis() as u64 {
+                return None;
+            }
+            self.waited_ms.store(waited_ms, Ordering::Relaxed);
+        }
+        Some(delay)
+    }
+
     /// Server errors retried so far.
     fn count(&self) -> u32 {
         self.count.load(Ordering::Relaxed)
@@ -808,6 +831,7 @@ async fn upload_large_file_async(
         offset: u64,
         chunk: Zeroizing<Vec<u8>>,
         seq: u32,
+        dispatch_id: u64,
         path: String,
         body: Vec<u8>,
         ip_index: usize,
@@ -819,6 +843,11 @@ async fn upload_large_file_async(
         job: UploadBlockJob,
         remaining: Duration,
         refresh_on_retry: bool,
+    }
+    struct ServerRetryWave {
+        cutoff_dispatch_id: u64,
+        retry_index: u32,
+        delay: Duration,
     }
 
     let total = validate_large_file_inputs(conf, prepared, task_id)?;
@@ -850,6 +879,8 @@ async fn upload_large_file_async(
         TransportFuture<'_, std::result::Result<CdnFields, PostAttemptError>>,
     > = Vec::new();
     let mut pending: Vec<PendingUploadBlock> = Vec::new();
+    let mut server_retry_waves: BTreeMap<usize, ServerRetryWave> = BTreeMap::new();
+    let mut next_dispatch_id = 0u64;
     let slice = exchange.session.sleep_slice().max(Duration::from_millis(1));
     let filetype = prepared.kind().filetype();
 
@@ -891,6 +922,8 @@ async fn upload_large_file_async(
                     item.job.path = path;
                     item.job.body = body;
                 }
+                next_dispatch_id += 1;
+                item.job.dispatch_id = next_dispatch_id;
                 let ip = exchange.session.ip(item.job.ip_index);
                 let fut = Box::pin(post_cdn_once(
                     exchange.session.http(),
@@ -939,6 +972,8 @@ async fn upload_large_file_async(
             let ip_index = exchange.session.current_ip();
             let close_connection = exchange.session.take_force_close();
             let ip = exchange.session.ip(ip_index);
+            next_dispatch_id += 1;
+            let dispatch_id = next_dispatch_id;
             let fut = Box::pin(post_cdn_once(
                 exchange.session.http(),
                 exchange.session.timeout(),
@@ -953,6 +988,7 @@ async fn upload_large_file_async(
                 offset,
                 chunk,
                 seq,
+                dispatch_id,
                 path,
                 body,
                 ip_index,
@@ -1028,10 +1064,39 @@ async fn upload_large_file_async(
                     match outcome {
                         Ok(reply) => {
                             if let Err(error) = validate_reply(&reply, job.seq, conf.version) {
-                                let Some(delay) = retries.next(&reply, &error) else {
-                                    return Err(step.reply(error, attempts));
+                                let failed_ip = job.ip_index;
+                                let (delay, next_ip) = if let Some(wave) = server_retry_waves
+                                    .get_mut(&failed_ip)
+                                    .filter(|wave| job.dispatch_id <= wave.cutoff_dispatch_id)
+                                {
+                                    let Some(delay) = retries.coalesce_sibling(
+                                        &reply,
+                                        &error,
+                                        wave.retry_index,
+                                        wave.delay,
+                                    ) else {
+                                        return Err(step.reply(error, attempts));
+                                    };
+                                    if delay > wave.delay {
+                                        wave.delay = delay;
+                                    }
+                                    (delay, exchange.session.current_ip())
+                                } else {
+                                    let Some(delay) = retries.next(&reply, &error) else {
+                                        return Err(step.reply(error, attempts));
+                                    };
+                                    let next_ip = exchange.session.switch_endpoint_from(failed_ip);
+                                    server_retry_waves.insert(
+                                        failed_ip,
+                                        ServerRetryWave {
+                                            cutoff_dispatch_id: next_dispatch_id,
+                                            retry_index: retries.count().saturating_sub(1),
+                                            delay,
+                                        },
+                                    );
+                                    (delay, next_ip)
                                 };
-                                job.ip_index = exchange.session.switch_endpoint_from(job.ip_index);
+                                job.ip_index = next_ip;
                                 job.attempt = 0;
                                 job.retried_same_ip = false;
                                 job.close_connection = true;
@@ -3196,6 +3261,282 @@ mod tests {
             http.block1_attempts.load(Ordering::Acquire),
             1,
             "must not resend block 1 after cancellation"
+        );
+    }
+
+    #[tokio::test]
+    async fn async_large_file_upload_coalesces_concurrent_sibling_rejections_per_wave() {
+        use std::sync::{atomic::AtomicU64, Mutex};
+
+        struct AdvancingClock {
+            now_ms: AtomicU64,
+            total_slept_ms: AtomicU64,
+        }
+        impl Clock for AdvancingClock {
+            fn monotonic_ms(&self) -> u64 {
+                self.now_ms.load(Ordering::Acquire)
+            }
+            fn unix_time_ms(&self) -> Result<u64> {
+                Ok(1_700_000_000_000)
+            }
+            fn sleep<'a>(&'a self, duration: Duration) -> TransportFuture<'a, ()> {
+                let ms = duration.as_millis() as u64;
+                self.now_ms.fetch_add(ms, Ordering::AcqRel);
+                self.total_slept_ms.fetch_add(ms, Ordering::AcqRel);
+                Box::pin(std::future::ready(()))
+            }
+        }
+
+        struct WaveRejectState {
+            peer: Peer<'static>,
+            block_rejects: [usize; 4],
+            hosts_by_attempt: Vec<(usize, String)>,
+        }
+        struct WaveRejectHttp {
+            reject_waves: usize,
+            slow_retry_sec: Option<i64>,
+            state: Mutex<WaveRejectState>,
+        }
+        impl HttpTransport for WaveRejectHttp {
+            fn send<'a>(
+                &'a self,
+                request: HttpRequest,
+            ) -> crate::transport::TransportFuture<'a, Result<crate::transport::HttpResponse>>
+            {
+                let outcome = (|| {
+                    let host = request.url.host_str().unwrap().to_owned();
+                    let fields = unpack_cdn(&request.body)?;
+                    let mut state = self.state.lock().unwrap();
+                    if request.url.path().ends_with("/uploadblock") {
+                        let idx = usize::try_from(integer(&fields, "offset")?)? / (1024 * 1024);
+                        if idx < 4 && state.block_rejects[idx] < self.reject_waves {
+                            let wave = state.block_rejects[idx];
+                            state.block_rejects[idx] += 1;
+                            state.hosts_by_attempt.push((idx, host));
+                            let mut reply = if let Some(sec) = self.slow_retry_sec {
+                                let mut r = state.peer.reject(&fields, -5202163, Some(1));
+                                put(&mut r, "retrysec", sec as usize);
+                                r
+                            } else {
+                                state.peer.reject(&fields, -5103202, Some(1))
+                            };
+                            if wave == 2 && self.slow_retry_sec.is_none() {
+                                // Exercise the backoff table on wave 3 (index 2 => 1s)
+                                // by omitting retrysec on a slow-retry code.
+                                reply = state.peer.reject(&fields, -5202163, Some(1));
+                                reply.remove("retrysec");
+                            }
+                            return Ok(crate::transport::HttpResponse {
+                                status: 200,
+                                headers: vec![],
+                                body: pack_cdn(&reply)?,
+                            });
+                        }
+                    }
+                    let reply = state.peer.respond(request.url.path(), &fields)?;
+                    Ok(crate::transport::HttpResponse {
+                        status: 200,
+                        headers: vec![],
+                        body: pack_cdn(&reply)?,
+                    })
+                })();
+                Box::pin(async move { outcome })
+            }
+        }
+
+        let memory = prepared();
+        let mut conf = config();
+        conf.server_ips = vec![
+            Ipv4Addr::new(1, 1, 1, 1),
+            Ipv4Addr::new(8, 8, 8, 8),
+            Ipv4Addr::new(9, 9, 9, 9),
+        ];
+        let cdn = CdnClient::new(conf, Duration::from_secs(5)).unwrap();
+
+        // 1. All 4 concurrent blocks rejected across 8 full waves (including a
+        //    slow-retry wave on wave 3): succeeds because each wave uses 1 retry.
+        let clock = AdvancingClock {
+            now_ms: AtomicU64::new(1000),
+            total_slept_ms: AtomicU64::new(0),
+        };
+        let http = WaveRejectHttp {
+            reject_waves: MAX_SERVER_RETRIES as usize,
+            slow_retry_sec: None,
+            state: Mutex::new(WaveRejectState {
+                peer: Peer::new_pipelined(memory, 1024 * 1024),
+                block_rejects: [0; 4],
+                hosts_by_attempt: Vec::new(),
+            }),
+        };
+        let uploaded = cdn
+            .upload_large_file_with_progress_async(memory, 987654321, &http, &clock, |_, _| Ok(()))
+            .await
+            .unwrap();
+        assert_eq!(uploaded.descriptor.file_id, "completed-object");
+        assert_eq!(
+            clock.total_slept_ms.load(Ordering::Acquire),
+            1000,
+            "wave 3 slow-retry backoff must wait 1s total, not 4s"
+        );
+        // Wave 1 hit 1.1.1.1 and all 4 siblings failed over together to 8.8.8.8 on wave 2.
+        {
+            let state = http.state.lock().unwrap();
+            let hosts = &state.hosts_by_attempt;
+            assert_eq!(
+                hosts
+                    .iter()
+                    .take(4)
+                    .map(|(_, h)| h.as_str())
+                    .collect::<Vec<_>>(),
+                vec!["1.1.1.1", "1.1.1.1", "1.1.1.1", "1.1.1.1"]
+            );
+            assert_eq!(
+                hosts
+                    .iter()
+                    .skip(4)
+                    .take(4)
+                    .map(|(_, h)| h.as_str())
+                    .collect::<Vec<_>>(),
+                vec!["8.8.8.8", "8.8.8.8", "8.8.8.8", "8.8.8.8"]
+            );
+        }
+
+        // 2. A 9th full-wave rejection exhausts MAX_SERVER_RETRIES (8) cleanly.
+        let clock9 = AdvancingClock {
+            now_ms: AtomicU64::new(1000),
+            total_slept_ms: AtomicU64::new(0),
+        };
+        let http9 = WaveRejectHttp {
+            reject_waves: MAX_SERVER_RETRIES as usize + 1,
+            slow_retry_sec: None,
+            state: Mutex::new(WaveRejectState {
+                peer: Peer::new_pipelined(memory, 1024 * 1024),
+                block_rejects: [0; 4],
+                hosts_by_attempt: Vec::new(),
+            }),
+        };
+        let err = cdn
+            .upload_large_file_with_progress_async(
+                memory,
+                987654321,
+                &http9,
+                &clock9,
+                |_, _| Ok(()),
+            )
+            .await
+            .err()
+            .unwrap();
+        let failure = LargeFileUploadFailure::find(&err).unwrap();
+        assert_eq!(failure.phase, "uploadblock");
+        assert_eq!(failure.server_retries, MAX_SERVER_RETRIES);
+        assert_eq!(failure.cause, LargeFileUploadCause::ServiceRejected);
+
+        // 3. Two full waves with retrysec=300s (600s <= 900s) succeed without
+        //    charging 4 * 300s = 1200s against MAX_SERVER_RETRY_WAIT.
+        let clock_slow = AdvancingClock {
+            now_ms: AtomicU64::new(1000),
+            total_slept_ms: AtomicU64::new(0),
+        };
+        let http_slow = WaveRejectHttp {
+            reject_waves: 2,
+            slow_retry_sec: Some(300),
+            state: Mutex::new(WaveRejectState {
+                peer: Peer::new_pipelined(memory, 1024 * 1024),
+                block_rejects: [0; 4],
+                hosts_by_attempt: Vec::new(),
+            }),
+        };
+        let uploaded_slow = cdn
+            .upload_large_file_with_progress_async(
+                memory,
+                987654321,
+                &http_slow,
+                &clock_slow,
+                |_, _| Ok(()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(uploaded_slow.descriptor.file_id, "completed-object");
+        assert_eq!(
+            clock_slow.total_slept_ms.load(Ordering::Acquire),
+            600_000,
+            "two 300s waves must wait 600s wall time, not 2400s"
+        );
+    }
+
+    #[tokio::test]
+    async fn async_large_file_upload_non_retryable_sibling_fails_during_wave() {
+        use std::sync::Mutex;
+
+        struct InstantClock;
+        impl Clock for InstantClock {
+            fn monotonic_ms(&self) -> u64 {
+                1000
+            }
+            fn unix_time_ms(&self) -> Result<u64> {
+                Ok(1_700_000_000_000)
+            }
+        }
+
+        // Block 0 starts a retryable wave (-5103202, isretry=1) on the same IP,
+        // while sibling block 1 gets a non-retryable rejection (-5103015, isretry=0).
+        // Block 1 must still fail immediately instead of riding block 0's wave.
+        struct MixedSiblingHttp(Mutex<Peer<'static>>);
+        impl HttpTransport for MixedSiblingHttp {
+            fn send<'a>(
+                &'a self,
+                request: HttpRequest,
+            ) -> crate::transport::TransportFuture<'a, Result<crate::transport::HttpResponse>>
+            {
+                let outcome = (|| {
+                    let fields = unpack_cdn(&request.body)?;
+                    let mut peer = self.0.lock().unwrap();
+                    let body = if request.url.path().ends_with("/uploadblock") {
+                        match integer(&fields, "offset")? {
+                            0 => pack_cdn(&peer.reject(&fields, -5103202, Some(1)))?,
+                            0x10_0000 => pack_cdn(&peer.reject(&fields, -5103015, Some(0)))?,
+                            _ => pack_cdn(&peer.respond(request.url.path(), &fields)?)?,
+                        }
+                    } else {
+                        pack_cdn(&peer.respond(request.url.path(), &fields)?)?
+                    };
+                    Ok(crate::transport::HttpResponse {
+                        status: 200,
+                        headers: vec![],
+                        body,
+                    })
+                })();
+                Box::pin(async move { outcome })
+            }
+        }
+
+        let memory = prepared();
+        let cdn = CdnClient::new(config(), Duration::from_secs(5)).unwrap();
+        let http = MixedSiblingHttp(Mutex::new(Peer::new_pipelined(memory, 1024 * 1024)));
+        let err = cdn
+            .upload_large_file_with_progress_async(
+                memory,
+                987654321,
+                &http,
+                &InstantClock,
+                |_, _| Ok(()),
+            )
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(
+            ServiceRejected::find(&err),
+            Some(&ServiceRejected::new(Service::LargeFileUpload, -5103015))
+        );
+        assert_eq!(
+            LargeFileUploadFailure::find(&err),
+            Some(&LargeFileUploadFailure {
+                phase: "uploadblock",
+                block: Some(1),
+                attempts: 1,
+                server_retries: 1,
+                cause: LargeFileUploadCause::ServiceRejected,
+            })
         );
     }
 }
