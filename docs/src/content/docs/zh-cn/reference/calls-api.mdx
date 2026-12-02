@@ -1,7 +1,7 @@
 ---
 title: 通话 API
 description: 通话快照，以及完整的客户端与服务端 JSON 载荷示例。
-sourceHash: "25d95e87401b"
+sourceHash: "8b85a54c9183"
 ---
 
 通话的命令与事件通过控制 WebSocket 收发。拥有所有权的控制连接可以附加独立的[二进制 `WXCM` v3 媒体 Socket](../calls-media/)。
@@ -15,7 +15,7 @@ sourceHash: "25d95e87401b"
 | --- | --- | --- |
 | GET | `/v1/accounts/{account}/calls/current` | JSON 快照 |
 | POST | `/v1/accounts/{account}/calls/tickets` | 一次性 WebSocket 票据（`socket`：`control` 或 `media`；`media` 需附带 `callId`） |
-| WebSocket | `/v1/accounts/{account}/calls/socket` | JSON 控制消息（协议版本 3） |
+| WebSocket | `/v1/accounts/{account}/calls/socket` | JSON 控制消息（协议版本 3 或 4） |
 | WebSocket | `/v1/accounts/{account}/calls/{callId}/media` | JSON 音轨生命周期消息，以及二进制 `WXCM` v3 音视频帧 |
 
 ```bash
@@ -143,16 +143,16 @@ curl -sS -H "Authorization: Bearer $TOKEN" \
 打开控制 Socket 后五秒内，声明支持的协议版本：
 
 ```json
-{"type": "call.hello", "supportedProtocolVersions": [3]}
+{"type": "call.hello", "supportedProtocolVersions": [3, 4]}
 ```
 
-等待服务端的 `hello`，并在发送命令前检查 `protocolVersion`。守护进程只支持版本 3。省略声明时视为版本 1，且不会回退到旧版本。版本不匹配时，服务端会先返回以下消息，然后以 WebSocket 代码 1002 关闭连接：
+等待服务端的 `hello`，并在发送命令前检查 `protocolVersion`。守护进程支持版本 3 和 4，并选择双方都支持的最高版本。版本 4 增加了 `call.clear_video`，以及在 `media.attach` 上可选启用的 `shared_clock` 媒体同步；版本 3 的客户端无需修改即可继续使用。省略声明时视为版本 1。版本不匹配时，服务端会先返回以下消息，然后以 WebSocket 代码 1002 关闭连接：
 
 ```json
-{"type":"protocol.error","code":"unsupported_protocol_version","clientVersions":[2],"serverVersions":[3]}
+{"type":"protocol.error","code":"unsupported_protocol_version","clientVersions":[2],"serverVersions":[3,4]}
 ```
 
-版本列表为空、为 null、有重复项或格式错误时，返回 `invalid_protocol_version`。CLI、共享 SDK 和 OpenClaw 插件都声明版本 3，并拒绝不支持的服务端。媒体连接单独协商版本。
+版本列表为空、为 null、有重复项或格式错误时，返回 `invalid_protocol_version`。CLI、共享 SDK 和 OpenClaw 插件声明 `[3, 4]`，并在连接 v3 守护进程时对仅 v4 可用的命令加以限制。媒体连接单独协商版本。
 
 ## 客户端消息 \{#client-messages}
 
@@ -317,6 +317,16 @@ curl -sS -H "Authorization: Bearer $TOKEN" \
 }
 ```
 
+在协议版本 4 或更高版本上，发送 `call.clear_video` 可以丢弃排队中的外发视频，同时不会关闭对方看到的摄像头。守护进程会推进视频发送音轨的代际，发出 `track.updated`，通过 `video.keyframe_requested` 请求编码器提供新的关键帧，并在发送新帧前等待带参数集的关键帧：
+
+```json
+{
+  "type": "call.clear_video",
+  "requestId": "clear-video-1",
+  "callId": "example-call"
+}
+```
+
 当没有人观看对方的视频时（例如你的通话窗口被隐藏时），发送 `enabled` 为 `false` 的 `call.watch`；有人重新观看时，发送 `true`：
 
 ```json
@@ -343,7 +353,7 @@ curl -sS -H "Authorization: Bearer $TOKEN" \
 ```json
 {
   "type": "hello",
-  "protocolVersion": 3,
+  "protocolVersion": 4,
   "clientId": "example-client",
   "conferenceInvitations": [{
     "invitationId": "invitation-example",
@@ -695,7 +705,7 @@ curl -sS -H "Authorization: Bearer $TOKEN" \
 
 ### 轨道代际与错误 \{#track-generations-and-errors}
 
-`call.clear_audio`、`call.mute` 或 `call.camera` 成功后，受影响的发送音轨会推进代际：
+`call.clear_audio`、`call.clear_video`、`call.mute` 或 `call.camera` 成功后，受影响的发送音轨会推进代际：
 
 ```json
 {
