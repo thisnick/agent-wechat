@@ -5,117 +5,85 @@ description: How text, media, quotes, forwarded chats, link cards and recalls co
 
 import { Aside } from '@astrojs/starlight/components';
 
+WeChat has many kinds of message. The daemon handles each one in one of three ways: it stores it as readable text, makes its media downloadable, or marks it unsupported. OpenClaw only passes the agent what the daemon can read.
+
 | WeChat message | What you get | In OpenClaw |
 | --- | --- | --- |
-| Text | `body` | Message text |
-| Image | Downloadable image, best quality available | Shown to the model |
-| File (PDF, etc.) | Downloadable file | Attached file |
-| Video | Downloadable MP4 | Attached video |
-| Voice | Automatically cached audio | Transcript if configured; otherwise the attached audio |
-| Animated sticker | Original sticker bytes | Image |
-| Quote reply | Comment in `body`, plus the quote embedded in the reply | Comment and a labeled quote |
-| Forwarded chat | Readable list of who said what | Same text |
-| Link card (article, music, video) | Title, description, URL, source, optional thumbnail | Card text and thumbnail |
-| Static location | `location` coordinates, supplied name/address and readable `body` | Location text |
-| Contact card (42, 66, 67) | Typed `summary` (`kind: "contact_card"`) with card kind, display name, organization or verification flags, plus plain-text `body` | Read-only in history tools and quotes; does not start a turn |
-| Location-sharing notice (49/17) | Typed `summary` (`kind: "location_sharing"`) and supplied title text | Passive notice; does not join sharing |
-| File-upload notice (49/74) | Typed `summary` (`kind: "file_upload"`) and supplied filename | Passive notice; does not start a turn |
-| Group announcement (49/87) | Typed `summary` (`kind: "group_announcement"`) and plain announcement text | Announcement text |
-| Call record (50) | Typed `summary` (`kind: "call"`) with voice/video media, server display text or outcome and duration, plus plain-text `body` | Read-only in history tools; does not start a turn |
-| Note (49/24) | Typed `summary` (`kind: "note"`) with title and excerpt, plus plain-text `body` | Note text |
-| Mini Program (49/33, 36) | Typed `summary` (`kind: "mini_program"`) with app name, title and description, plus plain-text `body` | Passive Mini Program summary |
-| Channels Live (49/63) | Typed `summary` (`kind: "channels_live"`) with host and stream title, plus plain-text `body` | Passive Channels Live summary |
-| Transfer (49/2000) | Typed `summary` (`kind: "transfer"`) with status, amount text and memo, plus plain-text `body` | Read-only in history tools and quotes; does not start a turn or accept/reject |
-| Red Packet & Split Bill (49/2001) | Typed `summary` (`kind: "red_packet"` or `"split_bill"`) with greeting/title, status or involvement, plus plain-text `body` | Read-only in history tools and quotes; does not start a turn or open |
-| Plain system notice | Supplied text without a message author | Not a new agent turn |
-| Recalled message | `[Message recalled]` | Removed from pending work |
+| Text | The message text | Message text |
+| Image | A downloadable image, at the best quality available | Shown to the model |
+| File (PDF and others) | A downloadable file | Attached file |
+| Video | A downloadable MP4 | Attached video |
+| Voice | Audio, downloaded and prepared automatically | Transcript if configured, otherwise the audio |
+| Animated sticker | The original sticker, with its animation | Image |
+| Quote reply | Your reply's text, plus the quoted message | Reply text and a labeled quote |
+| Forwarded chat | A readable list of who said what | Same text |
+| Link card (article, music, video) | Title, description, link, source and thumbnail when available | Card text and thumbnail |
+| Static location | Coordinates, name and address when shared, and a readable description | Location text |
+| Live location notice | The sender's title for the share | A notice only. It doesn't start live tracking |
+| Contact card | Card type (person, Official Account, WeCom), display name, and organization or verification when present | Read-only text. Doesn't start a turn |
+| Call record | Voice or video, the outcome and the duration | Read-only text. Doesn't start a turn |
+| Note | Title and excerpt | Note text |
+| Mini Program | App name, title and description | A passive summary |
+| Channels live | Host and stream title | A passive summary |
+| Transfer | Status, amount and memo | Read-only text. Doesn't start a turn, and can't accept or reject |
+| Red packet or split bill | Greeting or title, and status or your involvement | Read-only text. Doesn't start a turn, and can't open it |
+| System notice | The notice text, with no author | Not a new agent turn |
+| Recalled message | "[Message recalled]" | Removed from pending work |
 | Anything else | Marked unsupported | Not sent to the agent |
 
-## Transfer and red packet status
+API clients get these kinds as a typed `summary` on the message, with a plain-text `body`. The fields are in the [HTTP API reference](/reference/http/messages/).
 
-When WeChat reports that a transfer or red packet expired, or a transfer's receipt or refund arrives, the daemon saves the new status where the official app keeps it, beside the message. The message's `summary.status` changes, and so does a transfer's `body`. Clients get a `message.updated` event.
+## Transfers and red packets
 
-Notices WeChat sends about a transfer appear as system notices in the chat. The payer gets one when the transfer expires. The receiver gets one notice that changes over time: a reminder to accept the transfer, a reminder two hours before it expires, and then that it expired. WeChat sends these under one message ID, so the notice keeps its place in the chat and its text is replaced. The official Linux app keeps the first text instead.
+When WeChat reports that a transfer or red packet expired, or a transfer's receipt or refund arrives, the daemon updates the message's status in the account's profile, where the official app keeps it. A transfer's text changes with it. Clients get a `message.updated` event.
+
+WeChat also sends system notices about a transfer. The payer gets one when it expires. The receiver gets a single notice that changes over time: a reminder to accept, a reminder two hours before it expires, then that it expired. The chat keeps one entry and replaces its text. The official Linux app keeps the first text instead.
 
 The daemon never asks WeChat for a status and never marks a payment expired from the clock. Until an update arrives, a transfer stays `pending` and a red packet stays `unknown`. WeChat may not send red packet updates at all.
 
-## Text emoji
+## Text and emoji
 
-The desktop and web apps display recognized WeChat face aliases, such as
-`[微笑]` and `[Lol]`, as Unicode emoji. Some faces use approximate equivalents;
-their appearance depends on your device. Desktop notifications use the same
-mapping. Unknown aliases and existing Unicode emoji stay unchanged, and URLs
-keep their spelling. Sending, copying, search and API responses retain the
-original message text.
+The apps show recognized WeChat face names, such as `[Lol]`, as emoji. Sending, copying, search and the API keep the original text.
 
 ## Locations
 
-Static pins expose `location.latitude`,
-`longitude`, optional `name`, `address`, `scale`, `mapType` and `poiId`, plus a
-readable `body`. The coordinate system is reported as `unknown`; coordinates
-are not converted and no map service is contacted automatically. The desktop app shows a
-location card with two Google Maps actions: **Search place** uses its name/address
-and shared coordinates as search context, while **View pin** opens the shared
-coordinates directly. Search results are not restricted to a strict boundary.
-Coordinates can also be copied; no coordinate conversion is applied. OpenClaw applies the usual sender and group-mention rules.
-
-Location-sharing notices display the sender's supplied title. They do not start
-or join live tracking. Map thumbnails are not downloaded.
+A static location pin keeps the coordinates as they were sent. They are not converted to another coordinate system, and no map service is contacted automatically.
 
 ## Voice notes
 
-The `wx` daemon automatically downloads newly received voice notes and prepares
-playable audio. This runs without an open browser or OpenClaw session. Downloads
-use the normal media jobs, resume after a daemon restart, and pause while the
-account is disconnected. Cancelled or failed jobs can be inspected through the
-media API; they are not silently resubmitted. Local repair does not download new
-media.
+New voice notes are downloaded and prepared for playback in the background, without an open app or OpenClaw session. A download interrupted by a restart resumes afterwards. A failed download is not retried silently. You can inspect it and decide what to do.
 
 ## Quotes
 
-Incoming quotes use only the content carried inside the reply delivered by WeChat's server protocol. Read the reply with `GET /messages/{id}` or the usual message-list routes: its `body` is the current comment and `quote` contains the referenced server ID, sender, type, parsed text and media availability. Shared article, music and video cards include `quote.embeddedLink` with the same title, description, URL and source fields as an ordinary link. OpenClaw renders text and link-card details from these fields. A stored original never replaces the quoted excerpt. Local recall checks still suppress recalled content.
+A quote reply carries the quoted message inside the reply itself, as WeChat delivers it. The daemon shows that copy, not the stored original. This means you see what the sender saw, even if the original isn't stored locally. Images and link thumbnails in the quote can be downloaded. Quoted voice, video and files show the comment and a summary, with an unavailable attachment status, because their files aren't pulled from the original.
 
-When supplied, `quote.senderName` is the author's display name carried inside the reply.
+Recalled content is still hidden in quotes when the original is recalled locally.
 
-Images, supported stickers and link thumbnails can be downloaded using metadata embedded in the quote. The desktop and web apps show compact link cards and small image or sticker previews; clicking a quote jumps to its message. Missing or expired media stays visible as a status alongside the comment. Quoted voice, video and files keep the comment and any supported summary, with an unavailable attachment status; their actual attachments aren't retrieved from a stored original.
+## Stickers and forwarded chats
 
-An embedded quote can be displayed even when the original isn't stored locally. Media retrieval uses the parent reply ID. To send your own quoted reply, use the normal send endpoint with the stored target's message ID and server ID. See [Send quoted replies](/use/cli/#quoted-replies).
-
-## Shared stickers
-
-Ordinary stickers (type 47) and supported shared stickers (application subtype 8) use the same download and image validation path. Animated originals keep their animation. Shared-sticker thumbnails can be displayed while the original downloads; originals follow the account's automatic download limit. Unsupported source or encryption forms remain unavailable.
-
-## Forwarded chats
-
-A forwarded chat bundle becomes plain text: each sender and message, with nested bundles indented. Images and files inside the bundle appear as placeholders and aren't downloaded.
+Ordinary and shared stickers use the same download and image check. Animated originals keep their animation. A forwarded chat becomes plain text, with each sender and message in order. Images and files inside it appear as placeholders and are not downloaded.
 
 ## Link cards
 
-| Received form | Display and limits |
+| Received form | What you see |
 | --- | --- |
-| Shared text (subtype 1) | Plain text; whole HTTP(S) URLs are clickable. |
-| WeChat Channels (51) | Cover, description, publisher and length. The video downloads only when you open it or ask for it, then plays and saves like a received video. |
-| File-upload notice (74) | Filename notice; no claim about current progress or final availability. Does not start OpenClaw model work. |
-| Group announcement (87) | Plain announcement text. |
+| Shared text | Plain text. Web links are clickable. |
+| WeChat Channels video | Cover, description, publisher and length. The video downloads when you open or request it. |
+| File-upload notice | The file name. It doesn't say whether the upload finished. It doesn't start an agent turn. |
+| Group announcement | The announcement text. |
 
-Shared text, Channels cards and announcements can be quoted and recalled.
-Received quotes of upload notices can be displayed, but upload notices cannot
-be selected as reply targets. Quote previews use the text carried in the reply.
-
-You can send one with `wx messages send --share URL --title ...` or the `wechat_send_share` tool. You supply the title, description and thumbnail URL; nothing is fetched from the page.
+Shared text, Channels cards and announcements can be quoted and recalled. You can send a link card yourself, but you supply the title, description and thumbnail. The daemon doesn't fetch the page. See [Share a link](/use/send/#share-a-link).
 
 ## Recalls
 
-When someone recalls a message, the daemon replaces its stored body with a recall notice, keeping its ID and position. Its media can no longer be fetched (HTTP 410), even if cached. You can recall your own messages with `wx messages recall` or the `wechat_recall` tool; WeChat decides whether a message is still recallable.
+When someone recalls a message, the daemon replaces its stored text with a recall notice and keeps the message's place in the chat. Its media can't be fetched any more, even if a copy was cached. You can recall your own messages, but WeChat decides whether a given message is still recallable.
 
-The API keeps `body` as `[Message recalled]` and reads `recall.replacementText` from the saved notice when available. It derives the original message's `senderId` and `direction` from the original row or existing sync and accepted-send receipts, without storing a second author record. Missing or conflicting evidence leaves those fields `null`. The recall event identifies the affected message; retrieve it for the current details.
-
-For supported official message search indexes, recall also removes the original entry and its search terms. Unrelated entries stay in place. An unfamiliar index layout leaves local cleanup pending for inspection.
+For the chat's search index, recall removes the original entry and its search terms. Other entries stay. If the index layout isn't one the daemon knows, the cleanup waits for you to inspect it.
 
 <Aside title="Good to know">
-- **Attachments reach OpenClaw as attached files, not as paths in the message text.** OpenClaw lists them for the agent and copies them into a sandboxed agent's workspace (OpenClaw copies files up to 50 MB).
-- **Some images use WeChat's WXGF format.** The original is kept, and a JPEG still is created with FFmpeg for viewing. Animation isn't preserved in the still.
+- **Attachments reach OpenClaw as files, not as paths in the message text.** OpenClaw copies files up to 50 MB into a sandboxed agent's workspace.
+- **Some images use WeChat's WXGF format.** The original is kept, and a JPEG still is made for viewing. The still doesn't keep the animation.
 - **Raw XML is never returned** as message content or as an attachment.
-- **A recall doesn't erase everything.** Cached files, backups and anything the agent already saw are kept. It's not secure deletion.
-- Link-card sends and thumbnails are new and not yet confirmed against how recipients' phones display them.
+- **A recall doesn't erase everything.** Cached files, backups and anything an agent has already read are kept. Recall is not secure deletion.
+- **Link cards you send are new.** They haven't been confirmed against how recipients' phones display them.
 </Aside>

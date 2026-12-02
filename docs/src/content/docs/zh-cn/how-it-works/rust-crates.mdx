@@ -1,7 +1,7 @@
 ---
 title: Rust Crate 架构
 description: Rust Crate 的职责、依赖关系及客户端适配器。
-sourceHash: 20042d5ab35a
+sourceHash: "b2a37ea36f17"
 ---
 
 Rust 工作区将微信底层传输、官方 Profile 访问、账号编排以及客户端适配器分离开来。五个库公开发布；守护进程、CLI 以及其余运行时 Crate 保持内部使用。
@@ -51,7 +51,7 @@ flowchart TD
 
 `wechat-calls` 中的通话准入模块决定由哪个控制器负责某次呼叫尝试，并判断请求是新的、重复的还是过期的。Core 使用的是同一套状态机。未决的呼叫提交会一直占用该账号的通话槽位，直至清理完成；单纯的超时并不构成再次发出邀请的依据。
 
-权威的聊天数据始终保存在官方 Profile 中。通话操作记录不会另建历史数据库。通话会话直接使用 protocol Crate 的编解码器以及账号拥有的传输层。[可复用的 Rust 库](../../reference/rust-libraries/)介绍了它们的独立 API。
+权威的聊天数据始终保存在官方 Profile 中。通话操作记录不会另建历史数据库。通话会话直接使用 protocol Crate 的编解码器以及账号拥有的传输层。[可复用的 Rust 库](/api/rust/)介绍了它们的独立 API。
 
 ## 媒体适配层 \{#media-adapters}
 
@@ -73,4 +73,4 @@ flowchart TD
 
 ## 源码构建 \{#building}
 
-[从源码构建](../../reference/build/)介绍了工作区构建及各平台的前置条件。[通话](../../reference/calls/)说明了守护进程、CLI 与 OpenClaw 的用法；[通话 API](../../reference/calls-api/)负责通话的载荷与事件。
+[从源码构建](/contribute/build/)介绍了工作区构建及各平台的前置条件。[通话](/use/calls/)说明了守护进程、CLI 与 OpenClaw 的用法；[通话 API](/api/calls/)负责通话的载荷与事件。

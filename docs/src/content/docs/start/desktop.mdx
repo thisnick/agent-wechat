@@ -1,0 +1,46 @@
+---
+title: Desktop app
+description: Download the desktop app, sign in with a QR code and send your first message.
+---
+
+import { Aside } from '@astrojs/starlight/components';
+
+The desktop app is the quickest way to start. It runs its own local hub on your computer, so there is no server to set up.
+
+1. **Download the app** for your platform from [GitHub Releases](https://github.com/thisnick/agent-wechat/releases).
+
+   | Platform | Download | Install |
+   | --- | --- | --- |
+   | macOS, Apple silicon | `.dmg` | Drag AgentWechat into Applications. |
+   | Windows, x64 or ARM64 | `-setup.exe` matching your processor | Run the installer for your user. |
+   | Ubuntu 24.04, x64 or ARM64 | `.deb` | Open it with your package installer. |
+
+2. **Open AgentWechat** and choose **Use this device**.
+3. **Add your WeChat account.** Click **Add WeChat account**. A QR code appears.
+4. **Scan the code.** In WeChat on your phone, tap **+**, then **Scan**. Confirm the sign-in on your phone.
+5. **Send a first message.** Select a chat in the chat list, type in the box at the bottom and press Enter. Shift+Enter starts a new line. To message someone who isn't in your list, choose **New chat** first.
+
+## Connect wx to the app
+
+The desktop app keeps its access key in your system keyring, and a separately installed `wx` can't read it. To connect `wx` to the app's hub:
+
+1. In the app, open **Settings** and choose **Export key for CLI**. The app saves a protected token file.
+2. Register the hub with that file. Use the address the app shows if you changed its port.
+
+   ```bash
+   wx config servers add desktop --url http://127.0.0.1:6174 --token-file /path/to/exported-key
+   wx --server-name desktop status
+   ```
+
+The app's **Settings** also has **Install wx**, and **HTTPS access for other devices** to let other machines reach this hub (see [Reach it from other machines](/start/remote/)).
+
+Message notifications and notification sound are set in [Settings](/use/settings/#notifications).
+
+<Aside title="Good to know">
+- The local hub runs while **This device** is selected, including when the window is closed to the tray or menu bar. It stops when you quit AgentWechat (or if the app crashes), and while another hub is selected unless **Settings → Keep this device’s hub running** is on. If a hub is left running from an earlier session, the app offers **Stop leftover hub**, which stops only a hub that uses this app's data and access key.
+- If the local hub stops or crashes while the app is open, it stays stopped instead of restarting silently. Chat shows a **Troubleshoot** link while **This device** is selected, and **Settings → Troubleshoot** shows its status and lets you start, restart or stop it.
+- If another hub, such as one from `wx daemon install`, already uses port 6174, the app leaves it alone. Pick a different port or connect to that hub instead
+- Quitting does not sign out of WeChat or delete profiles.
+- Linux desktops need an unlocked Secret Service keyring.
+- A separately installed CLI does not read the desktop keyring. Use **Settings → Export key for CLI** as above; `wx tokens create` needs the owner token, which stays in the keyring.
+</Aside>

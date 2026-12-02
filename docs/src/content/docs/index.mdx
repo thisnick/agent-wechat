@@ -9,7 +9,7 @@ hero:
     alt: A WeChat chat where an agent replies from the owner's account with a requested file
   actions:
     - text: Get started
-      link: /agent-wechat/setup/requirements/
+      link: /agent-wechat/start/requirements/
       icon: right-arrow
     - text: GitHub
       link: https://github.com/thisnick/agent-wechat
@@ -34,7 +34,7 @@ flowchart LR
   W <--> P
 ```
 
-`wx serve` talks to WeChat directly; no WeChat app or desktop runs. It stores everything in WeChat's own data format, and can pick up an existing WeChat for Linux profile with its history. Every client goes through its HTTP API: the `wx` CLI, the OpenClaw plugin, and anything you build. A native desktop app is on the way.
+`wx serve` talks to WeChat directly; no WeChat app or desktop runs. It stores everything in WeChat's own data format, and can pick up an existing WeChat for Linux profile with its history. Every client goes through its HTTP API: the desktop app, the `wx` CLI, the OpenClaw plugin, and anything you build. The desktop app runs its own daemon, so it's the quickest way to try it.
 
 ```bash
 npm install -g --allow-scripts=@agent-wechat/cli @agent-wechat/cli
@@ -45,13 +45,16 @@ wx chats list
 ```
 
 <CardGrid>
-  <Card title="Set it up" icon="rocket">
-    Install, log in, run it in the background, or move from the old container. [What you need →](/setup/requirements/)
+  <Card title="Get started" icon="rocket">
+    The desktop app, the CLI, OpenClaw, or a daemon on a server. [Choose how to run it →](/start/requirements/)
   </Card>
   <Card title="Use it" icon="puzzle">
-    From the CLI, as an OpenClaw channel, or from your own agent or app. [CLI recipes →](/use/cli/)
+    Read and send messages, media, contacts, groups and calls. [Read and follow chats →](/use/read/)
   </Card>
-  <Card title="See how it works" icon="information">
-    The daemon, the message flow, sends and where your data lives. [Architecture →](/how-it-works/architecture/)
+  <Card title="Connect an agent" icon="star">
+    Let an OpenClaw agent answer, send voice notes and take calls. [What your agent can do →](/openclaw/tools/)
+  </Card>
+  <Card title="Build on the API" icon="seti:json">
+    Write your own bot or app on the HTTP API and event stream. [HTTP API →](/api/overview/)
   </Card>
 </CardGrid>

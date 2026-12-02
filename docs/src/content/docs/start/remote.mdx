@@ -1,0 +1,79 @@
+---
+title: Reach it from other machines
+description: Connect the CLI, desktop app or OpenClaw to a daemon running on another machine, using Tailscale.
+---
+
+import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
+
+You have a daemon on a server ([Run on a server](/start/run/)) and want the CLI, the desktop app or OpenClaw on another machine to use it. This page keeps the daemon off the public internet by putting both machines on a [Tailscale](https://tailscale.com) network (a tailnet).
+
+## Why the daemon needs HTTPS
+
+The daemon only accepts plain HTTP on localhost: `--listen` must be a loopback address, and the CLI refuses an `http://` URL for any other host. To be reachable from another machine, the daemon needs an HTTPS address. There are two ways to get one:
+
+| Way | How | Good when |
+| --- | --- | --- |
+| **Tailscale Serve** | Serve the daemon's localhost port over HTTPS on your tailnet name. The daemon config doesn't change. | You want the least setup. |
+| **Daemon's own HTTPS listener** | Set `networkListen`, `tlsCertFile` and `tlsKeyFile` in the daemon config (or pass `--network-listen`, `--tls-cert-file` and `--tls-key-file` to `wx serve`). All three are required, and the port must differ from `listen`. See [Configuration](/reference/configuration/#daemon). | You already have a certificate for the server's name. |
+
+Tailscale's own commands are documented by Tailscale. Follow its guide for Serve to publish `http://127.0.0.1:6174` on your tailnet, and note the `https://` address it gives you. Use that address as `URL` below.
+
+## 1. Create a token for the client
+
+Run this on the server (with Docker, prefix it with `docker compose exec agent-wechat-native` and add `--token-file /run/secrets/wechat-api-token`). Give each client its own token, limited to one account and the scopes it needs. See [API tokens](/api/tokens/) for the scope list.
+
+```bash
+wx tokens create laptop --accounts ACCOUNT_ID --scopes read --scopes send
+```
+
+The token is printed once, in the `token` field. On the client machine, save it in a file only you can read:
+
+```bash
+umask 077
+mkdir -p ~/.config/agent-wechat
+printf '%s\n' 'PASTE_TOKEN_HERE' > ~/.config/agent-wechat/box-token
+```
+
+## 2. Connect a client
+
+<Tabs syncKey="client">
+<TabItem label="App">
+
+1. Open AgentWechat and choose **Connect to another hub**.
+2. Enter the hub's `https://` address and the token as the access key.
+3. If the hub uses a private certificate, paste it under **Advanced → Private certificate (optional)**. A publicly trusted address, such as a Tailscale Serve address, needs no certificate.
+
+</TabItem>
+<TabItem label="CLI">
+
+```bash
+wx config servers add box --url https://URL --token-file ~/.config/agent-wechat/box-token
+wx config servers select box
+wx status
+```
+
+`wx status` shows the server's health and identity. If the server uses a private certificate, add `--ca-cert-file /path/to/certificate.pem` to a command to trust it for that run.
+
+</TabItem>
+<TabItem label="OpenClaw">
+
+Use [external mode](/start/openclaw-modes/): the Gateway connects to a daemon you run yourself. Set `native.mode` to `external` and `native.endpoint` to the daemon's `https://` address. Pass the token as a secret reference in `native.token`, for example an environment variable. The token needs `read`, `media`, `send` and `login`, plus `read-state` unless `readPolicy` is `never`. See [OpenClaw settings](/reference/configuration/#openclaw).
+
+</TabItem>
+</Tabs>
+
+## 3. Check it works
+
+```bash
+wx accounts list
+```
+
+You should see the accounts your token can use. If you get a connection error, confirm that both machines are online in Tailscale and that the address is the `https://` one.
+
+<Aside title="Good to know">
+- **Keep tokens in files**, not in URLs, shell history or source control. Use `--token-file` rather than typing the token in a command.
+- **Scope each token.** Give a client only the accounts and scopes it uses. Revoke one with `wx tokens revoke TOKEN_ID`.
+- **Don't expose the port publicly.** Keep the daemon bound to localhost or your tailnet, and don't forward its port on a router or cloud firewall.
+- **A token isn't a WeChat login.** Revoking it doesn't log the account out.
+- **The desktop app keeps its keys in your system keyring.** A separately installed CLI doesn't read them, and `wx tokens create` needs the owner token. For a hub hosted by the desktop app, use **Settings → Export key for CLI** ([Desktop app](/start/desktop/#connect-wx-to-the-app)), and turn on **HTTPS access for other devices** in the app's Settings to reach it from other machines.
+</Aside>

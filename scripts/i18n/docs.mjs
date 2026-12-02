@@ -127,7 +127,8 @@ export function resolveLink(url, page) {
  * unstamped and orphan pages; problems are structural errors in up-to-date translations.
  */
 export function compareDocs(pages, locales) {
-  const english = Object.keys(pages).filter(path => !locales.some(locale => path.startsWith(`${locale}/`)));
+  // Generated reference pages (frontmatter `generated: true`) stay English.
+  const english = Object.keys(pages).filter(path => !locales.some(locale => path.startsWith(`${locale}/`)) && frontmatter(pages[path]).fields.generated !== 'true');
   const exists = (page, locale) => (locale ? `${locale}/${page}` in pages : page in pages) || page in pages;
   const status = {};
   const problems = [];
@@ -189,4 +190,59 @@ export function compareDocs(pages, locales) {
     }
   }
   return { status, problems };
+}
+
+/**
+ * Checks docs/sidebar.mjs against the English pages. `groups` is the sidebar's
+ * `[{ label, translations, items: [slug] }]`, `pages` the content paths and `langs`
+ * the translated languages' tags. Items must be slugs so each page shows its own
+ * (translated) title; every group needs a label in every language; every English
+ * page except the home page appears exactly once.
+ */
+export function checkSidebar(groups, pages, langs, file = 'docs/sidebar.mjs') {
+  const problems = [];
+  const report = message => problems.push({ file, message });
+  const english = new Set(Object.keys(pages).map(path => path.replace(/\.mdx?$/, '')));
+  const seen = new Map();
+  for (const group of groups) {
+    for (const lang of langs) if (!group.translations?.[lang]?.trim()) report(`group "${group.label}" has no ${lang} label`);
+    for (const item of group.items) {
+      if (item && typeof item === 'object' && typeof item.autogenerate === 'string') {
+        for (const lang of langs) if (!item.translations?.[lang]?.trim()) report(`group "${item.label}" has no ${lang} label`);
+        const pagesIn = [...english].filter(slug => slug.startsWith(`${item.autogenerate}/`));
+        if (!pagesIn.length) report(`group "${item.label}" lists ${item.autogenerate}/, which has no pages`);
+        for (const slug of pagesIn) seen.set(slug, (seen.get(slug) ?? 0) + 1);
+        continue;
+      }
+      if (typeof item !== 'string') {
+        report(`group "${group.label}" has an item that is not a slug; the sidebar shows each page's own title`);
+        continue;
+      }
+      if (!english.has(item)) report(`${item} is not an English page`);
+      seen.set(item, (seen.get(item) ?? 0) + 1);
+    }
+  }
+  for (const [slug, count] of seen) if (count > 1) report(`${slug} is listed ${count} times`);
+  for (const slug of english) if (slug !== 'index' && !seen.has(slug)) report(`${slug} is not in the sidebar`);
+  return problems;
+}
+
+/** Links in English pages that point to a page or heading that does not exist. */
+export function checkEnglishLinks(pages, locales) {
+  const english = Object.keys(pages).filter(path => !locales.some(locale => path.startsWith(`${locale}/`)));
+  const problems = [];
+  for (const page of english) {
+    for (const url of links(frontmatter(pages[page]).body)) {
+      const target = resolveLink(url, page);
+      if (!target) continue;
+      const file = `${docs.content}/${page}`;
+      if (!(target.page in pages)) {
+        problems.push({ file, message: `link ${url} points to a page that does not exist` });
+        continue;
+      }
+      if (target.anchor && !headingIds(frontmatter(pages[target.page]).body).includes(target.anchor))
+        problems.push({ file, message: `link ${url}: no heading with ID #${target.anchor}` });
+    }
+  }
+  return problems;
 }

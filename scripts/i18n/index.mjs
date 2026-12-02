@@ -10,7 +10,10 @@
 // or page shows English, so missing never fails. What fails: code using a key English
 // lacks, English keys no code uses, and a translation that would render wrongly (bad
 // JSON, unknown keys, placeholders that differ from English, missing plural forms,
-// empty text, docs pages whose code, components, links or anchors differ from English).
+// empty text, docs pages whose code, components, links or anchors differ from English),
+// English docs links to pages or headings that do not exist, and a docs/sidebar.mjs
+// that misses a page, labels an item instead of using the page title, or lacks a
+// group label in some language.
 //
 // Each UI translation has a <lang>.meta.json recording, per key, a hash of the English
 // it was translated from (`source`) and, when a machine wrote it, a hash of what it
@@ -22,7 +25,7 @@
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { compareDocs, docs, frontmatter, hash, stamp as stampPage } from './docs.mjs';
+import { checkEnglishLinks, checkSidebar, compareDocs, docs, frontmatter, hash, stamp as stampPage } from './docs.mjs';
 
 export const root = join(dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -273,6 +276,14 @@ async function docsLocaleMap() {
   return Object.fromEntries(translatedLocales.map(folder => [folder, locales[folder].lang]));
 }
 
+/** The docs pages, including the generated reference pages, which may not be on disk yet. */
+async function readDocsWithGenerated(list, read) {
+  const { generatePages, isGenerated } = await import(pathToFileURL(join(root, 'docs/scripts/generate-reference.mjs')).href);
+  // Ignore generated pages left on disk by an earlier build; use freshly generated ones.
+  const onDisk = Object.entries(readDocs(list, read)).filter(([path]) => !isGenerated(path));
+  return { ...Object.fromEntries(onDisk), ...generatePages() };
+}
+
 function readDocs(list, read) {
   return Object.fromEntries(list(docs.content, ['.md', '.mdx']).map(path => [relative(docs.content, path).replaceAll('\\', '/'), read(path)]));
 }
@@ -297,7 +308,12 @@ export async function status({ read = fsRead, list = fsList } = {}) {
 async function check() {
   const problems = checkUi({ read: fsRead, list: fsList });
   const folders = await docsLocaleMap();
-  problems.push(...compareDocs(readDocs(fsList, fsRead), Object.keys(folders)).problems);
+  const pages = await readDocsWithGenerated(fsList, fsRead);
+  problems.push(...compareDocs(pages, Object.keys(folders)).problems);
+  problems.push(...checkEnglishLinks(pages, Object.keys(folders)));
+  const { sidebar } = await import(pathToFileURL(join(root, 'docs/sidebar.mjs')).href);
+  const english = Object.fromEntries(Object.entries(pages).filter(([path]) => !Object.keys(folders).some(folder => path.startsWith(`${folder}/`))));
+  problems.push(...checkSidebar(sidebar, english, Object.values(folders)));
   problems.forEach(print);
   if (problems.length) {
     console.error(`\n${problems.length} translation problem${problems.length === 1 ? '' : 's'}. Missing or out-of-date translations are fine; these are not.`);

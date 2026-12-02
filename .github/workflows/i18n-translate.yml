@@ -94,7 +94,7 @@ jobs:
             English page and the translation file to write.
 
             First read docs/i18n/glossary/<tag>.md if it exists, and the "Translate a docs page" section of
-            docs/src/content/docs/reference/translate.mdx. Then:
+            docs/src/content/docs/contribute/translate.mdx. Then:
 
             - UI, state "missing": add the key. State "stale": English changed; update the translation to
               match. Keep {{placeholders}} exactly. When English has plural forms (`_one`, `_other`), write

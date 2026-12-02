@@ -1,0 +1,143 @@
+---
+title: Back up and maintain
+description: Back up the data folder, upgrade wx, sign out or remove a profile, rotate API tokens and move the data folder.
+---
+
+import { Aside, Steps, Tabs, TabItem } from '@astrojs/starlight/components';
+
+## Back up
+
+Copy the data folder while the daemon is stopped. Stop it the way you started it:
+
+| Started with | Stop it |
+| --- | --- |
+| `wx daemon start` | `wx daemon stop` |
+| systemd (`wx daemon install`) | `systemctl --user stop agent-wechat-native` |
+| Docker Compose | `docker compose stop` |
+
+Then archive the folder:
+
+```bash
+tar -czf wechat-backup.tgz -C ~ .local/share/agent-wechat
+```
+
+If you logged in with `--official`, the WeChat files live outside that folder. Add them to the command:
+
+```bash
+tar -czf wechat-backup.tgz -C ~ .local/share/agent-wechat xwechat_files .xwechat
+```
+
+Back up both. The data folder holds queued sends and recall records, but not chat history. The WeChat profile holds the history, but without the data folder you lose the rest.
+
+With Docker Compose, the data folder is the `native-data` volume (`/var/lib/agent-wechat` in the container), not a folder in your home directory. Back up that volume instead. If you use OpenClaw, also back up its `consumerStateDir`; it records where OpenClaw is in the message stream.
+
+## Upgrade
+
+Back up first. An upgrade can change the data folder's format, and an older `wx` can't open a folder a newer version has upgraded. See [Storage and backups](/how-it-works/storage/).
+
+1. **Install the new version** with the same method you used to install it.
+
+   <Tabs>
+   <TabItem label="npm">
+
+   ```bash
+   npm install -g --allow-scripts=@agent-wechat/cli @agent-wechat/cli
+   ```
+
+   </TabItem>
+   <TabItem label="pnpm">
+
+   ```bash
+   pnpm add -g @agent-wechat/cli
+   pnpm approve-builds -g        # select @agent-wechat/cli
+   ```
+
+   </TabItem>
+   <TabItem label="Binary">
+
+   Download the new file from the [latest release](https://github.com/thisnick/agent-wechat/releases/latest), check its SHA-256 against `wx-vVERSION-checksums.json`, and replace the old `wx` on your `PATH`.
+
+   </TabItem>
+   <TabItem label="Docker">
+
+   ```bash
+   docker pull ghcr.io/thisnick/agent-wechat-native:latest
+   ```
+
+   This is the tag [Keep it running](/start/run/#docker-compose) tells you to use in `compose.yaml`. Pre-release versions don't update `latest`.
+
+   </TabItem>
+   </Tabs>
+
+2. **Restart the daemon** so it runs the new version.
+
+   ```bash
+   wx daemon restart
+   wx --json version
+   ```
+
+   `wx daemon restart` also restarts the systemd service made by `wx daemon install`. With Docker Compose, run `docker compose pull` and `docker compose up -d` to recreate the container from the new image. If OpenClaw runs the daemon for you (managed mode), restart the Gateway.
+
+<Aside title="Good to know">
+- **Daemon won't start after the upgrade?** Run `wx daemon doctor`; see [Troubleshooting](/use/troubleshooting/#starting-the-daemon).
+- **If you installed the systemd service**, re-run `wx daemon install` after the upgrade if `wx` moved to a different path.
+- **Check the version** with `wx --json version` after the restart.
+- **Upgrading from 0.x?** Follow [Migrate from the old container](/use/migrate/) instead.
+</Aside>
+
+## Sign out or remove a profile
+
+List profiles with `wx accounts list`. Use the account ID from that response:
+
+```bash
+wx --account ACCOUNT_ID auth login
+wx --account ACCOUNT_ID auth logout
+```
+
+Use `wx --account ACCOUNT_ID auth logout --local` to sign out on the daemon and keep saved credentials without sending a logout request to WeChat. Both forms stop automatic reconnection.
+
+After sign-out completes, remove the profile from the hub by repeating its exact ID:
+
+```bash
+wx accounts remove ACCOUNT_ID --confirm ACCOUNT_ID
+```
+
+```json
+{ "accountId": "ACCOUNT_ID", "removed": true, "filesRetained": true }
+```
+
+Removal unregisters the profile and keeps its local files. `wx auth forget --yes` is a separate action that forgets saved sign-in credentials; it does not remove the profile.
+
+## Rotate or revoke API tokens
+
+1. **Create a token** for the new client, limited to the account and scopes it needs. See [API tokens](/api/tokens/) for the scope list.
+
+   ```bash
+   wx tokens create my-script --accounts ACCOUNT_ID --scopes read --scopes send
+   ```
+
+   The token is printed once, in the `token` field. Store it in your client's configuration.
+
+2. **Find the old token's ID** and revoke it.
+
+   ```bash
+   wx tokens list
+   wx tokens revoke TOKEN_ID
+   ```
+
+<Aside title="Good to know">
+- **Revoking a token doesn't log out of WeChat**, and logging out doesn't revoke tokens.
+</Aside>
+
+## Change where data is kept
+
+`wx` doesn't move any files when you change the location. A new folder starts empty, with a new owner API token and no profiles, unless you copy the old data there first.
+
+1. **Stop the daemon and back up the data folder** (see [Back up](#back-up)).
+2. **Copy the data folder** to the new location yourself.
+3. **Set the new location** with `dataDir` in `~/.config/agent-wechat/server/config.toml`, or pass `--data-dir` to `wx`. See [Configuration](/reference/configuration/).
+4. **Start the daemon** and check `wx accounts list`.
+
+Profiles added with `--official` stay where they are; only the data folder moves.
+
+The default location for each platform is in [Storage and backups](/how-it-works/storage/).

@@ -1,81 +1,111 @@
 ---
 title: Manage groups
-description: Manage groups and members, change notifications, and send and receive mentions.
+description: Read and refresh groups, edit their name, members and notifications, and mention members.
 ---
 
-import { Aside } from '@astrojs/starlight/components';
+import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
 
-Use `wx groups` to manage ordinary groups and members, `wx chats mute/unmute` for notifications, and [mentions](#mention-group-members) to address members. Group edits require an `admin` token and WeChat's permission.
+Read a group, change it, and mention its members. Edits need an `admin` token and WeChat's permission for the change.
 
 ## Read and refresh
 
-1. Read groups and saved members:
+Saved groups show what the daemon last read. Refresh asks WeChat for the latest name, notification setting, announcement and member list.
 
-   ```bash
-   wx groups list
-   wx groups get '123456@chatroom'
-   wx groups members list '123456@chatroom' --limit 50
-   wx groups members list '123456@chatroom' --search alice
-   wx groups members get '123456@chatroom' wxid_alice
-   ```
+<Tabs syncKey="client">
+<TabItem label="App">
 
-   `--search` matches a member's ID, WeChat ID, nickname, your remark or their name in this group. It follows the same rules as [`groups find`](/reference/cli/). Exact lookup returns `{"state":"present","member":{...}}` or `{"state":"unconfirmed","member":null}`. A missing row does not prove someone left.
+Open the group from the chat list to see its saved name and members. In group settings, choose **Refresh group** to pull the latest details.
 
-2. Refresh server data:
+</TabItem>
+<TabItem label="CLI">
 
-   ```bash
-   wx groups refresh '123456@chatroom'
-   wx groups members refresh '123456@chatroom'
-   ```
-
-   Group refresh reads the shared name, notifications and announcement. Member refresh reads the roster, owner and administrator list, and reports whether the roster is complete.
-
-## Edit
-
-1. Create a group with at least two contacts besides you, or edit an existing group:
-
-   ```bash
-   wx groups create wxid_alice wxid_bob --name 'Book club' --idempotency-key group-create-001
-   wx groups rename '123456@chatroom' 'Book club' --idempotency-key group-name-001
-   wx groups members add '123456@chatroom' wxid_alice --idempotency-key group-add-001
-   wx groups members remove '123456@chatroom' wxid_alice --idempotency-key group-remove-001
-   wx groups my-name '123456@chatroom' 'Sam' --idempotency-key group-my-name-001
-   wx chats mute '123456@chatroom' --idempotency-key group-mute-001
-   wx chats unmute '123456@chatroom' --idempotency-key group-unmute-001
-   wx groups clear-announcement '123456@chatroom' --idempotency-key group-clear-001
-   wx groups leave '123456@chatroom' --idempotency-key group-leave-001
-   ```
-
-2. Each command prints an operation ID and receipt path:
-
-   ```bash
-   wx operations get OPERATION_ID
-   ```
-
-   Inspect `remoteOutcome`, `members`, `unconfirmedMembers` and `profileProjection`. `succeeded` means the request was accepted; member results can differ. Leaving keeps history. After a lost response, reuse the key and identical arguments. For `needs_review`, check the existing operation; do not try a new key.
-
-## API and SDK
-
-[API group routes](/use/api/#routes) require `Idempotency-Key` and return HTTP 202 with an operation. Look it up with `GET /group-mutations/by-idempotency-key?key=...`. The SDK exposes `createGroup`, `renameGroup`, `leaveGroup`, `addGroupMembers`, `removeGroupMembers`, `setMyGroupName`, `clearGroupAnnouncement`, `setThreadMuted`, `groupMember` and `groupMutationByKey`.
-
-```ts
-const op = await client.renameGroup(accountId, groupId, 'Book club', 'group-name-001');
-const status = await client.operation(accountId, op.id);
+```bash
+wx groups list
+wx groups members list '123456@chatroom' --search alice
+wx groups members get '123456@chatroom' wxid_alice
+wx groups refresh '123456@chatroom'
+wx groups members refresh '123456@chatroom'
 ```
+
+`--search` matches a member's ID, WeChat ID, nickname, your remark or their name in the group. A missing member does not prove they left; refresh the members first.
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" \
+  "$WX/accounts/$ACCOUNT/groups/123456@chatroom/members?limit=50"
+curl -X POST -H "Authorization: Bearer $TOKEN" \
+  "$WX/accounts/$ACCOUNT/groups/123456@chatroom/members/refresh"
+```
+
+Refresh returns `202` with an operation. Poll `GET /accounts/$ACCOUNT/operations/OPERATION_ID` until it finishes.
+
+</TabItem>
+</Tabs>
+
+## Edit a group
+
+Each change returns an operation. Send an `Idempotency-Key` with every change so a retry after a lost response does not apply it twice.
+
+<Tabs syncKey="client">
+<TabItem label="App">
+
+To create a group, choose **New chat**, switch to **New group**, select at least two contacts, optionally name the group, and choose **Create group**. In an open group's settings, use **Refresh group**, **Edit group name**, **Edit my name in this group**, **Clear announcement** and **Leave group**.
+
+</TabItem>
+<TabItem label="CLI">
+
+```bash
+wx groups create wxid_alice wxid_bob --name 'Book club' --idempotency-key group-create-001
+wx groups rename '123456@chatroom' 'Book club' --idempotency-key group-name-001
+wx groups members add '123456@chatroom' wxid_alice --idempotency-key group-add-001
+wx groups members remove '123456@chatroom' wxid_alice --idempotency-key group-remove-001
+wx groups my-name '123456@chatroom' 'Sam' --idempotency-key group-my-name-001
+wx groups clear-announcement '123456@chatroom' --idempotency-key group-clear-001
+wx groups leave '123456@chatroom' --idempotency-key group-leave-001
+```
+
+Check the result with `wx operations get OPERATION_ID`. `succeeded` means WeChat accepted the request; some members can still fail, so read the per-member results. After a lost response, run the same command with the same key and arguments. If the result is `needs_review`, check the existing operation instead of using a new key.
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: group-create-001" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Book club","members":["wxid_alice","wxid_bob"]}' \
+  "$WX/accounts/$ACCOUNT/groups"
+
+curl -X PATCH -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: group-name-001" \
+  -H "Content-Type: application/json" -d '{"name":"Book club"}' \
+  "$WX/accounts/$ACCOUNT/groups/123456@chatroom"
+```
+
+Find a change by its key with `GET /accounts/$ACCOUNT/group-mutations/by-idempotency-key?key=...`. Member, my-name, announcement and leave routes are listed in the [groups reference](/reference/http/groups/).
+
+</TabItem>
+</Tabs>
+
+### Notifications
+
+Mute or unmute a group chat with `wx chats mute` and `wx chats unmute`, using the same `--idempotency-key` option. Over HTTP, send `PUT /accounts/$ACCOUNT/threads/GROUP_ID/notifications` with `{"muted": true}` or `{"muted": false}`.
 
 ## Mention group members
 
-Use member IDs for real WeChat mentions. Plain `@name` text is not a mention; the daemon supplies names and recipient metadata.
+Mentions need member IDs. Plain `@name` text is not a mention and does not notify anyone.
 
-### In the app
+<Tabs syncKey="client">
+<TabItem label="App">
 
 Type `@` or choose **Mention someone** beside the attachment button. Pick a member to insert a mention at the cursor; remove it with × or Backspace. Recipients are saved with the draft.
 
-**Everyone** is available to the group owner and administrators. If your permission changes, the app keeps the draft and lets you remove Everyone or refresh the group. Older servers that omit the permission field retain their existing behavior.
+**Everyone** is available to the group owner and administrators. If your permission changes, the app keeps the draft and lets you remove Everyone or refresh the group.
 
-### CLI
+</TabItem>
+<TabItem label="CLI">
 
-Use IDs from `wx groups members list GROUP_ID`:
+Get IDs from `wx groups members list GROUP_ID`, then:
 
 ```bash
 wx messages send GROUP_ID --text "Please check this" \
@@ -83,79 +113,29 @@ wx messages send GROUP_ID --text "Please check this" \
 wx messages send GROUP_ID --text "Meeting starts now" --mention-all
 ```
 
-Repeat `--mention` for several members in order. Only the group owner and administrators can use `--mention-all`. Output includes the send ID, `state` and `receiptPath`.
+Repeat `--mention` for several members. Only the owner and administrators can use `--mention-all`.
 
-### OpenClaw
+</TabItem>
+<TabItem label="HTTP API">
 
-Use the `message` tool with the `agent-wechat` channel:
-
-```json
-{
-  "action": "send",
-  "channel": "agent-wechat",
-  "target": "GROUP_ID",
-  "message": "Please check this",
-  "channelData": {
-    "agent-wechat": { "mentions": { "userIds": ["MEMBER_ID"] } }
-  }
-}
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: mention-001" \
+  -H "Content-Type: application/json" \
+  -d '{"threadId":"GROUP_ID","text":"Please check this","mentions":{"userIds":["MEMBER_ID"]}}' \
+  "$WX/accounts/$ACCOUNT/sends"
 ```
 
-Use `"mentions": { "all": true }` for everyone. These options appear in the tool schema when the channel loads.
+Use either `userIds` or `all: true`. Check `canMentionAll` on `GET /accounts/$ACCOUNT/groups/GROUP_ID` before sending `all: true`. Inline mention positions are in the [messages reference](/reference/http/messages/).
 
-### HTTP and SDK
+</TabItem>
+</Tabs>
 
-Send to `POST /v1/accounts/ACCOUNT_ID/sends` with `Idempotency-Key`:
-
-```json
-{
-  "threadId": "GROUP_ID",
-  "text": "Please check this",
-  "mentions": { "userIds": ["MEMBER_ID"] }
-}
-```
-
-Use either `userIds` or `all: true`. Check the send receipt with `GET /sends/SEND_ID`.
-
-`GET /groups/GROUP_ID` includes `ownerId`, `administratorIds` (excluding the owner unless listed by WeChat), and `canMentionAll`. A `null` permission means the saved data cannot establish eligibility; refresh the members before retrying. New `all: true` sends return `403 mention_all_forbidden` for ordinary members or `409 mention_all_permission_unavailable` when permission is unknown. A queued send checks current membership and permission again before submission, while keeping its original names. Reusing an existing send key still returns that send.
-
-```ts
-await client.sendText(accountId, groupId, "Please check this", "mention-001", {
-  mentions: { userIds: [memberId] },
-});
-```
-
-Without `positions`, names precede the text. For inline mentions, supply UTF-16 offsets: each span starts at `@`, includes the final U+2005 space and excludes `end`. Its `index` selects a `userIds` entry:
-
-```ts
-await client.sendText(accountId, groupId, "Hi @Alice\u2005, please check this", "mention-002", {
-  mentions: { userIds: [memberId], positions: [{ start: 3, end: 10, index: 0 }] },
-});
-```
-
-Every selected member needs a span; repeated spans are allowed. For `all: true`, use index `0`. Supporting hubs advertise `inlineTextMentions: true`. Use the member's `mentionName` for previews. Names come from shared group names or nicknames, falling back to account IDs; private remarks are excluded. Replaying a send key retains the original names and metadata.
-
-### Receive mentions
-
-Message GET/list responses include:
-
-```json
-{
-  "mentions": {
-    "state": "known",
-    "userIds": ["MEMBER_ID"],
-    "self": true,
-    "all": false,
-    "source": "msgsource.atuserlist"
-  }
-}
-```
-
-`self` means your account is listed; `all` means everyone, separate from `userIds`. Missing or malformed metadata yields `state: "unknown"` and nullable flags. Fetch the message named by `message.committed`. OpenClaw's group gate accepts known self or all-members mentions.
+To mention someone from OpenClaw, see [Mention people](/openclaw/tools/#mention-people-in-a-group).
 
 <Aside title="Good to know">
-- Saved group changes emit `group.updated`; version notifications can trigger roster and announcement reads. Contact sync carries group mute state. Group mute/unmute stream handling has fixtures; standalone phone toggles and automatic delivery of every other-device edit remain unverified.
-- Unknown sync fields stay pending. Unreconstructed local notices, search indexes and settings can leave `profileProjection: "partial"` after supported fields are saved.
-- Notification edits support ordinary direct contacts and groups. Personal group remarks, announcement publication, invitation links, ownership transfer and administrator changes are unsupported. OpenClaw has an owner-only [group information tool](/openclaw/tools/), with no group mutation tools.
-- Mentions support ordinary text in saved groups. Unknown or duplicate IDs, direct chats and media are rejected. Mentions can accompany [quoted text replies](/use/cli/#quoted-replies); the quote comment including names must fit 16 KiB. Other text including names must fit 64 KiB. Keep the original key after a timeout; see [Sends and recovery](/how-it-works/sends/).
+- WeChat decides whether your account may make each edit, so a successful request can still leave some member changes unconfirmed. Publishing an announcement, changing administrators, transferring ownership and creating invitation links are not supported. Notification changes work for ordinary groups.
+- Mentions work in saved groups with ordinary text. Direct chats and media messages reject them.
+- A text message can hold up to 64 KiB, and a quote reply up to 16 KiB, counting the mention names. A mention-everyone send from a member who isn't the owner or an administrator is refused.
+- A queued mention send checks membership and permission again before it goes out.
+- Saved group data can stay partial after a refresh.
 </Aside>

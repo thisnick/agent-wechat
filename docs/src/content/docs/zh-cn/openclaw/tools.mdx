@@ -1,7 +1,7 @@
 ---
 title: 智能体工具
 description: OpenClaw 智能体可调用的微信工具，以及如何授权访问所有会话。
-sourceHash: "d608c4b1e3a6"
+sourceHash: "fdb56c03803a"
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -85,7 +85,7 @@ import { Aside } from '@astrojs/starlight/components';
 2. 调用 `{"action":"start"}` 获取并展示登录二维码。使用手机微信扫码并确认登录。
 3. 调用 `{"action":"wait","timeoutMs":30000}` 等待登录完成。结果将包含操作 ID、状态和 `connected` 标记。
 
-重复调用 `start` 将持续跟随当前登录流。若要强制重新扫码，传入 `force: true` 将使用新二维码而非沿用信任。`disconnect` 断开连接但保留已保存的信任；`logout` 退出登录；`forget` 配合 `confirm: true` 删除本地身份验证凭证，但保留聊天历史。该工具需要令牌具备 `login` [权限范围](/reference/tokens/)。
+重复调用 `start` 将持续跟随当前登录流。若要强制重新扫码，传入 `force: true` 将使用新二维码而非沿用信任。`disconnect` 断开连接但保留已保存的信任；`logout` 退出登录；`forget` 配合 `confirm: true` 删除本地身份验证凭证，但保留聊天历史。该工具需要令牌具备 `login` [权限范围](/api/tokens/)。
 
 ## 仅限所有者查询的群组信息 \{#group-information-for-the-owner}
 
@@ -133,6 +133,6 @@ import { Aside } from '@astrojs/starlight/components';
 - **上述所有工具均不会将会话标为已读，** 也不会推进入站游标。
 - **消息发送与撤回** 使用稳定的幂等键，因此响应丢失后的重试绝不会重复发送。结果不确定时将返回 `needs_review`，而不会被自动重试。
 - 在 OpenClaw 精简工具模式下，历史记录、搜索与消息查询可通过 `tool_search` 发现。`wechat_media` 保持直接可调用状态，以便图像能够以图片形式送入大模型。
-- 工具必须搭配对应的 [令牌权限](/reference/tokens/)：查询需 `read`，下载需 `media`，分享卡片和撤回需 `send`。
+- 工具必须搭配对应的 [令牌权限](/api/tokens/)：查询需 `read`，下载需 `media`，分享卡片和撤回需 `send`。
 - **使用 CLI 后端的联系人工具** 需要每个人各自拥有独立的私聊会话（`session.dmScope` 设为 `per-peer`、`per-channel-peer` 或 `per-account-channel-peer`）。使用默认值 `main` 时，所有私聊共享同一会话，插件无法判断该会话是否只属于你。
 </Aside>
