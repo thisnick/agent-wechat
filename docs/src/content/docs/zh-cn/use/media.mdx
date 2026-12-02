@@ -1,69 +1,50 @@
 ---
 title: 发送与下载附件
-description: 文件、图片、视频与语音的大小限制、较长的发送时间，以及 CLI、API 和 SDK 接口。
-sourceHash: "6ad51036f116"
+description: 发送文件、图片、视频和语音消息，查看各类限制，并下载你收到的内容。
+sourceHash: "355bf3ad21d7"
 ---
 
-import { Aside } from '@astrojs/starlight/components';
+import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
 
-在桌面端或 Web 客户端中，可点击附件按钮、直接粘贴文件或图片，或将文件拖放到消息输入框中。可在发送前检查或移除已暂存的文件，点击 **发送** 会将输入文本和各个文件作为独立消息分别发出。JPEG、PNG、GIF 和 WebP 文件将作为图片发送；MOV、MP4、3GP、3G2 和 MJ2 文件将作为视频发送；其他格式均作为普通文件附件发送。客户端会校验所连接 Hub 的规格上限；本地合成预览的限制较原生 Hub 更小。
+可以通过应用、CLI 或 HTTP API 发送文件、图片、视频或语音消息。每个文件会成为独立的消息。要选择图片或视频的画质，请参阅[视频与图片画质](/use/quality/)。
 
-可通过 CLI、HTTP API 或 OpenClaw 发送各类附件。普通文件上限为 **512 MiB (536,870,912 字节)**。具体限制视选择的发送类型而定：
+## 发送附件 \{#send-attachments}
 
-| 发送类型 | 最大原始体积 |
-| --- | --- |
-| 普通文件 (File) | 536,870,912 字节 |
-| 视频 (Video) | 536,870,912 字节 (512 MiB) |
-| 图片 (Image) 或语音 (Voice) | 各 26,214,383 字节 (25 MiB 减 17 字节) |
-| 表情 (Sticker) | 准备好的 GIF，以及可用的“我的表情”或已添加表情包引用；参见[表情](/use/stickers/) |
+<Tabs syncKey="client">
+<TabItem label="App">
 
-文件附件会保留源文件的原始字节。发送图片时可能会缩放或重新编码。语音发送支持 WAV、MP3、M4A、AAC、FLAC、Ogg（包含 `.opus`）、WebM、CAF 或 AMR 音频，并将其转为语音消息。参考[视频与图片画质](/use/quality/)了解发送前的预处理，以及接收时如何选择画质副本。
+1. 使用附件按钮，粘贴文件或图片，或将文件拖入消息输入框。
+2. 检查已暂存的文件，并移除不需要的文件。
+3. 选择**发送**。
 
-## CLI \{#cli}
+应用会将 JPEG、PNG、GIF 和 WebP 文件作为图片发送，将 MOV、MP4、3GP、3G2 和 MJ2 文件作为视频发送。其他文件（包括音频）均作为文件附件发送。要发送语音消息，请使用 CLI 或 API。
 
-1. 发送文件，并允许最长 1 小时用于上传、下载校验及提交：
+</TabItem>
+<TabItem label="CLI">
+
+1. 发送文件。上传和校验最多需要一小时：
 
    ```bash
    wx messages send filehelper --file ./report.pdf --wait 3600 \
      --idempotency-key report-2026-10
    ```
 
-   `--wait` 单位为秒；默认为 30 秒，附件发送任务支持最长等待 3,600 秒。`--detach` 可使命令立即返回。
-
-2. 等待结束后，可通过命令查询任务详情：
+2. 发送图片、视频，或将音频文件作为语音消息发送：
 
    ```bash
-   wx jobs get JOB_ID
+   wx messages send filehelper --image ./photo.jpg --wait 3600
+   wx messages send filehelper --video ./clip.mp4 --wait 3600
+   wx messages send filehelper --voice ./note.mp3 --wait 3600
    ```
 
-   在 Daemon 校验已上传字节期间，任务信息会包含以下字段：
+所有参数请参阅 [`wx messages send` 参考](/reference/cli/messages/)。
 
-   ```text
-   Phase: readback
-   State: running
-   ```
+</TabItem>
+<TabItem label="HTTP API">
 
-   请妥善保存任务 ID 和幂等键。结束等待不会影响 Daemon 继续处理。
+1. 使用 `GET /v1/accounts/{account}/capabilities` 查看所连接 Daemon 接受的限制。`mediaSendMaxBytes` 对象给出了每种类型的上限。
 
-## HTTP API 与 SDK \{#http-api-and-sdk}
-
-1. 通过 `GET /v1/accounts/{account}/capabilities` 检查当前连接的 Daemon 的限制指标：
-
-   ```json
-   {
-     "mediaUploadMaxBytes": 536870912,
-     "mediaSendMaxBytes": {
-       "file": 536870912,
-       "image": 26214383,
-       "video": 536870912,
-       "voice": 26214383
-     }
-   }
-   ```
-
-   `mediaUploadMaxBytes` 限制暂存大小。在为特定发送类型暂存数据前，请检查 `mediaSendMaxBytes[kind]`。
-
-2. 先暂存单个文件，随后将其返回的 `id` 作为 `sourceId` 进行提交：
+2. 上传文件，然后将返回的 `id` 作为 `sourceId` 提交：
 
    ```bash
    curl -H "Authorization: Bearer $TOKEN" -F 'file=@report.pdf' \
@@ -74,63 +55,87 @@ import { Aside } from '@astrojs/starlight/components';
      "$WX/accounts/$ACCOUNT/sends"
    ```
 
-   此处 `WX` 变量以 `/v1` 结尾。发送接口返回 HTTP 202 及任务信息。轮询 `GET /jobs/{id}`；对于大文件最多可等待 1 小时。
+   `WX` 是以 `/v1` 结尾的 API 基础地址。其他类型请使用 `kind` `image`、`video` 或 `voice`。发送请求会返回 `202` 及一个可轮询的任务。
 
-   TypeScript SDK 提供了相同的工作流封装：
+TypeScript SDK 的 `client.upload` 和 `client.sendMedia` 会执行相同的两个步骤。完整请求请参阅 [HTTP 参考](/reference/http/messages/)。
 
-   ```ts
-   const source = await client.upload(accountId, bytes, "report.pdf");
-   const job = await client.sendMedia(accountId, {
-     threadId: "filehelper", kind: "file", sourceId: source.id,
-     standardSourceId: null, thumbnailSourceId: null,
-     playSeconds: null, durationMs: null,
-   }, "report-2026-10");
-   const progress = await client.job(accountId, job.id);
-   ```
+</TabItem>
+</Tabs>
 
-   SDK 上传支持字节数组或 `Blob`；使用 Node 的 `openAsBlob` 可以避免一次性将整个大文件读入内存。由 `@agent-wechat/shared` 导出的 `NATIVE_MAX_SOURCE_BYTES` 为暂存上限。
+## 限制 \{#limits}
+
+| 类型 | 最大源文件大小 |
+| --- | --- |
+| 文件 | 512 MiB（536,870,912 字节） |
+| 视频 | 512 MiB |
+| 图片 | 26,214,383 字节（25 MiB 减 17 字节） |
+| 语音消息 | 26,214,383 字节 |
+
+语音消息支持 WAV、MP3、M4A、AAC、FLAC、Ogg（包括 `.opus`）、WebM、CAF 和 AMR 音频。Daemon 会将其转换为微信语音消息。表情的限制请参阅[表情](/use/stickers/)页面。
+
+文件附件会保留源文件字节。图片发送时可能会缩放或重新编码。应用会检查其所连接 Daemon 的限制。
+
+语音和视频发送，以及部分图片预览，需要 Daemon 所在机器上安装 FFmpeg 和 FFprobe。Docker 镜像已包含它们；请参阅[选择运行方式](/start/requirements/)。视频的大小限制取决于预处理后能否容纳：请参阅[视频与图片画质](/use/quality/#what-each-choice-sends)。
+
+## 较长时间的发送 \{#longer-sends}
+
+大文件的上传和校验可能需要一些时间。等待结束后，发送仍会继续。
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+`--wait` 以秒为单位，默认为 30，附件任务最多可等待 3,600 秒。使用 `--detach` 可立即返回。如果等待先结束，请查看任务：
+
+```bash
+wx jobs get JOB_ID
+```
+
+Daemon 校验已上传字节时，输出会显示 `Phase: readback` 和 `State: running`。请保存任务 ID 和幂等键。使用相同的键重试，文件永远不会被发送两次。
+
+</TabItem>
+<TabItem label="HTTP API">
+
+轮询任务直到完成：
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/jobs/JOB_ID"
+```
+
+大文件最多可能需要一小时。
+
+</TabItem>
+</Tabs>
 
 ## 下载文件 \{#download-files}
 
-普通文件与接收到的视频下载最高支持 512 MiB。文件及原始视频副本必须与消息中声明的大小和 MD5 一致。对于普通视频，微信可能会选择另一份副本；Daemon 会在提供该副本之前校验其返回的校验值和大小。请使用以下命令下载：
+收到的文件和视频会按需下载。每次下载都会与消息中的大小和 MD5 进行核对，CLI 还会在写入输出前校验 SHA-256。
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
 
 ```bash
 wx messages media filehelper MESSAGE_ID --output ./saved.pdf --wait 3600
 ```
 
-CLI 会在发布输出文件前校验大小与 SHA-256。SDK 客户端可以使用 `mediaContentStream` 并传入 `{ maxBytes: NATIVE_MAX_SOURCE_BYTES }`；默认拉取上限为 128 MiB。保存数据流时请检查所选资源的大小和 SHA-256。
+`--output` 会写入新文件，绝不会覆盖已有文件。使用 `--cached-only` 可以仅使用 Daemon 已有的副本，而不启动下载。
 
-微信视频号卡片包含两项资源：封面（`image` 缩略图）和帖子中的视频（`video`，`normal`）。视频不会自动下载。请像请求其他附件一样请求它：
+</TabItem>
+<TabItem label="HTTP API">
 
-```bash
-wx messages media filehelper MESSAGE_ID --quality normal --output ./post.mp4 --wait 600
-```
+使用 `POST /v1/accounts/{account}/messages/{id}/media-transfers` 为消息中的某个附件启动下载，然后轮询任务。保存时请检查文件的大小和 SHA-256。字段列表请参阅[媒体参考](/reference/http/media/)。
 
-每次请求都会向微信重新获取一份帖子副本，因此已删除或设为私密的帖子会返回 `channels_post_unavailable`。已下载的视频保存在 Daemon 自己的媒体文件中，而不在微信 Profile 中。如果该文件被删除，下次请求时会重新下载。
+</TabItem>
+</Tabs>
 
-## OpenClaw \{#openclaw}
-
-在配置中设置 [`channels.agent-wechat.mediaMaxMb`](/reference/configuration/#openclaw) 以放行预期的附件大小。例如设为 `512` 允许最高 512 MiB 的文件。扩展在暂存前会取该配置与具体发送类型上限的较小值。调高该值无法突破 Daemon 对各发送类型的限制。
-
-普通音频文件将作为文件发送；若指定 `audioAsVoice` 则作为语音消息发送。对于较大的普通文件，OpenClaw 会进行最长一小时的任务轮询。若轮询超时，请记录返回的任务 ID 并主动查询，切勿直接重复发起发送。
-
-使用 OpenClaw 的 `asDocument`/`forceDocument` 选项可以将媒体文件作为普通文件发送。视频质量选项仅适用于视频发送。
-
-当有人发送视频号卡片时，智能体会获得该帖子的发布者、描述和时长，以及封面图片。只有通过卡片的消息 ID 调用 `wechat_media`（或 `wechat_archive_media`）时，它才会下载视频；`quality: "thumbnail"` 则返回封面。
+微信视频号卡片包含两个附件：封面图片和帖子视频。视频只会在你请求时下载，在 CLI 中使用 `--quality normal`，例如 `wx messages media filehelper MESSAGE_ID --quality normal --output ./post.mp4`。每次请求都会向微信重新获取副本，因此已删除或设为私密的帖子会失败，并返回 `channels_post_unavailable`。已下载的视频会保存在 Daemon 自己的媒体文件中。若该文件被删除，下次请求时会重新下载。
 
 <Aside title="使用提示">
-- 文件类型检测优先使用浏览器识别的媒体类型，当类型缺失或宽泛时则回退到文件扩展名判断。即使视频容器格式受支持，也可能包含不受支持的编码格式；若发送预处理失败，可导出为 MP4 后重试。部分视频在发送前可能无法在浏览器中直接预览。
-- 大文件和原始画质视频会分小段发送、下载和提供，因此无论文件大小，Daemon 的内存占用基本相同。在发送或下载期间，Daemon 会在系统临时目录（`TMPDIR`）中保留一份私有副本，因此请为最大的附件预留足够的空间。
-- 视频播放器可以在已下载的视频中拖动进度。首次拖动会完整检查一次文件；之后的拖动只读取所需的部分。
-- 暂存的上传会在到达时写入磁盘，因此暂存不会将整个文件保存在内存中。使用该上传的所有发送完成一天后，Daemon 会删除它。若要更早删除，请调用 `DELETE /uploads/{id}`；发送或表情准备仍需要该上传时，它会返回 409 `upload_in_use`。
-- Daemon 会在正式向微信提交附件消息前，先将已上传的字节回读并校验。`accepted` 仅代表微信已接收该消息，并不代表对方已接收或打开。
-- 不支持服务端秒传。存疑的预留与发送需要人工复核，绝不会自动再次发起发送。
-- 若任务在校验期间停止，可执行 `wx jobs retry JOB_ID --reuse-completed-upload` 复用其已保存的对象。使用前须确认提交从未开始；API 客户端可对 `POST /jobs/{id}/retry-completed-upload` 提交 `reuseCompletedUpload: true`；SDK 的 `retryJob` 同样接受该选项。
-- 网关和代理的超时同样适用。若响应丢失，请使用相同的幂等键进行查询；详见[发送与恢复](/how-it-works/sends/)。
-- 普通视频的已校验字节若与消息元数据不一致，仍可通过 Daemon 下载，但其 `officialWriteback` 会保持 `blocked` 状态。官方 Profile 缓存仍会执行原有的身份校验。
-- 收到的附件在下载等待或进行中时显示 `pending`；每个账号同时下载两个附件。下载结束但未获得字节时，会显示 `failed` 或 `cancelled`，并附带 `reason`。若要重试失败的图片、语音消息或表情（其返回 `retryable: true`），请再次请求：执行 `wx messages media`，或调用 `POST /messages/{id}/media-transfers`，即可启动新的下载。已取消的下载会保留原任务；可使用 `wx jobs retry JOB_ID` 或 `POST /jobs/{id}/retry` 重新运行。在桌面端和 Web 客户端中，选择 **重试**。
-- 无法识别的视频响应若与消息中声明的大小或 MD5 不一致，下载将停止。任务可能包含 `result.cdnDownloadFailure`，其中列出声明的大小、实际交付的大小以及哪些校验项匹配。这些诊断信息不包含文件内容或哈希值。
-- 超过 25 MiB 的文件和原始画质视频会按微信设定的块大小（通常为 1 MiB）分块上传。连接中断、无法读取的响应，以及微信标记为可重试的服务端错误会自动重试，每次上传最多重试 8 次服务端错误。若上传在传输过程中停止，任务的 `result.cdnUploadFailure` 会注明出错的请求（`apply`、`uploadblock`、`fin` 或 `complete`）、块编号、该请求的尝试次数、已重试的服务端错误次数（`serverRetries`），以及 `cause` 原因，例如 `service_rejected` 或 `transport`。服务端拒绝时还会设置 `serviceStage: "large_file_upload"` 和 `serviceCode`。
-- 媒体或表情任务若因协议、表情或 Profile 检查而失败，`reason` 会给出具体错误码，`result.failureCodes` 则列出失败链中匹配的错误码。表情的服务端拒绝还会记录 `result.serviceStage` 和 `result.serviceCode`；Profile 错误则记录 `result.profileFailure`，其中包含固定的 `code`，以及相关时的相对 `database` 名称。
-- 沙箱中的 OpenClaw 智能体（例如通过 SSH 运行 shell 的智能体）无法打开媒体工具下载的文件。工具结果会通过 `reachableFromSandbox: false` 说明这一点，而不是给出路径。收到的附件仍会随消息送达沙箱。
+- **网关和代理。** 它们自身的超时同样适用。响应丢失后，请使用相同的幂等键查看任务，而不是再次发送。请参阅[发送与恢复](/how-it-works/sends/)。
+- **已发送不等于已打开。** `accepted` 表示微信已接受该消息，并不能确认对方已打开。
+- **临时空间。** Daemon 在发送或下载大文件时，会在 `TMPDIR` 中保留一份私有副本。请为最大的附件预留足够空间。
+- **上传清理。** 使用某个上传源文件的所有发送完成一天后，Daemon 会将其删除。若要提前删除，请调用 `DELETE /v1/accounts/{account}/uploads/{id}`。在仍有发送需要该文件时，会返回 `upload_in_use` 错误。
+- **文件类型。** 视频容器中可能包含 Daemon 无法处理的编解码器。若视频发送在预处理阶段失败，请将其导出为 MP4 后重试。
+- **重试。** 校验失败后，`wx jobs retry JOB_ID --reuse-completed-upload` 会复用已上传的文件。仅当消息从未提交时才使用它。结果不确定的发送需要人工复核；Daemon 绝不会自行重新发送。
+- **待下载和下载失败。** 收到的附件在下载等待或进行中时显示 `pending`；每个账号同时下载两个附件。下载结束但没有获得字节时，会显示 `failed` 或 `cancelled`，并附带 `reason`。要重试失败的图片、语音消息或表情（其报告 `retryable: true`），请使用 `wx messages media` 或 `POST /v1/accounts/{account}/messages/{id}/media-transfers` 再次请求。已取消的下载会保留其任务：运行 `wx jobs retry JOB_ID` 或 `POST /jobs/{id}/retry`。在应用中，选择**重试**。
+- **自动下载。** 账号设置 `--auto-download-max-mb` 决定哪些文件无需你请求即自动下载。请参阅[设置](/use/settings/)。
 </Aside>

@@ -1,0 +1,145 @@
+---
+title: 发送消息
+description: 发送文本、引用回复、@ 提醒和链接卡片，并撤回你发出的消息。
+sourceHash: "aa79b39f3c0b"
+---
+
+import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
+
+通过 CLI 或 HTTP API 发送消息。文件、图片、视频和语音消息请参见[附件页面](/use/media/)，表情请参见[表情页面](/use/stickers/)。
+
+## 发送文本 \{#send-text}
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx messages send CHAT_ID --text "On my way"
+```
+
+命令最多等待 30 秒，等待微信接受该消息。添加 `--detach` 可立即返回。如果等待先结束，命令会以退出码 7 退出，但发送仍会继续。使用 `wx messages sends get SEND_ID` 查询发送状态。参见[退出码](/reference/cli/#exit-codes)。
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -H "Idempotency-Key: order-1234-confirmation" \
+  -d '{"threadId": "filehelper", "text": "Order 1234 confirmed"}' \
+  "$WX/accounts/$ACCOUNT/sends"
+```
+
+每次发送都必须携带 `Idempotency-Key`。使用相同的键重复请求会返回原来的发送记录，而不会再次发送。使用 `GET /sends/{id}` 查看进度。
+
+</TabItem>
+</Tabs>
+
+## 引用消息 \{#quote-a-message}
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+1. 复制你要回复的消息的 `id` 和 `serverId`：
+
+   ```bash
+   wx messages list CHAT_ID --json
+   ```
+
+2. 使用两个引用参数发送回复：
+
+   ```bash
+   wx messages send CHAT_ID --text "Agreed" \
+     --quote-message-id MESSAGE_ID --quote-server-id SERVER_ID --detach
+   ```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+从 `GET /threads/{id}/messages` 中复制 `id` 和 `serverId`，然后放入 `quote` 对象中一起发送：
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -H "Idempotency-Key: agreed-001" \
+  -d '{"threadId": "filehelper", "text": "Agreed",
+       "quote": {"messageId": "MESSAGE_ID", "serverId": "SERVER_ID"}}' \
+  "$WX/accounts/$ACCOUNT/sends"
+```
+
+令牌需要 `read` 和 `send` 权限范围。
+
+</TabItem>
+</Tabs>
+
+被引用的原消息必须保存在同一个聊天中。缺失、已撤回或不匹配的原消息会被拒绝。以下类型的消息可以被引用：
+
+| 原消息 | 能否被引用 |
+| --- | --- |
+| 文本、图片、语音、视频、文件、表情或分享链接 | 可以 |
+| 名片或静态位置 | 可以，前提是保存的形式可以校验 |
+| 已有的引用回复 | 可以，引用的是它自己的内容 |
+| 转发的聊天记录 | 可以，仅引用其摘要 |
+| 系统消息、上传提示和其他卡片 | 不可以 |
+
+## @ 提醒群成员 \{#mention-group-members}
+
+在群聊中，为文本消息或引用回复添加 `--mention MEMBER_ID` 或 `--mention-all`。通过 HTTP 时，使用 `mentions`，并搭配 `userIds` 或 `all`。成员 ID 以及适用的权限请参见[管理群聊页面](/use/groups/#mention-group-members)。
+
+```bash
+wx messages send GROUP_ID --text "Meeting moved to 3pm" --mention MEMBER_ID
+```
+
+## 分享链接 \{#share-a-link}
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx messages send CHAT_ID --share https://example.com/post --title "Worth a read"
+```
+
+添加 `--description` 可设置标题下方的文字，添加 `--thumbnail-url` 可设置预览图。
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -H "Idempotency-Key: post-share-001" \
+  -d '{"kind": "share", "threadId": "CHAT_ID", "url": "https://example.com/post", "title": "Worth a read"}' \
+  "$WX/accounts/$ACCOUNT/sends"
+```
+
+</TabItem>
+</Tabs>
+
+卡片显示你设置的标题，不会抓取链接页面的内容。
+
+## 撤回消息 \{#recall-a-message}
+
+撤回你发出的消息。你需要它完整的 `id` 和 `serverId`，可以通过 `wx messages list CHAT_ID --json` 获取。
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx messages recall MESSAGE_ID --server-id SERVER_ID
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -H "Idempotency-Key: recall-001" -d '{"serverId": "SERVER_ID"}' \
+  "$WX/accounts/$ACCOUNT/messages/MESSAGE_ID/recall"
+```
+
+令牌需要 `send` 权限范围。请求返回 `202` 以及一个需要轮询的操作。
+
+</TabItem>
+</Tabs>
+
+<Aside title="使用提示">
+- **响应丢失并不代表发送失败。** 发送前，`wx` 会保存一条带有幂等键的回执。如果网络中断，请使用 `wx messages sends lookup --idempotency-key KEY` 查询发送情况，而不是再次发送。通过 HTTP 时，使用 `GET /sends/by-idempotency-key?key=`。参见[发送与恢复](/how-it-works/sends/)。
+- **引用回复目前为实验性功能。** 服务器是否接受，以及手机上的显示方式，尚未完全验证。文本限制为 16 KiB，其中包括提及的名称。引用媒体消息并不保证之后可以下载。
+</Aside>

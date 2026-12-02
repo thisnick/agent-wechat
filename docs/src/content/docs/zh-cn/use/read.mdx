@@ -1,0 +1,190 @@
+---
+title: 阅读与关注聊天
+description: 列出和搜索聊天与消息，置顶聊天，关注新消息的到达，并将聊天标记为已读。
+sourceHash: "1a6b77b49099"
+---
+
+import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
+
+通过 CLI 或 HTTP API 阅读你的聊天。如果脚本需要解析输出，请在 `wx` 命令后添加 `--json`。如果有多个账号，请添加 `--account ID` 或别名。
+
+## 列出并阅读聊天 \{#list-and-read-chats}
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+1. 列出最近的聊天。每行都会显示未读数：
+
+   ```bash
+   wx chats list --limit 20
+   ```
+
+   ```text
+   Name       Chat ID          Kind   Unread  Last message
+   Book club  books@chatroom   group  2       See you Friday
+   ```
+
+   如果还有下一页，输出中会显示游标。使用 `--cursor CURSOR` 传入。
+
+2. 阅读一个聊天，包括它的免打扰和置顶设置：
+
+   ```bash
+   wx chats get CHAT_ID
+   ```
+
+3. 阅读聊天中的消息。最新的消息排在最前。使用 `--cursor` 翻页：
+
+   ```bash
+   wx messages list CHAT_ID --limit 50
+   ```
+
+   表格会显示发送者、预览、时间和简短的消息 ID。如果历史记录不完整，表格下方会有提示。添加 `--json` 可查看完整文本和 ID。
+
+</TabItem>
+<TabItem label="HTTP API">
+
+1. 列出聊天。每一项都包含 `muted`、`pinned` 和 `lastMessage` 预览：
+
+   ```bash
+   curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/threads?limit=20"
+   ```
+
+2. 阅读一个聊天中的消息：
+
+   ```bash
+   curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/threads/filehelper/messages?limit=50"
+   ```
+
+列表返回 `{ "items": [...], "nextCursor": "..." }`。使用相同的查询条件并传入 `cursor=`，即可获取下一页。
+
+</TabItem>
+</Tabs>
+
+`filehelper` 是你的文件传输助手，适合用来测试。联系人请参见[查找并管理联系人](/use/contacts/)；群聊及其成员请参见[管理群聊](/use/groups/)。
+
+## 搜索 \{#search}
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+按名称或 ID 查找聊天：
+
+```bash
+wx chats find "Book club"
+```
+
+CLI 没有搜索消息正文的命令。搜索消息请使用 HTTP API。
+
+</TabItem>
+<TabItem label="HTTP API">
+
+搜索账号中所有聊天已保存的消息：
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/messages?query=invoice"
+```
+
+</TabItem>
+</Tabs>
+
+搜索不区分大小写，且每个词都必须匹配。因此搜索 `invoice march` 会找到同时包含这两个词的消息。
+
+## 置顶聊天 \{#pin-chats}
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx chats pin CHAT_ID --idempotency-key pin-001
+wx chats unpin CHAT_ID --idempotency-key unpin-001
+```
+
+如果响应丢失，请使用相同的密钥再次运行同一命令。
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -H "Idempotency-Key: pin-001" -d '{"pinned": true}' \
+  "$WX/accounts/$ACCOUNT/threads/CHAT_ID/pin"
+```
+
+令牌需要 `admin` 权限范围。响应是一个操作。重新获取的聊天列表中，置顶的聊天排在最前面。
+
+</TabItem>
+</Tabs>
+
+置顶适用于已在聊天列表中的普通单聊和群聊。若要静音单聊，请使用 `wx chats mute` 或 `wx chats unmute`，并同样添加幂等键选项；群聊请参见[管理群聊](/use/groups/)。
+
+## 关注新消息 \{#follow-new-messages}
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+实时输出到达的事件：
+
+```bash
+wx events watch --cursor-file ~/.cache/wx-events.cursor
+```
+
+添加 `--json` 后，每行输出一个 JSON 事件。第一次运行从最新事件开始；游标文件让下一次运行可以从上次的位置继续。若要使用你自己保存的游标，请传入 `--after CURSOR`。若只想列出最近的事件而不持续监听，请运行 `wx events list`。
+
+</TabItem>
+<TabItem label="HTTP API">
+
+1. 打开事件流：
+
+   ```bash
+   curl -N -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/events/stream?newest=true"
+   ```
+
+2. 收到新消息时，会出现一个 `message.committed` 事件。使用 `GET /messages/{messageId}` 获取该消息。
+
+3. 处理完事件后，使用 `POST /consumers/{name}/ack` 保存进度，请求体为 `{"cursor": "..."}`。断线后要继续接收，请使用 `?after=CURSOR` 重新连接。首次请求务必带上 `newest=true`：没有游标时，事件流会从日志开头开始，事件超过 10,000 条后，就会以 `event_cursor_expired` 失败。
+
+</TabItem>
+</Tabs>
+
+<Aside title="使用提示">
+- **确认事件不会将消息标记为已读。** 若要标记已读，请使用下面的步骤。
+- **Daemon 为每个账号保留最新的 10,000 条事件。** 过旧的游标会返回 `event_cursor_expired`（HTTP 410），而不会跳过事件。若要从最新事件开始，请省略 `--after`，或删除游标文件（CLI）。HTTP 客户端应改为发送 `newest=true`；不带游标时会从最旧的事件开始。
+- **置顶被折叠的群聊会将其展开。** 文件传输助手等内置聊天无法置顶。
+- **聊天的 `muted` 值可能为 `null`**，表示已保存的 Profile 中没有这项信息。此时请对该聊天保持静默。
+- **退出码**列在 [CLI 参考](/reference/cli/#exit-codes)中。
+</Aside>
+
+## 将聊天标记为已读 \{#mark-a-chat-read}
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+1. 阅读聊天，获取其当前的已读状态版本：
+
+   ```bash
+   wx chats get CHAT_ID
+   ```
+
+2. 传入该版本，将整个聊天标记为已读：
+
+   ```bash
+   wx chats read CHAT_ID --expected-version VERSION
+   ```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+1. 读取聊天。其 `readStateVersion` 就是要发送的版本。
+
+2. 标记为已读：
+
+   ```bash
+   curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+     -d '{"expectedVersion": "VERSION"}' \
+     "$WX/accounts/$ACCOUNT/threads/CHAT_ID/read-state"
+   ```
+
+</TabItem>
+</Tabs>
+
+这会同时将你其他设备上的整个聊天标记为已读。如果自你读取之后聊天有变化，请求会被拒绝。请重新读取聊天后再重试。
