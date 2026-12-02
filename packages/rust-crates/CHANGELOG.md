@@ -1,5 +1,26 @@
 # @agent-wechat/rust-crates
 
+## 3.8.0
+
+### Minor Changes
+
+- [#850](https://github.com/thisnick/agent-wechat/pull/850) [`fde0b29`](https://github.com/thisnick/agent-wechat/commit/fde0b29e0a28ddd92d99a5beaf2d79305a4fdbc7) Thanks [@HypoxanthineOvO](https://github.com/HypoxanthineOvO)! - Accept sticker downloads from Tencent CDN domain suffixes (`*.qpic.cn`, `*.tc.qq.com`, `*.tc.qq.com.cn`, `*.wechat.com`), send verified PNG, JPEG, GIF and WXGF stickers (including Saved WXGF alternates under their canonical Saved MD5) using their native format codes without requiring FFmpeg for inspection, and decode official store packs whose `.gif` entries carry PNG/JPEG bytes or whose `.wxgf` entries write back to the profile.
+
+- [#863](https://github.com/thisnick/agent-wechat/pull/863) [`40c6e43`](https://github.com/thisnick/agent-wechat/commit/40c6e4340ff393b7cc8073f32fdea9a814a17955) Thanks [@thisnick](https://github.com/thisnick)! - Calls: support lip-synced synthetic audio/video and video interruption without toggling the camera off.
+
+  - Negotiate call protocol version 4 alongside version 3 (`supportedProtocolVersions: [3, 4]`) so older clients and daemons stay compatible both ways.
+  - Add opt-in `mediaSync: "shared_clock"` (with optional `maxSyncSkewMs`, default 400 ms, cap 1000 ms) on `media.attach` plus `timestampMicros` support on outgoing PCM so the daemon aligns bursted or skewed synthetic audio and video onto the wire together while keeping live calls unpaced with zero added delay.
+  - Add `call.clear_video` and `wx calls session clear-video` to drop queued outgoing video immediately without turning the camera off for the other party, restarting cleanly on a keyframe with parameter sets.
+  - Fix gradual outgoing audio drift (~1.9 ms/s) on multi-minute calls by pacing `CallService` audio output on a fixed cadence grid and keeping direct-call audio RTP timestamps advancing across underruns.
+
+### Patch Changes
+
+- [#855](https://github.com/thisnick/agent-wechat/pull/855) [`ddb008d`](https://github.com/thisnick/agent-wechat/commit/ddb008dc4c08146463ff9730634eb58d3a433830) Thanks [@thisnick](https://github.com/thisnick)! - Fix Saved sticker sync (`scope=saved` / `scope=all`) failing on multi-page lists when the service paginates using an opaque continuation token without a numeric index, and report specific Saved/pack/profile failure codes and safe diagnostics on media jobs instead of collapsing them to `media_processing_failed` (#813).
+
+- [#852](https://github.com/thisnick/agent-wechat/pull/852) [`8e7e946`](https://github.com/thisnick/agent-wechat/commit/8e7e9465da9e36ab85269d12c7ba0697ef372e6b) Thanks [@thisnick](https://github.com/thisnick)! - Calls: send video with less delay. Frames used to wait for the frames after them in several places; now each one is sent as soon as it is encoded. Measured from camera to encoder output, this takes about 370 ms off the desktop app and 170 to 200 ms off `wx calls`. Video the daemon converts takes about 200 ms less, and received video it converts to JPEG about 65 ms less. On macOS, hardware encoding now calls VideoToolbox directly instead of through FFmpeg, which takes another 0.2 s off.
+
+- [#851](https://github.com/thisnick/agent-wechat/pull/851) [`3c4f524`](https://github.com/thisnick/agent-wechat/commit/3c4f52400a6ec813cfad0f463b754002755eda8e) Thanks [@bbkingisking](https://github.com/bbkingisking)! - Fix static Linux musl builds by invoking the renameat2 syscall directly on Linux.
+
 ## 3.7.0
 
 ### Minor Changes
