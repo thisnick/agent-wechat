@@ -29,7 +29,7 @@ const HTTP_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const HTTP_POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(15);
 /// Idle pooled connections kept per host, so concurrent CDN transfers to one
 /// address can each reuse a connection.
-const HTTP_POOL_IDLE_PER_HOST: usize = 4;
+const HTTP_POOL_IDLE_PER_HOST: usize = 8;
 /// Most addresses a checked host may resolve to.
 const MAX_RESOLVED_ADDRESSES: usize = 64;
 /// Longest [`AsyncByteStream::close`] waits for the TCP shutdown to be queued.
@@ -223,6 +223,7 @@ pub enum DestinationPolicy {
 /// [`TransportError::ResponseTooLarge`] without being held in memory.
 pub struct NativeHttpTransport {
     client: reqwest::Client,
+    fresh_client: reqwest::Client,
     policy: DestinationPolicy,
     allowed: fn(IpAddr) -> bool,
 }
@@ -246,7 +247,11 @@ impl NativeHttpTransport {
         self.policy
     }
 
-    fn with_address_check(policy: DestinationPolicy, allowed: fn(IpAddr) -> bool) -> Result<Self> {
+    fn build_client(
+        policy: DestinationPolicy,
+        allowed: fn(IpAddr) -> bool,
+        pool_max_idle_per_host: usize,
+    ) -> Result<reqwest::Client> {
         let mut builder = reqwest::Client::builder()
             .http1_only()
             .no_proxy()
@@ -260,15 +265,20 @@ impl NativeHttpTransport {
             .no_zstd()
             .connect_timeout(HTTP_CONNECT_TIMEOUT)
             .pool_idle_timeout(HTTP_POOL_IDLE_TIMEOUT)
-            .pool_max_idle_per_host(HTTP_POOL_IDLE_PER_HOST);
+            .pool_max_idle_per_host(pool_max_idle_per_host);
         builder = match policy {
             DestinationPolicy::System => builder,
             DestinationPolicy::PublicOnly => {
                 builder.dns_resolver(Arc::new(CheckedResolver { allowed }))
             }
         };
+        builder.build().context("HTTP client setup failed")
+    }
+
+    fn with_address_check(policy: DestinationPolicy, allowed: fn(IpAddr) -> bool) -> Result<Self> {
         Ok(Self {
-            client: builder.build().context("HTTP client setup failed")?,
+            client: Self::build_client(policy, allowed, HTTP_POOL_IDLE_PER_HOST)?,
+            fresh_client: Self::build_client(policy, allowed, 0)?,
             policy,
             allowed,
         })
@@ -307,16 +317,26 @@ impl NativeHttpTransport {
             HttpMethod::Get => reqwest::Method::GET,
             HttpMethod::Post => reqwest::Method::POST,
         };
-        let mut builder = self
-            .client
-            .request(method, request.url)
-            .timeout(request.timeout);
+        let mut checked_headers = Vec::with_capacity(request.headers.len());
+        let mut force_fresh = false;
         for (name, value) in &request.headers {
             super::check_request_header(name, value)?;
+            if name.eq_ignore_ascii_case("connection") && value.eq_ignore_ascii_case("close") {
+                force_fresh = true;
+            }
             let name = reqwest::header::HeaderName::from_bytes(name.as_bytes())
                 .context("Invalid HTTP request header name")?;
             let value = reqwest::header::HeaderValue::from_str(value)
                 .context("Invalid HTTP request header value")?;
+            checked_headers.push((name, value));
+        }
+        let client = if force_fresh {
+            &self.fresh_client
+        } else {
+            &self.client
+        };
+        let mut builder = client.request(method, request.url).timeout(request.timeout);
+        for (name, value) in checked_headers {
             builder = builder.header(name, value);
         }
         if request.method == HttpMethod::Post || !request.body.is_empty() {
@@ -626,6 +646,63 @@ mod tests {
         assert_eq!(second.body, b"hello");
         assert_eq!(requests.load(Ordering::SeqCst), 2);
         assert_eq!(accepted.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn connection_close_bypasses_idle_keep_alive_connection() {
+        let (address, accepted, requests) = serve(|_| Some(ok("ok"))).await;
+        let http = NativeHttpTransport::new(DestinationPolicy::System).unwrap();
+        let url = Url::parse(&format!("http://{address}/cdn")).unwrap();
+
+        let first = http
+            .send(HttpRequest {
+                method: HttpMethod::Post,
+                url: url.clone(),
+                headers: vec![("C-Seq".into(), "1".into())],
+                body: b"one".to_vec(),
+                timeout: Duration::from_secs(5),
+                max_response_bytes: 1024,
+            })
+            .await
+            .unwrap();
+        assert_eq!(first.status, 200);
+        assert_eq!(accepted.load(Ordering::SeqCst), 1);
+
+        // Requesting `Connection: close` must open a fresh TCP socket instead of
+        // reusing the pooled keep-alive connection.
+        let second = http
+            .send(HttpRequest {
+                method: HttpMethod::Post,
+                url: url.clone(),
+                headers: vec![
+                    ("C-Seq".into(), "2".into()),
+                    ("connection".into(), "Close".into()),
+                ],
+                body: b"two".to_vec(),
+                timeout: Duration::from_secs(5),
+                max_response_bytes: 1024,
+            })
+            .await
+            .unwrap();
+        assert_eq!(second.status, 200);
+        assert_eq!(requests.load(Ordering::SeqCst), 2);
+        assert_eq!(accepted.load(Ordering::SeqCst), 2);
+
+        // A normal request afterwards still reuses the pooled client cleanly.
+        let third = http
+            .send(HttpRequest {
+                method: HttpMethod::Post,
+                url,
+                headers: vec![("C-Seq".into(), "3".into())],
+                body: b"three".to_vec(),
+                timeout: Duration::from_secs(5),
+                max_response_bytes: 1024,
+            })
+            .await
+            .unwrap();
+        assert_eq!(third.status, 200);
+        assert_eq!(requests.load(Ordering::SeqCst), 3);
+        assert_eq!(accepted.load(Ordering::SeqCst), 2);
     }
 
     #[tokio::test]

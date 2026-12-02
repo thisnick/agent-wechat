@@ -6,6 +6,7 @@
 use crate::errors::{Service, ServiceRejected};
 use crate::transport::{
     find_transport_error, Clock, HttpMethod, HttpRequest, HttpTransport, TransportError,
+    TransportFuture,
 };
 use crate::{
     crypto::{
@@ -589,12 +590,18 @@ const CDN_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 #[cfg(not(target_arch = "wasm32"))]
 const CDN_POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(15);
 const CDN_RETRY_SLEEP_SLICE: Duration = Duration::from_millis(100);
-const CDN_RETRY_BACKOFFS: [Duration; 4] = [
+const CDN_RETRY_BACKOFFS: [Duration; 5] = [
     Duration::from_millis(150),
     Duration::from_millis(400),
     Duration::from_millis(1_000),
     Duration::from_millis(2_000),
+    Duration::from_millis(4_000),
 ];
+/// How long an address that failed or returned a retryable server error is
+/// deprioritized when other authenticated CDN addresses are available.
+const CDN_IP_COOLDOWN_MS: u64 = 120_000;
+/// Concurrent range requests for multi-range async CDN downloads.
+const CDN_DOWNLOAD_CONCURRENCY: usize = 4;
 
 #[derive(Clone, Copy)]
 struct RetryPolicy {
@@ -1022,6 +1029,104 @@ async fn sleep_with_fence_async(
     check_fence()
 }
 
+enum PoolEvent<T> {
+    Completed(Vec<(usize, T)>),
+    Timer,
+}
+
+/// Poll all in-flight futures and an optional lazy sleep timer without extra
+/// crate dependencies, remaining `Send` on native targets and compatible with
+/// `wasm32`. Polling every in-flight future in one pass guarantees newly
+/// dispatched requests begin I/O immediately even when an earlier slot is
+/// already ready, and creating the sleep timer lazily avoids invoking
+/// `clock.sleep` when an in-flight future is already ready.
+async fn poll_pool_or_timer<T>(
+    in_flight: &mut [TransportFuture<'_, T>],
+    clock: &dyn Clock,
+    sleep_step: Option<Duration>,
+) -> PoolEvent<T> {
+    let mut timer: Option<TransportFuture<'_, ()>> = None;
+    std::future::poll_fn(|cx| {
+        let mut completed = Vec::new();
+        for (index, future) in in_flight.iter_mut().enumerate() {
+            if let std::task::Poll::Ready(output) = future.as_mut().poll(cx) {
+                completed.push((index, output));
+            }
+        }
+        if !completed.is_empty() {
+            return std::task::Poll::Ready(PoolEvent::Completed(completed));
+        }
+        if let Some(step) = sleep_step {
+            let sleep = timer.get_or_insert_with(|| clock.sleep(step));
+            if sleep.as_mut().poll(cx).is_ready() {
+                return std::task::Poll::Ready(PoolEvent::Timer);
+            }
+        }
+        std::task::Poll::Pending
+    })
+    .await
+}
+
+async fn post_cdn_once(
+    http: &dyn HttpTransport,
+    timeout: Duration,
+    ip: Ipv4Addr,
+    path: String,
+    sequence: u32,
+    body: Vec<u8>,
+    close_connection: bool,
+) -> std::result::Result<CdnFields, PostAttemptError> {
+    let url = url::Url::parse(&format!("http://{ip}:443{path}"))
+        .map_err(|error| PostAttemptError::Fatal(anyhow::Error::new(error)))?;
+    let mut headers = vec![
+        ("Accept".into(), "*/*".into()),
+        ("Content-Type".into(), "application/octet-stream".into()),
+        ("User-Agent".into(), "MicroMessenger Client".into()),
+        ("C-Seq".into(), sequence.to_string()),
+    ];
+    if close_connection {
+        headers.push(("Connection".into(), "close".into()));
+    }
+    let request = HttpRequest {
+        method: HttpMethod::Post,
+        url,
+        headers,
+        body,
+        timeout,
+        max_response_bytes: MAX_CDN_BODY,
+    };
+    let response =
+        http.send(request)
+            .await
+            .map_err(|error| match find_transport_error(&error) {
+                Some(TransportError::Disconnected) => PostAttemptError::Retryable {
+                    error,
+                    prefer_failover: true,
+                },
+                Some(TransportError::Timeout | TransportError::Interrupted) => {
+                    PostAttemptError::Retryable {
+                        error,
+                        prefer_failover: false,
+                    }
+                }
+                Some(TransportError::ResponseTooLarge | TransportError::DestinationNotAllowed)
+                | None => PostAttemptError::Fatal(error),
+            })?;
+    let status = response.status;
+    if status != 200 {
+        let error = anyhow::anyhow!("CDN HTTP status {status}");
+        return if is_retryable_http_status(status) {
+            Err(PostAttemptError::Retryable {
+                error,
+                prefer_failover: true,
+            })
+        } else {
+            Err(PostAttemptError::Fatal(error))
+        };
+    }
+    decode_cdn_reply(&response.body)
+}
+
 pub(crate) struct AsyncCdnSession<'a> {
     client: &'a CdnClient,
     endpoints: Vec<Ipv4Addr>,
@@ -1030,6 +1135,8 @@ pub(crate) struct AsyncCdnSession<'a> {
     clock: &'a dyn Clock,
     current_ip: usize,
     had_success_on_current_ip: bool,
+    ip_cooldown_until_ms: Vec<u64>,
+    force_close_next: bool,
 }
 
 impl<'a> AsyncCdnSession<'a> {
@@ -1045,6 +1152,7 @@ impl<'a> AsyncCdnSession<'a> {
         } else {
             client.preferred_ip.load(Ordering::Relaxed) % endpoints.len()
         };
+        let ip_cooldown_until_ms = vec![0; endpoints.len()];
         Self {
             client,
             endpoints,
@@ -1053,7 +1161,115 @@ impl<'a> AsyncCdnSession<'a> {
             clock,
             current_ip,
             had_success_on_current_ip: false,
+            ip_cooldown_until_ms,
+            force_close_next: false,
         }
+    }
+
+    pub(crate) fn endpoints(&self) -> &[Ipv4Addr] {
+        &self.endpoints
+    }
+
+    pub(crate) fn ip(&self, index: usize) -> Ipv4Addr {
+        self.endpoints[index % self.endpoints.len()]
+    }
+
+    pub(crate) fn current_ip(&self) -> usize {
+        self.current_ip % self.endpoints.len()
+    }
+
+    pub(crate) fn http(&self) -> &'a dyn HttpTransport {
+        self.http
+    }
+
+    pub(crate) fn clock(&self) -> &'a dyn Clock {
+        self.clock
+    }
+
+    pub(crate) fn timeout(&self) -> Duration {
+        self.client.timeout
+    }
+
+    pub(crate) fn backoff(&self, attempt: usize) -> Option<Duration> {
+        self.policy.backoffs.get(attempt).copied()
+    }
+
+    pub(crate) fn sleep_slice(&self) -> Duration {
+        self.policy.sleep_slice
+    }
+
+    pub(crate) fn take_force_close(&mut self) -> bool {
+        std::mem::take(&mut self.force_close_next)
+    }
+
+    pub(crate) fn mark_ip_success(&mut self, ip_index: usize) {
+        let now = self.clock.monotonic_ms();
+        let cooled = self
+            .ip_cooldown_until_ms
+            .get(ip_index)
+            .is_some_and(|&until| until > now);
+        if cooled && self.current_ip != ip_index {
+            // A sibling request already in flight before failover succeeded;
+            // keep the cooldown and stay on the switched endpoint.
+            return;
+        }
+        if let Some(slot) = self.ip_cooldown_until_ms.get_mut(ip_index) {
+            *slot = 0;
+        }
+        self.current_ip = ip_index;
+        self.had_success_on_current_ip = true;
+        self.client.preferred_ip.store(ip_index, Ordering::Relaxed);
+    }
+
+    fn mark_ip_cooldown(&mut self, ip_index: usize) {
+        if let Some(slot) = self.ip_cooldown_until_ms.get_mut(ip_index) {
+            *slot = self.clock.monotonic_ms().saturating_add(CDN_IP_COOLDOWN_MS);
+        }
+    }
+
+    fn pick_next_ip(&self, exclude: usize) -> usize {
+        if self.endpoints.len() <= 1 {
+            return 0;
+        }
+        let now = self.clock.monotonic_ms();
+        let mut fallback = (exclude + 1) % self.endpoints.len();
+        let mut earliest = self.ip_cooldown_until_ms[fallback];
+        for step in 1..self.endpoints.len() {
+            let candidate = (exclude + step) % self.endpoints.len();
+            let until = self.ip_cooldown_until_ms[candidate];
+            if until <= now {
+                return candidate;
+            }
+            if until < earliest {
+                earliest = until;
+                fallback = candidate;
+            }
+        }
+        fallback
+    }
+
+    pub(crate) fn choose_retry_ip(
+        &mut self,
+        failed_ip: usize,
+        prefer_failover: bool,
+        retried_same_ip: &mut bool,
+    ) -> usize {
+        let retry_same_ip = !prefer_failover
+            && self.had_success_on_current_ip
+            && self.current_ip == failed_ip
+            && !*retried_same_ip;
+        if retry_same_ip {
+            *retried_same_ip = true;
+            return failed_ip;
+        }
+        self.mark_ip_cooldown(failed_ip);
+        let next = self.pick_next_ip(failed_ip);
+        if self.current_ip == failed_ip && next != failed_ip {
+            self.current_ip = next;
+            self.had_success_on_current_ip = false;
+        }
+        *retried_same_ip = false;
+        next
     }
 
     async fn post_once(
@@ -1062,55 +1278,18 @@ impl<'a> AsyncCdnSession<'a> {
         path: &str,
         sequence: u32,
         body: &[u8],
+        close_connection: bool,
     ) -> std::result::Result<CdnFields, PostAttemptError> {
-        let url = url::Url::parse(&format!("http://{ip}:443{path}"))
-            .map_err(|error| PostAttemptError::Fatal(anyhow::Error::new(error)))?;
-        let request = HttpRequest {
-            method: HttpMethod::Post,
-            url,
-            headers: vec![
-                ("Accept".into(), "*/*".into()),
-                ("Content-Type".into(), "application/octet-stream".into()),
-                ("User-Agent".into(), "MicroMessenger Client".into()),
-                ("C-Seq".into(), sequence.to_string()),
-            ],
-            body: body.to_vec(),
-            timeout: self.client.timeout,
-            max_response_bytes: MAX_CDN_BODY,
-        };
-        let response =
-            self.http
-                .send(request)
-                .await
-                .map_err(|error| match find_transport_error(&error) {
-                    Some(TransportError::Disconnected) => PostAttemptError::Retryable {
-                        error,
-                        prefer_failover: true,
-                    },
-                    Some(TransportError::Timeout | TransportError::Interrupted) => {
-                        PostAttemptError::Retryable {
-                            error,
-                            prefer_failover: false,
-                        }
-                    }
-                    Some(
-                        TransportError::ResponseTooLarge | TransportError::DestinationNotAllowed,
-                    )
-                    | None => PostAttemptError::Fatal(error),
-                })?;
-        let status = response.status;
-        if status != 200 {
-            let error = anyhow::anyhow!("CDN HTTP status {status}");
-            return if is_retryable_http_status(status) {
-                Err(PostAttemptError::Retryable {
-                    error,
-                    prefer_failover: true,
-                })
-            } else {
-                Err(PostAttemptError::Fatal(error))
-            };
-        }
-        decode_cdn_reply(&response.body)
+        post_cdn_once(
+            self.http,
+            self.client.timeout,
+            ip,
+            path.to_owned(),
+            sequence,
+            body.to_vec(),
+            close_connection,
+        )
+        .await
     }
 
     pub(crate) async fn post(
@@ -1136,17 +1315,19 @@ impl<'a> AsyncCdnSession<'a> {
         let (sequence, body) =
             cdn_request_body(path, fields, self.client.config.uin, &self.endpoints)
                 .map_err(|error| CdnPostFailure::local(error, 0))?;
-        let mut ip_index = self.current_ip % self.endpoints.len();
+        let mut ip_index = self.current_ip();
         let mut retried_same_ip = false;
+        let mut close_connection = self.take_force_close();
         let max_attempts = self.policy.backoffs.len() + 1;
         for attempt in 0..max_attempts {
             let attempts = attempt as u32 + 1;
             let ip = self.endpoints[ip_index];
-            match self.post_once(ip, path, sequence, &body).await {
+            match self
+                .post_once(ip, path, sequence, &body, close_connection)
+                .await
+            {
                 Ok(reply) => {
-                    self.current_ip = ip_index;
-                    self.had_success_on_current_ip = true;
-                    self.client.preferred_ip.store(ip_index, Ordering::Relaxed);
+                    self.mark_ip_success(ip_index);
                     return Ok((reply, attempts));
                 }
                 Err(PostAttemptError::Fatal(error)) => {
@@ -1159,16 +1340,9 @@ impl<'a> AsyncCdnSession<'a> {
                     let Some(&delay) = self.policy.backoffs.get(attempt) else {
                         return Err(CdnPostFailure::attempt(error, attempts));
                     };
-                    let retry_same_ip =
-                        !prefer_failover && self.had_success_on_current_ip && !retried_same_ip;
-                    if retry_same_ip {
-                        retried_same_ip = true;
-                    } else if self.endpoints.len() > 1 {
-                        ip_index = (ip_index + 1) % self.endpoints.len();
-                        self.current_ip = ip_index;
-                        self.had_success_on_current_ip = false;
-                        retried_same_ip = false;
-                    }
+                    ip_index =
+                        self.choose_retry_ip(ip_index, prefer_failover, &mut retried_same_ip);
+                    close_connection = true;
                     sleep_with_fence_async(
                         self.clock,
                         delay,
@@ -1183,13 +1357,24 @@ impl<'a> AsyncCdnSession<'a> {
         unreachable!("max_attempts is always at least 1")
     }
 
-    /// Move to the next CDN address, as the official client does after a server
-    /// error it retries.
+    /// Move to the next CDN address and force a fresh connection on the next
+    /// request, as the official client does after a server error it retries.
     pub(crate) fn switch_endpoint(&mut self) {
-        if self.endpoints.len() > 1 {
-            self.current_ip = (self.current_ip + 1) % self.endpoints.len();
+        let current = self.current_ip();
+        self.switch_endpoint_from(current);
+    }
+
+    /// Move away from `failed_ip`, deprioritizing it for [`CDN_IP_COOLDOWN_MS`]
+    /// and forcing a fresh connection on the next request.
+    pub(crate) fn switch_endpoint_from(&mut self, failed_ip: usize) -> usize {
+        self.force_close_next = true;
+        self.mark_ip_cooldown(failed_ip);
+        let next = self.pick_next_ip(failed_ip);
+        if self.current_ip == failed_ip && next != failed_ip {
+            self.current_ip = next;
             self.had_success_on_current_ip = false;
         }
+        next
     }
 
     /// Wait before retrying a server error, polling the caller's fence.
@@ -1574,27 +1759,225 @@ impl CdnClient {
         session: &mut AsyncCdnSession<'_>,
         sink: &mut (impl AsyncDownloadSink + ?Sized),
     ) -> Result<DownloadReceipt> {
+        struct DownloadRangeJob {
+            start: usize,
+            requested_end: usize,
+            seq: u32,
+            path: &'static str,
+            body: Vec<u8>,
+            ip_index: usize,
+            attempt: usize,
+            retried_same_ip: bool,
+            close_connection: bool,
+        }
+        struct PendingDownloadRange {
+            job: DownloadRangeJob,
+            remaining: Duration,
+        }
+
         let now_unix_secs = if descriptor.expires_at.is_some() {
             Some(u64::from(clock.unix_time_secs()?))
         } else {
             None
         };
         let mut state = DownloadState::new(descriptor, route, now_unix_secs)?;
-        for sequence in 1..=state.max_sequences {
-            let (position, total) = state.progress_snapshot();
-            progress(position, total)?;
-            let (path, fields) = state.build_request(&self.config, sequence);
-            let reply = session
-                .post(path, &fields, || progress(position, total))
-                .await?;
-            let (count, done) = state.accept_reply_plaintext(sequence, &reply)?;
-            if count > 0 {
-                sink.write_all(&state.plain[..count]).await?;
-            }
-            let (next_position, next_total) = state.progress_snapshot();
-            progress(next_position, next_total)?;
-            if done {
-                break;
+
+        // Fetch range 0 first to establish the authoritative total size and
+        // response metadata before pipelining subsequent ranges.
+        let (position, total) = state.progress_snapshot();
+        progress(position, total)?;
+        let (path, fields) = state.build_request(&self.config, 1);
+        let reply = session
+            .post(path, &fields, || progress(position, total))
+            .await?;
+        let (count, mut done) = state.accept_reply_plaintext(1, &reply)?;
+        if count > 0 {
+            sink.write_all(&state.plain[..count]).await?;
+        }
+        let (next_position, next_total) = state.progress_snapshot();
+        progress(next_position, next_total)?;
+
+        if !done {
+            let mut next_sequence = 2u32;
+            let mut accepted_ranges = 1u32;
+            let mut concurrency = if state.position < state.chunk_bytes {
+                1
+            } else {
+                CDN_DOWNLOAD_CONCURRENCY
+            };
+            let mut next_dispatch_pos = state.position;
+            let mut in_flight_jobs: Vec<DownloadRangeJob> = Vec::new();
+            let mut in_flight_futs: Vec<
+                TransportFuture<'_, std::result::Result<CdnFields, PostAttemptError>>,
+            > = Vec::new();
+            let mut pending: Vec<PendingDownloadRange> = Vec::new();
+            let mut ready: BTreeMap<usize, (u32, usize, CdnFields)> = BTreeMap::new();
+            let slice = session.sleep_slice().max(Duration::from_millis(1));
+
+            while !done {
+                let mut i = 0;
+                while i < pending.len() {
+                    if pending[i].remaining.is_zero() {
+                        let (position, total) = state.progress_snapshot();
+                        progress(position, total)?;
+                        let job = pending.swap_remove(i).job;
+                        let ip = session.ip(job.ip_index);
+                        let fut = Box::pin(post_cdn_once(
+                            session.http(),
+                            session.timeout(),
+                            ip,
+                            job.path.to_owned(),
+                            job.seq,
+                            job.body.clone(),
+                            job.close_connection,
+                        ));
+                        in_flight_jobs.push(job);
+                        in_flight_futs.push(fut);
+                    } else {
+                        i += 1;
+                    }
+                }
+
+                while next_dispatch_pos < state.total
+                    && in_flight_jobs.len() + pending.len() + ready.len() < concurrency
+                    && accepted_ranges
+                        .saturating_add((in_flight_jobs.len() + pending.len() + ready.len()) as u32)
+                        < state.max_sequences
+                {
+                    let (position, total) = state.progress_snapshot();
+                    progress(position, total)?;
+                    let start = next_dispatch_pos;
+                    let requested_end = (state.total - 1).min(start + state.chunk_bytes - 1);
+                    let seq = next_sequence;
+                    next_sequence = next_sequence
+                        .checked_add(1)
+                        .ok_or_else(|| anyhow::anyhow!("CDN sequence overflow"))?;
+                    let (path, fields) =
+                        state.build_request_range(&self.config, seq, start, requested_end);
+                    let (_, body) =
+                        cdn_request_body(path, &fields, self.config.uin, session.endpoints())?;
+                    let ip_index = session.current_ip();
+                    let close_connection = session.take_force_close();
+                    let ip = session.ip(ip_index);
+                    let fut = Box::pin(post_cdn_once(
+                        session.http(),
+                        session.timeout(),
+                        ip,
+                        path.to_owned(),
+                        seq,
+                        body.clone(),
+                        close_connection,
+                    ));
+                    in_flight_jobs.push(DownloadRangeJob {
+                        start,
+                        requested_end,
+                        seq,
+                        path,
+                        body,
+                        ip_index,
+                        attempt: 0,
+                        retried_same_ip: false,
+                        close_connection,
+                    });
+                    in_flight_futs.push(fut);
+                    next_dispatch_pos = requested_end + 1;
+                }
+
+                if in_flight_futs.is_empty() && pending.is_empty() {
+                    break;
+                }
+
+                let sleep_step = pending
+                    .iter()
+                    .map(|item| item.remaining)
+                    .min()
+                    .map(|min| min.min(slice));
+                let before_ms = session.clock().monotonic_ms();
+                match poll_pool_or_timer(&mut in_flight_futs, session.clock(), sleep_step).await {
+                    PoolEvent::Timer => {
+                        let elapsed = Duration::from_millis(
+                            session.clock().monotonic_ms().saturating_sub(before_ms),
+                        );
+                        let advance = sleep_step.unwrap().max(elapsed);
+                        for item in &mut pending {
+                            item.remaining = item.remaining.saturating_sub(advance);
+                        }
+                        let (position, total) = state.progress_snapshot();
+                        progress(position, total)?;
+                    }
+                    PoolEvent::Completed(completed) => {
+                        if !pending.is_empty() {
+                            let elapsed = Duration::from_millis(
+                                session.clock().monotonic_ms().saturating_sub(before_ms),
+                            );
+                            for item in &mut pending {
+                                item.remaining = item.remaining.saturating_sub(elapsed);
+                            }
+                        }
+                        let mut finished = Vec::with_capacity(completed.len());
+                        for (idx, outcome) in completed.into_iter().rev() {
+                            let job = in_flight_jobs.swap_remove(idx);
+                            drop(in_flight_futs.swap_remove(idx));
+                            finished.push((job, outcome));
+                        }
+                        finished.reverse();
+                        for (mut job, outcome) in finished {
+                            match outcome {
+                                Ok(reply) => {
+                                    session.mark_ip_success(job.ip_index);
+                                    ready.insert(job.start, (job.seq, job.requested_end, reply));
+                                }
+                                Err(PostAttemptError::Fatal(error)) => return Err(error),
+                                Err(PostAttemptError::Retryable {
+                                    error,
+                                    prefer_failover,
+                                }) => {
+                                    let Some(delay) = session.backoff(job.attempt) else {
+                                        return Err(error);
+                                    };
+                                    job.ip_index = session.choose_retry_ip(
+                                        job.ip_index,
+                                        prefer_failover,
+                                        &mut job.retried_same_ip,
+                                    );
+                                    job.attempt += 1;
+                                    job.close_connection = true;
+                                    pending.push(PendingDownloadRange {
+                                        job,
+                                        remaining: delay,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+
+                while let Some((seq, requested_end, reply)) = ready.remove(&state.position) {
+                    let expected_next = requested_end + 1;
+                    let (count, chunk_done) = state.accept_reply_plaintext(seq, &reply)?;
+                    accepted_ranges += 1;
+                    if count > 0 {
+                        sink.write_all(&state.plain[..count]).await?;
+                    }
+                    let (next_position, next_total) = state.progress_snapshot();
+                    progress(next_position, next_total)?;
+                    if chunk_done {
+                        done = true;
+                        break;
+                    }
+                    if state.position != expected_next {
+                        // A non-strict endpoint returned a shorter range than
+                        // requested; discard prefetched ranges and continue
+                        // sequentially from the actual position.
+                        in_flight_jobs.clear();
+                        in_flight_futs.clear();
+                        pending.clear();
+                        ready.clear();
+                        next_dispatch_pos = state.position;
+                        concurrency = 1;
+                        break;
+                    }
+                }
             }
         }
         let count = state.finalize_plaintext()?;
@@ -1918,17 +2301,26 @@ impl<'a> DownloadState<'a> {
     }
 
     fn build_request(&self, config: &CdnConfig, sequence: u32) -> (&'static str, CdnFields) {
+        self.build_request_range(config, sequence, self.position, self.requested_end())
+    }
+
+    fn build_request_range(
+        &self,
+        config: &CdnConfig,
+        sequence: u32,
+        start: usize,
+        requested_end: usize,
+    ) -> (&'static str, CdnFields) {
         let filetype = if self.voice {
             15
         } else {
             self.descriptor.quality.filetype()
         };
         let mut fields = shared(config, sequence, filetype);
-        let requested_end = self.requested_end();
         for (k, v) in [
             ("wxautostart", 0),
             ("downpicformat", 1),
-            ("rangestart", self.position as u64),
+            ("rangestart", start as u64),
             ("rangeend", requested_end as u64),
         ] {
             put(&mut fields, k, v);
@@ -6269,6 +6661,469 @@ mod tests {
             clock.calls.load(Ordering::Acquire),
             2,
             "2000ms backoff under 1000ms clamped timers must finish in 2 sleeps, not 20"
+        );
+    }
+
+    #[tokio::test]
+    async fn async_cdn_download_pipelines_up_to_four_ranges_and_commits_in_order() {
+        use std::sync::{Arc, Mutex};
+        use tokio::sync::Notify;
+
+        struct PipelinedDownloadHttp {
+            descriptor: MediaDescriptor,
+            ciphertext: Vec<u8>,
+            chunk_bytes: usize,
+            in_flight: AtomicUsize,
+            peak_in_flight: AtomicUsize,
+            expected_path: &'static str,
+            gate_released: std::sync::atomic::AtomicBool,
+            gate: Notify,
+            release_order: Mutex<Vec<usize>>,
+        }
+
+        impl HttpTransport for PipelinedDownloadHttp {
+            fn send<'a>(
+                &'a self,
+                request: HttpRequest,
+            ) -> crate::transport::TransportFuture<'a, Result<crate::transport::HttpResponse>>
+            {
+                Box::pin(async move {
+                    assert_eq!(request.url.path(), self.expected_path);
+                    let fields = unpack_cdn(&request.body)?;
+                    let start = usize::try_from(integer(&fields, "rangestart")?)?;
+                    let active = self.in_flight.fetch_add(1, Ordering::AcqRel) + 1;
+                    self.peak_in_flight.fetch_max(active, Ordering::AcqRel);
+                    // Hold the first batch of pipelined ranges (after range 0)
+                    // until all 4 slots are concurrently active, then release
+                    // later ranges first to verify out-of-order completion.
+                    if start > 0 && !self.gate_released.load(Ordering::Acquire) {
+                        if active >= CDN_DOWNLOAD_CONCURRENCY {
+                            self.gate_released.store(true, Ordering::Release);
+                            self.gate.notify_waiters();
+                        } else {
+                            while !self.gate_released.load(Ordering::Acquire) {
+                                self.gate.notified().await;
+                            }
+                        }
+                        // Yield slightly more for earlier ranges so higher
+                        // offsets finish first.
+                        let yields =
+                            CDN_DOWNLOAD_CONCURRENCY.saturating_sub(start / self.chunk_bytes);
+                        for _ in 0..yields {
+                            tokio::task::yield_now().await;
+                        }
+                    }
+                    self.release_order.lock().unwrap().push(start);
+                    let reply = download_reply(&fields, &self.descriptor, &self.ciphertext);
+                    self.in_flight.fetch_sub(1, Ordering::AcqRel);
+                    Ok(crate::transport::HttpResponse {
+                        status: 200,
+                        headers: vec![],
+                        body: pack_cdn(&reply)?,
+                    })
+                })
+            }
+        }
+
+        let cdn = client();
+        let clock = RecordingClock::new(1_700_000_000);
+
+        // 1. Standard /download route (6 ranges) with distinct bytes per chunk.
+        let mut raw = Vec::with_capacity(UPLOAD_CHUNK * 5 + 200);
+        for i in 0..(UPLOAD_CHUNK * 5 + 200) {
+            raw.push(((i * 31) ^ (i >> 8)) as u8);
+        }
+        let key = vec![0x31; 16];
+        let ciphertext = ecb_encrypt(&raw, &key).unwrap();
+        let descriptor = MediaDescriptor {
+            file_id: "synthetic-pipelined-file".into(),
+            aes_key: key,
+            quality: MediaQuality::File,
+            expected_bytes: Some(raw.len() as u64),
+            expected_md5: Some(hex::encode(md5(&raw))),
+            strict_size: true,
+            expires_at: None,
+        };
+        let http = Arc::new(PipelinedDownloadHttp {
+            descriptor: descriptor.clone(),
+            ciphertext,
+            chunk_bytes: UPLOAD_CHUNK,
+            in_flight: AtomicUsize::new(0),
+            peak_in_flight: AtomicUsize::new(0),
+            expected_path: "/download",
+            gate_released: std::sync::atomic::AtomicBool::new(false),
+            gate: Notify::new(),
+            release_order: Mutex::new(Vec::new()),
+        });
+        let mut progress_positions = Vec::new();
+        let downloaded = cdn
+            .download_with_progress_async(&descriptor, http.as_ref(), &clock, |pos, _| {
+                progress_positions.push(pos);
+                Ok(())
+            })
+            .await
+            .unwrap();
+        assert_eq!(downloaded.bytes, raw);
+        assert_eq!(downloaded.md5, descriptor.expected_md5.as_deref().unwrap());
+        assert_eq!(
+            http.peak_in_flight.load(Ordering::Acquire),
+            CDN_DOWNLOAD_CONCURRENCY
+        );
+        assert!(progress_positions.windows(2).all(|w| w[0] <= w[1]));
+        {
+            let order = http.release_order.lock().unwrap();
+            assert!(
+                !order.windows(2).all(|w| w[0] < w[1]),
+                "expected out-of-order range completion on /download: {order:?}"
+            );
+        }
+
+        // 2. Large-file /downloadbig route (6 ranges of 512 KiB).
+        let big_len = 512 * 1024 * 5 + 200;
+        let mut big_raw = Vec::with_capacity(big_len);
+        for i in 0..big_len {
+            big_raw.push(((i * 17) ^ (i >> 11)) as u8);
+        }
+        let big_key = vec![0x42; 16];
+        let big_ct = ecb_encrypt(&big_raw, &big_key).unwrap();
+        let big_descriptor = MediaDescriptor {
+            file_id: "synthetic-pipelined-large".into(),
+            aes_key: big_key,
+            quality: MediaQuality::LargeFile,
+            expected_bytes: Some(big_raw.len() as u64),
+            expected_md5: Some(hex::encode(md5(&big_raw))),
+            strict_size: true,
+            expires_at: None,
+        };
+        let big_http = Arc::new(PipelinedDownloadHttp {
+            descriptor: big_descriptor.clone(),
+            ciphertext: big_ct,
+            chunk_bytes: 512 * 1024,
+            in_flight: AtomicUsize::new(0),
+            peak_in_flight: AtomicUsize::new(0),
+            expected_path: "/downloadbig",
+            gate_released: std::sync::atomic::AtomicBool::new(false),
+            gate: Notify::new(),
+            release_order: Mutex::new(Vec::new()),
+        });
+        let big_downloaded = cdn
+            .download_async(&big_descriptor, big_http.as_ref(), &clock)
+            .await
+            .unwrap();
+        assert_eq!(big_downloaded.bytes, big_raw);
+        assert_eq!(
+            big_http.peak_in_flight.load(Ordering::Acquire),
+            CDN_DOWNLOAD_CONCURRENCY
+        );
+        {
+            let order = big_http.release_order.lock().unwrap();
+            assert!(
+                !order.windows(2).all(|w| w[0] < w[1]),
+                "expected out-of-order range completion on /downloadbig: {order:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn async_cdn_download_short_range_falls_back_to_sequential_without_corruption() {
+        let mut raw = Vec::with_capacity(UPLOAD_CHUNK * 4 + 123);
+        for i in 0..(UPLOAD_CHUNK * 4 + 123) {
+            raw.push((i % 251) as u8);
+        }
+        let key = vec![0x24; 16];
+        let ciphertext = ecb_encrypt(&raw, &key).unwrap();
+        let descriptor = MediaDescriptor {
+            file_id: "synthetic-short-range".into(),
+            aes_key: key,
+            quality: MediaQuality::File,
+            expected_bytes: Some(raw.len() as u64),
+            expected_md5: Some(hex::encode(md5(&raw))),
+            strict_size: false,
+            expires_at: None,
+        };
+        let cdn = client();
+        let clock = RecordingClock::new(1_700_000_000);
+        let desc_for_http = descriptor.clone();
+        let ct_for_http = ciphertext.clone();
+        let http = FnHttp(|req: HttpRequest| {
+            let fields = unpack_cdn(&req.body)?;
+            let start = usize::try_from(integer(&fields, "rangestart")?)?;
+            let end = usize::try_from(integer(&fields, "rangeend")?)?;
+            // Return half of range 1 (still a multiple of 16 for AES blocks) to
+            // force discarding prefetched ranges and falling back sequentially.
+            let actual_end = if start == UPLOAD_CHUNK {
+                (start + UPLOAD_CHUNK / 2 - 1).min(end)
+            } else {
+                end
+            };
+            let mut reply = CdnFields::new();
+            put(&mut reply, "retcode", 0);
+            reply.insert("seq".into(), fields["seq"].clone());
+            reply.insert("fileid".into(), desc_for_http.file_id.as_bytes().to_vec());
+            put(&mut reply, "totalsize", ct_for_http.len());
+            put(&mut reply, "rangestart", start);
+            put(&mut reply, "rangeend", actual_end);
+            reply.insert("filedata".into(), ct_for_http[start..=actual_end].to_vec());
+            Ok(crate::transport::HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: pack_cdn(&reply)?,
+            })
+        });
+        let downloaded = cdn
+            .download_async(&descriptor, &http, &clock)
+            .await
+            .unwrap();
+        assert_eq!(downloaded.bytes, raw);
+    }
+
+    #[tokio::test]
+    async fn async_cdn_retry_sends_connection_close_and_deprioritizes_bad_ip() {
+        let ip_a = Ipv4Addr::new(1, 1, 1, 1);
+        let ip_b = Ipv4Addr::new(8, 8, 8, 8);
+        let ip_c = Ipv4Addr::new(9, 9, 9, 9);
+        let cdn = CdnClient::new(
+            CdnConfig {
+                version: 1,
+                uin: 12345,
+                client_version: 456,
+                client_os_type: "synthetic-client".into(),
+                auth_key: b"synthetic-auth".to_vec(),
+                server_ips: vec![ip_a, ip_b, ip_c],
+                front_id: 0,
+                location: None,
+            },
+            Duration::from_secs(25),
+        )
+        .unwrap();
+        let (descriptor, raw, ciphertext) = download_fixture(UPLOAD_CHUNK + 64, MediaQuality::File);
+        let clock = RecordingClock::new(1_700_000_000);
+        let seen = std::sync::Mutex::new(Vec::<(String, bool)>::new());
+        let attempts = AtomicUsize::new(0);
+        let desc_for_http = descriptor.clone();
+        let ct_for_http = ciphertext.clone();
+        let http = FnHttp(|req: HttpRequest| {
+            let host = req.url.host_str().unwrap().to_owned();
+            let has_close = req.headers.iter().any(|(k, v)| {
+                k.eq_ignore_ascii_case("connection") && v.eq_ignore_ascii_case("close")
+            });
+            seen.lock().unwrap().push((host, has_close));
+            let n = attempts.fetch_add(1, Ordering::AcqRel);
+            // Attempt 0 (ip_a) disconnects -> cooldown ip_a, retry on ip_b with Connection: close.
+            // Attempt 1 (ip_b) succeeds on range 0.
+            // Attempt 2 (ip_b) fails with 503 on range 1 -> cooldown ip_b, MUST pick ip_c
+            // (not cooled ip_a!) with Connection: close.
+            if n == 0 {
+                return Err(TransportError::Disconnected.into());
+            }
+            if n == 2 {
+                return Ok(crate::transport::HttpResponse {
+                    status: 503,
+                    headers: vec![],
+                    body: vec![],
+                });
+            }
+            let fields = unpack_cdn(&req.body)?;
+            let reply = download_reply(&fields, &desc_for_http, &ct_for_http);
+            Ok(crate::transport::HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: pack_cdn(&reply)?,
+            })
+        });
+        let downloaded = cdn
+            .download_async(&descriptor, &http, &clock)
+            .await
+            .unwrap();
+        assert_eq!(downloaded.bytes, raw);
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![
+                ("1.1.1.1".into(), false),
+                ("8.8.8.8".into(), true),
+                ("8.8.8.8".into(), false),
+                ("9.9.9.9".into(), true),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn async_cdn_parallel_download_cancels_promptly_during_retry_backoff() {
+        let (descriptor, _, ciphertext) =
+            download_fixture(UPLOAD_CHUNK * 3 + 64, MediaQuality::File);
+        let cdn = client();
+        let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let trigger = cancelled.clone();
+        let calls = AtomicUsize::new(0);
+        let desc_for_http = descriptor.clone();
+        let ct_for_http = ciphertext.clone();
+        let http = FnHttp(|req: HttpRequest| {
+            let fields = unpack_cdn(&req.body)?;
+            let start = usize::try_from(integer(&fields, "rangestart")?)?;
+            calls.fetch_add(1, Ordering::AcqRel);
+            if start == UPLOAD_CHUNK {
+                trigger.store(true, Ordering::Release);
+                return Err(TransportError::Disconnected.into());
+            }
+            let reply = download_reply(&fields, &desc_for_http, &ct_for_http);
+            Ok(crate::transport::HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: pack_cdn(&reply)?,
+            })
+        });
+        let clock = RecordingClock::new(1_700_000_000);
+        let error = cdn
+            .download_with_progress_async(&descriptor, &http, &clock, |_, _| {
+                ensure!(!cancelled.load(Ordering::Acquire), "media_cancelled");
+                Ok(())
+            })
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(error.to_string(), "media_cancelled");
+        // Range 0 + initial batch of 3 pipelined ranges (1, 2, 3); range 1 must NOT be retried.
+        assert_eq!(calls.load(Ordering::Acquire), 4);
+    }
+
+    #[test]
+    fn async_cdn_ip_cooldown_expires_all_cooled_picks_earliest_and_sibling_preserves_failover() {
+        struct SteppingClock(std::sync::atomic::AtomicU64);
+        impl Clock for SteppingClock {
+            fn monotonic_ms(&self) -> u64 {
+                self.0.load(Ordering::Acquire)
+            }
+            fn unix_time_ms(&self) -> Result<u64> {
+                Ok(1_700_000_000_000)
+            }
+        }
+
+        let ip_a = Ipv4Addr::new(1, 1, 1, 1);
+        let ip_b = Ipv4Addr::new(8, 8, 8, 8);
+        let ip_c = Ipv4Addr::new(9, 9, 9, 9);
+        let cdn = CdnClient::new(
+            CdnConfig {
+                version: 1,
+                uin: 12345,
+                client_version: 456,
+                client_os_type: "synthetic-client".into(),
+                auth_key: b"synthetic-auth".to_vec(),
+                server_ips: vec![ip_a, ip_b, ip_c],
+                front_id: 0,
+                location: None,
+            },
+            Duration::from_secs(25),
+        )
+        .unwrap();
+        let clock = SteppingClock(std::sync::atomic::AtomicU64::new(1000));
+        let http = FnHttp(|_| Err(TransportError::Disconnected.into()));
+        let mut session = cdn.async_session(&http, &clock);
+
+        // Fail IP 0 at t=1_000ms -> cooled until 121_000ms; switches to IP 1.
+        let mut retried_same = false;
+        assert_eq!(session.choose_retry_ip(0, true, &mut retried_same), 1);
+        assert_eq!(session.current_ip(), 1);
+
+        // A sibling request already in flight on IP 0 succeeding must NOT revert
+        // current_ip or clear IP 0's cooldown.
+        session.mark_ip_success(0);
+        assert_eq!(session.current_ip(), 1);
+
+        // Fail IP 1 at t=11_000ms -> cooled until 131_000ms; picks IP 2 (not cooled IP 0).
+        clock.0.store(11_000, Ordering::Release);
+        assert_eq!(session.choose_retry_ip(1, true, &mut retried_same), 2);
+        assert_eq!(session.current_ip(), 2);
+
+        // Fail IP 2 at t=21_000ms -> all 3 cooled (121s, 131s, 141s); picks earliest (IP 0).
+        clock.0.store(21_000, Ordering::Release);
+        assert_eq!(session.choose_retry_ip(2, true, &mut retried_same), 0);
+        assert_eq!(session.current_ip(), 0);
+
+        // Advance past IP 0's cooldown (t=125_000ms), while IP 1 (131s) and IP 2 (141s)
+        // are still cooled: switching away from IP 2 must pick expired IP 0.
+        clock.0.store(125_000, Ordering::Release);
+        assert_eq!(session.switch_endpoint_from(2), 0);
+    }
+
+    #[tokio::test]
+    async fn async_cdn_retry_exhaustion_runs_all_six_attempts() {
+        let (descriptor, _, _) = download_fixture(128, MediaQuality::File);
+        let cdn = client();
+        let clock = RecordingClock::new(1_700_000_000);
+        let calls = AtomicUsize::new(0);
+        let http = FnHttp(|_| {
+            calls.fetch_add(1, Ordering::AcqRel);
+            Ok(crate::transport::HttpResponse {
+                status: 503,
+                headers: vec![],
+                body: vec![],
+            })
+        });
+        let err = cdn
+            .download_async(&descriptor, &http, &clock)
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(err.to_string(), "CDN HTTP status 503");
+        assert_eq!(calls.load(Ordering::Acquire), CDN_RETRY_BACKOFFS.len() + 1);
+    }
+
+    #[tokio::test]
+    async fn async_cdn_pipelined_download_respects_throttled_clock_during_retry_backoff() {
+        struct ThrottledClock {
+            now_ms: std::sync::atomic::AtomicU64,
+            calls: AtomicUsize,
+        }
+        impl Clock for ThrottledClock {
+            fn monotonic_ms(&self) -> u64 {
+                self.now_ms.load(Ordering::Acquire)
+            }
+            fn unix_time_ms(&self) -> Result<u64> {
+                Ok(1_700_000_000_000)
+            }
+            fn sleep<'a>(&'a self, _duration: Duration) -> TransportFuture<'a, ()> {
+                self.calls.fetch_add(1, Ordering::AcqRel);
+                // Advance synchronously on call by 1000ms (background-tab clamping).
+                self.now_ms.fetch_add(1000, Ordering::AcqRel);
+                Box::pin(std::future::ready(()))
+            }
+        }
+
+        let (descriptor, raw, ciphertext) =
+            download_fixture(UPLOAD_CHUNK * 2 + 64, MediaQuality::File);
+        let cdn = client();
+        let clock = ThrottledClock {
+            now_ms: std::sync::atomic::AtomicU64::new(0),
+            calls: AtomicUsize::new(0),
+        };
+        let range1_fails = AtomicUsize::new(0);
+        let desc_for_http = descriptor.clone();
+        let ct_for_http = ciphertext.clone();
+        let http = FnHttp(|req: HttpRequest| {
+            let fields = unpack_cdn(&req.body)?;
+            let start = usize::try_from(integer(&fields, "rangestart")?)?;
+            // Fail range 1 three times -> backoffs 150ms, 400ms, 1000ms.
+            // Under 1000ms clamped timers, each backoff must complete in 1 sleep (3 total),
+            // never oversleeping into 10x slice iterations.
+            if start == UPLOAD_CHUNK && range1_fails.fetch_add(1, Ordering::AcqRel) < 3 {
+                return Err(TransportError::Disconnected.into());
+            }
+            let reply = download_reply(&fields, &desc_for_http, &ct_for_http);
+            Ok(crate::transport::HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: pack_cdn(&reply)?,
+            })
+        });
+        let downloaded = cdn
+            .download_async(&descriptor, &http, &clock)
+            .await
+            .unwrap();
+        assert_eq!(downloaded.bytes, raw);
+        assert_eq!(
+            clock.calls.load(Ordering::Acquire),
+            3,
+            "150ms + 400ms + 1000ms backoffs under 1000ms clamped timers must take 3 sleeps"
         );
     }
 
