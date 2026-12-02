@@ -1,129 +1,151 @@
 ---
-title: 语音与视频通话
-description: CLI 语音与视频通话、群会议控制，以及 OpenClaw 设置。
-sourceHash: "8f7dd616f6f5"
+title: 拨打和接听通话
+description: 检查通话可用性，拨打和接听单人或会议通话，并使用通话中的控制功能。
+sourceHash: "00c240575928"
 ---
 
-使用 `wx` 通过本机的麦克风、扬声器和摄像头，发起或加入单聊或群会议的语音与视频通话；也可以使用 `wx calls session` 以无头方式驱动通话，用于脚本和自动化。OpenClaw 设置（仅语音）请参考[设置通话](/openclaw/calling/)。
+import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
+
+使用这台电脑的麦克风、扬声器和摄像头拨打或接听语音或视频通话，也可以发起群会议。若要让 OpenClaw 智能体处理通话，请参见[设置通话](/openclaw/calling/)。
 
 ## 检查可用性 \{#check-availability}
 
-1. 选择守护进程和账号，然后运行 `wx calls status`。没有当前已认证会话的账号会报告 `capabilities: {}`。执行某项操作前，需要确认对应的能力已经可用（`directAudio`、`directVideo`、`conferenceAudio`、`conferenceVideo`）。
-2. 运行 `wx calls devices`，列出本地的麦克风、扬声器和摄像头。
-3. 按下文发起或应答通话。清理完成前请保持拥有通话的终端打开；其他客户端无法接管。
+1. 检查账号的通话功能：
 
-## 单聊通话与监听 \{#direct-calls-and-monitoring}
-
-| 命令 | 行为 |
-| --- | --- |
-| `wx calls monitor --json` | 只观察事件，不打开音频或摄像头设备 |
-| `wx calls monitor` | 等待邀请；接受时打开音频（视频通话时还会打开摄像头） |
-| `wx calls dial CONTACT` | 使用本地麦克风和扬声器发起单聊语音通话 |
-| `wx calls dial CONTACT --video` | 发起单聊视频通话，采集摄像头画面并在终端中预览 |
-| `wx calls answer [CALL_ID]` | 应答当前匹配的语音或视频来电 |
-
-使用 `--camera <source>` 选择摄像头（`auto`、`off`、用于 FFmpeg 动画测试图案的 `test`、用于循环播放媒体文件的 `file:<path>`，或设备路径或名称）。使用 `--camera-off` 可以加入视频通话但不发送摄像头画面。使用 `--muted` 可以静音启动。
-
-守护进程确认振铃后，监听界面会显示单聊来电。对于会议邀请，输入 `j NUMBER`。离开后会回到监听状态；单独执行的发起或加入命令会直接退出。JSON 监听不会自动应答或加入。
-
-## 群会议通话 \{#conference-calls}
-
-1. 发起需要 `conferenceCreate` 和 `conferenceAudio`；加入需要 `conferenceJoin` 和 `conferenceAudio`。使用 `--video` 时还需要 `conferenceVideo`。
-2. 在已有群中，带上联系人 ID 发起通话：
+   <Tabs syncKey="client">
+   <TabItem label="CLI">
 
    ```sh
-   wx calls conference start GROUP_ID --invite CONTACT_A --invite CONTACT_B
-   wx calls conference start GROUP_ID --invite CONTACT_A --video
+   wx calls status
    ```
 
-   或加入当前邀请：
+   </TabItem>
+   <TabItem label="HTTP API">
 
    ```sh
-   wx calls conference join GROUP_ID
+   curl "$BASE/v1/accounts/$ACCOUNT/calls/current" -H "Authorization: Bearer $TOKEN"
    ```
 
-   如果没有当前邀请，加入会失败；命令不会创建房间。
-3. 连接后即可开始说话。接收到的音频会混音播放，接收到的视频会在终端中显示：
+   </TabItem>
+   </Tabs>
 
-   ```text
-   Connected. Audio tracks: 1, video tracks: 1.
-   ```
+   读取 `capabilities` 对象。没有当前会话的账号会报告为空。每项操作都需要自己的能力：`directAudio`、`directVideo`、`conferenceAudio`、`conferenceVideo`、`conferenceCreate` 或 `conferenceJoin`。
+2. 使用 `wx calls devices` 列出本地设备。
 
-## 音频、视频与通话中控制 \{#audio-video-and-in-call-controls}
+## 拨打单人电话 \{#make-a-direct-call}
 
-先运行 `wx calls devices`，再用 `wx calls dial CONTACT --input-device INPUT_ID --output-device OUTPUT_ID` 选择设备。不指定这些选项时，使用操作系统的默认设备。Linux 接受 PulseAudio 或 PipeWire-Pulse 的名称，Windows 接受端点 ID，macOS 接受 `wx calls devices` 显示的数字 CoreAudio 设备 ID（自定义 macOS 设备会绕过系统语音处理，且不进行回声消除）。`wx calls devices` 还会列出 Linux（V4L2）、macOS（`avfoundation`）和 Windows（`dshow`）上的本地摄像头。
+使用 `wx calls dial` 发起通话。请使用 `wx contacts list` 返回的联系人 ID。
 
-交互式通话会显示控制项、电平表；视频通话时还会在终端中以 24 位 TrueColor 预览视频。按键后需要按 Enter。`l` 或 `h` 会离开通话，并在 `monitor` 中返回监听。按 Ctrl-C 会离开通话，并在短暂清理后退出命令。
+<Tabs syncKey="client">
+<TabItem label="CLI">
 
-```text
-m + Enter    Microphone          v + Enter    Camera (video calls)
-s + Enter    Speaker             i + Enter    Invite
-p + Enter    Participants        d + Enter    Devices
-l/h + Enter  Leave call          ? + Enter    Help
-Ctrl-C       Leave and exit
-Mic [#######...] -18dB  Speaker [########..] -10dB
-Alice [######....] -24dB joined mic on cam on
-Bob   [..........] -60dB joined mic off
->
+```sh
+wx calls dial CONTACT_ID
+wx calls dial CONTACT_ID --video --camera off
 ```
 
-电平表测量的是数字 PCM；`0 dB` 为满量程，`!` 表示近期出现接近削波的峰值。Mic 测量外发信号；Speaker 测量混音后的播放信号，而不是硬件音量。即使关闭播放，各参与人的电平也会在混音前测量各自的音源。静音或安静并不能证明对方已静音或已离开。无法归属到具体参与人的音源会显示音轨标签。电平表和终端视频不会出现在 JSON 或重定向输出中；按 `p` 可查看完整名单。
+`--camera` 可以取 `auto`、`off`、`test`、`file:PATH` 或设备名称。添加 `--muted` 可以静音启动。
 
-使用 `i` 搜索联系人，或输入 `invite CONTACT_ID OTHER_ID` 发出邀请。提交邀请并不代表对方已经加入。邀请只能在会议中使用；无法把单聊升级为会议。按 `d` 后，可用 `d input NUMBER`、`d output NUMBER` 或 `d default` 切换设备。准备设备时当前音频会继续运行，但切换时可能会短暂中断。输入 `cancel` 可关闭选择器。
+</TabItem>
+<TabItem label="HTTP API">
 
-鉴权、所有权、二进制 `WXCM` 音视频帧和编解码器协商，请参考[通话 API](/api/calls/)与[媒体参考](/api/call-media/)。
+使用 `calls` 令牌打开控制 socket `GET /v1/accounts/{account}/calls/socket`，在五秒内发送 `call.hello`，然后拨号：
+
+```json
+{ "type": "call.hello", "supportedProtocolVersions": [3, 4] }
+{ "type": "call.dial", "requestId": "dial-1", "callType": "voice",
+  "target": { "kind": "direct", "contactId": "CONTACT_ID" } }
+```
+
+</TabItem>
+</Tabs>
+
+要接听电话，请运行 `wx calls monitor` 等待邀请，或运行 `wx calls answer` 接听当前的呼叫。使用 `wx calls monitor --json` 可以只观察事件，而不打开设备。通过 HTTP，请用来电的 `callId` 和 `revision` 发送 `call.answer`。
+
+## 会议通话 \{#conference-calls}
+
+在群中发起会议，邀请联系人，或加入你已收到的邀请。加入永远不会创建房间。
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```sh
+wx calls conference start GROUP_ID --invite CONTACT_A --invite CONTACT_B
+wx calls conference start GROUP_ID --invite CONTACT_A --video
+wx calls conference join GROUP_ID
+```
+
+状态行显示 **Connected** 后即可说话。接收到的音频会混音播放，接收到的视频会在终端中显示。
+
+</TabItem>
+<TabItem label="HTTP API">
+
+使用同一个控制 socket。通过 `call.dial` 发起会议，`conference` 目标中包含 1 到 100 位受邀者：
+
+```json
+{ "type": "call.dial", "requestId": "conf-1", "callType": "voice",
+  "target": { "kind": "conference", "groupId": "GROUP_ID@chatroom",
+              "invitees": ["CONTACT_A", "CONTACT_B"] } }
+```
+
+使用 `call.join` 加入，并使用 socket 的 `conferenceInvitations` 中的 `invitationId` 和 `invitationRevision`。
+
+</TabItem>
+</Tabs>
+
+## 通话中控制 \{#in-call-controls}
+
+拨号前，使用 `--input-device` 和 `--output-device` 选择设备，ID 来自 `wx calls devices`。未指定时，使用系统默认设备。
+
+交互式通话会显示以下按键。每个按键后都需要按 Enter：
+
+```text
+m  Microphone          v  Camera (video calls)
+s  Speaker             i  Invite
+p  Participants        d  Devices
+l  Leave call          ?  Help
+Ctrl-C  Leave and exit
+```
+
+电平表显示外发麦克风的电平和混音后的扬声器电平。参与者电平表显示混音前的每个音源。静音或安静并不能证明对方已静音或已离开。按 `p` 查看完整的参与者列表。
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+按 `i` 后搜索联系人，或输入 `invite CONTACT_ID`。邀请只表示请求已发出；按 `p` 查看谁已加入。按 `d` 打开设备选择器。
+
+</TabItem>
+<TabItem label="HTTP API">
+
+发送 `call.mute` 并带上 `muted`，发送 `call.camera` 并带上 `enabled`，或发送 `call.invite` 把联系人加入已连接的会议。发送 `call.hangup` 离开。在会议中，这只会让你自己离开，其他人会继续留在通话中。
+
+</TabItem>
+</Tabs>
 
 ## 用于自动化的无头会话 \{#headless-sessions-for-automation}
 
-`wx calls session` 会在后台运行通话客户端（或使用 `wx calls session run --stdio` 在前台运行），不显示终端界面，也不使用真实的麦克风、扬声器和摄像头。每个账号启动一个会话，用连续的命令驱动它，等待事件或媒体阈值，然后检查录制或快照。
-
-| 命令 | 行为 |
-| --- | --- |
-| `wx calls session start --name NAME --ready` | 启动后台会话，使用模拟音频（`--audio`）和视频（`--video`） |
-| `wx calls session dial --session NAME CONTACT [--video]` | 发起单聊语音通话或视频通话 |
-| `wx calls session answer / reject / hangup --session NAME` | 应答或拒绝来电，或挂断当前通话 |
-| `wx calls session conference start / join / invite` | 发起或加入群会议，或邀请联系人加入群会议 |
-| `wx calls session mute / unmute / camera on\|off` | 开关本地麦克风或摄像头，并通知对方 |
-| `wx calls session watch on\|off [--track ID]` | 说明你是否在观看接收到的视频；关闭后，视频不会被解码或投递，并且会请求更少的视频数据 |
-| `wx calls session audio SOURCE` / `video SOURCE` | 通话中实时切换外发音频或视频 |
-| `wx calls session wait --session NAME [FILTERS]` | 阻塞等待，直到某个事件（`--event`、`--state`、`--peer-status`、`--control-kind`、`--participant`）或媒体指标（`--audio-frames`、`--dominant-hz`、`--video-frames`）匹配 |
-| `wx calls session status / events / snapshot / record` | 查看状态、读取 NDJSON 事件、保存解码后的 JPEG/PNG 帧，或录制 WAV/视频 |
-| `wx calls session stop NAME` | 挂断所有进行中的通话，完成录制并退出 |
-
-模拟音源和视频源不需要麦克风、扬声器或摄像头：
-
-- **音频（`--audio`）**：`silence`（默认）、`tone[:HZ[:AMP[:ON_MS:OFF_MS]]]`（纯正弦音或脉冲音）、`file:PATH[:loop|:once]`，或 `device[:ID]`。
-- **输出（`--output`）**：`null`（默认；只进行电平测量和录制，不打开扬声器），或 `device[:ID]`。
-- **视频（`--video`）**：`test`（动态 `testsrc2`，默认）、`smpte`（彩条）、`color:NAME|#RRGGBB`、`file:PATH`、`off`、`auto`，或设备路径。
+对于脚本，`wx calls session start` 会在后台运行通话客户端，使用模拟的音频和视频，因此不需要麦克风或摄像头。例如，以下命令会启动会话、拨打联系人并挂断：
 
 ```sh
-wx --account alice calls session start --name alice --audio tone:440 --video test --record-dir /tmp/alice-rec --json
-wx --account bob calls session start --name bob --ready --audio tone:880 --video color:green --json
-
-BOB_SEQ=$(wx calls session status --session bob --json | jq -r .session.eventSeq)
-ALICE_SEQ=$(wx calls session dial --session alice wxid_bob --video --json | jq -r .eventSeq)
-wx calls session wait --session bob --after "$BOB_SEQ" --event call.offered --json
-wx calls session wait --session alice --after "$ALICE_SEQ" --peer-status acknowledged --json
-wx calls session answer --session bob --json
-
-wx calls session wait --session bob --audio-frames 20 --dominant-hz 440 --video-frames 5 --json
-wx calls session snapshot --session bob --out /tmp/bob-frame.jpg --json
-wx calls session hangup --session alice --json
-wx calls session stop alice && wx calls session stop bob
+wx calls session start --name bot --ready --audio tone:440 --video test
+wx calls session dial --session bot CONTACT_ID --json
+wx calls session hangup --session bot
+wx calls session stop bot
 ```
 
-`wait` 会扫描序号大于 `--after`（默认 `0`）的已缓存事件。在处理多个通话的会话中，请把上一条命令返回的 `eventSeq`（或 `status` 中的 `session.eventSeq`）传给 `--after`，这样 `wait` 只匹配较新的事件。
+当没有人查看对方的视频时，可以关闭观看，使守护进程停止解码并降低请求量：
 
-会话会在 `--idle-timeout` 秒无活动后自动停止（默认 `600`；传入 `0` 可关闭）。进行中的通话、待应答的来电、待处理的命令、收到的控制事件，以及正在运行的 `wait` 或 `events --follow` 命令，都会让会话保持运行。
+```sh
+wx calls session watch off --session bot
+wx calls session watch on --session bot
+```
 
-:::note[使用提示]
-当前版本将原生通话限制为 20 分钟；更长的通话仍需验证。直接升级为会议和屏幕共享暂不可用。离开只会结束你自己的参与，不会结束房间。通话以未确定状态结束时，请先核实，再发起下一次通话。
+添加 `--track ID` 可以更改某位参与者的视频。所有会话命令见 [CLI 参考](/reference/cli/calls/)，socket 消息见 [通话 API](/api/calls/)。
 
-外发摄像头采集和守护进程端的视频转码需要 `ffmpeg` 位于 `PATH` 中（或设置 `WX_FFMPEG_BIN`），并支持 HEVC（`hevc`/`libx265`）、H.264（`h264`/`libx264`）或 MJPEG 编解码器。在 macOS 上，当 `ffmpeg` 列出 `hevc_videotoolbox` 或 `h264_videotoolbox` 时，外发采集默认使用 Apple VideoToolbox 硬件编码；如果硬件启动失败，会自动回退到软件编码。设置 `WX_CALL_SW_ENCODE=1` 可强制使用软件编码。CLI 使用独立的 JPEG 帧显示接收到的视频；对方改变方向时，CLI 会在本地旋转画面。
-
-旧版微信中继可能会在不同发送方之间复用音频 Nonce 随机数。为了兼容，守护进程会继续通话，但这会削弱音频的机密性和完整性。
-
-源码构建和正式发布构建都包含音频支持；参见[构建前提](/contribute/build/#included-features)。Linux 本地音频需要 `libpulse0`，以及 PulseAudio 或 PipeWire-Pulse。守护进程、帮助信息和 JSON 监听不需要本地设备或声音服务。`wx calls --help` 不会连接或登录。
-
-`WX_CALL_DEBUG=1 wx calls monitor` 会在 stderr 输出带时间戳的事件，但不包括媒体所有者令牌、首帧提交和 WebSocket 关闭的详细信息。
-:::
+<Aside title="使用提示">
+- 在此版本中，原生通话限制为 20 分钟。
+- 暂不支持把单人通话升级为会议，也不支持屏幕共享。
+- 外发摄像头采集和视频转码需要 `PATH` 中有 `ffmpeg`（或设置 `WX_FFMPEG_BIN`）。在 macOS 上，当 `ffmpeg` 列出 `hevc_videotoolbox` 或 `h264_videotoolbox` 时，采集默认使用硬件编码；如果硬件编码无法启动，则回退到软件编码。设置 `WX_CALL_SW_ENCODE=1` 可强制使用软件编码。
+- Linux 本地音频需要 PulseAudio 或 PipeWire-Pulse。`wx calls --help` 命令不会连接守护进程。
+- 旧版微信中继可能会在不同发送者之间复用音频 nonce。为了兼容，守护进程会继续通话，但这会削弱音频的机密性和完整性。
+</Aside>
