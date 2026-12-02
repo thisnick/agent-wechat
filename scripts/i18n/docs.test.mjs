@@ -127,3 +127,20 @@ test('English links must point to existing pages and headings', async () => {
     'link ../run/#nope: no heading with ID #nope',
   ]);
 });
+
+test('an anchor into an out-of-date translation is checked against English', () => {
+  const api2 = '---\ntitle: API\n---\n\n## Receive messages\n';
+  const oldZhApi = `---\ntitle: API\nsourceHash: ${hash(api)}\n---\n\n## 路由 \\{#routes}\n`;
+  const en2 = '---\ntitle: Install\n---\n\nSee [receiving](/use/api/#receive-messages).\n';
+  const zh2 = `---\ntitle: 安装\nsourceHash: ${hash(en2)}\n---\n\n参见[接收](/use/api/#receive-messages)。\n`;
+  const { problems } = compareDocs({ 'setup/install.mdx': en2, 'use/api.mdx': api2, 'zh-cn/setup/install.mdx': zh2, 'zh-cn/use/api.mdx': oldZhApi }, ['zh-cn']);
+  assert.deepEqual(problems, []);
+});
+
+test('an anchor into an unstamped translation is checked against that translation', () => {
+  const zhApi = '---\ntitle: API\n---\n\n## 路由\n';
+  const en2 = '---\ntitle: Install\n---\n\nSee [routes](/use/api/#routes).\n';
+  const zh2 = `---\ntitle: 安装\nsourceHash: ${hash(en2)}\n---\n\n参见[路由](/use/api/#路由)。\n`;
+  const { problems } = compareDocs({ ...pages, 'setup/install.mdx': en2, 'zh-cn/setup/install.mdx': zh2, 'zh-cn/use/api.mdx': zhApi }, ['zh-cn']);
+  assert.deepEqual(problems, []);
+});

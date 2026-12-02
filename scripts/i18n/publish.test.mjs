@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { allowedPath, changedKeys, count, planWork, prBody, readAsCurrent } from './publish.mjs';
+import { allowedPath, changedKeys, count, planWork, prBody, readAsCurrent, translationProblems } from './publish.mjs';
 import { checkUi } from './index.mjs';
 import { hash } from './docs.mjs';
 
@@ -85,4 +85,15 @@ test('only strings Claude changed are checked as current and recorded; untouched
   })[path] ?? (() => { throw new Error('no file'); })();
   const meta = JSON.parse(readAsCurrent(read, { 'zh-CN': { ui: entry.ui } }, { 'app.new': 'New' })('packages/client-ui/locales/zh-CN.meta.json'));
   assert.deepEqual(meta, { 'app.hello': { source: 'old' }, 'app.new': { source: hash('New') } });
+});
+
+test('a translation linking to a generated reference page is kept', () => {
+  const en = '---\ntitle: Send\n---\n\nSee [the routes](/reference/http/messages/).\n';
+  const zh = `---\ntitle: 发送\nsourceHash: ${hash(en)}\n---\n\n参见[路由](/reference/http/messages/)。\n`;
+  const pages = { 'use/send.mdx': en, 'zh-cn/use/send.mdx': zh };
+  const written = new Set(['docs/src/content/docs/zh-cn/use/send.mdx']);
+  const generated = { 'reference/http/messages.mdx': '---\ntitle: Messages\ngenerated: true\n---\n' };
+  // The generated page isn't on disk in the translation job.
+  assert.deepEqual(translationProblems(pages, ['zh-cn'], written).map(problem => problem.message), ['link /reference/http/messages/ points to a page that does not exist']);
+  assert.deepEqual(translationProblems(pages, ['zh-cn'], written, generated), []);
 });
