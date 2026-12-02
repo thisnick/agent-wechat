@@ -14,6 +14,8 @@ import { messagePresentation } from "./message-presentation.ts";
 import { useMediaViewer } from "./media-viewer-context.ts";
 import { useReply } from "./reply-context.ts";
 import { canReply } from "./reply.ts";
+import { useForward } from "./forward-context.ts";
+import { canForwardMessage } from "./forward-helpers.ts";
 import { messageSummary } from "./thread-preview.ts";
 import { emojiText } from "./emoji-text.ts";
 import { Button, Icon } from "./ui.tsx";
@@ -28,12 +30,14 @@ export function MessageActions({
 }) {
   const gallery = useMediaViewer();
   const composer = useReply();
+  const forward = useForward();
   const presentation = messagePresentation(message);
   const copyable =
     ["text", "reply", "forwarded", "link", "summary"].includes(presentation) &&
     !!message.body;
   const photo = [3, 43].includes(message.type) && !message.recall && gallery;
   const sticker = message.type === 47 && !message.recall && connection.session.snapshot().capabilities.stickers===true;
+  const forwardable = !!forward?.enabled && canForwardMessage(message);
   const saveKey=useRef(crypto.randomUUID()),saveBusy=useRef(false);
   const [status, setStatus] = useState("");
   const [open, setOpen] = useState(false);
@@ -52,6 +56,7 @@ export function MessageActions({
     const timer = setTimeout(() => setStatus(""), 2000);
     return () => clearTimeout(timer);
   }, [status]);
+  if (forward?.selecting) return null;
   return (
     <>
       <div
@@ -61,16 +66,26 @@ export function MessageActions({
       >
         {composer?.enabled && canReply(message) && (
           <Button
+            key="reply"
             icon="reply"
             label={t("messageActions.reply")}
             onClick={() => composer.reply(message)}
           />
         )}
-        {canRecall(message) && (
-          <RecallButton message={message} connection={connection} />
+        {forwardable && (
+          <Button
+            key="forward"
+            icon="forward"
+            label={t("forward.forward")}
+            onClick={() => forward.forwardOne(message)}
+          />
         )}
-        {(copyable || photo || sticker) && (
+        {canRecall(message) && (
+          <RecallButton key="recall" message={message} connection={connection} />
+        )}
+        {(copyable || photo || sticker || forwardable) && (
           <details
+            key="more"
             className="message-menu"
             ref={menu}
             onToggle={(event) => setOpen(event.currentTarget.open)}
@@ -89,7 +104,19 @@ export function MessageActions({
               <Icon name="more" />
             </summary>
             <div className="message-menu-items">
-              {sticker && <button onClick={() => {
+              {forwardable && (
+                <button
+                  key="select-messages"
+                  type="button"
+                  onClick={() => {
+                    forward.startSelect(message);
+                    if (menu.current) menu.current.open = false;
+                  }}
+                >
+                  {t("forward.selectMessages")}
+                </button>
+              )}
+              {sticker && <button key="save-sticker" onClick={() => {
                 if (saveBusy.current) return;
                 saveBusy.current=true;setStatus(t("stickers.saving"));
                 const client=connection.session.client,account=message.accountId;
@@ -108,6 +135,7 @@ export function MessageActions({
               }}>{t("stickers.saveReceived")}</button>}
               {copyable && (
                 <button
+                  key="copy-text"
                   onClick={() => {
                     void navigator.clipboard
                       .writeText(message.body!)
@@ -123,6 +151,7 @@ export function MessageActions({
               )}
               {photo && (
                 <button
+                  key="open-photo"
                   onClick={() => {
                     gallery.open(message);
                     if (menu.current) menu.current.open = false;

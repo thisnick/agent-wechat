@@ -1201,7 +1201,7 @@ impl Core {
                     }
                 }
             }
-            let contact_card_echo_matches = stored.local_type == expected_local_type
+            let semantic_echo_matches = stored.local_type == expected_local_type
                 && stored.content.text.as_deref().is_some_and(|existing| {
                     crate::contact_cards::contact_card_echo_matches(
                         i64::from(message.message_type),
@@ -1210,14 +1210,29 @@ impl Core {
                         existing,
                         Some(&sender),
                         expected,
-                    )
+                    ) || (message.message_type == 48
+                        && crate::runtime::forwards::location_echo_matches(
+                            &message.peer,
+                            stored.sender.as_deref(),
+                            existing,
+                            Some(&sender),
+                            expected,
+                        ))
+                        || (message.message_type == 49
+                            && crate::runtime::forwards::app_msg_echo_matches(
+                                &message.peer,
+                                stored.sender.as_deref(),
+                                existing,
+                                Some(&sender),
+                                expected,
+                            ))
                 });
             if !voice_stream_updated
                 && !already_finalized_voice
                 && !voice_stream_replay
                 && (stored.create_time != message.created_at as i64
                     || (!already_expanded
-                        && !contact_card_echo_matches
+                        && !semantic_echo_matches
                         && (stored.content.text.as_deref() != Some(expected)
                             || stored.local_type != expected_local_type)))
             {
@@ -3860,7 +3875,7 @@ impl Core {
         outgoing_source: Option<&str>,
     ) -> Result<wechat_profile::SourceMessageId> {
         identity(destination)?;
-        if ![3, 34, 42, 43, 47, 49, 66, 67].contains(&message_type)
+        if ![3, 34, 42, 43, 47, 48, 49, 66, 67].contains(&message_type)
             || content.is_empty()
             || content.len() > 4 * 1024 * 1024
             || summary.len() > 65536
@@ -3909,7 +3924,22 @@ impl Core {
                         stored,
                         Some(&state.own_username),
                         content,
-                    )
+                    ) || (message_type == 48
+                        && crate::runtime::forwards::location_echo_matches(
+                            destination,
+                            existing.sender.as_deref().or(Some(&state.own_username)),
+                            stored,
+                            Some(&state.own_username),
+                            content,
+                        ))
+                        || (message_type == 49
+                            && crate::runtime::forwards::app_msg_echo_matches(
+                                destination,
+                                existing.sender.as_deref().or(Some(&state.own_username)),
+                                stored,
+                                Some(&state.own_username),
+                                content,
+                            ))
                 });
             if self
                 .store

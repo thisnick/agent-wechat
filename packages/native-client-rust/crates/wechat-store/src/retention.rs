@@ -12,6 +12,7 @@
 //! | Sync batches (`apply_intents`) | pending or blocked; a message batch among the newest 256, which recall evidence and the voice fallback read | batch ID, for duplicate detection | 30 days after arrival |
 //! | Text sends (`outbox`) | unfinished; accepted but not yet written to the profile; for a day | state, server ID and key | 90 days; key retired |
 //! | Media sends | unfinished or awaiting profile writeback; for a day, and until their upload is released | public job record | 90 days; key retired |
+//! | Message forwards (`message_forwards`) | unfinished or awaiting profile writeback; for a day | operation record and key | 90 days; key retired |
 //! | Downloads | always; they hold no payload | - | kept: the key comes from the attachment, so retiring it would block downloading it again |
 //! | Sticker jobs (pack, saved, send, acquisition) | unfinished or retryable; accepted but not yet written to the profile; for a day; a finished acquisition among the newest [`REUSED_ACQUISITIONS`] of its pack | public job record | kept |
 //! | Group and contact changes, recalls | unfinished, awaiting a profile write or contact sync; for a day | operation record and key | 365 days; key retired |
@@ -95,6 +96,7 @@ pub(crate) const MEDIA_KEY: &str = "media-job-key";
 pub(crate) const MEDIA_ID: &str = "media-job";
 pub(crate) const GROUP_KEY: &str = "group-key";
 pub(crate) const CONTACT_KEY: &str = "contact-key";
+pub(crate) const FORWARD_KEY: &str = "forward-key";
 pub(crate) const RECALL_KEY: &str = "recall-key";
 pub(crate) const OPERATION_ID: &str = "operation";
 /// Removed never-downloaded attachment rows.
@@ -363,6 +365,10 @@ fn expire_reviews(tx: &Transaction, account: &str, now: i64, budget: &mut i64) -
             "contact_mutations",
             "encrypted_request=x'',encrypted_receipts=x''",
         ),
+        (
+            "message_forwards",
+            "encrypted_request=x'',encrypted_receipts=x''",
+        ),
         ("outgoing_recalls", "encrypted_request=x''"),
     ] {
         let rows = {
@@ -466,6 +472,11 @@ fn compact(tx: &Transaction, now: i64, budget: &mut i64) -> Result<usize> {
             "'succeeded','failed','cancelled'",
         ),
         (
+            "message_forwards",
+            "encrypted_request=x'',encrypted_receipts=x''",
+            "'succeeded','failed','cancelled'",
+        ),
+        (
             "outgoing_recalls",
             "encrypted_request=x''",
             "'succeeded','failed'",
@@ -544,6 +555,23 @@ fn retire_receipts(tx: &Transaction, now: i64, budget: &mut i64) -> Result<usize
             [&id],
         )?;
         tx.execute("DELETE FROM media_jobs WHERE id=?1", [&id])?;
+        retired += take(budget, 1);
+    }
+    let old_forwards = cutoff(now, SEND_RECEIPT_DAYS);
+    let forwards = {
+        let mut query = tx.prepare(
+            "SELECT f.operation_id,f.key_hash FROM message_forwards f JOIN operations o ON o.id=f.operation_id WHERE length(f.encrypted_request)=0 AND o.updated_at<=?1 LIMIT ?2",
+        )?;
+        let rows = query.query_map(params![old_forwards, (*budget).max(0)], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    for (id, key) in forwards {
+        retire(tx, FORWARD_KEY, &key, now)?;
+        retire(tx, OPERATION_ID, &id, now)?;
+        tx.execute("DELETE FROM message_forwards WHERE operation_id=?1", [&id])?;
+        tx.execute("DELETE FROM operations WHERE id=?1", [&id])?;
         retired += take(budget, 1);
     }
     let old = cutoff(now, MUTATION_RECEIPT_DAYS);
@@ -1154,6 +1182,7 @@ impl Store {
                 count("media_sources", "SELECT count(*),coalesce(sum(length(payload)),0) FROM media_sources")?,
                 count("group_mutations", "SELECT count(*),coalesce(sum(length(encrypted_request)+length(encrypted_receipts)),0) FROM group_mutations")?,
                 count("contact_mutations", "SELECT count(*),coalesce(sum(length(encrypted_request)+length(encrypted_receipts)),0) FROM contact_mutations")?,
+                count("message_forwards", "SELECT count(*),coalesce(sum(length(encrypted_request)+length(encrypted_receipts)),0) FROM message_forwards")?,
                 count("outgoing_recalls", "SELECT count(*),coalesce(sum(length(encrypted_request)),0) FROM outgoing_recalls")?,
                 count("message_recalls", "SELECT count(*),0 FROM message_recalls")?,
                 count("call_actions", "SELECT count(*),coalesce(sum(coalesce(length(encrypted_request),0)+coalesce(length(encrypted_reply),0)),0) FROM call_actions")?,
@@ -1185,6 +1214,8 @@ impl Store {
                 ("groupMutationsNeedReview", "SELECT count(*) FROM group_mutations WHERE phase='needs_review' AND length(encrypted_request)>0"),
                 ("contactMutationsNeedReview", "SELECT count(*) FROM contact_mutations WHERE phase='needs_review' AND length(encrypted_request)>0"),
                 ("contactMutationsAwaitingSync", "SELECT count(*) FROM contact_mutations c JOIN operations o ON o.id=c.operation_id WHERE json_extract(o.result_json,'$.profileProjection')='awaiting_contact_sync'"),
+                ("messageForwardsNeedReview", "SELECT count(*) FROM message_forwards WHERE phase='needs_review' AND length(encrypted_request)>0"),
+                ("messageForwardsAwaitingProfile", "SELECT count(*) FROM message_forwards f JOIN operations o ON o.id=f.operation_id WHERE json_extract(o.result_json,'$.profileProjection')='pending'"),
                 ("recallsNeedReview", "SELECT count(*) FROM outgoing_recalls WHERE phase='needs_review' AND length(encrypted_request)>0"),
                 ("callsUnresolved", "SELECT count(*) FROM call_sessions WHERE state!='ended'"),
             ] {
@@ -1725,6 +1756,146 @@ mod tests {
             .unwrap()
             .iter()
             .any(|e| e.kind == "operation.updated" && e.data["state"] == "expired"));
+    }
+
+    #[test]
+    fn message_forwards_compact_after_whole_days_expire_reviews_and_retire_at_send_window() {
+        let (_temp, store) = fixture();
+        let hash = "f".repeat(64);
+        let mk_forward = |id: &str, key: &str, phase: &str, state: &str, projection: &str| {
+            store
+                .create_message_forward(
+                    &operation(id, "message_forward"),
+                    key,
+                    &hash,
+                    b"sealed forward request",
+                    b"sealed forward receipts",
+                )
+                .unwrap();
+            sql(&store, |db| {
+                db.execute(
+                    "UPDATE message_forwards SET phase=?2 WHERE operation_id=?1",
+                    params![id, phase],
+                )?;
+                db.execute(
+                    "UPDATE operations SET state=?2,result_json=json_object('profileProjection',?3) WHERE id=?1",
+                    params![id, state, projection],
+                )?;
+                Ok(())
+            });
+        };
+        mk_forward(
+            "fwd-done",
+            "fwd-key-done",
+            "succeeded",
+            "succeeded",
+            "complete",
+        );
+        mk_forward(
+            "fwd-pending",
+            "fwd-key-pending",
+            "succeeded",
+            "succeeded",
+            "pending",
+        );
+        mk_forward(
+            "fwd-review",
+            "fwd-key-review",
+            "needs_review",
+            "needs_review",
+            "pending",
+        );
+
+        let usage = store.storage_usage("a").unwrap();
+        assert!(usage
+            .tables
+            .iter()
+            .any(|t| t.name == "message_forwards" && t.rows == 3));
+        assert_eq!(usage.unresolved.get("messageForwardsNeedReview"), Some(&1));
+        assert_eq!(
+            usage.unresolved.get("messageForwardsAwaitingProfile"),
+            Some(&2)
+        );
+
+        let now = unix_seconds();
+        // After 2 days: done forward is compacted, pending projection & needs_review remain whole.
+        let step = settle(&store, now + 2 * DAY);
+        assert_eq!(step.compacted, 1);
+        assert_eq!(
+            payload_length(
+                &store,
+                "message_forwards",
+                "encrypted_request",
+                "operation_id",
+                "fwd-done"
+            ),
+            0
+        );
+        assert!(
+            payload_length(
+                &store,
+                "message_forwards",
+                "encrypted_request",
+                "operation_id",
+                "fwd-pending"
+            ) > 0
+        );
+        // Compacted forward replays cleanly by key.
+        assert_eq!(
+            store
+                .message_forward_by_key("a", "fwd-key-done", Some(&hash))
+                .unwrap()
+                .unwrap()
+                .operation
+                .id,
+            "fwd-done"
+        );
+
+        // After 8 days: uncertain forward expires (drops sealed blobs, retains outcome).
+        let step = settle(&store, now + 8 * DAY);
+        assert_eq!(step.expired_reviews, 1);
+        let expired = store.operation("a", "fwd-review").unwrap();
+        assert_eq!(expired.state, "expired");
+        assert_eq!(expired.result["code"], "review_expired");
+        assert_eq!(expired.result["reviewExpired"], true);
+        let rec = store.message_forward("a", "fwd-review").unwrap();
+        assert!(rec.encrypted_request.is_empty() && rec.encrypted_receipts.is_empty());
+
+        // After 91 days (SEND_RECEIPT_DAYS + 1): compacted done forward is retired;
+        // expired review was updated on day 8 and retires after 90 more days.
+        let step = settle(&store, now + 91 * DAY);
+        assert_eq!(step.retired, 1);
+        assert_eq!(
+            error(store.message_forward_by_key("a", "fwd-key-done", Some(&hash))),
+            "idempotency_key_expired"
+        );
+        assert_eq!(
+            error(store.create_message_forward(
+                &operation("fwd-replay", "message_forward"),
+                "fwd-key-done",
+                &hash,
+                b"req",
+                b"rec",
+            )),
+            "idempotency_key_expired"
+        );
+        assert_eq!(error(store.operation("a", "fwd-done")), "operation_expired");
+        let step2 = settle(&store, now + 99 * DAY);
+        assert_eq!(step2.retired, 1);
+        assert_eq!(
+            error(store.operation("a", "fwd-review")),
+            "operation_expired"
+        );
+        // Pending profile projection record is still kept whole.
+        assert!(
+            payload_length(
+                &store,
+                "message_forwards",
+                "encrypted_request",
+                "operation_id",
+                "fwd-pending"
+            ) > 0
+        );
     }
 
     #[test]
@@ -2693,7 +2864,7 @@ mod tests {
             store.put_runtime("a", "kept", b"value").unwrap();
             store
                 .control("a", |db| {
-                    db.execute_batch("DROP TABLE retired_keys;PRAGMA user_version=14;")?;
+                    db.execute_batch("DROP TABLE retired_keys;DROP TABLE message_forwards;PRAGMA user_version=14;")?;
                     Ok(())
                 })
                 .unwrap();

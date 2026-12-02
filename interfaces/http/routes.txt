@@ -32,6 +32,8 @@ request EventQuery | object, rejects unknown fields | Options for reading the ev
 request EventQuery.after | string, nullable, default null | Return events after this cursor, a decimal string. Defaults to 0, which returns `event_cursor_expired` once older events have been dropped; use `newest` to start at the end.
 request EventQuery.limit | integer, nullable, min 0, format uint | Events per JSON page. Defaults to 100. The stream ignores it.
 request EventQuery.newest | boolean, default false | True to start at the end of the log instead of a cursor: a JSON page holds the most recent events, oldest first, and its `nextCursor` is the newest event's cursor; the stream sends only events added after it connects, unless a `Last-Event-ID` header resumes it. Cannot be combined with `after`.
+request ForwardKeyQuery | object, rejects unknown fields | Query parameters for looking up a message-forward operation by its idempotency key.
+request ForwardKeyQuery.key | string, required | The `Idempotency-Key` originally supplied when creating the forward operation, up to 200 characters.
 request GroupMutationKeyQuery | object, rejects unknown fields | Options for finding a group change by its idempotency key.
 request GroupMutationKeyQuery.key | string, required | The `Idempotency-Key` the group change was submitted with.
 request LoginRequest | object, rejects unknown fields | Options for signing an account in. Every field is optional.
@@ -59,6 +61,13 @@ request MediaTransferRequest | object, rejects unknown fields | Request to downl
 request MediaTransferRequest.assetId | string, nullable | ID of the specific attachment to download. When null, the daemon picks the attachment that matches `quality`.
 request MediaTransferRequest.messageId | string, required | ID of the message to download from. It must match the message ID in the URL.
 request MediaTransferRequest.quality | string, values best|thumbnail|standard|original|normal|encoded, default best | Which copy to download. The default is `best`.
+request MessageForwardRequest | object, rejects unknown fields | Request to forward one or more local messages to a single destination chat.
+request MessageForwardRequest.destination | string, required | Target chat ID (`wxid_*`, `@chatroom`, `filehelper`, etc.).
+request MessageForwardRequest.messageIds | array of string, required | Ordered, non-empty list of local opaque message IDs to forward (1..=100, unique).
+request MessageForwardRequest.mode | string, required, values separate|combine | Forwarding mode (`separate` or `combine`).
+request MessageForwardRequest.note | string, nullable | Optional trailing comment message sent after the forwarded message(s).
+request MessageForwardRequest.sourceThreadId | string, nullable | Optional source chat ID guard. When provided, every referenced message must belong to this thread.
+request MessageForwardRequest.title | string, nullable | Optional chat-history title override for `combine` mode. Rejected when `mode` is `separate`.
 request MoveCustomStickerRequest | object, rejects unknown fields | Move one Saved sticker using a collection revision precondition.
 request MoveCustomStickerRequest.position | object, required, rejects unknown fields | Requested relative placement.
 request MoveCustomStickerRequest.position.afterId | string, nullable | Place immediately after this identity; null places the item first.
@@ -1538,7 +1547,7 @@ route DELETE /v1/accounts/{a}/custom-stickers/{id} | scope send, idempotency key
 route DELETE /v1/accounts/{a}/groups/{id}/announcement | scope admin, idempotency key required, response NativeOperation, status 202, sdk response NativeOperation | Clear the announcement of a group.
 route DELETE /v1/accounts/{a}/groups/{room}/members | scope admin, idempotency key required, request NativeGroupMembersRequest, response NativeOperation, status 202, sdk response NativeOperation | Remove members from a group.
 route DELETE /v1/accounts/{a}/login-attempts/{id} | scope varies, response NativeOperation, sdk response NativeOperation | Cancel a login attempt. Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall needs send; sync and metadata need read; every other kind needs admin.
-route DELETE /v1/accounts/{a}/operations/{id} | scope varies, response NativeOperation, sdk response NativeOperation | Ask a background operation to stop. Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall needs send; sync and metadata need read; every other kind needs admin.
+route DELETE /v1/accounts/{a}/operations/{id} | scope varies, response NativeOperation, sdk response NativeOperation | Ask a background operation to stop. Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall needs send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.
 route DELETE /v1/accounts/{a}/sticker-packs/{id}/membership | scope send, idempotency key required, response MediaJob, status 202, sdk response MediaJob | Remove account membership and reconcile canonical pack storage asynchronously.
 route DELETE /v1/accounts/{a}/uploads/{id} | scope send, response NativeUploadRelease, sdk response NativeUploadRelease | Delete an upload you have finished with, such as the source of an added sticker. Returns `released: false` when it is already gone; an upload a pending send or preparation needs is kept (409 `upload_in_use`).
 route DELETE /v1/tokens/{id} | scope owner token, response untyped | Revoke an API token so it stops working.
@@ -1561,6 +1570,7 @@ route GET /v1/accounts/{a}/custom-stickers/{id} | scope media, response CustomSt
 route GET /v1/accounts/{a}/event-log | scope read, query EventQuery, response untyped or sse NativeEvent, sdk response NativeEvent | Read events after a cursor as a JSON page. With Accept: text/event-stream it streams them instead.
 route GET /v1/accounts/{a}/events | scope read, query EventQuery, response untyped or sse NativeEvent, sdk response NativeEvent | Read events after a cursor as a JSON page. With Accept: text/event-stream it streams them instead.
 route GET /v1/accounts/{a}/events/stream | scope read, query EventQuery, response sse NativeEvent, sdk response NativeEvent | Stream events as server-sent events, resuming after a cursor or Last-Event-ID.
+route GET /v1/accounts/{a}/forwards/by-idempotency-key | scope read and send, query ForwardKeyQuery, response NativeOperation, sdk response NativeOperation | Inspect a message-forward operation using its original idempotency key.
 route GET /v1/accounts/{a}/group-mutations/by-idempotency-key | scope admin, query GroupMutationKeyQuery, response NativeOperation, sdk response NativeOperation | Find a group change by the Idempotency-Key it was submitted with.
 route GET /v1/accounts/{a}/groups | scope read, query PageQuery, response NativeGroupPage, sdk response NativePage<NativeGroup> | List the saved groups.
 route GET /v1/accounts/{a}/groups/{id} | scope read, response NativeGroup, sdk response NativeGroup | Show one saved group.
@@ -1577,7 +1587,7 @@ route GET /v1/accounts/{a}/messages/{id} | scope read, response NativeMessage, s
 route GET /v1/accounts/{a}/messages/{id}/card-avatar | scope media, response image/* | Get the avatar picture for a saved contact-card message, proxying and caching the advertised avatar URL when not stored locally.
 route GET /v1/accounts/{a}/messages/{id}/image | scope media, query MediaQuery, response image/* | Get a saved image message at the requested quality.
 route GET /v1/accounts/{a}/messages/{id}/media | scope media, response untyped, sdk response MediaAsset | List the media attached to a message and whether each file is available.
-route GET /v1/accounts/{a}/operations/{id} | scope varies, response NativeOperation, sdk response NativeOperation | Show the state and result of a background operation. Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall needs send; sync and metadata need read; every other kind needs admin.
+route GET /v1/accounts/{a}/operations/{id} | scope varies, response NativeOperation, sdk response NativeOperation | Show the state and result of a background operation. Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall needs send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.
 route GET /v1/accounts/{a}/operations/{id}/qr | scope login, query QrQuery, response image/png | Get the current QR code of a login operation as a PNG image.
 route GET /v1/accounts/{a}/schema | scope read, response untyped | Describe the layout of the account's saved WeChat profile.
 route GET /v1/accounts/{a}/sends/by-idempotency-key | scope send, query SendKeyQuery, response untyped, sdk response NativeSendIntent|MediaJob | Find a send by the Idempotency-Key it was submitted with.
@@ -1617,6 +1627,7 @@ route POST /v1/accounts/{a}/contacts/{id}/refresh | scope read, response untyped
 route POST /v1/accounts/{a}/custom-stickers | scope send, idempotency key required, request AddCustomStickerRequest, response MediaJob, status 202, sdk request AddCustomStickerRequest, sdk response MediaJob | Save a prepared or received sticker asynchronously without sending a message.
 route POST /v1/accounts/{a}/disconnect | scope login, response untyped | Close the connection to WeChat but keep the saved login trust.
 route POST /v1/accounts/{a}/forget-credentials | scope login, idempotency key required, request NativeForgetRequest, response untyped, status 202, sdk response NativeOperation | Delete the saved login credentials of the account. The body must confirm.
+route POST /v1/accounts/{a}/forwards | scope read and send, idempotency key required, request MessageForwardRequest, response NativeOperation, status 202, sdk request MessageForwardRequest, sdk response NativeOperation | Forward one or more local messages to a single destination chat, either one by one or combined into a chat-history record.
 route POST /v1/accounts/{a}/group-sync | scope read, response untyped, status 202, sdk response NativeOperation | Start syncing the group catalog from WeChat. Poll the returned operation.
 route POST /v1/accounts/{a}/groups | scope admin, idempotency key required, request NativeGroupCreateRequest, response NativeOperation, status 202, sdk request NativeGroupCreateRequest, sdk response NativeOperation | Create a group chat with the chosen members. Poll the returned operation.
 route POST /v1/accounts/{a}/groups/{id}/leave | scope admin, idempotency key required, response NativeOperation, status 202, sdk response NativeOperation | Leave a group.

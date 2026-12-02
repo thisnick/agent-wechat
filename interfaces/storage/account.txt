@@ -20,7 +20,8 @@ migration account/V012__call_local_closure.sql | sha256 0f638990f3baa99e | -
 migration account/V013__media_files.sql | sha256 c70edfdce0f3e860 | -
 migration account/V014__contact_mutations.sql | sha256 41d06bbf1a02261f | -
 migration account/V015__retired_keys.sql | sha256 5bf7d1b04f3c4308 | -
-schema version | 15 | -
+migration account/V016__message_forwards.sql | sha256 7358592a102ad58d | -
+schema version | 16 | -
 table apply_intents | CREATE TABLE apply_intents(id TEXT PRIMARY KEY,payload BLOB NOT NULL,state TEXT NOT NULL,created_at TEXT NOT NULL, stream TEXT NOT NULL DEFAULT 'message') | -
 table apply_intents.created_at | TEXT, not null | -
 table apply_intents.id | TEXT, primary key 1 | -
@@ -108,6 +109,15 @@ table media_sources.name | TEXT, not null | -
 table media_sources.payload | BLOB, not null | -
 table media_sources.payload_file | TEXT | -
 table media_sources.sha256 | TEXT, not null | -
+table message_forwards | CREATE TABLE message_forwards( operation_id TEXT PRIMARY KEY REFERENCES operations(id), key_hash TEXT NOT NULL UNIQUE, request_hash TEXT NOT NULL, phase TEXT NOT NULL CHECK(phase IN ('queued','submitting','received','projecting','succeeded','failed','cancelled','needs_review')), step INTEGER NOT NULL DEFAULT 0 CHECK(step>=0), encrypted_request BLOB NOT NULL, encrypted_receipts BLOB NOT NULL ) | -
+table message_forwards.encrypted_receipts | BLOB, not null | -
+table message_forwards.encrypted_request | BLOB, not null | -
+table message_forwards.key_hash | TEXT, not null | -
+table message_forwards.operation_id | TEXT, primary key 1 | -
+table message_forwards.operation_id foreign key #0 | references operations(id), on delete NO ACTION | -
+table message_forwards.phase | TEXT, not null | -
+table message_forwards.request_hash | TEXT, not null | -
+table message_forwards.step | INTEGER, not null, default 0 | -
 table message_recalls | CREATE TABLE message_recalls( thread_id TEXT NOT NULL, server_id TEXT NOT NULL, message_id TEXT, source_created_at INTEGER, observed_at TEXT NOT NULL, recalled_at INTEGER, origin TEXT NOT NULL, projection_state TEXT NOT NULL DEFAULT 'pending', PRIMARY KEY(thread_id,server_id) ) | -
 table message_recalls.message_id | TEXT | -
 table message_recalls.observed_at | TEXT, not null | -

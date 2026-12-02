@@ -1042,6 +1042,170 @@ impl NativeClient {
         .await
     }
 
+    /// Submit one static location message (`Type` 48) over CGI `522`
+    /// (`/cgi-bin/micromsg-bin/newsendmsg`). No automatic renewal or retry is performed.
+    pub async fn send_location(
+        &self,
+        destination: &str,
+        content_xml: &str,
+        created_at: u32,
+        client_message_id: u32,
+    ) -> Result<crate::TextSendResult> {
+        self.send_location_guarded(
+            destination,
+            content_xml,
+            created_at,
+            client_message_id,
+            || Ok(()),
+        )
+        .await
+    }
+
+    /// Submit one static location message (`Type` 48) with a final pre-submission guard
+    /// invoked right before transport handoff. No automatic renewal or retry is performed.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub async fn send_location_guarded<F>(
+        &self,
+        destination: &str,
+        content_xml: &str,
+        created_at: u32,
+        client_message_id: u32,
+        before_submit: F,
+    ) -> Result<crate::TextSendResult>
+    where
+        F: FnOnce() -> Result<()> + Send + 'static,
+    {
+        self.send_location_guarded_impl(
+            destination,
+            content_xml,
+            created_at,
+            client_message_id,
+            before_submit,
+        )
+        .await
+    }
+
+    /// Submit one static location message (`Type` 48) with a final pre-submission guard
+    /// invoked right before transport handoff. No automatic renewal or retry is performed.
+    #[cfg(target_arch = "wasm32")]
+    pub async fn send_location_guarded<F>(
+        &self,
+        destination: &str,
+        content_xml: &str,
+        created_at: u32,
+        client_message_id: u32,
+        before_submit: F,
+    ) -> Result<crate::TextSendResult>
+    where
+        F: FnOnce() -> Result<()> + 'static,
+    {
+        self.send_location_guarded_impl(
+            destination,
+            content_xml,
+            created_at,
+            client_message_id,
+            before_submit,
+        )
+        .await
+    }
+
+    pub(super) async fn send_location_guarded_impl<F>(
+        &self,
+        destination: &str,
+        content_xml: &str,
+        created_at: u32,
+        client_message_id: u32,
+        before_submit: F,
+    ) -> Result<crate::TextSendResult>
+    where
+        F: FnOnce() -> Result<()> + MaybeSend + 'static,
+    {
+        let destination_req = destination.to_owned();
+        let destination_dec = destination.to_owned();
+        let content_xml = content_xml.to_owned();
+        self.account_single_rpc_guarded(
+            move |_| {
+                Ok((
+                    522,
+                    Cow::Borrowed("/cgi-bin/micromsg-bin/newsendmsg"),
+                    crate::forward::location_send_request(
+                        &destination_req,
+                        &content_xml,
+                        created_at,
+                        client_message_id,
+                    )?,
+                ))
+            },
+            move |_, reply| {
+                crate::wire::decode_text_send(&reply, &destination_dec, client_message_id)
+            },
+            before_submit,
+        )
+        .await
+    }
+
+    /// Submit one type-`49` application message (such as a forwarded link, Channels card,
+    /// or combine-and-forward `49/19` record) over CGI `222` (`/cgi-bin/micromsg-bin/sendappmsg`).
+    /// No automatic renewal or retry is performed.
+    pub async fn send_app_msg(
+        &self,
+        params: &crate::forward::AppMsgSendParams,
+    ) -> Result<crate::media_send::MediaSendResult> {
+        self.send_app_msg_guarded(params, || Ok(())).await
+    }
+
+    /// Submit one type-`49` application message over CGI `222` with a final pre-submission
+    /// guard invoked right before transport handoff. No automatic renewal or retry is performed.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub async fn send_app_msg_guarded<F>(
+        &self,
+        params: &crate::forward::AppMsgSendParams,
+        before_submit: F,
+    ) -> Result<crate::media_send::MediaSendResult>
+    where
+        F: FnOnce() -> Result<()> + Send + 'static,
+    {
+        self.send_app_msg_guarded_impl(params, before_submit).await
+    }
+
+    /// Submit one type-`49` application message over CGI `222` with a final pre-submission
+    /// guard invoked right before transport handoff. No automatic renewal or retry is performed.
+    #[cfg(target_arch = "wasm32")]
+    pub async fn send_app_msg_guarded<F>(
+        &self,
+        params: &crate::forward::AppMsgSendParams,
+        before_submit: F,
+    ) -> Result<crate::media_send::MediaSendResult>
+    where
+        F: FnOnce() -> Result<()> + 'static,
+    {
+        self.send_app_msg_guarded_impl(params, before_submit).await
+    }
+
+    pub(super) async fn send_app_msg_guarded_impl<F>(
+        &self,
+        params: &crate::forward::AppMsgSendParams,
+        before_submit: F,
+    ) -> Result<crate::media_send::MediaSendResult>
+    where
+        F: FnOnce() -> Result<()> + MaybeSend + 'static,
+    {
+        let req_params = params.clone();
+        let client_id_dec = params.client_id.clone();
+        self.account_single_rpc_guarded(
+            move |state| {
+                Ok((
+                    222,
+                    Cow::Borrowed("/cgi-bin/micromsg-bin/sendappmsg"),
+                    crate::forward::app_msg_send_request(state, &req_params)?,
+                ))
+            },
+            move |_, raw| crate::media_send::decode_file_send(&raw, &client_id_dec),
+            before_submit,
+        )
+        .await
+    }
+
     /// Execute one call request using this client's account. No automatic retry.
     pub async fn call_rpc(
         &self,

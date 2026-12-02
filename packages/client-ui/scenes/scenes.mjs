@@ -3159,4 +3159,53 @@ scenes.push(
       await expect(picker.getByText("Share your own card")).toBeVisible();
     },
   },
+  {
+    name: "forward-dialog",
+    route: "chat",
+    description: "Forward messages dialog opened from a message's hover toolbar showing preview, destination picker, and Leave a message input.",
+    viewports: ["desktop"],
+    setup: standardWorld,
+    target: (world) => ({ account: ACCOUNT.id, thread: world.mei }),
+    ready: async ({ page, expect, world }) => {
+      const targetMsg = page.locator(`article[data-message-id="${world.booked}"]`);
+      await expect(targetMsg).toBeVisible();
+      await expect(targetMsg.getByRole("button", { name: "Forward" })).toBeAttached();
+    },
+    actions: async ({ page, expect, world }) => {
+      const targetMsg = page.locator(`article[data-message-id="${world.booked}"]`);
+      await targetMsg.hover();
+      await targetMsg.getByRole("button", { name: "Forward" }).click();
+      const dialog = page.getByRole("dialog", { name: "Forward messages" });
+      await expect(dialog).toBeVisible();
+      await dialog.getByRole("option", { name: /Daniel Park/ }).click();
+      await expect(dialog.getByRole("button", { name: /Forward to Daniel Park/ })).toBeEnabled();
+    },
+  },
+  {
+    name: "forward-multiselect",
+    route: "chat",
+    description: "Multi-select batch forwarding mode with message checkboxes and bottom selection bar.",
+    viewports: ["desktop"],
+    setup: standardWorld,
+    target: (world) => ({ account: ACCOUNT.id, thread: world.mei }),
+    ready: async ({ page, expect, world }) => {
+      const targetMsg = page.locator(`article[data-message-id="${world.booked}"]`);
+      await expect(targetMsg).toBeVisible();
+      await expect(targetMsg.getByRole("button", { name: "Forward" })).toBeAttached();
+    },
+    actions: async ({ page, expect, world }) => {
+      const targetMsg = page.locator(`article[data-message-id="${world.booked}"]`);
+      await targetMsg.hover();
+      await targetMsg.locator('summary[aria-label="More message actions"]').click();
+      await targetMsg.getByRole("button", { name: "Select messages" }).click();
+      const secondRow = page.locator(".message-select-row", {
+        hasText: "Are we still on for lunch tomorrow?",
+      });
+      await secondRow.getByRole("checkbox").click();
+      const bar = page.getByRole("region", { name: "Message selection actions" });
+      await expect(bar).toBeVisible();
+      await expect(bar.getByText("2 messages selected")).toBeVisible();
+      await expect(bar.getByRole("button", { name: "Combine and forward" })).toBeEnabled();
+    },
+  },
 );

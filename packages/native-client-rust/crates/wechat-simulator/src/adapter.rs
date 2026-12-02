@@ -443,6 +443,54 @@ impl Upstream for SimulatorUpstream {
             returned_client_id_matches: true,
         })
     }
+    fn send_location(
+        &self,
+        state: &mut AccountState,
+        destination: &str,
+        content: &str,
+        created_at: u32,
+        client_message_id: u32,
+    ) -> Result<TextSendResult> {
+        let reply: SendReply = self.rpc(&Request::SendLocation {
+            session: self.session(state)?,
+            destination: destination.into(),
+            content: content.into(),
+            created_at,
+            client_id: client_message_id,
+        })?;
+        Ok(TextSendResult {
+            accepted: reply.accepted,
+            outer_code: 0,
+            item_code: Some(if reply.accepted { 0 } else { -1 }),
+            server_message_id: reply.server_id,
+            returned_destination_matches: true,
+            returned_client_id_matches: true,
+        })
+    }
+    fn send_app_msg(
+        &self,
+        state: &mut AccountState,
+        params: &wechat_protocol::forward::AppMsgSendParams,
+    ) -> Result<wechat_protocol::media_send::MediaSendResult> {
+        let reply: SendReply = self.rpc(&Request::SendAppMsg {
+            session: self.session(state)?,
+            destination: params.destination.clone(),
+            client_id: params.client_id.clone(),
+            created_at: params.created_at,
+            subtype: params.subtype,
+            content: params.content_xml.clone(),
+        })?;
+        Ok(wechat_protocol::media_send::MediaSendResult {
+            status: if reply.accepted {
+                wechat_protocol::media_send::SendStatus::ServerAccepted
+            } else {
+                wechat_protocol::media_send::SendStatus::Rejected
+            },
+            service_code: if reply.accepted { 0 } else { -1 },
+            server_message_id: reply.server_id,
+            client_id_matches: Some(true),
+        })
+    }
     fn push_connection(&self, state: &AccountState) -> Result<Box<dyn PushConnection>> {
         Ok(Box::new(SimulatorPush {
             upstream: self.clone(),

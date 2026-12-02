@@ -5037,6 +5037,33 @@ impl Core {
         self.store.save_media_job(account, &row)?;
         Ok(())
     }
+
+    pub(crate) fn repair_media_job_projection(
+        &self,
+        account: &str,
+        id: &str,
+    ) -> Result<Option<String>> {
+        let extract = |job: &crate::MediaJob| -> Option<String> {
+            job.result["messageIds"]
+                .as_array()
+                .and_then(|arr| arr.first())
+                .and_then(|v| v.as_str())
+                .or_else(|| job.result["messageId"].as_str())
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        };
+        let job = self.media_job(account, id)?;
+        if let Some(msg_id) = extract(&job) {
+            return Ok(Some(msg_id));
+        }
+        if job.kind == "sticker_send" {
+            let _ = self.repair_sticker_send(account, id);
+        } else if job.state == "accepted" {
+            let _ = self.project_media_send_receipts(account, id);
+        }
+        let refreshed = self.media_job(account, id)?;
+        Ok(extract(&refreshed))
+    }
 }
 fn hex_string(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
