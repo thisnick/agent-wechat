@@ -37,8 +37,12 @@ use wechat_core::{
         CallClientHello, CallCommand, CallErrorCode, CallEvent, CallMediaCommand,
         CallProtocolErrorCode, CallSnapshot, CallTicketRequest, CallTicketResponse,
         CallTicketSocket, CallTrack, AUDIO_SEND_TRACK_ID, CALL_PROTOCOL_VERSION,
+        CALL_SUPPORTED_PROTOCOL_VERSIONS,
     },
-    calls::service::{CallService, CallServiceError, MediaDelivery, MediaReceiveQueue},
+    calls::{
+        service::{CallService, CallServiceError, MediaDelivery, MediaReceiveQueue},
+        sync_clock::MediaSyncConfig,
+    },
 };
 
 const CONTROL_LIMIT: usize = 16 * 1024;
@@ -440,7 +444,7 @@ fn client_versions(value: &serde_json::Value) -> Result<Vec<u32>, ()> {
 async fn negotiate(
     sink: &mut SplitSink<WebSocket, Message>,
     input: &mut SplitStream<WebSocket>,
-) -> Option<serde_json::Value> {
+) -> Option<(u32, serde_json::Value)> {
     let deadline = Instant::now() + ATTACH_TIMEOUT;
     let first = loop {
         match tokio::time::timeout_at(deadline, input.next()).await {
@@ -459,16 +463,25 @@ async fn negotiate(
     };
     let versions = first.as_ref().ok_or(()).and_then(client_versions);
     let error = match versions {
-        Ok(ref versions) if versions.contains(&CALL_PROTOCOL_VERSION) => return first,
-        Ok(versions) => CallEvent::ProtocolError {
-            code: CallProtocolErrorCode::UnsupportedProtocolVersion,
-            client_versions: versions,
-            server_versions: vec![CALL_PROTOCOL_VERSION],
-        },
+        Ok(ref versions) => {
+            if let Some(negotiated) = CALL_SUPPORTED_PROTOCOL_VERSIONS
+                .iter()
+                .rev()
+                .copied()
+                .find(|v| versions.contains(v))
+            {
+                return first.map(|value| (negotiated, value));
+            }
+            CallEvent::ProtocolError {
+                code: CallProtocolErrorCode::UnsupportedProtocolVersion,
+                client_versions: versions.clone(),
+                server_versions: CALL_SUPPORTED_PROTOCOL_VERSIONS.to_vec(),
+            }
+        }
         Err(()) => CallEvent::ProtocolError {
             code: CallProtocolErrorCode::InvalidProtocolVersion,
             client_versions: vec![],
-            server_versions: vec![CALL_PROTOCOL_VERSION],
+            server_versions: CALL_SUPPORTED_PROTOCOL_VERSIONS.to_vec(),
         },
     };
     let _ = send_event(sink, &error).await;
@@ -485,7 +498,7 @@ async fn negotiate(
 
 async fn control_socket(socket: WebSocket, app: App, claims: Claims, account: String) {
     let (mut sink, mut input) = socket.split();
-    let Some(first) = negotiate(&mut sink, &mut input).await else {
+    let Some((protocol_version, first)) = negotiate(&mut sink, &mut input).await else {
         return;
     };
     if ensure_current(&app, &claims).await.is_err() {
@@ -506,7 +519,12 @@ async fn control_socket(socket: WebSocket, app: App, claims: Claims, account: St
     };
     let control_allowed = claims.require(Some(&account), CALLS_SCOPE).is_ok();
     let Ok(mut connection) = service
-        .connect(&account, &principal(&claims), control_allowed)
+        .connect_with_protocol(
+            &account,
+            &principal(&claims),
+            control_allowed,
+            protocol_version,
+        )
         .await
     else {
         return;
@@ -539,6 +557,18 @@ async fn control_socket(socket: WebSocket, app: App, claims: Claims, account: St
                             let _ = send_event(&mut sink, &CallEvent::Error { code: CallErrorCode::InvalidRequest }).await;
                             break;
                         };
+                        if protocol_version < CALL_PROTOCOL_VERSION
+                            && matches!(&command, CallCommand::ClearVideo { .. })
+                        {
+                            let _ = send_event(
+                                &mut sink,
+                                &CallEvent::Error {
+                                    code: CallErrorCode::InvalidRequest,
+                                },
+                            )
+                            .await;
+                            break;
+                        }
                         let passive = matches!(&command, CallCommand::Ready { ready: false, .. });
                         if !passive && claims.require(Some(&account), CALLS_SCOPE).is_err() {
                             let _ = send_event(&mut sink, &CallEvent::Error { code: CallErrorCode::Forbidden }).await;
@@ -562,7 +592,7 @@ async fn media_socket(socket: WebSocket, app: App, claims: Claims, account: Stri
         return;
     };
     let (mut sink, mut input) = socket.split();
-    let Some(first) = negotiate(&mut sink, &mut input).await else {
+    let Some((protocol_version, first)) = negotiate(&mut sink, &mut input).await else {
         return;
     };
     if ensure_current(&app, &claims).await.is_err() {
@@ -571,18 +601,44 @@ async fn media_socket(socket: WebSocket, app: App, claims: Claims, account: Stri
     let Ok(CallMediaCommand::Attach {
         client_id,
         owner_token,
+        media_sync,
+        max_sync_skew_ms,
         ..
     }) = serde_json::from_value(first)
     else {
         return;
     };
+    if protocol_version < CALL_PROTOCOL_VERSION
+        && (media_sync.is_some() || max_sync_skew_ms.is_some())
+    {
+        let _ = send_event(
+            &mut sink,
+            &CallEvent::Error {
+                code: CallErrorCode::InvalidRequest,
+            },
+        )
+        .await;
+        return;
+    }
+    let Ok(sync_config) = MediaSyncConfig::from_attach(media_sync, max_sync_skew_ms) else {
+        let _ = send_event(
+            &mut sink,
+            &CallEvent::Error {
+                code: CallErrorCode::InvalidRequest,
+            },
+        )
+        .await;
+        return;
+    };
     let mut connection = match service
-        .attach_media(
+        .attach_media_with_options(
             &account,
             &principal(&claims),
             &call,
             &client_id,
             &owner_token,
+            protocol_version,
+            sync_config,
         )
         .await
     {
@@ -941,7 +997,17 @@ async fn read_media(
                                     continue;
                                 }
                                 let start = Instant::now();
-                                let pending = match scope.service.submit_pcm(scope.id, track_id, generation, payload).await {
+                                let pending = match scope
+                                    .service
+                                    .submit_pcm_at(
+                                        scope.id,
+                                        track_id,
+                                        generation,
+                                        frame.header.timestamp_micros,
+                                        payload,
+                                    )
+                                    .await
+                                {
                                     Ok(pending) => pending,
                                     Err(CallServiceError(CallErrorCode::Capacity)) => return PCM_QUEUE_FULL,
                                     Err(_) => return "media-pcm-rejected",

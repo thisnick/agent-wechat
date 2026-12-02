@@ -1248,6 +1248,128 @@ fn contains_idr_nalu(codec: VideoCodec, annexb: &[u8]) -> bool {
     false
 }
 
+/// Stateful keyframe and parameter-set gate for outgoing passthrough video after
+/// a generation bump (`call.clear_video` or `call.camera`).
+struct TxPassthroughGate {
+    generation: u32,
+    started_keyframe: bool,
+    cached_codec_config: Option<Vec<u8>>,
+}
+
+impl TxPassthroughGate {
+    fn new() -> Self {
+        Self {
+            generation: 0,
+            started_keyframe: true,
+            cached_codec_config: None,
+        }
+    }
+
+    fn note_generation(&mut self, current_gen: u32, camera_on: bool) {
+        if !camera_on {
+            self.started_keyframe = false;
+            self.cached_codec_config = None;
+            self.generation = current_gen;
+        } else if self.generation == 0 {
+            self.generation = current_gen;
+            if current_gen > 1 {
+                self.started_keyframe = false;
+            }
+        } else if current_gen != self.generation {
+            self.started_keyframe = false;
+            self.generation = current_gen;
+        }
+    }
+
+    /// Returns `Some(payload)` to transmit (with cached parameter sets prepended
+    /// when a post-clear IDR omits them) or `None` when the frame must be dropped
+    /// while waiting for a decodable keyframe with parameter sets.
+    fn admit(
+        &mut self,
+        codec: VideoCodec,
+        current_gen: u32,
+        flags: u16,
+        payload: Vec<u8>,
+    ) -> Option<Vec<u8>> {
+        if self.generation == 0 {
+            self.generation = current_gen;
+            if current_gen > 1 {
+                self.started_keyframe = false;
+            }
+        } else if self.generation != current_gen {
+            self.generation = current_gen;
+            self.started_keyframe = false;
+        }
+        let inline_params = extract_codec_config_nalus(codec, &payload);
+        let has_inline_params = inline_params.is_some();
+        if let Some(params) = inline_params {
+            self.cached_codec_config = Some(params);
+        }
+        if self.started_keyframe {
+            return Some(payload);
+        }
+        let is_keyframe = (flags & FLAG_KEYFRAME) != 0 || contains_idr_nalu(codec, &payload);
+        if !is_keyframe {
+            return None;
+        }
+        if has_inline_params {
+            self.started_keyframe = true;
+            return Some(payload);
+        }
+        let params = self.cached_codec_config.as_deref()?;
+        let mut combined = Vec::with_capacity(params.len() + payload.len());
+        combined.extend_from_slice(params);
+        combined.extend_from_slice(&payload);
+        self.started_keyframe = true;
+        Some(combined)
+    }
+}
+
+/// Maps caller-supplied or elapsed millisecond timestamps onto a strictly
+/// monotonic wire millisecond timeline (`>= 1`). When the raw input steps
+/// backward (for example a synthetic sender resetting its clock after
+/// `call.clear_video`) or switches clock domains (for example epoch
+/// microseconds), advances relative deltas so frame intervals preserve their
+/// real millisecond cadence instead of collapsing to `+1 ms` per frame.
+struct MonotonicWireTimestamp {
+    last_raw_ms: Option<u64>,
+    last_wire_ms: u32,
+}
+
+impl MonotonicWireTimestamp {
+    fn new() -> Self {
+        Self {
+            last_raw_ms: None,
+            last_wire_ms: 0,
+        }
+    }
+
+    fn next(&mut self, raw_ms: u64) -> u32 {
+        const MAX_PLAUSIBLE_STEP_MS: u64 = (u32::MAX / 4) as u64;
+        let wire = match self.last_raw_ms {
+            None => {
+                if raw_ms <= u64::from(u32::MAX / 2) {
+                    (raw_ms as u32).max(1)
+                } else {
+                    1
+                }
+            }
+            Some(prev_raw) if raw_ms > prev_raw => {
+                let delta = raw_ms - prev_raw;
+                if delta <= MAX_PLAUSIBLE_STEP_MS {
+                    self.last_wire_ms.saturating_add(delta as u32)
+                } else {
+                    self.last_wire_ms.saturating_add(1)
+                }
+            }
+            Some(_) => self.last_wire_ms.saturating_add(1),
+        };
+        self.last_raw_ms = Some(raw_ms);
+        self.last_wire_ms = wire;
+        wire
+    }
+}
+
 /// Spawn the outbound video pass-through/transcoder adapter thread feeding `DirectVideoTx`
 /// into the WeChat UDP media loop.
 pub(super) fn spawn_video_tx_bridge(
@@ -1273,6 +1395,10 @@ pub(super) fn spawn_video_tx_bridge(
             let mut transcoder_rotation = VideoRotation::Deg0;
             let mut tx_started_keyframe = false;
             let mut tx_cached_codec_config: Option<Vec<u8>> = None;
+            let mut passthrough_gate = TxPassthroughGate::new();
+            let mut pending_tx_ts_ms: std::collections::VecDeque<u64> =
+                std::collections::VecDeque::new();
+            let mut wire_ts = MonotonicWireTimestamp::new();
             let mut failed_transcode: Option<(u32, VideoRotation)> = None;
             let mut last_kf_forward: Option<Instant> = None;
             let started = Instant::now();
@@ -1296,9 +1422,13 @@ pub(super) fn spawn_video_tx_bridge(
                 if !camera_on || (transcoder_gen != 0 && current_gen != transcoder_gen) {
                     transcoder = None;
                     tx_started_keyframe = false;
-                    tx_cached_codec_config = None;
+                    if !camera_on {
+                        tx_cached_codec_config = None;
+                    }
+                    pending_tx_ts_ms.clear();
                     failed_transcode = None;
                 }
+                passthrough_gate.note_generation(current_gen, camera_on);
                 if let Some(enc) = transcoder.as_mut() {
                     while let Some(out) = enc.try_recv() {
                         if !worker.camera_enabled.load(Ordering::Acquire)
@@ -1306,8 +1436,10 @@ pub(super) fn spawn_video_tx_bridge(
                         {
                             break;
                         }
-                        let ts_ms =
-                            u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX);
+                        let raw_ts = pending_tx_ts_ms.pop_front().unwrap_or_else(|| {
+                            u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
+                        });
+                        let ts_ms = wire_ts.next(raw_ts);
                         let _ = tx.try_send(DirectVideoTx {
                             generation: transcoder_gen,
                             codec: wire,
@@ -1332,18 +1464,34 @@ pub(super) fn spawn_video_tx_bridge(
                         let needed_rotation = tx_wire_rotation(item.request.flags);
                         let passthrough =
                             codec_matches_wire && needed_rotation == VideoRotation::Deg0;
-                        let ts_ms = if passthrough && item.request.timestamp_micros > 0 {
-                            u32::try_from(item.request.timestamp_micros / 1_000).unwrap_or(u32::MAX)
+                        let raw_ts_ms = if item.request.timestamp_micros > 0 {
+                            item.request.timestamp_micros / 1_000
                         } else {
-                            u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX)
+                            u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
                         };
                         if passthrough {
                             if transcoder.is_some() {
                                 transcoder = None;
                                 tx_started_keyframe = false;
                                 tx_cached_codec_config = None;
+                                pending_tx_ts_ms.clear();
                                 failed_transcode = None;
                             }
+                            let Some(payload) = passthrough_gate.admit(
+                                dst_codec,
+                                current_gen,
+                                item.request.flags,
+                                item.request.payload,
+                            ) else {
+                                if last_kf_forward.is_none_or(|last| {
+                                    last.elapsed() >= Duration::from_millis(1500)
+                                }) {
+                                    last_kf_forward = Some(Instant::now());
+                                    let _ = runtime.block_on(sink.peer_keyframe_requested());
+                                }
+                                continue;
+                            };
+                            let ts_ms = wire_ts.next(raw_ts_ms);
                             let _ = tx.try_send(DirectVideoTx {
                                 generation: current_gen,
                                 codec: wire,
@@ -1351,21 +1499,20 @@ pub(super) fn spawn_video_tx_bridge(
                                 fps: send_format.max_fps,
                                 kbps: u16::try_from(send_format.bitrate_kbps.unwrap_or(500))
                                     .unwrap_or(500),
-                                annexb: item.request.payload,
+                                annexb: payload,
                             });
                             continue;
                         }
                         if transcoder_gen != current_gen || transcoder_rotation != needed_rotation {
                             transcoder = None;
                             tx_started_keyframe = false;
-                            if transcoder_gen != current_gen {
-                                tx_cached_codec_config = None;
-                            }
+                            pending_tx_ts_ms.clear();
                             transcoder_gen = current_gen;
                             transcoder_rotation = needed_rotation;
                         }
                         if failed_transcode == Some((current_gen, needed_rotation)) {
                             if send_format.codec == wire_codec {
+                                let ts_ms = wire_ts.next(raw_ts_ms);
                                 let _ = tx.try_send(DirectVideoTx {
                                     generation: current_gen,
                                     codec: wire,
@@ -1437,6 +1584,7 @@ pub(super) fn spawn_video_tx_bridge(
                                     tx_started_keyframe = false;
                                     failed_transcode = Some((current_gen, needed_rotation));
                                     if send_format.codec == wire_codec {
+                                        let ts_ms = wire_ts.next(raw_ts_ms);
                                         let _ = tx.try_send(DirectVideoTx {
                                             generation: current_gen,
                                             codec: wire,
@@ -1458,11 +1606,18 @@ pub(super) fn spawn_video_tx_bridge(
                             if enc.push(push_bytes).is_err() {
                                 transcoder = None;
                                 tx_started_keyframe = false;
+                                pending_tx_ts_ms.clear();
                                 continue;
                             }
+                            if pending_tx_ts_ms.len() >= 32 {
+                                pending_tx_ts_ms.pop_front();
+                            }
+                            pending_tx_ts_ms.push_back(raw_ts_ms);
                             while let Some(out) = enc.try_recv() {
-                                let out_ts_ms = u32::try_from(started.elapsed().as_millis())
-                                    .unwrap_or(u32::MAX);
+                                let out_raw = pending_tx_ts_ms.pop_front().unwrap_or_else(|| {
+                                    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
+                                });
+                                let out_ts_ms = wire_ts.next(out_raw);
                                 let _ = tx.try_send(DirectVideoTx {
                                     generation: current_gen,
                                     codec: wire,
@@ -1869,6 +2024,45 @@ mod tests {
         assert_eq!(
             check((320, 176), t0 + MIN_RX_SIZE_RESTART_INTERVAL),
             (true, true)
+        );
+    }
+
+    #[test]
+    fn tx_passthrough_gate_enforces_keyframe_and_parameter_sets_after_clear() {
+        // Minimal Annex-B HEVC NALUs: VPS(32 -> 0x40), SPS(33 -> 0x42), PPS(34 -> 0x44),
+        // IDR(19 -> 0x26), TRAIL_R P-frame(1 -> 0x02).
+        let vps_sps_pps = [
+            0u8, 0, 0, 1, 0x40, 0x01, 0xaa, // VPS
+            0, 0, 0, 1, 0x42, 0x01, 0xbb, // SPS
+            0, 0, 0, 1, 0x44, 0x01, 0xcc, // PPS
+        ];
+        let idr_only = vec![0u8, 0, 0, 1, 0x26, 0x01, 0xdd];
+        let mut idr_with_params = vps_sps_pps.to_vec();
+        idr_with_params.extend_from_slice(&idr_only);
+        let p_frame = vec![0u8, 0, 0, 1, 0x02, 0x01, 0xee];
+
+        let mut gate = TxPassthroughGate::new();
+        // Gen 1 caches parameter sets from the initial keyframe.
+        assert_eq!(
+            gate.admit(VideoCodec::H265, 1, FLAG_KEYFRAME, idr_with_params.clone()),
+            Some(idr_with_params.clone())
+        );
+
+        // Generation advances to 2 (call.clear_video): P-frame must be dropped.
+        gate.note_generation(2, true);
+        assert_eq!(gate.admit(VideoCodec::H265, 2, 0, p_frame.clone()), None);
+
+        // IDR without inline parameter sets gets cached VPS/SPS/PPS prepended.
+        let admitted = gate
+            .admit(VideoCodec::H265, 2, FLAG_KEYFRAME, idr_only.clone())
+            .expect("IDR should be admitted with prepended VPS/SPS/PPS");
+        assert!(admitted.starts_with(&vps_sps_pps));
+        assert!(admitted.ends_with(&idr_only));
+
+        // Subsequent P-frames on gen 2 pass through normally.
+        assert_eq!(
+            gate.admit(VideoCodec::H265, 2, 0, p_frame.clone()),
+            Some(p_frame)
         );
     }
 
@@ -2558,5 +2752,44 @@ mod tests {
         assert_eq!(replayed[0].codec, VideoWireCodec::H265);
         assert!(!replayed[0].has_codec_config);
         assert_eq!(replayed[0].payload, bare_h265_idr.payload);
+    }
+
+    #[test]
+    fn tx_passthrough_gate_enforces_keyframe_when_cleared_before_first_frame() {
+        let mut gate = TxPassthroughGate::new();
+        // Bridge observes initial generation 1 while camera is on, then clear_video
+        // bumps generation to 2 before any video frame arrives.
+        gate.note_generation(1, true);
+        gate.note_generation(2, true);
+
+        let p_frame = vec![0, 0, 0, 1, 0x02, 0x01, 0xaa];
+        assert!(gate.admit(VideoCodec::H265, 2, 0, p_frame).is_none());
+
+        let idr_with_params = vec![
+            0, 0, 0, 1, 0x40, 0x01, 0x11, // VPS
+            0, 0, 0, 1, 0x42, 0x01, 0x22, // SPS
+            0, 0, 0, 1, 0x44, 0x01, 0x33, // PPS
+            0, 0, 0, 1, 0x26, 0x01, 0x44, // IDR
+        ];
+        assert_eq!(
+            gate.admit(VideoCodec::H265, 2, FLAG_KEYFRAME, idr_with_params.clone()),
+            Some(idr_with_params)
+        );
+    }
+
+    #[test]
+    fn monotonic_wire_timestamp_preserves_frame_cadence_after_backward_reset() {
+        let mut ts = MonotonicWireTimestamp::new();
+        assert_eq!(ts.next(10_000), 10_000);
+        assert_eq!(ts.next(10_067), 10_067);
+        // Synthetic sender resets its timestamp clock to 0 after clear_video.
+        assert_eq!(ts.next(0), 10_068);
+        assert_eq!(ts.next(67), 10_135);
+        assert_eq!(ts.next(133), 10_201);
+        // Epoch millisecond clock domain does not saturate u32::MAX.
+        let mut epoch_ts = MonotonicWireTimestamp::new();
+        assert_eq!(epoch_ts.next(1_700_000_000_000), 1);
+        assert_eq!(epoch_ts.next(1_700_000_000_067), 68);
+        assert_eq!(epoch_ts.next(1_700_000_000_133), 134);
     }
 }

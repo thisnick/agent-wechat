@@ -17,7 +17,7 @@ their limits and require a new key generation when exhausted.
 
 ## Attach and exchange media
 
-1. Negotiate version 3 on the [control socket](../calls-api/#protocol-version),
+1. Negotiate version 3 or 4 on the [control socket](../calls-api/#protocol-version),
    claim a call, and wait for `call.state` with `state: "connected"`.
    Keep the owning control socket open.
 2. Open `/v1/accounts/{account}/calls/{callId}/media` with either the account's
@@ -28,11 +28,18 @@ their limits and require a new key generation when exhausted.
    ```json
    {
      "type": "media.attach",
-     "supportedProtocolVersions": [3],
+     "supportedProtocolVersions": [3, 4],
      "clientId": "example-client",
      "ownerToken": "<secret owner token>"
    }
    ```
+
+   For synthetic audio and video that need lip sync on protocol version 4, add
+   `"mediaSync": "shared_clock"` (and optionally `"maxSyncSkewMs": 400`, up to
+   `1000`) and stamp matching audio and video `WXCM` frames with the same
+   monotonic microsecond clock in `timestampMicros`. Omit `mediaSync` for live
+   microphone and camera calls so frames transmit immediately with no added
+   delay.
 
 3. Wait for `media.ready`. Directions are relative to your application.
    `sendTracks` and `receiveTracks` are arrays containing audio tracks and, on
@@ -41,7 +48,7 @@ their limits and require a new key generation when exhausted.
    ```json
    {
      "type": "media.ready",
-     "protocolVersion": 3,
+     "protocolVersion": 4,
      "sendTracks": [
        {
          "media": "audio",
@@ -194,10 +201,12 @@ daemon emits on the media socket:
 
 ## Mute, camera toggle and interrupt
 
-Send `call.mute`, `call.camera` or `call.clear_audio` through the control
-socket. Changing mute or clearing audio emits `track.updated` with the audio
-send track's new generation; toggling the camera emits `track.updated` with the
-video send track's new generation and `active` flag:
+Send `call.mute`, `call.camera`, `call.clear_audio` or (on protocol version 4)
+`call.clear_video` through the control socket. Changing mute or clearing audio
+emits `track.updated` with the audio send track's new generation; toggling the
+camera or clearing video emits `track.updated` with the video send track's new
+generation and `active` flag (`call.clear_video` keeps `active` unchanged and
+emits `video.keyframe_requested` on the media socket):
 
 ```json
 {
@@ -227,8 +236,11 @@ unknown track IDs are rejected.
 ## Good to know
 
 - Omitting `supportedProtocolVersions` means version 1. This daemon supports
-  version 3 only and returns `protocol.error` before closing with code 1002.
-  An empty, null or malformed list is invalid.
+  versions 3 and 4 and returns `protocol.error` before closing with code 1002
+  when none overlap. An empty, null or malformed list is invalid.
+- Check that `hello.protocolVersion` is `4` before sending `call.clear_video`
+  or `mediaSync` on `media.attach`. Older v3 daemons close the socket on
+  unknown commands or fields.
 - Send `call.watch` only to a daemon of version 3.6.0 or newer. Older daemons
   close the control socket when they get a command they don't know, which ends
   the call.

@@ -14,6 +14,7 @@ pub mod service;
 pub mod authority;
 
 pub mod native;
+pub mod sync_clock;
 
 #[doc(hidden)]
 pub mod pcm_envelope;

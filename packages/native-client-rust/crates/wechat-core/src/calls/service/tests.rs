@@ -22,6 +22,7 @@ struct FakeBackend {
     watch_updates: Arc<Mutex<Vec<VideoWatch>>>,
     keyframe_requests: Arc<Mutex<Vec<(CallIdentity, u32)>>>,
     cleared: Arc<Mutex<Vec<(CallIdentity, u32)>>>,
+    cleared_video: Arc<Mutex<Vec<(CallIdentity, u32)>>>,
     held_audio: Mutex<Option<oneshot::Receiver<()>>>,
     audio_started: Arc<Notify>,
     stopped: Arc<Mutex<Vec<CallIdentity>>>,
@@ -48,6 +49,7 @@ impl FakeBackend {
                 watch_updates: Arc::new(Mutex::new(Vec::new())),
                 keyframe_requests: Arc::new(Mutex::new(Vec::new())),
                 cleared: Arc::new(Mutex::new(Vec::new())),
+                cleared_video: Arc::new(Mutex::new(Vec::new())),
                 held_audio: Mutex::new(None),
                 audio_started: Arc::new(Notify::new()),
                 stopped: Arc::new(Mutex::new(Vec::new())),
@@ -156,6 +158,13 @@ impl CallBackend for FakeBackend {
     }
     fn clear_audio(&self, identity: CallIdentity, generation: u32) -> BackendFuture<Result<()>> {
         self.cleared.lock().unwrap().push((identity, generation));
+        Box::pin(async { Ok(()) })
+    }
+    fn clear_video(&self, identity: CallIdentity, generation: u32) -> BackendFuture<Result<()>> {
+        self.cleared_video
+            .lock()
+            .unwrap()
+            .push((identity, generation));
         Box::pin(async { Ok(()) })
     }
     fn set_camera(&self, identity: CallIdentity, enabled: bool) -> BackendFuture<Result<()>> {
@@ -1963,4 +1972,482 @@ fn video_watch_keeps_single_tracks_apart_from_the_rest() {
     assert!(watch.watches(1) && !watch.watches(2) && !watch.watches(3));
     watch.set(None, true);
     assert_eq!(watch, VideoWatch::default());
+}
+
+#[tokio::test]
+async fn clear_video_drops_queued_synced_frames_keeps_camera_on_and_requests_keyframe() {
+    let (backend, mut attempts) = FakeBackend::new();
+    backend.video_enabled.store(true, Ordering::Release);
+    let service = Arc::new(CallService::new(backend.clone()));
+    let mut owner = service.connect("a", "owner", true).await.unwrap();
+    let _ = owner.events.recv().await;
+    service
+        .command(
+            &owner.client_id,
+            CallCommand::Ready {
+                request_id: "r-sync".into(),
+                ready: true,
+                scope: None,
+                format: CallService::format(),
+                video: Some(CallVideoCapabilities {
+                    send_codecs: vec![CallVideoCodec::H265],
+                    receive_codecs: vec![CallVideoCodec::H265],
+                    max_width: Some(640),
+                    max_height: Some(480),
+                    max_fps: Some(15),
+                }),
+            },
+        )
+        .await
+        .unwrap();
+    let _ = result(&mut owner, "r-sync").await;
+    service
+        .command(
+            &owner.client_id,
+            CallCommand::Dial {
+                request_id: "d-sync".into(),
+                call_type: CallType::Video,
+                target: CallTarget::Direct {
+                    contact_id: "peer-1".into(),
+                },
+                camera_enabled: Some(true),
+                muted: None,
+            },
+        )
+        .await
+        .unwrap();
+    let (status, call_id, owner_token, _) = result(&mut owner, "d-sync").await;
+    assert_eq!(status, CallCommandStatus::Accepted);
+    let call_id = call_id.unwrap();
+    let token = owner_token.unwrap();
+    let attempt = next_attempt(&mut attempts).await;
+    attempt.sink.connected().await.unwrap();
+    let mut media = service
+        .attach_media_with_options(
+            "a",
+            "owner",
+            &call_id,
+            &owner.client_id,
+            &token,
+            CALL_PROTOCOL_VERSION,
+            Some(MediaSyncConfig {
+                mode: CallMediaSyncMode::SharedClock,
+                max_skew: Duration::from_millis(400),
+            }),
+        )
+        .await
+        .unwrap();
+    service
+        .start_media_track(&media.id, AUDIO_SEND_TRACK_ID, 1)
+        .await
+        .unwrap();
+    service
+        .start_media_track(&media.id, VIDEO_SEND_TRACK_ID, 1)
+        .await
+        .unwrap();
+
+    // Push a 1.0s burst of future video frames (pts = 0ms..933ms) alongside audio pts=0.
+    service
+        .submit_pcm_at(&media.id, AUDIO_SEND_TRACK_ID, 1, 0, &[0u8; 640])
+        .await
+        .unwrap();
+    for i in 0u64..15 {
+        service
+            .submit_video(
+                &media.id,
+                VIDEO_SEND_TRACK_ID,
+                1,
+                frame::MediaPayloadKind::H265AnnexB,
+                frame::FLAG_ROTATE_90 | if i == 0 { frame::FLAG_KEYFRAME } else { 0 },
+                i * 66_667,
+                &[0, 0, 0, 1, 0x26, 0x01, i as u8],
+            )
+            .await
+            .unwrap();
+    }
+    // Because shared_clock paces video to match audio's wire time, the 1s burst
+    // must NOT fire all 15 frames immediately.
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let sent_before_clear = backend.submitted_video.lock().unwrap().len();
+    assert!(
+        sent_before_clear <= 2,
+        "expected synced video burst to be held in pacer, got {sent_before_clear} frames sent immediately"
+    );
+
+    // Clear video without toggling camera off.
+    service
+        .command(
+            &owner.client_id,
+            CallCommand::ClearVideo {
+                request_id: "cv-sync".into(),
+                call_id: call_id.clone(),
+            },
+        )
+        .await
+        .unwrap();
+    let (cv_status, _, _, _) = result(&mut owner, "cv-sync").await;
+    assert_eq!(cv_status, CallCommandStatus::Accepted);
+
+    // Backend received clear_video(gen=2) and NEVER received set_camera(false).
+    assert_eq!(backend.cleared_video.lock().unwrap().len(), 1);
+    assert_eq!(backend.cleared_video.lock().unwrap()[0].1, 2);
+    assert!(backend.camera_updates.lock().unwrap().is_empty());
+
+    // Media socket received track.updated (gen=2, active=true) and video.keyframe_requested(gen=2).
+    let mut saw_track_updated = false;
+    let mut saw_kf_req = false;
+    for _ in 0..4 {
+        let Ok(Ok(delivery)) =
+            tokio::time::timeout(Duration::from_millis(200), media.frames.recv_delivery()).await
+        else {
+            break;
+        };
+        if let MediaDelivery::Control(event) = delivery {
+            match event {
+                CallEvent::TrackUpdated {
+                    track:
+                        CallTrack::Video {
+                            id: VIDEO_SEND_TRACK_ID,
+                            generation: 2,
+                            active: true,
+                            ..
+                        },
+                    ..
+                } => saw_track_updated = true,
+                CallEvent::VideoKeyframeRequested {
+                    track_id: VIDEO_SEND_TRACK_ID,
+                    generation: 2,
+                    ..
+                } => saw_kf_req = true,
+                _ => {}
+            }
+        }
+    }
+    assert!(
+        saw_track_updated,
+        "expected track.updated gen=2 active=true"
+    );
+    assert!(saw_kf_req, "expected video.keyframe_requested gen=2");
+
+    // Wait past the original 1s burst schedule and verify no old gen=1 frames leaked out.
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    assert_eq!(
+        backend.submitted_video.lock().unwrap().len(),
+        sent_before_clear,
+        "old queued synced video frames must be discarded on clear_video"
+    );
+}
+
+#[tokio::test]
+async fn shared_clock_single_long_gop_overflow_drops_until_next_keyframe() {
+    let (backend, mut attempts) = FakeBackend::new();
+    backend.video_enabled.store(true, Ordering::Release);
+    let service = Arc::new(CallService::new(backend.clone()));
+    let mut owner = service
+        .connect_with_protocol("a", "owner", true, CALL_PROTOCOL_VERSION)
+        .await
+        .unwrap();
+    let _ = owner.events.recv().await.unwrap();
+    service
+        .command(
+            &owner.client_id,
+            CallCommand::Ready {
+                request_id: "r-gop".into(),
+                ready: true,
+                scope: None,
+                format: CallAudioFormat::default(),
+                video: Some(CallVideoCapabilities {
+                    send_codecs: vec![CallVideoCodec::H265],
+                    receive_codecs: vec![CallVideoCodec::H265],
+                    max_width: Some(640),
+                    max_height: Some(480),
+                    max_fps: Some(15),
+                }),
+            },
+        )
+        .await
+        .unwrap();
+    let _ = result(&mut owner, "r-gop").await;
+    service
+        .command(
+            &owner.client_id,
+            CallCommand::Dial {
+                request_id: "d-gop".into(),
+                call_type: CallType::Video,
+                target: CallTarget::Direct {
+                    contact_id: "peer-1".into(),
+                },
+                camera_enabled: Some(true),
+                muted: None,
+            },
+        )
+        .await
+        .unwrap();
+    let (status, call_id, owner_token, _) = result(&mut owner, "d-gop").await;
+    assert_eq!(status, CallCommandStatus::Accepted);
+    let call_id = call_id.unwrap();
+    let token = owner_token.unwrap();
+    let attempt = next_attempt(&mut attempts).await;
+    attempt.sink.connected().await.unwrap();
+    let mut media = service
+        .attach_media_with_options(
+            "a",
+            "owner",
+            &call_id,
+            &owner.client_id,
+            &token,
+            CALL_PROTOCOL_VERSION,
+            Some(MediaSyncConfig {
+                mode: CallMediaSyncMode::SharedClock,
+                max_skew: Duration::from_millis(400),
+            }),
+        )
+        .await
+        .unwrap();
+    service
+        .start_media_track(&media.id, AUDIO_SEND_TRACK_ID, 1)
+        .await
+        .unwrap();
+    service
+        .start_media_track(&media.id, VIDEO_SEND_TRACK_ID, 1)
+        .await
+        .unwrap();
+
+    // Anchor at pts=0 with audio, then saturate the synced video queue with one
+    // long GOP (1 keyframe + MAX_SYNCED_VIDEO_FRAMES - 1 P-frames) scheduled in
+    // the future so none pop while filling.
+    service
+        .submit_pcm_at(&media.id, AUDIO_SEND_TRACK_ID, 1, 0, &[0u8; 640])
+        .await
+        .unwrap();
+    for i in 0..MAX_SYNCED_VIDEO_FRAMES {
+        let flags = frame::FLAG_ROTATE_90 | if i == 0 { frame::FLAG_KEYFRAME } else { 0 };
+        service
+            .submit_video(
+                &media.id,
+                VIDEO_SEND_TRACK_ID,
+                1,
+                frame::MediaPayloadKind::H265AnnexB,
+                flags,
+                120_000 + (i as u64) * 20_000,
+                &[0, 0, 0, 1, 0x26, 0x01, 0x01],
+            )
+            .await
+            .unwrap();
+    }
+    // Frame MAX_SYNCED_VIDEO_FRAMES (marker 0xED) overflows the single-GOP backlog.
+    service
+        .submit_video(
+            &media.id,
+            VIDEO_SEND_TRACK_ID,
+            1,
+            frame::MediaPayloadKind::H265AnnexB,
+            frame::FLAG_ROTATE_90,
+            120_000 + (MAX_SYNCED_VIDEO_FRAMES as u64) * 20_000,
+            &[0, 0, 0, 1, 0x02, 0x01, 0xED],
+        )
+        .await
+        .unwrap();
+
+    // Wait for the pacer to release at least one queued frame so len() < MAX_SYNCED_VIDEO_FRAMES.
+    let mut popped = false;
+    for _ in 0..40 {
+        if !backend.submitted_video.lock().unwrap().is_empty() {
+            popped = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(popped, "expected pacer to release at least one video frame");
+
+    // Another P-frame (marker 0xEE) of the same truncated GOP arrives after space
+    // opened up. It must still be dropped because it references the dropped 0xED frame.
+    service
+        .submit_video(
+            &media.id,
+            VIDEO_SEND_TRACK_ID,
+            1,
+            frame::MediaPayloadKind::H265AnnexB,
+            frame::FLAG_ROTATE_90,
+            120_000 + ((MAX_SYNCED_VIDEO_FRAMES + 1) as u64) * 20_000,
+            &[0, 0, 0, 1, 0x02, 0x01, 0xEE],
+        )
+        .await
+        .unwrap();
+
+    // Trigger an audio clock re-anchor (+20 s forward jump) which advances the
+    // clock epoch without starting a new video GOP. A P-frame (0xEF) arriving
+    // in the new epoch must still be dropped because the overflow latch survives
+    // epoch changes.
+    service
+        .submit_pcm_at(&media.id, AUDIO_SEND_TRACK_ID, 1, 20_000_000, &[0u8; 640])
+        .await
+        .unwrap();
+    service
+        .submit_video(
+            &media.id,
+            VIDEO_SEND_TRACK_ID,
+            1,
+            frame::MediaPayloadKind::H265AnnexB,
+            frame::FLAG_ROTATE_90,
+            20_020_000,
+            &[0, 0, 0, 1, 0x02, 0x01, 0xEF],
+        )
+        .await
+        .unwrap();
+
+    // A fresh keyframe (marker 0xAA) clears the drop latch, and its following P-frame (0xBB) is admitted.
+    service
+        .submit_video(
+            &media.id,
+            VIDEO_SEND_TRACK_ID,
+            1,
+            frame::MediaPayloadKind::H265AnnexB,
+            frame::FLAG_ROTATE_90 | frame::FLAG_KEYFRAME,
+            20_080_000,
+            &[0, 0, 0, 1, 0x26, 0x01, 0xAA],
+        )
+        .await
+        .unwrap();
+    service
+        .submit_video(
+            &media.id,
+            VIDEO_SEND_TRACK_ID,
+            1,
+            frame::MediaPayloadKind::H265AnnexB,
+            frame::FLAG_ROTATE_90,
+            20_100_000,
+            &[0, 0, 0, 1, 0x02, 0x01, 0xBB],
+        )
+        .await
+        .unwrap();
+
+    let queued_markers: Vec<u8> = {
+        let state = service.lock().unwrap();
+        let sync = state.media.get(&media.id).unwrap().sync.as_ref().unwrap();
+        assert!(!sync.video_drop_until_keyframe);
+        sync.video
+            .iter()
+            .map(|item| *item.request.payload.last().unwrap())
+            .collect()
+    };
+    let sent_markers: Vec<u8> = backend
+        .submitted_video
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|req| *req.3.last().unwrap())
+        .collect();
+    assert!(
+        !queued_markers.contains(&0xED) && !sent_markers.contains(&0xED),
+        "overflowing tail P-frame 0xED must be dropped"
+    );
+    assert!(
+        !queued_markers.contains(&0xEE) && !sent_markers.contains(&0xEE),
+        "later P-frame 0xEE of the same truncated GOP must stay dropped after space frees"
+    );
+    assert!(
+        !queued_markers.contains(&0xEF) && !sent_markers.contains(&0xEF),
+        "P-frame 0xEF after an epoch re-anchor must stay dropped until a fresh keyframe"
+    );
+    assert!(
+        queued_markers.contains(&0xAA) || sent_markers.contains(&0xAA),
+        "subsequent keyframe 0xAA must be admitted"
+    );
+    assert!(
+        queued_markers.contains(&0xBB) || sent_markers.contains(&0xBB),
+        "P-frame 0xBB following the fresh keyframe must be admitted"
+    );
+
+    // Next, queue a fresh non-JPEG GOP without overflowing, then trigger an
+    // audio re-anchor (+40 s) so the epoch purge drops those queued frames.
+    // A subsequent P-frame (0xF1) must be dropped and video.keyframe_requested
+    // emitted, while a new keyframe (0xCC) resumes cleanly.
+    service
+        .submit_pcm_at(&media.id, AUDIO_SEND_TRACK_ID, 1, 60_000_000, &[0u8; 640])
+        .await
+        .unwrap();
+    service
+        .submit_video(
+            &media.id,
+            VIDEO_SEND_TRACK_ID,
+            1,
+            frame::MediaPayloadKind::H265AnnexB,
+            frame::FLAG_ROTATE_90,
+            60_020_000,
+            &[0, 0, 0, 1, 0x02, 0x01, 0xF1],
+        )
+        .await
+        .unwrap();
+    {
+        let state = service.lock().unwrap();
+        let sync = state.media.get(&media.id).unwrap().sync.as_ref().unwrap();
+        assert!(
+            sync.video_drop_until_keyframe,
+            "epoch purge of queued non-JPEG video must latch drop-until-keyframe"
+        );
+        assert!(sync.video.is_empty());
+    }
+    service
+        .submit_video(
+            &media.id,
+            VIDEO_SEND_TRACK_ID,
+            1,
+            frame::MediaPayloadKind::H265AnnexB,
+            frame::FLAG_ROTATE_90 | frame::FLAG_KEYFRAME,
+            60_060_000,
+            &[0, 0, 0, 1, 0x26, 0x01, 0xCC],
+        )
+        .await
+        .unwrap();
+    let (kf_admitted, f1_present) = {
+        let state = service.lock().unwrap();
+        let sync = state.media.get(&media.id).unwrap().sync.as_ref().unwrap();
+        assert!(!sync.video_drop_until_keyframe);
+        let q: Vec<u8> = sync
+            .video
+            .iter()
+            .map(|item| *item.request.payload.last().unwrap())
+            .collect();
+        let s: Vec<u8> = backend
+            .submitted_video
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|req| *req.3.last().unwrap())
+            .collect();
+        (
+            q.contains(&0xCC) || s.contains(&0xCC),
+            q.contains(&0xF1) || s.contains(&0xF1),
+        )
+    };
+    assert!(
+        !f1_present,
+        "P-frame 0xF1 after epoch purge must be dropped"
+    );
+    assert!(
+        kf_admitted,
+        "fresh keyframe 0xCC after epoch purge must be admitted"
+    );
+
+    let mut saw_kf_req = false;
+    while let Ok(Ok(delivery)) =
+        tokio::time::timeout(Duration::from_millis(50), media.frames.recv_delivery()).await
+    {
+        if matches!(
+            delivery,
+            MediaDelivery::Control(CallEvent::VideoKeyframeRequested {
+                track_id: VIDEO_SEND_TRACK_ID,
+                generation: 1,
+                ..
+            })
+        ) {
+            saw_kf_req = true;
+            break;
+        }
+    }
+    assert!(
+        saw_kf_req,
+        "expected video.keyframe_requested when synced queue drops non-JPEG frames"
+    );
 }

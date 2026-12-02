@@ -3,7 +3,7 @@
 # `client` messages are sent to the daemon, `server` messages come from it. Message items are TYPE[tag], the value of `type`; nested fields use dots and `[]` marks array items.
 # `when kind x` limits a field to one variant of a nested message. `nullable` means JSON null is allowed. Server rows describe what the daemon sends, client rows what it accepts.
 client CallClientHello[call.hello] | message, socket control, rejects unknown fields | Announce the protocol versions this client supports. Send it within five seconds of opening the control socket, before any command.
-client CallClientHello[call.hello].supportedProtocolVersions | array of integer, required, items min 0, items format uint32 | One to eight distinct positive version numbers. The daemon speaks a single version and answers `protocol.error` when the list does not include it.
+client CallClientHello[call.hello].supportedProtocolVersions | array of integer, required, items min 0, items format uint32 | One to eight distinct positive version numbers. The daemon picks the highest supported version (currently 3 or 4) and answers `protocol.error` when the list does not include one it speaks.
 client CallCommand[call.answer] | message, socket control, rejects unknown fields | Answer the incoming call. The first client to answer owns the call; others get `already_claimed`.
 client CallCommand[call.answer].callId | string, required | ID of the offered call.
 client CallCommand[call.answer].cameraEnabled | boolean, nullable | Initial camera state when answering a video call. Defaults to true for video calls, ignored for voice calls.
@@ -21,6 +21,9 @@ client CallCommand[call.cancel].requestId | string, required | Your ID for this 
 client CallCommand[call.clear_audio] | message, socket control, rejects unknown fields | Discard queued outgoing audio, for example to interrupt a reply. This starts a new send generation, announced by `track.updated`.
 client CallCommand[call.clear_audio].callId | string, required | ID of the call.
 client CallCommand[call.clear_audio].requestId | string, required | Your ID for this command. The `command.result` repeats it.
+client CallCommand[call.clear_video] | message, socket control, rejects unknown fields | Discard queued outgoing video without turning the camera off for the remote party, for example to interrupt a synthetic video reply. Starts a new video send generation announced by `track.updated` and asks the sender for a fresh keyframe with parameter sets. Requires call protocol version 4 or newer.
+client CallCommand[call.clear_video].callId | string, required | ID of the call.
+client CallCommand[call.clear_video].requestId | string, required | Your ID for this command. The `command.result` repeats it.
 client CallCommand[call.dial] | message, socket control, rejects unknown fields | Start an outgoing call. The socket becomes the call's owner.
 client CallCommand[call.dial].callType | string, required, values voice|video | Whether to place a voice or video call.
 client CallCommand[call.dial].cameraEnabled | boolean, nullable | Initial camera state for video calls. Defaults to true when `callType` is `video`, ignored for voice calls.
@@ -79,6 +82,8 @@ client CallCommand[call.watch].requestId | string, required | Your ID for this c
 client CallCommand[call.watch].trackId | integer, nullable, min 0, format uint32 | The receive video track this applies to. Omitted means every track, including those added later, and replaces what you set for single tracks.
 client CallMediaCommand[media.attach] | message, socket media, rejects unknown fields | Attach the socket to a call you own. Send it first, within five seconds of connecting; the daemon answers `media.ready`.
 client CallMediaCommand[media.attach].clientId | string, required | The `clientId` from the control socket's `hello`.
+client CallMediaCommand[media.attach].maxSyncSkewMs | integer, nullable, min 0, format uint32 | Maximum audio/video arrival skew in milliseconds absorbed in `shared_clock` mode (`0..=1000`, default `400`). Valid only when `mediaSync` is set on call protocol v4+.
+client CallMediaCommand[media.attach].mediaSync | string, nullable, values shared_clock | Optional cross-stream audio/video pacing mode (call protocol v4+). Omit for ordinary live microphone and camera calls.
 client CallMediaCommand[media.attach].ownerToken | string, required | The secret `ownerToken` from the `command.result` that claimed the call. Do not log it.
 client CallMediaCommand[media.attach].supportedProtocolVersions | array of integer, required, items min 0, items format uint32 | The protocol versions you support.
 client CallMediaCommand[track.start] | message, socket media, rejects unknown fields | Start sending media on one of your send tracks for a generation. Send it before the first binary frame, and again after each new generation.
@@ -246,7 +251,7 @@ server CallEvent[media.ready].receiveTracks | array of object, required | The tr
 server CallEvent[media.ready].receiveTracks[] | object | One audio or video stream: a track you send, or one source you receive.
 server CallEvent[media.ready].receiveTracks[].active | boolean, required, when media video | True when this video track is currently active.
 server CallEvent[media.ready].receiveTracks[].direction | string, required, values send|receive | Whether you send or receive media on this track.
-server CallEvent[media.ready].receiveTracks[].generation | integer, required, min 0, format uint32 | Version of the stream. Frames for an older generation are discarded; a new generation starts after `call.clear_audio`, a mute change, a camera toggle, or a format change.
+server CallEvent[media.ready].receiveTracks[].generation | integer, required, min 0, format uint32 | Version of the stream. Frames for an older generation are discarded; a new generation starts after `call.clear_audio`, `call.clear_video`, a mute change, a camera toggle, or a format change.
 server CallEvent[media.ready].receiveTracks[].id | integer, required, min 0, format uint32 | Track ID to use in `track.start`, `video.request_keyframe` and binary `WXCM` frames.
 server CallEvent[media.ready].receiveTracks[].media | string, required, values audio|video | audio: One PCM audio stream; video: One video stream
 server CallEvent[media.ready].receiveTracks[].participantId | string, nullable | The conference participant this track carries. Omitted when the track is not tied to a participant.
@@ -265,7 +270,7 @@ server CallEvent[media.ready].sendTracks | array of object, required | The track
 server CallEvent[media.ready].sendTracks[] | object | One audio or video stream: a track you send, or one source you receive.
 server CallEvent[media.ready].sendTracks[].active | boolean, required, when media video | True when this video track is currently active.
 server CallEvent[media.ready].sendTracks[].direction | string, required, values send|receive | Whether you send or receive media on this track.
-server CallEvent[media.ready].sendTracks[].generation | integer, required, min 0, format uint32 | Version of the stream. Frames for an older generation are discarded; a new generation starts after `call.clear_audio`, a mute change, a camera toggle, or a format change.
+server CallEvent[media.ready].sendTracks[].generation | integer, required, min 0, format uint32 | Version of the stream. Frames for an older generation are discarded; a new generation starts after `call.clear_audio`, `call.clear_video`, a mute change, a camera toggle, or a format change.
 server CallEvent[media.ready].sendTracks[].id | integer, required, min 0, format uint32 | Track ID to use in `track.start`, `video.request_keyframe` and binary `WXCM` frames.
 server CallEvent[media.ready].sendTracks[].media | string, required, values audio|video | audio: One PCM audio stream; video: One video stream
 server CallEvent[media.ready].sendTracks[].participantId | string, nullable | The conference participant this track carries. Omitted when the track is not tied to a participant.
@@ -301,7 +306,7 @@ server CallEvent[track.added].callId | string, required | ID of the call.
 server CallEvent[track.added].track | object, required | The new track.
 server CallEvent[track.added].track.active | boolean, required, when media video | True when this video track is currently active.
 server CallEvent[track.added].track.direction | string, required, values send|receive | Whether you send or receive media on this track.
-server CallEvent[track.added].track.generation | integer, required, min 0, format uint32 | Version of the stream. Frames for an older generation are discarded; a new generation starts after `call.clear_audio`, a mute change, a camera toggle, or a format change.
+server CallEvent[track.added].track.generation | integer, required, min 0, format uint32 | Version of the stream. Frames for an older generation are discarded; a new generation starts after `call.clear_audio`, `call.clear_video`, a mute change, a camera toggle, or a format change.
 server CallEvent[track.added].track.id | integer, required, min 0, format uint32 | Track ID to use in `track.start`, `video.request_keyframe` and binary `WXCM` frames.
 server CallEvent[track.added].track.media | string, required, values audio|video | audio: One PCM audio stream; video: One video stream
 server CallEvent[track.added].track.participantId | string, nullable | The conference participant this track carries. Omitted when the track is not tied to a participant.
@@ -321,12 +326,12 @@ server CallEvent[track.removed].callId | string, required | ID of the call.
 server CallEvent[track.removed].generation | integer, required, min 0, format uint32 | The generation that ended.
 server CallEvent[track.removed].reason | string, required | Why the track ended. Currently `source_unavailable`.
 server CallEvent[track.removed].trackId | integer, required, min 0, format uint32 | ID of the track that ended.
-server CallEvent[track.updated] | message, sockets control|media | A track moved to a new generation or state, for example after `call.clear_audio`, a mute change, or `call.camera`. Send new frames on the new generation.
+server CallEvent[track.updated] | message, sockets control|media | A track moved to a new generation or state, for example after `call.clear_audio`, `call.clear_video`, a mute change, or `call.camera`. Send new frames on the new generation.
 server CallEvent[track.updated].callId | string, required | ID of the call.
 server CallEvent[track.updated].track | object, required | The track with its new generation or state.
 server CallEvent[track.updated].track.active | boolean, required, when media video | True when this video track is currently active.
 server CallEvent[track.updated].track.direction | string, required, values send|receive | Whether you send or receive media on this track.
-server CallEvent[track.updated].track.generation | integer, required, min 0, format uint32 | Version of the stream. Frames for an older generation are discarded; a new generation starts after `call.clear_audio`, a mute change, a camera toggle, or a format change.
+server CallEvent[track.updated].track.generation | integer, required, min 0, format uint32 | Version of the stream. Frames for an older generation are discarded; a new generation starts after `call.clear_audio`, `call.clear_video`, a mute change, a camera toggle, or a format change.
 server CallEvent[track.updated].track.id | integer, required, min 0, format uint32 | Track ID to use in `track.start`, `video.request_keyframe` and binary `WXCM` frames.
 server CallEvent[track.updated].track.media | string, required, values audio|video | audio: One PCM audio stream; video: One video stream
 server CallEvent[track.updated].track.participantId | string, nullable | The conference participant this track carries. Omitted when the track is not tied to a participant.
@@ -345,5 +350,5 @@ server CallEvent[video.keyframe_requested] | message, socket media | Sent on the
 server CallEvent[video.keyframe_requested].callId | string, required | ID of the call.
 server CallEvent[video.keyframe_requested].generation | integer, required, min 0, format uint32 | Generation of your outgoing video track.
 server CallEvent[video.keyframe_requested].trackId | integer, required, min 0, format uint32 | ID of your outgoing video track.
-socket control | path /v1/accounts/{a}/calls/socket, scope calls, protocol 3 | Call commands and events as JSON text. Send call.hello within five seconds of connecting, then wait for hello. Authenticate with an Authorization: Bearer header or a single-use ?ticket= issued by POST /v1/accounts/{a}/calls/tickets.
-socket media | path /v1/accounts/{a}/calls/{call}/media, scope calls, protocol 3 | Audio and video for one call you own. Send media.attach within five seconds of connecting, then wait for media.ready. JSON text messages carry track lifecycle and keyframe requests; binary messages carry a 36-byte big-endian WXCM v3 header followed by PCM16 audio or Annex-B H.265/H.264 or JPEG video bytes. Authenticate with an Authorization: Bearer header or a single-use ?ticket= issued by POST /v1/accounts/{a}/calls/tickets.
+socket control | path /v1/accounts/{a}/calls/socket, scope calls, protocol 4 | Call commands and events as JSON text. Send call.hello within five seconds of connecting, then wait for hello. Authenticate with an Authorization: Bearer header or a single-use ?ticket= issued by POST /v1/accounts/{a}/calls/tickets.
+socket media | path /v1/accounts/{a}/calls/{call}/media, scope calls, protocol 4 | Audio and video for one call you own. Send media.attach within five seconds of connecting, then wait for media.ready. JSON text messages carry track lifecycle and keyframe requests; binary messages carry a 36-byte big-endian WXCM v3 header followed by PCM16 audio or Annex-B H.265/H.264 or JPEG video bytes. Authenticate with an Authorization: Bearer header or a single-use ?ticket= issued by POST /v1/accounts/{a}/calls/tickets.

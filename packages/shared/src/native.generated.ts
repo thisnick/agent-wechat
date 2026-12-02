@@ -298,9 +298,9 @@ scope: StickerSyncScope, };
 export type StickerSyncScope = "saved" | "added" | "all";
 export type CallClientHello = { "type": "call.hello",
 /**
- * One to eight distinct positive version numbers. The daemon speaks a
- * single version and answers `protocol.error` when the list does not
- * include it.
+ * One to eight distinct positive version numbers. The daemon picks the
+ * highest supported version (currently 3 or 4) and answers
+ * `protocol.error` when the list does not include one it speaks.
  */
 supportedProtocolVersions: Array<number>, };
 export type CallParticipant = {
@@ -835,6 +835,14 @@ requestId: string,
 /**
  * ID of the call.
  */
+callId: string, } | { "type": "call.clear_video",
+/**
+ * Your ID for this command. The `command.result` repeats it.
+ */
+requestId: string,
+/**
+ * ID of the call.
+ */
 callId: string, } | { "type": "call.camera",
 /**
  * Your ID for this command. The `command.result` repeats it.
@@ -875,8 +883,8 @@ export type CallTrack = { "media": "audio",
 id: number,
 /**
  * Version of the stream. Frames for an older generation are discarded; a
- * new generation starts after `call.clear_audio`, a mute change, a camera
- * toggle, or a format change.
+ * new generation starts after `call.clear_audio`, `call.clear_video`, a
+ * mute change, a camera toggle, or a format change.
  */
 generation: number,
 /**
@@ -898,8 +906,8 @@ participantId?: string, } | { "media": "video",
 id: number,
 /**
  * Version of the stream. Frames for an older generation are discarded; a
- * new generation starts after `call.clear_audio`, a mute change, a camera
- * toggle, or a format change.
+ * new generation starts after `call.clear_audio`, `call.clear_video`, a
+ * mute change, a camera toggle, or a format change.
  */
 generation: number,
 /**
@@ -1122,6 +1130,7 @@ generation: number, } | { "type": "call.error",
  * What went wrong.
  */
 code: CallErrorCode, };
+export type CallMediaSyncMode = "shared_clock";
 export type CallMediaCommand = { "type": "media.attach",
 /**
  * The protocol versions you support.
@@ -1135,7 +1144,18 @@ clientId: string,
  * The secret `ownerToken` from the `command.result` that claimed the
  * call. Do not log it.
  */
-ownerToken: string, } | { "type": "track.start",
+ownerToken: string,
+/**
+ * Optional cross-stream audio/video pacing mode (call protocol v4+).
+ * Omit for ordinary live microphone and camera calls.
+ */
+mediaSync?: CallMediaSyncMode,
+/**
+ * Maximum audio/video arrival skew in milliseconds absorbed in
+ * `shared_clock` mode (`0..=1000`, default `400`). Valid only when
+ * `mediaSync` is set on call protocol v4+.
+ */
+maxSyncSkewMs?: number, } | { "type": "track.start",
 /**
  * The send track's ID.
  */

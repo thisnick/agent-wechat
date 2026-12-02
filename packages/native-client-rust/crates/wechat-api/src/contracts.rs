@@ -795,6 +795,7 @@ pub fn typescript() -> String {
         wechat_core::call_types::CallTrackDirection::decl(),
         wechat_core::call_types::CallTrack::decl(),
         wechat_core::call_types::CallEvent::decl(),
+        wechat_core::call_types::CallMediaSyncMode::decl(),
         wechat_core::call_types::CallMediaCommand::decl(),
         NativeMentions::decl(),
         NativeQuoteReference::decl(),

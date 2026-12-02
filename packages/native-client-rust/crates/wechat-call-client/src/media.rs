@@ -16,8 +16,9 @@ use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::Message;
 use wechat_call_contracts::{
     call_types::{
-        CallAudioFormat, CallEvent, CallMediaCommand, CallTrack, CallTrackDirection,
-        CALL_PROTOCOL_VERSION,
+        CallAudioFormat, CallEvent, CallMediaCommand, CallMediaSyncMode, CallTrack,
+        CallTrackDirection, CALL_PROTOCOL_VERSION, CALL_SUPPORTED_PROTOCOL_VERSIONS,
+        MAX_CALL_SYNC_SKEW_MS,
     },
     pcm_envelope::{encode_pcm_chunk, encode_video, MediaHeader, MediaPayloadKind},
 };
@@ -52,6 +53,49 @@ impl MediaClient {
             call_id,
             owner_token,
             false,
+            None,
+            None,
+        )
+        .await
+    }
+
+    /// Attach to `/calls/{callId}/media` with optional `shared_clock` A/V sync pacing
+    /// (call protocol v4+).
+    pub async fn attach_with_sync(
+        endpoint: &CallEndpoint,
+        control: &ControlClient,
+        call_id: &str,
+        owner_token: &str,
+        media_sync: Option<CallMediaSyncMode>,
+        max_sync_skew_ms: Option<u32>,
+    ) -> Result<Self> {
+        if media_sync.is_some() || max_sync_skew_ms.is_some() {
+            ensure!(
+                control.supports_synthetic_media(),
+                "shared_clock media sync requires call protocol v{} (connected daemon negotiated v{})",
+                CALL_PROTOCOL_VERSION,
+                control.protocol_version
+            );
+            ensure!(
+                media_sync.is_some(),
+                "max_sync_skew_ms requires media_sync = shared_clock"
+            );
+            if let Some(ms) = max_sync_skew_ms {
+                ensure!(
+                    ms <= MAX_CALL_SYNC_SKEW_MS,
+                    "max_sync_skew_ms must be at most {MAX_CALL_SYNC_SKEW_MS}"
+                );
+            }
+        }
+        Self::attach_inner(
+            endpoint,
+            &control.client_id,
+            control.format,
+            call_id,
+            owner_token,
+            false,
+            media_sync,
+            max_sync_skew_ms,
         )
         .await
     }
@@ -72,6 +116,8 @@ impl MediaClient {
             call_id,
             owner_token,
             false,
+            None,
+            None,
         )
         .await
     }
@@ -93,6 +139,8 @@ impl MediaClient {
             call_id,
             owner_token,
             true,
+            None,
+            None,
         )
         .await
     }
@@ -111,10 +159,13 @@ impl MediaClient {
             call_id,
             owner_token,
             true,
+            None,
+            None,
         )
         .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn attach_inner(
         endpoint: &CallEndpoint,
         client_id: &str,
@@ -122,15 +173,19 @@ impl MediaClient {
         call_id: &str,
         owner_token: &str,
         passthrough_video: bool,
+        media_sync: Option<CallMediaSyncMode>,
+        max_sync_skew_ms: Option<u32>,
     ) -> Result<Self> {
         let suffix = format!("calls/{}/media", encode_segment(call_id));
         let mut socket = open_socket_with_limit(endpoint, &suffix, MEDIA_SOCKET_LIMIT).await?;
         send_json(
             &mut socket,
             &CallMediaCommand::Attach {
-                supported_protocol_versions: vec![CALL_PROTOCOL_VERSION],
+                supported_protocol_versions: CALL_SUPPORTED_PROTOCOL_VERSIONS.to_vec(),
                 client_id: client_id.to_owned(),
                 owner_token: owner_token.into(),
+                media_sync,
+                max_sync_skew_ms,
             },
         )
         .await?;
@@ -149,7 +204,7 @@ impl MediaClient {
             bail!("media attachment was not accepted");
         };
         ensure!(
-            protocol_version == CALL_PROTOCOL_VERSION,
+            CALL_SUPPORTED_PROTOCOL_VERSIONS.contains(&protocol_version),
             "unsupported call media version"
         );
         let send_track = send_tracks

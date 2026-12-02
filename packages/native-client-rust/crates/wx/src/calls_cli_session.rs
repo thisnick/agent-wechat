@@ -284,6 +284,12 @@ pub(crate) enum SessionCommand {
         #[command(flatten)]
         target: SessionTargetArgs,
     },
+    /// Clear queued outgoing video without turning the camera off and advance
+    /// the send video track generation.
+    ClearVideo {
+        #[command(flatten)]
+        target: SessionTargetArgs,
+    },
     /// Switch the outgoing audio source (silence, tone:..., file:..., device[:ID]) live.
     Audio {
         #[command(flatten)]
@@ -992,6 +998,15 @@ pub(crate) async fn run_local(command: SessionCommand, json: bool) -> Result<()>
             let resp = ipc_call(
                 &target,
                 json!({ "op": "clear_audio" }),
+                Duration::from_secs(35),
+            )
+            .await?;
+            output.print(&resp)
+        }
+        SessionCommand::ClearVideo { target } => {
+            let resp = ipc_call(
+                &target,
+                json!({ "op": "clear_video" }),
                 Duration::from_secs(35),
             )
             .await?;
@@ -2297,6 +2312,7 @@ enum PendingKind {
     },
     Invite,
     ClearAudio,
+    ClearVideo,
 }
 
 enum StagedAction {
@@ -4313,6 +4329,44 @@ async fn handle_engine_command(
                 }
             }
         }
+        "clear_video" => {
+            let Some(call) = ctx.active_call.as_ref() else {
+                let _ = reply.send(Err(anyhow!("no active owned call")));
+                return;
+            };
+            if !ctx.control.supports_synthetic_media() {
+                let _ = reply.send(Err(anyhow!(
+                    "daemon speaks call protocol v{}; call.clear_video requires v4 or newer",
+                    ctx.control.protocol_version
+                )));
+                return;
+            }
+            let rid = request_id();
+            match send_json(
+                &mut ctx.control.socket,
+                &CallCommand::ClearVideo {
+                    request_id: rid.clone(),
+                    call_id: call.call_id.clone(),
+                },
+            )
+            .await
+            {
+                Ok(()) => {
+                    ctx.pending.insert(
+                        rid,
+                        PendingRequest {
+                            kind: PendingKind::ClearVideo,
+                            event_seq_before: before_seq,
+                            reply: Some(reply),
+                            sent_at: Instant::now(),
+                        },
+                    );
+                }
+                Err(err) => {
+                    let _ = reply.send(Err(err));
+                }
+            }
+        }
         "audio" => {
             let raw = match request.get("source").and_then(Value::as_str) {
                 Some(s) => s,
@@ -5173,7 +5227,7 @@ async fn handle_control_event(
                         })));
                     }
                 }
-                PendingKind::ClearAudio => {
+                PendingKind::ClearAudio | PendingKind::ClearVideo => {
                     if let Some(reply) = req.reply.take() {
                         let _ = reply.send(Ok(json!({
                             "callId": active_call.as_ref().map(|c| c.call_id.as_str()),

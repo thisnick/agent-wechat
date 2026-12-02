@@ -17,6 +17,9 @@
         "client.call.clear_audio": {
           "$ref": "#/components/messages/client.call.clear_audio"
         },
+        "client.call.clear_video": {
+          "$ref": "#/components/messages/client.call.clear_video"
+        },
         "client.call.dial": {
           "$ref": "#/components/messages/client.call.dial"
         },
@@ -183,6 +186,15 @@
         },
         "summary": "Discard queued outgoing audio, for example to interrupt a reply. This starts a new send generation, announced by `track.updated`.",
         "title": "CallCommand[call.clear_audio]"
+      },
+      "client.call.clear_video": {
+        "contentType": "application/json",
+        "name": "call.clear_video",
+        "payload": {
+          "$ref": "#/components/schemas/CallCommand.call.clear_video"
+        },
+        "summary": "Discard queued outgoing video without turning the camera off for the remote party, for example to interrupt a synthetic video reply. Starts a new video send generation announced by `track.updated` and asks the sender for a fresh keyframe with parameter sets. Requires call protocol version 4 or newer.",
+        "title": "CallCommand[call.clear_video]"
       },
       "client.call.dial": {
         "contentType": "application/json",
@@ -442,7 +454,7 @@
         "payload": {
           "$ref": "#/components/schemas/CallEvent.track.updated"
         },
-        "summary": "A track moved to a new generation or state, for example after `call.clear_audio`, a mute change, or `call.camera`. Send new frames on the new generation.",
+        "summary": "A track moved to a new generation or state, for example after `call.clear_audio`, `call.clear_video`, a mute change, or `call.camera`. Send new frames on the new generation.",
         "title": "CallEvent[track.updated]"
       },
       "server.video.keyframe_requested": {
@@ -528,7 +540,7 @@
         "description": "Announce the protocol versions this client supports. Send it within five\nseconds of opening the control socket, before any command.",
         "properties": {
           "supportedProtocolVersions": {
-            "description": "One to eight distinct positive version numbers. The daemon speaks a\nsingle version and answers `protocol.error` when the list does not\ninclude it.",
+            "description": "One to eight distinct positive version numbers. The daemon picks the\nhighest supported version (currently 3 or 4) and answers\n`protocol.error` when the list does not include one it speaks.",
             "items": {
               "format": "uint32",
               "minimum": 0,
@@ -666,6 +678,30 @@
           },
           "type": {
             "const": "call.clear_audio",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "requestId",
+          "callId"
+        ],
+        "type": "object"
+      },
+      "CallCommand.call.clear_video": {
+        "additionalProperties": false,
+        "description": "Discard queued outgoing video without turning the camera off for the\nremote party, for example to interrupt a synthetic video reply. Starts\na new video send generation announced by `track.updated` and asks the\nsender for a fresh keyframe with parameter sets. Requires call protocol\nversion 4 or newer.",
+        "properties": {
+          "callId": {
+            "description": "ID of the call.",
+            "type": "string"
+          },
+          "requestId": {
+            "description": "Your ID for this command. The `command.result` repeats it.",
+            "type": "string"
+          },
+          "type": {
+            "const": "call.clear_video",
             "type": "string"
           }
         },
@@ -1685,7 +1721,7 @@
       },
       "CallEvent.track.updated": {
         "additionalProperties": false,
-        "description": "A track moved to a new generation or state, for example after\n`call.clear_audio`, a mute change, or `call.camera`. Send new frames on\nthe new generation.",
+        "description": "A track moved to a new generation or state, for example after\n`call.clear_audio`, `call.clear_video`, a mute change, or `call.camera`.\nSend new frames on the new generation.",
         "properties": {
           "callId": {
             "description": "ID of the call.",
@@ -1821,6 +1857,26 @@
             "description": "The `clientId` from the control socket's `hello`.",
             "type": "string"
           },
+          "maxSyncSkewMs": {
+            "description": "Maximum audio/video arrival skew in milliseconds absorbed in\n`shared_clock` mode (`0..=1000`, default `400`). Valid only when\n`mediaSync` is set on call protocol v4+.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "mediaSync": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CallMediaSyncMode"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional cross-stream audio/video pacing mode (call protocol v4+).\nOmit for ordinary live microphone and camera calls."
+          },
           "ownerToken": {
             "description": "The secret `ownerToken` from the `command.result` that claimed the\ncall. Do not log it.",
             "type": "string"
@@ -1895,6 +1951,11 @@
           "trackId"
         ],
         "type": "object"
+      },
+      "CallMediaSyncMode": {
+        "const": "shared_clock",
+        "description": "Optional cross-stream pacing mode for outgoing call media.",
+        "type": "string"
       },
       "CallMembership": {
         "description": "Whether a participant is in a conference call.",
@@ -2162,7 +2223,7 @@
         "oneOf": [
           {
             "const": "unsupported_protocol_version",
-            "description": "The list does not include the version the daemon speaks, or no list was\nsent (a missing list means version 1).",
+            "description": "The list does not include a version the daemon speaks, or no list was\nsent (a missing list means version 1).",
             "type": "string"
           },
           {
@@ -2343,7 +2404,7 @@
                 "description": "The PCM format of the track."
               },
               "generation": {
-                "description": "Version of the stream. Frames for an older generation are discarded; a\nnew generation starts after `call.clear_audio`, a mute change, a camera\ntoggle, or a format change.",
+                "description": "Version of the stream. Frames for an older generation are discarded; a\nnew generation starts after `call.clear_audio`, `call.clear_video`, a\nmute change, a camera toggle, or a format change.",
                 "format": "uint32",
                 "minimum": 0,
                 "type": "integer"
@@ -2393,7 +2454,7 @@
                 "description": "The negotiated video codec, mode and bounds of the track."
               },
               "generation": {
-                "description": "Version of the stream. Frames for an older generation are discarded; a\nnew generation starts after `call.clear_audio`, a mute change, a camera\ntoggle, or a format change.",
+                "description": "Version of the stream. Frames for an older generation are discarded; a\nnew generation starts after `call.clear_audio`, `call.clear_video`, a\nmute change, a camera toggle, or a format change.",
                 "format": "uint32",
                 "minimum": 0,
                 "type": "integer"
@@ -2744,12 +2805,12 @@
     }
   },
   "info": {
-    "description": "Call commands, events and audio on two WebSockets of the agent-wechat daemon. Both speak call protocol version 3. The daemon's HTTP routes are described in openapi.json.",
+    "description": "Call commands, events and audio on two WebSockets of the agent-wechat daemon. Both speak call protocol version 4. The daemon's HTTP routes are described in openapi.json.",
     "license": {
       "name": "MIT"
     },
     "title": "agent-wechat calls WebSocket API",
-    "version": "3"
+    "version": "4"
   },
   "operations": {
     "controlReceive": {
@@ -2772,6 +2833,9 @@
         },
         {
           "$ref": "#/channels/control/messages/client.call.clear_audio"
+        },
+        {
+          "$ref": "#/channels/control/messages/client.call.clear_video"
         },
         {
           "$ref": "#/channels/control/messages/client.call.dial"

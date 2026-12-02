@@ -10,6 +10,7 @@ import type {
   CallCommand,
   CallEvent,
   CallMediaCommand,
+  CallMediaSyncMode,
   CallReadyScope,
   CallSnapshot,
   CallTicketSocket,
@@ -27,6 +28,7 @@ export type {
   CallControl,
   CallParticipantControl,
   CallEvent,
+  CallMediaSyncMode,
   CallSnapshot,
   CallPendingOffer,
   CallReadyScope,
@@ -47,7 +49,10 @@ export type {
 
 export const NATIVE_CALL_MAX_FRAME_BYTES = 64 * 1024;
 export const NATIVE_CALL_MAX_VIDEO_FRAME_BYTES = 512 * 1024;
-export const NATIVE_CALL_PROTOCOL_VERSION = 3;
+export const NATIVE_CALL_PROTOCOL_VERSION = 4;
+export const NATIVE_CALL_SUPPORTED_PROTOCOL_VERSIONS = [3, 4] as const;
+const WXCM_PROTOCOL_VERSION = 3;
+const MAX_SYNC_SKEW_MS = 1000;
 export const NATIVE_CALL_VIDEO_FLAG_KEYFRAME = 0x0001;
 export const NATIVE_CALL_VIDEO_FLAG_CODEC_CONFIG = 0x0002;
 export const NATIVE_CALL_VIDEO_FLAG_ROTATE_90 = 0x0004;
@@ -96,6 +101,8 @@ export type NativeCallMediaFrame = {
   sequence?: number;
   /** Per-channel sample position on the shared call timeline, including queue drops. */
   sampleOffset?: number;
+  /** Stream timestamp in microseconds from the WXCM v3 header. */
+  timestampMicros?: number;
   /** Monotonic arrival time when a PCM observer is attached. */
   receivedAtMs?: number;
 };
@@ -129,12 +136,23 @@ export type NativeCallJoinOptions = {
   cameraEnabled?: boolean;
   muted?: boolean;
 };
+export type NativeCallPcmSendOptions = {
+  /** Monotonic sender-clock timestamp in microseconds (used with `mediaSync: "shared_clock"`). */
+  timestampMicros?: number;
+};
 export type NativeCallVideoSendOptions = {
   codec?: CallVideoCodec;
   keyframe?: boolean;
   codecConfig?: boolean;
   rotationDegrees?: NativeCallVideoRotationDegrees;
   timestampMicros?: number;
+};
+export type NativeCallAttachMediaOptions = {
+  observePcm?: NativeCallPcmObserver;
+  /** Opt into cross-stream A/V pacing on call protocol v4+ daemons. Omit for live calls. */
+  mediaSync?: CallMediaSyncMode;
+  /** Maximum arrival skew in milliseconds absorbed in `shared_clock` mode (0..=1000, default 400). */
+  maxSyncSkewMs?: number;
 };
 export type NativeCallTicketProvider = (socket: CallTicketSocket, callId?: string) => Promise<string>;
 export type NativeCallPcmObserver = (arrival: {
@@ -243,7 +261,7 @@ class EventQueue<T> implements AsyncIterable<T> {
 function encodeWxcm(kind: number, flags: number, trackId: number, generation: number, sequence: number, timestampMicros: number, payload: Uint8Array): Uint8Array {
   const out = new Uint8Array(WXCM_HEADER_BYTES + payload.byteLength);
   out.set(WXCM_MAGIC, 0);
-  out[4] = NATIVE_CALL_PROTOCOL_VERSION;
+  out[4] = WXCM_PROTOCOL_VERSION;
   out[5] = kind;
   const view = new DataView(out.buffer);
   view.setUint16(6, flags, false);
@@ -265,7 +283,7 @@ function toBytes(data: unknown): Uint8Array | undefined {
 
 function decodeWxcm(raw: Uint8Array): { kind: number; flags: number; trackId: number; generation: number; sequence: number; timestampMicros: number; payload: Uint8Array } {
   if (raw.byteLength < WXCM_HEADER_BYTES || raw.byteLength > MEDIA_BINARY_BYTES) throw new NativeCallError("invalid_media");
-  if (raw[0] !== WXCM_MAGIC[0] || raw[1] !== WXCM_MAGIC[1] || raw[2] !== WXCM_MAGIC[2] || raw[3] !== WXCM_MAGIC[3] || raw[4] !== NATIVE_CALL_PROTOCOL_VERSION) {
+  if (raw[0] !== WXCM_MAGIC[0] || raw[1] !== WXCM_MAGIC[1] || raw[2] !== WXCM_MAGIC[2] || raw[3] !== WXCM_MAGIC[3] || raw[4] !== WXCM_PROTOCOL_VERSION) {
     throw new NativeCallError("invalid_media");
   }
   const kind = raw[5]!;
@@ -369,19 +387,22 @@ function pendingOfferValue(value: unknown): boolean {
 function errorCode(value: unknown): boolean {
   return typeof value === "string" && ["invalid_request", "busy", "already_claimed", "offer_expired", "not_owner", "unsupported", "media_not_ready", "outcome_unknown", "capacity", "stale", "forbidden", "closed"].includes(value);
 }
+function isSupportedProtocolVersion(version: unknown): version is number {
+  return typeof version === "number" && (NATIVE_CALL_SUPPORTED_PROTOCOL_VERSIONS as readonly number[]).includes(version);
+}
 function parseCallEvent(data: unknown, byteLimit = CONTROL_BYTES): CallEvent | null {
   if (typeof data !== "string" || new TextEncoder().encode(data).byteLength > byteLimit) throw new NativeCallError("invalid_event");
   let value: unknown;
   try { value = JSON.parse(data); } catch { throw new NativeCallError("invalid_event"); }
   if (!object(value) || typeof value.type !== "string" || value.type.length === 0 || value.type.length > 128 || /[\u0000-\u001f\u007f]/.test(value.type)) throw new NativeCallError("invalid_event");
   if (value.type === "protocol.error") throw new NativeCallError(["unsupported_protocol_version", "invalid_protocol_version"].includes(String(value.code)) ? String(value.code) : "invalid_event");
-  if (["hello", "media.ready"].includes(String(value.type)) && (value.protocolVersion ?? 1) !== NATIVE_CALL_PROTOCOL_VERSION) throw new NativeCallError("unsupported_protocol_version");
+  if (["hello", "media.ready"].includes(String(value.type)) && !isSupportedProtocolVersion(value.protocolVersion ?? 1)) throw new NativeCallError("unsupported_protocol_version");
   let valid = false;
   switch (value.type) {
     case "hello":
       if (value.currentPendingOffer === undefined) value.currentPendingOffer = null;
       if (value.conferenceInvitations === undefined) value.conferenceInvitations = [];
-      valid = value.protocolVersion === NATIVE_CALL_PROTOCOL_VERSION && idValue(value.clientId) && object(value.capabilities)
+      valid = isSupportedProtocolVersion(value.protocolVersion) && idValue(value.clientId) && object(value.capabilities)
       && Object.entries(value.capabilities).every(([key, enabled]) => idValue(key) && typeof enabled === "boolean")
       && availabilityValue(value.availability) && (value.currentOffer === null || offerValue(value.currentOffer))
       && (value.currentPendingOffer === null || pendingOfferValue(value.currentPendingOffer))
@@ -407,7 +428,7 @@ function parseCallEvent(data: unknown, byteLimit = CONTROL_BYTES): CallEvent | n
     case "media.ready": {
       const sendTracks = value.sendTracks;
       const receiveTracks = value.receiveTracks;
-      if (value.protocolVersion === NATIVE_CALL_PROTOCOL_VERSION && Array.isArray(sendTracks) && Array.isArray(receiveTracks)
+      if (isSupportedProtocolVersion(value.protocolVersion) && Array.isArray(sendTracks) && Array.isArray(receiveTracks)
         && sendTracks.length >= 1 && sendTracks.length <= 16 && receiveTracks.length <= 256
         && sendTracks.every(track => trackValue(track) && track.direction === "send")
         && receiveTracks.every(track => trackValue(track) && track.direction === "receive")) {
@@ -504,7 +525,7 @@ export class NativeCallsClient {
       try {
         const socket = this.options.webSocketFactory(target.url, { headers: target.headers, maxPayload: CONTROL_BYTES });
         this.socket = socket; socket.binaryType = "arraybuffer";
-        socket.onopen = () => { try { socket.send(JSON.stringify({ type: "call.hello", supportedProtocolVersions: [NATIVE_CALL_PROTOCOL_VERSION] })); } catch { this.fail(new NativeCallError("send_failed")); } };
+        socket.onopen = () => { try { socket.send(JSON.stringify({ type: "call.hello", supportedProtocolVersions: [...NATIVE_CALL_SUPPORTED_PROTOCOL_VERSIONS] })); } catch { this.fail(new NativeCallError("send_failed")); } };
         socket.onmessage = event => { try { this.receive(parseCallEvent(event.data)); } catch (error) { this.fail(error instanceof NativeCallError ? error : new NativeCallError("invalid_event")); } };
         socket.onerror = () => this.fail(new NativeCallError("connection_failed", this.pending.size > 0));
         socket.onclose = () => this.fail(new NativeCallError("closed", this.pending.size > 0));
@@ -640,12 +661,38 @@ export class NativeCallsClient {
   /** Acceptance starts termination. Retain control and media transports until
    * the terminal call.state event; a lost confirmation leaves an unknown outcome. */
   end(type: "call.reject" | "call.cancel" | "call.hangup", requestId: string, callId: string, expectedRevision: number): Promise<CallResult> { return this.command({ type, requestId, callId, expectedRevision }); }
+  /** Negotiated call protocol version after `connect()` completes. */
+  protocolVersion(): number | undefined { return this.hello?.protocolVersion; }
+  /** Whether the daemon supports `call.clear_video` and `shared_clock` media sync (protocol v4+). */
+  supportsSyntheticMedia(): boolean { return (this.hello?.protocolVersion ?? 0) >= NATIVE_CALL_PROTOCOL_VERSION; }
   clearAudio(requestId: string, callId: string): Promise<CallResult> { return this.command({ type: "call.clear_audio", requestId, callId }); }
-  async attachMedia(callId: string, observePcm?: NativeCallPcmObserver): Promise<NativeCallMediaClient> {
+  /** Discard queued outgoing video without turning the camera off for the remote party.
+   * Rejects locally with `unsupported_protocol_version` when connected to a v3 daemon. */
+  clearVideo(requestId: string, callId: string): Promise<CallResult> {
+    if (!this.hello || this.closed) return Promise.reject(new NativeCallError("not_connected"));
+    if (!this.supportsSyntheticMedia()) return Promise.reject(new NativeCallError("unsupported_protocol_version"));
+    return this.command({ type: "call.clear_video", requestId, callId });
+  }
+  async attachMedia(callId: string, observeOrOptions?: NativeCallPcmObserver | NativeCallAttachMediaOptions): Promise<NativeCallMediaClient> {
     if (!this.hello || this.closed || this.owner?.callId !== callId) throw new NativeCallError("not_owner");
     if (this.media.has(callId)) throw new NativeCallError("media_already_attached");
-    const attachment: CallMediaCommand = { type: "media.attach", supportedProtocolVersions: [NATIVE_CALL_PROTOCOL_VERSION], clientId: this.hello.clientId, ownerToken: this.owner.token };
-    const media = new NativeCallMediaClient(this.options, callId, attachment, observePcm);
+    const opts: NativeCallAttachMediaOptions = typeof observeOrOptions === "function" ? { observePcm: observeOrOptions } : (observeOrOptions ?? {});
+    if (opts.mediaSync !== undefined || opts.maxSyncSkewMs !== undefined) {
+      if (!this.supportsSyntheticMedia()) throw new NativeCallError("unsupported_protocol_version");
+      if (opts.mediaSync !== "shared_clock") throw new NativeCallError("invalid_request");
+      if (opts.maxSyncSkewMs !== undefined && (!Number.isInteger(opts.maxSyncSkewMs) || opts.maxSyncSkewMs < 0 || opts.maxSyncSkewMs > MAX_SYNC_SKEW_MS)) {
+        throw new NativeCallError("invalid_request");
+      }
+    }
+    const attachment: CallMediaCommand = {
+      type: "media.attach",
+      supportedProtocolVersions: [...NATIVE_CALL_SUPPORTED_PROTOCOL_VERSIONS],
+      clientId: this.hello.clientId,
+      ownerToken: this.owner.token,
+      ...(opts.mediaSync !== undefined ? { mediaSync: opts.mediaSync } : {}),
+      ...(opts.maxSyncSkewMs !== undefined ? { maxSyncSkewMs: opts.maxSyncSkewMs } : {}),
+    };
+    const media = new NativeCallMediaClient(this.options, callId, attachment, opts.observePcm);
     this.media.set(callId, media);
     try { await media.connect(); return media; } catch (error) { this.media.delete(callId); throw error; }
   }
@@ -802,7 +849,7 @@ export class NativeCallMediaClient {
     if (this.ending || decoded.generation < track.generation) return;
     const samples = bytes.byteLength / sampleBytes;
     const offset = Math.round(decoded.timestampMicros * track.format.sampleRate / 1_000_000);
-    const frame: NativeCallMediaFrame = { trackId: track.id, generation: track.generation, payload: bytes, sampleOffset: offset, sequence: decoded.sequence };
+    const frame: NativeCallMediaFrame = { trackId: track.id, generation: track.generation, payload: bytes, sampleOffset: offset, timestampMicros: decoded.timestampMicros, sequence: decoded.sequence };
     this.sampleOffsets.set(track.id, offset + samples);
     if (this.observePcm) frame.receivedAtMs = performance.now();
     // A late consumer needs current PCM. Control events still fail on overflow.
@@ -849,16 +896,18 @@ export class NativeCallMediaClient {
    * eight seconds: a chunk that does not fit fails this socket with `capacity`
    * and ends the call. Hold longer audio in the caller and send it as it plays.
    * An old producer cannot silently adopt the new generation after clearAudio. */
-  sendPcm(samples: Int16Array, generation: number): void {
+  sendPcm(samples: Int16Array, generation: number, options: NativeCallPcmSendOptions = {}): void {
     if (this.closed || !this.readyEvent || this.socket?.readyState !== 1) throw new NativeCallError("media_not_ready");
     if (this.ending) throw new NativeCallError("call_ending");
     const sendTrack = this.audioSendTrack();
     if (generation !== sendTrack.generation) throw new NativeCallError("stale");
     if (!(samples instanceof Int16Array) || samples.length === 0 || samples.length % sendTrack.format.channels !== 0 || samples.byteLength > NATIVE_CALL_MAX_FRAME_BYTES) throw new NativeCallError("invalid_pcm");
+    const timestampMicros = options.timestampMicros ?? 0;
+    if (!Number.isSafeInteger(timestampMicros) || timestampMicros < 0) throw new NativeCallError("invalid_pcm");
     const start = this.sendGeneration === generation ? undefined : JSON.stringify({ type: "track.start", trackId: sendTrack.id, generation } satisfies CallMediaCommand);
     const bytes = new Uint8Array(samples.byteLength); const view = new DataView(bytes.buffer);
     for (let i = 0; i < samples.length; i++) view.setInt16(i * 2, samples[i], true);
-    const packet = encodeWxcm(WXCM_PAYLOAD_PCM_S16LE, 0, sendTrack.id, generation, this.sendSequence, 0, bytes);
+    const packet = encodeWxcm(WXCM_PAYLOAD_PCM_S16LE, 0, sendTrack.id, generation, this.sendSequence, timestampMicros, bytes);
     const limit = Math.max(this.options.maxBufferedBytes ?? 65536, WXCM_HEADER_BYTES + NATIVE_CALL_MAX_FRAME_BYTES + 128);
     if (this.socket.bufferedAmount + packet.byteLength + (start?.length ?? 0) > limit) throw new NativeCallError("media_backpressure");
     try {
