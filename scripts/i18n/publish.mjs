@@ -12,7 +12,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { baseKey, checkUi, flatten, loadUi, root, stampLanguage, status, ui } from './index.mjs';
+import { baseKey, checkUi, flatten, generatedDocs, loadUi, root, stampLanguage, status, ui } from './index.mjs';
 import { compareDocs, docs, hash, stamp } from './docs.mjs';
 
 /**
@@ -135,11 +135,19 @@ async function finish(file) {
     const rel = item.translation.slice(docs.content.length + 1);
     if (pages[rel]) pages[rel] = stamp(pages[rel], item.sourceHash);
   }
-  for (const { file: path, message } of compareDocs(pages, folders).problems) {
-    if (!stampedPages.has(path)) continue;
-    if (git('ls-files', path)) git('checkout', '--', path);
-    else rmSync(join(root, path), { force: true });
-    report.dropped.push(`${path}: ${message}`);
+  const generated = stampedPages.size ? await generatedReferencePages() : {};
+  // Dropping a page can break links other written pages make into it, so check again
+  // until nothing more is dropped.
+  for (let problems = translationProblems(pages, folders, stampedPages, generated); problems.length; problems = translationProblems(pages, folders, stampedPages, generated)) {
+    for (const path of new Set(problems.map(problem => problem.file))) {
+      if (git('ls-files', path)) git('checkout', '--', path);
+      else rmSync(join(root, path), { force: true });
+      stampedPages.delete(path);
+      const rel = path.slice(docs.content.length + 1);
+      if (existsSync(join(root, path))) pages[rel] = read(path);
+      else delete pages[rel];
+    }
+    for (const { file: path, message } of problems) report.dropped.push(`${path}: ${message}`);
   }
   // 3. Record what is left as machine-translated from the current English.
   for (const [tag, entry] of Object.entries(work)) {
@@ -151,6 +159,25 @@ async function finish(file) {
   }
   writeFileSync(file.replace(/\.json$/, '.report.json'), `${JSON.stringify(report, null, 2)}\n`);
   console.log(JSON.stringify(report));
+}
+
+/** The generated reference pages, or none if they can't be built (links to them then fail). */
+async function generatedReferencePages() {
+  try {
+    return (await generatedDocs()).pages;
+  } catch (error) {
+    console.error(`Could not generate the reference pages, so links to them are checked as missing: ${error.message}`);
+    return {};
+  }
+}
+
+/**
+ * Structural problems in the translations Claude wrote (`stampedPages`, full paths).
+ * `generated` holds the generated reference pages, which aren't on disk in the
+ * translation job but are valid link targets.
+ */
+export function translationProblems(pages, folders, stampedPages, generated = {}) {
+  return compareDocs({ ...pages, ...generated }, folders).problems.filter(({ file }) => stampedPages.has(file));
 }
 
 /** The pull request body: what changed, what was dropped and how to review. */

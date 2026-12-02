@@ -177,7 +177,14 @@ export function compareDocs(pages, locales) {
           continue;
         }
         if (!target.anchor) continue;
-        const targetText = pages[`${locale}/${target.page}`] ?? pages[target.page];
+        // An out-of-date target translation (one whose recorded sourceHash no longer
+        // matches English) will be replaced, and its headings will follow English, so its
+        // anchors are checked against English until then; `status` still lists it as out
+        // of date. A translation with no sourceHash is checked as it stands.
+        const translatedTarget = pages[`${locale}/${target.page}`];
+        const recorded = translatedTarget === undefined ? undefined : frontmatter(translatedTarget).fields.sourceHash;
+        const targetStale = recorded !== undefined && pages[target.page] !== undefined && recorded !== hash(pages[target.page]);
+        const targetText = translatedTarget === undefined || targetStale ? pages[target.page] ?? translatedTarget : translatedTarget;
         if (!headingIds(frontmatter(targetText).body).includes(target.anchor)) report(`link ${url}: no heading with ID #${target.anchor}`);
       }
     }
