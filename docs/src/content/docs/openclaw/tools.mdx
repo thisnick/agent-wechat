@@ -1,140 +1,32 @@
 ---
-title: Agent tools
-description: The WeChat tools your OpenClaw agent can call, and how to grant access to all chats.
+title: What your agent can do
+description: The WeChat tools your OpenClaw agent can use, which ones are optional, and how to give it access to all chats.
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
-Besides replying, the agent gets message tools for the **current chat**. Message
-history tools cannot read other chats or accounts. The owner-only sticker tool
-manages Saved stickers on the configured account.
+Besides replying, your agent can look back through the chat it is in, open files people sent and send link cards. Most tools work only in the **current chat**. Optional tools reach other chats, contacts or calls, and you switch them on.
 
-| Tool | What it does |
-| --- | --- |
-| `wechat_history` | Earlier messages in this chat, newest first |
-| `wechat_search` | Messages in this chat containing some text |
-| `wechat_message` | One message by ID |
-| `wechat_media` | Downloads a message's image, file, video or voice and gives the agent the file. Images are also shown to the model. |
-| `wechat_send_share` | Sends a link card (title, URL, optional description and thumbnail) |
-| `wechat_recall` | Recalls a message your account sent in this chat |
-| `wechat_stickers` | Owner-only Saved sticker list, metadata, visual preview, original download, preparation, add, placement and removal |
+History and search read only what is stored on your computer. They never fetch older messages from WeChat, and none of these tools mark a chat as read.
 
-For example, asked "what was that address Sam sent?", the agent can call `wechat_search` with `{"query": "address"}`, then `wechat_media` on a matching photo.
+| The agent can | Tools | Availability |
+| --- | --- | --- |
+| Read this chat's history | `wechat_history`, `wechat_search`, `wechat_message` | On |
+| Open a photo, file, video or voice note | `wechat_media` (see [Voice notes and media](/openclaw/media/)) | On |
+| Send a link card | `wechat_send_share` | On |
+| Recall one of its own messages | `wechat_recall` | On |
+| Manage your Saved stickers | `wechat_stickers` (see [Stickers](/openclaw/stickers/)) | On, for you as owner only |
+| Read a group's details and members | `wechat_group_info` | On, for you as owner only |
+| Check or change your WeChat login | `wechat_login` | On, needs the `login` token scope |
+| Find contacts, and send or accept friend requests | `wechat_contacts`, `wechat_contact_request` | Optional. Owner's private chat only |
+| Place or join voice calls | `wechat_call` | Optional. Needs calling permissions |
+| Read any chat, not just this one | `wechat_archive_threads`, `wechat_archive_search`, `wechat_archive_history`, `wechat_archive_message`, `wechat_archive_media` | Optional. Off until you grant them |
 
-## Custom stickers
+For example, if you ask "what was that address Sam sent?", the agent can call `wechat_search` with `{"query": "address"}`, then `wechat_media` on a matching photo. The full parameter list for each tool is in the [OpenClaw tools reference](/reference/openclaw-tools/).
 
-Use [`wechat_stickers`](../stickers/) to prepare execution-workspace files,
-review actual image previews and manage Saved. Its eight actions are `list`,
-`get`, `preview`, `download`, `prepare`, `add`, `move` and `remove`.
-Official-pack browsing and membership are available in the desktop app and CLI.
+## Give the agent access to all chats
 
-## Contacts and friend requests
-
-The optional `wechat_contacts` and `wechat_contact_request` tools work across the configured account. Grant them only to an owner-facing agent, preserving its existing tool grants:
-
-```json
-{ "tools": { "alsoAllow": ["wechat_contacts", "wechat_contact_request"] } }
-```
-
-Both require OpenClaw's trusted owner identity and a current **private owner session**: the owner's own one-to-one chat with the agent. They don't appear in groups, scheduled runs, sub-agents or other people's chats, and the model cannot select another account or supply an owner flag. OpenClaw's built-in agent runtime marks owner-private chats itself. CLI backends such as Claude CLI don't pass that to tools, so for them the plugin checks the stored session: a direct chat, still current, whose replies go to the owner.
-
-`wechat_contacts` supports `list`, `get`, local `find`, exact-ID `lookup`, server `search` and `remove`. `wechat_contact_request` supports `list`, `get`, `send`, `accept`, local-history `delete` and operation `status`. Sending uses a discovery `recipientRef`; accepting and deleting require the inspected `expectedVersion`. Mutations require a stable `idempotencyKey`. After uncertainty, inspect the original operation instead of sending again.
-
-The daemon token also needs `read` for reads and `admin` for changes. Accepting a friend never changes OpenClaw's allowlists or owner permissions. See [Contacts and friend requests](/use/contacts/) for the CLI, API and discovery limits.
-
-## Calling
-
-The optional `wechat_call` tool checks status, places an allowed direct voice
-call, starts or joins a configured voice conference, invites allowed contacts,
-or ends the call this plugin owns. It requires separate calling permissions
-and an authorized owner; messaging permission alone does not grant it.
-See [Set up calling](../calling/) for the tool grant, credentials and model setup.
-
-Voice calling and agent tool access are separate settings. Add `wechat_call` to
-the selected agent's `tools.alsoAllow`, or to the global `tools.alsoAllow` when
-all agents should receive it. Keep any existing entries:
-
-```json
-{
-  "tools": {
-    "alsoAllow": ["wechat_login", "wechat_call"]
-  }
-}
-```
-
-An agent-level `alsoAllow` replaces the inherited global list. When adding an
-agent override, copy any global entries that agent should keep.
-
-Restart or reload the Gateway after changing the configuration. An
-owner-authorized call consultation can then use call control without the
-separate `outboundToolAllowFrom` check used for chat requests. Read-only calls
-cannot use it. Destination/group allowlists, host tool restrictions and approvals
-still apply. In a conference, owner-inviter permission applies to the whole call;
-mixed audio does not establish which participant made a request. Hang-up leaves
-the agent's membership while the other participants can continue.
-
-## Choose a message destination
-
-For OpenClaw's built-in `message` tool, use the contact or chat ID returned by
-`wx contacts find NAME` or `wx chats find NAME` as `target`. Both `wechat:ID` and
-`agent-wechat:ID` are accepted. Contact IDs without a `wxid_` prefix are supported
-when the daemon has that exact contact or direct conversation. Nicknames and
-changeable WeChat aliases are not destination IDs.
-
-## Quote a message
-
-Use OpenClaw's built-in `message` tool with `replyTo` set to the stored message's
-`id` from history, search or message lookup:
-
-```json
-{
-  "action": "send",
-  "channel": "agent-wechat",
-  "target": "CHAT_ID",
-  "message": "Agreed, let's do that.",
-  "replyTo": "STORED_MESSAGE_ID"
-}
-```
-
-This sends a quoted text reply in a direct chat or group. The hub supplies the
-original content and checks that it belongs to the same account and chat.
-Use a stored message ID, rather than its `serverId` or a send/job ID. Unavailable,
-recalled or unsupported targets return an error. Attachments and mentions cannot
-be combined with a quoted reply.
-
-## Log in through your agent
-
-`wechat_login` works from another channel while WeChat is offline, if your agent's tool policy allows it:
-
-1. Call `{"action":"status"}` to check the configured account.
-2. Call `{"action":"start"}` and show the returned QR image. Scan it and approve on your phone.
-3. Call `{"action":"wait","timeoutMs":30000}` to check completion. The result includes the operation ID, state and `connected` status.
-
-Repeating `start` follows the current login. For a new login, `force: true` uses a QR instead of saved trust. `disconnect` keeps saved trust; `logout` logs out; `forget` with `confirm: true` removes local authentication but keeps history. The tool needs the `login` [token scope](/api/tokens/).
-
-## Group information for the owner
-
-`wechat_group_info` reads a group and one page of cached members, or one exact member with `username`. It requires OpenClaw's trusted owner/admin invocation context and the daemon's `read` scope. Group ownership does not grant this permission. Allow the tool for your owner-facing agent; it cannot create groups or change settings.
-
-```json
-{ "groupId": "123456@chatroom", "limit": 50 }
-```
-
-A missing cached member is `unconfirmed`. Use [the CLI or API](/use/groups/) to refresh server data. No group mutation tools are registered.
-
-## Reading all chats
-
-Five optional tools work across **every** chat on the account. They're off unless you grant them to an agent:
-
-| Tool | What it does |
-| --- | --- |
-| `wechat_archive_threads` | Lists chats, with unread counts |
-| `wechat_archive_search` | Searches all chats, or one |
-| `wechat_archive_history` | Reads any chat |
-| `wechat_archive_message` | One message from any chat |
-| `wechat_archive_media` | Downloads media from any chat |
-
-Grant them in `~/.openclaw/openclaw.json`:
+The five archive tools read every chat on the account, including groups and people who never talk to your agent. They are off unless you grant them. Grant them in `~/.openclaw/openclaw.json`:
 
 ```json
 {
@@ -149,15 +41,56 @@ Grant them in `~/.openclaw/openclaw.json`:
 ```
 
 <Aside type="caution" title="Archive tools see everything">
-An agent with archive tools can read your whole WeChat account, whoever is talking to it, including people in a group chat. Only grant them to agents that only you talk to. `profile: "full"`, `"*"` and `group:plugins` also grant them, so add an explicit `deny` to agents that shouldn't have them.
+An agent with archive tools can read your whole WeChat account, whoever is talking to it. Grant them only to an agent that only you talk to, and add an explicit `deny` to agents that shouldn't have them. `profile: "full"`, `"*"` and `group:plugins` also grant them.
 </Aside>
 
+## Choose a message destination
+
+To send with OpenClaw's built-in `message` tool, set `target` to the contact or chat ID that `wx contacts find NAME` or `wx chats find NAME` returns. Both `wechat:ID` and `agent-wechat:ID` work. Nicknames and WeChat aliases that you can change are not accepted.
+
+## Quote a message
+
+Set `replyTo` to the stored message's `id`, taken from history, search or message lookup:
+
+```json
+{
+  "action": "send",
+  "channel": "agent-wechat",
+  "target": "CHAT_ID",
+  "message": "Agreed, let's do that.",
+  "replyTo": "STORED_MESSAGE_ID"
+}
+```
+
+This sends a quoted text reply in a direct chat or a group. Attachments and mentions can't be combined with a quoted reply. Use the stored message `id`, not the server ID. Recalled or unavailable messages return an error.
+
+## Calling
+
+Calling has its own permission. Turning on voice in the plugin does not give the agent the `wechat_call` tool. Add it to the agent's `tools.alsoAllow`, keeping any entries already there:
+
+```json
+{
+  "tools": {
+    "alsoAllow": ["wechat_login", "wechat_call"]
+  }
+}
+```
+
+An agent-level `alsoAllow` replaces the global list, so copy any global entries that agent should keep. Restart or reload the Gateway after you change the file. Setup steps are in [Set up calling](/openclaw/calling/).
+
+## Contacts
+
+`wechat_contacts` and `wechat_contact_request` are optional too. They work only in your own private chat with the agent. Add them the same way as `wechat_call`. Accepting a friend never changes OpenClaw's allowlists or owner permissions. The daemon token needs `read` for lookups and `admin` for changes. See [Manage contacts](/use/contacts/).
+
+## Log in through your agent
+
+If the account is offline, your agent can log it back in from another chat. Tokens need the `login` scope. Steps:
+
+1. Ask it to check the status. It calls `wechat_login` with `{"action":"status"}`.
+2. Ask it to start a login. It shows the QR code. Scan it and approve on your phone.
+3. The agent waits for the login to finish and reports whether the account is connected.
+
 <Aside title="Good to know">
-- **Search is local.** It covers what's stored in your profile and never fetches older history from WeChat.
-- **Downloads may take a moment.** If media isn't cached yet, `wechat_media` starts a download and returns `pending`; calling it again later picks up the result. Cached media still works after WeChat's copy expires.
-- **None of these tools mark chats read** or move the inbound cursor.
-- **Sends and recalls** use a stable key, so a retry after a lost response never sends twice. An uncertain result comes back as `needs_review` rather than being retried.
-- With OpenClaw's compact tool catalog, history, search and message lookup are found through `tool_search`. `wechat_media` stays directly callable so images reach the model as images.
-- Tools need the matching [token scopes](/api/tokens/): `read` for lookups, `media` for downloads, `send` for shares and recalls.
-- **Contact tools with a CLI backend** need each person in their own direct-chat session (`session.dmScope` set to `per-peer`, `per-channel-peer` or `per-account-channel-peer`). With the default `main`, all direct chats share one session, so the plugin can't tell it is yours alone.
+- **Downloads can take a moment.** If media isn't stored yet, `wechat_media` starts the download and returns `pending`. Ask again later to get the file. Media you already have still works after WeChat's copy expires.
+- **Sends and recalls don't repeat.** Each send uses a stable key, so a retry after a lost reply never sends twice. An uncertain result comes back as `needs_review`.
 </Aside>

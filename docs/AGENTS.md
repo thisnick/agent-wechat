@@ -22,35 +22,41 @@ Find the page that owns the topic and add to it.
 
 | Topic | Page |
 | --- | --- |
-| Install, first login, profiles at setup | `start/install`, `start/connect` |
+| Which way to run it, platforms, what works | `start/requirements` |
 | Desktop app and its local hub | `start/desktop` |
-| Running the daemon in the background, Docker, systemd | `start/run` |
+| Install `wx`, first login, profiles at setup | `start/install`, `start/connect` |
 | OpenClaw install, managed or external daemon | `start/openclaw`, `start/openclaw-modes` |
-| Reading, following, pinning, marking read, quoting, recalling, other message kinds (contact cards, locations…) | `use/cli` (to be split into "Read and follow chats" and "Send messages") |
-| Files, images, video, voice notes; download limits | `use/media` |
+| Running the daemon on a server: Docker Compose, `wx daemon`, systemd | `start/run` |
+| Network listener, TLS, Tailscale, connecting remote clients | `start/remote` |
+| Listing, reading, searching, pinning, muting, following, marking read | `use/read` |
+| Text, quoted replies, mentions, shared links, recall, other message kinds (contact cards, locations…) | `use/send` |
+| Files, images, video, voice notes; limits and downloads | `use/media` |
 | Image and video send quality | `use/quality` |
 | Stickers for a person | `use/stickers` |
 | Contacts, friend requests, privacy | `use/contacts` |
 | Groups, members, mentions | `use/groups` |
 | Voice and video calls from the CLI or app | `use/calls` |
-| App, storage and download settings | `use/settings` |
+| Language, notifications, automatic downloads | `use/settings` |
+| Backups, upgrades, sign out or remove a profile, tokens, data location | `use/maintain` |
 | Upgrading from the old container | `use/migrate` |
 | Something doesn't work | `use/troubleshooting` |
-| Which chats the agent answers, read receipts | `openclaw/access`, `openclaw/read-receipts` |
 | What the agent can do | `openclaw/tools` |
+| Which chats the agent answers, read receipts | `openclaw/access`, `openclaw/read-receipts` |
+| Attachments, transcription and voice notes for the agent | `openclaw/media` |
 | Agent stickers, calls, call memory | `openclaw/stickers`, `openclaw/calling`, `openclaw/call-memory` |
-| API basics, tokens | `api/overview`, `api/tokens` |
-| Sticker, calls and call media APIs | `api/stickers`, `api/calls`, `api/call-media` |
-| Rust crates | `api/rust` |
-| Every `wx` command and flag | `reference/cli` |
-| Every setting and environment variable | `reference/configuration` |
+| First request, resources, events, idempotency for API clients | `api/overview` |
+| Tokens and scopes | `api/tokens` |
+| Stickers, call control and call media over the API | `api/stickers`, `api/calls`, `api/call-media` |
+| Using the Rust crates for a task | `api/rust` |
+| Hand-written configuration (daemon, CLI, installer, common OpenClaw settings) | `reference/configuration` |
+| Every command, route, socket message, OpenClaw tool and setting, crate | Generated `reference/` pages: change the code's help text or doc comment, or add a note in `docs/reference-notes/` |
 
 A new page needs a new **scenario**, not a new feature: sending a contact card is a row in the sending page, not its own page. Ask the owner before you add a page or a sidebar group. When you do add one, list it in `docs/sidebar.mjs` and in the table above.
 
 ## How much detail
 
 - **Use it and OpenClaw pages:** what to do and what the reader will see. One short example per interface. Edge cases go in a "Good to know" aside at the end, a few bullets at most.
-- **Don't hand-write lists of flags, routes, payload fields or config keys.** They come from the code. Write the help text, doc comment or description in the code instead; `interfaces/` and the reference pages show it.
+- **Don't hand-write lists of flags, routes, payload fields or config keys.** They come from the code. `docs/scripts/generate-reference.mjs` builds the reference pages from `interfaces/` before every docs build; they aren't committed or translated. To improve them, write the help text, doc comment or description in the code. To add an example or context above a generated page, add `docs/reference-notes/<page>.md` (for example `cli/messages.md` or `http/contacts.md`).
 - **How it works:** only mechanism that explains what a user sees or has to do. Leave out implementation history, PR and issue numbers, internal type names, test evidence and CI details. Those belong in `RELEASING.md`, `deploy/native/README.md` or the code.
 - Don't describe stubs, unverified or planned behavior as working.
 

@@ -32,7 +32,7 @@ const moved = {
   'operations/data': 'how-it-works/storage',
   'operations/restarting': 'how-it-works/sends',
   'reference/api': 'api/overview',
-  'use/quoted-replies': 'use/cli',
+  'use/quoted-replies': 'use/send#quote-a-message',
   'use/downloads': 'use/settings',
   'reference/environment-vars': 'reference/configuration',
   'reference/rust-protocol': 'api/rust#send-one-text-message',
@@ -60,6 +60,7 @@ const moved = {
   'reference/build': 'contribute/build',
   'reference/translate': 'contribute/translate',
   'how-it-works/translations': 'contribute/translations',
+  'use/cli': 'use/read',
 };
 
 export default defineConfig({

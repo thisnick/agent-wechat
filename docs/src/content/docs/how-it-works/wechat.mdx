@@ -5,13 +5,13 @@ description: Login, receiving, sending, media and read state between wx serve an
 
 import { Aside } from '@astrojs/starlight/components';
 
-`wx serve` connects to WeChat's servers the way a WeChat desktop client does: as a logged-in device on your account. Everything else is built on four exchanges.
+`wx serve` connects to WeChat's servers the way the desktop app does: as a logged-in device on your account. Four exchanges make up most of what it does: staying logged in, receiving, sending, and media and read state.
 
 ## 1. Staying logged in
 
-At login, WeChat issues credentials tied to a device identity, which the daemon stores (encrypted) in its data folder. While connected, the daemon sends the heartbeats WeChat asks for. After a restart it reconnects with the saved credentials; it never starts a new QR login by itself.
+When you sign in, WeChat issues credentials tied to a device identity. The daemon stores them encrypted in its data folder and keeps the connection alive with the heartbeats WeChat asks for. After a restart it reconnects with the saved credentials. It never starts a new QR login on its own.
 
-If WeChat rejects the current push, heartbeat or sync session as requiring authentication, the daemon signs out locally and stops reconnecting. Account status reports `authenticated: false` and `connection: "disconnected"`; account events include `auth_required`, the request source and the service code when available. Your profile, history and saved credentials remain. Run `wx auth login` to sign in again. Temporary connection failures continue to retry.
+If WeChat says the login is no longer valid, the daemon signs out locally and stops reconnecting. Your profile and history stay where they are. The account status then shows `authenticated: false`. Run `wx auth login` to sign in again, as described in [Connect your account](/start/connect/). Temporary network failures don't cause a sign-out.
 
 ## 2. Receiving
 
@@ -27,16 +27,16 @@ sequenceDiagram
   D->>D: Save the raw batch
   D->>P: Write messages and metadata
   D-->>C: Event: message.committed
-  C->>D: GET /messages/{id}
+  C->>D: Fetch the message
 ```
 
-1. The daemon keeps a push connection open. A push only says that something changed; it carries no content.
+1. A push tells the daemon that something changed. It carries no content.
 2. The daemon asks for everything since its last **sync key**. WeChat returns a batch of changes and a new key.
-3. The raw batch is saved first, so nothing is lost if writing fails halfway.
+3. The raw batch is saved before anything else, so a failure halfway through writing doesn't lose it.
 4. The changes are written to the profile: new messages, unread counts, contacts and groups.
-5. Only then does each new message become a `message.committed` event. Clients follow the [event stream](/api/overview/#receive), fetch the message, and acknowledge how far they've read.
+5. Only then does each new message produce an event. Clients follow the [event stream](/api/overview/#receive-messages), fetch the message, and report how far they have read.
 
-If the push connection drops, the daemon polls instead until it's back (`incomingTransport` in `wx accounts status`). Anything that arrived while the daemon was offline comes in a catch-up batch when it reconnects. It's stored, but marked as catch-up so clients don't treat it as new.
+When the push connection drops, the daemon polls until it comes back (`incomingTransport` in `wx accounts status` shows which is in use). Messages that arrived while the daemon was offline come in a catch-up batch. They are stored, and marked as catch-up so clients don't treat them as new.
 
 ## 3. Sending
 
@@ -46,7 +46,7 @@ sequenceDiagram
   participant D as wx serve
   participant CDN as WeChat CDN
   participant S as WeChat servers
-  C->>D: POST /sends (idempotency key)
+  C->>D: Send request (idempotency key)
   D->>D: Queue the send
   D->>CDN: Upload encrypted file (media only)
   D->>S: Send message
@@ -55,28 +55,30 @@ sequenceDiagram
   D-->>C: Event: send.updated
 ```
 
-Text goes straight to WeChat. Media is first prepared (images checked, video and audio converted with FFmpeg, voice encoded to WeChat's SILK format), encrypted, uploaded to WeChat's CDN and read back. Only then is the message that points to it sent. Every send has an idempotency key, so a retry never sends twice. See [Sends and recovery](/how-it-works/sends/).
+Text goes straight to WeChat. Media takes a longer path. Images are checked, video and audio are converted, and voice is encoded in WeChat's SILK format. The file is then encrypted and uploaded to WeChat's CDN, and the daemon reads it back. Only after that is the message that points to the file sent.
+
+Every send has an idempotency key, so a retry never sends the message twice. For what the states mean and what to do with an unknown result, see [Sends and recovery](/how-it-works/sends/).
 
 ## 4. Media and read state
 
-**Downloads.** A received image, file, video or voice message only references an encrypted file on WeChat's CDN. When a client asks for it, the daemon downloads it, decrypts it, checks its size and hash, and caches it in the profile. Cached files keep working after WeChat's copy expires.
+**Downloads.** A received image, file, video or voice message only points to an encrypted file on WeChat's CDN. When a client asks for it, the daemon downloads the file, decrypts it, checks its size and hash, and caches it in the profile. A cached file keeps working after WeChat's copy expires.
 
-**Read state.** Marking a chat read clears its unread count in the profile and sends WeChat a read notice, so your phone and other devices can clear it too. Reading history doesn't do this; only an explicit read does.
+**Read state.** Marking a chat read clears its unread count in the profile and sends WeChat a read notice, so your phone and other devices clear it too. Opening or scrolling through history doesn't count as reading. Only an explicit read does.
 
-Supported read, chat-open and chat-exit notices from another device also update local unread counts. Chat-open and chat-exit handling covers existing visible ordinary chats and preserves messages newer than the notice. It does not send a read notice back.
+Read, chat-open and chat-exit notices from your other devices also update the unread counts the daemon shows. Those notices don't send a read notice back.
 
 ## Clients
 
-Clients only see the HTTP API and events. Each decides what to do with a message:
+Clients only see the HTTP API and its events. Each decides what to do with a message:
 
-- The **CLI** prints events (`wx events watch`) and lets you reply.
-- **OpenClaw** checks who sent it, downloads media, runs the agent, replies and marks the chat read. See [Who the bot answers](/openclaw/access/) and [Read receipts](/openclaw/read-receipts/).
+- The **CLI** can watch for new events and reply. See [Read and follow chats](/use/read/).
+- **OpenClaw** checks who sent a message, downloads any media, runs the agent, replies, and marks the chat read. See [Who the bot answers](/openclaw/access/) and [Read receipts](/openclaw/read-receipts/).
 - **Your own code** can do the same through the [HTTP API](/api/overview/).
 
 <Aside title="Good to know">
-- **Changes the daemon can't apply are skipped, but kept.** Examples are status and system notices it has no support for, updates to your own profile, and message types such as contact cards. The daemon applies what it supports first: a chat-open or chat-exit notice still clears unread state. It keeps the rest, unapplied, in `control.sqlite`, sends an `account.control_observed` event with `projection: "skipped"`, and moves the sync checkpoint on.
-- **Follow-up work runs in the background.** A group change, a sticker sync notice or a contact change with fields the daemon can't place is acknowledged straight away. The daemon then refreshes the group, re-syncs stickers or looks the contact up separately, so none of them holds back the sync checkpoint.
-- **Messages you send from your phone arrive too,** as `outgoing` messages from your own WeChat ID. Clients that reply to messages should skip them.
-- **Recalls arrive as changes too.** The stored message becomes "[Message recalled]" and a `message.recalled` event goes out.
-- **Your phone stays in charge.** The daemon is one more logged-in device; messages it sends show up on your phone like any other device's.
+- **Some WeChat updates are kept but not shown.** Notices the daemon can't use, such as updates to your own profile or message types it doesn't support, are stored separately. The daemon applies everything it can first, so a chat-open notice still clears unread state. The rest doesn't hold up later messages.
+- **Follow-up work runs in the background.** A group change, a sticker sync notice or a contact change the daemon can't place is acknowledged at once. The daemon then refreshes the group, re-syncs stickers or looks the contact up separately, so none of them holds up later messages.
+- **Messages you send from your phone also arrive.** They show up as outgoing messages from your own WeChat ID. Bots and clients that reply to messages should skip them.
+- **Recalls arrive as changes.** The stored message becomes "[Message recalled]" and clients receive a recall event. See [Message types](/how-it-works/message-types/#recalls).
+- **Your phone stays in charge.** The daemon is one more logged-in device. Messages it sends appear on your phone like messages from any other device.
 </Aside>

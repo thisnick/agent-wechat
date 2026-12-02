@@ -20,6 +20,7 @@ docs/src/content/docs/reference/http/
 docs/src/content/docs/reference/calls-websocket.mdx
 docs/src/content/docs/reference/openclaw-tools.mdx
 docs/src/content/docs/reference/openclaw-config.mdx
+docs/src/content/docs/reference/rust-crates.mdx
 
 # Local data
 .data

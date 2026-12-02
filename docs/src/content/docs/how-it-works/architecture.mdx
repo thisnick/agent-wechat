@@ -5,6 +5,8 @@ description: How the wx daemon talks to WeChat, stores data and serves clients.
 
 import { Aside } from '@astrojs/starlight/components';
 
+The `wx` daemon runs on your machine and sits between WeChat and every client you use. Clients never talk to WeChat directly. They talk to the daemon over one HTTP API.
+
 ```mermaid
 flowchart LR
   CLI[wx CLI]
@@ -24,55 +26,40 @@ flowchart LR
   W <-- "WeChat protocol" --> WS
 ```
 
-`wx serve` speaks WeChat's own protocol, like the desktop app does. No WeChat app, screen or browser runs anywhere.
+## Why the daemon speaks WeChat's protocol
 
-**Your WeChat profile stays the main store.** History, contacts and media are kept in the same encrypted format WeChat for Linux uses, either in a profile the daemon created or in an existing one used with `--official`. Messages the daemon sends or receives are written there as if the app had handled them.
+`wx serve` connects the way the WeChat desktop app does, as one more logged-in device on your account. No WeChat app, window or browser runs in the background. That is why the daemon can work on a headless server, and why your phone keeps working alongside it.
 
-**The daemon keeps its own data separately:** login credentials, queued sends and downloads, the event log, and anything the profile has no place for.
+## Two stores, on purpose
 
-**Every client uses the same HTTP API.** The CLI is a thin client for it. The OpenClaw plugin follows the event stream and calls the same routes, and so can any other agent plugin or app. See [HTTP API](/api/overview/).
+**Your WeChat profile is the main store.** History, contacts and media live in the same encrypted format the WeChat app uses. Messages the daemon sends or receives are written there as if the app had handled them. The profile can be one the daemon created or an existing one attached with `--official`. Nothing has to be copied into a second database.
+
+**The daemon keeps what the profile has no place for.** Login credentials, queued sends and downloads, and the event log are the daemon's own. Keeping them separate keeps the profile limited to what the WeChat app itself would store.
+
+## Every client uses the same API
+
+The CLI is a thin client over the HTTP API. The OpenClaw plugin follows the event stream and calls the same routes. Any other agent or app can do the same. Because every client goes through one place, they all see the same chats, the same send status and the same events. See [HTTP API](/api/overview/).
 
 ## Inside the daemon
 
 | Part | Job |
 | --- | --- |
-| Account worker | One per account: holds the connection to WeChat, keeps the login alive, and coordinates account changes and recovery |
-| Sync | Receives new messages through a push connection, falling back to polling if the connection drops |
-| Profile reader/writer | Reads history through a small pool of consistent snapshots; keeps one writer for supported database layouts |
-| Job queue | Runs sends, downloads, recalls and read notices, and remembers them across restarts |
-| Event log | Records every committed change so clients can replay what they missed |
-| HTTP server | Serves `/v1`, checks tokens and scopes, streams events |
+| Account worker | One per account. Holds the connection to WeChat, keeps the login alive, and handles account changes and recovery |
+| Sync | Receives new messages through a push connection, and polls if the connection drops |
+| Profile access | Reads history from the profile and writes changes to it. Only one writer touches a profile at a time |
+| Job queue | Runs sends, downloads, recalls and read notices. Jobs survive a restart |
+| Event log | Records each committed change, so a client that was offline can catch up |
+| HTTP server | Serves the API, checks tokens and permissions, and streams events |
 
-For an owned profile using SQLite's WAL journal mode, the worker briefly pauses
-writes to capture each request's database and event position. It then releases
-the writer while the request reads and formats its results. Up to four reads
-per account can run together, with eight across the daemon. Profiles using
-other journal modes keep serialized reads; the daemon does not change their
-journal mode.
-
-Downloads have a separate limit: two per account and four across the daemon.
-Network waits release the account writer, which checks the login and job state
-again before saving a result. Sticker operations, contact and room lookups,
-group changes and recalls also release the writer during network waits.
-Conflicting operations keep their ordering guards; logout and credential checks
-still apply before results are saved.
-
-Added-pack lists and already indexed message media use consistent read snapshots.
-Discovering and registering missing media still uses the writer. Pending media
-is rechecked for files that may already exist in the official profile.
-
-All clients of one daemon share a short-lived sticker metadata cache. It keeps
-up to 64 catalog/detail/caption responses of at most 128 KiB each for 60 seconds
-in memory, and combines simultaneous requests for the same metadata. Restarting
-clears it. Entries are separated by account and authenticated session; logout
-removes that account's entries. Membership and media availability are read from
-the profile and existing media records, not from this cache.
-
-See [Rust crate architecture](../rust-crates/) for packages and dependencies,
-and [Rust libraries](/api/rust/) for direct library use.
+Long network waits, such as a media download or an upload, do not block the
+profile. The daemon releases the writer while it waits, then checks that the
+login and job are still valid before it saves the result. Logout and credential
+checks always run before a result is saved, so a late reply can't write into an
+account that has signed out.
 
 <Aside title="Good to know">
-- **One daemon can host several accounts**, each with its own worker, login and event log.
-- **Unknown data is kept, not guessed at.** If WeChat sends something the daemon doesn't understand, it's stored and not written to the profile, so nothing is lost or corrupted.
-- **One writer per profile.** The daemon takes a lock so two daemons can't share a profile, but it can't stop the WeChat app being opened.
+- **One daemon can host several accounts.** Each account has its own worker, login and event log.
+- **Unknown data is kept, not guessed at.** If WeChat sends something the daemon doesn't understand, it is stored and not written into the profile, so nothing is lost or corrupted.
+- **One writer per profile.** The daemon takes a lock so two daemons can't write to the same profile. It cannot stop someone from opening the WeChat app, so avoid running both against the same profile at once.
+- **Packages and dependencies** are in [Rust crate architecture](/how-it-works/rust-crates/).
 </Aside>

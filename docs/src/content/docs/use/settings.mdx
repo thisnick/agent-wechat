@@ -1,126 +1,98 @@
 ---
-title: Settings
-description: Configure the app, local storage and account download settings.
+title: Change language, notifications and downloads
+description: Set the app language, desktop notifications and the size limit for automatic downloads.
 ---
 
-import { Aside } from '@astrojs/starlight/components';
+import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
 
-Open **Settings** in the app. Settings apply to the device, the desktop app or the selected hub account:
-
-| Setting | Applies to |
-| --- | --- |
-| Appearance, language and temporary storage | This device |
-| Local hub, network access and opening at login | Desktop app |
-| Message notifications and notification sound | Desktop app |
-| Desktop connection keys | System keyring |
-| Automatic downloads | Selected account on the hub |
-
-See [Desktop app](/start/desktop/) for local/network connections, certificates and CLI setup. Independent CLI clients keep their own protected token files.
+Open **Settings** in the app to change the language and notifications. Automatic
+downloads are set per account, in the app or from the CLI or HTTP API.
 
 ## Language
 
-The app is available in English and Simplified Chinese (简体中文). Choose
-**Language** in Settings, or use the language menu at the bottom of the sign-in
-screen:
+Choose **Language** in Settings, or use the language menu at the bottom of the
+sign-in screen. The app is available in English and Simplified Chinese (简体中文).
 
 | Choice | Shows the app in |
 | --- | --- |
 | System (default) | Your system language if the app has it, otherwise English |
 | English, 简体中文 | That language |
 
-The desktop app's tray menu and message notifications follow the same choice.
-Text the app has no translation for yet appears in English.
+The desktop tray menu and message notifications follow the same choice. Text without
+a translation yet appears in English. Message text, contact names and CLI output are
+never translated.
 
 ## Notifications
 
-Desktop **Message notifications** work while the window is hidden. Muted chats,
-the chat you are currently reading, and old or duplicate messages stay silent.
+In the desktop app, **Message notifications** appear while the window is hidden.
+Muted chats, the chat you are reading, and old or duplicate messages stay silent.
 
-Turn **Notification sound** on or off independently. macOS and Linux use the
-bundled Soft pair chime; Windows uses its native system notification sound.
-**Preview** sends a test notification with sound. System notification and quiet
-settings still apply. Message bursts request at most one sound every three seconds.
+Turn **Notification sound** on or off separately. Bursts of messages play at most one sound every three
+seconds. Your system's notification and quiet-hours settings still apply.
 
 ## Automatic downloads
 
-The agent-wechat hub downloads new attachments without a browser or API client
-being open. Each account has its own size limit, initially **50 MB (52,428,800 bytes)**.
+The hub downloads new attachments for each account without a browser or API client
+open. The starting limit is **50 MB (52,428,800 bytes)**. Thumbnails and voice notes
+always download. Other files download only when their advertised size is within the
+limit. Larger files download when you ask for them.
 
-| Content | Automatic download |
+| Content | Downloads automatically |
 | --- | --- |
 | Image and video thumbnails | Always, when a source is provided |
 | Voice notes | Always, in playback format |
-| Standard and original images | Each version whose advertised size is within the limit |
-| Standard and original videos | Each version whose advertised size is within the limit |
+| Images, videos (standard and original versions) | Each version whose advertised size is within the limit |
 | Files and stickers | When their advertised size is within the limit |
-| Larger or unknown-size versions | On request |
+| Larger or unknown-size items | On request |
 
-### Change the limit
+The limit can be 0 to 512 MB. `0` keeps only thumbnails and voice notes automatic.
 
-1. Select an account and read its settings:
+<Tabs syncKey="client">
+<TabItem label="App">
 
-   ```bash
-   wx --account personal --json accounts settings
-   ```
+Open **Settings**, enter a number of MB next to **Automatic downloads** (**Up to**),
+then choose **Save**. The largest value is 512 MB.
 
-   ```json
-   { "autoDownloadMaxBytes": 52428800 }
-   ```
+</TabItem>
+<TabItem label="CLI">
 
-2. Set the limit in MB (the CLI uses 1,048,576 bytes per MB):
+Read the current limit, then set it in MB (1,048,576 bytes each), from `0` to `512`:
 
-   ```bash
-   wx --account personal --json accounts settings --auto-download-max-mb 50
-   ```
-
-   ```json
-   { "autoDownloadMaxBytes": 52428800 }
-   ```
-
-   Set `0` to keep only thumbnails and voice notes automatic. The maximum is
-   `512`, matching the supported file download ceiling. Changes apply to new
-   attachments and automatic work that has not yet been admitted; running
-   transfers and already downloaded files stay intact.
-
-In the browser, open **Settings → Automatic downloads**. This controls media kept
-on the hub. **On this device** describes separate temporary browser copies.
-
-### API and SDK
-
-Read with `GET /v1/accounts/{account}/settings` and update with
-`PATCH /v1/accounts/{account}/settings`:
+```sh
+wx --account personal --json accounts settings
+wx --account personal --json accounts settings --auto-download-max-mb 50
+```
 
 ```json
 { "autoDownloadMaxBytes": 52428800 }
 ```
 
-Reading requires the existing account `read` scope; updating requires `media`.
-The response contains the saved settings, and the account event stream emits
-`account.settings_updated`.
+</TabItem>
+<TabItem label="HTTP API">
 
-```ts
-const settings = await client.accountSettings(accountId);
-await client.updateAccountSettings(accountId, {
-  autoDownloadMaxBytes: 50 * 1024 * 1024,
-});
+Read with `GET /v1/accounts/{account}/settings`, and change with
+`PATCH /v1/accounts/{account}/settings`:
+
+```sh
+curl -X PATCH "$BASE/v1/accounts/$ACCOUNT/settings" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"autoDownloadMaxBytes": 52428800}'
 ```
 
-Media responses expose `advertisedByteLength` when the sender provided a size and
-`autoDownloadAllowed` for the current account policy. `byteLength` still describes
-verified downloaded bytes. A missing advertised size does not mean an empty file.
+Reading needs the `read` scope. Changing the setting needs `media`.
+
+</TabItem>
+</Tabs>
+
+Changes apply to new attachments. Running transfers and files already downloaded are
+not affected.
 
 <Aside title="Good to know">
-- Automatic download settings are stored in the hub's account registry, outside the official WeChat profile.
-- The language is saved in this browser or desktop app, not on the hub. Message
-  text, contact names and CLI output are never translated. On macOS, the Reply and
-  Mark as Read notification buttons change language after the app restarts.
-- This is hub download policy, separate from the official app's behavior. Existing
-  profile imports and local repairs do not start automatic network transfers.
-- The limit uses advertised sizes before transfer. Actual bytes are checked by
-  the normal download integrity checks; standard-image advertised size can differ
-  from the downloaded representation.
-- Manual [attachment downloads](/use/media/#download-files) remain available
-  above the threshold and when size is unknown, subject to supported media limits.
-- Changing the limit does not scan old history. Opening older messages may request
-  previews permitted by the current policy; other versions remain manual.
+- The limit is checked against the size the sender advertised, before the transfer
+  starts. Checks on the downloaded bytes still apply.
+- Changing the limit doesn't scan old history. Use [attachment downloads](/use/media/#download-files)
+  for files above the limit or with unknown size.
+- On macOS, the **Reply** and **Mark as Read** notification buttons change language
+  after the app restarts.
 </Aside>

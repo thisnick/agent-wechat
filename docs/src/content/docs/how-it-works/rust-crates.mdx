@@ -1,99 +1,84 @@
 ---
 title: Rust crate architecture
-description: Rust crate responsibilities, dependencies and client adapters.
+description: How the Rust workspace splits WeChat transport, profile access, account handling and client adapters.
 ---
 
-The Rust workspace separates WeChat transport, official-profile access, account
-orchestration and client adapters. Five libraries are published; the daemon,
-CLI and remaining runtime crates stay internal.
+import { Aside } from '@astrojs/starlight/components';
 
-## Package dependencies
+The Rust workspace is split so that WeChat transport, profile access, account
+handling and the HTTP layer can each change without the others. Five libraries
+are published for direct use. The daemon, the CLI and the remaining runtime
+crates are internal.
 
-Arrows below mean “depends on.” `wechat-protocol` does **not** depend on
-`wechat-calls`, `wechat-audio` or `wechat-profile`.
+## How the crates depend on each other
+
+Arrows mean "depends on." The protocol crate sits at the bottom and knows
+nothing about calls, audio or profiles.
 
 ```mermaid
 flowchart TD
-  WX["wx-native: daemon and CLI"] --> API["wechat-api: HTTP and WebSockets"]
-  WX --> AUDIO["wechat-audio: local devices"]
-  WX --> CORE["wechat-core: account runtime"]
-  API --> CORE
-  CORE --> CALLS["wechat-calls: call admission, sessions and media"]
-  CALLS --> PROTOCOL
-  CORE --> PROTOCOL["wechat-protocol: account owner and transport"]
-  CORE --> PROFILE["wechat-profile: official profile"]
-  CORE --> STORE["wechat-store: operational records"]
-  PROFILE --> MEDIA["wechat-media: message media"]
+  WX["wx: daemon and CLI"] --> API["HTTP and WebSocket layer"]
+  WX --> AUDIO["local audio devices"]
+  API --> CORE["account runtime"]
+  WX --> CORE
+  CORE --> CALLS["call sessions and media"]
+  CALLS --> PROTOCOL["protocol: transport and login"]
+  CORE --> PROTOCOL
+  CORE --> PROFILE["official profile access"]
+  CORE --> STORE["operational records"]
+  PROFILE --> MEDIA["message media"]
   PROTOCOL --> MEDIA
-  MEDIA --> PLATFORM["wechat-platform: OS primitives"]
-  STORE --> PLATFORM
-  DEV["wechat-simulator: development fixtures"] --> API
-  DEV --> CORE
-  PROFILE --> PLATFORM
-  PROTOCOL --> PLATFORM
 ```
 
-Utility dependencies are omitted. Core owns the daemon's internal PCM envelope;
-the API and CLI reuse `wechat-calls` audio format types. Call sockets use JSON
-with base64 PCM, while the daemon assembles and paces audio frames.
+## Published libraries
 
-| Package | Responsibility | Published crate? |
-| --- | --- | --- |
-| `wechat-platform` | OS/file primitives | Yes |
-| `wechat-media` | Message image/media inspection | Yes |
-| `wechat-profile` | Supported official profile readers and writers | Yes |
-| `wechat-protocol` | Account-owning `NativeClient`, authenticated requests, signaling and encrypted transport | Yes |
-| `wechat-calls` | Per-account call admission, sessions, media workers, source tracking, PCM, pacing, mixing and Opus | Yes |
-| `wechat-audio` | Microphone/speaker adapter and resampling | No |
-| `wechat-core` | Daemon permissions, profile integration, operation journals and call orchestration | No |
-| `wechat-api` | HTTP routes, authenticated control/media sockets and contracts | No |
-| `wechat-store` | Pending operations and recovery receipts | No |
-| `wechat-simulator` | Synthetic backend and development fixtures | No |
-| `wx-native` | `wx` executable, daemon startup, CLI participation and configuration files | No |
-
-`NativeClient` owns account state and the authenticated request lifecycle.
-Cloning a client shares that account rather than creating another mutable copy.
-Core uses the same client and keeps daemon permissions and operation journals.
-
-Call admission in `wechat-calls` decides which controller owns a call attempt
-and whether a request is new, duplicated or stale. Core uses that same state
-machine. An unresolved submission keeps the account's call slot reserved until
-cleanup; a timeout alone does not authorize another invitation.
-
-Canonical chat state stays in the official profile. Operational call records
-do not create another history database. Call sessions consume the protocol
-crate's codecs and account-owned transport.
-[Reusable Rust libraries](/api/rust/) describes their standalone APIs.
-
-## Media adapters
-
-Outgoing client PCM passes through the API and Core adapter into `wechat-calls`
-media workers. Those workers handle pacing and Opus with `wechat-protocol`
-packet codecs. Incoming media follows the reverse path. Core supplies daemon
-permissions, interruption checks and event delivery; the calls crate has no
-Core, HTTP, persistence or device dependency.
-
-| Dependency | Where and why |
+| Crate | What it does |
 | --- | --- |
-| `opusic-c = 1.6.1` | Included in native `wechat-calls` builds; uses libopus for audio encoding/decoding |
-| `rubato` | `wechat-audio` resampling between device and call formats |
-| `libpulse-binding` | Linux capture/playback |
-| `coreaudio-rs` / `coreaudio-sys` | macOS capture/playback, including VoiceProcessingIO |
-| `wasapi` | Windows capture/playback |
+| `wechat-platform` | Operating system and file helpers |
+| `wechat-media` | Inspects message images and media |
+| `wechat-profile` | Reads and writes supported official profile layouts |
+| `wechat-protocol` | Holds one account's connection, signs requests and encrypts transport |
+| `wechat-calls` | Call admission, call sessions, audio pacing and mixing, and Opus |
 
-`wechat-audio` is our internal adaptation of sys-voice and the acpfx fork, with
-upstream licensing and source pins retained in its
-[provenance file](https://github.com/thisnick/agent-wechat/blob/main/packages/native-client-rust/crates/wechat-audio/THIRD-PARTY.md).
-Device setup does not establish measured acoustic echo-cancellation quality.
+Internal crates cover the account runtime, the HTTP and WebSocket layer,
+operational records, the local audio adapter, a simulator for tests, and the
+`wx` executable itself.
 
-The private TypeScript HTTP/WebSocket SDK and OpenClaw extension talk to the
-daemon; neither needs libopus or OS audio bindings in Node. The Rust daemon still
-has native dependencies. A standalone JavaScript WeChat transport is not provided.
+## Why the layers are split this way
 
-<span id="build-features"></span>
+**The protocol crate owns the account.** Each account has one client. Copies of
+that client share the same account state rather than making separate copies, so
+two parts of the daemon can't disagree about whether the login is valid.
 
-## Building
+**Calls are decided in one place.** The call crate decides which controller owns
+a call attempt, and whether an incoming request is new, a duplicate or stale.
+The runtime uses the same rules. If a call request is submitted but the answer
+is unknown, the account's call slot stays reserved until cleanup. A timeout by
+itself never permits another invitation.
 
-[Build from source](/contribute/build/) covers workspace builds and platform
-prerequisites. [Calling](/use/calls/) describes daemon, CLI and OpenClaw use;
-[Calls API](/api/calls/) owns call payloads and events.
+**Canonical chat state stays in the profile.** Operational records hold pending
+work and receipts. They don't create a second history database. Call sessions
+reuse the protocol crate's codecs and transport.
+
+## Audio path for calls
+
+Audio you send to a call passes through the API layer into the call crate, which
+paces it and encodes it with Opus. Incoming audio takes the reverse route. The
+call crate has no HTTP, storage or device code, so it can be used on its own.
+
+Native builds use libopus for encoding, and each operating system has its own
+capture and playback path. The Node.js SDK and the OpenClaw plugin don't need
+any of this, because they talk to the daemon over HTTP and WebSockets. Device
+setup does not measure echo cancellation quality. Test it on your own hardware.
+
+<Aside title="Good to know">
+- **The HTTP SDK and OpenClaw plugin are JavaScript and talk to the daemon.** There is no standalone JavaScript WeChat transport.
+- **Third-party audio code** is adapted inside `wechat-audio`. Its licensing and source notes are in the repository.
+</Aside>
+
+## Next steps
+
+- [Reusable Rust libraries](/api/rust/) shows how to use the published crates directly.
+- [Calling](/use/calls/) describes calls from the CLI and OpenClaw.
+- [Calls API](/api/calls/) lists the call payloads and events.
+- [Build from source](/contribute/build/) covers workspace builds and platform prerequisites.

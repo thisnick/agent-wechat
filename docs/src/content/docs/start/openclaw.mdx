@@ -10,7 +10,7 @@ The `agent-wechat` plugin connects OpenClaw to a running `wx` daemon. Your agent
 
 <img src={chat.src} class="mock" alt="A WeChat chat on a phone: a friend asks for a floor plan and the agent replies from the owner's account with the PDF" />
 
-You need a daemon that is running and logged in. If you haven't set one up, see [Connect your account](/start/connect/).
+You need a daemon that is running and logged in. If you haven't set one up, see [Connect your account](/start/connect/). Running the daemon on another machine? See [Reach it from other machines](/start/remote/).
 
 <Steps>
 
@@ -59,11 +59,10 @@ You need a daemon that is running and logged in. If you haven't set one up, see 
 
 </Steps>
 
-Next: decide [who the bot answers](/openclaw/access/), including groups, which [tools](/openclaw/tools/) it gets, and whether to enable [calling](/openclaw/calling/).
+Next: decide [who your agent answers](/openclaw/access/), check [what it can do](/openclaw/tools/), and whether to enable [calling](/openclaw/calling/).
 
-Optional tools need their own OpenClaw grant. For example, enabling voice does
-not add `wechat_call` to the agent's tools; add it to `tools.alsoAllow` as shown
-in [Agent tools](/openclaw/tools/#calling).
+Optional tools need their own OpenClaw grant. Enabling voice does not give the
+agent `wechat_call`; see [Calling](/openclaw/tools/#calling).
 
 <Aside title="Good to know">
 - **Everything is off by default.** With no `dmPolicy` or `groupPolicy`, the agent answers nobody.

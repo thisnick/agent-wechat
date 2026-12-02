@@ -10,11 +10,12 @@
 //   reference/calls-websocket.mdx                  from interfaces/http/calls-websocket.txt
 //   reference/openclaw-tools.mdx                   from interfaces/openclaw/tools.txt
 //   reference/openclaw-config.mdx                  from interfaces/openclaw/config.txt
+//   reference/rust-crates.mdx                      from interfaces/crates/ and each crate's Cargo.toml
 //
 // A note in docs/reference-notes/<page>.md (for example `cli/messages.md` or
 // `http/contacts.md`) is inserted below the generated title, so examples and context
 // can sit next to the generated tables.
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -31,6 +32,7 @@ export const generatedPaths = [
   'reference/calls-websocket.mdx',
   'reference/openclaw-tools.mdx',
   'reference/openclaw-config.mdx',
+  'reference/rust-crates.mdx',
 ];
 
 /** True when `path` (relative to the content folder, English) is a generated page. */
@@ -298,9 +300,31 @@ function openclawPages() {
   };
 }
 
+// Rust crates -----------------------------------------------------------------------
+
+function rustCratesPage() {
+  const crates = readdirSync(join(repoRoot, 'interfaces/crates')).filter(name => name.endsWith('.txt')).map(name => name.replace(/\.txt$/, '')).sort();
+  const lines = crates.map(name => {
+    const manifest = read(`packages/native-client-rust/crates/${name}/Cargo.toml`);
+    const field = key => manifest.match(new RegExp(`^${key}\\s*=\\s*"([^"]*)"`, 'm'))?.[1] ?? '';
+    const items = rows(`interfaces/crates/${name}.txt`).length;
+    return [`[${code(name)}](https://docs.rs/${name})`, text(field('description')), String(items)];
+  });
+  return {
+    'reference/rust-crates.mdx': page({
+      title: 'Rust crates reference',
+      description: 'The published Rust crates and where their full API documentation lives.',
+      slug: 'rust-crates',
+      body: `Each crate's full API is on docs.rs. [Use the Rust libraries](/api/rust/) shows how to use them for common tasks, and [Rust crate architecture](/how-it-works/rust-crates/) explains how they fit together.
+
+${table(['Crate', 'What it does', 'Public items'], lines)}`,
+    }),
+  };
+}
+
 /** Every generated page: `{ 'reference/cli.mdx': text, … }`. */
 export function generatePages() {
-  return { ...cliPages(), ...httpPages(), ...callsWebsocketPage(), ...openclawPages() };
+  return { ...cliPages(), ...httpPages(), ...callsWebsocketPage(), ...openclawPages(), ...rustCratesPage() };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

@@ -1,19 +1,38 @@
 ---
 title: API tokens
-description: Create, scope and revoke tokens for the daemon's HTTP API.
+description: Create a token with the scopes one client needs, and revoke it when you are done.
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
-The daemon creates an owner token on first start, in `dataDir/api-token`. The CLI on the same machine uses it automatically. For anything else, create a token limited to what it needs:
+The daemon creates an owner token on first start, in `dataDir/api-token`. The CLI
+on the same machine uses it automatically. Give every other client its own token,
+limited to the accounts and scopes it needs.
 
-```bash
-wx tokens create my-script --accounts ACCOUNT_ID --scopes read --scopes send
-wx tokens list
-wx tokens revoke TOKEN_ID
-```
+1. Create the token:
 
-The new token is printed once, in the `token` field.
+   ```bash
+   wx tokens create my-script --accounts ACCOUNT_ID --scopes read --scopes send
+   ```
+
+   The token is printed once, in the `token` field of the response. Store it then.
+2. List tokens to find the ID. The list never shows secret values:
+
+   ```bash
+   wx tokens list
+   ```
+
+3. Revoke a token when a client no longer needs it:
+
+   ```bash
+   wx tokens revoke TOKEN_ID
+   ```
+
+The same operations are available over HTTP. The owner token creates tokens with
+`POST /v1/access-tokens` and revokes them with `DELETE /v1/access-tokens/{id}`. See the
+[tokens reference](/reference/http/tokens/).
+
+## Scopes
 
 | Scope | Allows |
 | --- | --- |
@@ -25,18 +44,18 @@ The new token is printed once, in the `token` field.
 | `admin` | Managing tokens and accounts, and editing groups. Group reads use `read`. |
 | `calls` | Reading [call state and events](/use/calls/), registering readiness, controlling calls and exchanging the owner's call audio |
 
-OpenClaw needs `read`, `media`, `send` and `login`, plus `read-state` unless `readPolicy` is `never`. Calling also needs the `calls` scope.
+OpenClaw needs `read`, `media`, `send` and `login`, plus `read-state` unless
+`readPolicy` is `never`. Calling also needs the `calls` scope.
 
-For a calling-only token, grant `calls` for the selected account:
+For a token that only handles calls, grant `calls` for one account:
 
 ```bash
 wx tokens create my-calls --accounts ACCOUNT_ID --scopes calls
 ```
 
-Pass `--account ACCOUNT_ID` to the call commands. `wx calls status` and
-`wx calls monitor --json` stay passive even though the
-token also permits call control. They need no permission to read chat history or
-the account catalog. Call audio still requires ownership of that call.
+`wx calls status` and `wx calls monitor --json` only observe, even with this token.
+They do not need chat history or account catalog access. Controlling a call's audio
+still requires owning that call.
 
 <Aside title="Good to know">
 - **API tokens and WeChat logins are separate.** Revoking a token doesn't log out of WeChat, and logging out doesn't revoke tokens.

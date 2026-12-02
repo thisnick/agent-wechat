@@ -1,6 +1,6 @@
 ---
-title: Who the bot answers
-description: Control which direct messages and group messages reach your agent.
+title: Who your agent answers
+description: Choose which direct messages and group messages reach your agent.
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -35,9 +35,9 @@ A message that fails a check is ignored and stays unread.
 | `allowlist` | Senders in `groupAllowFrom`, or in `allowFrom` if that's empty |
 | `open` | Any group member |
 
-In groups, the agent only replies when someone **@mentions** you. The next mention includes the messages since the agent's last reply in that group as context, read from the chat's history.
+In groups, the agent replies only when someone **@mentions** you. The reply to that mention includes the messages since the agent last replied in that group, as context.
 
-Override any of this per group in `groups`, keyed by group ID, with `"*"` for all groups:
+Override these settings for a single group in `groups`, keyed by group ID. Use `"*"` for all groups:
 
 ```json
 "agent-wechat": {
@@ -52,7 +52,7 @@ Override any of this per group in `groups`, keyed by group ID, with `"*"` for al
 }
 ```
 
-Here the agent answers Alice and Bob directly. In the family group it answers Alice and Bob without needing a mention. In the project group it answers only Carol, when she mentions you. Every other group is ignored.
+Here the agent answers Alice and Bob directly. In the family group it answers Alice and Bob without a mention. In the project group it answers only Carol, when she mentions you. Every other group is ignored.
 
 ## Messages that arrive while OpenClaw is off
 
@@ -64,12 +64,12 @@ When the Gateway starts again, the agent catches up on what it missed:
 | More than 100 of those | Only the newest 100 are answered |
 | Older than 24 hours | Skipped |
 
-Only messages that pass the checks above count toward the 100, including any that were waiting when the Gateway stopped. Group messages without a mention still appear as context for the next mention. Skipped messages are noted in the Gateway log.
+Only messages that pass the checks count toward the 100. Group messages without a mention still appear as context for the next mention. Skipped messages are noted in the Gateway log.
 
 <Aside title="Good to know">
-- **Find IDs** with `wx contacts find NAME` for people and `wx chats find NAME` for groups (group IDs end in `@chatroom`). Your own ID is the `senderId` on messages you sent.
-- **A mention means a real WeChat @mention** of your account or everyone in the group. The daemon reads WeChat's mention metadata; typing "@yourname" as plain text doesn't count. See [sending and receiving mentions](/use/groups/#mention-group-members).
-- **Group context:** `messages.groupChat.historyLimit` sets how many earlier messages a mention can include (default 50, maximum 200, 0 turns it off). It includes only messages from people the agent may answer, never your own. Images in that context are downloaded only when a mention triggers a reply.
-- **Recalled messages** are removed from the context, even if they were never answered.
-- **Media is checked after the sender.** Attachments from ignored messages are never downloaded or transcribed.
+- **Find IDs** with `wx contacts find NAME` for people and `wx chats find NAME` for groups. Group IDs end in `@chatroom`. Your own ID is the `senderId` on messages you sent.
+- **A mention means a real WeChat @mention** of your account or of everyone in the group. Typing "@yourname" as plain text doesn't count. See [sending and receiving mentions](/use/groups/#mention-group-members).
+- **Group context** size is set by `messages.groupChat.historyLimit` (default 50, maximum 200, 0 turns it off). It includes only messages from people the agent may answer, and never your own.
+- **Recalled messages** are removed from the context, even if the agent never answered them.
+- **Media is checked after the sender.** Attachments from ignored messages are never downloaded or transcribed. See [Voice notes and media](/openclaw/media/).
 </Aside>

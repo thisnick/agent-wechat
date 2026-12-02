@@ -5,7 +5,7 @@ description: How sends avoid duplicates, what needs_review means, and what survi
 
 import { Aside } from '@astrojs/starlight/components';
 
-A send can fail in an awkward way: WeChat accepts the message, but the reply never comes back. Sending again would duplicate it. So every send carries an **idempotency key**, and an unknown outcome is reported as unknown instead of being retried.
+A send can fail in an awkward way. WeChat accepts the message, but the reply never reaches the daemon. Sending again would then duplicate the message, and not sending again would leave you guessing. So every send carries an **idempotency key**, and a send with an unknown outcome is reported as unknown instead of being retried for you.
 
 ```mermaid
 flowchart LR
@@ -18,42 +18,44 @@ flowchart LR
 
 | State | Meaning | What to do |
 | --- | --- | --- |
-| `accepted` | WeChat took the message | Nothing. (It doesn't confirm the recipient's phone got it.) |
-| `failed` | WeChat refused it | Fix the cause and send again with a **new** key |
-| `needs_review` | Unknown: it may or may not have gone out | Check the chat. Don't resend automatically. |
-| `cancelled` | Stopped before it was submitted | Nothing |
+| `accepted` | WeChat took the message | Nothing. This doesn't confirm the recipient's phone received it. |
+| `failed` | WeChat refused it | Fix the cause, then send again with a **new** key |
+| `needs_review` | Unknown. It may or may not have gone out | Check the chat on your phone. Don't resend it automatically. |
+| `cancelled` | Stopped before it was sent | Nothing |
 
 ## Same key, same send
 
-The CLI saves a receipt with the key before it sends anything. If the connection drops, look the send up instead of sending again:
+The key is saved before anything goes out. If the connection drops during a send, look the send up by its key rather than sending it again:
 
 ```bash
 wx messages sends lookup --idempotency-key order-1234-confirmation
 wx jobs get JOB_ID
 ```
 
-Sending again with the same key and the same content returns the original send. The same key with different content is rejected.
+Over HTTP, use `GET /sends/by-idempotency-key?key=...` or `GET /sends/{id}`. Sending again with the same key and the same content returns the original send. Using the same key with different content is refused.
+
+For the steps, see [Send messages](/use/send/). For the commands and requests, see the [messages reference](/reference/http/messages/).
 
 ## How long a key works
 
-Repeating a key returns the original send for at least 90 days (365 days for group and contact changes and recalls). After that the daemon keeps only a short fingerprint of the key:
+A key keeps returning the original send for at least 90 days. Group and contact changes and recalls keep their keys for 365 days. After that, the daemon keeps only a short fingerprint of the key, so it can tell that the key was used but can no longer return the original result.
 
-| Request | Result |
+| What you do | What you get |
 | --- | --- |
 | Send again with an old key | `409 idempotency_key_expired`. Nothing is sent. Use a new key. |
-| `GET /sends/{id}`, `wx jobs get ID` or `wx operations get ID` for a removed record | `410 operation_expired` |
+| Look up a removed send by its ID (`GET /sends/{id}`, `wx jobs get`, `wx operations get`) | `410 operation_expired`. The record is gone. |
 
-A `needs_review` send keeps its full record for 7 days, or until 100 newer uncertain sends pile up. After that its state stays `needs_review` and its error code becomes `review_expired`, so you can still look it up by key. A send that was still queued when you signed out keeps `logout_before_submission` instead, because it was never sent. Check the chat before sending again with a new key.
+A `needs_review` send keeps its full record for 7 days, or until 100 newer uncertain sends have piled up. After that its state stays `needs_review` and its error code becomes `review_expired`, so you can still look it up by key. A send that was still queued when you signed out never went out. A text send stays `needs_review` and a media send becomes `cancelled`, and either one shows the error code `logout_before_submission` instead of `review_expired`. Check the chat before you send anything again with a new key.
 
 ## After a restart
 
-Queued sends, downloads, read notices, the event log and the login all survive a restart. Work that was mid-flight when the daemon stopped comes back as `needs_review` rather than being repeated.
+Queued sends, downloads, read notices, the event log and the login all survive a restart. Work that was in the middle of something when the daemon stopped comes back as `needs_review`. It is not repeated, because the daemon can't know whether WeChat already received it.
 
-Stopping the daemon (or disconnecting) keeps the saved login. Use `wx auth logout` to sign out, or `wx auth logout --local` to skip the request to WeChat. Both forms stop automatic reconnection until you sign in again.
+Stopping the daemon keeps your saved login. Signing out is a separate step. Use `wx auth logout` to sign out, or `wx auth logout --local` to skip the request to WeChat. Both stop automatic reconnection until you sign in again. See [Maintain your setup](/use/maintain/) for the sign-out options.
 
 <Aside title="Good to know">
-- **Voice longer than 60 seconds is split** into equal notes. A partial result keeps the IDs of the notes that went out.
-- **Closing the connection doesn't cancel anything.** Ctrl-C on the CLI or a dropped HTTP request leaves the daemon's work running.
-- **Media writeback repair:** if a sent or downloaded file didn't make it into the profile's own folders, `wx jobs repair-writeback` finishes the job from files the daemon already has. It never downloads or sends anything.
-- **Don't delete files to force a fresh login.** You can lose saved device trust, database keys or pending receipts.
+- **Long voice messages are split.** A voice note longer than 60 seconds is sent as equal shorter notes. If only some of them go out, the result lists the notes that did.
+- **Closing the connection doesn't cancel the send.** If you press Ctrl-C or a request is dropped, the daemon keeps working on it.
+- **Repair never resends.** If a downloaded or sent file didn't reach the profile's own folders, the repair step finishes the job from files the daemon already has. It never downloads or sends anything again.
+- **Don't delete files to force a fresh login.** You can lose saved device trust, database keys or pending receipts. Sign out instead.
 </Aside>

@@ -1,49 +1,44 @@
 ---
-title: Call media API
-description: Exchange PCM audio and encoded video as binary WXCM v3 frames on an authenticated WebSocket.
+title: Exchange call media over WebSocket
+description: Attach the media socket, start outgoing tracks, and send and receive binary WXCM frames for a call you own.
 ---
 
-Send and receive PCM16 little-endian audio and H.265, H.264 or JPEG video in
-binary `WXCM` v3 WebSocket frames alongside JSON track-lifecycle messages. Each
-frame carries a 36-byte big-endian header with its track ID, generation, payload
-kind, flags, sequence, timestamp and payload length. The daemon clocks outgoing
-audio, negotiates pass-through or transcoded video codecs, and handles the WeChat
-connection.
+import { Aside } from '@astrojs/starlight/components';
 
-Direct and conference calls tolerate authenticated receive nonce reuse for
-legacy peer compatibility. The daemon counts reuse, filters duplicate packets,
-and checks the protected sender before accepting media. Outgoing counters keep
-their limits and require a new key generation when exhausted.
+Audio and video for a call travel on a media WebSocket, separate from the
+[control socket](/api/calls/). JSON text messages manage tracks. Binary messages
+carry the audio and video, each with a 36-byte `WXCM` header. Every message is
+listed in the [calls WebSocket reference](/reference/calls-websocket/).
 
 ## Attach and exchange media
 
 1. Negotiate version 3 or 4 on the [control socket](/api/calls/#protocol-version),
-   claim a call, and wait for `call.state` with `state: "connected"`.
-   Keep the owning control socket open.
-2. Open `/v1/accounts/{account}/calls/{callId}/media` with either the account's
-   `calls` bearer token in the `Authorization` header or a single-use `?ticket=`
-   minted via `POST /v1/accounts/{account}/calls/tickets` (`socket: "media"`,
-   `callId`). Within five seconds, send:
+   claim a call, and wait for `call.state` with `"state": "connected"`. Keep
+   the owning control socket open.
+2. Open `/v1/accounts/{account}/calls/{callId}/media` with a `calls` bearer
+   token, or with a ticket from `POST /v1/accounts/{account}/calls/tickets`
+   (`"socket": "media"` and the `callId`). Within five seconds, send:
 
    ```json
    {
      "type": "media.attach",
      "supportedProtocolVersions": [3, 4],
-     "clientId": "example-client",
-     "ownerToken": "<secret owner token>"
+     "clientId": "CLIENT_ID",
+     "ownerToken": "OWNER_TOKEN"
    }
    ```
 
-   For synthetic audio and video that need lip sync on protocol version 4, add
-   `"mediaSync": "shared_clock"` (and optionally `"maxSyncSkewMs": 400`, up to
-   `1000`) and stamp matching audio and video `WXCM` frames with the same
-   monotonic microsecond clock in `timestampMicros`. Omit `mediaSync` for live
-   microphone and camera calls so frames transmit immediately with no added
-   delay.
+   Use the `clientId` from the control socket's `hello`, and the `ownerToken`
+   from the `command.result` that claimed the call. Never log the token.
 
-3. Wait for `media.ready`. Directions are relative to your application.
-   `sendTracks` and `receiveTracks` are arrays containing audio tracks and, on
-   video calls, video tracks.
+   For synthetic audio and video that must stay in lip sync (protocol version 4),
+   add `"mediaSync": "shared_clock"` and optionally `"maxSyncSkewMs": 400` (up to
+   `1000`). Stamp matching audio and video frames with the same monotonic
+   microsecond clock in `timestampMicros`. Leave `mediaSync` out for live
+   microphone and camera calls, so frames go out at once with no added delay.
+
+3. Wait for `media.ready`. Its `sendTracks` and `receiveTracks` list the tracks
+   you can use. Abridged, with one outgoing audio track:
 
    ```json
    {
@@ -56,60 +51,27 @@ their limits and require a new key generation when exhausted.
          "generation": 1,
          "direction": "send",
          "format": {"sampleRate": 16000, "channels": 1, "frameMs": 20}
-       },
-       {
-         "media": "video",
-         "id": 65537,
-         "generation": 1,
-         "direction": "send",
-         "format": {
-           "codec": "h265",
-           "mode": "passthrough",
-           "maxWidth": 640,
-           "maxHeight": 480,
-           "maxFps": 15
-         },
-         "active": true
        }
      ],
-     "receiveTracks": [
-       {
-         "media": "audio",
-         "id": 2,
-         "generation": 1,
-         "direction": "receive",
-         "format": {"sampleRate": 16000, "channels": 1, "frameMs": 20}
-       },
-       {
-         "media": "video",
-         "id": 65538,
-         "generation": 1,
-         "direction": "receive",
-         "format": {
-           "codec": "jpeg",
-           "mode": "transcoded",
-           "maxWidth": 640,
-           "maxHeight": 480,
-           "maxFps": 15
-         },
-         "active": true
-       }
-     ]
+     "receiveTracks": []
    }
    ```
 
-4. Start each outgoing track you intend to send, then send binary `WXCM` frames:
+   Video calls also list video tracks. Check `directVideo` or `conferenceVideo`
+   before you advertise video codecs.
+
+4. Start each outgoing track before you send its frames, then send binary frames:
 
    ```json
    {"type": "track.start", "trackId": 1, "generation": 1}
    ```
 
-   Receiving audio or video does not require starting an outgoing track.
+   Receiving does not need `track.start`.
 
 ## Binary `WXCM` v3 frame layout
 
-Every binary WebSocket message starts with a 36-byte big-endian header (PCM16
-samples inside the payload remain little-endian):
+Every binary message starts with a 36-byte big-endian header. PCM16 samples in
+the payload stay little-endian.
 
 | Offset | Size | Field | Meaning |
 | ---: | ---: | --- | --- |
@@ -124,25 +86,17 @@ samples inside the payload remain little-endian):
 | `32` | 4 | `payloadLength` | Byte length of `payload` (must equal remaining frame length) |
 | `36` | *N* | `payload` | Raw PCM16LE samples, Annex-B H.265/H.264 access unit, or standalone JPEG |
 
-| Property | Current value |
+| Property | Limit |
 | --- | --- |
-| Audio encoding | PCM16 little-endian, 16,000 Hz mono, 20 ms daemon frames (640 bytes) |
-| Max audio payload | 65,536 bytes (whole samples) |
-| Outgoing audio queue | Eight seconds (256,000 bytes); see [Pace outgoing audio](#pace-outgoing-audio) |
-| Max video payload | 512 KiB per frame (`524,288` bytes) |
-| Max WebSocket frame | `524,324` bytes (`36` + `512 KiB`) |
-| Video codec negotiation | Pass-through first when client and wire codec match; FFmpeg transcoding fallback otherwise |
-
-Audio chunks need not match 20 ms codec frame boundaries; the daemon combines
-smaller chunks and splits larger ones.
+| Audio | PCM16 little-endian, 16,000 Hz mono, 20 ms daemon frames (640 bytes) |
+| Maximum audio payload | 65,536 bytes |
+| Outgoing audio queue | Eight seconds (256,000 bytes). See [Pace outgoing audio](#pace-outgoing-audio) |
+| Maximum video payload | 512 KiB (`524,288` bytes) per frame |
+| Maximum WebSocket frame | `524,324` bytes (`36` + 512 KiB) |
 
 ## Pace outgoing audio
 
-The daemon plays outgoing audio in real time and queues up to eight seconds of
-it. That covers network jitter, not a whole reply: text-to-speech often produces
-audio several times faster than it plays. A chunk that does not fit in the queue
-ends the call. The daemon sends this on the media socket, then closes both
-sockets:
+The daemon plays outgoing audio in real time and queues up to eight seconds of it. That covers network jitter, not a whole reply: text-to-speech often produces audio several times faster than it plays. A chunk that doesn't fit ends the call. The daemon sends this on the media socket, then closes both sockets:
 
 ```json
 {"type": "call.error", "code": "capacity"}
@@ -153,104 +107,71 @@ To play a reply of any length:
 1. Keep the reply in your own buffer.
 2. Send the first chunk as soon as you have it.
 3. Send the rest as it plays, staying a few hundred milliseconds ahead.
-4. To interrupt it, empty your buffer and send `call.clear_audio`. Then start the
-   [new generation](#mute-camera-toggle-and-interrupt) before sending new audio.
+4. To interrupt, empty your buffer and send `call.clear_audio`. Then start the [new generation](#mute-camera-toggle-and-interrupt) before sending new audio.
 
-The daemon does not report what it has played. Your own pacing tells you how
-much of an interrupted reply the other person heard.
+The daemon doesn't report what it has played, so your own pacing tells you how much of an interrupted reply the other person heard.
 
 ## Receive tracks and video keyframes
 
-With `conferenceAudio` or `conferenceVideo` available, a conference has
-independent receive tracks per participant. The daemon does not mix audio
-tracks. Each track carries an optional `participantId` linking it to the roster.
-Sources can appear or disappear during a call via `track.added`, `track.updated`
-and `track.removed` JSON messages on both sockets. Apply the media socket's
-ordered events to its binary frames: additions precede a source's frames, and
-removal stops delivery for that generation.
+A conference has one receive track per participant, with a `participantId` that
+links it to the roster. Tracks come and go through `track.added` and
+`track.removed` on both sockets. Apply those events in order to the binary frames.
 
-To request a fresh keyframe on a remote receive video track (for example after a
-local decoder reset), send on the media socket:
+To ask the remote sender for a fresh keyframe, for example after your decoder
+resets, send this on the media socket:
 
 ```json
 {"type": "video.request_keyframe", "trackId": 65538}
 ```
 
+When a remote peer asks for a keyframe from your camera, the daemon sends
+`video.keyframe_requested` on the media socket with the `trackId` and
+`generation`.
+
 ### Stop watching
 
-Watching is on when a call connects. After
-[`call.watch`](/api/calls/#audio-and-video-controls) turns it off, the daemon
-neither decodes nor delivers new video; a few frames already on their way may
-still arrive. Audio, your camera and the track list
-stay as they are.
+Watching is on when a call connects. After [`call.watch`](/api/calls/#video-controls) turns it off, the daemon neither decodes nor delivers new video; a few frames already on their way may still arrive. Audio, your camera and the track list stay as they are.
 
 | Call | What is asked of the other side while you don't watch |
 | --- | --- |
-| Direct | A lower bitrate: about 30% lower in our tests. The other side keeps sending |
-| Conference | The daemon unsubscribes from each participant you don't watch. The server may still send it their video; in a two-person test it did |
+| Direct | A lower bitrate, about 30% lower in our tests. The other side keeps sending |
+| Conference | The daemon unsubscribes from each participant you don't watch. The server may still send their video; in a two-person test it did |
 
-Turning watching on again asks for a full picture. Until it arrives, no new
-frame is delivered.
-
-When the remote peer requests a keyframe from your outgoing camera stream, the
-daemon emits on the media socket:
-
-```json
-{"type": "video.keyframe_requested", "callId": "example-call", "trackId": 65537, "generation": 1}
-```
+Turning watching on again asks for a full picture. Until it arrives, no new frame is delivered.
 
 ## Mute, camera toggle and interrupt
 
-Send `call.mute`, `call.camera`, `call.clear_audio` or (on protocol version 4)
-`call.clear_video` through the control socket. Changing mute or clearing audio
-emits `track.updated` with the audio send track's new generation; toggling the
-camera or clearing video emits `track.updated` with the video send track's new
-generation and `active` flag (`call.clear_video` keeps `active` unchanged and
-emits `video.keyframe_requested` on the media socket):
+`call.mute`, `call.camera`, `call.clear_audio` and (on protocol version 4) `call.clear_video` go on the control socket. Each one that succeeds starts a new send generation and emits `track.updated`. `call.clear_video` keeps `active` unchanged and also sends `video.keyframe_requested` on the media socket:
 
 ```json
 {
   "type": "track.updated",
-  "callId": "example-call",
+  "callId": "CALL_ID",
   "track": {
     "media": "video",
     "id": 65537,
     "generation": 2,
     "direction": "send",
-    "format": {
-      "codec": "h265",
-      "mode": "passthrough",
-      "maxWidth": 640,
-      "maxHeight": 480,
-      "maxFps": 15
-    },
+    "format": {"codec": "h265", "mode": "passthrough", "maxWidth": 640, "maxHeight": 480, "maxFps": 15},
     "active": false
   }
 }
 ```
 
-Stop the old producer, send `track.start` for the new generation when active,
-then send fresh `WXCM` frames. Old-generation frames are discarded; future or
-unknown track IDs are rejected.
+To resume after a change, stop the old producer, send `track.start` for the new
+generation if `active` is true, and then send fresh frames. The daemon discards
+frames from older generations and rejects unknown track IDs.
 
-## Good to know
-
-- Omitting `supportedProtocolVersions` means version 1. This daemon supports
-  versions 3 and 4 and returns `protocol.error` before closing with code 1002
-  when none overlap. An empty, null or malformed list is invalid.
-- Check that `hello.protocolVersion` is `4` before sending `call.clear_video`
-  or `mediaSync` on `media.attach`. Older v3 daemons close the socket on
-  unknown commands or fields.
-- Send `call.watch` only to a daemon of version 3.6.0 or newer. Older daemons
-  close the control socket when they get a command they don't know, which ends
-  the call.
-- Check `directVideo` / `conferenceVideo` and `videoCapabilities` before
-  advertising video codecs in `call.ready`. Screen sharing and
-  direct-to-conference promotion are unavailable. Native calls currently have a
-  20-minute safety limit.
-- Video rotation flags (`0x000c` mask) convey clockwise display rotation so
-  receivers can rotate decoded frames without restarting the daemon's video
-  decoder.
-- Audio and video queue overruns keep recent incoming frames. A slow control
-  consumer closes its connection. Losing the owning control connection starts
-  call cleanup.
+<Aside title="Good to know">
+- Check that `hello.protocolVersion` is `4` before you send `call.clear_video` or `mediaSync`. A version 3 daemon closes the socket on commands or fields it doesn't know.
+- The rotation bits in `flags` tell the receiver how to turn a decoded frame, so
+  the decoder does not need a restart.
+- When audio or video arrives faster than you read it, the daemon keeps the most
+  recent incoming frames. A slow control consumer is disconnected.
+- Losing the owning control connection starts call cleanup.
+- Ignore any message `type` you don't recognize on the media socket, as on the
+  control socket.
+- The daemon handles media encryption. It tolerates a peer reusing a receive
+  nonce, filters the duplicate packets, and starts a new key generation when an
+  outgoing counter runs out. Your frames are unaffected; you never handle keys.
+</Aside>

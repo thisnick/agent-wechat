@@ -83,7 +83,7 @@ wx messages list CHAT_ID --limit 20
 wx messages media CHAT_ID MESSAGE_ID --output ./saved-image.jpg
 ```
 
-See [CLI examples](https://thisnick.github.io/agent-wechat/use/cli/),
+See [CLI examples](https://thisnick.github.io/agent-wechat/use/read/) and [sending](https://thisnick.github.io/agent-wechat/use/send/),
 [API documentation](https://thisnick.github.io/agent-wechat/api/overview/), and
 [hosting options](https://thisnick.github.io/agent-wechat/start/run/).
 
