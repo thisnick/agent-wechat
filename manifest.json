@@ -1,0 +1,26 @@
+[
+  {
+    "name": "group-member-contact-ui",
+    "description": "Group Add members lists only saved contacts, and clicking group members opens their contact cards.",
+    "viewport": "desktop",
+    "seconds": 17,
+    "chapters": [
+      {
+        "title": "Add members",
+        "at": 0.713
+      },
+      {
+        "title": "Member contact cards",
+        "at": 5.892
+      }
+    ],
+    "width": 720,
+    "files": {
+      "preview": "group-member-contact-ui.gif",
+      "mp4": "group-member-contact-ui.mp4",
+      "frames": "group-member-contact-ui-frames.png"
+    },
+    "commit": "cf384d58ca0a1a78e4a2d92f0af43ad53a4f7a0f",
+    "run": "https://github.com/thisnick/agent-wechat/actions/runs/46966753187"
+  }
+]
