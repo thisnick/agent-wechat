@@ -1,5 +1,4 @@
 .contact-card-picker {
-  position: relative;
   display: inline-flex;
 }
 .composer:has(.contact-card-tray) {
@@ -8,9 +7,9 @@
 .contact-card-tray {
   position: absolute;
   z-index: 30;
-  bottom: calc(100% + 12px);
+  bottom: calc(100% + 8px);
   left: 0;
-  width: min(360px, calc(100vw - 36px));
+  width: min(360px, 100%);
   background: var(--surface, #fff);
   color: var(--ink, #23312d);
   border: 1px solid var(--line, #dbe4df);

@@ -2491,7 +2491,6 @@ function Chats({
                       <div className="composer-bottom">
                         <div className="composer-tools" role="group" aria-label={t("main.messageActions")}>
                           {state.account && state.capabilities.stickers===true && <StickerPicker key={`sticker:${JSON.stringify([state.account, state.selected])}`} connection={connection} account={state.account} enabled={active && !!state.selected && !stickerDraft?.busy} stage={draft => { putSticker(draftKey, draft); focusMessage(); }} />}
-                          {state.account && state.capabilities.contactCardSend===true && <ContactCardPicker key={`contact-card:${JSON.stringify([state.account, state.selected])}`} connection={connection} account={state.account} enabled={active && !!state.selected && !contactCardDraft?.busy} stage={draft => { putContactCard(draftKey, draft); focusMessage(); }} />}
                           {state.account && <AttachmentPicker key={`attachment:${JSON.stringify([state.account, state.selected])}`} connection={connection} account={state.account} threadId={state.selected}
                             composerRef={composerInput} mediaKinds={Array.isArray(state.capabilities.mediaKinds) ? state.capabilities.mediaKinds : []}
                             capabilities={state.capabilities}
@@ -2500,6 +2499,7 @@ function Chats({
                           <Button icon="mention" label={t("main.mentionSomeone")}
                             title={!state.selected?.endsWith("@chatroom") ? t("main.mentionsAvailableGroupChats") : !inlineCapable ? t("main.updateHubUseInlineMentions") : t("main.mentionSomeone")}
                             disabled={!inlineCapable || !active} onClick={() => setMentionOpen(value => value + 1)} />
+                          {state.account && state.capabilities.contactCardSend===true && <ContactCardPicker key={`contact-card:${JSON.stringify([state.account, state.selected])}`} connection={connection} account={state.account} enabled={active && !!state.selected && !contactCardDraft?.busy} stage={draft => { putContactCard(draftKey, draft); focusMessage(); }} />}
                         </div>
                         {simulator && <span className="composer-hint">{t("main.messagesStaySimulator")}</span>}
                         <ComposerHelp label={t("main.keyboardShortcuts")}><span><kbd>Enter</kbd> {t("main.send")}</span><span><kbd>Shift</kbd> + <kbd>Enter</kbd> {t("main.newLine")}</span></ComposerHelp>
