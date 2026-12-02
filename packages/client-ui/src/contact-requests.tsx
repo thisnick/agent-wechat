@@ -19,6 +19,7 @@ import { MessageCardAvatar } from "./message-summary.tsx";
 import { contactCardLabel } from "./message-summary-text.ts";
 import {
   contactToCardSummary,
+  isOfficialAccountContact,
   isShareableContactId,
   type ContactCardSummary,
   type ShareCardTarget,
@@ -418,6 +419,7 @@ export function OmniSearch({
   const activate = (h: Hit) => {
     if (h.discovery) review({ discovery: h.discovery });
     else if (h.request && !h.request.isContact) review({ request: h.request });
+    else if (h.kind === "otherPeople") details(h);
     else {
       close();
       open(h.thread ?? h.id, h.kind === "messages" ? h.id : undefined);
@@ -480,16 +482,18 @@ export function OmniSearch({
                     !h.discovery &&
                     (!h.request || h.request.isContact) ? (
                       <span className="omni-result-actions">
-                        <button
-                          className="omni-action"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            activate(h);
-                          }}
-                        >
-                          <Icon name="chat" />
-                          {t("contactsUi.message")}
-                        </button>
+                        {h.kind === "contacts" && (
+                          <button
+                            className="omni-action"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              activate(h);
+                            }}
+                          >
+                            <Icon name="chat" />
+                            {t("contactsUi.message")}
+                          </button>
+                        )}
                         <button
                           className="omni-action"
                           aria-label={t("contactsUi.detailsFor", {
@@ -854,7 +858,15 @@ export function ContactDetailDialog({
       }
       return null;
     }
-    const shareContactId = contact?.id ?? friendId;
+    const shareContactId =
+      friendId ??
+      (contact?.id &&
+      isOfficialAccountContact({
+        id: contact.id,
+        classification: savedContact?.classification,
+      })
+        ? contact.id
+        : null);
     if (shareContactId && isShareableContactId(shareContactId)) {
       return {
         summary: contactToCardSummary(
@@ -1311,17 +1323,6 @@ export function ContactDetailDialog({
       )}
       {error && <p role="alert">{error}</p>}
       <div className="contact-request-actions">
-        {(friendId || contact?.id) && open && (
-          <button
-            onClick={() => {
-              closeCard();
-              open(friendId ?? contact!.id);
-            }}
-          >
-            <Icon name="chat" />
-            {t("contactsUi.message")}
-          </button>
-        )}
         {shareTarget && onShareCard && (
           <button
             type="button"
@@ -1344,6 +1345,28 @@ export function ContactDetailDialog({
             {t("contactsUi.cancel")}
           </button>
         )}
+        {receipt && retryOriginal && (
+          <button disabled={busy} onClick={() => void submit(receipt)}>
+            {t("contactsUi.retryOriginal")}
+          </button>
+        )}
+        {receipt && (
+          <button disabled={busy} onClick={() => void check()}>
+            {t("contactsUi.checkStatus")}
+          </button>
+        )}
+        {friendId && open && (
+          <button
+            className="contact-primary-action"
+            onClick={() => {
+              closeCard();
+              open(friendId);
+            }}
+          >
+            <Icon name="chat" />
+            {t("contactsUi.message")}
+          </button>
+        )}
         {cardRecipientRef && !cardAddExpanded && !receipt && (
           <button
             type="button"
@@ -1357,17 +1380,8 @@ export function ContactDetailDialog({
         )}
         {contact && !friendId && !receipt && (
           <button className="contact-primary-action" disabled={busy} onClick={() => void findForRequest()}>
+            <Icon name="user-plus" />
             {t("contactsUi.addContact")}
-          </button>
-        )}
-        {receipt && retryOriginal && (
-          <button disabled={busy} onClick={() => void submit(receipt)}>
-            {t("contactsUi.retryOriginal")}
-          </button>
-        )}
-        {receipt && (
-          <button disabled={busy} onClick={() => void check()}>
-            {t("contactsUi.checkStatus")}
           </button>
         )}
         {!receipt &&

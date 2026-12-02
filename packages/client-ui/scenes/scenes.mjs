@@ -967,11 +967,14 @@ export const scenes = [
       const nonContact = otherPeople.locator("[cmdk-item]").filter({ hasText: "Mei Rivera" });
       await expect(unknown).toContainText("From local history");
       await expect(nonContact).toContainText("Not friends yet");
-      await expect(unknown.getByRole("button", { name: "Message", exact: true })).toBeVisible();
+      await expect(unknown.getByRole("button", { name: "Message", exact: true })).toHaveCount(0);
+      await expect(nonContact.getByRole("button", { name: "Message", exact: true })).toHaveCount(0);
       expect(new Set(reads.map(url => url.searchParams.get("relation")))).toEqual(new Set(["friend", "non_contact", "unknown"]));
       await unknown.getByRole("button", { name: "Details for Mei Chen", exact: true }).click();
       const cachedCard = page.getByRole("dialog", { name: "Contact details" });
       await expect(cachedCard.getByRole("button", { name: "Add contact", exact: true })).toBeVisible();
+      await expect(cachedCard.getByRole("button", { name: "Message", exact: true })).toHaveCount(0);
+      await expect(cachedCard.getByRole("button", { name: "Share card…", exact: true })).toHaveCount(0);
       await expect(cachedCard.getByRole("radio")).toHaveCount(0);
       await cachedCard.getByRole("button", { name: "Close", exact: true }).click();
       await expect(otherPeople).toBeVisible();
@@ -1025,7 +1028,8 @@ export const scenes = [
       if (name === "non-contact") await expect(card.locator(".contact-detail-identity p")).toHaveText("Not friends yet");
       await expect(card.getByRole("radio")).toHaveCount(0);
       await expect(card.getByRole("button", { name: "Remove contact", exact: true })).toHaveCount(0);
-      await expect(card.getByRole("button", { name: "Message", exact: true })).toBeVisible();
+      await expect(card.getByRole("button", { name: "Message", exact: true })).toHaveCount(0);
+      await expect(card.getByRole("button", { name: "Share card…", exact: true })).toHaveCount(0);
       await expect(card.getByRole("button", { name: "Add contact", exact: true })).toBeVisible();
       if (name === "unknown-contact-add") {
         await card.getByRole("button", { name: "Add contact", exact: true }).click();
