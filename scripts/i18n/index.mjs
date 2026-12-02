@@ -278,8 +278,10 @@ async function docsLocaleMap() {
 
 /** The docs pages, including the generated reference pages, which may not be on disk yet. */
 async function readDocsWithGenerated(list, read) {
-  const { generatePages } = await import(pathToFileURL(join(root, 'docs/scripts/generate-reference.mjs')).href);
-  return { ...readDocs(list, read), ...generatePages() };
+  const { generatePages, isGenerated } = await import(pathToFileURL(join(root, 'docs/scripts/generate-reference.mjs')).href);
+  // Ignore generated pages left on disk by an earlier build; use freshly generated ones.
+  const onDisk = Object.entries(readDocs(list, read)).filter(([path]) => !isGenerated(path));
+  return { ...Object.fromEntries(onDisk), ...generatePages() };
 }
 
 function readDocs(list, read) {

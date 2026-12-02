@@ -6,6 +6,7 @@ on:
     paths:
       - 'docs/**'
       - 'interfaces/**'
+      - 'packages/native-client-rust/crates/*/Cargo.toml'
       - '.node-version'
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'

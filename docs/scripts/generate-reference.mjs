@@ -102,7 +102,7 @@ function cliPages() {
   const groups = [...commands.keys()].filter(name => name.split(' ').length === 2);
   const optionRows = options => options
     .sort((a, b) => (a.option.startsWith('<') === b.option.startsWith('<') ? 0 : a.option.startsWith('<') ? -1 : 1))
-    .map(({ option, attrs, doc }) => [code(option), text(attrs.replace(/\bglobal\b,?\s*/, '').replace(/^-$/, '')), text(doc)]);
+    .map(({ option, attrs, doc }) => [code(option), text(attrs.split(', ').filter(attr => attr !== 'global' && attr !== '-').join(', ')), text(doc)]);
 
   const global = commands.get('wx')?.options ?? [];
   pages['reference/cli.mdx'] = page({
@@ -112,8 +112,8 @@ function cliPages() {
     body: `## Command groups
 
 ${table(['Command', 'What it does'], groups.map(name => {
-      const leaf = [...commands.keys()].some(other => other.startsWith(`${name} `));
-      return [leaf ? `[${code(name)}](/reference/cli/${name.split(' ')[1]}/)` : code(name), text(commands.get(name).help)];
+      const hasPage = commands.get(name).options.length || [...commands.keys()].some(other => other.startsWith(`${name} `));
+      return [hasPage ? `[${code(name)}](/reference/cli/${name.split(' ')[1]}/)` : code(name), text(commands.get(name).help)];
     }))}
 ## Flags for every command
 
@@ -214,21 +214,35 @@ ${table(['Resource', 'Routes', 'What it covers'], [...byTag.values()].map(tag =>
   for (const tag of byTag.values()) {
     const types = new Set();
     const sections = tag.operations.map(({ path, method, op }) => {
-      const scopes = (op.security ?? []).flatMap(entry => Object.values(entry).flat());
+      const security = op.security ?? api.security ?? [];
+      const scopes = security.flatMap(entry => Object.values(entry).flat());
       const params = (op.parameters ?? []).flatMap(param => {
         const schema = param.schema?.$ref ? schemas[refName(param.schema.$ref)] : param.schema;
         if (param.in === 'query' && schema?.properties && param.explode)
           return Object.entries(schema.properties).map(([name, value]) => ({ name, in: 'query', schema: value, description: value.description }));
         return [{ name: param.name, in: param.in, schema: param.schema, description: param.description, required: param.required }];
       });
+      const bodyContent = Object.entries(op.requestBody?.content ?? {});
       const body = op.requestBody?.content?.['application/json']?.schema;
-      const response = op.responses?.['200']?.content?.['application/json']?.schema ?? op.responses?.['201']?.content?.['application/json']?.schema;
+      // The first success response with a JSON body (200, 201 or 202).
+      const success = Object.entries(op.responses ?? {}).filter(([status]) => /^2\d\d$/.test(status)).sort(([a], [b]) => a.localeCompare(b))
+        .map(([, value]) => value?.content?.['application/json']).find(Boolean);
+      const response = success?.schema;
       for (const schema of [body, response, ...params.map(p => p.schema)]) for (const name of refsIn(schema)) types.add(name);
       const lines = [`## ${method} \`${path}\``, '', text(op.summary)];
-      lines.push('', `Scope: ${scopes.length ? scopes.map(code).join(', ') : 'none (no token needed)'}`);
+      lines.push('', `Scope: ${scopes.length ? scopes.map(code).join(', ') : security.length ? 'any valid token' : 'none (no token needed)'}`);
       if (params.length) lines.push('', table(['Parameter', 'In', 'Type', 'Description'], params.map(p => [code(p.name) + (p.required ? ' (required)' : ''), p.in, typeCell(p.schema), text(p.description)])));
       if (body) lines.push('', `Request body: ${typeCell(body)}`);
-      const untyped = op.responses?.['200']?.content?.['application/json']?.['x-agent-wechat-untyped'];
+      else if (bodyContent.length) {
+        lines.push('', `Request body: ${bodyContent.map(([type]) => code(type)).join(' or ')}`);
+        for (const [, value] of bodyContent) {
+          const required = new Set(value?.schema?.required ?? []);
+          const fields = Object.entries(value?.schema?.properties ?? {});
+          if (fields.length) lines.push('', table(['Field', 'Type', 'Description'], fields.map(([field, schema]) => [code(field) + (required.has(field) ? ' (required)' : ''), typeCell(schema), text(schema.description)])));
+        }
+      }
+      for (const [, value] of bodyContent) for (const name of refsIn(value?.schema)) types.add(name);
+      const untyped = success?.['x-agent-wechat-untyped'];
       if (response && !untyped) lines.push('', `Response: ${typeCell(response)}`);
       return lines.join('\n');
     });
