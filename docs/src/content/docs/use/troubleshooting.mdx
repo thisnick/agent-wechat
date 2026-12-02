@@ -1,0 +1,85 @@
+---
+title: Troubleshooting
+description: Fixes for common install, login, profile, media and OpenClaw problems.
+---
+
+Start with `wx daemon doctor` if the daemon won't start or you aren't sure which local daemon owns a data folder, or `wx accounts status` if it is running and you want to check login and connection state.
+
+## Install
+
+**`wx` says no native runtime is installed.** The npm package couldn't fetch the binary, or install scripts were skipped. Run `wx-native-install`, or with pnpm, `pnpm approve-builds -g`. On Linux, check glibc is 2.36 or newer (`ldd --version`).
+
+## Starting the daemon
+
+Run `wx daemon doctor` on the machine that holds the data folder. When the daemon is stopped, it reads files only: it never opens a database for writing, never takes `owner.lock`, never starts a daemon and never contacts WeChat.
+
+```bash
+wx daemon doctor
+```
+
+```text
+Target: /home/you/.local/share/agent-wechat (chosen from: default)
+Listen: http://127.0.0.1:6174  State: stopped (read-only check)
+
+Status  Check            Summary
+OK      server_config    Using default server settings
+OK      data_dir         Data folder is owned by UID 1000 with mode 0700
+OK      sqlite.registry  registry.sqlite OK (schema v4/4, 36.0 KiB)
+OK      disk.space       42.3 GiB free of 100.0 GiB
+OK      media_tools      FFmpeg and FFprobe available
+
+For daemons running in Docker, run `docker exec <container> wx daemon doctor`.
+```
+
+| Flag | What it does |
+| --- | --- |
+| `--all` | Run the full check list on every local daemon data folder (`wx daemon`, systemd, desktop hub and running `wx serve` processes). |
+| `--fix` | Apply only safe cleanup, such as removing a leftover `daemon/process.json` for a dead process. Never changes, moves or deletes database files. |
+| `--json` | Print the target, `checks[]`, `others[]` and any redacted bug report as JSON. |
+
+Use `--data-dir PATH` or `--server-config FILE` to check a non-default folder. For a daemon in Docker, run `docker exec <container> wx daemon doctor`.
+
+**Address already in use.** Another daemon is already running, perhaps under `wx daemon`, systemd, Docker or OpenClaw managed mode. Run `wx daemon doctor` to see which process holds the port, then stop that one or connect to it instead. Don't kill a process you don't recognize just because it holds the port.
+
+**Old `serverUrl` or `backend` settings are rejected.** You're using a 0.x configuration. See [Migrate from the old container](/use/migrate/).
+
+**"cannot open … database WAL …; existing files preserved".** One of the daemon's own databases doesn't match its log (the `-wal` file beside it), or its `-shm` index file is unrecognized. This usually follows a sudden stop of the computer, VM or WSL, or a full disk. Run `wx daemon doctor` to inspect the files without modifying them. The daemon repairs the common cases itself — including an out-of-date index or a 3-byte `-shm` left by an interrupted start — and keeps a copy of the original files in a `.sqlite-recovery-…` folder beside the database. It also starts normally, without a copy, when another SQLite program emptied the `-wal` after saving all its changes into the database. If it still refuses to start:
+
+1. Stop the daemon.
+2. Copy the database named in the message, with its `-wal` and `-shm` files, somewhere safe.
+3. If the message says `commits from a newer log generation`, `index exceeds log` or `published frame is not a verified commit`, the log is missing the latest changes. To start without them, move the `-shm` file out of the folder and start the daemon. It checks the log again before using it.
+4. For any other message, the log or index file is damaged or unrecognized. Restore the data directory from a backup, or [open an issue](https://github.com/thisnick/agent-wechat/issues) with the redacted bug report that `wx daemon doctor` prints.
+
+## Login
+
+**"Account mismatch" or a database won't unlock.** You logged in with a different WeChat account from the one the profile belongs to. Log in with the profile's own account. A new QR code won't get around this.
+
+**The QR code expired.** Run `wx auth login` again for a fresh one.
+
+**Phone approval stalls.** Some approvals need the phone to reach the daemon over the local network. Put both on the same network, and check the firewall and Wi-Fi client isolation.
+
+**`wx` says login is needed after a restart.** The saved session was rejected by WeChat. Run `wx auth login`; usually you only need to approve on your phone.
+
+**Signing in to an existing account fails at once, with no QR code.** WeChat refused the saved sign-in, and trying again repeats it. In the desktop app, choose **Sign in with a QR code instead**. From the CLI, run `wx --account ACCOUNT_ID auth login --force-qr`. Both keep the same account and its chats. Don't use **Add WeChat account** for this: it creates a new, empty account. If you report the problem, include the **Details** line from the sign-in screen, or the `service` and `serviceCode` that `wx auth login` prints.
+
+## Profile
+
+**"Unsupported schema".** The profile's database layout isn't one the daemon knows how to write. Keep the profile as it is, don't open WeChat on it, and check for a newer `wx`.
+
+**Permission denied on the profile.** The user running the daemon (UID 10001 in Docker) needs read and write access to the profile folders.
+
+## Media and sends
+
+**Media stays `pending`.** The download is still running; check later with `wx jobs get JOB_ID`. `expired` means WeChat no longer has the file, and no retry will fix it.
+
+**A send says `needs_review`.** WeChat may or may not have received it. Check the chat on your phone before sending again. See [Sends and recovery](/how-it-works/sends/).
+
+## OpenClaw
+
+**The agent never replies.** Check `dmPolicy` / `groupPolicy` (both default to `disabled`), that the sender is in `allowFrom`, and in groups, that they @mentioned you. Then check the Gateway log for token errors.
+
+**Messages stay unread.** That's expected for ignored messages and with `readPolicy: "never"`. With `on_model_dispatch`, see [strict mode](/openclaw/read-receipts/#strict-mode).
+
+## Reporting a bug
+
+Include `wx --json version`, `wx accounts status`, and what you ran. Remove tokens, phone numbers and message content first. [Open an issue](https://github.com/thisnick/agent-wechat/issues).

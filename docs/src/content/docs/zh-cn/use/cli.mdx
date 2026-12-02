@@ -1,7 +1,7 @@
 ---
 title: CLI 常用命令
 description: 用于读取会话、收发消息与媒体附件、编写自动化脚本的常用 wx 命令。
-sourceHash: "85089adc4167"
+sourceHash: "853b1b4a5c3d"
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -72,7 +72,7 @@ wx messages send CHAT_ID --share https://example.com/post --title "值得一读"
 
 对于群聊中的引用回复，可以在同一命令中添加 `--mention 成员ID` 或 `--mention-all`。
 
-需要 `read` 和 `send` 权限，且原消息必须存在于当前会话的本地记录中。参见 [API 与 SDK 示例](/use/api/#send)。
+需要 `read` 和 `send` 权限，且原消息必须存在于当前会话的本地记录中。参见 [API 与 SDK 示例](/api/overview/#send)。
 
 | 原消息类型 | 是否支持被引用 |
 | --- | --- |

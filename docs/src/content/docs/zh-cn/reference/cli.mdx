@@ -1,7 +1,7 @@
 ---
 title: CLI 命令参考
 description: wx 命令分组、全局标志与退出状态码。
-sourceHash: "bd357d866261"
+sourceHash: "9e2643684c9e"
 ---
 
 执行 `wx --help` 可查看顶级命令分组，`wx accounts --help` 查看某个命令组的子命令，或者 `wx accounts select --help` 查看具体操作参数。帮助信息按字母顺序排列并详细解释功能。所有命令默认输出易读的文本结果，添加 `--json` 可获得便于脚本解析的机器可读 JSON 输出。
@@ -19,7 +19,7 @@ sourceHash: "bd357d866261"
 | `wx contacts` | 联系人：`list`、`find TEXT`、`get ID`、`lookup ID...`、`refresh ID`、`sync`、`avatar ID` |
 | `wx groups` | 群组操作：`list`、`get ID`、`lookup ID [--version N]`、`members list/get/refresh/add/remove`、`create MEMBERS...`、`rename ID NAME`、`leave ID`、`my-name ID NAME`、`clear-announcement ID`、`refresh ID`、`sync` |
 | `wx events` | 事件流：`watch [--cursor-file F]`、`list`、`ack --consumer NAME --through CURSOR` |
-| `wx calls` | [实时通话](/reference/calls/)：`status`、`monitor [--json]`、`dial 联系人`、`answer [CALL_ID]` |
+| `wx calls` | [实时通话](/use/calls/)：`status`、`monitor [--json]`、`dial 联系人`、`answer [CALL_ID]` |
 | `wx jobs` | 后台任务：`get ID`、`cancel ID`、`retry ID [--reuse-completed-upload]`、`repair-writeback` |
 | `wx operations` | 操作记录：`get ID` |
 | `wx sync` | 立即触发增量消息拉取同步 |

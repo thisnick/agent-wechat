@@ -1,7 +1,7 @@
 ---
 title: 配置参考
 description: Daemon 服务端配置、OpenClaw 通道设置与环境变量全览。
-sourceHash: 8b842d53c971
+sourceHash: "85bc24d073fd"
 ---
 
 ## Daemon 服务端配置 \{#daemon}
@@ -46,7 +46,7 @@ tlsKeyFile = "/srv/secrets/private-key.pem"
 | `dmPolicy`, `allowFrom` | `disabled` | [单聊控制策略](/openclaw/access/#direct-messages) |
 | `groupPolicy`, `groupAllowFrom`, `groups` | `disabled` | [群聊控制策略](/openclaw/access/#groups) |
 | `mediaMaxMb` | `50` | 附件大小上限 (MiB)，同时作用于拉取与外发源文件；外发时仍受 Daemon 各类型的硬性上限约束。参见[附件大小限制](/use/media/)。 |
-| `native.mode` | | `external`（外部模式）或 `managed`（托管模式）。参见[托管与外部模式](/openclaw/modes/)。 |
+| `native.mode` | | `external`（外部模式）或 `managed`（托管模式）。参见[托管与外部模式](/start/openclaw-modes/)。 |
 | `native.accountId` | | 账号 ID（通过 `wx accounts list` 获取） |
 | `native.endpoint` | | Daemon 服务 URL（仅用于外部模式） |
 | `native.executable`, `native.listen`, `native.dataDir`, `native.serverConfig` | | 仅用于托管模式的相关路径与参数 |

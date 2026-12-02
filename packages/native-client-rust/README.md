@@ -257,5 +257,5 @@ calling facade is not yet available. See its [README](crates/wechat-calls/README
 for feature selection, offline examples and integration limits. Registry
 publication starts with the release containing this change. Tagged Git/path
 dependencies remain usable.
-See the [Rust libraries reference](https://thisnick.github.io/agent-wechat/reference/rust-libraries/)
+See the [Rust libraries reference](https://thisnick.github.io/agent-wechat/api/rust/)
 for installation, examples and compatibility, and `RELEASING.md` for publication.

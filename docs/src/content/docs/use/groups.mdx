@@ -56,7 +56,7 @@ Use `wx groups` to manage ordinary groups and members, `wx chats mute/unmute` fo
 
 ## API and SDK
 
-[API group routes](/use/api/#routes) require `Idempotency-Key` and return HTTP 202 with an operation. Look it up with `GET /group-mutations/by-idempotency-key?key=...`. The SDK exposes `createGroup`, `renameGroup`, `leaveGroup`, `addGroupMembers`, `removeGroupMembers`, `setMyGroupName`, `clearGroupAnnouncement`, `setThreadMuted`, `groupMember` and `groupMutationByKey`.
+[API group routes](/api/overview/#routes) require `Idempotency-Key` and return HTTP 202 with an operation. Look it up with `GET /group-mutations/by-idempotency-key?key=...`. The SDK exposes `createGroup`, `renameGroup`, `leaveGroup`, `addGroupMembers`, `removeGroupMembers`, `setMyGroupName`, `clearGroupAnnouncement`, `setThreadMuted`, `groupMember` and `groupMutationByKey`.
 
 ```ts
 const op = await client.renameGroup(accountId, groupId, 'Book club', 'group-name-001');

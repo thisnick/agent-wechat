@@ -110,7 +110,7 @@ be combined with a quoted reply.
 2. Call `{"action":"start"}` and show the returned QR image. Scan it and approve on your phone.
 3. Call `{"action":"wait","timeoutMs":30000}` to check completion. The result includes the operation ID, state and `connected` status.
 
-Repeating `start` follows the current login. For a new login, `force: true` uses a QR instead of saved trust. `disconnect` keeps saved trust; `logout` logs out; `forget` with `confirm: true` removes local authentication but keeps history. The tool needs the `login` [token scope](/reference/tokens/).
+Repeating `start` follows the current login. For a new login, `force: true` uses a QR instead of saved trust. `disconnect` keeps saved trust; `logout` logs out; `forget` with `confirm: true` removes local authentication but keeps history. The tool needs the `login` [token scope](/api/tokens/).
 
 ## Group information for the owner
 
@@ -158,6 +158,6 @@ An agent with archive tools can read your whole WeChat account, whoever is talki
 - **None of these tools mark chats read** or move the inbound cursor.
 - **Sends and recalls** use a stable key, so a retry after a lost response never sends twice. An uncertain result comes back as `needs_review` rather than being retried.
 - With OpenClaw's compact tool catalog, history, search and message lookup are found through `tool_search`. `wechat_media` stays directly callable so images reach the model as images.
-- Tools need the matching [token scopes](/reference/tokens/): `read` for lookups, `media` for downloads, `send` for shares and recalls.
+- Tools need the matching [token scopes](/api/tokens/): `read` for lookups, `media` for downloads, `send` for shares and recalls.
 - **Contact tools with a CLI backend** need each person in their own direct-chat session (`session.dmScope` set to `per-peer`, `per-channel-peer` or `per-account-channel-peer`). With the default `main`, all direct chats share one session, so the plugin can't tell it is yours alone.
 </Aside>

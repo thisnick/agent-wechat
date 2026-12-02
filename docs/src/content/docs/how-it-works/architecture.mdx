@@ -30,7 +30,7 @@ flowchart LR
 
 **The daemon keeps its own data separately:** login credentials, queued sends and downloads, the event log, and anything the profile has no place for.
 
-**Every client uses the same HTTP API.** The CLI is a thin client for it. The OpenClaw plugin follows the event stream and calls the same routes, and so can any other agent plugin or app. See [HTTP API](/use/api/).
+**Every client uses the same HTTP API.** The CLI is a thin client for it. The OpenClaw plugin follows the event stream and calls the same routes, and so can any other agent plugin or app. See [HTTP API](/api/overview/).
 
 ## Inside the daemon
 
@@ -69,7 +69,7 @@ removes that account's entries. Membership and media availability are read from
 the profile and existing media records, not from this cache.
 
 See [Rust crate architecture](../rust-crates/) for packages and dependencies,
-and [Rust libraries](/reference/rust-libraries/) for direct library use.
+and [Rust libraries](/api/rust/) for direct library use.
 
 <Aside title="Good to know">
 - **One daemon can host several accounts**, each with its own worker, login and event log.

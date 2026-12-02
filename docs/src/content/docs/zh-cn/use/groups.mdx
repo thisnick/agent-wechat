@@ -1,7 +1,7 @@
 ---
 title: 管理群聊
 description: 查看群成员、创建与编辑群聊、调整群通知设置，以及发送与接收 @ 提醒。
-sourceHash: 681c86c42611
+sourceHash: "a0f8591315ec"
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -57,7 +57,7 @@ import { Aside } from '@astrojs/starlight/components';
 
 ## API 与 SDK \{#api-and-sdk}
 
-[群组相关 API 路由](/use/api/#routes)要求在请求头中传入 `Idempotency-Key`，并返回带有操作任务的 HTTP 202 响应。可通过 `GET /group-mutations/by-idempotency-key?key=...` 进行查询。TypeScript SDK 提供了 `createGroup`、`renameGroup`、`leaveGroup`、`addGroupMembers`、`removeGroupMembers`、`setMyGroupName`、`clearGroupAnnouncement`、`setThreadMuted`、`groupMember` 以及 `groupMutationByKey`。
+[群组相关 API 路由](/api/overview/#routes)要求在请求头中传入 `Idempotency-Key`，并返回带有操作任务的 HTTP 202 响应。可通过 `GET /group-mutations/by-idempotency-key?key=...` 进行查询。TypeScript SDK 提供了 `createGroup`、`renameGroup`、`leaveGroup`、`addGroupMembers`、`removeGroupMembers`、`setMyGroupName`、`clearGroupAnnouncement`、`setThreadMuted`、`groupMember` 以及 `groupMutationByKey`。
 
 ```ts
 const op = await client.renameGroup(accountId, groupId, '读书俱乐部', 'group-name-001');

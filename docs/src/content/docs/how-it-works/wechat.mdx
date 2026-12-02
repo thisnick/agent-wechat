@@ -34,7 +34,7 @@ sequenceDiagram
 2. The daemon asks for everything since its last **sync key**. WeChat returns a batch of changes and a new key.
 3. The raw batch is saved first, so nothing is lost if writing fails halfway.
 4. The changes are written to the profile: new messages, unread counts, contacts and groups.
-5. Only then does each new message become a `message.committed` event. Clients follow the [event stream](/use/api/#receive), fetch the message, and acknowledge how far they've read.
+5. Only then does each new message become a `message.committed` event. Clients follow the [event stream](/api/overview/#receive), fetch the message, and acknowledge how far they've read.
 
 If the push connection drops, the daemon polls instead until it's back (`incomingTransport` in `wx accounts status`). Anything that arrived while the daemon was offline comes in a catch-up batch when it reconnects. It's stored, but marked as catch-up so clients don't treat it as new.
 
@@ -71,7 +71,7 @@ Clients only see the HTTP API and events. Each decides what to do with a message
 
 - The **CLI** prints events (`wx events watch`) and lets you reply.
 - **OpenClaw** checks who sent it, downloads media, runs the agent, replies and marks the chat read. See [Who the bot answers](/openclaw/access/) and [Read receipts](/openclaw/read-receipts/).
-- **Your own code** can do the same through the [HTTP API](/use/api/).
+- **Your own code** can do the same through the [HTTP API](/api/overview/).
 
 <Aside title="Good to know">
 - **Changes the daemon can't apply are skipped, but kept.** Examples are status and system notices it has no support for, updates to your own profile, and message types such as contact cards. The daemon applies what it supports first: a chat-open or chat-exit notice still clears unread state. It keeps the rest, unapplied, in `control.sqlite`, sends an `account.control_observed` event with `projection: "skipped"`, and moves the sync checkpoint on.

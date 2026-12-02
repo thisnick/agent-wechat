@@ -1,7 +1,7 @@
 ---
 title: wx 与微信通信原理
 description: wx serve 与微信服务端之间的登录、同步接收、发送、多媒体和已读状态交互机制。
-sourceHash: "2745fed78a1e"
+sourceHash: "0b1aa87fc6d5"
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -35,7 +35,7 @@ sequenceDiagram
 2. Daemon 携带上一次保存的 **sync key** 向服务端发起增量拉取。微信返回变动批次以及新的 sync key。
 3. 原始下发的数据批次会首先完整落盘暂存，以防数据库写入中途异常导致数据丢包。
 4. 将变动完整写入本地 Profile：包含新消息、未读计数、联系人和群聊变动。
-5. 只有在本地完成提交写入后，才会将新消息封装为 `message.committed` 事件对外广播。客户端监听[事件流](/use/api/#receive)，拉取详情，并提交消费已读进度位点。
+5. 只有在本地完成提交写入后，才会将新消息封装为 `message.committed` 事件对外广播。客户端监听[事件流](/api/overview/#receive)，拉取详情，并提交消费已读进度位点。
 
 若长连接推送通道中断，Daemon 会改为轮询，直到连接恢复（参见 `wx accounts status` 中的 `incomingTransport`）。离线期间收到的消息会在重连时通过一个追赶批次取回。这些消息会被正常存储，但会标记为追赶（catch-up），以免客户端将其当作新消息处理。
 
@@ -72,7 +72,7 @@ sequenceDiagram
 
 - **CLI 命令行：** 监听并打印事件 (`wx events watch`)，支持交互式发送。
 - **OpenClaw：** 审查发送者权限、下载多媒体、交由大模型推理、执行回复并在完成后将会话标记为已读。参考[响应权限控制](/openclaw/access/)和[已读回执](/openclaw/read-receipts/)。
-- **自定义业务代码：** 通过 [HTTP API](/use/api/) 自由集成。
+- **自定义业务代码：** 通过 [HTTP API](/api/overview/) 自由集成。
 
 <Aside title="使用提示">
 - **无法应用的变更会被跳过，但会保留下来。** 例如 Daemon 不支持的状态和系统通知、对你自己 Profile 的更新，以及名片等消息类型。Daemon 会先应用它支持的部分：即使是打开或退出会话的通知，也仍会清除未读状态。其余未应用的内容保存在 `control.sqlite` 中，并发出一条 `projection: "skipped"` 的 `account.control_observed` 事件，然后同步检查点继续推进。

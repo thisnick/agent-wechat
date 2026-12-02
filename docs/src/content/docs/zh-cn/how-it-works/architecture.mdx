@@ -1,7 +1,7 @@
 ---
 title: 架构设计
 description: wx Daemon 如何与微信服务器通信、存储数据并为各客户端提供服务。
-sourceHash: 84bd081d65c8
+sourceHash: "e7f6dc50cd15"
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -31,7 +31,7 @@ flowchart LR
 
 **Daemon 独立保存自己的数据：** 登录凭据、排队中的发送与下载、事件日志，以及 Profile 中没有对应位置的数据。
 
-**所有客户端面向同一套 HTTP API。** CLI 仅仅是该 API 的轻量命令行封装。OpenClaw 插件通过监听 SSE 事件流并调用相同的 API 路由运行，任何第三方智能体插件或应用程序均可以此方式接入。参考 [HTTP API](/use/api/)。
+**所有客户端面向同一套 HTTP API。** CLI 仅仅是该 API 的轻量命令行封装。OpenClaw 插件通过监听 SSE 事件流并调用相同的 API 路由运行，任何第三方智能体插件或应用程序均可以此方式接入。参考 [HTTP API](/api/overview/)。
 
 ## Daemon 内部模块组成 \{#inside-the-daemon}
 
@@ -52,7 +52,7 @@ flowchart LR
 
 同一 Daemon 的所有客户端共享一个短期的表情元数据缓存。它在内存中最多保留 64 个目录、详情和说明响应，单个响应不超过 128 KiB，有效期 60 秒，并会合并对同一元数据的并发请求。重启后缓存清空。缓存条目按账号和已通过身份验证的会话分隔；登出会移除该账号的条目。成员关系与媒体可用性从 Profile 和已有的媒体记录中读取，而非来自此缓存。
 
-查看 [Rust Crate 架构](../rust-crates/) 了解各包划分与依赖关系，直接调用底层库请参考 [Rust 开发库](/reference/rust-libraries/)。
+查看 [Rust Crate 架构](../rust-crates/) 了解各包划分与依赖关系，直接调用底层库请参考 [Rust 开发库](/api/rust/)。
 
 <Aside title="使用提示">
 - **单个 Daemon 可同时托管多个账号**，每个账号具备独立的 Worker 进程、登录凭据和事件日志。
