@@ -20,6 +20,7 @@ import { ComposerHelp } from "./composer-help.tsx";
 import {
   contactDetailActions,
   contactChangeActions,
+  contactSearchTransition,
   restoreContactChange,
   defaultContactPrivacy,
   type ContactChange,
@@ -775,14 +776,8 @@ export function ContactDetailDialog({
         account, alias || contact.id, abort.signal,
       );
       if (abort.signal.aborted || connection.session.snapshot().account !== account) return;
-      if (
-        result.request &&
-        (result.request.actionable ||
-          result.request.isContact ||
-          !result.recipientRef)
-      )
-        review({ request: result.request });
-      else if (result.recipientRef) review({ discovery: result });
+      const next = contactSearchTransition(result);
+      if (next) review(next);
       else setError(t("contactsUi.requestUnavailable"));
     } catch (error) {
       if (!abort.signal.aborted) setError(error instanceof NativeApiError && error.code === "contact_discovery_rejected"

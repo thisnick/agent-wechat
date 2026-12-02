@@ -724,13 +724,22 @@ export const scenes = [
     target: (world) => ({ account: ACCOUNT.id, thread: world.group }),
     prepare: async ({ page }) => {
       const staleAlexRequest = { id: "fr_scene_alex", peerId: "sim_alex", displayName: "Alex Rivera", direction: "incoming", message: "Old expired request.", updatedAt: 1700000100, version: "scene-stale-v1", isContact: false, actionable: false, attention: false, state: "request_received", history: [{ serverId: "120", message: "Old expired request.", createdAt: 1700000100, direction: "incoming" }] };
+      const freshAlexRequest = { id: "fr_scene_alex_fresh", peerId: "sim_alex", displayName: "Alex Rivera", direction: "incoming", message: "New request from group.", updatedAt: 1700001500, version: "scene-fresh-v1", isContact: false, actionable: true, attention: true, state: "request_received", history: [{ serverId: "125", message: "New request from group.", createdAt: 1700001500, direction: "incoming" }] };
       const allRequests = [...requestSceneRows, staleAlexRequest];
       await page.route("**/v1/accounts/*/contact-requests*", route => route.request().method() === "GET" ? route.fulfill({ json: { items: allRequests, nextCursor: null, pendingIncomingCount: 1, sourceGeneration: "scene", coverage: {}, asOfEventCursor: "0" } }) : route.continue());
       const searchQueries = [];
       await page.route("**/v1/accounts/*/search/contacts", route => {
         const body = route.request().postDataJSON();
-        searchQueries.push(body?.query);
-        // Simulate a removed friendship / expired request where WeChat returns both the retained non-actionable request and a fresh recipientRef.
+        const attempt = searchQueries.push(body?.query);
+        if (attempt === 1) {
+          // Stale non-actionable request with no recipientRef keeps the requestUnavailable error.
+          return route.fulfill({ json: { displayName: body?.query ?? "alex.rivera", recipientRef: null, expiresAt: null, source: "wechat", request: staleAlexRequest, contactId: null } });
+        }
+        if (attempt === 2) {
+          // Newly arrived actionable request opens request review with Accept request.
+          return route.fulfill({ json: { displayName: body?.query ?? "alex.rivera", recipientRef: null, expiresAt: null, source: "wechat", request: freshAlexRequest, contactId: null } });
+        }
+        // Stale non-actionable request with a fresh recipientRef opens discovery so the user can send a new request.
         return route.fulfill({ json: { displayName: body?.query ?? "alex.rivera", recipientRef: "scene-alex-ref", expiresAt: 1700001400, source: "wechat", request: staleAlexRequest, contactId: null } });
       });
       // sim_alex is intentionally absent from /contacts to verify the member-metadata fallback (savedContact === undefined).
@@ -758,7 +767,7 @@ export const scenes = [
       await expect(details.getByRole("button", { name: "Add", exact: true })).toBeEnabled();
       await expect(details.locator("button.member-button").filter({ hasText: "(you)" })).toHaveCount(0);
 
-      // Uncached non-friend member with a stale non-actionable request opens the contact card with member metadata and lets Add contact proceed.
+      // Uncached non-friend member with a stale non-actionable request opens the contact card with member metadata.
       await details.getByRole("button", { name: "Details for Alex (guest)", exact: true }).click();
       const card = page.getByRole("dialog", { name: "Contact details" });
       await expect(card).toBeVisible();
@@ -768,10 +777,22 @@ export const scenes = [
       await expect(card.getByRole("button", { name: "Message", exact: true })).toBeVisible();
       await expect(card.getByRole("button", { name: "Add contact", exact: true })).toBeVisible();
       await expect(card.getByRole("radio")).toHaveCount(0);
+      // 1) Stale request without recipientRef stays on the card and shows requestUnavailable.
+      await card.getByRole("button", { name: "Add contact", exact: true }).click();
+      await expect(card.getByText("This result has no friend-request reference. Search again to try adding this person.")).toBeVisible();
+      // 2) Newly arrived actionable request switches to request review.
+      await card.getByRole("button", { name: "Add contact", exact: true }).click();
+      await expect(card.locator(".contact-latest-request")).toContainText("New request from group.");
+      await expect(card.getByRole("button", { name: "Accept request", exact: true })).toBeVisible();
+      await card.getByRole("button", { name: "Close", exact: true }).click();
+      await expect(card).toHaveCount(0);
+      // 3) Stale request with recipientRef opens discovery to send a request.
+      await details.getByRole("button", { name: "Details for Alex (guest)", exact: true }).click();
+      await expect(card).toBeVisible();
       await card.getByRole("button", { name: "Add contact", exact: true }).click();
       await expect(card.getByRole("textbox", { name: "Friend request message" })).toBeVisible();
       await expect(card.getByRole("button", { name: "Send request", exact: true })).toBeDisabled();
-      expect(page._sceneSearchQueries).toEqual(["alex.rivera"]);
+      expect(page._sceneSearchQueries).toEqual(["alex.rivera", "alex.rivera", "alex.rivera"]);
       await card.getByRole("button", { name: "Close", exact: true }).click();
       await expect(card).toHaveCount(0);
 

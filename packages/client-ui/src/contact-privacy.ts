@@ -1,7 +1,9 @@
 import {
   NativeApiError,
-  type NativeOperation,
   type NativeContactPrivacySettings,
+  type NativeContactRequest,
+  type NativeContactSearch,
+  type NativeOperation,
 } from "@agent-wechat/shared";
 import type { Connection } from "./connection.ts";
 
@@ -82,6 +84,16 @@ export function restoreContactChange(
   if (saved.action === "remove")
     return { ...saved, contactId: saved.contactId ?? target.contactId! };
   return saved;
+}
+/** Decide which card view Add contact opens from a search result, or null to show an error. */
+export function contactSearchTransition(
+  result: NativeContactSearch,
+): { request: NativeContactRequest } | { discovery: NativeContactSearch } | null {
+  if (result.request && (result.request.actionable || result.request.isContact)) {
+    return { request: result.request };
+  }
+  if (result.recipientRef) return { discovery: result };
+  return null;
 }
 export const contactChangeActions = {
   send: "send_request",
