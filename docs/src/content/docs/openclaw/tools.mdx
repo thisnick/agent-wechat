@@ -62,7 +62,25 @@ Set `replyTo` to the stored message's `id`, taken from history, search or messag
 }
 ```
 
-This sends a quoted text reply in a direct chat or a group. Attachments and mentions can't be combined with a quoted reply. Use the stored message `id`, not the server ID. Recalled or unavailable messages return an error.
+This sends a quoted text reply in a direct chat or a group. Attachments can't be combined with a quoted reply, but a group text reply can also carry mentions. Use the stored message `id`, not the server ID. Recalled or unavailable messages return an error.
+
+## Mention people in a group
+
+To mention group members, put the member IDs in `channelData` on the `message` tool:
+
+```json
+{
+  "action": "send",
+  "channel": "agent-wechat",
+  "target": "GROUP_ID",
+  "message": "Please check this",
+  "channelData": {
+    "agent-wechat": { "mentions": { "userIds": ["MEMBER_ID"] } }
+  }
+}
+```
+
+Use `"mentions": { "all": true }` to mention everyone. Mentions work only in group text messages, not in direct chats, attachments, voice notes or video. They can be combined with `replyTo`.
 
 ## Calling
 
@@ -81,6 +99,8 @@ An agent-level `alsoAllow` replaces the global list, so copy any global entries 
 ## Contacts
 
 `wechat_contacts` and `wechat_contact_request` are optional too. They work only in your own private chat with the agent. Add them the same way as `wechat_call`. Accepting a friend never changes OpenClaw's allowlists or owner permissions. The daemon token needs `read` for lookups and `admin` for changes. See [Manage contacts](/use/contacts/).
+
+With a CLI backend, each person needs their own direct-chat session: set `session.dmScope` to `per-peer`, `per-channel-peer` or `per-account-channel-peer`. With the default `main`, all direct chats share one session, so the plugin can't tell the chat is yours alone and the contact tools stay unavailable.
 
 ## Log in through your agent
 

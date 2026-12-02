@@ -193,7 +193,39 @@ Set conference rules per group. Use an exact group ID, or `"*"` as a fallback:
 - An exact group rule replaces the `"*"` rule for that group. The rules are not merged.
 - `autoJoin` defaults to `false`. Without a rule, the agent never joins a conference.
 - `autoJoinAllowFrom` lists who may invite the agent. `["*"]` accepts any inviter, and
-  `[]` accepts none. A `"*"` rule must set this list.
+  `[]` accepts none. A `"*"` rule must set this list. An exact group rule that leaves
+  `autoJoinAllowFrom` out accepts any inviter for that group.
+
+### Owner tools in a conference
+
+A conference is read-only by default (`toolPolicy: "safe-read-only"`). Owner tools in a
+conference need all three of these:
+
+1. `calls.voice.toolPolicy: "owner"`.
+2. This group's `toolPolicy: "owner"`.
+3. An exact `agent-wechat:GROUP_ID` entry in OpenClaw's `commands.ownerAllowFrom`, for
+   example `agent-wechat:test-group@chatroom`.
+
+This trusts the whole group as one principal, not an individual speaker.
+
+To allow owner tools only when an owner invited the agent, keep the group's `toolPolicy`
+read-only and add `ownerInviterToolPolicy`:
+
+```json
+{
+  "autoJoin": true,
+  "toolPolicy": "safe-read-only",
+  "ownerInviterToolPolicy": "owner"
+}
+```
+
+When the authenticated inviter has an exact `agent-wechat:CONTACT_ID` entry in
+`commands.ownerAllowFrom`, that call uses `ownerInviterToolPolicy`. Any other invitation
+uses `toolPolicy`. The voice-level owner policy and the group's owner entry are still
+required. The override covers everyone on that call, including people who join later.
+Permissions can drop during a call but never rise; a new call is needed for that. It
+applies only to invitations the agent receives, not to conferences it starts, which use
+the group's `toolPolicy`.
 
 The `wechat_call` tool can also start a conference or invite people:
 
@@ -209,7 +241,7 @@ Starting or inviting needs `outboundPolicy: "allowlist"`, and each invitee must 
 
 <Aside title="Good to know">
 - Changing the mode applies to new calls after the channel reloads.
-- The daemon currently ends a call after 20 minutes, even though `maxDurationSeconds` allows up to 60.
+- The daemon currently ends a call after 20 minutes, even though `maxDurationSeconds` allows up to 3,600 seconds (one hour).
 - Calls are not recorded. Consultations stay in OpenClaw when session persistence is on.
 - Video is not supported. Turning on `calls.video.enabled` does not make the agent answer video calls.
 - Conference rules are separate from group chat rules. See [Who the bot answers](/openclaw/access/).

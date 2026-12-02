@@ -82,9 +82,11 @@ the server.
 
 For an application that needs complete dial/join/invite/leave operations today,
 use the daemon's [Calls API](https://thisnick.github.io/agent-wechat/api/calls/).
-Its JSON-v2/base64 PCM contract is separate from this crate's typed frames and
-WeChat media packets. Native workers currently stop at 20 minutes; key renewal,
-long-call acceptance, video and direct-to-conference promotion are not provided.
+Its media socket carries binary `WXCM` v3 frames for audio and video (see
+[Call media](https://thisnick.github.io/agent-wechat/api/call-media/)), which are
+separate from this crate's typed frames and WeChat media packets. Native workers
+currently stop at 20 minutes; key renewal, long-call acceptance and
+direct-to-conference promotion are not provided.
 
 Our code is MIT-licensed; see [LICENSE](LICENSE). Native Opus distributions must
 also retain [NOTICE.md](NOTICE.md), [LICENSE-OPUS](LICENSE-OPUS) and

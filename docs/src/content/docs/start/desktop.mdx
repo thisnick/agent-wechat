@@ -20,7 +20,19 @@ The desktop app is the quickest way to start. It runs its own local hub on your 
 4. **Scan the code.** In WeChat on your phone, tap **+**, then **Scan**. Confirm the sign-in on your phone.
 5. **Send a first message.** Select a chat in the chat list, type in the box at the bottom and press Enter. Shift+Enter starts a new line. To message someone who isn't in your list, choose **New chat** first.
 
-To use the `wx` command from a terminal, connect to a hub on another machine, or let other devices reach this one, see [Reach it from other machines](/start/remote/).
+## Connect wx to the app
+
+The desktop app keeps its access key in your system keyring, and a separately installed `wx` can't read it. To connect `wx` to the app's hub:
+
+1. In the app, open **Settings** and choose **Export key for CLI**. The app saves a protected token file.
+2. Register the hub with that file. Use the address the app shows if you changed its port.
+
+   ```bash
+   wx config servers add desktop --url http://127.0.0.1:6174 --token-file /path/to/exported-key
+   wx --server-name desktop status
+   ```
+
+The app's **Settings** also has **Install wx**, and **HTTPS access for other devices** to let other machines reach this hub (see [Reach it from other machines](/start/remote/)).
 
 Message notifications and notification sound are set in [Settings](/use/settings/#notifications).
 
@@ -30,5 +42,5 @@ Message notifications and notification sound are set in [Settings](/use/settings
 - If another hub, such as one from `wx daemon install`, already uses port 6174, the app leaves it alone. Pick a different port or connect to that hub instead
 - Quitting does not sign out of WeChat or delete profiles.
 - Linux desktops need an unlocked Secret Service keyring.
-- A separately installed CLI does not read the desktop keyring. Create a token for it instead; see [API tokens](/api/tokens/).
+- A separately installed CLI does not read the desktop keyring. Use **Settings → Export key for CLI** as above; `wx tokens create` needs the owner token, which stays in the keyring.
 </Aside>

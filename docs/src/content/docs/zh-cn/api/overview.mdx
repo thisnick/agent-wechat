@@ -186,7 +186,7 @@ await client.sendText(accountId, groupId, "赞同", key, {
 
 对于群聊纯文本，HTTP 请求同样支持同时携带 `quote` 与 `mentions` 字段。
 
-受支持的原消息类型及边界限制请参考 [CLI 指南中的引用回复](/use/cli/#quoted-replies)。
+受支持的原消息类型及边界限制请参考 [CLI 指南中的引用回复](/use/send/#quote-a-message)。
 
 发送文件、图片、视频和语音时，先通过 `POST /uploads` 上传暂存文件，随后将生成的 source ID 传入发送请求中。[发送附件与媒体](/use/media/) 页面涵盖请求格式、SDK 方法、各类型的能力限制以及较长任务的轮询方式。
 

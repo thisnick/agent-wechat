@@ -135,19 +135,19 @@ Add `--json` for one JSON event per line. The first run starts from the newest e
 1. Open the event stream:
 
    ```bash
-   curl -N -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/events/stream"
+   curl -N -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/events/stream?newest=true"
    ```
 
 2. A new message arrives as a `message.committed` event. Fetch it with `GET /messages/{messageId}`.
 
-3. After you've handled events, save your progress with `POST /consumers/{name}/ack` and a body of `{"cursor": "..."}`. To resume after a disconnect, reconnect with `?after=CURSOR`.
+3. After you've handled events, save your progress with `POST /consumers/{name}/ack` and a body of `{"cursor": "..."}`. To resume after a disconnect, reconnect with `?after=CURSOR`. Always start the first request with `newest=true`: without a cursor the stream starts at the beginning of the log and fails with `event_cursor_expired` once there are more than 10,000 events.
 
 </TabItem>
 </Tabs>
 
 <Aside title="Good to know">
 - **Acknowledging events doesn't mark messages read.** Use the read step below for that.
-- **The daemon keeps the newest 10,000 events per account.** An older cursor fails with `event_cursor_expired` (HTTP 410) instead of skipping events. To start from the newest event, leave out `--after` or delete the cursor file.
+- **The daemon keeps the newest 10,000 events per account.** An older cursor fails with `event_cursor_expired` (HTTP 410) instead of skipping events. To start from the newest event, leave out `--after` or delete the cursor file (CLI). HTTP clients should send `newest=true` instead; leaving out the cursor starts at the oldest event.
 - **Pinning a folded group unfolds it.** Built-in chats such as File Transfer can't be pinned.
 - **A chat's `muted` value can be `null`** when the saved profile doesn't say. Stay silent for that chat.
 - **Exit codes** are listed in the [CLI reference](/reference/cli/#exit-codes).

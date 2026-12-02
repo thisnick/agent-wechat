@@ -113,7 +113,7 @@ A send in state `needs_review` has an unknown outcome: WeChat may have accepted 
 - The daemon listens on localhost only. For other machines, see [Reach it from other machines](/start/remote/).
 - Reads come from saved data and don't contact WeChat.
 - **Retry with the same idempotency key.** After a timeout or an unclear result from a send or other change, repeat the request with the key you used. A new key can send or apply it twice.
-- **`unknown` doesn't mean a friend or a personal account.** A contact's `relation` is `unknown`, even for saved friends, and a peer's `classification` can be `unknown` or missing. Don't treat either as a friend, personal-account or Official Account signal.
+- **`unknown` doesn't mean a friend or a personal account.** A contact's `relation` is `friend` or `non_contact` when the saved data establishes it, and `unknown` when it can't. A peer's `classification` can be `unknown` or missing. Don't treat either as a friend, personal-account or Official Account signal.
 - **A forwarded chat history can arrive late.** Its card may show up after later messages, and when its body is fetched afterward you get a `message.updated` event. Fetch `GET /messages/{messageId}` again to read the update.
 - A media `state` can be `pending`, `available`, `failed`, `cancelled`, `expired` or `unsupported`. `retryable` says whether asking again can still work: a failed image, voice note or sticker can be requested again. See [Send and download attachments](/use/media/).
 </Aside>

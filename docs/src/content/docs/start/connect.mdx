@@ -89,7 +89,6 @@ Signing out and removing a profile are covered in [Back up and maintain](/use/ma
 - **With `--official`, keep WeChat closed** while the daemon is running. Both writing to the same files can damage them.
 - **The account has to match.** With `--official`, log in as the account those files belong to; the daemon won't write another account's messages into them.
 - **Using the AgentWechat desktop app?** Its built-in hub uses the same default port (`127.0.0.1:6174`). Export its key from **Settings → Export key for CLI** instead of starting a second daemon.
-- **Using the AgentWechat desktop app?** Its built-in hub uses the same default port (`127.0.0.1:6174`). Export its key from **Settings → Export key for CLI** instead of starting a second daemon.
 - **Next time you start the daemon, it reconnects on its own.** You only log in again if WeChat ends the session.
 - **No terminal?** `wx` saves the QR code as a PNG and prints the path.
 - **Phone approval stalls?** Some approvals need your phone to reach the daemon over the local network (ports 8050 to 8100). Check the firewall and Wi-Fi client isolation.

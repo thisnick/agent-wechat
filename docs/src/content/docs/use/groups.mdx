@@ -51,7 +51,7 @@ Each change returns an operation. Send an `Idempotency-Key` with every change so
 <Tabs syncKey="client">
 <TabItem label="App">
 
-Group settings include **Create group**, **Rename group**, **Edit my name in this group**, **Clear the announcement** and **Leave group**.
+To create a group, choose **New chat**, switch to **New group**, select at least two contacts, optionally name the group, and choose **Create group**. In an open group's settings, use **Refresh group**, **Edit group name**, **Edit my name in this group**, **Clear announcement** and **Leave group**.
 
 </TabItem>
 <TabItem label="CLI">
@@ -130,7 +130,7 @@ Use either `userIds` or `all: true`. Check `canMentionAll` on `GET /accounts/$AC
 </TabItem>
 </Tabs>
 
-To mention someone from OpenClaw, see the [OpenClaw tools](/openclaw/tools/) page.
+To mention someone from OpenClaw, see [Mention people](/openclaw/tools/#mention-people-in-a-group).
 
 <Aside title="Good to know">
 - WeChat decides whether your account may make each edit, so a successful request can still leave some member changes unconfirmed. Publishing an announcement, changing administrators, transferring ownership and creating invitation links are not supported. Notification changes work for ordinary groups.
