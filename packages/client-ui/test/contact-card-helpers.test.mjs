@@ -8,6 +8,7 @@ import {
   isOfficialAccountContact,
   isShareableContact,
   isShareableContactId,
+  shareCardAttemptKey,
   shouldResetContactCardSendKey,
   waitContactCardSend,
 } from "../src/contact-card-helpers.ts";
@@ -261,6 +262,18 @@ test("shouldResetContactCardSendKey distinguishes definitive failures from uncer
     false,
   );
   assert.equal(shouldResetContactCardSendKey(new Error("network"), false), false);
+});
+
+test("shareCardAttemptKey separates accounts, threads, and contact targets", () => {
+  const k1 = shareCardAttemptKey("acct_a", "wxid_bob", { contactId: "wxid_alice" });
+  const k2 = shareCardAttemptKey("acct_a", "wxid_bob", { contactId: "wxid_alice" });
+  const k3 = shareCardAttemptKey("acct_a", "wxid_bob", { contactId: "self" });
+  const k4 = shareCardAttemptKey("acct_b", "wxid_bob", { contactId: "wxid_alice" });
+  const k5 = shareCardAttemptKey("acct_a", "room@chatroom", { contactId: "wxid_alice" });
+  assert.equal(k1, k2);
+  assert.notEqual(k1, k3);
+  assert.notEqual(k1, k4);
+  assert.notEqual(k1, k5);
 });
 
 test("CardAvatarCache clears stale URLs, ref-counts LRU eviction, aborts inflight, and handles clear/invalidate", async () => {

@@ -600,7 +600,6 @@ wx messages send --contact-card | takes <CONTACT_ID> | Send a contact card for a
 wx messages send --description | takes <DESCRIPTION> | Description shown on the shared link card
 wx messages send --detach | switch | Return as soon as the work is queued instead of waiting for it
 wx messages send --file | takes <FILE> | Send this file as an attachment
-wx messages send --forward-card | takes <MESSAGE_ID> | Forward a stored contact-card message by its local message ID
 wx messages send --idempotency-key | takes <IDEMPOTENCY_KEY> | Reuse this key when retrying so the daemon applies the request only once
 wx messages send --image | takes <IMAGE> | Send this image file
 wx messages send --image-quality | takes <IMAGE_QUALITY>, values standard|original | Send a compressed image (default), or include its full-resolution original

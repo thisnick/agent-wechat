@@ -2942,7 +2942,7 @@ scenes.push(
   {
     name: "contact-card-detail",
     route: "chat",
-    description: "Contact detail dialog opened from an unsaved personal contact card with Add contact and Share card actions.",
+    description: "Contact detail dialog opened from an unsaved personal contact card with Add contact action.",
     viewports: ["desktop"],
     setup: standardWorld,
     target: (world) => ({ account: ACCOUNT.id, thread: world.mei }),
@@ -2971,7 +2971,6 @@ scenes.push(
       const dialog = page.getByRole("dialog", { name: "Contact details" });
       await expect(dialog).toBeVisible();
       await expect(dialog.getByRole("button", { name: "Add contact" })).toBeVisible();
-      await expect(dialog.getByRole("button", { name: "Share card…" })).toBeVisible();
     },
   },
   {

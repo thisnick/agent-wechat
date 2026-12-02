@@ -133,9 +133,16 @@ export function createNativeContactCardTools(
         const requiresOwner = contactId !== "self";
         const guard = () => {
           signal?.throwIfAborted();
-          context.assertInvocationCurrent?.();
-          if (requiresOwner && context.senderIsOwner !== true) {
-            throw Error("Sharing another contact's card requires OpenClaw owner authorization");
+          if (requiresOwner) {
+            if (
+              context.senderIsOwner !== true ||
+              typeof context.assertInvocationCurrent !== "function"
+            ) {
+              throw Error("Sharing another contact's card requires OpenClaw owner authorization");
+            }
+            context.assertInvocationCurrent();
+          } else {
+            context.assertInvocationCurrent?.();
           }
           const cfg = currentConfig();
           const account = resolveWeChatAccount(cfg as Record<string, unknown>);

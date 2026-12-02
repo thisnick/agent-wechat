@@ -1201,29 +1201,16 @@ impl Core {
                     }
                 }
             }
-            let contact_card_echo_matches = matches!(message.message_type, 42 | 66 | 67)
-                && stored.local_type == expected_local_type
+            let contact_card_echo_matches = stored.local_type == expected_local_type
                 && stored.content.text.as_deref().is_some_and(|existing| {
-                    let existing_xml = crate::contact_cards::strip_card_sender_prefix(
-                        Some(&message.peer),
+                    crate::contact_cards::contact_card_echo_matches(
+                        i64::from(message.message_type),
+                        &message.peer,
                         stored.sender.as_deref(),
                         existing,
-                    );
-                    let incoming_xml = crate::contact_cards::strip_card_sender_prefix(
-                        Some(&message.peer),
                         Some(&sender),
                         expected,
-                    );
-                    crate::contact_cards::parse_contact_card(
-                        i64::from(message.message_type),
-                        existing_xml,
                     )
-                    .is_some()
-                        && crate::contact_cards::parse_contact_card(
-                            i64::from(message.message_type),
-                            incoming_xml,
-                        )
-                        .is_some()
                 });
             if !voice_stream_updated
                 && !already_finalized_voice
@@ -3914,16 +3901,16 @@ impl Core {
                 .profile_reader(account)?
                 .message(&source, Some(&state.own_username))?;
             let content_matches = existing.content.text.as_deref() == Some(content)
-                || (matches!(message_type, 42 | 66 | 67)
-                    && existing.content.text.as_deref().is_some_and(|stored| {
-                        let stripped = crate::contact_cards::strip_card_sender_prefix(
-                            Some(destination),
-                            Some(&state.own_username),
-                            stored,
-                        );
-                        crate::contact_cards::parse_contact_card(i64::from(message_type), stripped)
-                            .is_some()
-                    }));
+                || existing.content.text.as_deref().is_some_and(|stored| {
+                    crate::contact_cards::contact_card_echo_matches(
+                        i64::from(message_type),
+                        destination,
+                        existing.sender.as_deref().or(Some(&state.own_username)),
+                        stored,
+                        Some(&state.own_username),
+                        content,
+                    )
+                });
             if self
                 .store
                 .recall_marker(account, destination, server_message_id)?
@@ -4678,5 +4665,39 @@ mod automatic_voice_tests {
         core.apply_received_sync_command("one", &echoed_card, "card-echo-305", "live")
             .unwrap();
         assert!(store.pending_sync("one").unwrap().is_empty());
+
+        // Mismatched cards with the same identity tuple must still fail with
+        // message_identity_conflict (different nickname or different non-stranger username).
+        let wrong_nick = add(
+            42,
+            "synthetic_self",
+            "peer",
+            b"<msg username=\"v3_other@stranger\" nickname=\"Bob\" antispamticket=\"v4_other@stranger\" scene=\"17\" />",
+            305,
+            1010,
+        );
+        let err = core
+            .apply_received_sync_command("one", &wrong_nick, "card-echo-305-bad-nick", "live")
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("message_identity_conflict"),
+            "unexpected error: {err:#}"
+        );
+
+        let wrong_user = add(
+            42,
+            "synthetic_self",
+            "peer",
+            b"<msg username=\"wxid_other\" nickname=\"Alice\" antispamticket=\"\" scene=\"17\" />",
+            305,
+            1010,
+        );
+        let err = core
+            .apply_received_sync_command("one", &wrong_user, "card-echo-305-bad-user", "live")
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("message_identity_conflict"),
+            "unexpected error: {err:#}"
+        );
     }
 }

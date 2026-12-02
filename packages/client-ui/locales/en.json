@@ -804,7 +804,6 @@
     "contactCardNotFound": "That contact couldn’t be found on WeChat.",
     "contactCardUnsupported": "That contact can’t be shared as a contact card.",
     "contactCardInvalid": "This contact card request isn’t valid.",
-    "contactCardMessageInvalid": "That message isn’t a shareable contact card.",
     "senderMessageUnavailable": "The sender of that message is unavailable.",
     "signOutBeforeRemovingProfile": "Sign out before removing this profile.",
     "signWechatAgain": "Sign in to WeChat again.",

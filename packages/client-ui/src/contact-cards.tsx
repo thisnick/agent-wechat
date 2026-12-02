@@ -12,9 +12,11 @@ import {
   contactToCardSummary,
   isOfficialAccountContact,
   isShareableContact,
+  shareCardAttemptKey,
   shouldResetContactCardSendKey,
   waitContactCardSend as waitContactCardSendIntent,
   type ContactCardDraft,
+  type ShareCardAttempt,
   type ShareCardTarget,
 } from "./contact-card-helpers.ts";
 import { Button, Icon } from "./ui.tsx";
@@ -324,6 +326,7 @@ export function ShareContactCardDialog({
   connection,
   account,
   target,
+  attempts,
   resolveName,
   close,
   sent,
@@ -331,6 +334,7 @@ export function ShareContactCardDialog({
   connection: Connection;
   account: string;
   target: ShareCardTarget;
+  attempts?: Map<string, ShareCardAttempt>;
   resolveName: (id: string) => string;
   close: () => void;
   sent: (threadId: string) => void;
@@ -340,9 +344,8 @@ export function ShareContactCardDialog({
   const [selectedThread, setSelectedThread] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const sendAttempts = useRef(
-    new Map<string, { key: string; sendId?: string }>(),
-  );
+  const localAttempts = useRef(new Map<string, ShareCardAttempt>());
+  const sendAttempts = attempts ?? localAttempts.current;
   const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -375,11 +378,11 @@ export function ShareContactCardDialog({
     abortRef.current = abort;
     setBusy(true);
     setError("");
-    const intentKeyId = `${selectedThread}:${target.contactId ?? target.sourceMessageId ?? ""}`;
-    let attempt = sendAttempts.current.get(intentKeyId);
+    const intentKeyId = shareCardAttemptKey(account, selectedThread, target);
+    let attempt = sendAttempts.get(intentKeyId);
     if (!attempt) {
       attempt = { key: crypto.randomUUID() };
-      sendAttempts.current.set(intentKeyId, attempt);
+      sendAttempts.set(intentKeyId, attempt);
     }
     let hadSendId = !!attempt.sendId;
     try {
@@ -394,9 +397,7 @@ export function ShareContactCardDialog({
             {
               kind: "contact_card",
               threadId: selectedThread,
-              ...(target.contactId
-                ? { contactId: target.contactId }
-                : { sourceMessageId: target.sourceMessageId }),
+              contactId: target.contactId,
             },
             attempt.key,
             abort.signal,
@@ -410,12 +411,12 @@ export function ShareContactCardDialog({
         abort.signal,
       );
       if (abort.signal.aborted) return;
-      sendAttempts.current.delete(intentKeyId);
+      sendAttempts.delete(intentKeyId);
       close();
       sent(selectedThread);
     } catch (e) {
       if (shouldResetContactCardSendKey(e, hadSendId)) {
-        sendAttempts.current.delete(intentKeyId);
+        sendAttempts.delete(intentKeyId);
       }
       if (!abort.signal.aborted) setError(readableError(e));
     } finally {
@@ -452,7 +453,7 @@ export function ShareContactCardDialog({
           summary={target.summary}
           connection={connection}
           account={account}
-          messageId={target.sourceMessageId}
+          messageId={target.previewMessageId}
         />
       </div>
       <div className="contact-card-search">

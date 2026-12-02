@@ -120,16 +120,28 @@ test("contact card tool sends self card in any admitted DM or group chat", async
   }
 });
 
-test("contact card tool gates non-self targets to owner invocations", async () => {
+test("contact card tool gates non-self targets to owner invocations with live freshness check", async () => {
   for (const senderIsOwner of [undefined, false, "true", 1]) {
-    const f = fixture({ senderIsOwner });
+    const f = fixture({ senderIsOwner, assertInvocationCurrent: () => {} });
     await assert.rejects(f.run(peerArgs), /owner authorization/);
     assert.equal(f.calls.length, 0);
   }
-  const owner = fixture({ senderIsOwner: true });
+  // Even with senderIsOwner: true, missing assertInvocationCurrent must fail closed.
+  const withoutFreshness = fixture({ senderIsOwner: true });
+  await assert.rejects(withoutFreshness.run(peerArgs), /owner authorization/);
+  assert.equal(withoutFreshness.calls.length, 0);
+
+  let freshnessChecks = 0;
+  const owner = fixture({
+    senderIsOwner: true,
+    assertInvocationCurrent: () => {
+      freshnessChecks += 1;
+    },
+  });
   owner.state("accepted");
   const result: any = await owner.run(peerArgs);
   assert.equal(result.details.state, "accepted");
+  assert.ok(freshnessChecks >= 1);
   assert.deepEqual(owner.calls[0][1], {
     kind: "contact_card",
     threadId: "room@chatroom",
@@ -179,7 +191,7 @@ test("contact card arguments cannot change destination or pass invalid contact I
 
 test("sender admission, invocation freshness and account changes are checked before submission", async () => {
   for (const kind of ["policy", "account", "endpoint", "cancel", "invocation", "ownerDrop"]) {
-    const f = fixture({ senderIsOwner: true });
+    const f = fixture({ senderIsOwner: true, assertInvocationCurrent: () => {} });
     const abort = new AbortController();
     if (kind === "policy") {
       f.hostEffect(() => {

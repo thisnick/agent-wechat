@@ -53,7 +53,6 @@ wx messages send CHAT_ID --voice ./note.wav       # sent as a voice message
 wx messages send CHAT_ID --share https://example.com/post --title "Worth a read"
 wx messages send CHAT_ID --contact-card self       # share your own contact card
 wx messages send CHAT_ID --contact-card CONTACT_ID # share a contact or Official Account
-wx messages send CHAT_ID --forward-card MESSAGE_ID # forward a saved contact card
 ```
 
 Sends wait up to 30 seconds for WeChat to accept them. Use `--detach` to return right away.
@@ -126,7 +125,7 @@ wx config servers select box
 - **A lost response doesn't mean a lost send.** Before sending, `wx` saves a receipt with an idempotency key. If the network drops, check with `wx messages sends lookup --idempotency-key KEY` instead of sending again. See [Sends and recovery](/how-it-works/sends/).
 - **Voice** is encoded by `wx` itself. A note can be up to 60 seconds; longer audio is split into equal notes. **Video** must be MP4. Both need FFmpeg on the daemon host.
 - **Attachment limits depend on the send kind.** See [Send attachments](/use/media/) for the 512 MiB file limit, video, image and voice limits and current validation status. Stickers can't be sent.
-- **Contact cards** work in both direct chats and groups (official WeChat desktop restricts personal cards in groups, while WeChat's server accepts them and mobile clients open them). Forwarding by `--forward-card` requires both `read` and `send` scopes.
+- **Contact cards** work in both direct chats and groups (official WeChat desktop restricts personal cards in groups, while WeChat's server accepts them and mobile clients open them).
 - **Quoted replies are experimental.** Server acceptance and phone rendering remain unverified. Missing, recalled or mismatched sources are rejected; source content must fit 128 KiB. Only text replies accept quotes: non-whitespace text up to 16 KiB, including resolved mention names, and escaped messages up to 256 KiB. Quoting media doesn't ensure it can be downloaded.
 - **Pinning a folded group unfolds it.** Built-in chats are unsupported. Folded-group behavior has offline coverage; phone checks covered an ordinary direct chat and an unfolded group.
 - **The daemon keeps the newest 10,000 events of each account.** A cursor older than that fails with `event_cursor_expired` rather than skipping the missing events. To start from the newest event, leave out `--after`, or delete the cursor file.

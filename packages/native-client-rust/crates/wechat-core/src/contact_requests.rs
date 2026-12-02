@@ -616,10 +616,9 @@ impl Core {
         account: &str,
         username: &str,
         ticket: &str,
-        scene: u32,
         display_name: &str,
     ) -> Result<Option<String>> {
-        if username.is_empty() || ticket.is_empty() || scene == 0 {
+        if username.is_empty() || ticket.is_empty() {
             return Ok(None);
         }
         let Ok(state) = self.account_state(account) else {
@@ -633,7 +632,7 @@ impl Core {
             target: ContactRequestTarget {
                 username: username.to_owned(),
                 ticket: ticket.to_owned(),
-                scene,
+                scene: crate::contact_cards::CONTACT_CARD_FRIEND_REQUEST_SCENE,
             },
             query: if display_name.is_empty() {
                 username.to_owned()
@@ -650,6 +649,11 @@ impl Core {
             &serde_json::to_vec(&recipient)?,
         )?;
         Ok(Some(URL_SAFE_NO_PAD.encode(sealed)))
+    }
+    #[cfg(test)]
+    pub(crate) fn test_recipient_scene(&self, account: &str, reference: &str) -> Result<u32> {
+        let state = self.account_state(account)?;
+        Ok(self.recipient(account, reference, &state)?.target.scene)
     }
     fn recipient(&self, account: &str, reference: &str, state: &AccountState) -> Result<Recipient> {
         ensure!(reference.len() <= 131072, "invalid_recipient_reference");

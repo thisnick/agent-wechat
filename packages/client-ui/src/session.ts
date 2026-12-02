@@ -111,8 +111,6 @@ export function readableError(error: unknown): string {
           contact_not_found: t("session.contactCardNotFound"),
           unsupported_contact_card_target: t("session.contactCardUnsupported"),
           invalid_contact_card_request: t("session.contactCardInvalid"),
-          message_is_not_contact_card: t("session.contactCardMessageInvalid"),
-          invalid_contact_card_message: t("session.contactCardMessageInvalid"),
           invalid_mentions: t("session.chooseMentionedMembersAgain"),
           invalid_mention_text: t("session.messageMentionPositionsInvalidEdit"),
           mentions_require_group: t("session.mentionsAvailableGroupsOnly"),

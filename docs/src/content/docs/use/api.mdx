@@ -242,7 +242,7 @@ See [quoted replies in the CLI guide](/use/cli/#quoted-replies) for supported or
 
 For files, images, video and voice, stage bytes with `POST /uploads` and send the returned source ID. [Send attachments](/use/media/) covers the request, SDK methods, per-kind capability limits and longer job polling.
 
-To send a native contact card, pass `kind: "contact_card"` with either `contactId` (`"self"`, a contact ID, or an Official Account ID) or `sourceMessageId` (forwarding a saved contact card; requires `read` and `send`):
+To send a native contact card, pass `kind: "contact_card"` with `contactId` (`"self"`, a contact ID, or an Official Account ID):
 
 ```json
 {

@@ -351,7 +351,6 @@ impl Core {
                     account,
                     &parsed.raw_username,
                     ticket,
-                    parsed.scene,
                     parsed.nickname.as_deref().unwrap_or(""),
                 ) {
                     summary.insert("recipientRef".into(), json!(reference));
@@ -425,15 +424,11 @@ impl Core {
                 if urls.is_empty() {
                     bail!("contact_card_avatar_unavailable");
                 }
-                let cached = core.card_avatars.lock().ok().and_then(|cache| {
-                    urls.iter().find_map(|url| {
-                        let key = (account_read.clone(), url.clone());
-                        cache
-                            .iter()
-                            .find(|(k, _)| k == &key)
-                            .map(|(_, v)| v.clone())
-                    })
-                });
+                let cached = core
+                    .card_avatars
+                    .lock()
+                    .ok()
+                    .and_then(|cache| cache.get(&account_read, &urls));
                 if let Some(cached) = cached {
                     core.ensure_message_not_recalled(&account_read, &id_read)?;
                     return Ok(CardAvatarPlan::Ready(cached));
@@ -452,15 +447,16 @@ impl Core {
         let account_owned = account.to_owned();
         let id_owned = id.to_owned();
         tokio::task::spawn_blocking(move || {
-            let cached = core.card_avatars.lock().ok().and_then(|cache| {
-                urls.iter().find_map(|url| {
-                    let key = (account_owned.clone(), url.clone());
-                    cache
-                        .iter()
-                        .find(|(k, _)| k == &key)
-                        .map(|(_, v)| v.clone())
+            let (cached, cache_gen) = core
+                .card_avatars
+                .lock()
+                .map(|cache| {
+                    (
+                        cache.get(&account_owned, &urls),
+                        cache.generation(&account_owned),
+                    )
                 })
-            });
+                .unwrap_or((None, 0));
             if let Some(cached) = cached {
                 core.ensure_message_not_recalled(&account_owned, &id_owned)?;
                 return Ok(cached);
@@ -491,20 +487,102 @@ impl Core {
                 source_database: "card-avatar-cache".into(),
                 source_table: "contact_card".into(),
             };
-            let cache_key = (account_owned.clone(), url);
             if let Ok(mut cache) = core.card_avatars.lock() {
-                if !cache.iter().any(|(k, _)| k == &cache_key) {
-                    if cache.len() >= 128 {
-                        cache.pop_front();
-                    }
-                    cache.push_back((cache_key, cached.clone()));
-                }
+                cache.insert(&account_owned, url, cache_gen, cached.clone());
             }
             core.ensure_message_not_recalled(&account_owned, &id_owned)?;
             Ok(cached)
         })
         .await
         .context("account worker stopped")?
+    }
+}
+
+const CARD_AVATAR_MAX_ENTRIES: usize = 128;
+const CARD_AVATAR_MAX_BYTES: usize = 16 * 1024 * 1024;
+
+/// Bounded in-memory cache of proxied contact-card avatar images with per-account
+/// logout/clear generations so an in-flight download cannot re-populate after sign-out.
+pub(crate) struct CardAvatarCache {
+    entries: std::collections::VecDeque<((String, String), wechat_profile::CachedBytes)>,
+    total_bytes: usize,
+    max_entries: usize,
+    max_bytes: usize,
+    generations: std::collections::BTreeMap<String, u64>,
+}
+
+impl Default for CardAvatarCache {
+    fn default() -> Self {
+        Self::with_limits(CARD_AVATAR_MAX_ENTRIES, CARD_AVATAR_MAX_BYTES)
+    }
+}
+
+impl CardAvatarCache {
+    fn with_limits(max_entries: usize, max_bytes: usize) -> Self {
+        Self {
+            entries: std::collections::VecDeque::new(),
+            total_bytes: 0,
+            max_entries,
+            max_bytes,
+            generations: std::collections::BTreeMap::new(),
+        }
+    }
+
+    pub(crate) fn generation(&self, account: &str) -> u64 {
+        self.generations.get(account).copied().unwrap_or(0)
+    }
+
+    pub(crate) fn get(
+        &self,
+        account: &str,
+        urls: &[String],
+    ) -> Option<wechat_profile::CachedBytes> {
+        urls.iter().find_map(|url| {
+            self.entries
+                .iter()
+                .find(|((acct, cached_url), _)| acct == account && cached_url == url)
+                .map(|(_, value)| value.clone())
+        })
+    }
+
+    pub(crate) fn insert(
+        &mut self,
+        account: &str,
+        url: String,
+        expected_generation: u64,
+        value: wechat_profile::CachedBytes,
+    ) {
+        if self.generation(account) != expected_generation {
+            return;
+        }
+        let entry_bytes = value.bytes.len();
+        if entry_bytes > self.max_bytes || self.max_entries == 0 {
+            return;
+        }
+        if self
+            .entries
+            .iter()
+            .any(|((acct, cached_url), _)| acct == account && cached_url == &url)
+        {
+            return;
+        }
+        while self.entries.len() >= self.max_entries
+            || self.total_bytes.saturating_add(entry_bytes) > self.max_bytes
+        {
+            let Some((_, evicted)) = self.entries.pop_front() else {
+                break;
+            };
+            self.total_bytes = self.total_bytes.saturating_sub(evicted.bytes.len());
+        }
+        self.total_bytes = self.total_bytes.saturating_add(entry_bytes);
+        self.entries.push_back(((account.to_owned(), url), value));
+    }
+
+    pub(crate) fn clear_account(&mut self, account: &str) {
+        let next = self.generation(account).wrapping_add(1);
+        self.generations.insert(account.to_owned(), next);
+        self.entries.retain(|((acct, _), _)| acct != account);
+        self.total_bytes = self.entries.iter().map(|(_, v)| v.bytes.len()).sum();
     }
 }
 
@@ -781,5 +859,43 @@ mod tests {
             assert_eq!(normalized_without_sender["summary"]["kind"], "contact_card");
             assert_eq!(normalized_without_sender["summary"]["nickname"], "Alice");
         }
+    }
+
+    #[test]
+    fn card_avatar_cache_enforces_byte_budget_and_logout_generations() {
+        let mut cache = CardAvatarCache::with_limits(8, 10);
+        let blob = |len: usize| wechat_profile::CachedBytes {
+            media_type: "image/jpeg".into(),
+            sha256: "00".into(),
+            bytes: vec![0xAA; len],
+            source_database: "card-avatar-cache".into(),
+            source_table: "contact_card".into(),
+        };
+        let gen0 = cache.generation("acct");
+        cache.insert("acct", "https://example.test/1".into(), gen0, blob(6));
+        cache.insert("acct", "https://example.test/2".into(), gen0, blob(6));
+        // Second 6-byte insert evicts the first to stay within the 10-byte cap.
+        assert!(cache
+            .get("acct", &["https://example.test/1".into()])
+            .is_none());
+        assert!(cache
+            .get("acct", &["https://example.test/2".into()])
+            .is_some());
+
+        // Clear bumps the account generation so an in-flight download captured at gen0 cannot re-insert.
+        cache.clear_account("acct");
+        assert!(cache
+            .get("acct", &["https://example.test/2".into()])
+            .is_none());
+        cache.insert("acct", "https://example.test/stale".into(), gen0, blob(4));
+        assert!(cache
+            .get("acct", &["https://example.test/stale".into()])
+            .is_none());
+
+        let gen1 = cache.generation("acct");
+        cache.insert("acct", "https://example.test/fresh".into(), gen1, blob(4));
+        assert!(cache
+            .get("acct", &["https://example.test/fresh".into()])
+            .is_some());
     }
 }

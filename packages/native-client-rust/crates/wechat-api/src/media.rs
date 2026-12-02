@@ -636,12 +636,6 @@ pub(super) async fn send(
         request
             .validate()
             .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "invalid_contact_card_request"))?;
-        let wechat_core::ContactCardSendRequest::ContactCard {
-            source_message_id, ..
-        } = &request;
-        if source_message_id.is_some() {
-            c.require(Some(&a), "read")?;
-        }
         return Ok((
             StatusCode::ACCEPTED,
             Json(

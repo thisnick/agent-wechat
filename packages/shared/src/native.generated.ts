@@ -2436,13 +2436,9 @@ export type ContactCardSendRequest = { "kind": "contact_card",
 threadId: string,
 /**
  * Contact username to share (`"self"` for the signed-in account, a `wxid_*` contact,
- * or a `gh_*` Official Account). Mutually exclusive with `sourceMessageId`.
+ * or a `gh_*` Official Account).
  */
-contactId?: string,
-/**
- * Stored contact-card message ID to forward. Mutually exclusive with `contactId`.
- */
-sourceMessageId?: string, };
+contactId: string, };
 export type NativeRecallRequest = {
 /**
  * The message's `serverId`, copied as a string. The recall is refused if it does not match the

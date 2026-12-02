@@ -1090,24 +1090,12 @@
         "description": "Send a native WeChat contact card to a chat.",
         "properties": {
           "contactId": {
-            "default": null,
-            "description": "Contact username to share (`\"self\"` for the signed-in account, a `wxid_*` contact,\nor a `gh_*` Official Account). Mutually exclusive with `sourceMessageId`.",
-            "type": [
-              "string",
-              "null"
-            ]
+            "description": "Contact username to share (`\"self\"` for the signed-in account, a `wxid_*` contact,\nor a `gh_*` Official Account).",
+            "type": "string"
           },
           "kind": {
             "const": "contact_card",
             "type": "string"
-          },
-          "sourceMessageId": {
-            "default": null,
-            "description": "Stored contact-card message ID to forward. Mutually exclusive with `contactId`.",
-            "type": [
-              "string",
-              "null"
-            ]
           },
           "threadId": {
             "description": "ID of the chat to send to.",
@@ -1116,7 +1104,8 @@
         },
         "required": [
           "kind",
-          "threadId"
+          "threadId",
+          "contactId"
         ],
         "type": "object"
       },
@@ -11353,7 +11342,7 @@
     },
     "/v1/accounts/{a}/sends": {
       "post": {
-        "description": "Scope: send, plus read when quoting a message or forwarding a contact card.",
+        "description": "Scope: send, plus read when a text send quotes a message.",
         "operationId": "createSend",
         "parameters": [
           {

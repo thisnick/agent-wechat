@@ -244,9 +244,7 @@ impl Engine {
             }
             Request::Avatar { session, username } => {
                 check_session(&db, &session)?;
-                if username != own(&session.account) {
-                    validate_destination(&db, &session.account, &username)?;
-                }
+                validate_destination(&db, &session.account, &username)?;
                 let color = Sha256::digest(username.as_bytes());
                 let image = image::RgbImage::from_fn(64, 64, |x, y| {
                     if (x / 12 + y / 12) % 2 == 0 {
@@ -866,7 +864,7 @@ impl Engine {
     }
 }
 
-fn own(account: &str) -> String {
+pub(super) fn own(account: &str) -> String {
     format!("sim_{account}")
 }
 fn validate_account(account: &str) -> Result<()> {

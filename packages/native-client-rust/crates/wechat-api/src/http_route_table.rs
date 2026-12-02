@@ -675,7 +675,7 @@ pub(crate) const ROUTES: &[Route] = &[
         path: "/v1/accounts/{a}/sends",
         id: "createSend",
         tag: "messages",
-        scope: Scope::Depends { roles: &["send"], note: "send, plus read when quoting a message or forwarding a contact card." },
+        scope: Scope::Depends { roles: &["send"], note: "send, plus read when a text send quotes a message." },
         idempotency: Idempotency::Required,
         request: Body::Untyped,
         query: Body::None,

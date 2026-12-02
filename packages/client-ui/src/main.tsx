@@ -81,6 +81,7 @@ import {
   shouldResetContactCardSendKey,
   type ContactCardDraft,
   type ContactCardSummary,
+  type ShareCardAttempt,
   type ShareCardTarget,
 } from "./contact-card-helpers.ts";
 import { sendAttachmentBatch } from "./attachment-drafts.ts";
@@ -1451,9 +1452,11 @@ function Chats({
     }
   }
   const [shareCardTarget, setShareCardTarget] = useState<ShareCardTarget | null>(null);
+  const shareCardAttempts = useRef(new Map<string, ShareCardAttempt>());
   useEffect(() => {
     setShareCardTarget(null);
-  }, [state.account]);
+    shareCardAttempts.current.clear();
+  }, [state.account, connection]);
   const [attachmentSendError, setAttachmentSendError] = useState<{ target: string; message: string } | null>(null);
   const draftMentions = mentionDrafts[draftKey] ?? EMPTY_MENTIONS;
   const allowAllMention = canMentionAll(state.selectedGroup, state.selected);
@@ -2473,9 +2476,9 @@ function Chats({
                       {allMentionBlocked && <p className="mention-error" role="alert">{allMentionProblem(state.selectedGroup, state.selected)} <button type="button" onClick={() => { const next = removeAllMentions(draft, draftMentions); changeDraft(next.text, next.tokens); }}>{t("main.removeEveryone")}</button> <button type="button" disabled={!active || state.opening} onClick={() => { void session.refreshConversations(state.account, false, state.selected ?? undefined).catch(() => {}); }}>{t("main.refresh")}</button></p>}
                       <div className="composer-bottom">
                         <div className="composer-tools" role="group" aria-label={t("main.messageActions")}>
-                          {state.account && state.capabilities.stickers===true && <StickerPicker key={JSON.stringify([state.account, state.selected])} connection={connection} account={state.account} enabled={active && !!state.selected && !stickerDraft?.busy} stage={draft => { putSticker(draftKey, draft); focusMessage(); }} />}
-                          {state.account && state.capabilities.contactCardSend===true && <ContactCardPicker key={JSON.stringify([state.account, state.selected])} connection={connection} account={state.account} enabled={active && !!state.selected && !contactCardDraft?.busy} stage={draft => { putContactCard(draftKey, draft); focusMessage(); }} />}
-                          {state.account && <AttachmentPicker key={JSON.stringify([state.account, state.selected])} connection={connection} account={state.account} threadId={state.selected}
+                          {state.account && state.capabilities.stickers===true && <StickerPicker key={`sticker:${JSON.stringify([state.account, state.selected])}`} connection={connection} account={state.account} enabled={active && !!state.selected && !stickerDraft?.busy} stage={draft => { putSticker(draftKey, draft); focusMessage(); }} />}
+                          {state.account && state.capabilities.contactCardSend===true && <ContactCardPicker key={`contact-card:${JSON.stringify([state.account, state.selected])}`} connection={connection} account={state.account} enabled={active && !!state.selected && !contactCardDraft?.busy} stage={draft => { putContactCard(draftKey, draft); focusMessage(); }} />}
+                          {state.account && <AttachmentPicker key={`attachment:${JSON.stringify([state.account, state.selected])}`} connection={connection} account={state.account} threadId={state.selected}
                             composerRef={composerInput} mediaKinds={Array.isArray(state.capabilities.mediaKinds) ? state.capabilities.mediaKinds : []}
                             capabilities={state.capabilities}
                             focusMessage={focusMessage}
@@ -2547,6 +2550,7 @@ function Chats({
           connection={connection}
           account={state.account}
           target={shareCardTarget}
+          attempts={shareCardAttempts.current}
           resolveName={name}
           close={() => setShareCardTarget(null)}
           sent={(threadId) => {

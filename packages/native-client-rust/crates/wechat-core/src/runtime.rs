@@ -213,8 +213,7 @@ pub struct CoreShared {
     /// be served without reading the rest; see `media_content_stream`.
     pub(crate) verified_content: Mutex<crate::media::VerifiedContent>,
     /// Bounded in-memory cache of proxied contact-card avatar images keyed by `(account, url)`.
-    pub(crate) card_avatars:
-        Mutex<std::collections::VecDeque<((String, String), wechat_profile::CachedBytes)>>,
+    pub(crate) card_avatars: Mutex<crate::profile::CardAvatarCache>,
 }
 pub(crate) struct DownloadPermit {
     _account: tokio::sync::OwnedSemaphorePermit,
@@ -459,7 +458,7 @@ impl Core {
                 stopping: AtomicBool::new(false),
                 read_pools: Mutex::new(BTreeMap::new()),
                 verified_content: Mutex::new(Default::default()),
-                card_avatars: Mutex::new(std::collections::VecDeque::new()),
+                card_avatars: Mutex::new(Default::default()),
             }),
         });
         for account in core.store.accounts()? {
@@ -586,7 +585,7 @@ impl Core {
             .map_err(|_| anyhow::anyhow!("recall cache unavailable"))?
             .remove(account);
         if let Ok(mut cache) = self.card_avatars.lock() {
-            cache.retain(|((acct, _), _)| acct != account);
+            cache.clear_account(account);
         }
         Ok(())
     }
@@ -875,7 +874,7 @@ impl Core {
     pub fn logout_local(&self, account: &str) -> Result<()> {
         self.sticker_metadata.invalidate_account(account);
         if let Ok(mut cache) = self.card_avatars.lock() {
-            cache.retain(|((acct, _), _)| acct != account);
+            cache.clear_account(account);
         }
         self.disconnect(account)?;
         let stamp = now();
@@ -1554,7 +1553,7 @@ impl Core {
         )
         .await
     }
-    /// Send a native WeChat contact card (`contactId` or forwarded `sourceMessageId`) to a chat.
+    /// Send a native WeChat contact card (`contactId`) to a chat.
     pub async fn send_contact_card(
         self: &Arc<Self>,
         account: &str,
@@ -1608,66 +1607,12 @@ impl Core {
         account: &str,
         request: &crate::ContactCardSendRequest,
     ) -> Result<crate::contact_cards::ResolvedContactCardSend> {
-        let crate::ContactCardSendRequest::ContactCard {
-            contact_id,
-            source_message_id,
-            ..
-        } = request;
-        if let Some(mid) = source_message_id.as_deref() {
-            let core = self.clone();
-            let account = account.to_owned();
-            let mid = mid.to_owned();
-            let request = request.clone();
-            return blocking(move || {
-                core.ensure_message_not_recalled(&account, &mid)?;
-                let reader = core.profile_reader_owned(&account)?;
-                let own = core.profile_username(&account)?;
-                let msg = reader.message(&crate::source_message_id(&mid)?, own.as_deref())?;
-                anyhow::ensure!(
-                    matches!(msg.message_type, 42 | 66 | 67),
-                    "message_is_not_contact_card"
-                );
-                let raw_content = msg
-                    .content
-                    .text
-                    .as_deref()
-                    .context("invalid_contact_card_message")?;
-                let stripped = crate::contact_cards::strip_card_sender_prefix(
-                    msg.peer.as_deref(),
-                    msg.sender.as_deref(),
-                    raw_content,
-                );
-                let parsed =
-                    crate::contact_cards::parse_contact_card_detail(msg.message_type, stripped)
-                        .context("invalid_contact_card_message")?;
-                anyhow::ensure!(
-                    parsed.canonical_xml.len() <= 64 * 1024 && !parsed.canonical_xml.contains('\0'),
-                    "invalid_contact_card_message"
-                );
-                let msg_type = u32::try_from(msg.message_type)?;
-                let summary = crate::contact_cards::session_summary_for_card(
-                    msg.message_type,
-                    &parsed.canonical_xml,
-                );
-                core.ensure_message_not_recalled(&account, &mid)?;
-                Ok(crate::contact_cards::ResolvedContactCardSend {
-                    request,
-                    msg_type,
-                    xml: parsed.canonical_xml,
-                    summary,
-                })
-            })
-            .await;
-        }
-
-        let requested_id = contact_id
-            .as_deref()
-            .context("invalid_contact_card_request")?;
+        let crate::ContactCardSendRequest::ContactCard { contact_id, .. } = request;
         let state = self.account_state(account)?;
-        let target_username = if requested_id == "self" {
+        let target_username = if contact_id == "self" {
             state.own_username.clone()
         } else {
-            requested_id.to_owned()
+            contact_id.clone()
         };
         anyhow::ensure!(
             !target_username.is_empty()
@@ -2006,25 +1951,6 @@ impl Core {
                         )?;
                     }
                     return Ok(());
-                }
-            }
-            if let Some(card) = &payload.contact_card {
-                let crate::ContactCardSendRequest::ContactCard {
-                    source_message_id, ..
-                } = &card.request;
-                if let Some(mid) = source_message_id.as_deref() {
-                    if core.ensure_message_not_recalled(&account, mid).is_err() {
-                        if core.store.claim_send(&account, &id)? {
-                            core.store.update_send(
-                                &account,
-                                &id,
-                                "failed",
-                                None,
-                                Some("message_recalled"),
-                            )?;
-                        }
-                        return Ok(());
-                    }
                 }
             }
             let plain_text = payload.quote.is_none()
@@ -3710,8 +3636,7 @@ pub(crate) mod tests {
         // Unknown contact returns contact_not_found without queuing a send.
         let missing = crate::ContactCardSendRequest::ContactCard {
             thread_id: "peer".into(),
-            contact_id: Some("wxid_missing".into()),
-            source_message_id: None,
+            contact_id: "wxid_missing".into(),
         };
         assert_eq!(
             core.send_contact_card("one", "missing-key", missing)
@@ -3724,8 +3649,7 @@ pub(crate) mod tests {
         // Sending "self" resolves own_username, submits type 42 XML, and projects locally.
         let self_req = crate::ContactCardSendRequest::ContactCard {
             thread_id: "peer".into(),
-            contact_id: Some("self".into()),
-            source_message_id: None,
+            contact_id: "self".into(),
         };
         let first = core
             .send_contact_card("one", "card-self-key", self_req.clone())
@@ -3738,8 +3662,7 @@ pub(crate) mod tests {
         assert_eq!(first.id, replay.id);
         let conflict = crate::ContactCardSendRequest::ContactCard {
             thread_id: "peer".into(),
-            contact_id: Some("gh_example".into()),
-            source_message_id: None,
+            contact_id: "gh_example".into(),
         };
         assert!(core
             .send_contact_card("one", "card-self-key", conflict)
@@ -3784,8 +3707,9 @@ pub(crate) mod tests {
         assert_eq!(upstream.avatar_downloads.load(Ordering::SeqCst), 1);
 
         // Project an incoming stranger personal card via sync_projection path and verify
-        // single-message read mints recipientRef while thread list omits it, and forwarding works.
-        let stranger_xml = "<msg username=\"v3_stranger_tok@stranger\" nickname=\"Lin Mei\" city=\"San Francisco\" province=\"California\" antispamticket=\"v4_ticket_tok@stranger\" scene=\"17\" smallheadimgurl=\"https://example.invalid/stranger.png\" />";
+        // single-message read mints recipientRef (always sealing scene 17 even if XML supplies
+        // another scene) while thread list omits it, and forwarding works.
+        let stranger_xml = "<msg username=\"v3_stranger_tok@stranger\" nickname=\"Lin Mei\" city=\"San Francisco\" province=\"California\" antispamticket=\"v4_ticket_tok@stranger\" scene=\"30\" smallheadimgurl=\"https://example.invalid/stranger.png\" />";
         let stranger_source = core
             .project_accepted_media(
                 "one",
@@ -3804,7 +3728,8 @@ pub(crate) mod tests {
         assert_eq!(detail["summary"]["nickname"], "Lin Mei");
         assert!(detail["summary"].get("username").is_none());
         assert!(detail["summary"].get("contactId").is_none());
-        assert!(detail["summary"]["recipientRef"].as_str().is_some());
+        let recipient_ref = detail["summary"]["recipientRef"].as_str().unwrap();
+        assert_eq!(core.test_recipient_scene("one", recipient_ref).unwrap(), 17);
 
         let page = core.messages("one", "peer", Some(10), None).unwrap();
         let listed = page["items"]
@@ -3814,32 +3739,6 @@ pub(crate) mod tests {
             .find(|item| item["id"] == stranger_id)
             .unwrap();
         assert!(listed["summary"].get("recipientRef").is_none());
-
-        let fwd_req = crate::ContactCardSendRequest::ContactCard {
-            thread_id: "room@chatroom".into(),
-            contact_id: None,
-            source_message_id: Some(stranger_id.clone()),
-        };
-        let fwd = core
-            .send_contact_card("one", "card-fwd-key", fwd_req)
-            .await
-            .unwrap();
-        tokio::time::timeout(Duration::from_secs(3), async {
-            loop {
-                let r = store.send("one", &fwd.id).unwrap();
-                if r.state == "accepted" {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .unwrap();
-        let sent = upstream.sent.lock().unwrap();
-        assert_eq!(sent.len(), 2);
-        assert_eq!(sent[1].0, "room@chatroom");
-        assert_eq!(sent[1].1, 42);
-        assert_eq!(sent[1].2, stranger_xml);
     }
     #[test]
     fn auth_fallback_requires_a_whole_rejection_from_a_known_protocol_boundary() {

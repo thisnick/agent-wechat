@@ -599,7 +599,6 @@ pub async fn send(
     description: Option<String>,
     thumbnail_url: Option<String>,
     contact_card: Option<String>,
-    forward_card: Option<String>,
     text: Option<String>,
     quote_message_id: Option<String>,
     quote_server_id: Option<String>,
@@ -624,7 +623,6 @@ pub async fn send(
         description,
         thumbnail_url,
         contact_card,
-        forward_card,
         text,
         quote_message_id,
         quote_server_id,
@@ -654,7 +652,6 @@ pub async fn send_with_replay_status(
     description: Option<String>,
     thumbnail_url: Option<String>,
     contact_card: Option<String>,
-    forward_card: Option<String>,
     text: Option<String>,
     quote_message_id: Option<String>,
     quote_server_id: Option<String>,
@@ -718,16 +715,14 @@ pub async fn send_with_replay_status(
         + usize::from(text.is_some())
         + usize::from(share.is_some())
         + usize::from(contact_card.is_some())
-        + usize::from(forward_card.is_some())
         != 1
     {
-        bail!("choose exactly one of --text/--share/--contact-card/--forward-card/--image/--file/--video/--voice");
+        bail!("choose exactly one of --text/--share/--contact-card/--image/--file/--video/--voice");
     }
-    let (kind, bytes, name) = if contact_card.is_some() || forward_card.is_some() {
+    let (kind, bytes, name) = if let Some(contact_id) = contact_card {
         let request = wechat_core::ContactCardSendRequest::ContactCard {
             thread_id: thread.clone(),
-            contact_id: contact_card,
-            source_message_id: forward_card,
+            contact_id,
         };
         request.validate()?;
         ("contact_card", serde_json::to_vec(&request)?, None)
@@ -1199,19 +1194,8 @@ mod tests {
             Cli::try_parse_from(["wx", "messages", "send", "peer", "--contact-card", "self",])
                 .is_ok()
         );
-        assert!(Cli::try_parse_from([
-            "wx",
-            "messages",
-            "send",
-            "peer",
-            "--forward-card",
-            "opaque-message-id",
-        ])
-        .is_ok());
         for flags in [
-            vec!["--contact-card", "self", "--forward-card", "opaque-msg"],
             vec!["--contact-card", "self", "--text", "hi"],
-            vec!["--forward-card", "opaque-msg", "--text", "hi"],
             vec!["--contact-card", "self", "--mention-all"],
         ] {
             assert!(Cli::try_parse_from(
@@ -1305,7 +1289,6 @@ mod tests {
                 remote,
                 config,
                 "peer".into(),
-                None,
                 None,
                 None,
                 None,
@@ -1521,7 +1504,6 @@ mod tests {
                 &remote,
                 &config,
                 "filehelper".into(),
-                None,
                 None,
                 None,
                 None,

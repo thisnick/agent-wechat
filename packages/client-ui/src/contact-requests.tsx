@@ -815,27 +815,44 @@ export function ContactDetailDialog({
     || (liveRemark === null && savedContact?.remark ? savedContact.nickname : null)
     || undefined;
   const name =
-    remarkName ??
-    savedContact?.displayName ??
-    contact?.displayName ??
-    cardSummary?.nickname?.trim() ??
-    (cardSummary?.username?.trim() && !cardSummary.username.endsWith("@stranger")
+    remarkName ||
+    savedContact?.displayName?.trim() ||
+    contact?.displayName?.trim() ||
+    cardSummary?.nickname?.trim() ||
+    (cardSummary?.username?.trim() && !cardSummary.username.trim().endsWith("@stranger")
       ? cardSummary.username.trim()
-      : undefined) ??
-    removal?.displayName ??
-    request?.displayName ??
-    discovery?.displayName ??
+      : "") ||
+    (cardSummary ? contactCardLabel(cardSummary.cardKind) : "") ||
+    removal?.displayName?.trim() ||
+    request?.displayName?.trim() ||
+    discovery?.displayName?.trim() ||
     "";
   const shareTarget: ShareCardTarget | null = useMemo(() => {
     if (removal || snap.capabilities.contactCardSend !== true) return null;
     if (card && cardSummary) {
       if (cardIsSelf) {
-        return { summary: cardSummary, contactId: "self" };
+        return {
+          summary: cardSummary,
+          contactId: "self",
+          previewMessageId: card.messageId,
+        };
       }
-      if (cardContactId && isShareableContactId(cardContactId)) {
-        return { summary: cardSummary, contactId: cardContactId };
+      const shareId =
+        (cardContactId && isShareableContactId(cardContactId)
+          ? cardContactId
+          : null) ??
+        (cardSummary.username?.trim() &&
+        isShareableContactId(cardSummary.username.trim())
+          ? cardSummary.username.trim()
+          : null);
+      if (shareId) {
+        return {
+          summary: cardSummary,
+          contactId: shareId,
+          previewMessageId: card.messageId,
+        };
       }
-      return { summary: cardSummary, sourceMessageId: card.messageId };
+      return null;
     }
     const shareContactId = contact?.id ?? friendId;
     if (shareContactId && isShareableContactId(shareContactId)) {

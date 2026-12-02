@@ -156,8 +156,6 @@ impl From<anyhow::Error> for ApiError {
             ("invalid_contact_idempotency_key", StatusCode::BAD_REQUEST),
             ("invalid_contact_card_request", StatusCode::BAD_REQUEST),
             ("unsupported_contact_card_target", StatusCode::BAD_REQUEST),
-            ("message_is_not_contact_card", StatusCode::BAD_REQUEST),
-            ("invalid_contact_card_message", StatusCode::CONFLICT),
             ("contact_not_found", StatusCode::NOT_FOUND),
             ("contact_card_avatar_unavailable", StatusCode::NOT_FOUND),
             ("sticker_preparation_not_found", StatusCode::NOT_FOUND),
@@ -2149,29 +2147,28 @@ mod tests {
                 )
                 .unwrap();
         }
-        // Forwarding a contact card by sourceMessageId requires read scope in addition to send.
-        let fwd =
-            json!({"kind":"contact_card","threadId":"peer","sourceMessageId":"opaque-msg-id"});
+        // Read-only token cannot send a contact card.
+        let card = json!({"kind":"contact_card","threadId":"peer","contactId":"self"});
         let res = app
             .clone()
             .oneshot(
                 Request::builder()
                     .method("POST")
                     .uri("/v1/accounts/one/sends")
-                    .header("authorization", format!("Bearer {send_only}"))
-                    .header("idempotency-key", "fwd-scope-key")
+                    .header("authorization", format!("Bearer {read_only}"))
+                    .header("idempotency-key", "card-scope-key")
                     .header("content-type", "application/json")
-                    .body(Body::from(fwd.to_string()))
+                    .body(Body::from(card.to_string()))
                     .unwrap(),
             )
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::FORBIDDEN);
 
-        // Invalid contact_card payloads (missing target, both targets, chatroom target, unknown field) return 400.
+        // Invalid contact_card payloads (missing contactId, unknown field, chatroom target) return 400.
         for bad in [
             json!({"kind":"contact_card","threadId":"peer"}),
-            json!({"kind":"contact_card","threadId":"peer","contactId":"self","sourceMessageId":"msg-1"}),
+            json!({"kind":"contact_card","threadId":"peer","sourceMessageId":"msg-1"}),
             json!({"kind":"contact_card","threadId":"peer","contactId":"room@chatroom"}),
             json!({"kind":"contact_card","threadId":"peer","contactId":"self","extra":true}),
         ] {

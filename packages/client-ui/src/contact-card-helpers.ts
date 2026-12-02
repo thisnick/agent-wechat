@@ -112,9 +112,23 @@ export async function waitContactCardSend(
 
 export type ShareCardTarget = {
   summary: ContactCardSummary;
-  contactId?: string;
-  sourceMessageId?: string;
+  contactId: string;
+  previewMessageId?: string;
 };
+
+export type ShareCardAttempt = {
+  key: string;
+  sendId?: string;
+};
+
+/** Stable attempt key persisted across Share dialog opens for one account session. */
+export function shareCardAttemptKey(
+  account: string,
+  threadId: string,
+  target: Pick<ShareCardTarget, "contactId">,
+): string {
+  return `${account}\0${threadId}\0${target.contactId}`;
+}
 
 export type ContactCardDraft = {
   key: string;
