@@ -7,7 +7,7 @@ pub(crate) struct SessionFence {
     pub(crate) logout_epoch: Option<Vec<u8>>,
 }
 
-pub(super) fn authentication_required(error: &anyhow::Error) -> bool {
+pub(crate) fn authentication_required(error: &anyhow::Error) -> bool {
     auth_rejected(error)
         || error
             .chain()

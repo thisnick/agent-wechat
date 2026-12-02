@@ -417,6 +417,32 @@ impl Upstream for SimulatorUpstream {
             client_id_matches: Some(true),
         })
     }
+    fn send_contact_card(
+        &self,
+        state: &mut AccountState,
+        destination: &str,
+        content: &str,
+        msg_type: u32,
+        created_at: u32,
+        client_message_id: u32,
+    ) -> Result<TextSendResult> {
+        let reply: SendReply = self.rpc(&Request::SendContactCard {
+            session: self.session(state)?,
+            destination: destination.into(),
+            content: content.into(),
+            msg_type,
+            created_at,
+            client_id: client_message_id,
+        })?;
+        Ok(TextSendResult {
+            accepted: reply.accepted,
+            outer_code: 0,
+            item_code: Some(if reply.accepted { 0 } else { -1 }),
+            server_message_id: reply.server_id,
+            returned_destination_matches: true,
+            returned_client_id_matches: true,
+        })
+    }
     fn push_connection(&self, state: &AccountState) -> Result<Box<dyn PushConnection>> {
         Ok(Box::new(SimulatorPush {
             upstream: self.clone(),

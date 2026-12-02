@@ -932,6 +932,116 @@ impl NativeClient {
         .await
     }
 
+    /// Submit one contact-card message (`Type` 42, 66, or 67) over CGI `522`
+    /// (`/cgi-bin/micromsg-bin/newsendmsg`). No automatic renewal or retry is performed.
+    pub async fn send_contact_card(
+        &self,
+        destination: &str,
+        content: &str,
+        msg_type: u32,
+        created_at: u32,
+        client_message_id: u32,
+    ) -> Result<crate::TextSendResult> {
+        self.send_contact_card_guarded(
+            destination,
+            content,
+            msg_type,
+            created_at,
+            client_message_id,
+            || Ok(()),
+        )
+        .await
+    }
+
+    /// Submit one contact-card message with a final pre-submission guard invoked
+    /// right before transport handoff. No automatic renewal or retry is performed.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub async fn send_contact_card_guarded<F>(
+        &self,
+        destination: &str,
+        content: &str,
+        msg_type: u32,
+        created_at: u32,
+        client_message_id: u32,
+        before_submit: F,
+    ) -> Result<crate::TextSendResult>
+    where
+        F: FnOnce() -> Result<()> + Send + 'static,
+    {
+        self.send_contact_card_guarded_impl(
+            destination,
+            content,
+            msg_type,
+            created_at,
+            client_message_id,
+            before_submit,
+        )
+        .await
+    }
+
+    /// Submit one contact-card message with a final pre-submission guard invoked
+    /// right before transport handoff. No automatic renewal or retry is performed.
+    #[cfg(target_arch = "wasm32")]
+    pub async fn send_contact_card_guarded<F>(
+        &self,
+        destination: &str,
+        content: &str,
+        msg_type: u32,
+        created_at: u32,
+        client_message_id: u32,
+        before_submit: F,
+    ) -> Result<crate::TextSendResult>
+    where
+        F: FnOnce() -> Result<()> + 'static,
+    {
+        self.send_contact_card_guarded_impl(
+            destination,
+            content,
+            msg_type,
+            created_at,
+            client_message_id,
+            before_submit,
+        )
+        .await
+    }
+
+    pub(super) async fn send_contact_card_guarded_impl<F>(
+        &self,
+        destination: &str,
+        content: &str,
+        msg_type: u32,
+        created_at: u32,
+        client_message_id: u32,
+        before_submit: F,
+    ) -> Result<crate::TextSendResult>
+    where
+        F: FnOnce() -> Result<()> + MaybeSend + 'static,
+    {
+        let destination_req = destination.to_owned();
+        let destination_dec = destination.to_owned();
+        let content = content.to_owned();
+        self.account_single_rpc_guarded(
+            move |_| {
+                Ok((
+                    522,
+                    Cow::Borrowed("/cgi-bin/micromsg-bin/newsendmsg"),
+                    crate::wire::contact_card_send_request(
+                        &destination_req,
+                        &content,
+                        msg_type,
+                        created_at,
+                        client_message_id,
+                    )?,
+                ))
+            },
+            move |_, reply| {
+                crate::wire::decode_text_send(&reply, &destination_dec, client_message_id)
+            },
+            before_submit,
+        )
+        .await
+    }
+
     /// Execute one call request using this client's account. No automatic retry.
     pub async fn call_rpc(
         &self,

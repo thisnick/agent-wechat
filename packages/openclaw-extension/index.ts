@@ -9,6 +9,7 @@ import { registerNativeFacade } from "./src/native-facade.js";
 import { registerNativePreparedBoundary } from "./src/native-prepared-boundary.js";
 import { registerNativeHistoryTools } from "./src/native-history-tools.js";
 import { registerNativeShareTools } from "./src/native-share-tool.js";
+import { registerNativeContactCardTools } from "./src/native-contact-card-tool.js";
 import { registerNativeRecallTools } from "./src/native-recall-tools.js";
 import { registerNativeStickerTools } from "./src/native-sticker-tool.js";
 import { registerNativeContactTools } from "./src/native-contact-tool.js";
@@ -35,6 +36,7 @@ const plugin: {
     api.registerChannel({ plugin: wechatPlugin });
     registerNativeHistoryTools(api);
     registerNativeShareTools(api);
+    registerNativeContactCardTools(api);
     registerNativeRecallTools(api);
     registerNativeGroupTools(api);
     registerNativeContactTools(api);

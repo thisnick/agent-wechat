@@ -10,6 +10,37 @@
   background: var(--surface);
   color: var(--ink);
   white-space: normal;
+  text-align: left;
+  font: inherit;
+}
+button.bubble.summary-contact-card.is-interactive {
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+button.bubble.summary-contact-card.is-interactive:hover {
+  border-color: color-mix(in srgb, var(--accent-ink, var(--ink)) 40%, var(--line));
+}
+button.bubble.summary-contact-card.is-interactive:focus-visible {
+  outline: 2px solid var(--accent-ink, var(--ink));
+  outline-offset: 2px;
+}
+.summary-contact-avatar {
+  display: inline-flex;
+  width: 38px;
+  height: 38px;
+  flex: none;
+  border-radius: 8px;
+  overflow: hidden;
+}
+.summary-contact-avatar .avatar {
+  width: 38px;
+  height: 38px;
+  border-radius: 8px;
+  font-size: 14px;
+}
+.summary-card-chevron {
+  flex: none;
+  opacity: 0.55;
 }
 .bubble.summary-call {
   display: inline-flex;

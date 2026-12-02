@@ -12,6 +12,11 @@ import { LoginAttempt, type SavedLogin } from "./login-attempt.ts";
 import { MediaOutbox, type PendingMedia } from "./media-outbox.ts";
 import { AttachmentDrafts } from "./attachment-drafts.ts";
 import { AvatarCache } from "./avatar-cache.ts";
+import {
+  clearCardAvatars,
+  closeCardAvatars,
+  invalidateCardAvatar,
+} from "./card-avatar-cache.ts";
 import { MediaInbox } from "./media-inbox.ts";
 import { MessageRecall } from "./message-recall.ts";
 import { GroupMutations, validGroupReceipt } from "./group-creation.ts";
@@ -199,6 +204,7 @@ export async function connect(
     session.invalidateLocalCache(account);
     incomingMedia.clear(account);
     avatars.clear(account);
+    clearCardAvatars(client, account);
   });
   const recalls = new Map<string, MessageRecall>();
   const stopSettings = session.onAccountSettings((account) =>
@@ -206,7 +212,10 @@ export async function connect(
   );
   const stopMedia = session.onMediaReady((id) => incomingMedia.ready(id));
   const stopMediaInvalidation = session.onMediaInvalidated(
-    (account, messageId) => incomingMedia.invalidateMessage(account, messageId),
+    (account, messageId) => {
+      incomingMedia.invalidateMessage(account, messageId);
+      invalidateCardAvatar(client, account, messageId);
+    },
   );
   const groups = new Map<string, GroupMutations>();
   const pins = new Map<string, ThreadPinning>();
@@ -216,6 +225,7 @@ export async function connect(
     attachmentDrafts.clear(account);
     incomingMedia.clear(account);
     avatars.clear(account);
+    clearCardAvatars(client, account);
     media.get(account)?.close();
     media.delete(account);
     callControllers.get(account)?.close();
@@ -292,6 +302,7 @@ export async function connect(
       attachmentDrafts.clear(account);
       incomingMedia.clear(account);
       avatars.clear(account);
+      clearCardAvatars(client, account);
       await session.clearLocalCache(account);
     },
     simulator,
@@ -308,6 +319,7 @@ export async function connect(
       void persistent.close();
       for (const queue of media.values()) queue.close();
       avatars.close();
+      closeCardAvatars(client);
       stopMedia();
       stopSettings();
       stopMediaInvalidation();

@@ -1,6 +1,8 @@
+import { useEffect, useState } from "react";
 import {
   ArrowLeftRight,
   Building2,
+  ChevronRight,
   FileText,
   FileUp,
   Gift,
@@ -14,8 +16,16 @@ import {
   Video,
 } from "lucide-react";
 import type { MessageSummary } from "@agent-wechat/shared";
+import type { Connection } from "./connection.ts";
+import { cardAvatarCacheFor } from "./card-avatar-cache.ts";
+import { HubAvatar } from "./avatars.tsx";
+import { Avatar } from "./ui.tsx";
 import { t } from "./i18n.ts";
 import { emojiText } from "./emoji-text.ts";
+import {
+  contactCardSubline,
+  type ContactCardSummary,
+} from "./contact-card-helpers.ts";
 import {
   callOutcomeText,
   contactCardLabel,
@@ -38,54 +48,203 @@ const MISSED_CALL_OUTCOMES = new Set([
   "not_answered_by_peer",
 ]);
 
+export function useMessageCardAvatar(
+  connection: Connection | undefined,
+  account: string | undefined,
+  messageId: string | undefined,
+  enabled: boolean,
+): string {
+  const client = connection?.session.client;
+  const [url, setUrl] = useState<string>(() =>
+    enabled && client && account && messageId
+      ? cardAvatarCacheFor(client).peek(account, messageId)
+      : "",
+  );
+
+  useEffect(() => {
+    if (!enabled || !client || !account || !messageId) {
+      setUrl("");
+      return;
+    }
+    return cardAvatarCacheFor(client).acquire(account, messageId, setUrl);
+  }, [enabled, client, account, messageId]);
+
+  return url;
+}
+
+export function MessageCardAvatar({
+  connection,
+  account,
+  messageId,
+  contactId,
+  avatarAvailable,
+  cardKind,
+  name,
+}: {
+  connection?: Connection;
+  account?: string;
+  messageId?: string;
+  contactId?: string | null;
+  avatarAvailable?: boolean | null;
+  cardKind: ContactCardSummary["cardKind"];
+  name: string;
+}) {
+  const proxyUrl = useMessageCardAvatar(
+    connection,
+    account,
+    messageId,
+    !!connection && !!account && !!messageId && !contactId && avatarAvailable === true,
+  );
+
+  if (connection && account && contactId) {
+    return (
+      <span className="summary-contact-avatar" aria-hidden="true">
+        <HubAvatar
+          connection={connection}
+          account={account}
+          username={contactId}
+          name={name}
+        />
+      </span>
+    );
+  }
+  if (proxyUrl) {
+    return (
+      <span className="summary-contact-avatar" aria-hidden="true">
+        <Avatar name={name} src={proxyUrl} />
+      </span>
+    );
+  }
+  const Icon =
+    cardKind === "wecom" || cardKind === "customer_support"
+      ? Building2
+      : UserRound;
+  return (
+    <span className="summary-card-icon" aria-hidden="true">
+      <Icon size={18} />
+    </span>
+  );
+}
+
+/**
+ * Uniform contact-card surface reused across chat bubbles, staged composer drafts,
+ * and the Share card destination confirmation modal.
+ */
+export function ContactCardSurface({
+  summary,
+  connection,
+  account,
+  messageId,
+  onClick,
+  className = "",
+}: {
+  summary: ContactCardSummary;
+  connection?: Connection;
+  account?: string;
+  messageId?: string;
+  onClick?: () => void;
+  className?: string;
+}) {
+  const displayName =
+    summary.nickname?.trim() ||
+    (summary.username?.trim() && !summary.username.trim().endsWith("@stranger")
+      ? summary.username.trim()
+      : undefined) ||
+    contactCardLabel(summary.cardKind);
+  const subline = contactCardSubline(summary);
+  const interactive = !!onClick;
+  const content = (
+    <>
+      <div className="summary-card-body">
+        <MessageCardAvatar
+          connection={connection}
+          account={account}
+          messageId={messageId}
+          contactId={summary.contactId}
+          avatarAvailable={summary.avatarAvailable}
+          cardKind={summary.cardKind}
+          name={displayName}
+        />
+        <div className="summary-card-copy">
+          <span className="summary-card-title">
+            <span>{emojiText(displayName)}</span>
+            {summary.verified && (
+              <span className="summary-badge is-verified">
+                {t("messageSummary.verified")}
+              </span>
+            )}
+            {summary.organization?.trim() && (
+              <span className="summary-badge is-org">
+                {emojiText(summary.organization.trim())}
+              </span>
+            )}
+          </span>
+          {subline && <span className="summary-card-sub">{emojiText(subline)}</span>}
+        </div>
+      </div>
+      <div className="summary-card-foot">
+        <span>{contactCardLabel(summary.cardKind)}</span>
+        {interactive && (
+          <ChevronRight
+            size={13}
+            className="summary-card-chevron"
+            aria-hidden="true"
+          />
+        )}
+      </div>
+    </>
+  );
+
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        className={`bubble summary-card summary-contact-card is-interactive${className ? ` ${className}` : ""}`}
+        aria-label={t("contactCards.openDetails", { name: displayName })}
+        onClick={onClick}
+      >
+        {content}
+      </button>
+    );
+  }
+  return (
+    <div
+      className={`bubble summary-card summary-contact-card${className ? ` ${className}` : ""}`}
+    >
+      {content}
+    </div>
+  );
+}
+
 export function MessageSummaryCard({
   summary,
   direction,
+  connection,
+  account,
+  messageId,
+  onOpenContactCard,
 }: {
   summary: MessageSummary;
   direction?: string | null;
+  connection?: Connection;
+  account?: string;
+  messageId?: string;
+  onOpenContactCard?: (messageId: string, summary: ContactCardSummary) => void;
 }) {
   switch (summary.kind) {
     case "contact_card": {
-      const displayName =
-        summary.nickname?.trim() ||
-        summary.username?.trim() ||
-        contactCardLabel(summary.cardKind);
-      const subline =
-        summary.certInfo?.trim() ||
-        summary.alias?.trim() ||
-        (summary.nickname?.trim() ? summary.username?.trim() : undefined);
-      const Icon =
-        summary.cardKind === "wecom" || summary.cardKind === "customer_support"
-          ? Building2
-          : UserRound;
       return (
-        <div className="bubble summary-card summary-contact-card">
-          <div className="summary-card-body">
-            <span className="summary-card-icon" aria-hidden="true">
-              <Icon size={18} />
-            </span>
-            <div className="summary-card-copy">
-              <span className="summary-card-title">
-                <span>{emojiText(displayName)}</span>
-                {summary.verified && (
-                  <span className="summary-badge is-verified">
-                    {t("messageSummary.verified")}
-                  </span>
-                )}
-                {summary.organization?.trim() && (
-                  <span className="summary-badge is-org">
-                    {emojiText(summary.organization.trim())}
-                  </span>
-                )}
-              </span>
-              {subline && <span className="summary-card-sub">{emojiText(subline)}</span>}
-            </div>
-          </div>
-          <div className="summary-card-foot">
-            <span>{contactCardLabel(summary.cardKind)}</span>
-          </div>
-        </div>
+        <ContactCardSurface
+          summary={summary}
+          connection={connection}
+          account={account}
+          messageId={messageId}
+          onClick={
+            messageId && onOpenContactCard
+              ? () => onOpenContactCard(messageId, summary)
+              : undefined
+          }
+        />
       );
     }
 

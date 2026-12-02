@@ -549,9 +549,41 @@ pub fn text_send_request(
     text_send_request_with_source(destination, content, created_at, client_id, None)
 }
 
+/// Encode a CGI `522` (`newsendmsg`) request for a text message with optional `MsgSource`.
 pub fn text_send_request_with_source(
     destination: &str,
     content: &str,
+    created_at: u32,
+    client_id: u32,
+    source: Option<&str>,
+) -> Result<Vec<u8>> {
+    typed_send_request_with_source(destination, content, 1, created_at, client_id, source)
+}
+
+/// Encode a CGI `522` (`newsendmsg`) request for a contact-card message (`Type` 42, 66, or 67).
+pub fn contact_card_send_request(
+    destination: &str,
+    content: &str,
+    msg_type: u32,
+    created_at: u32,
+    client_id: u32,
+) -> Result<Vec<u8>> {
+    ensure!(
+        matches!(msg_type, 42 | 66 | 67),
+        "Unsupported contact card message type"
+    );
+    ensure!(
+        !content.trim().is_empty(),
+        "Contact card content must not be empty"
+    );
+    typed_send_request_with_source(destination, content, msg_type, created_at, client_id, None)
+}
+
+/// Encode a CGI `522` (`newsendmsg`) request with an explicit WeChat message type.
+pub fn typed_send_request_with_source(
+    destination: &str,
+    content: &str,
+    msg_type: u32,
     created_at: u32,
     client_id: u32,
     source: Option<&str>,
@@ -563,7 +595,7 @@ pub fn text_send_request_with_source(
     let mut fields = vec![
         p::bytes(1, &p::bytes(1, text(destination, 256, false)?)),
         p::bytes(2, text(content, 64 * 1024, false)?),
-        p::uint(3, 1),
+        p::uint(3, msg_type as u64),
         p::uint(4, created_at as u64),
         p::uint(5, client_id as u64),
     ];

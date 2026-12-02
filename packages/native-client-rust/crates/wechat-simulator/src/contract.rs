@@ -65,6 +65,14 @@ pub enum Request {
         #[serde(default)]
         source: Option<String>,
     },
+    SendContactCard {
+        session: Session,
+        destination: String,
+        content: String,
+        msg_type: u32,
+        created_at: u32,
+        client_id: u32,
+    },
     Poll {
         session: Session,
         after: u64,
@@ -116,6 +124,7 @@ impl Request {
             Self::SendText { .. } => "send_text",
             Self::SendTextWithSource { .. } => "send_text_with_source",
             Self::SendQuote { .. } => "send_quote",
+            Self::SendContactCard { .. } => "send_contact_card",
             Self::Poll { .. } => "poll",
             Self::Media { .. } => "media",
             Self::Read { .. } => "read",

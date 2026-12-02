@@ -242,6 +242,18 @@ See [quoted replies in the CLI guide](/use/cli/#quoted-replies) for supported or
 
 For files, images, video and voice, stage bytes with `POST /uploads` and send the returned source ID. [Send attachments](/use/media/) covers the request, SDK methods, per-kind capability limits and longer job polling.
 
+To send a native contact card, pass `kind: "contact_card"` with either `contactId` (`"self"`, a contact ID, or an Official Account ID) or `sourceMessageId` (forwarding a saved contact card; requires `read` and `send`):
+
+```json
+{
+  "kind": "contact_card",
+  "threadId": "filehelper",
+  "contactId": "self"
+}
+```
+
+In the TypeScript SDK, use `client.sendContactCard(accountId, { kind: "contact_card", threadId, contactId: "self" }, key)`. A received contact card's avatar is served from `GET /messages/{id}/card-avatar` with `media` scope.
+
 ## Receive
 
 ```bash
@@ -272,7 +284,7 @@ All account routes start with `/v1/accounts/{account}`.
 | [Groups](/use/groups/) | `GET /groups`, `GET /groups/{id}`, `GET /groups/{id}/members`, `GET /groups/{id}/members/{username}` |
 | [Group edits](/use/groups/) and chat settings (admin) | `POST /groups`, `PATCH /groups/{id}`, `POST /groups/{id}/leave`, `POST/DELETE /groups/{id}/members`, `PUT /groups/{id}/my-name`, `DELETE /groups/{id}/announcement`, `PUT /threads/{id}/notifications`, `PUT /threads/{id}/pin` |
 | Sending | `POST /uploads`, `POST /sends`, `GET /sends/{id}`, `POST /sends/{id}/cancel`, `POST /messages/{id}/recall` |
-| Media | `GET /messages/{id}/media`, `POST /media/lookup`, `POST /messages/{id}/media-transfers`, `GET /media/{id}/content` |
+| Media | `GET /messages/{id}/media`, `GET /messages/{id}/card-avatar`, `POST /media/lookup`, `POST /messages/{id}/media-transfers`, `GET /media/{id}/content` |
 | Read state | `POST /threads/{id}/read-state` with `{"expectedVersion": "..."}` |
 | Background work | `GET /jobs/{id}`, `GET /operations/{id}` |
 | Events | `GET /events`, `GET /events/stream`, `POST /consumers/{name}/ack` |

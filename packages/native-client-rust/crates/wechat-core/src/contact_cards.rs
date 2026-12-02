@@ -1,10 +1,107 @@
-//! Parser for WeChat shared contact cards (message types `42`, `66`, and `67`).
+//! Parser and send-request types for WeChat shared contact cards (message types `42`, `66`, and `67`).
 //!
 //! Types `42` (personal / Official Account / Photo Account), `66` (WeCom / OpenIM),
 //! and `67` (WeCom Customer Support) share the same attribute-only `<msg .../>`
-//! element structure. Only display-safe fields are extracted; avatar URLs,
-//! anti-spam tickets, and opaque OpenIM payloads are excluded.
+//! element structure. Only display-safe fields are exposed in [`MessageSummary::ContactCard`];
+//! raw avatar URLs, anti-spam tickets, opaque `@stranger` tokens, and OpenIM payloads stay internal.
 use crate::{ContactCardKind, MessageSummary};
+use anyhow::{ensure, Result};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+/// Send a native WeChat contact card to a chat.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(deny_unknown_fields)]
+pub enum ContactCardSendRequest {
+    /// Send a contact card for the signed-in account, a contact or Official Account,
+    /// or forward a stored contact-card message.
+    ContactCard {
+        /// ID of the chat to send to.
+        #[serde(rename = "threadId")]
+        thread_id: String,
+        /// Contact username to share (`"self"` for the signed-in account, a `wxid_*` contact,
+        /// or a `gh_*` Official Account). Mutually exclusive with `sourceMessageId`.
+        #[serde(default, rename = "contactId")]
+        #[ts(optional)]
+        contact_id: Option<String>,
+        /// Stored contact-card message ID to forward. Mutually exclusive with `contactId`.
+        #[serde(default, rename = "sourceMessageId")]
+        #[ts(optional)]
+        source_message_id: Option<String>,
+    },
+}
+
+impl ContactCardSendRequest {
+    /// Destination thread ID for this contact-card send.
+    pub fn destination(&self) -> &str {
+        let Self::ContactCard { thread_id, .. } = self;
+        thread_id
+    }
+
+    /// Validate structural constraints on destination and target fields.
+    pub fn validate(&self) -> Result<()> {
+        let Self::ContactCard {
+            thread_id,
+            contact_id,
+            source_message_id,
+        } = self;
+        ensure!(
+            !thread_id.is_empty()
+                && thread_id.len() <= 256
+                && !thread_id
+                    .chars()
+                    .any(|c| c.is_control() || c.is_whitespace()),
+            "invalid_contact_card_request"
+        );
+        match (contact_id.as_deref(), source_message_id.as_deref()) {
+            (Some(cid), None) => {
+                ensure!(
+                    !cid.is_empty()
+                        && cid.len() <= 256
+                        && !cid.chars().any(|c| c.is_control() || c.is_whitespace())
+                        && !cid.ends_with("@chatroom")
+                        && !cid.ends_with("@im.chatroom"),
+                    "invalid_contact_card_request"
+                );
+            }
+            (None, Some(mid)) => {
+                ensure!(
+                    !mid.is_empty()
+                        && mid.len() <= 4096
+                        && !mid.chars().any(|c| c.is_control() || c.is_whitespace()),
+                    "invalid_contact_card_request"
+                );
+            }
+            _ => anyhow::bail!("invalid_contact_card_request"),
+        }
+        Ok(())
+    }
+}
+
+/// Sealed contact-card payload persisted inside an outgoing send intent before submission.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct ResolvedContactCardSend {
+    pub(crate) request: ContactCardSendRequest,
+    pub(crate) msg_type: u32,
+    pub(crate) xml: String,
+    pub(crate) summary: String,
+}
+
+/// Internal parsed view of a stored contact card, including private fields used for
+/// server-side avatar proxying, contact matching, forwarding, and friend requests.
+#[derive(Clone, Debug)]
+pub(crate) struct ParsedContactCard {
+    pub(crate) summary: MessageSummary,
+    pub(crate) card_kind: ContactCardKind,
+    pub(crate) raw_username: String,
+    pub(crate) nickname: Option<String>,
+    pub(crate) antispam_ticket: Option<String>,
+    pub(crate) scene: u32,
+    pub(crate) small_head_url: Option<String>,
+    pub(crate) big_head_url: Option<String>,
+    pub(crate) canonical_xml: String,
+}
 
 fn optional_text(raw: Option<&str>, max_bytes: usize, allow_multiline: bool) -> Option<String> {
     let raw = raw?;
@@ -33,6 +130,22 @@ fn optional_token(raw: Option<&str>, max_bytes: usize) -> Option<String> {
     Some(raw.to_owned())
 }
 
+fn optional_http_url(raw: Option<&str>) -> Option<String> {
+    let url = optional_token(raw, 4096)?;
+    let lower = url.to_ascii_lowercase();
+    (lower.starts_with("https://") || lower.starts_with("http://")).then_some(url)
+}
+
+fn format_region(city: Option<String>, province: Option<String>) -> Option<String> {
+    match (city, province) {
+        (Some(c), Some(p)) if c.eq_ignore_ascii_case(&p) => Some(c),
+        (Some(c), Some(p)) => Some(format!("{c}, {p}")),
+        (Some(c), None) => Some(c),
+        (None, Some(p)) => Some(p),
+        (None, None) => None,
+    }
+}
+
 fn classify_contact_card(kind: i64, username: &str, certflag: u32) -> ContactCardKind {
     if username.ends_with("@kefu.openim") || kind == 67 {
         ContactCardKind::CustomerSupport
@@ -47,7 +160,34 @@ fn classify_contact_card(kind: i64, username: &str, certflag: u32) -> ContactCar
     }
 }
 
-pub(crate) fn parse_contact_card(kind: i64, content: &str) -> Option<MessageSummary> {
+pub(crate) fn strip_card_sender_prefix<'a>(
+    peer: Option<&str>,
+    sender: Option<&str>,
+    content: &'a str,
+) -> &'a str {
+    let is_group = peer.is_some_and(|p| p.ends_with("@chatroom") || p.ends_with("@im.chatroom"));
+    if is_group {
+        if let Some(sender) = sender {
+            if let Some(rest) = content.strip_prefix(&format!("{sender}:\n")) {
+                return rest;
+            }
+        }
+        // Fallback when stored sender differs or is absent: strip a single non-XML `user:\n` prefix.
+        if let Some((prefix, rest)) = content.split_once(":\n") {
+            if !prefix.is_empty()
+                && prefix.len() <= 256
+                && !prefix.contains('<')
+                && !prefix.chars().any(|c| c.is_control() || c.is_whitespace())
+                && rest.trim_start().starts_with('<')
+            {
+                return rest;
+            }
+        }
+    }
+    content
+}
+
+pub(crate) fn parse_contact_card_detail(kind: i64, content: &str) -> Option<ParsedContactCard> {
     if !matches!(kind, 42 | 66 | 67) {
         return None;
     }
@@ -57,9 +197,9 @@ pub(crate) fn parse_contact_card(kind: i64, content: &str) -> Option<MessageSumm
     {
         return None;
     }
-    let content = content.trim_start();
+    let trimmed = content.trim();
     let doc = roxmltree::Document::parse_with_options(
-        content,
+        trimmed,
         roxmltree::ParsingOptions {
             allow_dtd: false,
             nodes_limit: 4096,
@@ -78,7 +218,7 @@ pub(crate) fn parse_contact_card(kind: i64, content: &str) -> Option<MessageSumm
         return None;
     }
 
-    let username = optional_token(root.attribute("username"), 256)?;
+    let raw_username = optional_token(root.attribute("username"), 512)?;
     let nickname_raw = root.attribute("nickname").unwrap_or("");
     if nickname_raw.len() > 4096 || nickname_raw.chars().any(char::is_control) {
         return None;
@@ -89,8 +229,13 @@ pub(crate) fn parse_contact_card(kind: i64, content: &str) -> Option<MessageSumm
         .attribute("certflag")
         .and_then(|value| value.trim().parse::<u32>().ok())
         .unwrap_or(0);
+    let scene = root
+        .attribute("scene")
+        .and_then(|value| value.trim().parse::<u32>().ok())
+        .filter(|value| *value > 0)
+        .unwrap_or(17);
 
-    let card_kind = classify_contact_card(kind, &username, certflag);
+    let card_kind = classify_contact_card(kind, &raw_username, certflag);
     let (organization, verified, cert_info) = match card_kind {
         ContactCardKind::OfficialAccount => (
             None,
@@ -105,15 +250,70 @@ pub(crate) fn parse_contact_card(kind: i64, content: &str) -> Option<MessageSumm
         ContactCardKind::Personal | ContactCardKind::PhotoAccount => (None, None, None),
     };
 
-    Some(MessageSummary::ContactCard {
+    let region = format_region(
+        optional_text(root.attribute("city"), 128, false),
+        optional_text(root.attribute("province"), 128, false),
+    );
+    let small_head_url = optional_http_url(root.attribute("smallheadimgurl"));
+    let big_head_url = optional_http_url(root.attribute("bigheadimgurl"));
+    let antispam_ticket = optional_token(root.attribute("antispamticket"), 65536);
+
+    // Hide opaque server-rewritten `@stranger` tokens from public display fields.
+    let public_username = (!raw_username.ends_with("@stranger")).then(|| raw_username.clone());
+    let avatar_available = (small_head_url.is_some() || big_head_url.is_some()).then_some(true);
+
+    let summary = MessageSummary::ContactCard {
         card_kind,
-        nickname,
-        username: Some(username),
+        nickname: nickname.clone(),
+        username: public_username,
         alias,
         organization,
         verified,
         cert_info,
+        region,
+        contact_id: None,
+        is_self: None,
+        avatar_available,
+        recipient_ref: None,
+    };
+
+    Some(ParsedContactCard {
+        summary,
+        card_kind,
+        raw_username,
+        nickname,
+        antispam_ticket,
+        scene,
+        small_head_url,
+        big_head_url,
+        canonical_xml: trimmed.to_owned(),
     })
+}
+
+pub(crate) fn parse_contact_card(kind: i64, content: &str) -> Option<MessageSummary> {
+    parse_contact_card_detail(kind, content).map(|parsed| parsed.summary)
+}
+
+pub(crate) fn session_summary_for_card(kind: i64, content: &str) -> String {
+    match parse_contact_card(kind, content) {
+        Some(MessageSummary::ContactCard {
+            card_kind,
+            nickname,
+            ..
+        }) => {
+            let label = match card_kind {
+                ContactCardKind::OfficialAccount => "[Official Account]",
+                ContactCardKind::Wecom => "[WeCom contact card]",
+                ContactCardKind::CustomerSupport => "[Customer Support]",
+                ContactCardKind::Personal | ContactCardKind::PhotoAccount => "[Contact card]",
+            };
+            match nickname.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                Some(name) => format!("{label} {name}"),
+                None => label.to_owned(),
+            }
+        }
+        _ => "[Contact card]".to_owned(),
+    }
 }
 
 #[cfg(test)]
@@ -160,7 +360,7 @@ mod tests {
     fn classifies_contact_card_kinds_and_strips_private_attributes() {
         let personal = parse_contact_card(
             42,
-            "<msg username='wxid_card' nickname='Alice' alias='alice_id' bigheadimgurl='https://example.invalid/avatar' antispamticket='secret-ticket'/>",
+            "<msg username='wxid_card' nickname='Alice' alias='alice_id' city='Shanghai' province='Shanghai' bigheadimgurl='https://example.invalid/avatar' antispamticket='secret-ticket'/>",
         )
         .unwrap();
         assert_eq!(
@@ -173,6 +373,40 @@ mod tests {
                 organization: None,
                 verified: None,
                 cert_info: None,
+                region: Some("Shanghai".into()),
+                contact_id: None,
+                is_self: None,
+                avatar_available: Some(true),
+                recipient_ref: None,
+            }
+        );
+
+        let stranger = parse_contact_card_detail(
+            42,
+            "<msg username='v3_opaque_token@stranger' nickname='Lin Mei' city='San Francisco' province='California' antispamticket='v4_ticket@stranger' scene='17'/>",
+        )
+        .unwrap();
+        assert_eq!(stranger.raw_username, "v3_opaque_token@stranger");
+        assert_eq!(
+            stranger.antispam_ticket.as_deref(),
+            Some("v4_ticket@stranger")
+        );
+        assert_eq!(stranger.scene, 17);
+        assert_eq!(
+            stranger.summary,
+            MessageSummary::ContactCard {
+                card_kind: ContactCardKind::Personal,
+                nickname: Some("Lin Mei".into()),
+                username: None,
+                alias: None,
+                organization: None,
+                verified: None,
+                cert_info: None,
+                region: Some("San Francisco, California".into()),
+                contact_id: None,
+                is_self: None,
+                avatar_available: None,
+                recipient_ref: None,
             }
         );
 
@@ -191,6 +425,11 @@ mod tests {
                 organization: None,
                 verified: Some(true),
                 cert_info: Some("Official updates\nLine 2".into()),
+                region: None,
+                contact_id: None,
+                is_self: None,
+                avatar_available: None,
+                recipient_ref: None,
             }
         );
 
@@ -206,6 +445,11 @@ mod tests {
                 organization: None,
                 verified: None,
                 cert_info: None,
+                region: None,
+                contact_id: None,
+                is_self: None,
+                avatar_available: None,
+                recipient_ref: None,
             }
         );
 
@@ -247,6 +491,11 @@ mod tests {
                 organization: Some("Acme Corp".into()),
                 verified: None,
                 cert_info: None,
+                region: None,
+                contact_id: None,
+                is_self: None,
+                avatar_available: None,
+                recipient_ref: None,
             }
         );
 
@@ -265,12 +514,19 @@ mod tests {
                 organization: Some("Help Center".into()),
                 verified: None,
                 cert_info: None,
+                region: None,
+                contact_id: None,
+                is_self: None,
+                avatar_available: None,
+                recipient_ref: None,
             }
         );
 
         let serialized = serde_json::to_string(&personal).unwrap();
         assert!(!serialized.contains("secret-ticket"));
         assert!(!serialized.contains("example.invalid"));
+        let stranger_json = serde_json::to_string(&stranger.summary).unwrap();
+        assert!(!stranger_json.contains("@stranger"));
     }
 
     #[test]
@@ -365,8 +621,50 @@ mod tests {
                 organization: None,
                 verified: None,
                 cert_info: None,
+                region: None,
+                contact_id: None,
+                is_self: None,
+                avatar_available: None,
+                recipient_ref: None,
             }
         );
+    }
+
+    #[test]
+    fn validates_contact_card_send_request_exclusivity() {
+        let valid_self = ContactCardSendRequest::ContactCard {
+            thread_id: "room@chatroom".into(),
+            contact_id: Some("self".into()),
+            source_message_id: None,
+        };
+        assert!(valid_self.validate().is_ok());
+
+        let valid_forward = ContactCardSendRequest::ContactCard {
+            thread_id: "filehelper".into(),
+            contact_id: None,
+            source_message_id: Some("msg_abc".into()),
+        };
+        assert!(valid_forward.validate().is_ok());
+
+        for invalid in [
+            ContactCardSendRequest::ContactCard {
+                thread_id: "filehelper".into(),
+                contact_id: None,
+                source_message_id: None,
+            },
+            ContactCardSendRequest::ContactCard {
+                thread_id: "filehelper".into(),
+                contact_id: Some("self".into()),
+                source_message_id: Some("msg_abc".into()),
+            },
+            ContactCardSendRequest::ContactCard {
+                thread_id: "filehelper".into(),
+                contact_id: Some("group@chatroom".into()),
+                source_message_id: None,
+            },
+        ] {
+            assert!(invalid.validate().is_err());
+        }
     }
 
     #[test]

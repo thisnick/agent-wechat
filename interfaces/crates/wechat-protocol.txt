@@ -649,6 +649,28 @@ field wechat_protocol::calls::video_qos::ScheduledIRequest::target_member | u16 
 field wechat_protocol::calls::voice_offer::VideoOfferOptions::h264 | bool | Advertise standard H.264/AVC (`SwH264 | HW264`, bits `0x09`).
 field wechat_protocol::calls::voice_offer::VideoOfferOptions::hevc | bool | Advertise standard H.265/HEVC (`Vcodec2` bit `0x10` and `HW265` bit `0x04`, with capability fields 21 and 22).
 field wechat_protocol::calls::voice_offer::VideoOfferOptions::video_flags | u32 | Display aspect ratio hint encoded in engine capability field 4 (for example `178` for 16:9 direct or `100` for conference).
+field wechat_protocol::contact_card::ContactCardProfile::alias | alloc::string::String | Public WeChat alias, when set.
+field wechat_protocol::contact_card::ContactCardProfile::antispam_ticket | alloc::string::String | Anti-spam verification ticket; empty on fresh contact-card shares.
+field wechat_protocol::contact_card::ContactCardProfile::big_head_url | alloc::string::String | Full-resolution avatar URL advertised by the contact record, if any.
+field wechat_protocol::contact_card::ContactCardProfile::biz_name_card_info | alloc::string::String | Optional business name-card metadata string.
+field wechat_protocol::contact_card::ContactCardProfile::brand_flags | alloc::string::String | Decimal brand flags from `CustomizedInfo.BrandFlag`, empty when zero.
+field wechat_protocol::contact_card::ContactCardProfile::brand_home_url | alloc::string::String | Official Account home URL, when set.
+field wechat_protocol::contact_card::ContactCardProfile::brand_icon_url | alloc::string::String | Official Account brand badge icon URL, when set.
+field wechat_protocol::contact_card::ContactCardProfile::brand_subscript_config_url | alloc::string::String | Official Account subscription configuration URL, when set.
+field wechat_protocol::contact_card::ContactCardProfile::cert_flag | u32 | Official Account verification bitmask (`0` for personal contacts; bit `8` marks Official Accounts).
+field wechat_protocol::contact_card::ContactCardProfile::cert_info | alloc::string::String | Official Account certification description, when set.
+field wechat_protocol::contact_card::ContactCardProfile::city | alloc::string::String | City name, when set.
+field wechat_protocol::contact_card::ContactCardProfile::full_py | alloc::string::String | Full pinyin of the display nickname, when present.
+field wechat_protocol::contact_card::ContactCardProfile::image_status | u32 | Avatar availability status (`3` when an HD/avatar image is present, else `0`).
+field wechat_protocol::contact_card::ContactCardProfile::nickname | alloc::string::String | Display nickname shown on the card.
+field wechat_protocol::contact_card::ContactCardProfile::province | alloc::string::String | Province name, when set.
+field wechat_protocol::contact_card::ContactCardProfile::region_code | alloc::string::String | Region code formatted as `Country_Province_City`, empty when unset.
+field wechat_protocol::contact_card::ContactCardProfile::scene | u32 | Card source scene (`17` for profile card share).
+field wechat_protocol::contact_card::ContactCardProfile::sex | u32 | Gender code from `ModContact.Sex` (`0` unspecified, `1` male, `2` female).
+field wechat_protocol::contact_card::ContactCardProfile::short_py | alloc::string::String | Pinyin initials of the display nickname, when present.
+field wechat_protocol::contact_card::ContactCardProfile::signature | alloc::string::String | Bio/signature text, when set.
+field wechat_protocol::contact_card::ContactCardProfile::small_head_url | alloc::string::String | Small avatar URL advertised by the contact record, if any.
+field wechat_protocol::contact_card::ContactCardProfile::username | alloc::string::String | Canonical WeChat username (`wxid_*`, `gh_*`, `weixin`, etc.).
 field wechat_protocol::contact_sync::ContactSyncBatch::commands | alloc::vec::Vec<wechat_protocol::wire::SyncCommand> | MISSING DOC
 field wechat_protocol::contact_sync::ContactSyncBatch::continuation | alloc::vec::Vec<u64> | MISSING DOC
 field wechat_protocol::contact_sync::ContactSyncBatch::cursor | alloc::vec::Vec<u8> | MISSING DOC
@@ -1080,6 +1102,7 @@ fn wechat_protocol::AsyncAccountRequest::recall_message | async fn(&mut self, re
 fn wechat_protocol::AsyncAccountRequest::remove_contact | async fn(&mut self, username: &str) -> anyhow::Result<wechat_protocol::client::group_mutation::GroupMutationReply> | Remove this account's contact relationship once.
 fn wechat_protocol::AsyncAccountRequest::reserve_file_upload | async fn(&mut self, destination: &str, client_id: &str, name: &str, length: usize, md5: &str) -> anyhow::Result<wechat_protocol::file_upload::FileUploadReservation> | Reserve a file upload before sending a large file.
 fn wechat_protocol::AsyncAccountRequest::search_contact | async fn(&mut self, query: &str) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactSearchResult> | Discover a contact by WeChat ID; does not establish friendship.
+fn wechat_protocol::AsyncAccountRequest::send_contact_card_guarded | async fn<F>(&mut self, destination: &str, content: &str, msg_type: u32, created_at: u32, client_message_id: u32, before_submit: F) -> anyhow::Result<wechat_protocol::wire::TextSendResult> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + wechat_protocol::transport::MaybeSend + 'static | Submit one contact-card message (`Type` 42, 66, or 67) with a final check right before transport handoff.
 fn wechat_protocol::AsyncAccountRequest::send_contact_request | async fn(&mut self, input: &wechat_protocol::client::contact_requests::SendContactRequest) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactRequestReply> | Submit a friend request once, without profile writeback.
 fn wechat_protocol::AsyncAccountRequest::send_file | async fn(&mut self, destination: &str, client_id: &str, created_at: u32, upload: &wechat_protocol::media::UploadedMedia, reservation: core::option::Option<&wechat_protocol::file_upload::FileUploadReservation>) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | Submit an uploaded file.
 fn wechat_protocol::AsyncAccountRequest::send_image | async fn(&mut self, destination: &str, client_id: &str, upload: &wechat_protocol::media::UploadedImage) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | Submit the uploaded standard and thumbnail copies, including an original when present.
@@ -1186,6 +1209,8 @@ fn wechat_protocol::NativeClient::request | async fn<T, F>(&self, operation: F) 
 fn wechat_protocol::NativeClient::request_blocking | #[deprecated] fn<T>(&self, operation: impl core::ops::function::FnOnce(&mut wechat_protocol::client::account::request::AccountRequest<'_>) -> anyhow::Result<T>) -> anyhow::Result<T> | Execute one scoped account operation on the caller's blocking worker. Uses the same admission, generation, storage and handoff barriers as async operations. No executor or independent credential owner is constructed.
 fn wechat_protocol::NativeClient::reserve_file_upload | async fn(&self, destination: &str, progress_client_id: &str, file_name: &str, plaintext_bytes: usize, md5: &str) -> anyhow::Result<wechat_protocol::file_upload::FileUploadReservation> | MISSING DOC
 fn wechat_protocol::NativeClient::search_contact | async fn(&self, query: &str) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactSearchResult> | Discover a contact without saving or requesting friendship.
+fn wechat_protocol::NativeClient::send_contact_card | async fn(&self, destination: &str, content: &str, msg_type: u32, created_at: u32, client_message_id: u32) -> anyhow::Result<wechat_protocol::wire::TextSendResult> | Submit one contact-card message (`Type` 42, 66, or 67) over CGI `522` (`/cgi-bin/micromsg-bin/newsendmsg`). No automatic renewal or retry is performed.
+fn wechat_protocol::NativeClient::send_contact_card_guarded | #[cfg(not(target_arch = \"wasm32\"))] async fn<F>(&self, destination: &str, content: &str, msg_type: u32, created_at: u32, client_message_id: u32, before_submit: F) -> anyhow::Result<wechat_protocol::wire::TextSendResult> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + core::marker::Send + 'static | Submit one contact-card message with a final pre-submission guard invoked right before transport handoff. No automatic renewal or retry is performed.
 fn wechat_protocol::NativeClient::send_contact_request | async fn(&self, input: &wechat_protocol::client::contact_requests::SendContactRequest) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactRequestReply> | Submit one request; the embedding application owns journals and profile writeback.
 fn wechat_protocol::NativeClient::send_file | async fn(&self, destination: &str, client_id: &str, created_at: u32, upload: &wechat_protocol::media::UploadedMedia, reservation: core::option::Option<&wechat_protocol::file_upload::FileUploadReservation>) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | MISSING DOC
 fn wechat_protocol::NativeClient::send_image | async fn(&self, destination: &str, client_id: &str, upload: &wechat_protocol::media::UploadedImage) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | Submit the uploaded standard and thumbnail copies, including an original when present.
@@ -1463,6 +1488,8 @@ fn wechat_protocol::calls::voice_offer::VoiceOffer::from_owned_random | fn(owner
 fn wechat_protocol::calls::voice_offer::VoiceOffer::from_owned_random_video | fn(owner_version: i32, random32: [u8; 32], video: wechat_protocol::calls::voice_offer::VideoOfferOptions) -> anyhow::Result<Self> | Build a fresh offer advertising Opus audio together with the selected standard video codecs, and that Vcodec1 can be received. Proprietary video codec bits remain unset.
 fn wechat_protocol::calls::voice_offer::VoiceOffer::internal_channel_identity | fn(&self) -> &[u8; 12] | MISSING DOC
 fn wechat_protocol::calls::voice_offer::VoiceOffer::sdk_info | fn(&self) -> &[u8] | MISSING DOC
+fn wechat_protocol::contact_card::contact_card_xml | fn(profile: &wechat_protocol::contact_card::ContactCardProfile) -> anyhow::Result<alloc::string::String> | Serialize a [`ContactCardProfile`] into the `<msg .../>` XML payload expected by WeChat's type-`42` contact-card send handler.
+fn wechat_protocol::contact_card::decode_contact_card_profile | fn(raw_mod_contact: &[u8]) -> anyhow::Result<wechat_protocol::contact_card::ContactCardProfile> | Extract contact-card fields from a raw protobuf-encoded `ModContact` message.
 fn wechat_protocol::contact_notification_request | fn(record: &wechat_protocol::wire::ContactRecord, muted: bool) -> anyhow::Result<wechat_protocol::client::group_mutation::GroupRpc> | Direct contact writes use the official full-contact oplog shape. Fetch a current record first; change only the mute bit and preserve all other bytes.
 fn wechat_protocol::contact_pinning_requests | fn(record: &wechat_protocol::wire::ContactRecord, pinned: bool) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::client::group_mutation::GroupRpc>> | Ordinary Linux pin/unpin copies the complete contact, changes primary bit 0x800, and sends ModContact through oplog2. The secondary mask is a uint64. A folded group is removed from its message box in a preceding oplog74 step.
 fn wechat_protocol::contact_privacy_request | fn(state: &wechat_protocol::client::AccountState, username: &str, before: &wechat_protocol::client::contact_privacy::ContactPrivacySettings, after: &wechat_protocol::client::contact_privacy::ContactPrivacySettings) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactRpc> | Prepare changed privacy masks only; an unchanged selection is not a request. Each mutation is submitted once, with its original request and reply retained by the caller.
@@ -1723,6 +1750,7 @@ fn wechat_protocol::wire::auto_auth | fn(state: &wechat_protocol::client::Accoun
 fn wechat_protocol::wire::avatar_request | fn(state: &wechat_protocol::client::AccountState, usernames: &[alloc::string::String]) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::wire::base_request | fn(profile: &wechat_protocol::client::DeviceProfile, uin: u32, task: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::wire::client_message_id | fn(data: &[u8]) -> u32 | Native SuperFastHash of the persisted task client-ID string. Tail bytes have signed int8 semantics in the supported AMD64 profile. This is not a hash of message content and is not a server idempotency guarantee.
+fn wechat_protocol::wire::contact_card_send_request | fn(destination: &str, content: &str, msg_type: u32, created_at: u32, client_id: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a CGI `522` (`newsendmsg`) request for a contact-card message (`Type` 42, 66, or 67).
 fn wechat_protocol::wire::contact_request | fn(state: &wechat_protocol::client::AccountState, usernames: &[alloc::string::String]) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::wire::decode_add_message | fn(input: &[u8], own_username: &str) -> anyhow::Result<wechat_protocol::wire::AddMessage> | Decode AddMsg command 5. Fields 6/7 remain numbered. Present field 13 has a bounded official server_seq correlation; this does not enable every message class for official writes. A room's actual sender requires separate, validated group-envelope/member resolution and is deliberately unresolved here.
 fn wechat_protocol::wire::decode_app_attach | fn(input: &[u8], request: &wechat_protocol::wire::AppAttachRequest) -> anyhow::Result<wechat_protocol::wire::AppAttachChunk> | Decode and validate a `DownloadAppAttachResponse` protobuf from CGI `221`.
@@ -1750,7 +1778,8 @@ fn wechat_protocol::wire::qr_request | fn(profile: &wechat_protocol::client::Dev
 fn wechat_protocol::wire::room_request | fn(state: &wechat_protocol::client::AccountState, room_id: &str, version: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::wire::sync_request | fn(cursor: &[u8], device_type: &str, scene: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::wire::text_send_request | fn(destination: &str, content: &str, created_at: u32, client_id: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
-fn wechat_protocol::wire::text_send_request_with_source | fn(destination: &str, content: &str, created_at: u32, client_id: u32, source: core::option::Option<&str>) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
+fn wechat_protocol::wire::text_send_request_with_source | fn(destination: &str, content: &str, created_at: u32, client_id: u32, source: core::option::Option<&str>) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a CGI `522` (`newsendmsg`) request for a text message with optional `MsgSource`.
+fn wechat_protocol::wire::typed_send_request_with_source | fn(destination: &str, content: &str, msg_type: u32, created_at: u32, client_id: u32, source: core::option::Option<&str>) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a CGI `522` (`newsendmsg`) request with an explicit WeChat message type.
 fn wechat_protocol::wire::unix_time | #[cfg(not(target_arch = \"wasm32\"))] fn() -> anyhow::Result<u32> | Current Unix timestamp in seconds from `SystemTime::now()`.
 fn wechat_protocol::wire::voice_request | fn(state: &wechat_protocol::client::AccountState, server_id: u64, total: u32, offset: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 impl core::clone::Clone for wechat_protocol::AcceptContactRequest | impl | -
@@ -1843,6 +1872,7 @@ impl core::clone::Clone for wechat_protocol::calls::video_packet::VideoWireCodec
 impl core::clone::Clone for wechat_protocol::calls::video_qos::KeyframeRequestReason | impl | -
 impl core::clone::Clone for wechat_protocol::calls::video_qos::ScheduledIRequest | impl | -
 impl core::clone::Clone for wechat_protocol::calls::voice_offer::VideoOfferOptions | impl | -
+impl core::clone::Clone for wechat_protocol::contact_card::ContactCardProfile | impl | -
 impl core::clone::Clone for wechat_protocol::contact_sync::ContactSyncBatch | impl | -
 impl core::clone::Clone for wechat_protocol::crypto::Curve | impl | -
 impl core::clone::Clone for wechat_protocol::custom_stickers::CustomStickerMetadata | impl | -
@@ -1976,6 +2006,7 @@ impl core::cmp::Eq for wechat_protocol::calls::video_packet::VideoWireCodec | im
 impl core::cmp::Eq for wechat_protocol::calls::video_qos::KeyframeRequestReason | impl | -
 impl core::cmp::Eq for wechat_protocol::calls::video_qos::ScheduledIRequest | impl | -
 impl core::cmp::Eq for wechat_protocol::calls::voice_offer::VideoOfferOptions | impl | -
+impl core::cmp::Eq for wechat_protocol::contact_card::ContactCardProfile | impl | -
 impl core::cmp::Eq for wechat_protocol::crypto::Curve | impl | -
 impl core::cmp::Eq for wechat_protocol::media::ChannelsDownloadFacts | impl | -
 impl core::cmp::Eq for wechat_protocol::media::LargeCdnRoute | impl | -
@@ -2057,6 +2088,7 @@ impl core::cmp::PartialEq for wechat_protocol::calls::video_packet::VideoWireCod
 impl core::cmp::PartialEq for wechat_protocol::calls::video_qos::KeyframeRequestReason | impl | -
 impl core::cmp::PartialEq for wechat_protocol::calls::video_qos::ScheduledIRequest | impl | -
 impl core::cmp::PartialEq for wechat_protocol::calls::voice_offer::VideoOfferOptions | impl | -
+impl core::cmp::PartialEq for wechat_protocol::contact_card::ContactCardProfile | impl | -
 impl core::cmp::PartialEq for wechat_protocol::crypto::Curve | impl | -
 impl core::cmp::PartialEq for wechat_protocol::media::ChannelsDownloadFacts | impl | -
 impl core::cmp::PartialEq for wechat_protocol::media::LargeCdnRoute | impl | -
@@ -2106,6 +2138,7 @@ impl core::default::Default for wechat_protocol::calls::video_packet::VideoRotat
 impl core::default::Default for wechat_protocol::calls::video_packet::VideoS2pCommand | impl | -
 impl core::default::Default for wechat_protocol::calls::video_qos::VideoNackTracker | impl | -
 impl core::default::Default for wechat_protocol::calls::voice_offer::VideoOfferOptions | impl | -
+impl core::default::Default for wechat_protocol::contact_card::ContactCardProfile | impl | -
 impl core::default::Default for wechat_protocol::media::ChannelsDownloadFacts | impl | -
 impl core::default::Default for wechat_protocol::transport::SystemClock | impl | -
 impl core::default::Default for wechat_protocol::transport::TokioStreamTransport | impl | -
@@ -2190,6 +2223,7 @@ impl core::fmt::Debug for wechat_protocol::calls::video_packet::VideoWireCodec |
 impl core::fmt::Debug for wechat_protocol::calls::video_qos::KeyframeRequestReason | impl | -
 impl core::fmt::Debug for wechat_protocol::calls::video_qos::ScheduledIRequest | impl | -
 impl core::fmt::Debug for wechat_protocol::calls::voice_offer::VideoOfferOptions | impl | -
+impl core::fmt::Debug for wechat_protocol::contact_card::ContactCardProfile | impl | -
 impl core::fmt::Debug for wechat_protocol::crypto::Curve | impl | -
 impl core::fmt::Debug for wechat_protocol::file_upload::FileUploadReservation | impl | -
 impl core::fmt::Debug for wechat_protocol::media::CdnConfig | impl | -
@@ -2357,6 +2391,7 @@ impl core::marker::StructuralPartialEq for wechat_protocol::calls::video_packet:
 impl core::marker::StructuralPartialEq for wechat_protocol::calls::video_qos::KeyframeRequestReason | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::calls::video_qos::ScheduledIRequest | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::calls::voice_offer::VideoOfferOptions | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::contact_card::ContactCardProfile | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::crypto::Curve | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::media::ChannelsDownloadFacts | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::media::LargeCdnRoute | impl | -
@@ -2441,6 +2476,7 @@ impl serde_core::de::Deserialize<'de> for wechat_protocol::SyncBatch | impl<'de>
 impl serde_core::de::Deserialize<'de> for wechat_protocol::SyncCommand | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::TextSendResult | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::VoiceChunk | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::contact_card::ContactCardProfile | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::contact_sync::ContactSyncBatch | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::custom_stickers::CustomStickerMetadata | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::custom_stickers::CustomStickerMutation | impl<'de> | -
@@ -2528,6 +2564,7 @@ impl serde_core::ser::Serialize for wechat_protocol::SyncBatch | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::SyncCommand | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::TextSendResult | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::VoiceChunk | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::contact_card::ContactCardProfile | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::contact_sync::ContactSyncBatch | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::custom_stickers::CustomStickerMetadata | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::custom_stickers::CustomStickerMutation | impl | -
@@ -2598,6 +2635,7 @@ mod wechat_protocol::calls::video_arq | - | Sender side of video ARQ: answering 
 mod wechat_protocol::calls::video_packet | - | Video packetization, reassembly and video RTCP/QoS codecs. MP/iLink (`workMode = 3`) video packetization, Annex-B framing and video RTCP/QoS codecs.
 mod wechat_protocol::calls::video_qos | - | Deterministic video ARQ/NACK, P2S QoS telemetry and keyframe-recovery state machines.
 mod wechat_protocol::calls::voice_offer | - | Local voice advertisements are distinct from returned selected capabilities. A fresh offer advertises only the supported Opus17 bit. The server's selected codec number, packet format and channel flags require separate admission.
+mod wechat_protocol::contact_card | - | Contact-card metadata extraction and XML serialization for CGI `522` (`/cgi-bin/micromsg-bin/newsendmsg`) sends.
 mod wechat_protocol::contact_sync | - | Linux 4.1.13.26 contact stream (CGI8674). This stream has its own `rs_config`/`sync_11` cursor; the message SyncKey is only request context.
 mod wechat_protocol::crypto | - | Cryptographic primitives shared by MMTLS, business envelopes, media transfers and call packets.
 mod wechat_protocol::custom_stickers | - | Custom collection reads and mutations, separate from sticker chat sends.
@@ -2737,6 +2775,7 @@ struct wechat_protocol::calls::video_qos::VideoNackTracker | struct { private fi
 struct wechat_protocol::calls::video_qos::VideoP2sAccumulator | struct { private fields } | Sliding-window video receive/transmit telemetry accumulator feeding `0x0b` MP P2S QoS reports.
 struct wechat_protocol::calls::voice_offer::VideoOfferOptions | struct { public fields } | Advertised standard video codec capabilities for an engine capability offer.
 struct wechat_protocol::calls::voice_offer::VoiceOffer | struct { private fields } | Owned request metadata for one call generation. It intentionally has no `Clone` or `Debug`: create a fresh identity for each new call. The embedding owner must supply new random bytes and keep this value until that call ends.
+struct wechat_protocol::contact_card::ContactCardProfile | struct { public fields } | Contact attributes serialized into a WeChat type-`42` contact-card `<msg .../>` payload.
 struct wechat_protocol::contact_sync::ContactSyncBatch | struct { public fields } | MISSING DOC
 struct wechat_protocol::crypto::Ecdh | struct { private fields } | Ephemeral or fixed-scalar ECDH key pair for NIST P-224 or P-256.
 struct wechat_protocol::custom_stickers::CustomStickerMetadata | struct { public fields } | Private transport metadata. These URLs and keys must not be exposed by an API.

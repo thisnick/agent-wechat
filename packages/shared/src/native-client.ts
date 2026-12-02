@@ -6,7 +6,7 @@ export * from "./native-calls.ts";
 import type { NativeContactSearch, NativeContactRequestPage, NativeContactRequest, NativeContactRequestSend, NativeContactRequestAccept, NativeContactUpdate, TextMentions } from "./native.generated.js";
 export type NativeTextSendOptions = { quote?: QuoteSendReference; mentions?: TextMentions };
 export type NativeTextMentionOptions = NativeTextSendOptions & { mentions: TextMentions };
-import type { AccountSettings, NativeAccountRemoval, NativeUploadRelease, OfficialProfileRequest, OfficialProfileSelection, LoginRequest, QrRefresh, NativeTombstone, NativeMessage, QuoteSendReference, NativeThread, NativeContact, NativeGroup, NativeGroupMember, NativePage, NativeOperation, NativeSendIntent, ShareSendRequest, NativeEvent, NativeIdentity, NativeStatus, MediaAsset, MediaJob, NativeMediaJobRetryRequest, MediaTransferRequest, MediaSendRequest, OwnedMediaSource } from "./native.generated.js";
+import type { AccountSettings, NativeAccountRemoval, NativeUploadRelease, OfficialProfileRequest, OfficialProfileSelection, LoginRequest, QrRefresh, NativeTombstone, NativeMessage, QuoteSendReference, NativeThread, NativeContact, NativeGroup, NativeGroupMember, NativePage, NativeOperation, NativeSendIntent, ShareSendRequest, ContactCardSendRequest, NativeEvent, NativeIdentity, NativeStatus, MediaAsset, MediaJob, NativeMediaJobRetryRequest, MediaTransferRequest, MediaSendRequest, OwnedMediaSource } from "./native.generated.js";
 export type * from "./native.generated.js";
 export { NATIVE_MAX_SOURCE_BYTES, NATIVE_MAX_ORDINARY_SOURCE_BYTES, NATIVE_MAX_VIDEO_SOURCE_BYTES } from "./native.generated.ts";
 import { NATIVE_MAX_SOURCE_BYTES } from "./native.generated.ts";
@@ -236,6 +236,8 @@ export class NativeWeChatClient {
   groupMutationByKey(accountId: string, key: string, signal?: AbortSignal): Promise<NativeOperation> { return this.request(`v1/accounts/${id(accountId)}/group-mutations/by-idempotency-key?${new URLSearchParams({ key })}`, { signal }); }
   refreshAvatar(accountId: string, username: string, options: { roomId?: string } = {}): Promise<NativeOperation> { return this.request(`v1/accounts/${id(accountId)}/avatars/${id(username)}/refresh`, { method: "POST", body: JSON.stringify(options) }); }
   async avatar(accountId: string, username: string, signal?: AbortSignal): Promise<{ bytes: Uint8Array; contentType: string; etag: string | null }> { const response = await this.response(`v1/accounts/${id(accountId)}/avatars/${id(username)}`, { signal }); const type = response.headers.get("content-type") ?? ""; if (!type.startsWith("image/")) { await response.body?.cancel(); throw new Error("Cached avatar is not an image"); } return { bytes: await this.readBounded(response, 16 * 1024 * 1024), contentType: type, etag: response.headers.get("etag") }; }
+  /** Fetch the avatar image for a stored contact-card message. */
+  async messageCardAvatar(accountId: string, messageId: string, signal?: AbortSignal): Promise<{ bytes: Uint8Array; contentType: string }> { const response = await this.response(`v1/accounts/${id(accountId)}/messages/${id(messageId)}/card-avatar`, { signal }); const type = response.headers.get("content-type") ?? ""; if (!type.startsWith("image/")) { await response.body?.cancel(); throw new Error("Contact card avatar is not an image"); } return { bytes: await this.readBounded(response, 16 * 1024 * 1024), contentType: type }; }
   refreshContact(accountId: string, username: string, signal?: AbortSignal): Promise<NativeOperation> { return this.request(`v1/accounts/${id(accountId)}/contacts/${id(username)}/refresh`, { method: "POST", body: "{}", signal }); }
   refreshGroup(accountId: string, roomId: string): Promise<NativeOperation> { return this.request(`v1/accounts/${id(accountId)}/groups/${id(roomId)}/refresh`, { method: "POST", body: "{}" }); }
   refreshGroupMembers(accountId: string, roomId: string): Promise<NativeOperation> { return this.request(`v1/accounts/${id(accountId)}/groups/${id(roomId)}/members/refresh`, { method: "POST", body: "{}" }); }
@@ -324,6 +326,11 @@ export class NativeWeChatClient {
   }
   send(accountId: string, sendId: string, signal?: AbortSignal): Promise<NativeSendIntent> { return this.request(`v1/accounts/${id(accountId)}/sends/${id(sendId)}`, { signal }); }
   sendShare(accountId: string, input: ShareSendRequest, key: string, signal?: AbortSignal): Promise<NativeSendIntent> {
+    if (!key || key.length > 200 || /[\u0000-\u001f\u007f]/.test(key)) throw new Error("An idempotency key is required");
+    return this.request(`v1/accounts/${id(accountId)}/sends`, { method: "POST", headers: { "Idempotency-Key": key }, body: JSON.stringify(input), signal });
+  }
+  /** Send a contact card (`contactId` or forwarded `sourceMessageId`) to a conversation. */
+  sendContactCard(accountId: string, input: ContactCardSendRequest, key: string, signal?: AbortSignal): Promise<NativeSendIntent> {
     if (!key || key.length > 200 || /[\u0000-\u001f\u007f]/.test(key)) throw new Error("An idempotency key is required");
     return this.request(`v1/accounts/${id(accountId)}/sends`, { method: "POST", headers: { "Idempotency-Key": key }, body: JSON.stringify(input), signal });
   }

@@ -157,7 +157,7 @@ pub enum MessageSummary {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         nickname: Option<String>,
-        /// Contact username carried on the card. Omitted when absent.
+        /// Contact username carried on the card. Opaque `@stranger` tokens are omitted.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         username: Option<String>,
@@ -178,6 +178,30 @@ pub enum MessageSummary {
         #[ts(optional)]
         #[serde(rename = "certInfo")]
         cert_info: Option<String>,
+        /// Region text formatted from city and province when carried on the card. Omitted when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        region: Option<String>,
+        /// Resolved canonical local contact ID when the card matches a saved contact or the signed-in account.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        #[serde(rename = "contactId")]
+        contact_id: Option<String>,
+        /// True when the card represents the signed-in account itself. Omitted otherwise.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        #[serde(rename = "isSelf")]
+        is_self: Option<bool>,
+        /// True when an avatar image is available through the message card-avatar or contact avatar route.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        #[serde(rename = "avatarAvailable")]
+        avatar_available: Option<bool>,
+        /// Account-bound opaque handle accepted by `POST /contacts/requests` for adding an unsaved personal card. Populated on single-message reads when eligible.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        #[serde(rename = "recipientRef")]
+        recipient_ref: Option<String>,
     },
     /// Stored voice or video call record (type 50).
     Call {
@@ -393,6 +417,11 @@ impl MessageSummary {
                 organization,
                 verified,
                 cert_info,
+                region,
+                contact_id,
+                is_self,
+                avatar_available,
+                recipient_ref: _,
             } => Self::ContactCard {
                 card_kind: *card_kind,
                 nickname: bound_opt_preview(nickname),
@@ -401,6 +430,11 @@ impl MessageSummary {
                 organization: bound_opt_preview(organization),
                 verified: *verified,
                 cert_info: bound_opt_preview(cert_info),
+                region: bound_opt_preview(region),
+                contact_id: bound_opt_preview(contact_id),
+                is_self: *is_self,
+                avatar_available: *avatar_available,
+                recipient_ref: None,
             },
             Self::Call {
                 media,
@@ -743,9 +777,16 @@ pub(crate) fn parse_non_app_message_summary(
     _own: Option<&str>,
 ) -> Option<MessageSummary> {
     let content = msg.content.text.as_deref()?;
+    if matches!(msg.message_type, 42 | 66 | 67) {
+        let stripped = crate::contact_cards::strip_card_sender_prefix(
+            msg.peer.as_deref(),
+            msg.sender.as_deref(),
+            content,
+        );
+        return parse_contact_card_summary(msg.message_type, stripped);
+    }
     let content = strip_group_sender_prefix(msg.peer.as_deref(), msg.sender.as_deref(), content);
-    parse_contact_card_summary(msg.message_type, content)
-        .or_else(|| parse_call_message_summary(msg.message_type, content))
+    parse_call_message_summary(msg.message_type, content)
 }
 
 /// Extension point for quoted non-app message summaries (`42` and `66`).
@@ -794,6 +835,11 @@ mod tests {
             organization: None,
             verified: None,
             cert_info: None,
+            region: None,
+            contact_id: None,
+            is_self: None,
+            avatar_available: None,
+            recipient_ref: None,
         };
         assert_eq!(card.fallback_body(), "[Shared contact]\nAlice");
         assert_eq!(card.fallback_thread_text(), "Shared contact");

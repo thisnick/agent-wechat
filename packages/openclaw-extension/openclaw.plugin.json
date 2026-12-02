@@ -13,6 +13,7 @@
       "wechat_archive_media",
       "wechat_recall",
       "wechat_send_share",
+      "wechat_send_contact_card",
       "wechat_group_info",
       "wechat_stickers",
       "wechat_login",

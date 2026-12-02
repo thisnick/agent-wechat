@@ -2939,4 +2939,56 @@ scenes.push(
       await expect(page.getByText("has expired")).toBeVisible();
     },
   },
+  {
+    name: "contact-card-detail",
+    route: "chat",
+    description: "Contact detail dialog opened from an unsaved personal contact card with Add contact and Share card actions.",
+    viewports: ["desktop"],
+    setup: standardWorld,
+    target: (world) => ({ account: ACCOUNT.id, thread: world.mei }),
+    prepare: async ({ page, world }) => {
+      const cardMessage = {
+        id: "scene-card-stranger",
+        type: 42,
+        direction: "incoming",
+        senderId: world.mei,
+        body: "[Shared contact]\nLin Mei",
+        summary: {
+          kind: "contact_card",
+          cardKind: "personal",
+          nickname: "Lin Mei",
+          region: "San Francisco, California",
+          recipientRef: "scene-card-recipient-ref",
+        },
+      };
+      await routeSummaryMessages(page, [cardMessage]);
+    },
+    ready: async ({ page, expect }) => {
+      await expect(page.locator(".summary-contact-card")).toHaveCount(1);
+    },
+    actions: async ({ page, expect }) => {
+      await page.locator(".summary-contact-card").click();
+      const dialog = page.getByRole("dialog", { name: "Contact details" });
+      await expect(dialog).toBeVisible();
+      await expect(dialog.getByRole("button", { name: "Add contact" })).toBeVisible();
+      await expect(dialog.getByRole("button", { name: "Share card…" })).toBeVisible();
+    },
+  },
+  {
+    name: "contact-card-picker",
+    route: "chat",
+    description: "Composer contact card picker popover showing My contact card and saved contacts.",
+    viewports: ["desktop"],
+    setup: standardWorld,
+    target: (world) => ({ account: ACCOUNT.id, thread: world.mei }),
+    ready: async ({ page, expect }) => {
+      await expect(page.getByRole("button", { name: "Share contact card" })).toBeEnabled();
+    },
+    actions: async ({ page, expect }) => {
+      await page.getByRole("button", { name: "Share contact card" }).click();
+      const picker = page.getByRole("dialog", { name: "Share a contact card" });
+      await expect(picker).toBeVisible();
+      await expect(picker.getByText("Share your own card")).toBeVisible();
+    },
+  },
 );

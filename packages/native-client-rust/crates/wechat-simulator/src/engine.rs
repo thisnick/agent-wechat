@@ -155,10 +155,10 @@ impl Engine {
             .db
             .lock()
             .map_err(|_| anyhow::anyhow!("simulator_unavailable"))?;
-        let send_kind = if matches!(&request, Request::SendQuote { .. }) {
-            49
-        } else {
-            1
+        let send_kind = match &request {
+            Request::SendQuote { .. } => 49,
+            Request::SendContactCard { msg_type, .. } => *msg_type,
+            _ => 1,
         };
         let source = match &request {
             Request::SendTextWithSource { source, .. } => Some(source.clone()),
@@ -225,13 +225,15 @@ impl Engine {
             Request::Contacts { session, ids } => {
                 check_session(&db, &session)?;
                 ensure!(!ids.is_empty() && ids.len() <= 200, "invalid_contact_batch");
+                let self_user = own(&session.account);
                 for username in &ids {
-                    validate_destination(&db, &session.account, username)?;
+                    if username != &self_user {
+                        validate_destination(&db, &session.account, username)?;
+                    }
                 }
                 take_metadata_fault(&db, &session.account, MetadataKind::Contacts)?;
                 let mut fields = vec![p::bytes(1, &p::uint(1, 0)), p::uint(2, ids.len() as u64)];
                 for username in &ids {
-                    validate_destination(&db, &session.account, username)?;
                     fields.push(p::bytes(
                         3,
                         &groups::contact(&db, &session.account, username)?,
@@ -242,7 +244,9 @@ impl Engine {
             }
             Request::Avatar { session, username } => {
                 check_session(&db, &session)?;
-                validate_destination(&db, &session.account, &username)?;
+                if username != own(&session.account) {
+                    validate_destination(&db, &session.account, &username)?;
+                }
                 let color = Sha256::digest(username.as_bytes());
                 let image = image::RgbImage::from_fn(64, 64, |x, y| {
                     if (x / 12 + y / 12) % 2 == 0 {
@@ -417,6 +421,14 @@ impl Engine {
                 created_at,
                 client_id,
                 source: _,
+            }
+            | Request::SendContactCard {
+                session,
+                destination,
+                content,
+                msg_type: _,
+                created_at,
+                client_id,
             } => {
                 check_session(&db, &session)?;
                 validate_destination(&db, &session.account, &destination)?;
@@ -437,6 +449,11 @@ impl Engine {
                         || (content.contains("<type>57</type>") && content.contains("<refermsg>")),
                     "invalid_quote_send"
                 );
+                ensure!(
+                    !matches!(send_kind, 42 | 66 | 67) || content.contains("<msg"),
+                    "invalid_contact_card_send"
+                );
+                ensure!(matches!(send_kind, 1 | 42 | 49 | 66 | 67), "invalid_send");
                 ensure!(
                     source
                         .as_ref()

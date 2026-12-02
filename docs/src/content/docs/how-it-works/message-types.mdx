@@ -17,7 +17,7 @@ import { Aside } from '@astrojs/starlight/components';
 | Forwarded chat | Readable list of who said what | Same text |
 | Link card (article, music, video) | Title, description, URL, source, optional thumbnail | Card text and thumbnail |
 | Static location | `location` coordinates, supplied name/address and readable `body` | Location text |
-| Contact card (42, 66, 67) | Typed `summary` (`kind: "contact_card"`) with card kind, display name, organization or verification flags, plus plain-text `body` | Read-only in history tools and quotes; does not start a turn |
+| Contact card (42, 66, 67) | Typed `summary` (`kind: "contact_card"`) with card kind, display name, organization or verification flags, plus plain-text `body`; send or forward via CLI, API or desktop app | Incoming cards are read-only in history tools and quotes and do not start a turn; send with `wechat_send_contact_card` |
 | Location-sharing notice (49/17) | Typed `summary` (`kind: "location_sharing"`) and supplied title text | Passive notice; does not join sharing |
 | File-upload notice (49/74) | Typed `summary` (`kind: "file_upload"`) and supplied filename | Passive notice; does not start a turn |
 | Group announcement (49/87) | Typed `summary` (`kind: "group_announcement"`) and plain announcement text | Announcement text |

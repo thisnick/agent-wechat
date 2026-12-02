@@ -22,6 +22,7 @@ import { canReply } from "./reply.ts";
 import { quotedText, quoteTargetMatches } from "./quote-preview.ts";
 import { ContactQueries } from "./contact-queries.ts";
 import { StickerJobError } from "./sticker-jobs.ts";
+import { ContactCardSendError } from "./contact-card-helpers.ts";
 
 export type Account = {
   id: string;
@@ -94,6 +95,7 @@ function isSignOut(event: NativeEvent): boolean {
 }
 export function readableError(error: unknown): string {
   if (error instanceof StickerJobError) return error.message;
+  if (error instanceof ContactCardSendError) return error.message;
   if (error instanceof NativeApiError)
     return (
       (
@@ -106,6 +108,11 @@ export function readableError(error: unknown): string {
           account_confirmation_mismatch: t("session.profileConfirmationDoesNotMatch"),
           read_state_conflict: t("session.conversationChangedRefreshTryAgain"),
           idempotency_conflict: t("session.sendKeyAlreadyUse"),
+          contact_not_found: t("session.contactCardNotFound"),
+          unsupported_contact_card_target: t("session.contactCardUnsupported"),
+          invalid_contact_card_request: t("session.contactCardInvalid"),
+          message_is_not_contact_card: t("session.contactCardMessageInvalid"),
+          invalid_contact_card_message: t("session.contactCardMessageInvalid"),
           invalid_mentions: t("session.chooseMentionedMembersAgain"),
           invalid_mention_text: t("session.messageMentionPositionsInvalidEdit"),
           mentions_require_group: t("session.mentionsAvailableGroupsOnly"),

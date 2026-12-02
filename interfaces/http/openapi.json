@@ -1085,6 +1085,41 @@
           }
         ]
       },
+      "ContactCardSendRequest": {
+        "additionalProperties": false,
+        "description": "Send a native WeChat contact card to a chat.",
+        "properties": {
+          "contactId": {
+            "default": null,
+            "description": "Contact username to share (`\"self\"` for the signed-in account, a `wxid_*` contact,\nor a `gh_*` Official Account). Mutually exclusive with `sourceMessageId`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "const": "contact_card",
+            "type": "string"
+          },
+          "sourceMessageId": {
+            "default": null,
+            "description": "Stored contact-card message ID to forward. Mutually exclusive with `contactId`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "threadId": {
+            "description": "ID of the chat to send to.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "threadId"
+        ],
+        "type": "object"
+      },
       "ContactLookupRequest": {
         "additionalProperties": false,
         "description": "Request to look up one or two contacts live on WeChat.",
@@ -2062,6 +2097,13 @@
                   "null"
                 ]
               },
+              "avatarAvailable": {
+                "description": "True when an avatar image is available through the message card-avatar or contact avatar route.",
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
               "cardKind": {
                 "$ref": "#/components/schemas/ContactCardKind",
                 "description": "Category of the shared contact card."
@@ -2070,6 +2112,20 @@
                 "description": "Certification description carried on an Official Account card. Omitted when absent.",
                 "type": [
                   "string",
+                  "null"
+                ]
+              },
+              "contactId": {
+                "description": "Resolved canonical local contact ID when the card matches a saved contact or the signed-in account.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "isSelf": {
+                "description": "True when the card represents the signed-in account itself. Omitted otherwise.",
+                "type": [
+                  "boolean",
                   "null"
                 ]
               },
@@ -2091,8 +2147,22 @@
                   "null"
                 ]
               },
+              "recipientRef": {
+                "description": "Account-bound opaque handle accepted by `POST /contacts/requests` for adding an unsaved personal card. Populated on single-message reads when eligible.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "region": {
+                "description": "Region text formatted from city and province when carried on the card. Omitted when absent.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "username": {
-                "description": "Contact username carried on the card. Omitted when absent.",
+                "description": "Contact username carried on the card. Opaque `@stranger` tokens are omitted.",
                 "type": [
                   "string",
                   "null"
@@ -10621,6 +10691,61 @@
         ]
       }
     },
+    "/v1/accounts/{a}/messages/{id}/card-avatar": {
+      "get": {
+        "operationId": "getMessageCardAvatar",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Message ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/*": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "media"
+            ]
+          }
+        ],
+        "summary": "Get the avatar picture for a saved contact-card message, proxying and caching the advertised avatar URL when not stored locally.",
+        "tags": [
+          "media"
+        ]
+      }
+    },
     "/v1/accounts/{a}/messages/{id}/image": {
       "get": {
         "operationId": "getMessageImage",
@@ -11228,7 +11353,7 @@
     },
     "/v1/accounts/{a}/sends": {
       "post": {
-        "description": "Scope: send, plus read when a text send quotes a message.",
+        "description": "Scope: send, plus read when quoting a message or forwarding a contact card.",
         "operationId": "createSend",
         "parameters": [
           {
@@ -11285,7 +11410,7 @@
             ]
           }
         ],
-        "summary": "Send text, a share card, staged media or a stable sticker reference. The body shape follows its kind; the same Idempotency-Key returns the original send.",
+        "summary": "Send text, a share card, a contact card, staged media or a stable sticker reference. The body shape follows its kind; the same Idempotency-Key returns the original send.",
         "tags": [
           "messages"
         ],
@@ -11296,6 +11421,9 @@
           },
           {
             "$ref": "#/components/schemas/ShareSendRequest"
+          },
+          {
+            "$ref": "#/components/schemas/ContactCardSendRequest"
           },
           {
             "$ref": "#/components/schemas/MediaSendRequest"

@@ -16,6 +16,7 @@ manages Saved stickers on the configured account.
 | `wechat_message` | One message by ID |
 | `wechat_media` | Downloads a message's image, file, video or voice and gives the agent the file. Images are also shown to the model. |
 | `wechat_send_share` | Sends a link card (title, URL, optional description and thumbnail) |
+| `wechat_send_contact_card` | Sends a native WeChat contact card (`"self"` in any permitted chat, or another contact / Official Account ID for owner requests) |
 | `wechat_recall` | Recalls a message your account sent in this chat |
 | `wechat_stickers` | Owner-only Saved sticker list, metadata, visual preview, original download, preparation, add, placement and removal |
 
@@ -158,6 +159,6 @@ An agent with archive tools can read your whole WeChat account, whoever is talki
 - **None of these tools mark chats read** or move the inbound cursor.
 - **Sends and recalls** use a stable key, so a retry after a lost response never sends twice. An uncertain result comes back as `needs_review` rather than being retried.
 - With OpenClaw's compact tool catalog, history, search and message lookup are found through `tool_search`. `wechat_media` stays directly callable so images reach the model as images.
-- Tools need the matching [token scopes](/reference/tokens/): `read` for lookups, `media` for downloads, `send` for shares and recalls.
+- Tools need the matching [token scopes](/reference/tokens/): `read` for lookups, `media` for downloads, `send` for shares, contact cards and recalls.
 - **Contact tools with a CLI backend** need each person in their own direct-chat session (`session.dmScope` set to `per-peer`, `per-channel-peer` or `per-account-channel-peer`). With the default `main`, all direct chats share one session, so the plugin can't tell it is yours alone.
 </Aside>

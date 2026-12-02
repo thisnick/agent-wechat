@@ -609,6 +609,48 @@ impl Core {
             }).await
         }).await
     }
+    /// Seal a received personal contact card's server-issued target & ticket into the same
+    /// session-bound `recipientRef` handle accepted by `POST /contacts/requests`.
+    pub(crate) fn seal_contact_card_recipient(
+        &self,
+        account: &str,
+        username: &str,
+        ticket: &str,
+        scene: u32,
+        display_name: &str,
+    ) -> Result<Option<String>> {
+        if username.is_empty() || ticket.is_empty() || scene == 0 {
+            return Ok(None);
+        }
+        let Ok(state) = self.account_state(account) else {
+            return Ok(None);
+        };
+        if state.session_key.is_empty() {
+            return Ok(None);
+        }
+        let expires = wechat_store::unix_seconds() + 600;
+        let recipient = Recipient {
+            target: ContactRequestTarget {
+                username: username.to_owned(),
+                ticket: ticket.to_owned(),
+                scene,
+            },
+            query: if display_name.is_empty() {
+                username.to_owned()
+            } else {
+                display_name.to_owned()
+            },
+            session: digest(&state.session_key),
+            epoch: self.store.runtime(account, "logout-epoch")?,
+            expires,
+        };
+        let sealed = self.vault.seal(
+            account,
+            "contact-recipient",
+            &serde_json::to_vec(&recipient)?,
+        )?;
+        Ok(Some(URL_SAFE_NO_PAD.encode(sealed)))
+    }
     fn recipient(&self, account: &str, reference: &str, state: &AccountState) -> Result<Recipient> {
         ensure!(reference.len() <= 131072, "invalid_recipient_reference");
         let decode = || -> Result<Recipient> {

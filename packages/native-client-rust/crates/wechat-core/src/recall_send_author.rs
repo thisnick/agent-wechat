@@ -73,11 +73,16 @@ impl Core {
         let Some(payload) = payload else {
             return Ok(None);
         };
-        let expected_type = if payload.share.is_some() || payload.quote.is_some() {
+        let expected_type = if let Some(card) = &payload.contact_card {
+            i64::from(card.msg_type)
+        } else if payload.share.is_some() || payload.quote.is_some() {
             49
         } else {
             1
         };
+        let rich_kinds = usize::from(payload.share.is_some())
+            + usize::from(payload.quote.is_some())
+            + usize::from(payload.contact_card.is_some());
         let matches = intent.account_id == account
             && intent.state == "accepted"
             && intent.destination == thread
@@ -86,11 +91,15 @@ impl Core {
             && i64::from(payload.created_at) == message.create_time
             && payload.client_id > 0
             && intent.client_id == payload.client_id.to_string()
-            && !(payload.share.is_some() && payload.quote.is_some())
+            && rich_kinds <= 1
             && payload
                 .share
                 .as_ref()
                 .is_none_or(|share| share.destination() == thread)
+            && payload
+                .contact_card
+                .as_ref()
+                .is_none_or(|card| card.request.destination() == thread)
             && (message.message_type == 10000 || message.message_type == expected_type)
             && intent
                 .local_message_id
@@ -174,6 +183,7 @@ mod tests {
             share: None,
             quote: None,
             mentions: None,
+            contact_card: None,
         };
         let encrypted = core
             .vault
@@ -319,6 +329,7 @@ mod tests {
                 }),
                 quote: None,
                 mentions: None,
+                contact_card: None,
             };
             let encrypted = if changed == "cipher" {
                 b"invalid ciphertext".to_vec()

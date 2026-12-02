@@ -995,7 +995,7 @@ enum MessageCommand {
         /// Message ID from wx messages list, checked to belong to the chat.
         id: Option<String>,
     },
-    /// Send text, a URL share, an image, a file, a video or a voice note.
+    /// Send text, a URL share, a contact card, an image, a file, a video or a voice note.
     Send(Box<MessageSendArgs>),
     /// Show an outgoing send by ID.
     SendStatus {
@@ -1029,20 +1029,26 @@ struct MessageSendArgs {
     /// Thumbnail image URL shown on the shared link card.
     #[arg(long, requires = "share")]
     thumbnail_url: Option<String>,
+    /// Send a contact card for a contact ID, Official Account ID, or "self".
+    #[arg(long, group = "payload", value_name = "CONTACT_ID")]
+    contact_card: Option<String>,
+    /// Forward a stored contact-card message by its local message ID.
+    #[arg(long, group = "payload", value_name = "MESSAGE_ID")]
+    forward_card: Option<String>,
     /// Send this text message.
     #[arg(long, group = "payload")]
     text: Option<String>,
     /// Quote a stored message in this chat; also supply its exact server ID.
-    #[arg(long, requires_all = ["text", "quote_server_id"], conflicts_with_all = ["share", "image", "file", "video", "voice"])]
+    #[arg(long, requires_all = ["text", "quote_server_id"], conflicts_with_all = ["share", "contact_card", "forward_card", "image", "file", "video", "voice"])]
     quote_message_id: Option<String>,
     /// Exact server ID of the quoted message; use it with --quote-message-id.
-    #[arg(long, requires_all = ["text", "quote_message_id"], conflicts_with_all = ["share", "image", "file", "video", "voice"])]
+    #[arg(long, requires_all = ["text", "quote_message_id"], conflicts_with_all = ["share", "contact_card", "forward_card", "image", "file", "video", "voice"])]
     quote_server_id: Option<String>,
     /// Mention a group member by account ID; repeat for multiple members.
-    #[arg(long, requires = "text", conflicts_with_all = ["mention_all", "share", "image", "file", "video", "voice"])]
+    #[arg(long, requires = "text", conflicts_with_all = ["mention_all", "share", "contact_card", "forward_card", "image", "file", "video", "voice"])]
     mention: Vec<String>,
     /// Mention all group members (WeChat enforces the account's permissions).
-    #[arg(long, requires = "text", conflicts_with_all = ["mention", "share", "image", "file", "video", "voice"])]
+    #[arg(long, requires = "text", conflicts_with_all = ["mention", "share", "contact_card", "forward_card", "image", "file", "video", "voice"])]
     mention_all: bool,
     /// Send this image file.
     #[arg(long, group = "payload")]
@@ -2896,6 +2902,8 @@ async fn run(cli: Cli) -> Result<()> {
                     title,
                     description,
                     thumbnail_url,
+                    contact_card,
+                    forward_card,
                     text,
                     quote_message_id,
                     quote_server_id,
@@ -2919,6 +2927,8 @@ async fn run(cli: Cli) -> Result<()> {
                     title,
                     description,
                     thumbnail_url,
+                    contact_card,
+                    forward_card,
                     text,
                     quote_message_id,
                     quote_server_id,
