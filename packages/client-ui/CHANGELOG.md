@@ -1,5 +1,16 @@
 # @agent-wechat/client-ui
 
+## 0.10.0
+
+### Minor Changes
+
+- [#859](https://github.com/thisnick/agent-wechat/pull/859) [`477e352`](https://github.com/thisnick/agent-wechat/commit/477e3522b5b3b913eb21db55ecccba75f0ad0734) Thanks [@thisnick](https://github.com/thisnick)! - Replace the fixed-size video call popup with a full-app call stage that resizes with the window. Add a resizable Split Chat mode that shows the real conversation beside the video stage (or stacked vertically on narrow screens), an upgraded Pop out mode with corner snapping, resizing, aspect-aware portrait/landscape framing, and a context-aware return chip when browsing other chats, plus ambient portrait framing and zero-flicker Fullscreen.
+
+### Patch Changes
+
+- Updated dependencies [[`40c6e43`](https://github.com/thisnick/agent-wechat/commit/40c6e4340ff393b7cc8073f32fdea9a814a17955)]:
+  - @agent-wechat/shared@3.2.0
+
 ## 0.9.0
 
 ### Minor Changes
