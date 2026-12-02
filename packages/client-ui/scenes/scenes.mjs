@@ -661,9 +661,152 @@ export const scenes = [
     ready: async ({ page, expect }) => {
       await expect(page.getByRole("complementary", { name: "Conversation details" })).toBeVisible();
       await expect(page.getByText("Group settings")).toBeVisible();
+      await expect(page.getByRole("button", { name: "Details for Mei Chen", exact: true })).toBeVisible();
     },
     // The conversation ID of a group is random.
     mask: (page) => [page.locator(".peer-id")],
+  },
+  {
+    name: "group-add-members",
+    route: "info",
+    description: "Add members dialog in group settings listing only saved contacts not already in the group.",
+    viewports: ["desktop", "narrow"],
+    setup: standardWorld,
+    target: (world) => ({ account: ACCOUNT.id, thread: world.group }),
+    prepare: async ({ page }) => {
+      await page.route(/\/v1\/accounts\/[^/]+\/contacts(?:\?.*)?$/, async (route) => {
+        const response = await route.fetch();
+        if (!response.ok()) return route.fulfill({ response });
+        const payload = await response.json();
+        const extra = [
+          { id: "sim_sara", username: "sim_sara", displayName: "Sara Lin", nickname: "Sara Lin", remark: null, alias: "sara.lin", relation: "friend" },
+          { id: "sim_outsider", username: "sim_outsider", displayName: "Jordan Outsider", nickname: "Jordan Outsider", remark: null, alias: null, relation: "non_contact" },
+          { id: "sim_history", username: "sim_history", displayName: "Taylor History", nickname: "Taylor History", remark: null, alias: null, relation: "unknown" },
+          { id: "gh_scene_news", username: "gh_scene_news", displayName: "Daily Digest", nickname: "Daily Digest", remark: null, alias: null, relation: "friend", classification: { category: "business", namespace: "wechat", businessKind: "official_account", businessType: 0, openIm: null } },
+          { id: "work@openim", username: "work@openim", displayName: "Work Peer", nickname: "Work Peer", remark: null, alias: null, relation: "friend", classification: { category: "openim", namespace: "openim", businessKind: null, businessType: null, openIm: null } },
+        ];
+        payload.items = [...(payload.items ?? []), ...extra];
+        await route.fulfill({ response, json: payload });
+      });
+    },
+    ready: async ({ page, expect }) => {
+      await expect(page.getByRole("complementary", { name: "Conversation details" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Details for Mei Chen", exact: true })).toBeVisible();
+    },
+    actions: async ({ page, expect }) => {
+      const details = page.getByRole("complementary", { name: "Conversation details" });
+      const add = details.getByRole("button", { name: "Add", exact: true });
+      await expect(add).toBeEnabled();
+      await details.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+      expect(await details.evaluate((el) => {
+        const peer = el.querySelector(".peer-id");
+        return Boolean(peer && peer.getBoundingClientRect().bottom <= el.getBoundingClientRect().top);
+      })).toBe(true);
+      await add.click();
+      const dialog = page.getByRole("dialog", { name: "Add members" });
+      await expect(dialog).toBeVisible();
+      await expect(dialog.getByLabel("Select Sara Lin")).toBeVisible();
+      for (const excluded of ["Jordan Outsider", "Taylor History", "Daily Digest", "Work Peer", "Mei Chen", "Daniel Park"]) {
+        await expect(dialog.getByText(excluded, { exact: true })).toHaveCount(0);
+      }
+      const search = dialog.getByRole("textbox", { name: "Find group contacts" });
+      await search.fill("sara.lin");
+      await expect(dialog.getByLabel("Select Sara Lin")).toBeVisible();
+      await search.fill("");
+    },
+  },
+  {
+    name: "group-member-card",
+    route: "info",
+    description: "Group member rows open the shared contact card for saved friends, uncached members and actionable requests.",
+    viewports: ["desktop"],
+    setup: standardWorld,
+    target: (world) => ({ account: ACCOUNT.id, thread: world.group }),
+    prepare: async ({ page }) => {
+      const staleAlexRequest = { id: "fr_scene_alex", peerId: "sim_alex", displayName: "Alex Rivera", direction: "incoming", message: "Old expired request.", updatedAt: 1700000100, version: "scene-stale-v1", isContact: false, actionable: false, attention: false, state: "request_received", history: [{ serverId: "120", message: "Old expired request.", createdAt: 1700000100, direction: "incoming" }] };
+      const allRequests = [...requestSceneRows, staleAlexRequest];
+      await page.route("**/v1/accounts/*/contact-requests*", route => route.request().method() === "GET" ? route.fulfill({ json: { items: allRequests, nextCursor: null, pendingIncomingCount: 1, sourceGeneration: "scene", coverage: {}, asOfEventCursor: "0" } }) : route.continue());
+      const searchQueries = [];
+      await page.route("**/v1/accounts/*/search/contacts", route => {
+        const body = route.request().postDataJSON();
+        searchQueries.push(body?.query);
+        // Simulate a removed friendship / expired request where WeChat returns both the retained non-actionable request and a fresh recipientRef.
+        return route.fulfill({ json: { displayName: body?.query ?? "alex.rivera", recipientRef: "scene-alex-ref", expiresAt: 1700001400, source: "wechat", request: staleAlexRequest, contactId: null } });
+      });
+      // sim_alex is intentionally absent from /contacts to verify the member-metadata fallback (savedContact === undefined).
+      const extraMembers = [
+        { id: "sim_alex", username: "sim_alex", displayName: "Alex Rivera", roomDisplayName: "Alex (guest)", nickname: "Alex Rivera", alias: "alex.rivera", mentionName: "Alex (guest)" },
+        { id: "sim_casey", username: "sim_casey", displayName: "Casey Morgan", roomDisplayName: null, nickname: "Casey Morgan", alias: null, mentionName: "Casey Morgan" },
+      ];
+      await page.route(/\/v1\/accounts\/[^/]+\/groups\/[^/]+\/members(?:\?.*)?$/, async (route) => {
+        const response = await route.fetch();
+        if (!response.ok()) return route.fulfill({ response });
+        const payload = await response.json();
+        payload.items = [...(payload.items ?? []), ...extraMembers];
+        await route.fulfill({ response, json: payload });
+      });
+      page._sceneSearchQueries = searchQueries;
+    },
+    ready: async ({ page, expect }) => {
+      await expect(page.getByRole("complementary", { name: "Conversation details" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Details for Mei Chen", exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Details for Alex (guest)", exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Details for Casey Morgan", exact: true })).toBeVisible();
+    },
+    actions: async ({ page, expect }) => {
+      const details = page.getByRole("complementary", { name: "Conversation details" });
+      await expect(details.getByRole("button", { name: "Add", exact: true })).toBeEnabled();
+      await expect(details.locator("button.member-button").filter({ hasText: "(you)" })).toHaveCount(0);
+
+      // Uncached non-friend member with a stale non-actionable request opens the contact card with member metadata and lets Add contact proceed.
+      await details.getByRole("button", { name: "Details for Alex (guest)", exact: true }).click();
+      const card = page.getByRole("dialog", { name: "Contact details" });
+      await expect(card).toBeVisible();
+      await expect(card.getByRole("heading", { name: "Alex Rivera", exact: true })).toBeVisible();
+      await expect(card.getByText("WeChat ID: alex.rivera", { exact: true })).toBeVisible();
+      await expect(card.locator(".contact-detail-identity p")).toHaveCount(1);
+      await expect(card.getByRole("button", { name: "Message", exact: true })).toBeVisible();
+      await expect(card.getByRole("button", { name: "Add contact", exact: true })).toBeVisible();
+      await expect(card.getByRole("radio")).toHaveCount(0);
+      await card.getByRole("button", { name: "Add contact", exact: true }).click();
+      await expect(card.getByRole("textbox", { name: "Friend request message" })).toBeVisible();
+      await expect(card.getByRole("button", { name: "Send request", exact: true })).toBeDisabled();
+      expect(page._sceneSearchQueries).toEqual(["alex.rivera"]);
+      await card.getByRole("button", { name: "Close", exact: true }).click();
+      await expect(card).toHaveCount(0);
+
+      // Non-friend member with an actionable incoming request opens the request review card.
+      await details.getByRole("button", { name: "Details for Casey Morgan", exact: true }).click();
+      await expect(card).toBeVisible();
+      await expect(card.locator(".contact-latest-request")).toContainText("Hello, we met at the book club.");
+      await expect(card.getByRole("button", { name: "Accept request", exact: true })).toBeVisible();
+      await card.getByRole("button", { name: "Close", exact: true }).click();
+      await expect(card).toHaveCount(0);
+
+      // Saved friend member opens the full friend card and Message closes the details panel.
+      await details.getByRole("button", { name: "Details for Mei Chen", exact: true }).click();
+      await expect(card).toBeVisible();
+      await expect(card.getByRole("heading", { name: "Mei Chen", exact: true })).toBeVisible();
+      await expect(card.getByText("Contact", { exact: true })).toBeVisible();
+      await expect(card.getByRole("textbox", { name: "Remark" })).toBeVisible();
+      await expect(card.getByRole("switch", { name: "Hide Their Posts", exact: true })).toBeVisible();
+      await card.getByRole("button", { name: "Message", exact: true }).click();
+      await expect(card).toHaveCount(0);
+      await expect(page.getByRole("heading", { name: "Mei Chen", exact: true })).toBeVisible();
+      await expect(page.getByRole("complementary", { name: "Conversation details" })).toHaveCount(0);
+
+      await page.goBack();
+      await expect(details.getByRole("button", { name: "Add", exact: true })).toBeEnabled();
+      await expect(details.getByRole("button", { name: "Details for Mei Chen", exact: true })).toBeVisible();
+      await details.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+      expect(await details.evaluate((el) => {
+        const peer = el.querySelector(".peer-id");
+        return Boolean(peer && peer.getBoundingClientRect().bottom <= el.getBoundingClientRect().top);
+      })).toBe(true);
+      await details.getByRole("button", { name: "Details for Mei Chen", exact: true }).click();
+      await expect(card).toBeVisible();
+      await expect(card.getByRole("textbox", { name: "Remark" })).toBeVisible();
+    },
   },
   {
     name: "omni-progressive-search", route: "contacts",
