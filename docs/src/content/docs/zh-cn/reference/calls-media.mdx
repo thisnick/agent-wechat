@@ -1,7 +1,7 @@
 ---
 title: 通话媒体 API
 description: 通过已认证的 WebSocket，以二进制 WXCM v3 帧收发 PCM 音频和编码后的视频。
-sourceHash: "25bce37cd7ca"
+sourceHash: "773be035b6f0"
 ---
 
 在二进制 `WXCM` v3 WebSocket 帧中收发 PCM16 小端序音频，以及 H.265、H.264 或 JPEG 视频。JSON 音轨生命周期消息与之配合使用。每一帧都带有 36 字节的大端序头部，包含音轨 ID、代际、载荷类型、标志位、序号、时间戳和载荷长度。守护进程负责为外发音频计时、协商直通或转码的视频编解码器，并处理微信连接。
@@ -10,24 +10,26 @@ sourceHash: "25bce37cd7ca"
 
 ## 附加媒体并交换数据 \{#attach-and-exchange-media}
 
-1. 在[控制 Socket](../calls-api/#protocol-version) 上协商版本 3，认领通话，并等待 `state: "connected"` 的 `call.state`。保持所有者控制 Socket 打开。
+1. 在[控制 Socket](../calls-api/#protocol-version) 上协商版本 3 或 4，认领通话，并等待 `state: "connected"` 的 `call.state`。保持所有者控制 Socket 打开。
 2. 打开 `/v1/accounts/{account}/calls/{callId}/media`。可以在 `Authorization` 请求头中使用账号的 `calls` Bearer 令牌，也可以使用由 `POST /v1/accounts/{account}/calls/tickets`（`socket: "media"`，`callId`）生成的一次性 `?ticket=`。连接后五秒内，发送：
 
    ```json
    {
      "type": "media.attach",
-     "supportedProtocolVersions": [3],
+     "supportedProtocolVersions": [3, 4],
      "clientId": "example-client",
      "ownerToken": "<secret owner token>"
    }
    ```
+
+   如果是需要在协议版本 4 上进行口型同步的合成音视频，请添加 `"mediaSync": "shared_clock"`（还可以选择添加 `"maxSyncSkewMs": 400`，上限为 `1000`），并在 `timestampMicros` 中为对应的音频和视频 `WXCM` 帧标记相同的单调微秒时钟。对于实时麦克风和摄像头通话，请省略 `mediaSync`，以便帧立即发送，不增加任何延迟。
 
 3. 等待 `media.ready`。方向相对于你的应用。`sendTracks` 和 `receiveTracks` 都是数组：音频通话包含音频音轨，视频通话还包含视频音轨。
 
    ```json
    {
      "type": "media.ready",
-     "protocolVersion": 3,
+     "protocolVersion": 4,
      "sendTracks": [
        {
          "media": "audio",
@@ -159,7 +161,7 @@ sourceHash: "25bce37cd7ca"
 
 ## 静音、摄像头切换与打断 \{#mute-camera-toggle-and-interrupt}
 
-通过控制 Socket 发送 `call.mute`、`call.camera` 或 `call.clear_audio`。变更静音或清空音频会发出 `track.updated`，其中包含音频发送音轨的新代际；切换摄像头会发出 `track.updated`，其中包含视频发送音轨的新代际和 `active` 标志：
+通过控制 Socket 发送 `call.mute`、`call.camera`、`call.clear_audio`，或（协议版本 4）`call.clear_video`。变更静音或清空音频会发出 `track.updated`，其中包含音频发送音轨的新代际；切换摄像头或清空视频会发出 `track.updated`，其中包含视频发送音轨的新代际和 `active` 标志（`call.clear_video` 保持 `active` 的值不变，并在媒体 Socket 上发出 `video.keyframe_requested`）：
 
 ```json
 {
@@ -186,7 +188,8 @@ sourceHash: "25bce37cd7ca"
 
 ## 使用提示 \{#good-to-know}
 
-- 省略 `supportedProtocolVersions` 视为版本 1。守护进程只支持版本 3，并会在以代码 1002 关闭前返回 `protocol.error`。空列表、null 或格式错误的列表均无效。
+- 省略 `supportedProtocolVersions` 视为版本 1。Daemon 支持版本 3 和 4；若两者没有重叠，会在以代码 1002 关闭前返回 `protocol.error`。空列表、null 或格式错误的列表均无效。
+- 在发送 `call.clear_video` 或在 `media.attach` 上使用 `mediaSync` 之前，请先检查 `hello.protocolVersion` 是否为 `4`。较旧的 v3 Daemon 遇到未知命令或字段时会关闭 Socket。
 - 只能向版本 3.6.0 或更高版本的守护进程发送 `call.watch`。较旧的守护进程在收到无法识别的命令时会关闭控制 Socket，从而结束通话。
 - 在 `call.ready` 中声明视频编解码器之前，请先检查 `directVideo` / `conferenceVideo` 和 `videoCapabilities`。屏幕共享和单聊升级为会议暂不可用。原生通话目前有 20 分钟的安全时长限制。
 - 视频旋转标志（`0x000c` 掩码）表示顺时针的显示旋转，接收方无需重启守护进程的视频解码器即可旋转解码后的帧。
