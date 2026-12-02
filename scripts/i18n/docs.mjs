@@ -127,7 +127,8 @@ export function resolveLink(url, page) {
  * unstamped and orphan pages; problems are structural errors in up-to-date translations.
  */
 export function compareDocs(pages, locales) {
-  const english = Object.keys(pages).filter(path => !locales.some(locale => path.startsWith(`${locale}/`)));
+  // Generated reference pages (frontmatter `generated: true`) stay English.
+  const english = Object.keys(pages).filter(path => !locales.some(locale => path.startsWith(`${locale}/`)) && frontmatter(pages[path]).fields.generated !== 'true');
   const exists = (page, locale) => (locale ? `${locale}/${page}` in pages : page in pages) || page in pages;
   const status = {};
   const problems = [];
@@ -206,6 +207,13 @@ export function checkSidebar(groups, pages, langs, file = 'docs/sidebar.mjs') {
   for (const group of groups) {
     for (const lang of langs) if (!group.translations?.[lang]?.trim()) report(`group "${group.label}" has no ${lang} label`);
     for (const item of group.items) {
+      if (item && typeof item === 'object' && typeof item.autogenerate === 'string') {
+        for (const lang of langs) if (!item.translations?.[lang]?.trim()) report(`group "${item.label}" has no ${lang} label`);
+        const pagesIn = [...english].filter(slug => slug.startsWith(`${item.autogenerate}/`));
+        if (!pagesIn.length) report(`group "${item.label}" lists ${item.autogenerate}/, which has no pages`);
+        for (const slug of pagesIn) seen.set(slug, (seen.get(slug) ?? 0) + 1);
+        continue;
+      }
       if (typeof item !== 'string') {
         report(`group "${group.label}" has an item that is not a slug; the sidebar shows each page's own title`);
         continue;

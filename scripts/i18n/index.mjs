@@ -276,6 +276,12 @@ async function docsLocaleMap() {
   return Object.fromEntries(translatedLocales.map(folder => [folder, locales[folder].lang]));
 }
 
+/** The docs pages, including the generated reference pages, which may not be on disk yet. */
+async function readDocsWithGenerated(list, read) {
+  const { generatePages } = await import(pathToFileURL(join(root, 'docs/scripts/generate-reference.mjs')).href);
+  return { ...readDocs(list, read), ...generatePages() };
+}
+
 function readDocs(list, read) {
   return Object.fromEntries(list(docs.content, ['.md', '.mdx']).map(path => [relative(docs.content, path).replaceAll('\\', '/'), read(path)]));
 }
@@ -300,7 +306,7 @@ export async function status({ read = fsRead, list = fsList } = {}) {
 async function check() {
   const problems = checkUi({ read: fsRead, list: fsList });
   const folders = await docsLocaleMap();
-  const pages = readDocs(fsList, fsRead);
+  const pages = await readDocsWithGenerated(fsList, fsRead);
   problems.push(...compareDocs(pages, Object.keys(folders)).problems);
   problems.push(...checkEnglishLinks(pages, Object.keys(folders)));
   const { sidebar } = await import(pathToFileURL(join(root, 'docs/sidebar.mjs')).href);

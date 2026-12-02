@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'docs/**'
+      - 'interfaces/**'
       - '.node-version'
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'

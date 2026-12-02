@@ -2,7 +2,9 @@
  * Docs sidebar. Read by astro.config.mjs and checked by `pnpm i18n check`.
  *
  * - Items are slugs only. The sidebar shows each page's own `title`, so a translated
- *   page shows its translated title; never add a `label` to an item.
+ *   page shows its translated title; never add a `label` to an item. The one
+ *   exception is a nested group listing a folder of generated reference pages:
+ *   `{ label, translations, autogenerate: 'reference/cli' }`.
  * - Every group needs a translation for every locale in locales.mjs.
  * - Every English page except the home page appears exactly once.
  *
@@ -79,7 +81,13 @@ export const sidebar = [
     translations: { 'zh-CN': '参考文档' },
     items: [
       'reference/cli',
+      { label: 'CLI commands', translations: { 'zh-CN': 'CLI 命令' }, autogenerate: 'reference/cli' },
+      'reference/http',
+      { label: 'HTTP API resources', translations: { 'zh-CN': 'HTTP API 资源' }, autogenerate: 'reference/http' },
+      'reference/calls-websocket',
       'reference/configuration',
+      'reference/openclaw-config',
+      'reference/openclaw-tools',
     ],
   },
   {
@@ -97,5 +105,9 @@ export const sidebar = [
 export const starlightSidebar = sidebar.map(({ label, translations, items }) => ({
   label,
   translations,
-  items: items.map((slug) => ({ slug })),
+  items: items.map((item) =>
+    typeof item === 'string'
+      ? { slug: item }
+      : { label: item.label, translations: item.translations, collapsed: true, autogenerate: { directory: item.autogenerate } },
+  ),
 }));
