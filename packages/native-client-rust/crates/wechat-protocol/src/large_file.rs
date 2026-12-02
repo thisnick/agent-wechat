@@ -3,14 +3,36 @@
 #![allow(deprecated)]
 use super::*;
 use std::sync::atomic::{AtomicU32, AtomicU64};
+use zeroize::Zeroizing;
 
 const MAX_UPLOAD_TOKEN_BYTES: usize = 65536;
 const BLOCKS_PER_GROUP: usize = 128;
 const MAX_BLOCKS: usize = (MAX_LARGE_FILE_BYTES + 16).div_ceil(512 * 1024);
+/// Concurrent `uploadblock` requests in the async multiphase uploader, matching
+/// the official client's four parallel connections.
+const MAX_CONCURRENT_UPLOAD_BLOCKS: usize = 4;
 
 // The reference sends the current 128-block group and at most its two preceding
-// groups. This uploader is sequential: only blocks before `next_block` have a
-// verified acknowledgement. Offsets and alreadyupsize remain file-relative.
+// groups. Bits are set only for blocks that have a verified acknowledgement;
+// unrequested and in-flight blocks stay clear. Offsets and alreadyupsize remain
+// file-relative.
+fn acknowledged_bitmap_for(block_index: usize, acknowledged: &[Option<Vec<u8>>]) -> Vec<u8> {
+    let group = block_index / BLOCKS_PER_GROUP;
+    let first_group = group.saturating_sub(2);
+    let groups = group - first_group + 1;
+    let first_block = first_group * BLOCKS_PER_GROUP;
+    let limit = (first_block + groups * BLOCKS_PER_GROUP).min(acknowledged.len());
+    let mut bitmap = vec![0; groups * 16];
+    for (offset, slot) in acknowledged[first_block..limit].iter().enumerate() {
+        if slot.is_some() {
+            bitmap[offset / 8] |= 1 << (offset % 8);
+        }
+    }
+    bitmap
+}
+
+// Sequential variant used by the legacy blocking uploader.
+#[cfg(any(test, not(target_arch = "wasm32")))]
 fn acknowledged_bitmap(next_block: usize) -> Vec<u8> {
     let group = next_block / BLOCKS_PER_GROUP;
     let first_group = group.saturating_sub(2);
@@ -560,12 +582,18 @@ fn parse_apply_reply(reply: &CdnFields, prepared: UploadRef<'_>) -> Result<(usiz
     Ok((block_size, upinfo))
 }
 
-fn upload_block_fields(acknowledged: u64, index: usize, upinfo: &[u8], chunk: &[u8]) -> CdnFields {
+fn upload_block_fields(
+    alreadyupsize: u64,
+    alreadyupbit: Vec<u8>,
+    offset: u64,
+    upinfo: &[u8],
+    chunk: &[u8],
+) -> CdnFields {
     let mut fields = CdnFields::new();
-    put(&mut fields, "alreadyupsize", acknowledged);
-    fields.insert("alreadyupbit".into(), acknowledged_bitmap(index));
+    put(&mut fields, "alreadyupsize", alreadyupsize);
+    fields.insert("alreadyupbit".into(), alreadyupbit);
     fields.insert("upinfo".into(), upinfo.to_vec());
-    put(&mut fields, "offset", acknowledged);
+    put(&mut fields, "offset", offset);
     fields.insert("blockmd5".into(), hex::encode(md5(chunk)).into_bytes());
     fields.insert("blockdata".into(), chunk.to_vec());
     fields
@@ -673,7 +701,13 @@ fn upload_large_file(
     while (chunks.position() as u64) < total {
         let step = Step::new("uploadblock", Some(index), &retries);
         let chunk = chunks.next(block_size).map_err(|error| step.local(error))?;
-        let fields = upload_block_fields(acknowledged, index, &upinfo, &chunk);
+        let fields = upload_block_fields(
+            acknowledged,
+            acknowledged_bitmap(index),
+            acknowledged,
+            &upinfo,
+            &chunk,
+        );
         let (reply, attempts) = exchange(step, fields, acknowledged, &mut progress)?;
         etags.push(
             parse_block_reply(&reply, acknowledged).map_err(|error| step.reply(error, attempts))?,
@@ -769,6 +803,24 @@ async fn upload_large_file_async(
     session: &mut AsyncCdnSession<'_>,
     mut progress: impl FnMut(u64, Option<u64>) -> Result<()>,
 ) -> Result<UploadedMedia> {
+    struct UploadBlockJob {
+        block_index: usize,
+        offset: u64,
+        chunk: Zeroizing<Vec<u8>>,
+        seq: u32,
+        path: String,
+        body: Vec<u8>,
+        ip_index: usize,
+        attempt: usize,
+        retried_same_ip: bool,
+        close_connection: bool,
+    }
+    struct PendingUploadBlock {
+        job: UploadBlockJob,
+        remaining: Duration,
+        refresh_on_retry: bool,
+    }
+
     let total = validate_large_file_inputs(conf, prepared, task_id)?;
     let retries = ServerRetries::default();
     let mut exchange = LargeFileExchange {
@@ -788,31 +840,258 @@ async fn upload_large_file_async(
         parse_apply_reply(&reply, prepared).map_err(|error| step.reply(error, attempts))?;
     progress(0, Some(total)).map_err(|error| step.local(error))?;
 
+    let total_blocks = (total as usize).div_ceil(block_size);
     let mut acknowledged = 0u64;
-    let mut etags = Vec::new();
+    let mut etags: Vec<Option<Vec<u8>>> = vec![None; total_blocks];
     let mut chunks = prepared.chunks();
-    let mut index = 0usize;
-    while (chunks.position() as u64) < total {
-        let step = Step::new("uploadblock", Some(index), &retries);
-        let chunk = chunks
-            .next_async(block_size)
-            .await
-            .map_err(|error| step.local(error))?;
-        let fields = upload_block_fields(acknowledged, index, &upinfo, &chunk);
-        let (reply, attempts) = exchange
-            .send(step, fields, acknowledged, &mut progress)
-            .await?;
-        etags.push(
-            parse_block_reply(&reply, acknowledged).map_err(|error| step.reply(error, attempts))?,
-        );
-        acknowledged += chunk.len() as u64;
-        index += 1;
-        progress(acknowledged, Some(total)).map_err(|error| step.local(error))?;
+    let mut next_block = 0usize;
+    let mut in_flight_jobs: Vec<UploadBlockJob> = Vec::new();
+    let mut in_flight_futs: Vec<
+        TransportFuture<'_, std::result::Result<CdnFields, PostAttemptError>>,
+    > = Vec::new();
+    let mut pending: Vec<PendingUploadBlock> = Vec::new();
+    let slice = exchange.session.sleep_slice().max(Duration::from_millis(1));
+    let filetype = prepared.kind().filetype();
+
+    // Pipeline up to MAX_CONCURRENT_UPLOAD_BLOCKS blocks in flight, matching the
+    // official client's four parallel connections while keeping in-flight memory
+    // bounded and checking full-source digests before dispatching the final block.
+    while (chunks.position() as u64) < total || !in_flight_futs.is_empty() || !pending.is_empty() {
+        let mut i = 0;
+        while i < pending.len() {
+            if pending[i].remaining.is_zero() {
+                let mut item = pending.swap_remove(i);
+                let step = Step::new("uploadblock", Some(item.job.block_index), &retries);
+                if let Err(error) = progress(acknowledged, Some(total)) {
+                    return Err(if item.refresh_on_retry {
+                        step.local(error)
+                    } else {
+                        step.post(CdnPostFailure::local(error, item.job.attempt as u32))
+                    });
+                }
+                if item.refresh_on_retry {
+                    exchange.sequence = exchange
+                        .sequence
+                        .checked_add(1)
+                        .ok_or_else(|| step.local(anyhow::anyhow!("CDN sequence overflow")))?;
+                    let seq = exchange.sequence;
+                    let mut fields = common_fields(conf, prepared, task_id, seq);
+                    fields.extend(upload_block_fields(
+                        acknowledged,
+                        acknowledged_bitmap_for(item.job.block_index, &etags),
+                        item.job.offset,
+                        &upinfo,
+                        &item.job.chunk,
+                    ));
+                    let path = format!("/cdn/{}/{seq}/{filetype}/uploadblock", conf.uin);
+                    let (_, body) =
+                        cdn_request_body(&path, &fields, conf.uin, exchange.session.endpoints())
+                            .map_err(|error| step.local(error))?;
+                    item.job.seq = seq;
+                    item.job.path = path;
+                    item.job.body = body;
+                }
+                let ip = exchange.session.ip(item.job.ip_index);
+                let fut = Box::pin(post_cdn_once(
+                    exchange.session.http(),
+                    exchange.session.timeout(),
+                    ip,
+                    item.job.path.clone(),
+                    item.job.seq,
+                    item.job.body.clone(),
+                    item.job.close_connection,
+                ));
+                in_flight_jobs.push(item.job);
+                in_flight_futs.push(fut);
+            } else {
+                i += 1;
+            }
+        }
+
+        while (chunks.position() as u64) < total
+            && in_flight_jobs.len() + pending.len() < MAX_CONCURRENT_UPLOAD_BLOCKS
+        {
+            let block_index = next_block;
+            let step = Step::new("uploadblock", Some(block_index), &retries);
+            progress(acknowledged, Some(total)).map_err(|error| step.local(error))?;
+            let offset = chunks.position() as u64;
+            let chunk = chunks
+                .next_async(block_size)
+                .await
+                .map_err(|error| step.local(error))?;
+            exchange.sequence = exchange
+                .sequence
+                .checked_add(1)
+                .ok_or_else(|| step.local(anyhow::anyhow!("CDN sequence overflow")))?;
+            let seq = exchange.sequence;
+            let mut fields = common_fields(conf, prepared, task_id, seq);
+            fields.extend(upload_block_fields(
+                acknowledged,
+                acknowledged_bitmap_for(block_index, &etags),
+                offset,
+                &upinfo,
+                &chunk,
+            ));
+            let path = format!("/cdn/{}/{seq}/{filetype}/uploadblock", conf.uin);
+            let (_, body) =
+                cdn_request_body(&path, &fields, conf.uin, exchange.session.endpoints())
+                    .map_err(|error| step.local(error))?;
+            let ip_index = exchange.session.current_ip();
+            let close_connection = exchange.session.take_force_close();
+            let ip = exchange.session.ip(ip_index);
+            let fut = Box::pin(post_cdn_once(
+                exchange.session.http(),
+                exchange.session.timeout(),
+                ip,
+                path.clone(),
+                seq,
+                body.clone(),
+                close_connection,
+            ));
+            in_flight_jobs.push(UploadBlockJob {
+                block_index,
+                offset,
+                chunk,
+                seq,
+                path,
+                body,
+                ip_index,
+                attempt: 0,
+                retried_same_ip: false,
+                close_connection,
+            });
+            in_flight_futs.push(fut);
+            next_block += 1;
+        }
+
+        if in_flight_futs.is_empty() && pending.is_empty() {
+            break;
+        }
+
+        let sleep_step = pending
+            .iter()
+            .map(|item| item.remaining)
+            .min()
+            .map(|min| min.min(slice));
+        let before_ms = exchange.session.clock().monotonic_ms();
+        match poll_pool_or_timer(&mut in_flight_futs, exchange.session.clock(), sleep_step).await {
+            PoolEvent::Timer => {
+                let elapsed = Duration::from_millis(
+                    exchange
+                        .session
+                        .clock()
+                        .monotonic_ms()
+                        .saturating_sub(before_ms),
+                );
+                let advance = sleep_step.unwrap().max(elapsed);
+                for item in &mut pending {
+                    item.remaining = item.remaining.saturating_sub(advance);
+                }
+                if let Err(error) = progress(acknowledged, Some(total)) {
+                    let first = pending.first();
+                    let step = Step::new(
+                        "uploadblock",
+                        first.map(|item| item.job.block_index),
+                        &retries,
+                    );
+                    return Err(match first {
+                        Some(item) if !item.refresh_on_retry => {
+                            step.post(CdnPostFailure::local(error, item.job.attempt as u32))
+                        }
+                        _ => step.local(error),
+                    });
+                }
+            }
+            PoolEvent::Completed(completed) => {
+                if !pending.is_empty() {
+                    let elapsed = Duration::from_millis(
+                        exchange
+                            .session
+                            .clock()
+                            .monotonic_ms()
+                            .saturating_sub(before_ms),
+                    );
+                    for item in &mut pending {
+                        item.remaining = item.remaining.saturating_sub(elapsed);
+                    }
+                }
+                let mut finished = Vec::with_capacity(completed.len());
+                for (idx, outcome) in completed.into_iter().rev() {
+                    let job = in_flight_jobs.swap_remove(idx);
+                    drop(in_flight_futs.swap_remove(idx));
+                    finished.push((job, outcome));
+                }
+                finished.reverse();
+                for (mut job, outcome) in finished {
+                    let step = Step::new("uploadblock", Some(job.block_index), &retries);
+                    let attempts = job.attempt as u32 + 1;
+                    match outcome {
+                        Ok(reply) => {
+                            if let Err(error) = validate_reply(&reply, job.seq, conf.version) {
+                                let Some(delay) = retries.next(&reply, &error) else {
+                                    return Err(step.reply(error, attempts));
+                                };
+                                job.ip_index = exchange.session.switch_endpoint_from(job.ip_index);
+                                job.attempt = 0;
+                                job.retried_same_ip = false;
+                                job.close_connection = true;
+                                pending.push(PendingUploadBlock {
+                                    job,
+                                    remaining: delay,
+                                    refresh_on_retry: true,
+                                });
+                            } else {
+                                let etag = parse_block_reply(&reply, job.offset)
+                                    .map_err(|error| step.reply(error, attempts))?;
+                                exchange.session.mark_ip_success(job.ip_index);
+                                etags[job.block_index] = Some(etag);
+                                acknowledged += job.chunk.len() as u64;
+                                progress(acknowledged, Some(total))
+                                    .map_err(|error| step.local(error))?;
+                            }
+                        }
+                        Err(PostAttemptError::Fatal(error)) => {
+                            return Err(step.post(CdnPostFailure::attempt(error, attempts)));
+                        }
+                        Err(PostAttemptError::Retryable {
+                            error,
+                            prefer_failover,
+                        }) => {
+                            let Some(delay) = exchange.session.backoff(job.attempt) else {
+                                return Err(step.post(CdnPostFailure::attempt(error, attempts)));
+                            };
+                            job.ip_index = exchange.session.choose_retry_ip(
+                                job.ip_index,
+                                prefer_failover,
+                                &mut job.retried_same_ip,
+                            );
+                            job.attempt += 1;
+                            job.close_connection = true;
+                            pending.push(PendingUploadBlock {
+                                job,
+                                remaining: delay,
+                                refresh_on_retry: false,
+                            });
+                        }
+                    }
+                }
+            }
+        }
     }
     if acknowledged != total {
-        let step = Step::new("uploadblock", Some(index), &retries);
+        let step = Step::new("uploadblock", Some(next_block), &retries);
         return Err(step.local(anyhow::anyhow!("Incomplete large-file upload")));
     }
+    let etags: Vec<Vec<u8>> = etags
+        .into_iter()
+        .enumerate()
+        .map(|(index, etag)| {
+            etag.ok_or_else(|| {
+                Step::new("uploadblock", Some(index), &retries)
+                    .local(anyhow::anyhow!("Missing large-file block acknowledgement"))
+            })
+        })
+        .collect::<Result<_>>()?;
 
     let step = Step::new("fin", None, &retries);
     let (reply, attempts) = exchange
@@ -985,16 +1264,33 @@ mod tests {
         requests: usize,
         /// Requests answered by [`Peer::reject`]; each used a sequence number.
         rejected: usize,
+        pipelined: bool,
+        acknowledged: Vec<bool>,
+        applied: bool,
+        finished: bool,
+        completed: bool,
     }
 
     impl<'a> Peer<'a> {
         fn new(prepared: &'a PreparedUpload, block_size: usize) -> Self {
+            let blocks = prepared.encrypted.len().div_ceil(block_size);
             Self {
                 prepared,
                 block_size,
                 requests: 0,
                 rejected: 0,
+                pipelined: false,
+                acknowledged: vec![false; blocks],
+                applied: false,
+                finished: false,
+                completed: false,
             }
+        }
+
+        fn new_pipelined(prepared: &'a PreparedUpload, block_size: usize) -> Self {
+            let mut peer = Self::new(prepared, block_size);
+            peer.pipelined = true;
+            peer
         }
 
         /// Answer the next request with a server error, as the CDN does: `ver` 0,
@@ -1002,7 +1298,9 @@ mod tests {
         fn reject(&mut self, fields: &CdnFields, code: i64, isretry: Option<i64>) -> CdnFields {
             self.rejected += 1;
             let sequence = integer(fields, "seq").unwrap();
-            assert_eq!(sequence as usize, self.requests + self.rejected);
+            if !self.pipelined {
+                assert_eq!(sequence as usize, self.requests + self.rejected);
+            }
             let mut reply = CdnFields::new();
             for (key, value) in [
                 ("ver", 0),
@@ -1029,14 +1327,49 @@ mod tests {
         fn respond(&mut self, path: &str, fields: &CdnFields) -> Result<CdnFields> {
             self.requests += 1;
             let step = self.requests;
-            let sequence = step + self.rejected;
             let kind = self.prepared.kind.filetype();
-            let phase = match step {
-                1 => "apply",
-                n if n <= self.blocks() + 1 => "uploadblock",
-                n if n == self.blocks() + 2 => "fin",
-                n if n == self.blocks() + 3 => "complete",
-                _ => panic!("Request after completion"),
+            let (sequence, phase) = if self.pipelined {
+                let seq = usize::try_from(integer(fields, "seq")?)?;
+                let phase = path
+                    .rsplit('/')
+                    .next()
+                    .ok_or_else(|| anyhow::anyhow!("Missing phase in path {path}"))?;
+                match phase {
+                    "apply" => {
+                        assert!(!self.applied, "duplicate apply");
+                        self.applied = true;
+                    }
+                    "uploadblock" => {
+                        assert!(self.applied && !self.finished, "uploadblock out of phase");
+                    }
+                    "fin" => {
+                        assert!(
+                            self.applied && !self.finished,
+                            "fin before apply or duplicate fin"
+                        );
+                        assert!(
+                            self.acknowledged.iter().all(|&done| done),
+                            "fin arrived before all blocks were acknowledged"
+                        );
+                        self.finished = true;
+                    }
+                    "complete" => {
+                        assert!(self.finished && !self.completed, "complete out of phase");
+                        self.completed = true;
+                    }
+                    other => panic!("Unexpected phase {other}"),
+                }
+                (seq, phase)
+            } else {
+                let sequence = step + self.rejected;
+                let phase = match step {
+                    1 => "apply",
+                    n if n <= self.blocks() + 1 => "uploadblock",
+                    n if n == self.blocks() + 2 => "fin",
+                    n if n == self.blocks() + 3 => "complete",
+                    _ => panic!("Request after completion"),
+                };
+                (sequence, phase)
             };
             assert_eq!(path, format!("/cdn/12345/{sequence}/{kind}/{phase}"));
             assert_eq!(integer(fields, "seq")?, sequence as i64);
@@ -1108,25 +1441,75 @@ mod tests {
                     reply.insert("upinfo_0".into(), b"apply-token".to_vec());
                 }
                 "uploadblock" => {
-                    let index = step - 2;
-                    let offset = index * self.block_size;
+                    let (index, offset) = if self.pipelined {
+                        let offset = usize::try_from(integer(fields, "offset")?)?;
+                        assert_eq!(offset % self.block_size, 0);
+                        let index = offset / self.block_size;
+                        assert!(index < self.blocks());
+                        (index, offset)
+                    } else {
+                        let index = step - 2;
+                        let offset = index * self.block_size;
+                        assert_eq!(integer(fields, "offset")?, offset as i64);
+                        (index, offset)
+                    };
                     let end = (offset + self.block_size).min(self.prepared.encrypted.len());
                     let expected = &self.prepared.encrypted[offset..end];
-                    assert_eq!(integer(fields, "offset")?, offset as i64);
-                    assert_eq!(integer(fields, "alreadyupsize")?, offset as i64);
                     assert_eq!(fields["upinfo"], b"apply-token");
                     assert_eq!(fields["blockdata"], expected);
                     assert_eq!(fields["blockmd5"], hex::encode(md5(expected)).as_bytes());
-                    let bitmap: Vec<u8> = (0..128)
-                        .collect::<Vec<_>>()
-                        .chunks(8)
-                        .map(|bits| {
-                            bits.iter().fold(0, |value, bit| {
-                                value | (u8::from(*bit < index) << (bit % 8))
+                    if self.pipelined {
+                        let group = index / BLOCKS_PER_GROUP;
+                        let first_group = group.saturating_sub(2);
+                        let expected_bitmap_len = (group - first_group + 1) * 16;
+                        let bitmap = &fields["alreadyupbit"];
+                        assert_eq!(bitmap.len(), expected_bitmap_len);
+                        let first_block = first_group * BLOCKS_PER_GROUP;
+                        let mut bitmap_bytes = 0usize;
+                        for (byte_idx, byte) in bitmap.iter().enumerate() {
+                            for bit in 0..8 {
+                                if (byte & (1 << bit)) != 0 {
+                                    let block = first_block + byte_idx * 8 + bit;
+                                    assert!(
+                                        block < self.blocks() && self.acknowledged[block],
+                                        "bitmap set bit for unacknowledged block {block}"
+                                    );
+                                    let blk_start = block * self.block_size;
+                                    let blk_end = (blk_start + self.block_size)
+                                        .min(self.prepared.encrypted.len());
+                                    bitmap_bytes += blk_end - blk_start;
+                                }
+                            }
+                        }
+                        let server_ack_bytes: usize = self
+                            .acknowledged
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, &done)| done)
+                            .map(|(blk, _)| {
+                                let s = blk * self.block_size;
+                                (s + self.block_size).min(self.prepared.encrypted.len()) - s
                             })
-                        })
-                        .collect();
-                    assert_eq!(fields["alreadyupbit"], bitmap);
+                            .sum();
+                        let reported_ack = usize::try_from(integer(fields, "alreadyupsize")?)?;
+                        assert!(
+                            reported_ack <= server_ack_bytes && reported_ack >= bitmap_bytes,
+                            "reported alreadyupsize {reported_ack} inconsistent with bitmap {bitmap_bytes}..={server_ack_bytes}"
+                        );
+                        self.acknowledged[index] = true;
+                    } else {
+                        assert_eq!(integer(fields, "alreadyupsize")?, offset as i64);
+                        let bitmap: Vec<u8> = (0..128)
+                            .collect::<Vec<_>>()
+                            .chunks(8)
+                            .map(|bits| {
+                                bits.iter().fold(0, |value, bit| {
+                                    value | (u8::from(*bit < index) << (bit % 8))
+                                })
+                            })
+                            .collect();
+                        assert_eq!(fields["alreadyupbit"], bitmap);
+                    }
                     put(&mut reply, "offset", offset);
                     put(&mut reply, "fin", 0);
                     reply.insert("etag".into(), format!("etag-{index}").into_bytes());
@@ -2221,7 +2604,7 @@ mod tests {
         let memory = prepared();
         let cdn = CdnClient::new(config(), Duration::from_secs(5)).unwrap();
 
-        let http_mem = PeerHttp(Mutex::new(Peer::new(memory, 1024 * 1024)));
+        let http_mem = PeerHttp(Mutex::new(Peer::new_pipelined(memory, 1024 * 1024)));
         let uploaded_mem = cdn
             .upload_large_file_with_progress_async(
                 memory,
@@ -2248,7 +2631,7 @@ mod tests {
             &memory.file_key,
         )
         .unwrap();
-        let http_src = PeerHttp(Mutex::new(Peer::new(memory, 1024 * 1024)));
+        let http_src = PeerHttp(Mutex::new(Peer::new_pipelined(memory, 1024 * 1024)));
         let uploaded_src = cdn
             .upload_large_file_from_source_with_progress_async(
                 &async_source,
@@ -2276,9 +2659,14 @@ mod tests {
             }
         }
 
-        // Block 1 first gets an empty 200 (resent with the same sequence number);
-        // block 2 is first rejected with isretry=1 (retried with a new one).
-        struct FlakyHttp(Mutex<(Peer<'static>, Vec<(i64, i64)>)>);
+        // Block 1 first gets an empty 200 (resent with the same sequence number
+        // and Connection: close); block 2 is first rejected with isretry=1
+        // (retried with a new sequence number and Connection: close).
+        struct FlakyState {
+            peer: Peer<'static>,
+            sent: Vec<(i64, i64, bool)>,
+        }
+        struct FlakyHttp(Mutex<FlakyState>);
         impl HttpTransport for FlakyHttp {
             fn send<'a>(
                 &'a self,
@@ -2286,20 +2674,24 @@ mod tests {
             ) -> crate::transport::TransportFuture<'a, Result<crate::transport::HttpResponse>>
             {
                 let outcome = (|| {
+                    let has_close = request.headers.iter().any(|(k, v)| {
+                        k.eq_ignore_ascii_case("connection") && v.eq_ignore_ascii_case("close")
+                    });
                     let fields = unpack_cdn(&request.body)?;
                     let mut state = self.0.lock().unwrap();
-                    let (peer, sent) = &mut *state;
                     let offset = if request.url.path().ends_with("/uploadblock") {
                         integer(&fields, "offset")?
                     } else {
                         -1
                     };
-                    let seen = sent.iter().filter(|(o, _)| *o == offset).count();
-                    sent.push((offset, integer(&fields, "seq")?));
+                    let seen = state.sent.iter().filter(|(o, _, _)| *o == offset).count();
+                    state
+                        .sent
+                        .push((offset, integer(&fields, "seq")?, has_close));
                     let body = match (offset, seen) {
                         (0x10_0000, 0) => vec![],
-                        (0x20_0000, 0) => pack_cdn(&peer.reject(&fields, -5103202, Some(1)))?,
-                        _ => pack_cdn(&peer.respond(request.url.path(), &fields)?)?,
+                        (0x20_0000, 0) => pack_cdn(&state.peer.reject(&fields, -5103202, Some(1)))?,
+                        _ => pack_cdn(&state.peer.respond(request.url.path(), &fields)?)?,
                     };
                     Ok(crate::transport::HttpResponse {
                         status: 200,
@@ -2313,7 +2705,10 @@ mod tests {
 
         let memory = prepared();
         let cdn = CdnClient::new(config(), Duration::from_secs(5)).unwrap();
-        let http = FlakyHttp(Mutex::new((Peer::new(memory, 1024 * 1024), vec![])));
+        let http = FlakyHttp(Mutex::new(FlakyState {
+            peer: Peer::new_pipelined(memory, 1024 * 1024),
+            sent: vec![],
+        }));
         let uploaded = cdn
             .upload_large_file_with_progress_async(
                 memory,
@@ -2326,25 +2721,481 @@ mod tests {
             .unwrap();
         assert_eq!(uploaded.descriptor.file_id, "completed-object");
         let state = http.0.lock().unwrap();
-        let seqs = |offset| -> Vec<i64> {
+        let attempts_for = |offset| -> Vec<(i64, bool)> {
             state
-                .1
+                .sent
                 .iter()
-                .filter(|(o, _)| *o == offset)
-                .map(|(_, seq)| *seq)
+                .filter(|(o, _, _)| *o == offset)
+                .map(|(_, seq, close)| (*seq, *close))
                 .collect()
         };
-        let [first, second] = seqs(0x10_0000)[..] else {
+        let [(first_seq, first_close), (second_seq, second_close)] = attempts_for(0x10_0000)[..]
+        else {
             panic!("block 1 is sent twice")
         };
-        assert_eq!(first, second, "an unreadable reply is resent unchanged");
-        let [first, second] = seqs(0x20_0000)[..] else {
+        assert_eq!(
+            first_seq, second_seq,
+            "an unreadable reply is resent unchanged"
+        );
+        assert!(!first_close);
+        assert!(second_close, "transport retry must request a fresh socket");
+        let [(first_seq, first_close), (second_seq, second_close)] = attempts_for(0x20_0000)[..]
+        else {
             panic!("block 2 is sent twice")
         };
+        assert!(
+            second_seq > first_seq,
+            "a server retry takes a new higher sequence number"
+        );
+        assert!(!first_close);
+        assert!(second_close, "server retry must request a fresh socket");
+    }
+
+    #[test]
+    fn acknowledged_bitmap_for_marks_only_acknowledged_blocks_across_groups() {
+        let mut ack: Vec<Option<Vec<u8>>> = vec![None; 400];
+        ack[0] = Some(vec![1]);
+        ack[2] = Some(vec![1]);
+        ack[3] = Some(vec![1]);
+        // Block 1 is in flight (None); blocks 0, 2, 3 are acknowledged.
+        let mut expected = vec![0u8; 16];
+        expected[0] = 0b0000_1101;
+        assert_eq!(acknowledged_bitmap_for(4, &ack), expected);
+
+        // Across 3-group rolling window: block 385 is in group 3 -> window covers
+        // groups 1..=3 (blocks 128..512), so group 0 bits are excluded.
+        ack[128] = Some(vec![1]);
+        ack[257] = Some(vec![1]);
+        ack[384] = Some(vec![1]);
+        let mut expected_rolling = vec![0u8; 48];
+        expected_rolling[0] = 1; // block 128 (offset 0 in window)
+        expected_rolling[16] = 1 << 1; // block 257 (offset 129 -> byte 16, bit 1)
+        expected_rolling[32] = 1; // block 384 (offset 256 -> byte 32, bit 0)
+        assert_eq!(acknowledged_bitmap_for(385, &ack), expected_rolling);
+    }
+
+    #[tokio::test]
+    async fn async_large_file_upload_pipelines_four_blocks_out_of_order_and_orders_etags() {
+        use std::sync::{
+            atomic::{AtomicBool, AtomicUsize, Ordering},
+            Arc, Mutex,
+        };
+        use tokio::sync::Notify;
+
+        struct InstantClock;
+        impl Clock for InstantClock {
+            fn monotonic_ms(&self) -> u64 {
+                1000
+            }
+            fn unix_time_ms(&self) -> Result<u64> {
+                Ok(1_700_000_000_000)
+            }
+        }
+
+        struct PipelinedUploadHttp {
+            peer: Mutex<Peer<'static>>,
+            in_flight: AtomicUsize,
+            peak_in_flight: AtomicUsize,
+            gate_released: AtomicBool,
+            gate: Notify,
+        }
+
+        impl HttpTransport for PipelinedUploadHttp {
+            fn send<'a>(
+                &'a self,
+                request: HttpRequest,
+            ) -> crate::transport::TransportFuture<'a, Result<crate::transport::HttpResponse>>
+            {
+                Box::pin(async move {
+                    let fields = unpack_cdn(&request.body)?;
+                    let is_block = request.url.path().ends_with("/uploadblock");
+                    let block_index = if is_block {
+                        Some(usize::try_from(integer(&fields, "offset")?)? / (1024 * 1024))
+                    } else {
+                        None
+                    };
+                    if let Some(idx) = block_index {
+                        let active = self.in_flight.fetch_add(1, Ordering::AcqRel) + 1;
+                        self.peak_in_flight.fetch_max(active, Ordering::AcqRel);
+                        if !self.gate_released.load(Ordering::Acquire) {
+                            if active >= MAX_CONCURRENT_UPLOAD_BLOCKS {
+                                self.gate_released.store(true, Ordering::Release);
+                                self.gate.notify_waiters();
+                            } else {
+                                while !self.gate_released.load(Ordering::Acquire) {
+                                    self.gate.notified().await;
+                                }
+                            }
+                            // Yield more for lower block indices so blocks 3, 2, 1
+                            // acknowledge before block 0.
+                            for _ in 0..(MAX_CONCURRENT_UPLOAD_BLOCKS.saturating_sub(idx)) {
+                                tokio::task::yield_now().await;
+                            }
+                        }
+                    }
+                    let reply = self
+                        .peer
+                        .lock()
+                        .unwrap()
+                        .respond(request.url.path(), &fields)?;
+                    if is_block {
+                        self.in_flight.fetch_sub(1, Ordering::AcqRel);
+                    }
+                    Ok(crate::transport::HttpResponse {
+                        status: 200,
+                        headers: vec![],
+                        body: pack_cdn(&reply)?,
+                    })
+                })
+            }
+        }
+
+        let memory = prepared();
+        let cdn = CdnClient::new(config(), Duration::from_secs(5)).unwrap();
+        let http = Arc::new(PipelinedUploadHttp {
+            peer: Mutex::new(Peer::new_pipelined(memory, 1024 * 1024)),
+            in_flight: AtomicUsize::new(0),
+            peak_in_flight: AtomicUsize::new(0),
+            gate_released: AtomicBool::new(false),
+            gate: Notify::new(),
+        });
+        let mut progress = Vec::new();
+        let uploaded = cdn
+            .upload_large_file_with_progress_async(
+                memory,
+                987654321,
+                http.as_ref(),
+                &InstantClock,
+                |done, total| {
+                    progress.push((done, total));
+                    Ok(())
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(uploaded.descriptor.file_id, "completed-object");
+        assert_eq!(uploaded.sha256, memory.sha256);
         assert_eq!(
-            second,
-            first + 1,
-            "a server retry takes the next sequence number"
+            http.peak_in_flight.load(Ordering::Acquire),
+            MAX_CONCURRENT_UPLOAD_BLOCKS
+        );
+        assert!(progress.windows(2).all(|w| w[0].0 <= w[1].0));
+    }
+
+    #[tokio::test]
+    async fn async_large_file_upload_server_retry_switches_endpoint_and_deprioritizes_failed_ip() {
+        use std::sync::Mutex;
+
+        struct InstantClock;
+        impl Clock for InstantClock {
+            fn monotonic_ms(&self) -> u64 {
+                1000
+            }
+            fn unix_time_ms(&self) -> Result<u64> {
+                Ok(1_700_000_000_000)
+            }
+        }
+
+        let mut conf = config();
+        conf.server_ips = vec![
+            Ipv4Addr::new(1, 1, 1, 1),
+            Ipv4Addr::new(8, 8, 8, 8),
+            Ipv4Addr::new(9, 9, 9, 9),
+        ];
+
+        struct SwitchingState {
+            peer: Peer<'static>,
+            seen: Vec<(String, i64, bool)>,
+            rejected_once: bool,
+        }
+        struct SwitchingHttp(Mutex<SwitchingState>);
+        impl HttpTransport for SwitchingHttp {
+            fn send<'a>(
+                &'a self,
+                request: HttpRequest,
+            ) -> crate::transport::TransportFuture<'a, Result<crate::transport::HttpResponse>>
+            {
+                let outcome = (|| {
+                    let host = request.url.host_str().unwrap().to_owned();
+                    let has_close = request.headers.iter().any(|(k, v)| {
+                        k.eq_ignore_ascii_case("connection") && v.eq_ignore_ascii_case("close")
+                    });
+                    let fields = unpack_cdn(&request.body)?;
+                    let mut state = self.0.lock().unwrap();
+                    let offset = if request.url.path().ends_with("/uploadblock") {
+                        integer(&fields, "offset")?
+                    } else {
+                        -1
+                    };
+                    state.seen.push((host.clone(), offset, has_close));
+                    let body = if offset == 0x10_0000 && !state.rejected_once {
+                        state.rejected_once = true;
+                        pack_cdn(&state.peer.reject(&fields, -5103202, Some(1)))?
+                    } else {
+                        pack_cdn(&state.peer.respond(request.url.path(), &fields)?)?
+                    };
+                    Ok(crate::transport::HttpResponse {
+                        status: 200,
+                        headers: vec![],
+                        body,
+                    })
+                })();
+                Box::pin(async move { outcome })
+            }
+        }
+
+        let memory = prepared();
+        let cdn = CdnClient::new(conf, Duration::from_secs(5)).unwrap();
+        let http = SwitchingHttp(Mutex::new(SwitchingState {
+            peer: Peer::new_pipelined(memory, 1024 * 1024),
+            seen: vec![],
+            rejected_once: false,
+        }));
+        let uploaded = cdn
+            .upload_large_file_with_progress_async(
+                memory,
+                987654321,
+                &http,
+                &InstantClock,
+                |_, _| Ok(()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(uploaded.descriptor.file_id, "completed-object");
+        let state = http.0.lock().unwrap();
+        let block1: Vec<_> = state
+            .seen
+            .iter()
+            .filter(|(_, offset, _)| *offset == 0x10_0000)
+            .collect();
+        assert_eq!(block1.len(), 2);
+        assert_eq!(block1[0].0, "1.1.1.1");
+        assert_eq!(block1[1].0, "8.8.8.8");
+        assert!(block1[1].2, "server retry must force a fresh connection");
+        // Subsequent blocks after switching away from 1.1.1.1 stay on 8.8.8.8.
+        assert_eq!(state.seen.last().unwrap().0, "8.8.8.8");
+    }
+
+    #[tokio::test]
+    async fn async_large_file_upload_detects_tampered_final_block_before_fin() {
+        use std::sync::{Arc, Mutex};
+
+        struct InstantClock;
+        impl Clock for InstantClock {
+            fn monotonic_ms(&self) -> u64 {
+                1000
+            }
+            fn unix_time_ms(&self) -> Result<u64> {
+                Ok(1_700_000_000_000)
+            }
+        }
+
+        struct TamperingSource(Arc<Mutex<Vec<u8>>>);
+        impl AsyncUploadSource for TamperingSource {
+            fn read_at<'a>(
+                &'a self,
+                offset: u64,
+                buf: &'a mut [u8],
+            ) -> crate::transport::TransportFuture<'a, Result<()>> {
+                let outcome = (|| {
+                    let mut data = self.0.lock().unwrap();
+                    let start = usize::try_from(offset)?;
+                    let end = start + buf.len();
+                    ensure!(end <= data.len(), "Upload source changed");
+                    if end == data.len() {
+                        // Flip the last byte before returning the final block.
+                        data[end - 1] ^= 0xff;
+                    }
+                    buf.copy_from_slice(&data[start..end]);
+                    Ok(())
+                })();
+                Box::pin(async move { outcome })
+            }
+        }
+
+        struct TrackingPeerHttp(Mutex<(Peer<'static>, bool)>);
+        impl HttpTransport for TrackingPeerHttp {
+            fn send<'a>(
+                &'a self,
+                request: HttpRequest,
+            ) -> crate::transport::TransportFuture<'a, Result<crate::transport::HttpResponse>>
+            {
+                let outcome = (|| {
+                    let fields = unpack_cdn(&request.body)?;
+                    let mut state = self.0.lock().unwrap();
+                    if request.url.path().ends_with("/fin") {
+                        state.1 = true;
+                    }
+                    let reply = state.0.respond(request.url.path(), &fields)?;
+                    Ok(crate::transport::HttpResponse {
+                        status: 200,
+                        headers: vec![],
+                        body: pack_cdn(&reply)?,
+                    })
+                })();
+                Box::pin(async move { outcome })
+            }
+        }
+
+        let memory = prepared();
+        let raw = Arc::new(Mutex::new(vec![0x5a; MAX_CDN_TRANSFER_BYTES + 17]));
+        let async_source = PreparedAsyncUpload::new(
+            Arc::new(TamperingSource(raw)),
+            (MAX_CDN_TRANSFER_BYTES + 17) as u64,
+            &memory.md5,
+            &memory.sha256,
+            memory.kind,
+            &memory.file_name,
+            &memory.destination,
+            &memory.aes_key,
+            &memory.file_key,
+        )
+        .unwrap();
+        let cdn = CdnClient::new(config(), Duration::from_secs(5)).unwrap();
+        let http = TrackingPeerHttp(Mutex::new((
+            Peer::new_pipelined(memory, 1024 * 1024),
+            false,
+        )));
+        let error = cdn
+            .upload_large_file_from_source_with_progress_async(
+                &async_source,
+                987654321,
+                &http,
+                &InstantClock,
+                |_, _| Ok(()),
+            )
+            .await
+            .err()
+            .unwrap();
+        let failure = LargeFileUploadFailure::find(&error).unwrap();
+        assert_eq!(failure.phase, "uploadblock");
+        assert_eq!(
+            failure.block,
+            Some((memory.encrypted.len().div_ceil(1024 * 1024) - 1) as u32)
+        );
+        assert_eq!(failure.cause, LargeFileUploadCause::Local);
+        assert!(
+            !http.0.lock().unwrap().1,
+            "fin must never be sent after a tampered source"
+        );
+    }
+
+    #[tokio::test]
+    async fn async_large_file_upload_cancels_promptly_during_retry_backoff() {
+        use std::sync::{
+            atomic::{AtomicBool, AtomicUsize, Ordering},
+            Arc, Mutex,
+        };
+
+        // Triggers cancellation when `poll_pool_or_timer` enters the retry
+        // backoff timer, guaranteeing the `PoolEvent::Timer` cancellation
+        // branch is exercised rather than a sibling completion.
+        struct CancellingClock {
+            cancelled: Arc<AtomicBool>,
+            sleep_calls: AtomicUsize,
+        }
+        impl Clock for CancellingClock {
+            fn monotonic_ms(&self) -> u64 {
+                1000
+            }
+            fn unix_time_ms(&self) -> Result<u64> {
+                Ok(1_700_000_000_000)
+            }
+            fn sleep<'a>(&'a self, _duration: Duration) -> TransportFuture<'a, ()> {
+                self.sleep_calls.fetch_add(1, Ordering::AcqRel);
+                self.cancelled.store(true, Ordering::Release);
+                Box::pin(std::future::ready(()))
+            }
+        }
+
+        struct CancellingHttp {
+            peer: Mutex<Peer<'static>>,
+            block1_attempts: AtomicUsize,
+        }
+        impl HttpTransport for CancellingHttp {
+            fn send<'a>(
+                &'a self,
+                request: HttpRequest,
+            ) -> crate::transport::TransportFuture<'a, Result<crate::transport::HttpResponse>>
+            {
+                let parsed = (|| -> Result<_> {
+                    let fields = unpack_cdn(&request.body)?;
+                    let is_block = request.url.path().ends_with("/uploadblock");
+                    let offset = if is_block {
+                        Some(integer(&fields, "offset")?)
+                    } else {
+                        None
+                    };
+                    Ok((fields, offset))
+                })();
+                Box::pin(async move {
+                    let (fields, offset) = parsed?;
+                    if let Some(offset) = offset {
+                        if offset == 0x10_0000 {
+                            self.block1_attempts.fetch_add(1, Ordering::AcqRel);
+                            return Ok(crate::transport::HttpResponse {
+                                status: 200,
+                                headers: vec![],
+                                body: vec![],
+                            });
+                        }
+                        // Keep sibling blocks in flight so only block 1 enters
+                        // `pending` and drives `PoolEvent::Timer`.
+                        std::future::pending::<()>().await;
+                    }
+                    let reply = self
+                        .peer
+                        .lock()
+                        .unwrap()
+                        .respond(request.url.path(), &fields)?;
+                    Ok(crate::transport::HttpResponse {
+                        status: 200,
+                        headers: vec![],
+                        body: pack_cdn(&reply)?,
+                    })
+                })
+            }
+        }
+
+        let memory = prepared();
+        let cdn = CdnClient::new(config(), Duration::from_secs(5)).unwrap();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let clock = CancellingClock {
+            cancelled: cancelled.clone(),
+            sleep_calls: AtomicUsize::new(0),
+        };
+        let http = CancellingHttp {
+            peer: Mutex::new(Peer::new_pipelined(memory, 1024 * 1024)),
+            block1_attempts: AtomicUsize::new(0),
+        };
+        let error = cdn
+            .upload_large_file_with_progress_async(memory, 987654321, &http, &clock, |_, _| {
+                ensure!(!cancelled.load(Ordering::Acquire), "media_cancelled");
+                Ok(())
+            })
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(error.root_cause().to_string(), "media_cancelled");
+        assert_eq!(
+            LargeFileUploadFailure::find(&error),
+            Some(&LargeFileUploadFailure {
+                phase: "uploadblock",
+                block: Some(1),
+                attempts: 1,
+                server_retries: 0,
+                cause: LargeFileUploadCause::Local,
+            })
+        );
+        assert_eq!(
+            clock.sleep_calls.load(Ordering::Acquire),
+            1,
+            "cancellation must trigger on the first backoff sleep slice"
+        );
+        assert_eq!(
+            http.block1_attempts.load(Ordering::Acquire),
+            1,
+            "must not resend block 1 after cancellation"
         );
     }
 }
