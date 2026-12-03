@@ -850,10 +850,10 @@ impl Core {
                 for member in &accepted {
                     let mut fields = RawFields::new();
                     let nick_changed = member.nickname.as_ref().is_some_and(|nick| {
-                        existing_nicknames
+                        let prior = existing_nicknames
                             .get(&member.username)
-                            .and_then(|prior| prior.as_deref())
-                            != Some(nick.as_str())
+                            .and_then(|prior| prior.as_deref());
+                        prior.is_some() && prior != Some(nick.as_str())
                     });
                     if let Some(nick) = &member.nickname {
                         fields.insert("nick_name".into(), SqlValue::Text(nick.clone()));
