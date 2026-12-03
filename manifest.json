@@ -1,0 +1,26 @@
+[
+  {
+    "name": "forward-messages",
+    "description": "Forward a single message with a note, then multi-select and combine-forward messages to another chat.",
+    "viewport": "desktop",
+    "seconds": 26,
+    "chapters": [
+      {
+        "title": "Single-message forward",
+        "at": 0.714
+      },
+      {
+        "title": "Combine and forward",
+        "at": 10.608
+      }
+    ],
+    "width": 720,
+    "files": {
+      "preview": "forward-messages.gif",
+      "mp4": "forward-messages.mp4",
+      "frames": "forward-messages-frames.png"
+    },
+    "commit": "f862eae84459c219a157c00ac5717d114077eb2a",
+    "run": "https://github.com/thisnick/agent-wechat/actions/runs/47015563704"
+  }
+]
