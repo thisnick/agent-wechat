@@ -1,7 +1,7 @@
 ---
 title: 发送消息
 description: 发送文本、引用回复、@ 提醒和链接卡片，并撤回你发出的消息。
-sourceHash: "f57700abf501"
+sourceHash: "db037729566d"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -140,6 +140,43 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 
 </TabItem>
 </Tabs>
+
+## 转发消息 \{#forward-messages}
+
+将一条或多条已保存的消息转发到另一个聊天，可以逐条转发（`separate`），也可以打包为一张聊天记录卡片转发（`combine`）。你还可以附加一段可选的末尾留言（`--note` / `note`）。
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+# 转发一条消息并附加留言
+wx messages forward TARGET_CHAT_ID MESSAGE_ID --note "For reference"
+
+# 将多条消息合并为一张聊天记录卡片
+wx messages forward TARGET_CHAT_ID MSG_1 MSG_2 --from SOURCE_CHAT_ID \
+  --mode combine --title "Lunch plans"
+```
+
+命令最多等待 30 秒直至完成（使用 `--detach` 可立即返回，然后用 `wx operations get OPERATION_ID` 查看结果）。
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -H "Idempotency-Key: forward-001" \
+  -d '{"destination": "TARGET_CHAT_ID", "messageIds": ["MSG_1", "MSG_2"],
+       "sourceThreadId": "SOURCE_CHAT_ID", "mode": "combine",
+       "title": "Lunch plans", "note": "For reference"}' \
+  "$WX/accounts/$ACCOUNT/forwards"
+```
+
+令牌需要 `read` 和 `send` 权限范围（逐条转发媒体附件或表情时还需要 `media` 权限范围）。请求返回 `202` 以及一个操作（`kind: "message_forward"`），可使用 `GET /operations/{id}` 轮询，或使用 `DELETE /operations/{id}` 停止尚未开始的项目。如果响应丢失，请使用 `GET /forwards/by-idempotency-key?key=` 查询。
+
+</TabItem>
+</Tabs>
+
+文本、图片、视频、文件、表情、位置、链接、引用回复、聊天记录、视频号卡片和联系人名片都可以逐条转发。语音留言、通话记录、付款、系统通知、企业微信名片和已撤回的消息无法转发。联系人名片只能逐条转发，不能合并转发。
 
 ## 撤回消息 \{#recall-a-message}
 
