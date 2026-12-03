@@ -54,16 +54,16 @@
 
   <!-- Feature pills -->
   <g transform="translate(260, 390)">
-    <rect x="0" y="0" width="120" height="36" rx="18" fill="#38bdf8" opacity="0.12" stroke="#38bdf8" stroke-width="1" opacity="0.3"/>
+    <rect x="0" y="0" width="120" height="36" rx="18" fill="#38bdf8" fill-opacity="0.12" stroke="#38bdf8" stroke-width="1" stroke-opacity="0.3"/>
     <text x="60" y="23" font-family="monospace" font-size="14" fill="#38bdf8" text-anchor="middle">REST API</text>
 
-    <rect x="140" y="0" width="80" height="36" rx="18" fill="#818cf8" opacity="0.12" stroke="#818cf8" stroke-width="1" opacity="0.3"/>
+    <rect x="140" y="0" width="80" height="36" rx="18" fill="#818cf8" fill-opacity="0.12" stroke="#818cf8" stroke-width="1" stroke-opacity="0.3"/>
     <text x="180" y="23" font-family="monospace" font-size="14" fill="#818cf8" text-anchor="middle">CLI</text>
 
-    <rect x="240" y="0" width="120" height="36" rx="18" fill="#34d399" opacity="0.12" stroke="#34d399" stroke-width="1" opacity="0.3"/>
+    <rect x="240" y="0" width="120" height="36" rx="18" fill="#34d399" fill-opacity="0.12" stroke="#34d399" stroke-width="1" stroke-opacity="0.3"/>
     <text x="300" y="23" font-family="monospace" font-size="14" fill="#34d399" text-anchor="middle">Wechaty</text>
 
-    <rect x="380" y="0" width="140" height="36" rx="18" fill="#fbbf24" opacity="0.12" stroke="#fbbf24" stroke-width="1" opacity="0.3"/>
+    <rect x="380" y="0" width="140" height="36" rx="18" fill="#fbbf24" fill-opacity="0.12" stroke="#fbbf24" stroke-width="1" stroke-opacity="0.3"/>
     <text x="450" y="23" font-family="monospace" font-size="14" fill="#fbbf24" text-anchor="middle">OpenClaw</text>
   </g>
 
