@@ -153,6 +153,8 @@ pub(crate) struct RedactedDbFile {
     pub(crate) suffix: String,
     pub(crate) bytes: u64,
     pub(crate) private: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) admin_owned_private: bool,
     pub(crate) is_link: bool,
     pub(crate) header_hex: String,
 }
@@ -325,7 +327,7 @@ pub(crate) async fn diagnose(
         official_profiles_by_dir.insert(target_dir.clone(), target_profiles);
     }
 
-    let (target_summary, checks, bug_report) = inspect_folder(
+    let (target_summary, mut checks, bug_report) = inspect_folder(
         &config,
         source,
         config_error.as_deref(),
@@ -338,6 +340,17 @@ pub(crate) async fn diagnose(
         options.fix,
     )
     .await;
+
+    if wechat_platform::is_elevated().unwrap_or(false) {
+        checks.insert(
+            0,
+            Check::info(
+                "windows.elevation",
+                "Running with an elevated Windows administrator token; newly created files use your user account as default owner",
+                Some("Normal use does not require Run as administrator; launching without elevation avoids mixed ownership with older builds.".into()),
+            ),
+        );
+    }
 
     let mut others = Vec::new();
     for item in &discovered {
@@ -922,17 +935,33 @@ fn check_private_path(path: &Path, id: &str, label: &str, expect_dir: bool) -> C
     {
         match wechat_platform::private_path(path) {
             Ok(true) => Check::ok(id, format!("{label} is private ({})", path.display())),
-            Ok(false) => Check::fail(
-                id,
-                format!(
-                    "{label} permissions are not owner-only ({})",
-                    path.display()
-                ),
-                Some(format!(
-                    "Restrict ACL/permissions on {} to your user.",
-                    path.display()
-                )),
-            ),
+            Ok(false) => {
+                if wechat_platform::is_admin_owned_private_path(path).unwrap_or(false) {
+                    Check::fail(
+                        id,
+                        format!(
+                            "{label} is owned by BUILTIN\\Administrators instead of your user account ({})",
+                            path.display()
+                        ),
+                        Some(format!(
+                            "Restore ownership to your user account while the daemon is stopped (for example `icacls \"{}\" /setowner \"%USERDOMAIN%\\%USERNAME%\"`).",
+                            path.display()
+                        )),
+                    )
+                } else {
+                    Check::fail(
+                        id,
+                        format!(
+                            "{label} permissions are not owner-only ({})",
+                            path.display()
+                        ),
+                        Some(format!(
+                            "Restrict ownership and ACL on {} to your user account (and SYSTEM).",
+                            path.display()
+                        )),
+                    )
+                }
+            }
             Err(e) => Check::fail(
                 id,
                 format!(
@@ -1204,6 +1233,7 @@ fn evaluate_db_inspection(
             suffix: m.suffix.clone(),
             bytes: m.bytes,
             private: m.private,
+            admin_owned_private: m.admin_owned_private,
             is_link: m.is_link,
             header_hex: m.header_hex.clone(),
         })
@@ -1240,6 +1270,12 @@ fn evaluate_db_inspection(
     }
 
     // Check symlink or non-private permissions across family members.
+    let main_is_private = inspect
+        .members
+        .iter()
+        .find(|m| m.suffix.is_empty())
+        .is_some_and(|m| m.is_regular_file && m.private);
+    let mut admin_owned_companions: Vec<&str> = Vec::new();
     for member in &inspect.members {
         if member.is_link {
             return (
@@ -1270,21 +1306,49 @@ fn evaluate_db_inspection(
             );
         }
         if !member.private {
-            return (
-                Check::fail(
-                    check_id,
-                    format!(
-                        "{display_name}{} does not have owner-only permissions",
-                        member.suffix
+            if !member.suffix.is_empty() && member.admin_owned_private && main_is_private {
+                admin_owned_companions.push(member.suffix.as_str());
+            } else if member.admin_owned_private {
+                return (
+                    Check::fail(
+                        check_id,
+                        format!(
+                            "{display_name}{} is owned by BUILTIN\\Administrators instead of your user account",
+                            member.suffix
+                        ),
+                        Some(format!(
+                            "Restore ownership to your user account while the daemon is stopped (for example `icacls \"{}\" /setowner \"%USERDOMAIN%\\%USERNAME%\"`).",
+                            db_path.display()
+                        )),
                     ),
-                    Some(format!(
+                    Some(report),
+                    false,
+                );
+            } else {
+                let next = if cfg!(windows) {
+                    format!(
+                        "Restore user-only ownership and ACL on {} (and any -wal/-shm/-journal files) while the daemon is stopped.",
+                        db_path.display()
+                    )
+                } else {
+                    format!(
                         "Fix ownership and run `chmod 600 {}*` while the daemon is stopped.",
                         db_path.display()
-                    )),
-                ),
-                Some(report),
-                false,
-            );
+                    )
+                };
+                return (
+                    Check::fail(
+                        check_id,
+                        format!(
+                            "{display_name}{} does not have owner-only permissions",
+                            member.suffix
+                        ),
+                        Some(next),
+                    ),
+                    Some(report),
+                    false,
+                );
+            }
         }
         if let Some(err) = &member.read_error {
             return (
@@ -1421,6 +1485,13 @@ fn evaluate_db_inspection(
                 ));
             }
 
+            if !admin_owned_companions.is_empty() {
+                notes.push(format!(
+                    "companion(s) {} owned by BUILTIN\\Administrators (private ACL from an earlier elevated run); startup restores user ownership automatically",
+                    admin_owned_companions.join(", ")
+                ));
+            }
+
             if *retain_recovery && !daemon_running {
                 (
                     Check::warn(
@@ -1431,6 +1502,25 @@ fn evaluate_db_inspection(
                             notes.join("; ")
                         ),
                         Some("Ensure sufficient free disk space, then start the daemon; startup handles recovery automatically.".into()),
+                    ),
+                    Some(report),
+                    false,
+                )
+            } else if !admin_owned_companions.is_empty() {
+                let next = if daemon_running {
+                    "Restart the daemon to restore companion ownership to your user account automatically without modifying database contents.".into()
+                } else {
+                    "Start the daemon to restore companion ownership to your user account automatically without modifying database contents.".into()
+                };
+                (
+                    Check::warn(
+                        check_id,
+                        format!(
+                            "{display_name} ({ver_text}, {}): {}",
+                            format_bytes(main_bytes),
+                            notes.join("; ")
+                        ),
+                        Some(next),
                     ),
                     Some(report),
                     false,
@@ -1845,13 +1935,18 @@ pub(crate) fn classify_log_error(raw: &str) -> LogErrorMatch {
             Some("Free disk space on the data folder's filesystem and retry.".into()),
         )
     } else if lower.contains("permission denied")
+        || lower.contains("access is denied")
+        || (cfg!(windows) && lower.contains("(os error 5)"))
+        || lower.contains("拒绝访问")
         || lower.contains("must be private")
         || lower.contains("owner-only")
     {
-        (
-            Some("ownership or permissions mismatch"),
-            Some("Fix owner and mode (0700 for directories, 0600 for files) on the data folder and token file.".into()),
-        )
+        let next = if cfg!(windows) {
+            "Check owner and user-only ACL on the data folder and SQLite files (avoid running as Administrator when not needed).".into()
+        } else {
+            "Fix owner and mode (0700 for directories, 0600 for files) on the data folder and token file.".into()
+        };
+        (Some("ownership or permissions mismatch"), Some(next))
     } else if lower.contains("api token") || lower.contains("tokenfile") {
         (
             Some("missing or invalid API token file"),
@@ -3574,5 +3669,145 @@ Error: storage is already owned by another operation
             .find(|c| c.id == "disk.space")
             .unwrap();
         assert_eq!(stopped_space.status, CheckStatus::Fail);
+    }
+
+    #[test]
+    fn evaluate_db_inspection_distinguishes_admin_owned_private_companions_and_keeps_wal_failures()
+    {
+        use wechat_store::{DatabaseInspection, DatabaseMemberInspection, WalInspection};
+
+        let make_member = |suffix: &str, bytes: u64, private: bool, admin_owned_private: bool| {
+            DatabaseMemberInspection {
+                suffix: suffix.into(),
+                bytes,
+                is_link: false,
+                is_regular_file: true,
+                private,
+                admin_owned_private,
+                header_hex: String::new(),
+                read_error: None,
+            }
+        };
+
+        // 1. Valid WAL with admin-owned private -wal/-shm -> Warn (self-healed on start), not Fail.
+        let valid_inspect = DatabaseInspection {
+            exists: true,
+            members: vec![
+                make_member("", 45056, true, false),
+                make_member("-wal", 0, false, true),
+                make_member("-shm", 32768, false, true),
+            ],
+            valid_sqlite_header: true,
+            page_size: Some(4096),
+            write_version: Some(2),
+            schema_version: Some(4),
+            supported_schema_version: 4,
+            settled: false,
+            copy_validation_bytes: 155648,
+            wal: WalInspection::Valid {
+                retain_recovery: false,
+            },
+            leftover_admission_dirs: 0,
+            recovery_backup_dirs: 0,
+        };
+        let (check, report, is_problem) = evaluate_db_inspection(
+            "sqlite.registry",
+            "registry",
+            "registry.sqlite",
+            Path::new("/data/registry.sqlite"),
+            &valid_inspect,
+            false,
+        );
+        assert_eq!(check.status, CheckStatus::Warn);
+        assert!(check.message.contains("BUILTIN\\Administrators"));
+        assert!(check.message.contains("-wal, -shm"));
+        assert!(!is_problem);
+        let rep = report.unwrap();
+        assert!(rep
+            .files
+            .iter()
+            .any(|f| f.suffix == "-wal" && f.admin_owned_private));
+
+        // 2. Corrupt WAL with admin-owned private companion must still Fail on WAL refusal.
+        let bad_wal_inspect = DatabaseInspection {
+            wal: WalInspection::Refused {
+                reason: "unrecognized database WAL; existing files preserved".into(),
+            },
+            ..valid_inspect.clone()
+        };
+        let (check, _, is_problem) = evaluate_db_inspection(
+            "sqlite.registry",
+            "registry",
+            "registry.sqlite",
+            Path::new("/data/registry.sqlite"),
+            &bad_wal_inspect,
+            false,
+        );
+        assert_eq!(check.status, CheckStatus::Fail);
+        assert!(check.message.contains("unrecognized database WAL"));
+        assert!(is_problem);
+
+        // 3. Main DB itself owned by BUILTIN\Administrators must Fail clearly.
+        let bad_main_inspect = DatabaseInspection {
+            members: vec![make_member("", 45056, false, true)],
+            ..valid_inspect
+        };
+        let (check, _, _) = evaluate_db_inspection(
+            "sqlite.registry",
+            "registry",
+            "registry.sqlite",
+            Path::new("/data/registry.sqlite"),
+            &bad_main_inspect,
+            false,
+        );
+        assert_eq!(check.status, CheckStatus::Fail);
+        assert!(check.message.contains("BUILTIN\\Administrators"));
+    }
+
+    #[test]
+    fn classify_log_error_recognizes_windows_access_denied_errors() {
+        for line in [
+            "Access is denied. (os error 5)",
+            "拒绝访问。 (os error 5)",
+            "database family must be private and stable",
+        ] {
+            let matched = classify_log_error(line);
+            assert_eq!(
+                matched.known_cause,
+                Some("ownership or permissions mismatch"),
+                "failed to classify: {line}"
+            );
+            assert!(matched.next_step.is_some());
+        }
+        // Prefix-adjacent codes (os error 53/54) must never match os error 5, and
+        // Unix EIO (os error 5) must not be misclassified as a permissions error.
+        for line in [
+            "The network path was not found. (os error 53)",
+            "Connection reset by peer (os error 54)",
+        ] {
+            let matched = classify_log_error(line);
+            assert_ne!(
+                matched.known_cause,
+                Some("ownership or permissions mismatch"),
+                "false positive on: {line}"
+            );
+        }
+        #[cfg(not(windows))]
+        {
+            let eio = classify_log_error("Input/output error (os error 5)");
+            assert_ne!(
+                eio.known_cause,
+                Some("ownership or permissions mismatch"),
+                "Unix EIO (os error 5) must not classify as permissions mismatch"
+            );
+        }
+        #[cfg(windows)]
+        {
+            let localized = classify_log_error("Zugriff verweigert (os error 5)");
+            assert_eq!(
+                localized.known_cause,
+                Some("ownership or permissions mismatch")
+            );
+        }
     }
 }

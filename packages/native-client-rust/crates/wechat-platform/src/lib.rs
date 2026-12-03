@@ -140,6 +140,58 @@ pub fn owned_path(path: &Path) -> io::Result<bool> {
         windows::owned_path(path)
     }
 }
+/// Set the Windows process token default owner to the current user so elevated
+/// runs do not stamp newly created files (such as SQLite WAL/SHM companions)
+/// with `BUILTIN\Administrators`. No-op on Unix.
+pub fn use_current_user_default_owner() -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        Ok(())
+    }
+    #[cfg(windows)]
+    {
+        windows::use_current_user_default_owner()
+    }
+}
+/// Return whether the current process runs with an elevated administrator token
+/// on Windows (always `false` on Unix).
+pub fn is_elevated() -> io::Result<bool> {
+    #[cfg(unix)]
+    {
+        Ok(false)
+    }
+    #[cfg(windows)]
+    {
+        windows::is_elevated()
+    }
+}
+/// Return whether a Windows path has a private user-only ACL while owned by
+/// `BUILTIN\Administrators` (always `false` on Unix).
+pub fn is_admin_owned_private_path(path: &Path) -> io::Result<bool> {
+    #[cfg(unix)]
+    {
+        let _ = path;
+        Ok(false)
+    }
+    #[cfg(windows)]
+    {
+        windows::is_admin_owned_private_path(path)
+    }
+}
+/// Restore a Windows regular file owned by `BUILTIN\Administrators` with a
+/// private user-only ACL back to the current user. Returns `true` when
+/// ownership was updated, or `false` on Unix and for files that do not match.
+pub fn reclaim_admin_owned_private_file(path: &Path) -> io::Result<bool> {
+    #[cfg(unix)]
+    {
+        let _ = path;
+        Ok(false)
+    }
+    #[cfg(windows)]
+    {
+        windows::reclaim_admin_owned_private_file(path)
+    }
+}
 pub fn protect(file: &File) -> io::Result<()> {
     #[cfg(unix)]
     {

@@ -1541,6 +1541,7 @@ fn show_main_window(app: &tauri::AppHandle) {
     }
 }
 fn main() {
+    let _ = wechat_platform::use_current_user_default_owner();
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             show_main_window(app);

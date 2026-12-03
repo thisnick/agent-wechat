@@ -72,30 +72,104 @@ fn sid_string(sid: PSID) -> io::Result<String> {
         std::slice::from_raw_parts(text, n)
     }))
 }
-pub fn user_sid_string() -> io::Result<String> {
+const SYSTEM_SID: &str = "S-1-5-18";
+const BUILTIN_ADMINISTRATORS_SID: &str = "S-1-5-32-544";
+
+fn current_process_token(access: u32) -> io::Result<Handle> {
     let mut token = std::ptr::null_mut();
-    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
+    if unsafe { OpenProcessToken(GetCurrentProcess(), access, &mut token) } == 0 {
         return Err(error());
     }
-    let token = Handle(token);
+    Ok(Handle(token))
+}
+fn token_information(token: HANDLE, class: TOKEN_INFORMATION_CLASS) -> io::Result<Vec<usize>> {
     let mut bytes = 0;
     unsafe {
-        GetTokenInformation(token.0, TokenUser, std::ptr::null_mut(), 0, &mut bytes);
+        GetTokenInformation(token, class, std::ptr::null_mut(), 0, &mut bytes);
+    }
+    if bytes == 0 {
+        return Err(error());
     }
     let mut storage = vec![0usize; (bytes as usize).div_ceil(std::mem::size_of::<usize>())];
+    if unsafe { GetTokenInformation(token, class, storage.as_mut_ptr().cast(), bytes, &mut bytes) }
+        == 0
+    {
+        return Err(error());
+    }
+    Ok(storage)
+}
+pub fn user_sid_string() -> io::Result<String> {
+    let token = current_process_token(TOKEN_QUERY)?;
+    let storage = token_information(token.0, TokenUser)?;
+    sid_string(unsafe { (*(storage.as_ptr() as *const TOKEN_USER)).User.Sid })
+}
+pub fn is_elevated() -> io::Result<bool> {
+    let token = current_process_token(TOKEN_QUERY)?;
+    let storage = token_information(token.0, TokenElevation)?;
+    if storage.len() * std::mem::size_of::<usize>() < std::mem::size_of::<TOKEN_ELEVATION>() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "truncated TOKEN_ELEVATION buffer",
+        ));
+    }
+    let elevation = unsafe { &*(storage.as_ptr() as *const TOKEN_ELEVATION) };
+    Ok(elevation.TokenIsElevated != 0)
+}
+fn token_has_administrators_group() -> io::Result<bool> {
+    let token = current_process_token(TOKEN_QUERY)?;
+    let storage = token_information(token.0, TokenGroups)?;
+    let total_bytes = storage.len() * std::mem::size_of::<usize>();
+    let header_bytes = std::mem::offset_of!(TOKEN_GROUPS, Groups);
+    if total_bytes < header_bytes {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "truncated TOKEN_GROUPS buffer",
+        ));
+    }
+    let groups = storage.as_ptr() as *const TOKEN_GROUPS;
+    let count = unsafe { (*groups).GroupCount as usize };
+    let needed = count
+        .checked_mul(std::mem::size_of::<SID_AND_ATTRIBUTES>())
+        .and_then(|size| header_bytes.checked_add(size))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid TOKEN_GROUPS count"))?;
+    if needed > total_bytes {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "truncated TOKEN_GROUPS buffer",
+        ));
+    }
+    let first = unsafe { std::ptr::addr_of!((*groups).Groups).cast::<SID_AND_ATTRIBUTES>() };
+    for i in 0..count {
+        let entry = unsafe { &*first.add(i) };
+        if !entry.Sid.is_null() && sid_string(entry.Sid)? == BUILTIN_ADMINISTRATORS_SID {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+pub fn use_current_user_default_owner() -> io::Result<()> {
+    let query = current_process_token(TOKEN_QUERY)?;
+    let user_storage = token_information(query.0, TokenUser)?;
+    let user_sid = unsafe { (*(user_storage.as_ptr() as *const TOKEN_USER)).User.Sid };
+    let owner_storage = token_information(query.0, TokenOwner)?;
+    let owner_sid = unsafe { (*(owner_storage.as_ptr() as *const TOKEN_OWNER)).Owner };
+    if !owner_sid.is_null() && unsafe { EqualSid(owner_sid, user_sid) } != 0 {
+        return Ok(());
+    }
+    let adjust = current_process_token(TOKEN_ADJUST_DEFAULT)?;
+    let desired = TOKEN_OWNER { Owner: user_sid };
     if unsafe {
-        GetTokenInformation(
-            token.0,
-            TokenUser,
-            storage.as_mut_ptr().cast(),
-            bytes,
-            &mut bytes,
+        SetTokenInformation(
+            adjust.0,
+            TokenOwner,
+            (&desired as *const TOKEN_OWNER).cast(),
+            std::mem::size_of::<TOKEN_OWNER>() as u32,
         )
     } == 0
     {
         return Err(error());
     }
-    sid_string(unsafe { (*(storage.as_ptr() as *const TOKEN_USER)).User.Sid })
+    Ok(())
 }
 fn descriptor() -> io::Result<Local> {
     let sid = user_sid_string()?;
@@ -186,16 +260,31 @@ pub fn open(options: &super::OpenOptions, path: &Path) -> io::Result<File> {
     }
     Ok(file)
 }
-fn path_handle(path: &Path, write_acl: bool) -> io::Result<File> {
+fn path_handle_with_access(path: &Path, access: u32) -> io::Result<File> {
     let mut options = std::fs::OpenOptions::new();
     options
-        .access_mode(READ_CONTROL | if write_acl { WRITE_DAC } else { 0 })
+        .access_mode(access)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT);
     let file = options.open(path)?;
     no_reparse(&file)?;
     Ok(file)
 }
-fn security(file: &File, check_acl: bool) -> io::Result<bool> {
+fn path_handle(path: &Path, write_acl: bool) -> io::Result<File> {
+    path_handle_with_access(path, READ_CONTROL | if write_acl { WRITE_DAC } else { 0 })
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OwnerKind {
+    CurrentUser,
+    BuiltinAdministrators,
+    Other,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FileSecurity {
+    owner: OwnerKind,
+    dacl_private: bool,
+    dacl_allows_current_user_only: bool,
+}
+fn inspect_security(file: &File) -> io::Result<FileSecurity> {
     no_reparse(file)?;
     let mut owner = std::ptr::null_mut();
     let mut acl = std::ptr::null_mut();
@@ -217,15 +306,26 @@ fn security(file: &File, check_acl: bool) -> io::Result<bool> {
     }
     let _memory = Local(sd);
     let current = user_sid_string()?;
-    if owner.is_null() || sid_string(owner)? != current {
-        return Ok(false);
-    }
-    if !check_acl {
-        return Ok(true);
-    }
+    let owner_kind = if owner.is_null() {
+        OwnerKind::Other
+    } else {
+        match sid_string(owner)?.as_str() {
+            sid if sid == current => OwnerKind::CurrentUser,
+            BUILTIN_ADMINISTRATORS_SID => OwnerKind::BuiltinAdministrators,
+            _ => OwnerKind::Other,
+        }
+    };
     if acl.is_null() {
-        return Ok(false);
-    } // a null DACL grants everyone full access
+        // A null DACL grants everyone full access.
+        return Ok(FileSecurity {
+            owner: owner_kind,
+            dacl_private: false,
+            dacl_allows_current_user_only: false,
+        });
+    }
+    let mut dacl_private = true;
+    let mut has_deny = false;
+    let mut current_mask = 0u32;
     for i in 0..unsafe { (*acl).AceCount } {
         let mut ace = std::ptr::null_mut();
         if unsafe { GetAce(acl, i as u32, &mut ace) } == 0 {
@@ -233,18 +333,36 @@ fn security(file: &File, check_acl: bool) -> io::Result<bool> {
         }
         let header = unsafe { &*(ace as *const ACE_HEADER) };
         if header.AceType == 1 {
+            has_deny = true;
             continue;
         }
         if header.AceType != 0 {
-            return Ok(false);
+            dacl_private = false;
+            break;
         }
         let allowed = unsafe { &*(ace as *const ACCESS_ALLOWED_ACE) };
         let sid = sid_string(&allowed.SidStart as *const _ as PSID)?;
-        if allowed.Mask != 0 && sid != current && sid != "S-1-5-18" {
-            return Ok(false);
+        if allowed.Mask != 0 {
+            if sid == current {
+                if (header.AceFlags & INHERIT_ONLY_ACE as u8) == 0 {
+                    current_mask |= allowed.Mask;
+                }
+            } else if sid != SYSTEM_SID {
+                dacl_private = false;
+                break;
+            }
         }
     }
-    Ok(true)
+    let can_reclaim = (current_mask & (WRITE_OWNER | GENERIC_ALL)) != 0;
+    Ok(FileSecurity {
+        owner: owner_kind,
+        dacl_private,
+        dacl_allows_current_user_only: dacl_private && !has_deny && can_reclaim,
+    })
+}
+fn security(file: &File, check_acl: bool) -> io::Result<bool> {
+    let info = inspect_security(file)?;
+    Ok(info.owner == OwnerKind::CurrentUser && (!check_acl || info.dacl_private))
 }
 pub fn private_file(file: &File, _metadata: &Metadata) -> io::Result<bool> {
     security(file, true)
@@ -254,6 +372,60 @@ pub fn private_path(path: &Path) -> io::Result<bool> {
 }
 pub fn owned_path(path: &Path) -> io::Result<bool> {
     security(&path_handle(path, false)?, false)
+}
+pub fn is_admin_owned_private_path(path: &Path) -> io::Result<bool> {
+    if !token_has_administrators_group()? {
+        return Ok(false);
+    }
+    let file = path_handle(path, false)?;
+    let info = inspect_security(&file)?;
+    Ok(info.owner == OwnerKind::BuiltinAdministrators && info.dacl_allows_current_user_only)
+}
+pub fn reclaim_admin_owned_private_file(path: &Path) -> io::Result<bool> {
+    if !token_has_administrators_group()? {
+        return Ok(false);
+    }
+    let readonly = path_handle(path, false)?;
+    if !readonly.metadata()?.is_file() {
+        return Ok(false);
+    }
+    let info = inspect_security(&readonly)?;
+    if !(info.owner == OwnerKind::BuiltinAdministrators && info.dacl_allows_current_user_only) {
+        return Ok(false);
+    }
+    drop(readonly);
+    let writable = path_handle_with_access(path, READ_CONTROL | WRITE_OWNER)?;
+    if !writable.metadata()?.is_file() {
+        return Ok(false);
+    }
+    let fresh = inspect_security(&writable)?;
+    if !(fresh.owner == OwnerKind::BuiltinAdministrators && fresh.dacl_allows_current_user_only) {
+        return Ok(false);
+    }
+    let token = current_process_token(TOKEN_QUERY)?;
+    let user_storage = token_information(token.0, TokenUser)?;
+    let user_sid = unsafe { (*(user_storage.as_ptr() as *const TOKEN_USER)).User.Sid };
+    let result = unsafe {
+        SetSecurityInfo(
+            writable.as_raw_handle(),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            user_sid,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    if result != 0 {
+        return Err(io::Error::from_raw_os_error(result as i32));
+    }
+    if !private_file(&writable, &writable.metadata()?)? {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "file is not private after restoring owner",
+        ));
+    }
+    Ok(true)
 }
 fn protect_with_handle(file: &File, writable: HANDLE) -> io::Result<()> {
     if !security(file, false)? {
@@ -476,5 +648,192 @@ mod tests {
             crate::protect_path(root.path(), true).unwrap();
             assert!(crate::private_path(root.path()).unwrap());
         }
+    }
+    #[test]
+    fn default_owner_keeps_raw_created_files_owned_by_current_user() {
+        crate::use_current_user_default_owner().unwrap();
+        let root = crate::private_tempdir("default-owner-").unwrap();
+        let path = root.path().join("companion.sqlite-wal");
+        std::fs::write(&path, b"wal-bytes").unwrap();
+        assert!(crate::private_path(&path).unwrap());
+        assert!(!crate::is_admin_owned_private_path(&path).unwrap());
+        assert!(!crate::reclaim_admin_owned_private_file(&path).unwrap());
+    }
+    #[test]
+    fn admin_owned_private_file_is_detected_and_reclaimed_only_for_user_private_acls() {
+        if !crate::is_elevated().unwrap() {
+            return;
+        }
+        let root = crate::private_tempdir("admin-owner-").unwrap();
+        let path = root.path().join("sidecar.sqlite-shm");
+        let file = crate::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)
+            .unwrap();
+        drop(file);
+
+        let admin_text: Vec<u16> = BUILTIN_ADMINISTRATORS_SID
+            .encode_utf16()
+            .chain(Some(0))
+            .collect();
+        let mut admin_sid = std::ptr::null_mut();
+        assert_ne!(
+            unsafe { ConvertStringSidToSidW(admin_text.as_ptr(), &mut admin_sid) },
+            0
+        );
+        let _admin_mem = Local(admin_sid);
+
+        let set_owner_admin = |target: &Path| {
+            let handle = path_handle_with_access(target, READ_CONTROL | WRITE_OWNER).unwrap();
+            assert_eq!(
+                unsafe {
+                    SetSecurityInfo(
+                        handle.as_raw_handle(),
+                        SE_FILE_OBJECT,
+                        OWNER_SECURITY_INFORMATION,
+                        admin_sid,
+                        std::ptr::null_mut(),
+                        std::ptr::null_mut(),
+                        std::ptr::null_mut(),
+                    )
+                },
+                0
+            );
+        };
+        let set_dacl = |target: &Path, sddl: &str| {
+            let text: Vec<u16> = sddl.encode_utf16().chain(Some(0)).collect();
+            let mut sd = std::ptr::null_mut();
+            assert_ne!(
+                unsafe {
+                    ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                        text.as_ptr(),
+                        1,
+                        &mut sd,
+                        std::ptr::null_mut(),
+                    )
+                },
+                0
+            );
+            let _sd_mem = Local(sd);
+            let mut present = 0;
+            let mut defaulted = 0;
+            let mut acl = std::ptr::null_mut();
+            assert_ne!(
+                unsafe { GetSecurityDescriptorDacl(sd, &mut present, &mut acl, &mut defaulted) },
+                0
+            );
+            let mut opts = std::fs::OpenOptions::new();
+            opts.access_mode(READ_CONTROL | WRITE_DAC)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT);
+            let handle = opts.open(target).unwrap();
+            assert_eq!(
+                unsafe {
+                    SetSecurityInfo(
+                        handle.as_raw_handle(),
+                        SE_FILE_OBJECT,
+                        DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                        std::ptr::null_mut(),
+                        std::ptr::null_mut(),
+                        acl,
+                        std::ptr::null_mut(),
+                    )
+                },
+                0
+            );
+        };
+
+        // Private {SYSTEM, CurrentUser} DACL + BUILTIN\Administrators owner:
+        // private_path stays false, detection is true, reclaim restores owner.
+        set_owner_admin(&path);
+        assert!(!crate::private_path(&path).unwrap());
+        assert!(crate::is_admin_owned_private_path(&path).unwrap());
+        assert!(crate::reclaim_admin_owned_private_file(&path).unwrap());
+        assert!(crate::private_path(&path).unwrap());
+        assert!(!crate::is_admin_owned_private_path(&path).unwrap());
+
+        // Broad or non-user-specific DACLs must NOT be reclaimed.
+        let sid = user_sid_string().unwrap();
+        set_owner_admin(&path);
+        for sddl in [
+            "D:P(A;;FA;;;WD)".to_string(),
+            format!("D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;{sid})"),
+            format!("D:P(D;;0x2;;;{sid})(A;;FA;;;SY)(A;;FA;;;{sid})"),
+            format!("D:P(A;;FA;;;SY)(A;;FR;;;{sid})"),
+        ] {
+            set_dacl(&path, &sddl);
+            assert!(
+                !crate::is_admin_owned_private_path(&path).unwrap(),
+                "sddl must not match admin-owned private: {sddl}"
+            );
+            assert!(
+                !crate::reclaim_admin_owned_private_file(&path).unwrap(),
+                "sddl must not be reclaimed: {sddl}"
+            );
+            assert!(!crate::private_path(&path).unwrap());
+        }
+        // A SYSTEM-only DACL denies even reading attributes/reparse state to the user,
+        // so detection, reclaim, and private_path must all refuse (Ok(false) or Err).
+        let restore_handle = path_handle(&path, true).unwrap();
+        set_dacl(&path, "D:P(A;;FA;;;SY)");
+        assert!(!crate::is_admin_owned_private_path(&path).unwrap_or(false));
+        assert!(!crate::reclaim_admin_owned_private_file(&path).unwrap_or(false));
+        assert!(!crate::private_path(&path).unwrap_or(false));
+
+        // Restore private DACL via the held WRITE_DAC handle, then restore owner
+        // so tempdir cleanup succeeds cleanly.
+        let restore_sddl: Vec<u16> = format!("D:P(A;;FA;;;SY)(A;;FA;;;{sid})")
+            .encode_utf16()
+            .chain(Some(0))
+            .collect();
+        let mut restore_sd = std::ptr::null_mut();
+        assert_ne!(
+            unsafe {
+                ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                    restore_sddl.as_ptr(),
+                    1,
+                    &mut restore_sd,
+                    std::ptr::null_mut(),
+                )
+            },
+            0
+        );
+        let _restore_mem = Local(restore_sd);
+        let mut present = 0;
+        let mut defaulted = 0;
+        let mut acl = std::ptr::null_mut();
+        assert_ne!(
+            unsafe {
+                GetSecurityDescriptorDacl(restore_sd, &mut present, &mut acl, &mut defaulted)
+            },
+            0
+        );
+        assert_eq!(
+            unsafe {
+                SetSecurityInfo(
+                    restore_handle.as_raw_handle(),
+                    SE_FILE_OBJECT,
+                    DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    acl,
+                    std::ptr::null_mut(),
+                )
+            },
+            0
+        );
+        drop(restore_handle);
+        assert!(crate::reclaim_admin_owned_private_file(&path).unwrap());
+        assert!(crate::private_path(&path).unwrap());
+
+        // Directories owned by BUILTIN\Administrators are detected read-only, but
+        // reclaim_admin_owned_private_file only reclaims regular files.
+        let subdir = root.path().join("admin-dir");
+        crate::private_dir(&subdir).unwrap();
+        set_owner_admin(&subdir);
+        assert!(crate::is_admin_owned_private_path(&subdir).unwrap());
+        assert!(!crate::reclaim_admin_owned_private_file(&subdir).unwrap());
+        assert!(!crate::private_path(&subdir).unwrap());
     }
 }

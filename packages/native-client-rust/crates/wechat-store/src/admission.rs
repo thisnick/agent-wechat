@@ -248,12 +248,50 @@ fn check(db: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// Restore ownership on Windows SQLite companion files (`-wal`, `-shm`, `-journal`)
+/// that an earlier elevated process created with `BUILTIN\Administrators` as owner
+/// while inheriting this user's private ACL. Never touches the main database file,
+/// non-regular files, links, or files with broader ACLs.
+pub(crate) fn reclaim_companions(path: &Path) -> Result<()> {
+    if !cfg!(windows) {
+        return Ok(());
+    }
+    if !wechat_platform::private_path(path).unwrap_or(false) {
+        return Ok(());
+    }
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let name = member_path(path, suffix)?;
+        match fs::symlink_metadata(&name) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e.into()),
+            Ok(meta) if !meta.is_file() || wechat_platform::is_link(&meta) => continue,
+            Ok(_) => {}
+        }
+        match wechat_platform::reclaim_admin_owned_private_file(&name) {
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => {
+                return Err(e).with_context(|| {
+                    format!(
+                        "cannot restore owner of database companion {}; existing files preserved",
+                        name.display()
+                    )
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn open_prepared<T>(
     path: &Path,
     cache: Option<&AdmissionCache>,
     current: i64,
     prepare: impl Fn(&mut Connection) -> Result<T>,
 ) -> Result<(Connection, T)> {
+    // Prevent elevated Windows runs from stamping newly created SQLite companions
+    // (`-wal`, `-shm`, `-journal`) with BUILTIN\Administrators as owner.
+    let _ = wechat_platform::use_current_user_default_owner();
     // Permission failures should be rejected before SQLite can recover or clean
     // companions. This check opens a handle without writing any source bytes.
     let permission_probe = wechat_platform::OpenOptions::new()
@@ -267,6 +305,7 @@ pub(crate) fn open_prepared<T>(
         "database must be private and stable"
     );
     drop(permission_probe);
+    reclaim_companions(path)?;
     if cache
         .and_then(|c| c.get(path))
         .map(|known| known.unchanged(path))
@@ -275,6 +314,7 @@ pub(crate) fn open_prepared<T>(
     {
         let mut db = connect(path)?;
         let value = prepare(&mut db)?;
+        let _ = reclaim_companions(path);
         return Ok((db, value));
     }
     let family = Family::read(path)?;
@@ -288,6 +328,7 @@ pub(crate) fn open_prepared<T>(
             )
         })?;
         let value = prepare(&mut db)?;
+        let _ = reclaim_companions(path);
         sweep_scratch(parent, false);
         return Ok((db, value));
     }
@@ -353,11 +394,17 @@ pub(crate) fn open_prepared<T>(
     );
     // From here the original can change. If this process stops, the copy above
     // is kept until an admission of this database succeeds.
-    File::create(scratch.path().join(OPENING))?;
+    wechat_platform::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(scratch.path().join(OPENING))?;
     wechat_platform::sync_dir(scratch.path())?;
     let opened = (|| -> Result<(Connection, T)> {
         let mut db = connect(path)?;
         let value = prepare(&mut db)?;
+        let _ = reclaim_companions(path);
         Ok((db, value))
     })();
     match opened {
@@ -376,7 +423,12 @@ pub(crate) fn open_prepared<T>(
                     Err(_) => {
                         // Best effort: without this marker, the opening marker
                         // still keeps the directory until an admission succeeds.
-                        let _ = File::create(scratch.path().join(RETAINED));
+                        let _ = wechat_platform::OpenOptions::new()
+                            .write(true)
+                            .create(true)
+                            .truncate(true)
+                            .mode(0o600)
+                            .open(scratch.path().join(RETAINED));
                         let recovery = scratch.keep();
                         return Err(error.context(format!("database admission failed; unpublished pre-open recovery family retained at {}",recovery.join("original").display())));
                     }
@@ -420,6 +472,7 @@ pub(crate) fn remember(cache: &mut AdmissionCache, path: &Path) -> Result<()> {
     if cache.len() >= 64 && !cache.contains_key(path) {
         cache.pop_first();
     }
+    reclaim_companions(path)?;
     cache.insert(path.to_owned(), Family::read(path)?);
     Ok(())
 }
@@ -438,6 +491,10 @@ pub struct DatabaseMemberInspection {
     pub is_regular_file: bool,
     /// True when the file passes the platform owner-only privacy check.
     pub private: bool,
+    /// True on Windows when this regular file has a private user-only ACL
+    /// while owned by `BUILTIN\Administrators` (from an elevated run).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub admin_owned_private: bool,
     /// Leading header bytes formatted as lowercase hex (at most 100 bytes, no table rows).
     pub header_hex: String,
     /// Read error if the file metadata or leading bytes could not be read.
@@ -535,6 +592,7 @@ pub fn inspect_readonly(path: &Path, supported_schema_version: i64) -> DatabaseI
                     is_link: false,
                     is_regular_file: false,
                     private: false,
+                    admin_owned_private: false,
                     header_hex: String::new(),
                     read_error: Some(e.to_string()),
                 });
@@ -550,6 +608,9 @@ pub fn inspect_readonly(path: &Path, supported_schema_version: i64) -> DatabaseI
         let is_link = wechat_platform::is_link(&meta);
         let is_regular_file = meta.is_file() && !is_link;
         let private = !is_link && wechat_platform::private_path(&name).unwrap_or(false);
+        let admin_owned_private = is_regular_file
+            && !private
+            && wechat_platform::is_admin_owned_private_path(&name).unwrap_or(false);
         let length = meta.len();
         if !is_regular_file {
             members.push(DatabaseMemberInspection {
@@ -558,6 +619,7 @@ pub fn inspect_readonly(path: &Path, supported_schema_version: i64) -> DatabaseI
                 is_link,
                 is_regular_file: false,
                 private,
+                admin_owned_private: false,
                 header_hex: String::new(),
                 read_error: Some(if is_link {
                     "path is a symlink or reparse point".into()
@@ -613,6 +675,7 @@ pub fn inspect_readonly(path: &Path, supported_schema_version: i64) -> DatabaseI
                     is_link,
                     is_regular_file: true,
                     private,
+                    admin_owned_private,
                     header_hex: hex_encode(&buf[..preview_len]),
                     read_error: read_error.clone(),
                 });
@@ -639,6 +702,7 @@ pub fn inspect_readonly(path: &Path, supported_schema_version: i64) -> DatabaseI
                     is_link,
                     is_regular_file: true,
                     private,
+                    admin_owned_private,
                     header_hex: String::new(),
                     read_error: Some(e.to_string()),
                 });
@@ -1145,6 +1209,124 @@ mod tests {
         assert_eq!(
             normalize_uri_path(r"\\?\UNC\server\share\registry.sqlite", true),
             "file://server/share/registry.sqlite?immutable=1"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_elevated_wal_companions_are_owned_by_user_and_existing_admin_companions_reclaim() {
+        let root = wechat_platform::private_tempdir("store-wal-owner-").unwrap();
+        let store = std::sync::Arc::new(crate::Store::open(&root.path().join("data")).unwrap());
+        store.create_account("one").unwrap();
+        store.put_runtime("one", "k", b"v").unwrap();
+        let snap = store.read_snapshot("one").unwrap();
+        let registry = root.path().join("data/registry.sqlite");
+        let control = root.path().join("data/accounts/one/agent/control.sqlite");
+        for db in [&registry, &control] {
+            for suffix in ["", "-wal", "-shm"] {
+                let member = member_path(db, suffix).unwrap();
+                assert!(
+                    member.exists(),
+                    "expected {} to exist while WAL snapshot is active",
+                    member.display()
+                );
+                assert!(
+                    wechat_platform::private_path(&member).unwrap(),
+                    "expected {} to be owned by current user",
+                    member.display()
+                );
+            }
+        }
+        drop(snap);
+        drop(store);
+
+        if !wechat_platform::is_elevated().unwrap() {
+            return;
+        }
+
+        // Create a WAL database with uncheckpointed committed frames preserved on disk.
+        let dir = wechat_platform::private_tempdir("store-reclaim-").unwrap();
+        let db_path = database(dir.path(), 4);
+        let live = Connection::open(&db_path).unwrap();
+        live.execute_batch(
+            "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; INSERT INTO t VALUES('from-wal');",
+        )
+        .unwrap();
+        let live_wal = member_path(&db_path, "-wal").unwrap();
+        let live_shm = member_path(&db_path, "-shm").unwrap();
+        let wal_bytes = fs::read(&live_wal).unwrap();
+        let shm_bytes = fs::read(&live_shm).unwrap();
+        let main_bytes = fs::read(&db_path).unwrap();
+        drop(live);
+
+        // Recreate a pre-fix crashed WAL family whose -wal/-shm are owned by BUILTIN\Administrators
+        // while keeping the inherited private {SYSTEM, CurrentUser} DACL.
+        let frozen_dir = wechat_platform::private_tempdir("store-frozen-").unwrap();
+        let frozen = frozen_dir.path().join("store.sqlite");
+        private(&frozen, &main_bytes);
+        let frozen_wal = member_path(&frozen, "-wal").unwrap();
+        let frozen_shm = member_path(&frozen, "-shm").unwrap();
+        private(&frozen_wal, &wal_bytes);
+        private(&frozen_shm, &shm_bytes);
+
+        for companion in [&frozen_wal, &frozen_shm] {
+            let status = std::process::Command::new("icacls.exe")
+                .arg(companion)
+                .args(["/setowner", "*S-1-5-32-544"])
+                .status()
+                .unwrap();
+            assert!(status.success(), "icacls /setowner failed");
+            assert!(!wechat_platform::private_path(companion).unwrap());
+            assert!(wechat_platform::is_admin_owned_private_path(companion).unwrap());
+        }
+
+        // Read-only inspection detects admin_owned_private without mutating owners.
+        let inspection = inspect_readonly(&frozen, 4);
+        for suffix in ["-wal", "-shm"] {
+            let m = inspection
+                .members
+                .iter()
+                .find(|m| m.suffix == suffix)
+                .unwrap();
+            assert!(!m.private);
+            assert!(m.admin_owned_private);
+        }
+        assert!(!wechat_platform::private_path(&frozen_wal).unwrap());
+
+        // Startup admission reclaims ownership back to the current user and replays the WAL.
+        let (db, ()) = open_prepared(&frozen, None, 4, |_| Ok(())).unwrap();
+        let values: Vec<String> = db
+            .prepare("SELECT value FROM t ORDER BY rowid")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(values, vec!["kept", "from-wal"]);
+        drop(db);
+
+        // Broad-ACL companion owned by BUILTIN\Administrators must STILL be refused.
+        let bad_wal = member_path(&frozen, "-wal").unwrap();
+        private(&bad_wal, &[]);
+        let status = std::process::Command::new("icacls.exe")
+            .arg(&bad_wal)
+            .args(["/setowner", "*S-1-5-32-544"])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let status = std::process::Command::new("icacls.exe")
+            .arg(&bad_wal)
+            .args(["/grant", "*S-1-1-0:R"])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let err = open_prepared(&frozen, None, 4, |_| Ok(()))
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(
+            err.contains("database family must be private and stable"),
+            "{err}"
         );
     }
 }

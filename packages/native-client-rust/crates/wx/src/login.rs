@@ -144,7 +144,9 @@ async fn present(
             .parent()
             .context("client config directory missing")?
             .join("qr");
-        std::fs::create_dir_all(&directory)?;
+        if !directory.exists() {
+            wechat_platform::private_dir(&directory)?;
+        }
         let metadata = std::fs::symlink_metadata(&directory)?;
         if !metadata.is_dir() || !wechat_platform::owned_path(&directory)? {
             bail!("QR output directory must be owned by this user");
@@ -237,7 +239,9 @@ pub async fn login(r: &Remote, settings: &settings::File, options: Options) -> R
         .parent()
         .context("client config directory missing")?
         .join("login-receipts");
-    std::fs::create_dir_all(&directory)?;
+    if !directory.exists() {
+        wechat_platform::private_dir(&directory)?;
+    }
     let meta = std::fs::symlink_metadata(&directory)?;
     if !meta.is_dir() || !wechat_platform::owned_path(&directory)? {
         bail!("login receipt directory must be owned by this user");

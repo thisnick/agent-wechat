@@ -456,7 +456,9 @@ fn receipt_with_video_quality(
         .parent()
         .context("client config location missing")?
         .join("receipts");
-    std::fs::create_dir_all(&directory)?;
+    if !directory.exists() {
+        wechat_platform::private_dir(&directory)?;
+    }
     let metadata = std::fs::symlink_metadata(&directory)?;
     if !metadata.is_dir() || !wechat_platform::owned_path(&directory)? {
         bail!("receipt directory must be owned by this user");

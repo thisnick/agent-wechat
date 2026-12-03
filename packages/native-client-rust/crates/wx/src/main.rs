@@ -1333,6 +1333,7 @@ async fn private_media_output(
 }
 #[tokio::main]
 async fn main() {
+    let _ = wechat_platform::use_current_user_default_owner();
     let arguments = std::env::args_os().collect::<Vec<_>>();
     let json = arguments.iter().any(|s| s == "--json");
     let cli = match cli_help::command()
