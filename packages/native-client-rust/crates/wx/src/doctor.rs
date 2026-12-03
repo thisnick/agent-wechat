@@ -937,27 +937,23 @@ fn check_private_path(path: &Path, id: &str, label: &str, expect_dir: bool) -> C
             Ok(true) => Check::ok(id, format!("{label} is private ({})", path.display())),
             Ok(false) => {
                 if wechat_platform::is_admin_owned_private_path(path).unwrap_or(false) {
+                    let shell_path = crate::windows_shell_path(path);
                     Check::fail(
                         id,
                         format!(
-                            "{label} is owned by BUILTIN\\Administrators instead of your user account ({})",
-                            path.display()
+                            "{label} is owned by BUILTIN\\Administrators instead of your user account ({shell_path})"
                         ),
                         Some(format!(
-                            "Restore ownership to your user account while the daemon is stopped (for example `takeown /F \"{}\"`).",
-                            path.display()
+                            "Restore ownership to your user account while the daemon is stopped (for example `takeown /F \"{shell_path}\"`)."
                         )),
                     )
                 } else {
+                    let shell_path = crate::windows_shell_path(path);
                     Check::fail(
                         id,
-                        format!(
-                            "{label} permissions are not owner-only ({})",
-                            path.display()
-                        ),
+                        format!("{label} permissions are not owner-only ({shell_path})"),
                         Some(format!(
-                            "Restrict ownership and ACL on {} to your user account (and SYSTEM).",
-                            path.display()
+                            "Restrict ownership and ACL on {shell_path} to your user account (and SYSTEM)."
                         )),
                     )
                 }
@@ -1309,7 +1305,8 @@ fn evaluate_db_inspection(
             if !member.suffix.is_empty() && member.admin_owned_private && main_is_private {
                 admin_owned_companions.push(member.suffix.as_str());
             } else if member.admin_owned_private {
-                let member_path = format!("{}{}", db_path.display(), member.suffix);
+                let member_path =
+                    format!("{}{}", crate::windows_shell_path(db_path), member.suffix);
                 return (
                     Check::fail(
                         check_id,
@@ -1328,7 +1325,7 @@ fn evaluate_db_inspection(
                 let next = if cfg!(windows) {
                     format!(
                         "Restore user-only ownership and ACL on {} (and any -wal/-shm/-journal files) while the daemon is stopped.",
-                        db_path.display()
+                        crate::windows_shell_path(db_path)
                     )
                 } else {
                     format!(
@@ -3747,7 +3744,8 @@ Error: storage is already owned by another operation
         assert!(check.message.contains("unrecognized database WAL"));
         assert!(is_problem);
 
-        // 3. Main DB itself owned by BUILTIN\Administrators must Fail clearly.
+        // 3. Main DB itself owned by BUILTIN\Administrators must Fail clearly
+        //    and strip the Windows verbatim prefix (`\\?\`) so `takeown /F` works.
         let bad_main_inspect = DatabaseInspection {
             members: vec![make_member("", 45056, false, true)],
             ..valid_inspect
@@ -3756,19 +3754,22 @@ Error: storage is already owned by another operation
             "sqlite.registry",
             "registry",
             "registry.sqlite",
-            Path::new("/data/registry.sqlite"),
+            Path::new(r"\\?\C:\Data\registry.sqlite"),
             &bad_main_inspect,
             false,
         );
         assert_eq!(check.status, CheckStatus::Fail);
         assert!(check.message.contains("BUILTIN\\Administrators"));
         assert!(
-            check
-                .next
-                .as_deref()
-                .is_some_and(|step| step.contains("takeown /F")),
-            "expected shell-portable takeown hint, got {:?}",
+            check.next.as_deref().is_some_and(|step| {
+                step.contains(r#"takeown /F "C:\Data\registry.sqlite""#) && !step.contains(r"\\?\")
+            }),
+            "expected shell-portable takeown hint without verbatim prefix, got {:?}",
             check.next
+        );
+        assert_eq!(
+            crate::windows_shell_path(Path::new(r"\\?\UNC\server\share\registry.sqlite")),
+            r"\\server\share\registry.sqlite"
         );
     }
 

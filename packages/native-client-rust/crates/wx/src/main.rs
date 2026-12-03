@@ -1270,6 +1270,16 @@ fn private_input(path: &Path, max: u64) -> Result<Vec<u8>> {
     }
     Ok(bytes)
 }
+pub(crate) fn windows_shell_path(path: &Path) -> String {
+    let raw = path.display().to_string();
+    if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{unc}")
+    } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        raw
+    }
+}
 fn ensure_private_user_dir(directory: &Path, label: &str) -> Result<()> {
     if std::fs::symlink_metadata(directory)
         .err()
@@ -1283,10 +1293,9 @@ fn ensure_private_user_dir(directory: &Path, label: &str) -> Result<()> {
     }
     if !wechat_platform::owned_path(directory)? {
         if cfg!(windows) {
+            let display = windows_shell_path(directory);
             bail!(
-                "{label} must be owned by this user ({}); if an earlier elevated run created it, restore ownership with `takeown /F \"{}\"` or remove it if empty",
-                directory.display(),
-                directory.display()
+                "{label} must be owned by this user ({display}); if an earlier elevated run created it, restore ownership with `takeown /F \"{display}\"` or remove it if empty"
             );
         }
         bail!("{label} must be owned by this user");
