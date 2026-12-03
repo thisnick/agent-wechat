@@ -10,6 +10,9 @@ This repository provides a standalone native WeChat daemon, Rust CLI and OpenCla
 | `packages/shared/` | Private native TypeScript HTTP/SSE SDK and generated Rust contracts |
 | `packages/cli/` | npm `wx` launcher and verified executable installer |
 | `packages/openclaw-extension/` | OpenClaw native hosting, event custody, model handoff and media |
+| `packages/client-ui/` | React client UI, its scenes, journeys and locales. Runs inside the desktop app, or in a browser against the simulator or a daemon. See `packages/client-ui/README.md` |
+| `packages/desktop/` | Tauri desktop app: bundles the client UI, `wx`, FFmpeg and FFprobe, and runs calls and notifications natively. See `packages/desktop/README.md` |
+| `packages/rust-crates/` | Changesets package that versions the published Rust crates; not published to npm. See `packages/rust-crates/README.md` |
 | `deploy/native/` | Native-only image, Compose and optional user-service examples |
 | `scripts/` | Repository tooling: CI helpers, release scripts, cross-package smoke tests, translation and interface tooling. See `scripts/AGENTS.md` |
 | `docs/` | Public documentation site. See `docs/AGENTS.md` |
@@ -29,6 +32,23 @@ Native routes/contracts live in `packages/native-client-rust/crates/wechat-api/`
 - Every PR must run `pnpm interfaces` and commit the result; see [Public interfaces](#public-interfaces).
 - For new Rust code in `wechat-protocol` and workspace callers, prefer the pure-Rust crypto backend (`pure-rust-crypto`, `crypto::Curve`, `Ecdh::generate_for`, `Ecdh::from_private_for`, `cbc_encrypt`, `cbc_decrypt`) and async `ProtocolTransport` / `HttpTransport` APIs (`NativeClient::*_async`, `open_push_connection`, `CdnClient::*_async`, `AsyncUploadSource`, `AsyncDownloadSink`, `fetch_*_async`). Do not add new callers or features on the legacy OpenSSL-typed crypto helpers or blocking `std::net` / `reqwest::blocking` backends tracked for retirement in `#701` (SQLCipher in `wechat-profile`/`wechat-store` remains OpenSSL-backed separately). See `packages/native-client-rust/AGENTS.md`.
 - Follow the official client's verified implementation and storage for existing WeChat features. Settled message/contact/group state belongs in the supported official profile; read or derive it there instead of creating a parallel settled-state model in a sidecar. Sidecars may track pending work, raw receipts, deduplication, idempotency and recovery. Keep those operational records separate from canonical state and document why each is needed. An API may derive additional information from existing evidence without persisting a second copy. Treat behavior or retention beyond the official client as a separate proposed feature, state that difference, and obtain user agreement before implementing it. Missing or incomplete analysis is not evidence that extra storage is necessary.
+
+## Code health
+
+These rules apply to new and changed code. Existing code that breaks them is being reduced; don't add more.
+
+- **Size.** Don't extend a function that is already over about 150 lines, a UI component over about 400, or a file over about 800 lines of non-test code. Extract a handler, hook or module first, then add to that. Put a test module over about 500 lines in its own file (`foo/tests.rs` or `foo_tests.rs`, whichever the crate already uses).
+- **Errors.** Don't branch on an error's text (`to_string() ==`, `.contains(...)`), and don't add substring rules to the HTTP error mapping in `wechat-api`. Give the error a type and match on that.
+- **States and kinds.** A state, status, job kind or command name that code compares is an enum with a serde name, not a string literal. Don't compare bare WeChat message type or app subtype numbers such as `type === 49`: import a named constant or predicate, and if none exists yet, add it to `packages/shared` (TypeScript) or beside the type's Rust definition.
+- **Payloads.** Read daemon and host payloads through the contract types (`wechat-api` structs, `packages/shared/src/native.generated.ts`, the OpenClaw SDK types), not by indexing `serde_json::Value` or casting to `any`. Type test fakes against the same types, so a contract change fails the test build.
+- **One entry point per operation.** Before adding a public function, look for an existing one that reaches the same operation, and call it. Remove a public item when its last caller goes; a `pub` function used only by tests is not kept for the tests.
+- **Published crates.** `wechat-platform`, `wechat-media`, `wechat-protocol`, `wechat-profile` and `wechat-calls` have users outside this repository. For example, `wechaty/puppet-neo` builds `wechat-protocol` for `wasm32-unknown-unknown` with `pure-rust-crypto`. Check such users before removing or renaming a public item, don't add `#[doc(hidden)] pub mod`, and don't add a file-wide `#![allow(deprecated)]` outside the `wechat-protocol` modules that `packages/native-client-rust/AGENTS.md` covers.
+- **Parser tests.** A test for code that parses network or profile bytes needs at least one expected byte string that our own encoder did not produce. Say where it comes from without including private evidence.
+- **Moving tests.** `native-portable.yml` skips some tests by module path (`--skip retention::tests::` and others). When you move or rename a test module, update those filters in the same change.
+- **Data tables.** Generate large lookup tables or store them as binary data, with a test for any invariant the lookup relies on, such as sort order.
+- **Formatting.** Keep Rust lines within what `rustfmt` can format: don't write a statement, SQL string or closure chain as one line of several hundred characters. Name the columns in every `INSERT`.
+- **Blocking work.** In new or changed `wechat-api` handlers, run blocking store calls through the `work()` wrapper in `lib.rs`. Read an environment variable once at start-up, not inside a per-packet or per-message loop.
+- **Scratch files.** Keep local captures, exports and experiments under `work/` at the repository root, which Git ignores. Don't leave them elsewhere in the checkout.
 
 ## Public interfaces
 
@@ -123,7 +143,7 @@ Keep private repository URLs, local reference paths, extracted schema catalogs, 
 
 ### OpenClaw integration
 
-The extension consumes committed inbound events in `packages/openclaw-extension/src/native-monitor.ts`, stores attachments through `src/attachment-store.ts`, and applies media/catch-up rules in `src/media-delivery.ts`. Group mention policy is separate from direct-message policy. Voice transcription, when configured, uses OpenClaw's media-understanding runtime after message gating. Outbound media is handled in `src/outbound-media.ts`; `audioAsVoice` requests a voice job, while ordinary audio remains a file attachment. Preserve pending/unavailable status and file paths rather than claiming media reached the model when it did not.
+The extension consumes committed inbound events in `packages/openclaw-extension/src/native-monitor.ts`, prepares inbound media and sends attachments in `src/native-media.ts`, stores attachments through `src/attachment-store.ts`, and applies media/catch-up rules in `src/media-delivery.ts`. Group mention policy is separate from direct-message policy. Voice transcription, when configured, uses OpenClaw's media-understanding runtime after message gating. Outbound media is handled in `src/outbound-media.ts`; `audioAsVoice` requests a voice job, while ordinary audio remains a file attachment. Preserve pending/unavailable status and file paths rather than claiming media reached the model when it did not.
 
 ## Development and verification
 
