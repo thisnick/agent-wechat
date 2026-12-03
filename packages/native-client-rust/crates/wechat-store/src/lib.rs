@@ -181,6 +181,7 @@ pub struct Store {
     pub server_id: String,
     db: Mutex<Connection>,
     admitted: Mutex<admission::AdmissionCache>,
+    controls: Mutex<std::collections::BTreeMap<PathBuf, Connection>>,
     _lease: Arc<Lease>,
     snapshot: Option<(String, Mutex<Connection>)>,
 }
@@ -222,6 +223,7 @@ impl Store {
             server_id,
             db: Mutex::new(db),
             admitted: Mutex::new(Default::default()),
+            controls: Mutex::new(Default::default()),
             _lease: Arc::new(lease),
             snapshot: None,
         })

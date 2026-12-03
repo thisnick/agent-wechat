@@ -88,7 +88,7 @@ impl Family {
         }
         Ok(Self(members))
     }
-    fn unchanged(&self, path: &Path) -> Result<bool> {
+    pub(crate) fn unchanged(&self, path: &Path) -> Result<bool> {
         let current = Self::read(path)?;
         if self.0.keys().ne(current.0.keys()) {
             return Ok(false);

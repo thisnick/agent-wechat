@@ -935,3 +935,101 @@ fn unrecognized_short_or_odd_length_shm_is_still_refused_unchanged() {
         assert!(recovery_directories(&path).is_empty(), "{name}");
     }
 }
+
+#[cfg(unix)]
+fn file_identity(path: &Path) -> (u64, u64, u64, std::time::SystemTime, i64, i64) {
+    use std::os::unix::fs::MetadataExt;
+    let meta = fs::symlink_metadata(path).unwrap();
+    (
+        meta.dev(),
+        meta.ino(),
+        meta.len(),
+        meta.modified().unwrap(),
+        meta.ctime(),
+        meta.ctime_nsec(),
+    )
+}
+
+#[test]
+fn wal_control_reads_and_snapshots_reuse_cached_connection_without_shm_churn() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("data");
+    let store = std::sync::Arc::new(Store::open(&root).unwrap());
+    store.create_account("one").unwrap();
+    store.put_runtime("one", "k", b"v").unwrap();
+    drop(store.read_snapshot("one").unwrap());
+
+    let path = root.join("accounts/one/agent/control.sqlite");
+    let shm = path.with_file_name("control.sqlite-shm");
+    assert!(
+        shm.is_file(),
+        "read_snapshot should enter WAL mode with -shm"
+    );
+    #[cfg(unix)]
+    let initial_shm = file_identity(&shm);
+
+    for _ in 0..200 {
+        assert_eq!(
+            store.runtime("one", "k").unwrap().as_deref(),
+            Some(b"v".as_slice())
+        );
+    }
+    for _ in 0..20 {
+        let snap = store.read_snapshot("one").unwrap();
+        assert_eq!(
+            snap.runtime("one", "k").unwrap().as_deref(),
+            Some(b"v".as_slice())
+        );
+        drop(snap);
+        assert_eq!(
+            store.runtime("one", "k").unwrap().as_deref(),
+            Some(b"v".as_slice())
+        );
+    }
+
+    assert!(shm.is_file(), "-shm must remain mapped while Store is open");
+    #[cfg(unix)]
+    assert_eq!(
+        file_identity(&shm),
+        initial_shm,
+        "cached control connection must not unlink/recreate -shm across reads or snapshots"
+    );
+
+    store.put_runtime("one", "logged-out", b"1").unwrap();
+    store.remove_account("one").unwrap();
+    assert!(
+        !shm.exists(),
+        "remove_account should close cached connection and release -shm"
+    );
+}
+
+#[test]
+fn cached_wal_control_eviction_preserves_externally_tampered_family() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("data");
+    let store = std::sync::Arc::new(Store::open(&root).unwrap());
+    store.create_account("one").unwrap();
+    store.put_runtime("one", "preserved", b"kept").unwrap();
+    drop(store.read_snapshot("one").unwrap());
+
+    let path = root.join("accounts/one/agent/control.sqlite");
+    fs::write(path.with_file_name("control.sqlite-wal"), b"").unwrap();
+    fs::write(path.with_file_name("control.sqlite-shm"), vec![0; 96]).unwrap();
+    let before = family(&path);
+    for _ in 0..2 {
+        let error = store.runtime("one", "preserved").unwrap_err().to_string();
+        assert!(
+            error.contains("unrecognized database WAL index"),
+            "unexpected error: {error}"
+        );
+        assert!(
+            error.starts_with("cannot open ") && error.contains("control.sqlite"),
+            "unexpected error: {error}"
+        );
+        assert!(
+            family(&path) == before,
+            "family changed after stale WAL eviction"
+        );
+    }
+    assert!(recovery_directories(&path).is_empty());
+}

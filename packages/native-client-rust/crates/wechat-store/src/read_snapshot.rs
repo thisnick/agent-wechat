@@ -31,12 +31,30 @@ impl Store {
         // Only our admitted operational stores change journal mode. Official
         // profile modes are never changed by the reader.
         let registry_path = self.root.join("registry.sqlite");
-        self.db
-            .lock()
-            .map_err(|_| anyhow::anyhow!("registry lock poisoned"))?
-            .pragma_update(None, "journal_mode", "WAL")?;
+        {
+            let registry = self
+                .db
+                .lock()
+                .map_err(|_| anyhow::anyhow!("registry lock poisoned"))?;
+            let mode: String = registry.pragma_query_value(None, "journal_mode", |r| r.get(0))?;
+            if !mode.eq_ignore_ascii_case("wal") {
+                registry.pragma_update(None, "journal_mode", "WAL")?;
+            }
+            registry.query_row("SELECT count(*) FROM sqlite_schema", [], |r| {
+                r.get::<_, i64>(0)
+            })?;
+        }
         let control = self.control(account, |db| {
-            db.pragma_update(None, "journal_mode", "WAL")?;
+            let mode: String = db.pragma_query_value(None, "journal_mode", |r| r.get(0))?;
+            if !mode.eq_ignore_ascii_case("wal") {
+                db.pragma_update(None, "journal_mode", "WAL")?;
+            }
+            // Establish a WAL read transaction on the cached connection before
+            // opening the read-only snapshot so `-shm` stays mapped by the
+            // persistent connection across snapshot teardown.
+            db.query_row("SELECT count(*) FROM sqlite_schema", [], |r| {
+                r.get::<_, i64>(0)
+            })?;
             let control_path = self.account_dir(account)?.join("agent/control.sqlite");
             let pinned = pin(&control_path)?;
             if !default_owner_ok {
@@ -54,6 +72,7 @@ impl Store {
             server_id: self.server_id.clone(),
             db: Mutex::new(db),
             admitted: Mutex::new(Default::default()),
+            controls: Mutex::new(Default::default()),
             _lease: self._lease.clone(),
             snapshot: Some((account.into(), Mutex::new(control))),
         })

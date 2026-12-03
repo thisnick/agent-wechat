@@ -17,6 +17,13 @@ impl Store {
             .admitted
             .lock()
             .map_err(|_| anyhow::anyhow!("database admission lock poisoned"))?;
+        let mut controls = self
+            .controls
+            .lock()
+            .map_err(|_| anyhow::anyhow!("control connection cache lock poisoned"))?;
+        if let Some(cached) = controls.remove(&path) {
+            cached.close().map_err(|(_, error)| error)?;
+        }
         let (control, ()) = admission::open_prepared(
             &path,
             Some(&admitted),

@@ -248,16 +248,61 @@ impl Store {
             .admitted
             .lock()
             .map_err(|_| anyhow::anyhow!("database admission lock poisoned"))?;
-        let (mut db, ()) = crate::admission::open_prepared(
-            &path,
-            Some(&admitted),
-            ACCOUNT_SCHEMA_VERSION,
-            Self::prepare_account,
-        )?;
+        let mut controls = self
+            .controls
+            .lock()
+            .map_err(|_| anyhow::anyhow!("control connection cache lock poisoned"))?;
+        let unchanged = match admitted.get(&path) {
+            Some(known) => known.unchanged(&path).unwrap_or(false),
+            None => false,
+        };
+        let cached = if unchanged {
+            controls.remove(&path)
+        } else {
+            if let Some(stale) = controls.remove(&path) {
+                // The on-disk family changed or failed validation externally; close
+                // the stale handle without checkpointing or unlinking `-wal`/`-shm`
+                // so admission can inspect the untouched files.
+                let _ = stale.set_db_config(
+                    rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
+                    true,
+                );
+                let _ = stale.close();
+            }
+            None
+        };
+        let mut db = match cached {
+            Some(mut db) => {
+                let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+                if version != ACCOUNT_SCHEMA_VERSION {
+                    Self::prepare_account(&mut db)?;
+                }
+                db
+            }
+            None => {
+                crate::admission::open_prepared(
+                    &path,
+                    Some(&admitted),
+                    ACCOUNT_SCHEMA_VERSION,
+                    Self::prepare_account,
+                )?
+                .0
+            }
+        };
         let result = f(&mut db);
-        db.close().map_err(|(_, error)| error)?;
         if result.is_ok() {
-            crate::admission::remember(&mut admitted, &path)?;
+            if let Err(error) = crate::admission::remember(&mut admitted, &path) {
+                let _ = db.close();
+                return Err(error);
+            }
+            if controls.len() >= 64 && !controls.contains_key(&path) {
+                if let Some((_, evicted)) = controls.pop_first() {
+                    let _ = evicted.close();
+                }
+            }
+            controls.insert(path, db);
+        } else {
+            let _ = db.close();
         }
         result
     }
