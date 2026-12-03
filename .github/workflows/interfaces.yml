@@ -29,7 +29,9 @@ permissions:
 
 concurrency:
   group: interfaces-${{ github.ref }}
-  cancel-in-progress: true
+  # Only cancel superseded PR runs so a Version Packages push never cancels
+  # the previous merge's main-branch cache-warming run.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always

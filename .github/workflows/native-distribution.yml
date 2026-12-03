@@ -60,7 +60,9 @@ permissions:
   contents: read
 concurrency:
   group: native-distribution-${{ github.ref }}
-  cancel-in-progress: true
+  # Only cancel superseded PR runs; never let a Version Packages push cancel
+  # the previous merge's main-branch cache-warming run.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   changes:
     # Version Packages commits only bump versions (which cache-key.py ignores),

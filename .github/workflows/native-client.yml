@@ -57,9 +57,10 @@ permissions:
 
 concurrency:
   # A release calls this workflow on main too; keep its run apart from the
-  # cache-filling run that the same push can start.
+  # cache-filling run that the same push can start. Only cancel superseded PR
+  # runs so a Version Packages push never cancels the prior merge's cache fill.
   group: native-client-${{ github.ref }}-${{ toJSON(inputs.simulator_checks) }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   # Keep the contract generator and tests on the same dependency profile.

@@ -51,21 +51,6 @@ jobs:
       RUSTFLAGS: ${{ contains(matrix.target, 'windows') && '-C target-feature=+crt-static' || '' }}
     steps:
       - uses: actions/checkout@v7
-      - name: Exclude build and temp paths from Windows Defender
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          try {
-            $status = Get-MpComputerStatus -ErrorAction Stop
-            Write-Host "Defender RealTimeProtectionEnabled=$($status.RealTimeProtectionEnabled)"
-            if ($status.RealTimeProtectionEnabled) {
-              $paths = @($env:GITHUB_WORKSPACE, "$env:USERPROFILE\.cargo", $env:RUNNER_TEMP, $env:TEMP) | Where-Object { $_ } | Select-Object -Unique
-              Add-MpPreference -ExclusionPath $paths -ErrorAction Stop
-              Write-Host "Excluded from Windows Defender: $($paths -join ', ')"
-            }
-          } catch {
-            Write-Host "Skipping Windows Defender exclusions: $_"
-          }
       - name: Identify native build dependencies
         id: cache-key
         run: python scripts/ci/cache-key.py rust --github-output
@@ -114,21 +99,6 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v7
-      - name: Exclude build and temp paths from Windows Defender
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          try {
-            $status = Get-MpComputerStatus -ErrorAction Stop
-            Write-Host "Defender RealTimeProtectionEnabled=$($status.RealTimeProtectionEnabled)"
-            if ($status.RealTimeProtectionEnabled) {
-              $paths = @($env:GITHUB_WORKSPACE, "$env:USERPROFILE\.cargo", $env:RUNNER_TEMP, $env:TEMP) | Where-Object { $_ } | Select-Object -Unique
-              Add-MpPreference -ExclusionPath $paths -ErrorAction Stop
-              Write-Host "Excluded from Windows Defender: $($paths -join ', ')"
-            }
-          } catch {
-            Write-Host "Skipping Windows Defender exclusions: $_"
-          }
       - name: Identify installed and native build dependencies
         id: cache-key
         run: python scripts/ci/cache-key.py all --github-output
