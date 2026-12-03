@@ -27,8 +27,12 @@ async fn forward_messages(
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     c.require(Some(&a), "read")?;
     c.require(Some(&a), "send")?;
+    let allow_media = c.require(Some(&a), "media").is_ok();
     let key = idempotency_key(&headers)?;
-    let operation = app.core.forward_messages(&a, key, input).await?;
+    let operation = app
+        .core
+        .forward_messages_with_scope(&a, key, input, allow_media)
+        .await?;
     Ok((
         StatusCode::ACCEPTED,
         checked::<contracts::NativeOperation>(

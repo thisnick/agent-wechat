@@ -507,7 +507,10 @@ pub(crate) const ROUTES: &[Route] = &[
         path: "/v1/accounts/{a}/forwards",
         id: "forwardMessages",
         tag: "messages",
-        scope: Scope::All(&["read", "send"]),
+        scope: Scope::Depends {
+            roles: &["read", "send"],
+            note: "Needs read and send; forwarding media attachments or stickers one by one also needs media.",
+        },
         idempotency: Idempotency::Required,
         request: Body::Type("MessageForwardRequest"),
         query: Body::None,

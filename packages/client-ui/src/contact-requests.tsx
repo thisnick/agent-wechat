@@ -679,7 +679,6 @@ export function ContactDetailDialog({
   remove,
   review,
   onShareCard,
-  onForwardCard,
 }: {
   connection: Connection;
   account: string;
@@ -690,7 +689,6 @@ export function ContactDetailDialog({
   remove?: (contact: { id: string; displayName: string }) => void;
   review: (selection: RequestSelection) => void;
   onShareCard?: (target: ShareCardTarget) => void;
-  onForwardCard?: (messageId: string) => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const actions = useMemo(
@@ -1337,7 +1335,6 @@ export function ContactDetailDialog({
       <div className="contact-request-actions">
         {shareTarget && onShareCard && (
           <button
-            key="share-card"
             type="button"
             disabled={busy}
             onClick={() => {
@@ -1349,26 +1346,6 @@ export function ContactDetailDialog({
             {t("contactsUi.shareCard")}
           </button>
         )}
-        {!removal &&
-          card &&
-          !shareTarget &&
-          cardSummary &&
-          (cardSummary.cardKind === "personal" ||
-            cardSummary.cardKind === "customer_support") &&
-          snap.capabilities.messageForward === true &&
-          onForwardCard && (
-            <button
-              key="forward-card"
-              type="button"
-              disabled={busy}
-              onClick={() => {
-                onForwardCard(card.messageId);
-              }}
-            >
-              <Icon name="forward" />
-              {t("forward.forwardEllipsis")}
-            </button>
-          )}
         {cardRecipientRef && cardAddExpanded && !receipt && (
           <button
             type="button"

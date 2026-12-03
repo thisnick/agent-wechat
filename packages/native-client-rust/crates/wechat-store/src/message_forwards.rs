@@ -264,7 +264,7 @@ impl Store {
     pub fn update_forward_receipts(&self, account: &str, id: &str, receipts: &[u8]) -> Result<()> {
         self.control(account, |db| {
             let n = db.execute(
-                "UPDATE message_forwards SET encrypted_receipts=?2 WHERE operation_id=?1 AND phase IN ('queued','received','projecting','needs_review','failed','cancelled')",
+                "UPDATE message_forwards SET encrypted_receipts=?2 WHERE operation_id=?1 AND phase IN ('queued','submitting','received','projecting','needs_review','failed','cancelled')",
                 params![id, receipts],
             )?;
             if n != 1 {
@@ -295,7 +295,7 @@ impl Store {
                     phase,
                     "succeeded" | "failed" | "projecting" | "needs_review" | "cancelled"
                 ),
-                "needs_review" => matches!(phase, "needs_review" | "projecting"),
+                "needs_review" => matches!(phase, "needs_review" | "projecting" | "succeeded"),
                 "succeeded" => phase == "succeeded",
                 "failed" => phase == "failed",
                 "cancelled" => phase == "cancelled",
@@ -364,8 +364,12 @@ impl Store {
             } else {
                 "unknown"
             });
-            if unstarted {
+            if unstarted || (record.phase == "submitting" && record.step == 0) {
                 record.operation.result["profileProjection"] = serde_json::json!("not_applicable");
+            } else if record.phase == "received" {
+                // Sealed receipts may contain an accepted reply not yet reflected in `operations`;
+                // mark pending so `repair_message_forwards` reconciles and projects it locally.
+                record.operation.result["profileProjection"] = serde_json::json!("pending");
             }
             record.operation.result["code"] = serde_json::json!("operation_interrupted");
             if let Some(items) = record
@@ -397,7 +401,7 @@ impl Store {
         self.control(account, |db| {
             let ids = {
                 let mut q = db.prepare(
-                    "SELECT operation_id FROM message_forwards WHERE length(encrypted_receipts)>0 AND (phase='projecting' OR (phase IN ('succeeded','failed','cancelled','needs_review') AND json_extract((SELECT result_json FROM operations WHERE id=operation_id),'$.profileProjection')='pending'))",
+                    "SELECT operation_id FROM message_forwards WHERE length(encrypted_receipts)>0 AND (phase='projecting' OR (phase IN ('succeeded','failed','cancelled','needs_review') AND json_extract((SELECT result_json FROM operations WHERE id=operation_id),'$.profileProjection') IN ('pending','partial')))",
                 )?;
                 let rows = q.query_map([], |r| r.get::<_, String>(0))?;
                 rows.collect::<rusqlite::Result<Vec<_>>>()?

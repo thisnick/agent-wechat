@@ -29,12 +29,36 @@ function fixture(context: Record<string, unknown> = {}) {
   };
   const calls: any[] = [];
   const polls: string[] = [];
+  const messageReads: string[] = [];
+  const messageOverrides: Record<string, Record<string, unknown>> = {};
   let initialState = "succeeded";
   let nextState: string | undefined;
   let resultOverrides: Record<string, unknown> = {};
   let failure: unknown;
+  let onPoll: (() => void) | undefined;
   const core = { channel: { pairing: { readAllowFromStore: async () => [] } } };
+  const ctx: any = {
+    getRuntimeConfig: () => cfg,
+    messageChannel: "agent-wechat",
+    nativeChannelId: "room@chatroom",
+    requesterSenderId: "u1",
+    ...context,
+  };
   const client: any = {
+    message: async (_account: string, id: string) => {
+      messageReads.push(id);
+      const override = messageOverrides[id] ?? {};
+      return {
+        id,
+        accountId: "a",
+        threadId: ctx.nativeChannelId ?? "room@chatroom",
+        senderId: "u1",
+        direction: "incoming",
+        type: 1,
+        body: `Body of ${id}`,
+        ...override,
+      };
+    },
     forwardMessages: async (...values: any[]) => {
       calls.push(values);
       if (failure) throw failure;
@@ -72,6 +96,7 @@ function fixture(context: Record<string, unknown> = {}) {
     },
     operation: async (_account: string, opId: string) => {
       polls.push(opId);
+      onPoll?.();
       const req = calls.at(-1)[1];
       const settled = nextState ?? "succeeded";
       return {
@@ -95,13 +120,6 @@ function fixture(context: Record<string, unknown> = {}) {
       };
     },
   };
-  const ctx: any = {
-    getRuntimeConfig: () => cfg,
-    messageChannel: "agent-wechat",
-    nativeChannelId: "room@chatroom",
-    requesterSenderId: "u1",
-    ...context,
-  };
   const tools = createNativeForwardTools(ctx, {
     core,
     host: async () => ({ client }) as any,
@@ -116,8 +134,12 @@ function fixture(context: Record<string, unknown> = {}) {
     ctx,
     calls,
     polls,
+    messageReads,
     tools,
     run,
+    setMessage: (id: string, data: Record<string, unknown>) => {
+      messageOverrides[id] = data;
+    },
     initialState: (value: string) => {
       initialState = value;
     },
@@ -129,6 +151,9 @@ function fixture(context: Record<string, unknown> = {}) {
     },
     failure: (value: unknown) => {
       failure = value;
+    },
+    onPoll: (fn: (() => void) | undefined) => {
+      onPoll = fn;
     },
   };
 }
@@ -147,6 +172,7 @@ test("wechat_forward defaults to combine batch mode within the current conversat
   assert.equal(res.details.destination, "room@chatroom");
   assert.equal(res.details.sourceThreadId, "room@chatroom");
   assert.equal(res.details.state, "succeeded");
+  assert.deepEqual(f.messageReads, ["msg_1", "msg_2"]);
   assert.deepEqual(f.calls[0][1], {
     destination: "room@chatroom",
     messageIds: ["msg_1", "msg_2"],
@@ -158,31 +184,105 @@ test("wechat_forward defaults to combine batch mode within the current conversat
   assert.equal(f.calls[0][2], "fwd-key-1");
 });
 
-test("wechat_forward confines non-owners to current chat and requires owner + live assertInvocationCurrent for cross-chat", async () => {
+test("wechat_forward blocks forwarding disallowed senders or quoted senders in group/non-owner sessions", async () => {
+  const f = fixture({ senderIsOwner: false });
+  f.setMessage("msg_blocked_sender", { senderId: "u2", direction: "incoming" });
+  await assert.rejects(
+    f.run({ messageIds: ["msg_blocked_sender"], idempotencyKey: "blocked-sender-k" }),
+    /outside the permitted conversation or sender policy/,
+  );
+
+  f.setMessage("msg_blocked_quote", {
+    senderId: "u1",
+    direction: "incoming",
+    quote: { serverId: "1", type: 1, state: "available", senderId: "u2", direction: "incoming" },
+  });
+  await assert.rejects(
+    f.run({ messageIds: ["msg_blocked_quote"], idempotencyKey: "blocked-quote-k" }),
+    /outside the permitted conversation or sender policy/,
+  );
+
+  f.setMessage("msg_wrong_thread", { threadId: "room2@chatroom", senderId: "u1" });
+  await assert.rejects(
+    f.run({ messageIds: ["msg_wrong_thread"], idempotencyKey: "wrong-thread-k" }),
+    /outside the permitted conversation or sender policy/,
+  );
+  assert.equal(f.calls.length, 0);
+
+  // Outgoing messages and outgoing quotes remain permitted.
+  f.setMessage("msg_outgoing", {
+    senderId: null,
+    direction: "outgoing",
+    quote: { serverId: "2", type: 1, state: "available", senderId: null, direction: "outgoing" },
+  });
+  const ok: any = await f.run({ messageIds: ["msg_outgoing"], idempotencyKey: "outgoing-ok-k" });
+  assert.equal(ok.isError, false);
+  assert.equal(f.calls.length, 1);
+});
+
+test("wechat_forward requires private direct owner session + live freshness for cross-chat", async () => {
   for (const cross of [
     { destination: "u2", messageIds: ["msg_1"], idempotencyKey: "k1" },
-    { sourceThreadId: "u1", messageIds: ["msg_1"], idempotencyKey: "k2" },
-    { sourceThreadId: "u1", destination: "u2", messageIds: ["msg_1"], idempotencyKey: "k3" },
+    { sourceThreadId: "room2@chatroom", messageIds: ["msg_1"], idempotencyKey: "k2" },
+    { sourceThreadId: "room2@chatroom", destination: "u2", messageIds: ["msg_1"], idempotencyKey: "k3" },
   ]) {
-    const nonOwner = fixture({ senderIsOwner: false, assertInvocationCurrent: () => {} });
+    const nonOwner = fixture({
+      nativeChannelId: "u1",
+      requesterSenderId: "u1",
+      senderIsOwner: false,
+      assertInvocationCurrent: () => {},
+    });
     await assert.rejects(nonOwner.run(cross), /owner authorization/);
     assert.equal(nonOwner.calls.length, 0);
 
     // Owner without assertInvocationCurrent fails closed.
-    const missingFreshness = fixture({ senderIsOwner: true });
+    const missingFreshness = fixture({
+      nativeChannelId: "u1",
+      requesterSenderId: "u1",
+      senderIsOwner: true,
+    });
     await assert.rejects(missingFreshness.run(cross), /owner authorization/);
     assert.equal(missingFreshness.calls.length, 0);
+
+    // Owner inside a shared group chat is NEVER allowed to cross-chat forward.
+    const groupOwner = fixture({
+      nativeChannelId: "room@chatroom",
+      requesterSenderId: "u1",
+      senderIsOwner: true,
+      assertInvocationCurrent: () => {},
+    });
+    await assert.rejects(groupOwner.run(cross), /private direct OpenClaw owner session/);
+    assert.equal(groupOwner.calls.length, 0);
+
+    // Owner with a non-owner-private memory audience fails closed.
+    const wrongAudience = fixture({
+      nativeChannelId: "u1",
+      requesterSenderId: "u1",
+      senderIsOwner: true,
+      assertInvocationCurrent: () => {},
+      memoryAudience: { kind: "conversation" },
+      assertMemoryAudienceCurrent: () => {},
+    });
+    await assert.rejects(wrongAudience.run(cross), /private direct OpenClaw owner session/);
+    assert.equal(wrongAudience.calls.length, 0);
   }
 
   let checks = 0;
+  let audienceChecks = 0;
   const owner = fixture({
+    nativeChannelId: "u1",
+    requesterSenderId: "u1",
     senderIsOwner: true,
     assertInvocationCurrent: () => {
       checks += 1;
     },
+    memoryAudience: { kind: "owner-private" },
+    assertMemoryAudienceCurrent: () => {
+      audienceChecks += 1;
+    },
   });
   const res: any = await owner.run({
-    sourceThreadId: "u1",
+    sourceThreadId: "room@chatroom",
     destination: "u2",
     messageIds: ["msg_1", "msg_2"],
     mode: "separate",
@@ -190,15 +290,20 @@ test("wechat_forward confines non-owners to current chat and requires owner + li
   });
   assert.equal(res.isError, false);
   assert.ok(checks >= 2);
-  assert.equal(owner.calls[0][1].sourceThreadId, "u1");
+  assert.ok(audienceChecks >= 2);
+  assert.equal(owner.calls[0][1].sourceThreadId, "room@chatroom");
   assert.equal(owner.calls[0][1].destination, "u2");
   assert.equal(owner.calls[0][1].mode, "separate");
 });
 
-test("wechat_forward enforces destination allowlist and group enabled policy on cross-chat destinations", async () => {
+test("wechat_forward enforces source and destination allowlists including explicit group configuration", async () => {
   const owner = fixture({
+    nativeChannelId: "u1",
+    requesterSenderId: "u1",
     senderIsOwner: true,
     assertInvocationCurrent: () => {},
+    memoryAudience: { kind: "owner-private" },
+    assertMemoryAudienceCurrent: () => {},
   });
   await assert.rejects(
     owner.run({
@@ -216,11 +321,40 @@ test("wechat_forward enforces destination allowlist and group enabled policy on 
     }),
     /not permitted by channel policy/,
   );
+  await assert.rejects(
+    owner.run({
+      destination: "unlisted@chatroom",
+      messageIds: ["msg_1"],
+      idempotencyKey: "blocked-unlisted-group-dest",
+    }),
+    /not permitted by channel policy/,
+  );
+  await assert.rejects(
+    owner.run({
+      sourceThreadId: "unlisted_peer",
+      messageIds: ["msg_1"],
+      idempotencyKey: "blocked-unlisted-dm-src",
+    }),
+    /Source WeChat conversation is not permitted by channel policy/,
+  );
+  await assert.rejects(
+    owner.run({
+      sourceThreadId: "unlisted@chatroom",
+      messageIds: ["msg_1"],
+      idempotencyKey: "blocked-unlisted-group-src",
+    }),
+    /Source WeChat conversation is not permitted by channel policy/,
+  );
   assert.equal(owner.calls.length, 0);
 });
 
-test("wechat_forward validates arguments, polls queued operations, and preserves needs_review / submission_unknown", async () => {
-  const f = fixture({ senderIsOwner: true, assertInvocationCurrent: () => {} });
+test("wechat_forward validates arguments, polls safely across aborts, and marks expired/needs_review as errors", async () => {
+  const f = fixture({
+    nativeChannelId: "u1",
+    requesterSenderId: "u1",
+    senderIsOwner: true,
+    assertInvocationCurrent: () => {},
+  });
   await assert.rejects(
     f.run({ messageIds: [], idempotencyKey: "k" }),
     /between 1 and 100/,
@@ -248,6 +382,38 @@ test("wechat_forward validates arguments, polls queued operations, and preserves
   assert.equal(review.details.reason, "submission_outcome_unknown");
   assert.equal(f.calls.length, 1);
   assert.ok(f.polls.length >= 1);
+
+  // Expired operation is marked as an error.
+  f.initialState("expired");
+  f.resultOverrides({});
+  const expired: any = await f.run({ messageIds: ["msg_1"], idempotencyKey: "expired-k" });
+  assert.equal(expired.isError, true);
+  assert.equal(expired.details.state, "expired");
+
+  // Abort during polling AFTER admission preserves the durable operationId instead of throwing.
+  const abort = new AbortController();
+  let invocationValid = true;
+  const fAbort = fixture({
+    nativeChannelId: "u1",
+    requesterSenderId: "u1",
+    senderIsOwner: true,
+    assertInvocationCurrent: () => {
+      if (!invocationValid) throw Error("stale invocation");
+    },
+  });
+  fAbort.initialState("queued");
+  fAbort.nextState("running");
+  fAbort.onPoll(() => {
+    invocationValid = false;
+    abort.abort(new Error("turn cancelled"));
+  });
+  const preserved: any = await fAbort.run(
+    { messageIds: ["msg_1"], idempotencyKey: "abort-poll-k" },
+    abort.signal,
+  );
+  assert.equal(preserved.details.operationId, "op-fwd-1");
+  assert.equal(preserved.details.idempotencyKey, "abort-poll-k");
+  assert.equal(fAbort.calls.length, 1);
 
   // 5xx / transport error yields submission_unknown without retrying.
   f.failure(new NativeApiError(503, "unavailable", true));

@@ -2756,6 +2756,7 @@ impl Core {
                 };
                 core.session_state(&owned, &fence)?;
                 let _ = core.recover_text_projections(&owned)?;
+                let _ = core.repair_message_forwards(&owned);
                 if core.refresh_incoming_groups_with_permit(
                     &owned,
                     true,
@@ -3961,6 +3962,64 @@ pub(crate) mod tests {
         )
         .unwrap();
 
+        let disabled_file_xml = r#"<msg><appmsg appid="" sdkver="0"><title>secret.pdf</title><type>6</type><disableforward>1</disableforward><appattach><totallen>42</totallen><fileext>pdf</fileext></appattach></appmsg></msg>"#;
+        let disabled_file_id = crate::message_id(
+            &core
+                .project_accepted_media(
+                    "one",
+                    "src_peer",
+                    49,
+                    disabled_file_xml,
+                    "[File] secret.pdf",
+                    1_700_000_047,
+                    "80007",
+                    "fwd-seed-7",
+                )
+                .unwrap(),
+        )
+        .unwrap();
+
+        // Separate mode enforces `<disableforward>` on app subtypes 6/8/57 too.
+        assert_eq!(
+            core.forward_messages(
+                "one",
+                "fwd-disabled-file",
+                MessageForwardRequest {
+                    destination: "dest_peer".into(),
+                    message_ids: vec![disabled_file_id],
+                    source_thread_id: Some("src_peer".into()),
+                    mode: MessageForwardMode::Separate,
+                    title: None,
+                    note: None,
+                },
+            )
+            .await
+            .unwrap_err()
+            .to_string(),
+            "forward_disabled"
+        );
+
+        // Forwarding media/stickers one by one requires `media` scope (`allow_media = true`).
+        assert_eq!(
+            core.forward_messages_with_scope(
+                "one",
+                "fwd-no-media-scope",
+                MessageForwardRequest {
+                    destination: "dest_peer".into(),
+                    message_ids: vec![sticker_id.clone()],
+                    source_thread_id: Some("src_peer".into()),
+                    mode: MessageForwardMode::Separate,
+                    title: None,
+                    note: None,
+                },
+                false,
+            )
+            .await
+            .unwrap_err()
+            .to_string(),
+            "forbidden"
+        );
+
         // Source-thread guard rejects mismatched thread.
         assert_eq!(
             core.forward_messages(
@@ -4107,9 +4166,10 @@ pub(crate) mod tests {
             "unsupported_forward_message_type"
         );
 
-        // Combine mode sends one 49/19 record (including regular `<gameext type="0"/>` sticker) + trailing note.
+        // Combine mode sends one 49/19 record (including regular `<gameext type="0"/>` sticker) + trailing note,
+        // and does not require `media` scope because it forwards metadata references without local downloads.
         let comb_op = core
-            .forward_messages(
+            .forward_messages_with_scope(
                 "one",
                 "fwd-comb-key",
                 MessageForwardRequest {
@@ -4120,6 +4180,7 @@ pub(crate) mod tests {
                     title: Some("Trip Notes".into()),
                     note: Some("Summary above".into()),
                 },
+                false,
             )
             .await
             .unwrap();
@@ -4157,6 +4218,10 @@ pub(crate) mod tests {
         assert_eq!(sent[5].1, (19 << 8) | 49);
         assert!(sent[5].2.contains("<title>Trip Notes</title>"));
         assert!(sent[5].2.contains("datalist count=\"4\""));
+        assert!(store
+            .runtime("one", &format!("forward-projection:{}:0", sep_op.id))
+            .unwrap()
+            .is_some());
         assert_eq!(sent[6].1, 1);
         assert_eq!(sent[6].2, "Summary above");
     }

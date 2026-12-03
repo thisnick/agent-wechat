@@ -68,6 +68,8 @@ test("forwardAttemptKey and shouldResetForwardKey preserve keys on uncertainty a
   assert.equal(shouldResetForwardKey(new ForwardError("partial", false, "service_rejected", true), true), false);
   assert.equal(shouldResetForwardKey(new NativeApiError(400, "invalid_forward_request"), false), true);
   assert.equal(shouldResetForwardKey(new NativeApiError(400, "invalid_forward_request"), true), false);
+  assert.equal(shouldResetForwardKey(new NativeApiError(404, "operation_not_found"), true), true);
+  assert.equal(shouldResetForwardKey(new NativeApiError(410, "operation_expired"), true), true);
   assert.equal(shouldResetForwardKey(new NativeApiError(409, "idempotency_conflict"), false), false);
   assert.equal(shouldResetForwardKey(new NativeApiError(503, "unavailable", true), false), false);
 });

@@ -93,6 +93,12 @@ export function shouldResetForwardKey(
 ): boolean {
   if (error instanceof ForwardError) return error.retryable;
   if (
+    error instanceof NativeApiError &&
+    (error.status === 404 || error.status === 410)
+  ) {
+    return true;
+  }
+  if (
     !hadOperationId &&
     error instanceof NativeApiError &&
     error.status >= 400 &&

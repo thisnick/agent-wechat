@@ -162,6 +162,7 @@ impl From<anyhow::Error> for ApiError {
             ("unsupported_forward_message_type", StatusCode::BAD_REQUEST),
             ("unsupported_combine_message_type", StatusCode::BAD_REQUEST),
             ("forward_disabled", StatusCode::FORBIDDEN),
+            ("forbidden", StatusCode::FORBIDDEN),
             ("forward_media_unavailable", StatusCode::CONFLICT),
             ("forward_payload_too_large", StatusCode::PAYLOAD_TOO_LARGE),
             ("forward_not_found", StatusCode::NOT_FOUND),

@@ -430,6 +430,47 @@ fn utf8_prefix(value: &str, max_bytes: usize) -> &str {
     &value[..end]
 }
 
+fn sanitize_single_line(value: &str, max_bytes: usize) -> String {
+    let cleaned: String = value
+        .chars()
+        .filter_map(|ch| match ch {
+            '\n' | '\r' | '\t' => Some(' '),
+            c if c.is_control() || matches!(c, '\u{fffe}' | '\u{ffff}') => None,
+            c => Some(c),
+        })
+        .collect();
+    utf8_prefix(cleaned.trim(), max_bytes).to_owned()
+}
+
+fn sanitize_multiline(value: &str, max_bytes: usize) -> String {
+    let cleaned: String = value
+        .chars()
+        .filter(|ch| {
+            matches!(ch, '\n' | '\r' | '\t')
+                || (!ch.is_control() && !matches!(ch, '\u{fffe}' | '\u{ffff}'))
+        })
+        .collect();
+    utf8_prefix(&cleaned, max_bytes).to_owned()
+}
+
+fn sanitize_opt_single_line(value: Option<String>, max_bytes: usize) -> Option<String> {
+    value
+        .map(|v| sanitize_single_line(&v, max_bytes))
+        .filter(|v| !v.is_empty())
+}
+
+fn sanitize_opt_multiline(value: Option<String>, max_bytes: usize) -> Option<String> {
+    value
+        .map(|v| sanitize_multiline(&v, max_bytes))
+        .filter(|v| !v.trim().is_empty())
+}
+
+fn valid_hex32(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    (trimmed.len() == 32 && trimmed.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| trimmed.to_ascii_lowercase())
+}
+
 fn format_record_time(create_time: i64) -> String {
     chrono::DateTime::from_timestamp(create_time, 0)
         .map(|dt| dt.format("%Y-%m-%d %H:%M:%S").to_string())
@@ -449,7 +490,11 @@ fn extract_nested_recordinfo(app: roxmltree::Node<'_, '_>, source_xml: &str) -> 
     let inner = xml_text(recorditem)?;
     let doc = parse_xml_bounded(&inner, MAX_FORWARD_APP_MSG_XML_BYTES)?;
     let root = doc.root_element();
-    (root.has_tag_name("recordinfo") && root.tag_name().namespace().is_none()).then_some(inner)
+    if root.has_tag_name("recordinfo") && root.tag_name().namespace().is_none() {
+        inner.get(root.range()).map(str::to_owned)
+    } else {
+        None
+    }
 }
 
 fn app_session_summary(subtype: u32, title: Option<&str>) -> String {
@@ -642,7 +687,7 @@ fn build_result(
     .to_owned();
 
     let profile_projection = if accepted == 0 {
-        if failed > 0 || cancelled > 0 {
+        if failed > 0 || cancelled > 0 || needs_review > 0 {
             "not_applicable"
         } else {
             "pending"
@@ -708,9 +753,18 @@ fn build_combine_data_item(
         .or_else(|| (msg.outgoing == Some(true)).then_some(own_username))
         .or(peer)
         .unwrap_or(own_username);
-    let source_name = contact_display_name(reader, sender_id);
+    let source_name = {
+        let cleaned = sanitize_single_line(&contact_display_name(reader, sender_id), 512);
+        if cleaned.is_empty() {
+            sanitize_single_line(sender_id, 256)
+        } else {
+            cleaned
+        }
+    };
     let source_time = format_record_time(msg.create_time);
-    let real_chat_name = peer.filter(|p| is_group_chat(p)).map(str::to_owned);
+    let real_chat_name = peer
+        .filter(|p| is_group_chat(p) && valid_chat_id(p))
+        .map(str::to_owned);
     let raw_content = msg.content.text.as_deref().unwrap_or("");
     let content = strip_group_sender_prefix(peer, msg.sender.as_deref(), raw_content);
 
@@ -718,21 +772,22 @@ fn build_combine_data_item(
         data_id: data_id_for(op_id, index),
         source_name: source_name.clone(),
         source_time,
-        from_user: Some(sender_id.to_owned()),
+        from_user: valid_chat_id(sender_id).then(|| sender_id.to_owned()),
         real_chat_name,
-        src_msg_local_id: Some(msg.id.local_id.clone()),
+        src_msg_local_id: sanitize_opt_single_line(Some(msg.id.local_id.clone()), 64),
         src_msg_create_time: u64::try_from(msg.create_time.max(0)).unwrap_or(0),
-        from_new_msg_id: msg.server_message_id.clone(),
+        from_new_msg_id: sanitize_opt_single_line(msg.server_message_id.clone(), 64),
         ..Default::default()
     };
 
     let preview: String;
     match msg.message_type {
         1 => {
-            ensure!(!content.is_empty(), "unsupported_forward_message_type");
+            let text = sanitize_multiline(content, 64 * 1024);
+            ensure!(!text.is_empty(), "unsupported_forward_message_type");
             item.datatype = 1;
-            item.data_desc = Some(content.to_owned());
-            preview = utf8_prefix(content, 120).replace('\n', " ");
+            item.data_desc = Some(text.clone());
+            preview = sanitize_single_line(&text, 120);
         }
         3 => {
             item.datatype = 2;
@@ -740,24 +795,24 @@ fn build_combine_data_item(
             item.cdn_encry_ver = Some(1);
             if let Some(doc) = parse_xml_bounded(content.trim(), 256 * 1024) {
                 if let Some(img) = xml_child(doc.root_element(), "img") {
-                    item.cdn_data_url = img
-                        .attribute("cdnmidimgurl")
-                        .or_else(|| img.attribute("cdnbigimgurl"))
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_owned);
-                    item.cdn_data_key = img
-                        .attribute("aeskey")
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_owned);
-                    item.cdn_thumb_url = img
-                        .attribute("cdnthumburl")
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_owned);
-                    item.cdn_thumb_key = img
-                        .attribute("cdnthumbaeskey")
-                        .or_else(|| img.attribute("aeskey"))
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_owned);
+                    item.cdn_data_url = sanitize_opt_single_line(
+                        img.attribute("cdnmidimgurl")
+                            .or_else(|| img.attribute("cdnbigimgurl"))
+                            .map(str::to_owned),
+                        8192,
+                    );
+                    item.cdn_data_key =
+                        sanitize_opt_single_line(img.attribute("aeskey").map(str::to_owned), 128);
+                    item.cdn_thumb_url = sanitize_opt_single_line(
+                        img.attribute("cdnthumburl").map(str::to_owned),
+                        8192,
+                    );
+                    item.cdn_thumb_key = sanitize_opt_single_line(
+                        img.attribute("cdnthumbaeskey")
+                            .or_else(|| img.attribute("aeskey"))
+                            .map(str::to_owned),
+                        128,
+                    );
                     item.data_size = img
                         .attribute("length")
                         .or_else(|| img.attribute("hdlength"))
@@ -765,12 +820,13 @@ fn build_combine_data_item(
                     item.thumb_size = img
                         .attribute("cdnthumblength")
                         .and_then(|v| v.parse::<u64>().ok());
-                    item.full_md5 = img
-                        .attribute("md5")
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_owned);
+                    item.full_md5 = img.attribute("md5").and_then(valid_hex32);
                 }
             }
+            ensure!(
+                item.cdn_data_url.is_some() || item.cdn_thumb_url.is_some(),
+                "unsupported_combine_message_type"
+            );
             preview = "[Image]".into();
         }
         42 | 67 => {
@@ -782,23 +838,23 @@ fn build_combine_data_item(
             item.cdn_encry_ver = Some(1);
             if let Some(doc) = parse_xml_bounded(content.trim(), 256 * 1024) {
                 if let Some(video) = xml_child(doc.root_element(), "videomsg") {
-                    item.cdn_data_url = video
-                        .attribute("cdnvideourl")
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_owned);
-                    item.cdn_data_key = video
-                        .attribute("aeskey")
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_owned);
-                    item.cdn_thumb_url = video
-                        .attribute("cdnthumburl")
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_owned);
-                    item.cdn_thumb_key = video
-                        .attribute("cdnthumbaeskey")
-                        .or_else(|| video.attribute("aeskey"))
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_owned);
+                    item.cdn_data_url = sanitize_opt_single_line(
+                        video.attribute("cdnvideourl").map(str::to_owned),
+                        8192,
+                    );
+                    item.cdn_data_key =
+                        sanitize_opt_single_line(video.attribute("aeskey").map(str::to_owned), 128);
+                    item.cdn_thumb_url = sanitize_opt_single_line(
+                        video.attribute("cdnthumburl").map(str::to_owned),
+                        8192,
+                    );
+                    item.cdn_thumb_key = sanitize_opt_single_line(
+                        video
+                            .attribute("cdnthumbaeskey")
+                            .or_else(|| video.attribute("aeskey"))
+                            .map(str::to_owned),
+                        128,
+                    );
                     item.data_size = video
                         .attribute("length")
                         .and_then(|v| v.parse::<u64>().ok());
@@ -808,12 +864,13 @@ fn build_combine_data_item(
                     item.duration = video
                         .attribute("playlength")
                         .and_then(|v| v.parse::<u32>().ok());
-                    item.full_md5 = video
-                        .attribute("md5")
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_owned);
+                    item.full_md5 = video.attribute("md5").and_then(valid_hex32);
                 }
             }
+            ensure!(
+                item.cdn_data_url.is_some() || item.cdn_thumb_url.is_some(),
+                "unsupported_combine_message_type"
+            );
             preview = "[Video]".into();
         }
         47 => {
@@ -825,38 +882,37 @@ fn build_combine_data_item(
             item.data_desc = Some("[Sticker]".into());
             if let Some(doc) = parse_xml_bounded(content.trim(), 128 * 1024) {
                 if let Some(emoji) = xml_child(doc.root_element(), "emoji") {
-                    item.full_md5 = emoji
-                        .attribute("md5")
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_owned);
-                    item.cdn_data_url = emoji
-                        .attribute("cdnurl")
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_owned);
-                    item.cdn_data_key = emoji
-                        .attribute("aeskey")
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_owned);
+                    item.full_md5 = emoji.attribute("md5").and_then(valid_hex32);
+                    item.cdn_data_url = sanitize_opt_single_line(
+                        emoji.attribute("cdnurl").map(str::to_owned),
+                        8192,
+                    );
+                    item.cdn_data_key =
+                        sanitize_opt_single_line(emoji.attribute("aeskey").map(str::to_owned), 128);
                     item.data_size = emoji.attribute("len").and_then(|v| v.parse::<u64>().ok());
                 }
             }
+            ensure!(
+                item.full_md5.is_some() || item.cdn_data_url.is_some(),
+                "unsupported_combine_message_type"
+            );
             preview = "[Sticker]".into();
         }
         48 => {
             let loc = crate::locations::parse(content.trim())
                 .context("unsupported_forward_message_type")?;
             item.datatype = 6;
-            item.data_title = loc.name.clone();
-            item.data_desc = loc.address.clone();
+            item.data_title = sanitize_opt_multiline(loc.name.clone(), 16 * 1024);
+            item.data_desc = sanitize_opt_multiline(loc.address.clone(), 64 * 1024);
             item.location = Some(RecordLocationItem {
                 lng: loc.longitude.to_string(),
                 lat: loc.latitude.to_string(),
                 scale: loc.scale,
-                label: loc.address.clone(),
-                poiname: loc.name.clone(),
-                poiid: loc.poi_id.clone(),
+                label: sanitize_opt_single_line(loc.address.clone(), 4096),
+                poiname: sanitize_opt_single_line(loc.name.clone(), 4096),
+                poiid: sanitize_opt_single_line(loc.poi_id.clone(), 1024),
             });
-            preview = location_session_summary(&loc);
+            preview = sanitize_single_line(&location_session_summary(&loc), 120);
         }
         49 => {
             let trimmed = content.trim();
@@ -885,15 +941,15 @@ fn build_combine_data_item(
                 .is_some_and(|v| matches!(v.as_str(), "1" | "true" | "TRUE"));
             ensure!(!disabled, "forward_disabled");
 
-            let title = xml_field(app, "title");
-            let des = xml_field(app, "des");
-            let url = xml_field(app, "url");
+            let title = sanitize_opt_multiline(xml_field(app, "title"), 16 * 1024);
+            let des = sanitize_opt_multiline(xml_field(app, "des"), 64 * 1024);
+            let url = sanitize_opt_single_line(xml_field(app, "url"), 8192);
             match subtype {
                 1 => {
                     let body = title.or(des).context("unsupported_forward_message_type")?;
                     item.datatype = 1;
                     item.data_desc = Some(body.clone());
-                    preview = utf8_prefix(&body, 120).replace('\n', " ");
+                    preview = sanitize_single_line(&body, 120);
                 }
                 57 => {
                     let body = title.context("unsupported_forward_message_type")?;
@@ -901,25 +957,32 @@ fn build_combine_data_item(
                     item.data_desc = Some(body.clone());
                     if let Some(refer) = xml_child(app, "refermsg") {
                         if let (Some(svrid), Some(msg_type)) = (
-                            xml_field(refer, "svrid"),
+                            sanitize_opt_single_line(xml_field(refer, "svrid"), 64),
                             xml_field(refer, "type").and_then(|v| v.parse::<i32>().ok()),
                         ) {
                             item.refer_msg = Some(RecordReferMsgItem {
-                                content: xml_field(refer, "content").unwrap_or_default(),
+                                content: sanitize_multiline(
+                                    &xml_field(refer, "content").unwrap_or_default(),
+                                    4096,
+                                ),
                                 svrid,
-                                display_name: xml_field(refer, "displayname").unwrap_or_default(),
+                                display_name: sanitize_single_line(
+                                    &xml_field(refer, "displayname").unwrap_or_default(),
+                                    256,
+                                ),
                                 msg_type,
                             });
                         }
                     }
-                    preview = utf8_prefix(&body, 120).replace('\n', " ");
+                    preview = sanitize_single_line(&body, 120);
                 }
                 3 => {
                     item.datatype = 7;
                     item.data_title = title.clone();
                     item.data_desc = des;
                     item.link = url;
-                    preview = app_session_summary(subtype, title.as_deref());
+                    preview =
+                        sanitize_single_line(&app_session_summary(subtype, title.as_deref()), 120);
                 }
                 4 | 5 => {
                     item.datatype = 5;
@@ -931,28 +994,63 @@ fn build_combine_data_item(
                             page_title: title.clone().unwrap_or_default(),
                             page_desc: des.unwrap_or_default(),
                             clean_url,
-                            page_thumb_url: xml_field(app, "thumburl"),
+                            page_thumb_url: sanitize_opt_single_line(
+                                xml_field(app, "thumburl"),
+                                8192,
+                            ),
                         });
                     }
-                    preview = app_session_summary(subtype, title.as_deref());
+                    preview =
+                        sanitize_single_line(&app_session_summary(subtype, title.as_deref()), 120);
                 }
                 6 => {
                     item.datatype = 8;
                     item.data_title = title.clone();
                     item.cdn_encry_ver = Some(1);
                     if let Some(attach) = xml_child(app, "appattach") {
-                        item.data_fmt = xml_field(attach, "fileext");
-                        item.cdn_data_url = xml_field(attach, "cdnattachurl");
-                        item.cdn_data_key = xml_field(attach, "aeskey");
+                        item.data_fmt = sanitize_opt_single_line(xml_field(attach, "fileext"), 64);
+                        item.cdn_data_url =
+                            sanitize_opt_single_line(xml_field(attach, "cdnattachurl"), 8192);
+                        item.cdn_data_key =
+                            sanitize_opt_single_line(xml_field(attach, "aeskey"), 128);
                         item.data_size =
                             xml_field(attach, "totallen").and_then(|v| v.parse::<u64>().ok());
                     }
-                    item.full_md5 = xml_field(app, "md5");
-                    preview = app_session_summary(subtype, title.as_deref());
+                    item.full_md5 = xml_field(app, "md5").and_then(|v| valid_hex32(&v));
+                    ensure!(
+                        item.cdn_data_url.is_some() || item.cdn_thumb_url.is_some(),
+                        "unsupported_combine_message_type"
+                    );
+                    preview =
+                        sanitize_single_line(&app_session_summary(subtype, title.as_deref()), 120);
                 }
                 8 => {
                     item.datatype = 37;
                     item.data_desc = Some("[Sticker]".into());
+                    if let Some(attach) = xml_child(app, "appattach") {
+                        item.cdn_data_url =
+                            sanitize_opt_single_line(xml_field(attach, "cdnattachurl"), 8192);
+                        item.cdn_data_key =
+                            sanitize_opt_single_line(xml_field(attach, "aeskey"), 128);
+                        item.cdn_thumb_url =
+                            sanitize_opt_single_line(xml_field(attach, "cdnthumburl"), 8192);
+                        item.cdn_thumb_key = sanitize_opt_single_line(
+                            xml_field(attach, "cdnthumbaeskey")
+                                .or_else(|| xml_field(attach, "aeskey")),
+                            128,
+                        );
+                        item.data_size =
+                            xml_field(attach, "totallen").and_then(|v| v.parse::<u64>().ok());
+                        item.full_md5 =
+                            xml_field(attach, "emoticonmd5").and_then(|v| valid_hex32(&v));
+                    }
+                    if item.full_md5.is_none() {
+                        item.full_md5 = xml_field(app, "md5").and_then(|v| valid_hex32(&v));
+                    }
+                    ensure!(
+                        item.full_md5.is_some() || item.cdn_data_url.is_some(),
+                        "unsupported_combine_message_type"
+                    );
                     preview = "[Sticker]".into();
                 }
                 19 => {
@@ -1023,6 +1121,7 @@ fn build_combine_data_item(
         _ => bail!("unsupported_forward_message_type"),
     }
 
+    let preview = sanitize_single_line(&preview, 120);
     Ok((item, format!("{source_name}: {preview}")))
 }
 
@@ -1043,6 +1142,19 @@ impl Core {
         key: &str,
         request: MessageForwardRequest,
     ) -> Result<Operation> {
+        self.forward_messages_with_scope(account, key, request, true)
+            .await
+    }
+
+    /// Admit and execute a unified message-forward operation while enforcing whether the
+    /// caller holds `media` scope for downloading and forwarding attachments or stickers.
+    pub async fn forward_messages_with_scope(
+        self: &Arc<Self>,
+        account: &str,
+        key: &str,
+        request: MessageForwardRequest,
+        allow_media: bool,
+    ) -> Result<Operation> {
         ensure!(!self.stopping.load(Ordering::Acquire), "service_stopping");
         request.validate()?;
         ensure!(
@@ -1055,7 +1167,7 @@ impl Core {
         let key_owned = key.to_owned();
         let (op, created) = blocking(move || {
             let _guard = guard;
-            core.admit_forward(&account_owned, &key_owned, request)
+            core.admit_forward(&account_owned, &key_owned, request, allow_media)
         })
         .await?;
         if created {
@@ -1142,6 +1254,7 @@ impl Core {
         account: &str,
         key: &str,
         request: MessageForwardRequest,
+        allow_media: bool,
     ) -> Result<(Operation, bool)> {
         let hash = digest(&serde_json::to_vec(&request)?);
         // Replay check BEFORE auth/profile reads so an already admitted key stays idempotent
@@ -1317,6 +1430,14 @@ impl Core {
                                 allowed_forward_app_subtype(subtype),
                                 "unsupported_forward_message_type"
                             );
+                            let disabled = xml_child(app, "disableforward")
+                                .or_else(|| {
+                                    xml_child(app, "weappinfo")
+                                        .and_then(|w| xml_child(w, "disableforward"))
+                                })
+                                .and_then(xml_text)
+                                .is_some_and(|v| matches!(v.as_str(), "1" | "true" | "TRUE"));
+                            ensure!(!disabled, "forward_disabled");
                             match subtype {
                                 57 => {
                                     let reply_text = xml_field(app, "title")
@@ -1393,7 +1514,7 @@ impl Core {
                     record_items.push(item);
                 }
                 let is_chatroom = resolved_source_thread.as_deref().is_some_and(is_group_chat);
-                let title = if let Some(override_title) = &request.title {
+                let raw_title = if let Some(override_title) = &request.title {
                     override_title.trim().to_owned()
                 } else if is_chatroom {
                     "Chat History for Group Chats".into()
@@ -1404,7 +1525,15 @@ impl Core {
                 } else {
                     "Chat History".into()
                 };
-                let description = utf8_prefix(&preview_lines.join("\n"), 2000).to_owned();
+                let title = {
+                    let cleaned = sanitize_single_line(&raw_title, MAX_TITLE_BYTES);
+                    if cleaned.is_empty() {
+                        "Chat History".into()
+                    } else {
+                        cleaned
+                    }
+                };
+                let description = sanitize_multiline(&preview_lines.join("\n"), 2000);
                 let payload = CombineRecordPayload {
                     title: title.clone(),
                     description,
@@ -1445,6 +1574,17 @@ impl Core {
                     client_id_num: client_num,
                 },
             });
+        }
+
+        if !allow_media
+            && steps.iter().any(|s| {
+                matches!(
+                    s.payload,
+                    ForwardStepPayload::Media { .. } | ForwardStepPayload::Sticker { .. }
+                )
+            })
+        {
+            bail!("forbidden");
         }
 
         let receipts = ForwardReceipts {
@@ -1549,7 +1689,7 @@ impl Core {
             &purpose(id, "receipts"),
             &serde_json::to_vec(&receipts)?,
         )?;
-        let _ = self.store.update_forward_receipts(account, id, &sealed);
+        self.store.update_forward_receipts(account, id, &sealed)?;
         let result = build_result(
             &plan,
             &receipts,
@@ -1563,7 +1703,43 @@ impl Core {
             .advance_message_forward(&op, phase, record.step)?;
         Ok(op)
     }
+}
 
+fn pick_forward_cached_asset(assets: &[crate::MediaAsset]) -> Option<crate::MediaAsset> {
+    let preferred = [
+        MediaVariant::Original,
+        MediaVariant::Standard,
+        MediaVariant::Normal,
+        MediaVariant::Best,
+    ];
+    for variant in preferred {
+        if let Some(asset) = assets
+            .iter()
+            .find(|a| a.state == "available" && a.variant == variant)
+        {
+            return Some(asset.clone());
+        }
+    }
+    None
+}
+
+fn pick_forward_download_candidates(assets: &[crate::MediaAsset]) -> Vec<crate::MediaAsset> {
+    let mut out = Vec::new();
+    for variant in [
+        MediaVariant::Original,
+        MediaVariant::Standard,
+        MediaVariant::Normal,
+    ] {
+        for asset in assets.iter().filter(|a| {
+            a.variant == variant && !matches!(a.state.as_str(), "expired" | "unsupported")
+        }) {
+            out.push(asset.clone());
+        }
+    }
+    out
+}
+
+impl Core {
     async fn resolve_source_media_asset(
         self: &Arc<Self>,
         account: &str,
@@ -1577,46 +1753,59 @@ impl Core {
             let msg_id = source_message_id.to_owned();
             blocking(move || core.media_assets(&account, &msg_id)).await?
         };
-        let preferred = [
-            MediaVariant::Original,
-            MediaVariant::Standard,
-            MediaVariant::Normal,
-            MediaVariant::Best,
-        ];
-        for variant in preferred {
-            if let Some(asset) = assets
-                .iter()
-                .find(|a| a.state == "available" && a.variant == variant)
-            {
-                return Ok(asset.clone());
+        if let Some(cached) = pick_forward_cached_asset(&assets) {
+            return Ok(cached);
+        }
+        // Otherwise trigger a download of an explicit non-thumbnail variant so a cached
+        // thumbnail never short-circuits `MediaVariant::Best`.
+        let candidates = pick_forward_download_candidates(&assets);
+        ensure!(!candidates.is_empty(), "forward_media_unavailable");
+        for candidate in candidates {
+            if cancel.load(Ordering::SeqCst) {
+                bail!("cancelled");
+            }
+            let guard = self.lock_account(account).await?;
+            let job = {
+                let core = self.clone();
+                let account = account.to_owned();
+                let msg_id = source_message_id.to_owned();
+                let candidate_id = candidate.id.clone();
+                let candidate_variant = candidate.variant;
+                blocking(move || {
+                    let _guard = guard;
+                    core.start_media_transfer(
+                        &account,
+                        MediaTransferRequest {
+                            message_id: msg_id,
+                            asset_id: Some(candidate_id),
+                            quality: candidate_variant,
+                        },
+                    )
+                })
+                .await
+            };
+            let Ok(job) = job else {
+                continue;
+            };
+            let job = self.wait_media_job(account, &job.id, cancel).await?;
+            if job.state == "cancelled" || cancel.load(Ordering::SeqCst) {
+                bail!("cancelled");
+            }
+            if job.state != "available" {
+                continue;
+            }
+            let Some(asset_id) = job.asset_id else {
+                continue;
+            };
+            let core = self.clone();
+            let account_s = account.to_owned();
+            if let Ok(asset) = blocking(move || core.media_asset(&account_s, &asset_id)).await {
+                if asset.variant != MediaVariant::Thumbnail {
+                    return Ok(asset);
+                }
             }
         }
-        // Otherwise trigger a download through the verified media transfer pipeline.
-        let job = {
-            let core = self.clone();
-            let account = account.to_owned();
-            let msg_id = source_message_id.to_owned();
-            blocking(move || {
-                core.start_media_transfer(
-                    &account,
-                    MediaTransferRequest {
-                        message_id: msg_id,
-                        asset_id: None,
-                        quality: MediaVariant::Best,
-                    },
-                )
-            })
-            .await
-            .map_err(|_| anyhow::anyhow!("forward_media_unavailable"))?
-        };
-        let job = self.wait_media_job(account, &job.id, cancel).await?;
-        ensure!(job.state == "available", "forward_media_unavailable");
-        let asset_id = job.asset_id.context("forward_media_unavailable")?;
-        let core = self.clone();
-        let account = account.to_owned();
-        blocking(move || core.media_asset(&account, &asset_id))
-            .await
-            .map_err(|_| anyhow::anyhow!("forward_media_unavailable"))
+        bail!("forward_media_unavailable")
     }
 
     async fn wait_media_job(
@@ -1717,17 +1906,27 @@ impl Core {
                         .await
                     {
                         Ok(asset) => asset,
-                        Err(_) => {
-                            receipts.items[idx].state = "failed".into();
-                            receipts.items[idx].error_code =
-                                Some("forward_media_unavailable".into());
-                            for rest in receipts.items.iter_mut().skip(idx + 1) {
-                                if rest.state == "queued" {
-                                    rest.state = "cancelled".into();
+                        Err(err) => {
+                            if cancel.load(Ordering::SeqCst) || err.to_string() == "cancelled" {
+                                for item in receipts.items.iter_mut().skip(idx) {
+                                    if item.state == "queued" {
+                                        item.state = "cancelled".into();
+                                    }
                                 }
+                                overall_code = Some("cancelled".into());
+                                stop_state = Some("cancelled");
+                            } else {
+                                receipts.items[idx].state = "failed".into();
+                                receipts.items[idx].error_code =
+                                    Some("forward_media_unavailable".into());
+                                for rest in receipts.items.iter_mut().skip(idx + 1) {
+                                    if rest.state == "queued" {
+                                        rest.state = "cancelled".into();
+                                    }
+                                }
+                                overall_code = Some("forward_media_unavailable".into());
+                                stop_state = Some("failed");
                             }
-                            overall_code = Some("forward_media_unavailable".into());
-                            stop_state = Some("failed");
                             break;
                         }
                     };
@@ -1744,6 +1943,7 @@ impl Core {
                     let core = self.clone();
                     let account_s = account.to_owned();
                     let asset_id = asset.id.clone();
+                    let media_kind = *kind;
                     let fallback_name = match kind {
                         MediaKind::Image => "forwarded-image.jpg",
                         MediaKind::Video => "forwarded-video.mp4",
@@ -1767,12 +1967,39 @@ impl Core {
                     let source = blocking(move || -> Result<String> {
                         let mut stream =
                             core.media_content_stream(&account_s, &asset_id, |_, _| None)?;
-                        let uploaded = core.upload_source_stream(
-                            &account_s,
-                            &desired_name,
-                            &stream.content_type,
-                            &mut stream.body,
-                        )?;
+                        let uploaded = if media_kind == MediaKind::Image
+                            && stream.content_type == "image/x-wxgf"
+                        {
+                            use std::io::Read;
+                            let mut raw = Vec::new();
+                            stream
+                                .body
+                                .take(crate::MAX_ORDINARY_SOURCE_BYTES as u64 + 1)
+                                .read_to_end(&mut raw)?;
+                            ensure!(
+                                raw.len() <= crate::MAX_ORDINARY_SOURCE_BYTES,
+                                "forward_media_unavailable"
+                            );
+                            let decoded = wechat_media::wxgf_preview(&raw)?;
+                            let upload_name = match decoded.inspection.content_type.as_str() {
+                                "image/png" => "forwarded-image.png",
+                                "image/gif" => "forwarded-image.gif",
+                                _ => "forwarded-image.jpg",
+                            };
+                            core.upload_source(
+                                &account_s,
+                                upload_name,
+                                &decoded.inspection.content_type,
+                                &decoded.bytes,
+                            )?
+                        } else {
+                            core.upload_source_stream(
+                                &account_s,
+                                &desired_name,
+                                &stream.content_type,
+                                &mut stream.body,
+                            )?
+                        };
                         Ok(uploaded.id)
                     })
                     .await;
@@ -1799,6 +2026,79 @@ impl Core {
                         .await
                     {
                         Ok(asset) => asset,
+                        Err(err) => {
+                            if cancel.load(Ordering::SeqCst) || err.to_string() == "cancelled" {
+                                for item in receipts.items.iter_mut().skip(idx) {
+                                    if item.state == "queued" {
+                                        item.state = "cancelled".into();
+                                    }
+                                }
+                                overall_code = Some("cancelled".into());
+                                stop_state = Some("cancelled");
+                            } else {
+                                receipts.items[idx].state = "failed".into();
+                                receipts.items[idx].error_code =
+                                    Some("forward_media_unavailable".into());
+                                for rest in receipts.items.iter_mut().skip(idx + 1) {
+                                    if rest.state == "queued" {
+                                        rest.state = "cancelled".into();
+                                    }
+                                }
+                                overall_code = Some("forward_media_unavailable".into());
+                                stop_state = Some("failed");
+                            }
+                            break;
+                        }
+                    };
+                    if cancel.load(Ordering::SeqCst) {
+                        for item in receipts.items.iter_mut().skip(idx) {
+                            if item.state == "queued" {
+                                item.state = "cancelled".into();
+                            }
+                        }
+                        overall_code = Some("cancelled".into());
+                        stop_state = Some("cancelled");
+                        break;
+                    }
+                    let uploaded_source_id = {
+                        let core = self.clone();
+                        let account_s = account.to_owned();
+                        let asset_id = asset.id.clone();
+                        blocking(move || -> Result<String> {
+                            let mut stream =
+                                core.media_content_stream(&account_s, &asset_id, |_, _| None)?;
+                            let uploaded = if stream.content_type == "image/x-wxgf" {
+                                use std::io::Read;
+                                let mut raw = Vec::new();
+                                stream
+                                    .body
+                                    .take(crate::MAX_STICKER_IMAGE_SOURCE_BYTES as u64 + 1)
+                                    .read_to_end(&mut raw)?;
+                                ensure!(
+                                    raw.len() <= crate::MAX_STICKER_IMAGE_SOURCE_BYTES,
+                                    "forward_media_unavailable"
+                                );
+                                let decoded = wechat_media::wxgf_preview(&raw)?;
+                                core.upload_source(
+                                    &account_s,
+                                    "forwarded-sticker.jpg",
+                                    &decoded.inspection.content_type,
+                                    &decoded.bytes,
+                                )?
+                            } else {
+                                core.upload_source_stream(
+                                    &account_s,
+                                    "forwarded-sticker.gif",
+                                    &stream.content_type,
+                                    &mut stream.body,
+                                )?
+                            };
+                            Ok(uploaded.id)
+                        })
+                        .await
+                    };
+                    let uploaded_source_id = match uploaded_source_id {
+                        Ok(source_id) => source_id,
                         Err(_) => {
                             receipts.items[idx].state = "failed".into();
                             receipts.items[idx].error_code =
@@ -1813,48 +2113,36 @@ impl Core {
                             break;
                         }
                     };
-                    let core = self.clone();
-                    let account_s = account.to_owned();
-                    let asset_id = asset.id.clone();
-                    let prep_key = format!("__fwdprep:{id}:{idx}");
-                    let prep_job = blocking(move || -> Result<crate::MediaJob> {
-                        let mut stream =
-                            core.media_content_stream(&account_s, &asset_id, |_, _| None)?;
-                        let uploaded = if stream.content_type == "image/x-wxgf" {
-                            use std::io::Read;
-                            let mut raw = Vec::new();
-                            stream
-                                .body
-                                .take(crate::MAX_STICKER_IMAGE_SOURCE_BYTES as u64 + 1)
-                                .read_to_end(&mut raw)?;
-                            let decoded = wechat_media::wxgf_preview(&raw)?;
-                            core.upload_source(
+                    let prep_job = {
+                        let guard = self.lock_account(account).await?;
+                        let core = self.clone();
+                        let account_s = account.to_owned();
+                        let prep_key = format!("__fwdprep:{id}:{idx}");
+                        let source_id_for_cleanup = uploaded_source_id.clone();
+                        blocking(move || -> Result<crate::MediaJob> {
+                            let _guard = guard;
+                            match core.prepare_sticker(
                                 &account_s,
-                                "forwarded-sticker.jpg",
-                                &decoded.inspection.content_type,
-                                &decoded.bytes,
-                            )?
-                        } else {
-                            core.upload_source_stream(
-                                &account_s,
-                                "forwarded-sticker.gif",
-                                &stream.content_type,
-                                &mut stream.body,
-                            )?
-                        };
-                        core.prepare_sticker(
-                            &account_s,
-                            &prep_key,
-                            StickerPreparationRequest {
-                                source_id: uploaded.id,
-                                fit: true,
-                                max_edge: None,
-                                fps: None,
-                                trim: None,
-                            },
-                        )
-                    })
-                    .await;
+                                &prep_key,
+                                StickerPreparationRequest {
+                                    source_id: uploaded_source_id,
+                                    fit: true,
+                                    max_edge: None,
+                                    fps: None,
+                                    trim: None,
+                                },
+                            ) {
+                                Ok(job) => Ok(job),
+                                Err(err) => {
+                                    let _ = core
+                                        .store
+                                        .delete_media_source(&account_s, &source_id_for_cleanup);
+                                    Err(err)
+                                }
+                            }
+                        })
+                        .await
+                    };
                     let prep_job = match prep_job {
                         Ok(job) => self.wait_media_job(account, &job.id, &cancel).await?,
                         Err(_) => {
@@ -1872,15 +2160,26 @@ impl Core {
                         }
                     };
                     if prep_job.state != "available" {
-                        receipts.items[idx].state = "failed".into();
-                        receipts.items[idx].error_code = Some("forward_media_unavailable".into());
-                        for rest in receipts.items.iter_mut().skip(idx + 1) {
-                            if rest.state == "queued" {
-                                rest.state = "cancelled".into();
+                        if prep_job.state == "cancelled" || cancel.load(Ordering::SeqCst) {
+                            for item in receipts.items.iter_mut().skip(idx) {
+                                if item.state == "queued" {
+                                    item.state = "cancelled".into();
+                                }
                             }
+                            overall_code = Some("cancelled".into());
+                            stop_state = Some("cancelled");
+                        } else {
+                            receipts.items[idx].state = "failed".into();
+                            receipts.items[idx].error_code =
+                                Some("forward_media_unavailable".into());
+                            for rest in receipts.items.iter_mut().skip(idx + 1) {
+                                if rest.state == "queued" {
+                                    rest.state = "cancelled".into();
+                                }
+                            }
+                            overall_code = Some("forward_media_unavailable".into());
+                            stop_state = Some("failed");
                         }
-                        overall_code = Some("forward_media_unavailable".into());
-                        stop_state = Some("failed");
                         break;
                     }
                     Some((String::new(), Some(prep_job.id)))
@@ -1929,6 +2228,14 @@ impl Core {
             let began = match fenced {
                 Ok(began) => began,
                 Err(error) => {
+                    if let Some((source_id, _)) = prepared_source.filter(|(s, _)| !s.is_empty()) {
+                        let core = self.clone();
+                        let account_s = account.to_owned();
+                        let _ = blocking(move || {
+                            core.store.delete_media_source(&account_s, &source_id)
+                        })
+                        .await;
+                    }
                     let code = error.to_string();
                     receipts.items[idx].state = "failed".into();
                     receipts.items[idx].error_code = Some(code.clone());
@@ -1943,6 +2250,13 @@ impl Core {
                 }
             };
             if !began {
+                if let Some((source_id, _)) = prepared_source.filter(|(s, _)| !s.is_empty()) {
+                    let core = self.clone();
+                    let account_s = account.to_owned();
+                    let _ =
+                        blocking(move || core.store.delete_media_source(&account_s, &source_id))
+                            .await;
+                }
                 return Ok(());
             }
 
@@ -1954,10 +2268,13 @@ impl Core {
                     let destination = plan.request.destination.clone();
                     let media_kind = *kind;
                     let job = {
+                        let guard = self.lock_account(account).await?;
                         let core = self.clone();
                         let account_s = account.to_owned();
+                        let source_id_for_cleanup = source_id.clone();
                         blocking(move || {
-                            core.send_media(
+                            let _guard = guard;
+                            match core.send_media(
                                 &account_s,
                                 &send_key,
                                 MediaSendRequest {
@@ -1971,7 +2288,18 @@ impl Core {
                                     video_quality: None,
                                     image_quality: None,
                                 },
-                            )
+                            ) {
+                                Ok(job) => Ok(job),
+                                Err(err) => {
+                                    if !source_id_for_cleanup.is_empty() {
+                                        let _ = core.store.delete_media_source(
+                                            &account_s,
+                                            &source_id_for_cleanup,
+                                        );
+                                    }
+                                    Err(err)
+                                }
+                            }
                         })
                         .await
                     };
@@ -2043,9 +2371,11 @@ impl Core {
                     let send_key = format!("__fwd:{id}:{idx}");
                     let destination = plan.request.destination.clone();
                     let job = {
+                        let guard = self.lock_account(account).await?;
                         let core = self.clone();
                         let account_s = account.to_owned();
                         blocking(move || {
+                            let _guard = guard;
                             core.send_sticker(
                                 &account_s,
                                 &send_key,
@@ -2337,12 +2667,20 @@ impl Core {
                 let next_step = idx + 1;
                 if next_step < plan.steps.len() {
                     let result = build_result(&plan, &receipts, None, None);
-                    let mut op = self.store.message_forward(account, id)?.operation;
-                    op.state = "running".into();
-                    op.result = serde_json::to_value(&result)?;
-                    op.updated_at = now();
-                    self.store
-                        .advance_message_forward(&op, "queued", next_step)?;
+                    let result_json = serde_json::to_value(&result)?;
+                    let core = self.clone();
+                    let account_s = account.to_owned();
+                    let id_s = id.to_owned();
+                    blocking(move || -> Result<()> {
+                        let mut op = core.store.message_forward(&account_s, &id_s)?.operation;
+                        op.state = "running".into();
+                        op.result = result_json;
+                        op.updated_at = now();
+                        core.store
+                            .advance_message_forward(&op, "queued", next_step)?;
+                        Ok(())
+                    })
+                    .await?;
                 }
             } else {
                 // Stop on failure, cancellation, or uncertain outcome; cancel unstarted remaining steps.
@@ -2357,19 +2695,23 @@ impl Core {
                     "cancelled" => "cancelled",
                     _ => "failed",
                 });
-                let sealed = self.vault.seal(
-                    account,
-                    &purpose(id, "receipts"),
-                    &serde_json::to_vec(&receipts)?,
-                )?;
-                let _ = self.store.update_forward_receipts(account, id, &sealed);
                 break;
             }
         }
 
+        // Persist updated sealed receipts on early stop (including pre-submission breaks)
+        // before finalizing the operation state so local repair never sees stale `queued` items.
+        let sealed_on_stop = if stop_state.is_some() {
+            Some(self.vault.seal(
+                account,
+                &purpose(id, "receipts"),
+                &serde_json::to_vec(&receipts)?,
+            )?)
+        } else {
+            None
+        };
+
         // Finalize operation state.
-        let current = self.store.message_forward(account, id)?;
-        let mut op = current.operation;
         let final_result = build_result(&plan, &receipts, overall_code, None);
         let (final_phase, final_state) = match stop_state {
             Some("needs_review") => ("needs_review", "needs_review"),
@@ -2383,11 +2725,26 @@ impl Core {
                 }
             }
         };
-        op.state = final_state.into();
-        op.result = serde_json::to_value(&final_result)?;
-        op.updated_at = now();
-        self.store
-            .advance_message_forward(&op, final_phase, current.step)?;
+        let final_result_json = serde_json::to_value(&final_result)?;
+        let core = self.clone();
+        let account_s = account.to_owned();
+        let id_s = id.to_owned();
+        blocking(move || -> Result<()> {
+            if let Some(sealed) = sealed_on_stop {
+                let _ = core
+                    .store
+                    .update_forward_receipts(&account_s, &id_s, &sealed);
+            }
+            let current = core.store.message_forward(&account_s, &id_s)?;
+            let mut op = current.operation;
+            op.state = final_state.into();
+            op.result = final_result_json;
+            op.updated_at = now();
+            core.store
+                .advance_message_forward(&op, final_phase, current.step)?;
+            Ok(())
+        })
+        .await?;
         Ok(())
     }
 
@@ -2474,6 +2831,35 @@ impl Core {
                 continue;
             };
             let mut changed = false;
+            // Reconcile unsealed step states (`queued`/`submitting`) from `operations.result_json`
+            // so startup recovery updates (`needs_review`/`cancelled`/`failed`) are never reverted
+            // when re-running local projection repair, while preserving any sealed reply receipt.
+            if let Some(op_items) = record
+                .operation
+                .result
+                .get("items")
+                .and_then(|v| v.as_array())
+            {
+                for (idx, item) in op_items.iter().enumerate() {
+                    if idx >= receipts.items.len() {
+                        break;
+                    }
+                    if matches!(receipts.items[idx].state.as_str(), "queued" | "submitting") {
+                        if let Some(op_state) = item.get("state").and_then(|v| v.as_str()) {
+                            if matches!(op_state, "needs_review" | "cancelled" | "failed") {
+                                receipts.items[idx].state = op_state.to_owned();
+                                if receipts.items[idx].error_code.is_none() {
+                                    receipts.items[idx].error_code = item
+                                        .get("errorCode")
+                                        .and_then(|v| v.as_str())
+                                        .map(str::to_owned);
+                                }
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+            }
             for (idx, step) in plan.steps.iter().enumerate() {
                 if receipts.items[idx].state == "accepted"
                     && receipts.items[idx].local_message_id.is_none()
@@ -2509,30 +2895,46 @@ impl Core {
                     }
                 }
             }
-            if changed {
-                let sealed = self.vault.seal(
-                    account,
-                    &purpose(&id, "receipts"),
-                    &serde_json::to_vec(&receipts)?,
-                )?;
-                let _ = self.store.update_forward_receipts(account, &id, &sealed);
-                let prior_code = record
-                    .operation
-                    .result
-                    .get("code")
-                    .and_then(|v| v.as_str())
-                    .map(str::to_owned);
-                let result = build_result(&plan, &receipts, prior_code, None);
+            let all_accepted = !receipts.items.is_empty()
+                && receipts.items.iter().all(|item| item.state == "accepted");
+            let prior_code = record
+                .operation
+                .result
+                .get("code")
+                .and_then(|v| v.as_str())
+                .map(str::to_owned);
+            let prior_projection = record
+                .operation
+                .result
+                .get("profileProjection")
+                .and_then(|v| v.as_str())
+                .map(str::to_owned);
+            let mut result = build_result(&plan, &receipts, prior_code, None);
+            let done = result.profile_projection == "complete";
+            let promote_succeeded = (record.phase == "projecting"
+                || (record.phase == "needs_review" && all_accepted))
+                && done;
+            let projection_changed =
+                prior_projection.as_deref() != Some(result.profile_projection.as_str());
+            if changed || promote_succeeded || projection_changed {
+                if changed {
+                    let sealed = self.vault.seal(
+                        account,
+                        &purpose(&id, "receipts"),
+                        &serde_json::to_vec(&receipts)?,
+                    )?;
+                    let _ = self.store.update_forward_receipts(account, &id, &sealed);
+                }
+                if promote_succeeded {
+                    result = build_result(&plan, &receipts, None, None);
+                }
                 let mut op = record.operation;
-                let done = result.profile_projection == "complete";
-                let next_phase = if record.phase == "projecting" {
-                    if done {
-                        op.state = "succeeded".into();
-                        "succeeded"
-                    } else {
-                        op.state = "running".into();
-                        "projecting"
-                    }
+                let next_phase = if promote_succeeded {
+                    op.state = "succeeded".into();
+                    "succeeded"
+                } else if record.phase == "projecting" {
+                    op.state = "running".into();
+                    "projecting"
                 } else {
                     record.phase.as_str()
                 };
@@ -2774,5 +3176,267 @@ mod tests {
         assert_eq!(done.state, "succeeded");
         assert_eq!(done.result["profileProjection"], "complete");
         assert_eq!(done.result["items"][0]["localMessageId"], "msg_projected_1");
+    }
+
+    #[test]
+    fn pick_forward_assets_skips_thumbnails_and_expired_variants() {
+        let mk = |id: &str, variant: MediaVariant, state: &str| crate::MediaAsset {
+            id: id.into(),
+            account_id: "one".into(),
+            message_id: Some("m1".into()),
+            kind: MediaKind::Image,
+            variant,
+            actual_variant: (state == "available").then_some(variant),
+            state: state.into(),
+            content_type: None,
+            byte_length: None,
+            advertised_byte_length: None,
+            auto_download_allowed: None,
+            sha256: None,
+            filename: None,
+            expires_at: None,
+            reason: None,
+            retryable: false,
+            job_id: None,
+            content_url: None,
+            animation_frames: None,
+            official_writeback: "unsupported".into(),
+            preview: None,
+        };
+
+        // Cached thumbnail alone is NEVER picked as cached or download candidate.
+        let thumb_only = vec![mk("thumb", MediaVariant::Thumbnail, "available")];
+        assert!(pick_forward_cached_asset(&thumb_only).is_none());
+        assert!(pick_forward_download_candidates(&thumb_only).is_empty());
+
+        // Cached thumbnail + expired original + pending standard -> picks pending standard.
+        let mixed = vec![
+            mk("thumb", MediaVariant::Thumbnail, "available"),
+            mk("orig", MediaVariant::Original, "expired"),
+            mk("std", MediaVariant::Standard, "pending"),
+        ];
+        assert!(pick_forward_cached_asset(&mixed).is_none());
+        let candidates = pick_forward_download_candidates(&mixed);
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].id, "std");
+        assert_eq!(candidates[0].variant, MediaVariant::Standard);
+
+        // Available original beats pending standard.
+        let cached = vec![
+            mk("thumb", MediaVariant::Thumbnail, "available"),
+            mk("std", MediaVariant::Standard, "pending"),
+            mk("orig", MediaVariant::Original, "available"),
+        ];
+        assert_eq!(pick_forward_cached_asset(&cached).unwrap().id, "orig");
+    }
+
+    #[test]
+    fn repair_message_forwards_reconciles_recovery_and_promotes_received_accepted() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Arc::new(crate::Store::open(&temp.path().join("data")).unwrap());
+        store.create_account("one").unwrap();
+        let core = Core::new(store.clone(), None).unwrap();
+
+        // Case 1: 2-step forward where step 0 was accepted (externally projected) and step 1
+        // crashed in `submitting`. Startup recovery marks step 1 `needs_review`; local repair
+        // must keep step 1 `needs_review` (never reverting it to `queued`) while finishing step 0.
+        let job_id = "media-job-partial";
+        let (mut row, _) = store
+            .create_media_job(
+                "one",
+                job_id,
+                "send:k-partial-repair",
+                &"c".repeat(64),
+                "send",
+                &serde_json::json!({
+                    "threadId": "wxid_dest",
+                    "serverMessageId": "99001",
+                    "result": {
+                        "profileProjection": "complete",
+                        "messageIds": ["msg_out_step0"]
+                    }
+                }),
+                b"sealed",
+            )
+            .unwrap();
+        row.state = "accepted".into();
+        row.phase = "completed".into();
+        store.save_media_job("one", &row).unwrap();
+
+        let plan2 = ForwardPlan {
+            request: MessageForwardRequest {
+                destination: "wxid_dest".into(),
+                message_ids: vec!["m0".into(), "m1".into()],
+                source_thread_id: Some("wxid_src".into()),
+                mode: MessageForwardMode::Separate,
+                title: None,
+                note: None,
+            },
+            resolved_source_thread: Some("wxid_src".into()),
+            own: "wxid_me".into(),
+            uin: 1,
+            authorization: [0; 32],
+            owner: core.ownership_generation.clone(),
+            epoch: None,
+            steps: vec![
+                ForwardStepPlan {
+                    index: 0,
+                    kind: "message".into(),
+                    source_message_ids: vec!["m0".into()],
+                    client_id: "c0".into(),
+                    payload: ForwardStepPayload::Media {
+                        source_message_id: "m0".into(),
+                        kind: MediaKind::Image,
+                        filename: None,
+                    },
+                },
+                ForwardStepPlan {
+                    index: 1,
+                    kind: "message".into(),
+                    source_message_ids: vec!["m1".into()],
+                    client_id: "c1".into(),
+                    payload: ForwardStepPayload::Text {
+                        text: "second".into(),
+                        created_at: 1,
+                        client_id_num: 2,
+                    },
+                },
+            ],
+        };
+        let receipts2 = ForwardReceipts {
+            items: vec![
+                ForwardStepReceipt {
+                    state: "accepted".into(),
+                    server_id: Some("99001".into()),
+                    local_message_id: None,
+                    error_code: None,
+                    projected_externally: true,
+                    media_job_id: Some(job_id.into()),
+                    projection_terminal: false,
+                },
+                ForwardStepReceipt {
+                    state: "queued".into(),
+                    ..Default::default()
+                },
+            ],
+        };
+        let mut op2 = Operation {
+            id: "fwd-reconcile".into(),
+            account_id: "one".into(),
+            kind: "message_forward".into(),
+            state: "queued".into(),
+            result: serde_json::to_value(build_result(&plan2, &receipts2, None, None)).unwrap(),
+            created_at: now(),
+            updated_at: now(),
+        };
+        let req2 = core
+            .vault
+            .seal(
+                "one",
+                &purpose("fwd-reconcile", "request"),
+                &serde_json::to_vec(&plan2).unwrap(),
+            )
+            .unwrap();
+        let rec2 = core
+            .vault
+            .seal(
+                "one",
+                &purpose("fwd-reconcile", "receipts"),
+                &serde_json::to_vec(&receipts2).unwrap(),
+            )
+            .unwrap();
+        store
+            .create_message_forward(&op2, "k-reconcile", &"d".repeat(64), &req2, &rec2)
+            .unwrap();
+        // Simulate step 1 having entered `submitting` and been recovered by `recover_message_forwards`.
+        op2.result["items"][1]["state"] = serde_json::json!("needs_review");
+        op2.result["items"][1]["errorCode"] = serde_json::json!("operation_interrupted");
+        op2.result["code"] = serde_json::json!("operation_interrupted");
+        op2.state = "needs_review".into();
+        store
+            .advance_message_forward(&op2, "needs_review", 1)
+            .unwrap();
+
+        assert_eq!(core.repair_message_forwards("one").unwrap(), 1);
+        let after2 = store.operation("one", "fwd-reconcile").unwrap();
+        assert_eq!(after2.state, "needs_review");
+        assert_eq!(after2.result["profileProjection"], "complete");
+        assert_eq!(after2.result["items"][0]["localMessageId"], "msg_out_step0");
+        assert_eq!(after2.result["items"][1]["state"], "needs_review");
+        assert_eq!(
+            after2.result["items"][1]["errorCode"],
+            "operation_interrupted"
+        );
+
+        // Case 2: 1-step forward crashed in `received` after sealing an `accepted` receipt.
+        // Recovery marks it `needs_review` with `profileProjection: "pending"`; local repair
+        // finishes projection and promotes it to `succeeded` with `code` cleared.
+        let plan1 = ForwardPlan {
+            steps: vec![plan2.steps[0].clone()],
+            ..plan2
+        };
+        let receipts1 = ForwardReceipts {
+            items: vec![ForwardStepReceipt {
+                state: "accepted".into(),
+                server_id: Some("99001".into()),
+                local_message_id: None,
+                error_code: None,
+                projected_externally: true,
+                media_job_id: Some(job_id.into()),
+                projection_terminal: false,
+            }],
+        };
+        let mut op1 = Operation {
+            id: "fwd-received-crash".into(),
+            account_id: "one".into(),
+            kind: "message_forward".into(),
+            state: "queued".into(),
+            result: serde_json::json!({
+                "destination": "wxid_dest",
+                "mode": "separate",
+                "messageIds": ["m0"],
+                "partial": false,
+                "remoteOutcome": "unknown",
+                "profileProjection": "not_applicable",
+                "items": [{ "index": 0, "kind": "message", "sourceMessageIds": ["m0"], "state": "submitting", "clientId": "c0" }]
+            }),
+            created_at: now(),
+            updated_at: now(),
+        };
+        let req1 = core
+            .vault
+            .seal(
+                "one",
+                &purpose("fwd-received-crash", "request"),
+                &serde_json::to_vec(&plan1).unwrap(),
+            )
+            .unwrap();
+        let rec1 = core
+            .vault
+            .seal(
+                "one",
+                &purpose("fwd-received-crash", "receipts"),
+                &serde_json::to_vec(&receipts1).unwrap(),
+            )
+            .unwrap();
+        store
+            .create_message_forward(&op1, "k-received-crash", &"e".repeat(64), &req1, &rec1)
+            .unwrap();
+        op1.state = "needs_review".into();
+        op1.result["profileProjection"] = serde_json::json!("pending");
+        op1.result["code"] = serde_json::json!("operation_interrupted");
+        op1.result["items"][0]["state"] = serde_json::json!("needs_review");
+        store
+            .advance_message_forward(&op1, "needs_review", 0)
+            .unwrap();
+
+        assert_eq!(core.repair_message_forwards("one").unwrap(), 1);
+        let after1 = store.operation("one", "fwd-received-crash").unwrap();
+        assert_eq!(after1.state, "succeeded");
+        assert_eq!(after1.result["profileProjection"], "complete");
+        assert_eq!(after1.result["remoteOutcome"], "accepted");
+        assert!(after1.result.get("code").is_none());
+        assert_eq!(after1.result["items"][0]["state"], "accepted");
+        assert_eq!(after1.result["items"][0]["localMessageId"], "msg_out_step0");
     }
 }

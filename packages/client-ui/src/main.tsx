@@ -1488,7 +1488,9 @@ function Chats({
   const selectedForwardMessages = useMemo(
     () =>
       selectingForThread
-        ? state.messages.filter((m) => selectedForwardIds.has(m.id))
+        ? state.messages.filter(
+            (m) => selectedForwardIds.has(m.id) && canForwardMessage(m),
+          )
         : [],
     [selectingForThread, state.messages, selectedForwardIds],
   );
@@ -1507,30 +1509,6 @@ function Chats({
       if (current.ids.length >= 100) return current;
       return { ...current, ids: [...current.ids, message.id] };
     });
-  }
-  function openForwardCardMessage(messageId: string) {
-    setRequestSelection(null);
-    if (!state.account) return;
-    const local = state.messages.find((m) => m.id === messageId);
-    if (local) {
-      setForwardDialog({
-        sourceThreadId: local.threadId,
-        messages: [local],
-        initialMode: "separate",
-      });
-      return;
-    }
-    void connection.session.client
-      .message(state.account, messageId)
-      .then((msg) => {
-        if (connection.session.snapshot().account !== msg.accountId) return;
-        setForwardDialog({
-          sourceThreadId: msg.threadId,
-          messages: [msg],
-          initialMode: "separate",
-        });
-      })
-      .catch(() => {});
   }
   const [attachmentSendError, setAttachmentSendError] = useState<{ target: string; message: string } | null>(null);
   const draftMentions = mentionDrafts[draftKey] ?? EMPTY_MENTIONS;
@@ -2731,7 +2709,7 @@ function Chats({
         />
       )}
       {omniScope!==null && <OmniSearch key={state.account} connection={connection} account={state.account!} initialScope={omniScope} suspended={requestSelection!==null} requests={requests.items} close={()=>setOmniScope(null)} review={setRequestSelection} open={(thread,message)=>{if(message)router.push({name:"message",...here,thread,message});else select(thread);}}/>}
-      {requestSelection && <ContactDetailDialog key={contactSelectionKey(requestSelection)} connection={connection} account={state.account!} review={setRequestSelection} selection={"request" in requestSelection ? { request: requests.items.find(item => item.id === requestSelection.request.id) ?? requestSelection.request } : requestSelection} close={()=>setRequestSelection(null)} changed={()=>{requests.refresh();void session.refresh().catch(()=>{});}} open={(id)=>select(id,"push",false)} remove={contact=>setRequestSelection({removeContact:contact})} onShareCard={target=>{setRequestSelection(null);setShareCardTarget(target);}} onForwardCard={openForwardCardMessage}/>}
+      {requestSelection && <ContactDetailDialog key={contactSelectionKey(requestSelection)} connection={connection} account={state.account!} review={setRequestSelection} selection={"request" in requestSelection ? { request: requests.items.find(item => item.id === requestSelection.request.id) ?? requestSelection.request } : requestSelection} close={()=>setRequestSelection(null)} changed={()=>{requests.refresh();void session.refresh().catch(()=>{});}} open={(id)=>select(id,"push",false)} remove={contact=>setRequestSelection({removeContact:contact})} onShareCard={target=>{setRequestSelection(null);setShareCardTarget(target);}}/>}
       {shareCardTarget && state.account && (
         <ShareContactCardDialog
           connection={connection}

@@ -485,7 +485,7 @@ fn compact(tx: &Transaction, now: i64, budget: &mut i64) -> Result<usize> {
         compacted += take(
             budget,
             tx.execute(
-                &format!("UPDATE {table} SET {blobs} WHERE operation_id IN (SELECT t.operation_id FROM {table} t JOIN operations o ON o.id=t.operation_id WHERE length(t.encrypted_request)>0 AND t.phase IN ({phases}) AND o.updated_at<=?1 AND coalesce(json_extract(o.result_json,'$.profileProjection'),'') NOT IN ('pending','awaiting_contact_sync') LIMIT ?2)"),
+                &format!("UPDATE {table} SET {blobs} WHERE operation_id IN (SELECT t.operation_id FROM {table} t JOIN operations o ON o.id=t.operation_id WHERE length(t.encrypted_request)>0 AND t.phase IN ({phases}) AND o.updated_at<=?1 AND coalesce(json_extract(o.result_json,'$.profileProjection'),'') NOT IN ('pending','partial','awaiting_contact_sync') LIMIT ?2)"),
                 params![before, (*budget).max(0)],
             )?,
         );
@@ -570,6 +570,10 @@ fn retire_receipts(tx: &Transaction, now: i64, budget: &mut i64) -> Result<usize
     for (id, key) in forwards {
         retire(tx, FORWARD_KEY, &key, now)?;
         retire(tx, OPERATION_ID, &id, now)?;
+        tx.execute(
+            "DELETE FROM runtime WHERE key >= 'forward-projection:'||?1||':' AND key < 'forward-projection:'||?1||';'",
+            [&id],
+        )?;
         tx.execute("DELETE FROM message_forwards WHERE operation_id=?1", [&id])?;
         tx.execute("DELETE FROM operations WHERE id=?1", [&id])?;
         retired += take(budget, 1);
@@ -1215,7 +1219,7 @@ impl Store {
                 ("contactMutationsNeedReview", "SELECT count(*) FROM contact_mutations WHERE phase='needs_review' AND length(encrypted_request)>0"),
                 ("contactMutationsAwaitingSync", "SELECT count(*) FROM contact_mutations c JOIN operations o ON o.id=c.operation_id WHERE json_extract(o.result_json,'$.profileProjection')='awaiting_contact_sync'"),
                 ("messageForwardsNeedReview", "SELECT count(*) FROM message_forwards WHERE phase='needs_review' AND length(encrypted_request)>0"),
-                ("messageForwardsAwaitingProfile", "SELECT count(*) FROM message_forwards f JOIN operations o ON o.id=f.operation_id WHERE json_extract(o.result_json,'$.profileProjection')='pending'"),
+                ("messageForwardsAwaitingProfile", "SELECT count(*) FROM message_forwards f JOIN operations o ON o.id=f.operation_id WHERE json_extract(o.result_json,'$.profileProjection') IN ('pending','partial')"),
                 ("recallsNeedReview", "SELECT count(*) FROM outgoing_recalls WHERE phase='needs_review' AND length(encrypted_request)>0"),
                 ("callsUnresolved", "SELECT count(*) FROM call_sessions WHERE state!='ended'"),
             ] {
@@ -3358,8 +3362,110 @@ mod tests {
                 Retire(READ_NOTIFICATION, RECEIPT_DAYS),
             ),
             ("retention-day:2026-01-01".into(), Keep),
+            ("forward-projection:fwd-op-1:0".into(), Keep),
         ] {
             assert_eq!(aged_runtime(&key), expected, "{key}");
         }
+    }
+
+    #[test]
+    fn message_forwards_partial_protection_and_projection_receipt_retirement() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::open(&temp.path().join("data")).unwrap();
+        store.create_account("a").unwrap();
+        let now = 1_800_000_000i64;
+        let old = chrono::DateTime::from_timestamp(now - (SEND_RECEIPT_DAYS + 2) * DAY, 0)
+            .unwrap()
+            .to_rfc3339();
+
+        // Operation with partial projection stays protected from compaction and counted in storage usage.
+        let mut partial_op = Operation {
+            id: "fwd-partial".into(),
+            account_id: "a".into(),
+            kind: "message_forward".into(),
+            state: "queued".into(),
+            result: serde_json::json!({
+                "destination": "wxid_dest",
+                "profileProjection": "partial",
+                "items": []
+            }),
+            created_at: old.clone(),
+            updated_at: old.clone(),
+        };
+        store
+            .create_message_forward(&partial_op, "k-partial", &"a".repeat(64), b"req", b"rec")
+            .unwrap();
+        partial_op.state = "failed".into();
+        store
+            .advance_message_forward(&partial_op, "failed", 0)
+            .unwrap();
+
+        // Completed operation past 90 days retires along with its `forward-projection:` runtime keys.
+        let mut done_op = Operation {
+            id: "fwd-done".into(),
+            account_id: "a".into(),
+            kind: "message_forward".into(),
+            state: "queued".into(),
+            result: serde_json::json!({
+                "destination": "wxid_dest",
+                "profileProjection": "complete",
+                "items": []
+            }),
+            created_at: old.clone(),
+            updated_at: old.clone(),
+        };
+        store
+            .create_message_forward(&done_op, "k-done", &"b".repeat(64), b"req2", b"rec2")
+            .unwrap();
+        done_op.state = "running".into();
+        store
+            .advance_message_forward(&done_op, "projecting", 0)
+            .unwrap();
+        done_op.state = "succeeded".into();
+        store
+            .advance_message_forward(&done_op, "succeeded", 0)
+            .unwrap();
+        store
+            .put_runtime("a", "forward-projection:fwd-done:0", b"1")
+            .unwrap();
+        store
+            .put_runtime("a", "forward-projection:fwd-done:1", b"1")
+            .unwrap();
+        store
+            .put_runtime("a", "forward-projection:fwd-partial:0", b"1")
+            .unwrap();
+
+        // Audit recognizes `forward-projection:` with zero unknown/malformed rows.
+        let audit = store.control("a", |db| crate::audit_runtime(db)).unwrap();
+        assert_eq!(audit.unknown_rows, 0);
+        assert_eq!(audit.malformed_rows, 0);
+
+        let usage = store.storage_usage("a").unwrap();
+        assert_eq!(
+            usage
+                .unresolved
+                .get("messageForwardsAwaitingProfile")
+                .copied(),
+            Some(1)
+        );
+
+        // Run retention past 90 days: partial forward keeps its blobs & runtime key;
+        // completed forward retires its blobs, operation, and `forward-projection:` rows.
+        settle(&store, now);
+        let partial_row = store.message_forward("a", "fwd-partial").unwrap();
+        assert!(!partial_row.encrypted_receipts.is_empty());
+        assert!(store
+            .runtime("a", "forward-projection:fwd-partial:0")
+            .unwrap()
+            .is_some());
+        assert!(store.message_forward("a", "fwd-done").is_err());
+        assert!(store
+            .runtime("a", "forward-projection:fwd-done:0")
+            .unwrap()
+            .is_none());
+        assert!(store
+            .runtime("a", "forward-projection:fwd-done:1")
+            .unwrap()
+            .is_none());
     }
 }

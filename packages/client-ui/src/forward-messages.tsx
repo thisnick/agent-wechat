@@ -154,9 +154,10 @@ export function ForwardMessagesDialog({
       recent.push({
         id: thread.id,
         label,
-        subtitle: thread.id.endsWith("@chatroom")
-          ? t("conversationRow.groupChat")
-          : t("conversationRow.directChat"),
+        subtitle:
+          thread.id.endsWith("@chatroom") || thread.id.endsWith("@im.chatroom")
+            ? t("conversationRow.groupChat")
+            : t("conversationRow.directChat"),
         section: "recent",
         avatarMembers: thread.avatarMembers,
       });

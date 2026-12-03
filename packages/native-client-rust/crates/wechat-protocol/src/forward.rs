@@ -433,7 +433,7 @@ fn validate_preserved_child_xml(xml: &str) -> Result<&str> {
             ),
         "invalid_forward_xml"
     );
-    Ok(trimmed)
+    trimmed.get(root.range()).context("invalid_forward_xml")
 }
 
 fn serialize_record_info(payload: &CombineRecordPayload) -> Result<String> {
@@ -443,7 +443,7 @@ fn serialize_record_info(payload: &CombineRecordPayload) -> Result<String> {
     );
     ensure!(
         !payload.title.trim().is_empty()
-            && valid_text(&payload.title, 256, false)
+            && valid_text(&payload.title, 1024, false)
             && valid_text(&payload.description, 4096, true),
         "invalid_combine_record_header"
     );
@@ -630,13 +630,16 @@ fn serialize_record_info(payload: &CombineRecordPayload) -> Result<String> {
         if let Some(nested) = item.nested_record_xml.as_deref().filter(|s| !s.is_empty()) {
             let trimmed = nested.trim();
             let doc = parse_xml_strict(trimmed, MAX_FORWARD_APP_MSG_XML_BYTES / 2)?;
+            let root = doc.root_element();
             ensure!(
-                doc.root_element().has_tag_name("recordinfo")
-                    && doc.root_element().tag_name().namespace().is_none(),
+                root.has_tag_name("recordinfo") && root.tag_name().namespace().is_none(),
                 "invalid_combine_record_item"
             );
+            let element = trimmed
+                .get(root.range())
+                .context("invalid_combine_record_item")?;
             out.push_str("<recordxml>");
-            out.push_str(trimmed);
+            out.push_str(element);
             out.push_str("</recordxml>");
         }
         if let Some(extra) = item
@@ -847,5 +850,62 @@ mod tests {
         assert_eq!(items[1].attribute("datatype"), Some("6"));
         let loc = xml_child(items[1], "locitem").unwrap();
         assert_eq!(xml_direct_text(xml_child(loc, "lat").unwrap()), "37.7749");
+    }
+
+    #[test]
+    fn combine_record_xml_strips_xml_prolog_and_accepts_1024_byte_title() {
+        let long_title = "a".repeat(1024);
+        let payload = CombineRecordPayload {
+            title: long_title.clone(),
+            description: "Alice: [Chat History]".into(),
+            is_chat_room: false,
+            fav_create_time: 1_700_000_000,
+            items: vec![
+                RecordDataItem {
+                    datatype: 17,
+                    data_id: "0123456789abcdef0123456789abcdef".into(),
+                    source_name: "Alice".into(),
+                    source_time: "2026-12-01 10:00:00".into(),
+                    from_user: Some("wxid_alice".into()),
+                    src_msg_create_time: 1_700_000_000,
+                    data_title: Some("Inner".into()),
+                    nested_record_xml: Some(
+                        r#"<?xml version="1.0"?><recordinfo><title>Inner</title><datalist count="0"></datalist></recordinfo>"#
+                            .into(),
+                    ),
+                    ..Default::default()
+                },
+                RecordDataItem {
+                    datatype: 22,
+                    data_id: "fedcba9876543210fedcba9876543210".into(),
+                    source_name: "Bob".into(),
+                    source_time: "2026-12-01 10:01:00".into(),
+                    from_user: Some("wxid_bob".into()),
+                    src_msg_create_time: 1_700_000_060,
+                    preserved_child_xml: Some(
+                        r#"<?xml version="1.0"?><finderFeed><objectId>123</objectId></finderFeed>"#
+                            .into(),
+                    ),
+                    ..Default::default()
+                },
+            ],
+        };
+        let wire = combine_record_xml("wxid_sender", &payload).unwrap();
+        let wrapped = format!("<msg>{wire}</msg>");
+        let doc = roxmltree::Document::parse(&wrapped).unwrap();
+        let appmsg = xml_child(doc.root_element(), "appmsg").unwrap();
+        let record_text = xml_direct_text(xml_child(appmsg, "recorditem").unwrap());
+        assert!(!record_text.contains("<?xml"));
+        let inner = roxmltree::Document::parse(&record_text).unwrap();
+        assert_eq!(
+            xml_direct_text(xml_child(inner.root_element(), "title").unwrap()),
+            long_title
+        );
+
+        let too_long = CombineRecordPayload {
+            title: "a".repeat(1025),
+            ..payload
+        };
+        assert!(combine_record_xml("wxid_sender", &too_long).is_err());
     }
 }

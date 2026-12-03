@@ -1263,7 +1263,6 @@
   },
   "forward": {
     "forward": "Forward",
-    "forwardEllipsis": "Forward…",
     "selectMessages": "Select messages",
     "selectMessage": "Select message",
     "selectionBar": "Message selection actions",

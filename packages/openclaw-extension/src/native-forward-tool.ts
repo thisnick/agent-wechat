@@ -2,16 +2,43 @@ import type { ChannelAgentTool } from "openclaw/plugin-sdk/channel-contract";
 import type { OpenClawPluginApi, OpenClawPluginToolContext } from "openclaw/plugin-sdk/core";
 import { resolveStableChannelMessageIngress } from "openclaw/plugin-sdk/channel-ingress-runtime";
 import {
+  buildChannelKeyCandidates,
+  resolveChannelEntryMatchWithFallback,
+} from "openclaw/plugin-sdk/channel-targets";
+import {
   NativeApiError,
   type MessageForwardMode,
   type MessageForwardRequest,
   type NativeOperation,
 } from "@agent-wechat/shared";
-import { resolveWeChatIngress, resolveWeChatPolicyContext } from "./access-control.ts";
+import {
+  normalizeWeChatId,
+  resolveWeChatIngress,
+  resolveWeChatPolicyContext,
+} from "./access-control.ts";
 import { ensureNativeHost } from "./native-host.ts";
 import { getWeChatRuntime } from "./runtime.ts";
-import { resolveWeChatAccount } from "./types.ts";
+import { resolveWeChatAccount, type ResolvedWeChatAccount } from "./types.ts";
 import { nativeConfigurationKey } from "./native-secrets.ts";
+
+const isGroupChatId = (chatId: string): boolean =>
+  chatId.endsWith("@chatroom") || chatId.endsWith("@im.chatroom");
+
+function isExplicitlyAllowedGroup(account: ResolvedWeChatAccount, chatId: string): boolean {
+  const groups = account.groups ?? {};
+  const normalized = normalizeWeChatId(chatId);
+  const keys = buildChannelKeyCandidates(chatId, normalized);
+  const match = resolveChannelEntryMatchWithFallback<
+    NonNullable<ResolvedWeChatAccount["groups"]>[string]
+  >({
+    entries: groups,
+    keys,
+    wildcardKey: "*",
+    normalizeKey: normalizeWeChatId,
+  });
+  const entry = match.entry ?? match.wildcardEntry;
+  return entry !== undefined && entry.enabled !== false;
+}
 
 const name = "wechat_forward";
 const MAX_MESSAGE_IDS = 100;
@@ -72,9 +99,11 @@ function parseMessageIds(value: unknown): string[] {
 
 /**
  * Unified message-forwarding tool (single or batch; defaults to `combine` mode).
- * Non-owners are strictly confined to the current conversation. Cross-chat `sourceThreadId`
- * or `destination` requires OpenClaw owner authorization (`senderIsOwner === true`) with a
- * live `assertInvocationCurrent` check and channel allowlist/policy verification.
+ * Non-owners and shared group sessions are strictly confined to the current conversation and
+ * verified sender allowlists. Cross-chat `sourceThreadId` or `destination` requires a private
+ * direct OpenClaw owner session (`senderIsOwner === true`, live `assertInvocationCurrent`, and
+ * `owner-private` memory audience when supplied) plus channel allowlist/policy verification on
+ * both source and destination chats.
  */
 export function createNativeForwardTools(
   context: OpenClawPluginToolContext,
@@ -119,7 +148,7 @@ export function createNativeForwardTools(
       name,
       label: "Forward WeChat messages",
       description:
-        "Forward one or more stored WeChat messages to a destination chat as a combined chat-history record (default mode \"combine\") or one by one (mode \"separate\"). Non-owners may only forward within the current conversation; cross-chat sourceThreadId or destination requires OpenClaw owner authorization and channel policy admission. Supply a stable idempotencyKey and reuse it after timeouts; never retry an uncertain forward with a new key. Returns a durable operation ID and per-item status. Accepted means server acceptance; recipient rendering is not guaranteed.",
+        "Forward one or more stored WeChat messages to a destination chat as a combined chat-history record (default mode \"combine\") or one by one (mode \"separate\"). Non-owners and group sessions may only forward messages from allowed senders within the current conversation; cross-chat sourceThreadId or destination requires a private direct OpenClaw owner session and channel policy admission on both chats. Supply a stable idempotencyKey and reuse it after timeouts; never retry an uncertain forward with a new key. Returns a durable operation ID and per-item status. Accepted means server acceptance; recipient rendering is not guaranteed.",
       parameters: {
         type: "object",
         additionalProperties: false,
@@ -226,6 +255,28 @@ export function createNativeForwardTools(
             ) {
               throw Error("Cross-chat forwarding requires OpenClaw owner authorization");
             }
+            if (
+              isGroupChatId(conversation) ||
+              normalizeWeChatId(conversation) !== normalizeWeChatId(requester)
+            ) {
+              throw Error(
+                "Cross-chat forwarding requires a private direct OpenClaw owner session",
+              );
+            }
+            if (
+              context.memoryAudience !== undefined ||
+              context.assertMemoryAudienceCurrent !== undefined
+            ) {
+              if (
+                context.memoryAudience?.kind !== "owner-private" ||
+                typeof context.assertMemoryAudienceCurrent !== "function"
+              ) {
+                throw Error(
+                  "Cross-chat forwarding requires a private direct OpenClaw owner session",
+                );
+              }
+              context.assertMemoryAudienceCurrent();
+            }
             context.assertInvocationCurrent();
           } else {
             context.assertInvocationCurrent?.();
@@ -254,43 +305,76 @@ export function createNativeForwardTools(
             })
             .catch(() => []);
 
-        const authorize = async () => {
+        const resolve =
+          core.channel.inbound?.ingress?.resolveStable ?? resolveStableChannelMessageIngress;
+
+        const senderAllowedInChat = async (
+          chatId: string,
+          senderId: string | undefined,
+        ): Promise<boolean> => {
           const { cfg, account } = guard();
-          const resolve =
-            core.channel.inbound?.ingress?.resolveStable ?? resolveStableChannelMessageIngress;
-          // Always verify current conversation access.
-          const currentAccess = await resolveWeChatIngress({
+          const result = await resolveWeChatIngress({
             resolve,
             cfg,
             accountId: account.accountId,
-            policy: resolveWeChatPolicyContext({ account, cfg, chatId: conversation }),
-            isGroup: conversation.endsWith("@chatroom") || conversation.endsWith("@im.chatroom"),
-            chatId: conversation,
-            senderId: requester,
+            policy: resolveWeChatPolicyContext({ account, cfg, chatId }),
+            isGroup: isGroupChatId(chatId),
+            chatId,
+            senderId,
             readStoreAllowFrom: () => readAllowFrom(account.accountId),
           });
           guard();
-          if (currentAccess.ingress.admission !== "dispatch") {
+          return result.ingress.admission === "dispatch";
+        };
+
+        const authorizeCrossChatPeer = async (
+          chatId: string,
+          errorMessage: string,
+        ): Promise<void> => {
+          const { cfg, account } = guard();
+          const targetIsGroup = isGroupChatId(chatId);
+          const policy = resolveWeChatPolicyContext({ account, cfg, chatId });
+          if (
+            targetIsGroup &&
+            policy.groupPolicy !== "open" &&
+            !isExplicitlyAllowedGroup(account, chatId)
+          ) {
+            throw Error(errorMessage);
+          }
+          const access = await resolveWeChatIngress({
+            resolve,
+            cfg,
+            accountId: account.accountId,
+            policy,
+            isGroup: targetIsGroup,
+            chatId,
+            senderId: targetIsGroup ? requester : chatId,
+            readStoreAllowFrom: () => readAllowFrom(account.accountId),
+          });
+          guard();
+          if (access.ingress.admission !== "dispatch") {
+            throw Error(errorMessage);
+          }
+        };
+
+        const authorize = async () => {
+          // Always verify current conversation access.
+          if (!(await senderAllowedInChat(conversation, requester))) {
             throw Error("WeChat conversation access is no longer allowed");
+          }
+          // When reading from a different source chat, enforce source chat policy & allowlist.
+          if (sourceThreadId !== conversation) {
+            await authorizeCrossChatPeer(
+              sourceThreadId,
+              "Source WeChat conversation is not permitted by channel policy",
+            );
           }
           // When forwarding to a different destination, enforce destination policy & allowlist.
           if (destination !== conversation) {
-            const destIsGroup =
-              destination.endsWith("@chatroom") || destination.endsWith("@im.chatroom");
-            const destAccess = await resolveWeChatIngress({
-              resolve,
-              cfg,
-              accountId: account.accountId,
-              policy: resolveWeChatPolicyContext({ account, cfg, chatId: destination }),
-              isGroup: destIsGroup,
-              chatId: destination,
-              senderId: destIsGroup ? requester : destination,
-              readStoreAllowFrom: () => readAllowFrom(account.accountId),
-            });
-            guard();
-            if (destAccess.ingress.admission !== "dispatch") {
-              throw Error("Target WeChat destination is not permitted by channel policy");
-            }
+            await authorizeCrossChatPeer(
+              destination,
+              "Target WeChat destination is not permitted by channel policy",
+            );
           }
         };
 
@@ -298,6 +382,36 @@ export function createNativeForwardTools(
         const { native } = guard();
         const { client } = await (dependencies.host ?? ensureNativeHost)(native);
         await authorize();
+
+        // In non-owner or shared group sessions, verify every referenced message (and any
+        // embedded quoted sender) belongs to this conversation and an allowed sender before
+        // submitting, matching `wechat_history` / `wechat_message` sender admission.
+        if (context.senderIsOwner !== true || isGroupChatId(conversation)) {
+          for (const id of messageIds) {
+            const msg = await client.message(accountId, id);
+            guard();
+            if (
+              msg.id !== id ||
+              msg.accountId !== accountId ||
+              msg.threadId !== sourceThreadId ||
+              (msg.direction !== "outgoing" &&
+                !(msg.senderId && (await senderAllowedInChat(sourceThreadId, msg.senderId))))
+            ) {
+              throw Error("Message is outside the permitted conversation or sender policy");
+            }
+            if (
+              msg.quote &&
+              msg.quote.direction !== "outgoing" &&
+              !(
+                msg.quote.senderId &&
+                (await senderAllowedInChat(sourceThreadId, msg.quote.senderId))
+              )
+            ) {
+              throw Error("Message is outside the permitted conversation or sender policy");
+            }
+          }
+          await authorize();
+        }
 
         const request: MessageForwardRequest = {
           destination,
@@ -360,9 +474,9 @@ export function createNativeForwardTools(
           await new Promise((resolve) =>
             setTimeout(resolve, Math.min(250, Math.max(1, deadline - Date.now()))),
           );
-          guard();
           const remaining = Math.max(1, deadline - Date.now());
           try {
+            guard();
             const next = await client.operation(
               accountId,
               operationId,
@@ -408,7 +522,7 @@ export function createNativeForwardTools(
         return {
           content: [{ type: "text" as const, text: JSON.stringify(details) }],
           details,
-          isError: ["failed", "needs_review", "cancelled"].includes(operation.state),
+          isError: ["failed", "needs_review", "cancelled", "expired"].includes(operation.state),
         };
       },
     },

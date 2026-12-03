@@ -8694,6 +8694,7 @@
     },
     "/v1/accounts/{a}/forwards": {
       "post": {
+        "description": "Scope: Needs read and send; forwarding media attachments or stickers one by one also needs media.",
         "operationId": "forwardMessages",
         "parameters": [
           {
@@ -8757,6 +8758,7 @@
         "tags": [
           "messages"
         ],
+        "x-agent-wechat-scope": "depends on the request",
         "x-agent-wechat-sdk-request": [
           {
             "$ref": "#/components/schemas/MessageForwardRequest"
