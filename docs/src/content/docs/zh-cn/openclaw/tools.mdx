@@ -1,7 +1,7 @@
 ---
 title: 智能体可以做什么
 description: OpenClaw 智能体可以使用的微信工具、哪些是可选工具，以及如何授予其访问所有聊天的权限。
-sourceHash: "72a4f9d66034"
+sourceHash: "06918aa594ba"
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -15,7 +15,9 @@ import { Aside } from '@astrojs/starlight/components';
 | 读取本聊天的历史记录 | `wechat_history`、`wechat_search`、`wechat_message` | 开启 |
 | 打开照片、文件、视频或语音 | `wechat_media`（见[语音留言与媒体](/openclaw/media/)） | 开启 |
 | 发送链接卡片 | `wechat_send_share` | 开启 |
+| 发送链接卡片 | `wechat_send_share` | 开启 |
 | 发送联系人名片 | `wechat_send_contact_card` | 开启（在任何允许的聊天中可使用 `"self"`；其他联系人仅限你作为所有者使用） |
+| 逐条转发或合并转发一条或多条消息 | `wechat_forward` | 开启（允许的发送者可在当前聊天中使用；仅你的私人所有者聊天可跨聊天使用来源或目标，且需符合来源和目标策略） |
 | 撤回它自己发出的消息 | `wechat_recall` | 开启 |
 | 管理你的“我的表情” | `wechat_stickers`（见[表情](/openclaw/stickers/)） | 开启，仅限你作为所有者使用 |
 | 读取群的详情和成员 | `wechat_group_info` | 开启，仅限你作为所有者使用 |
