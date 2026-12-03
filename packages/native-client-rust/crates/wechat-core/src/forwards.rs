@@ -1779,8 +1779,11 @@ impl Core {
         let candidates = pick_forward_download_candidates(&assets);
         ensure!(!candidates.is_empty(), "forward_media_unavailable");
         for candidate in candidates {
-            if cancel.load(Ordering::SeqCst) || self.stopping.load(Ordering::Acquire) {
+            if cancel.load(Ordering::SeqCst) {
                 bail!("cancelled");
+            }
+            if self.stopping.load(Ordering::Acquire) {
+                bail!("forward_operation_interrupted");
             }
             let guard = self.lock_account(account).await?;
             let job = {
@@ -1806,11 +1809,11 @@ impl Core {
                 continue;
             };
             let job = self.wait_media_job(account, &job.id, cancel).await?;
-            if job.state == "cancelled"
-                || cancel.load(Ordering::SeqCst)
-                || self.stopping.load(Ordering::Acquire)
-            {
+            if job.state == "cancelled" || cancel.load(Ordering::SeqCst) {
                 bail!("cancelled");
+            }
+            if self.stopping.load(Ordering::Acquire) {
+                bail!("forward_operation_interrupted");
             }
             if job.state != "available" {
                 continue;
@@ -1899,8 +1902,8 @@ impl Core {
         for idx in 0..plan.steps.len() {
             let step = &plan.steps[idx];
 
-            // Honor cancellation or service stop BEFORE starting the next unstarted step.
-            if cancel.load(Ordering::SeqCst) || self.stopping.load(Ordering::Acquire) {
+            // Honor user cancellation vs daemon shutdown BEFORE starting the next unstarted step.
+            if cancel.load(Ordering::SeqCst) {
                 for item in receipts.items.iter_mut().skip(idx) {
                     if item.state == "queued" {
                         item.state = "cancelled".into();
@@ -1909,6 +1912,9 @@ impl Core {
                 overall_code = Some("cancelled".into());
                 stop_state = Some("cancelled");
                 break;
+            }
+            if self.stopping.load(Ordering::Acquire) {
+                bail!("forward_operation_interrupted");
             }
 
             // For media/sticker steps, fetch & stage verified bytes BEFORE fencing `submitting`,
@@ -1925,6 +1931,12 @@ impl Core {
                     {
                         Ok(asset) => asset,
                         Err(err) => {
+                            if err.to_string() == "forward_operation_interrupted"
+                                || (self.stopping.load(Ordering::Acquire)
+                                    && !cancel.load(Ordering::SeqCst))
+                            {
+                                bail!("forward_operation_interrupted");
+                            }
                             if cancel.load(Ordering::SeqCst) || err.to_string() == "cancelled" {
                                 for item in receipts.items.iter_mut().skip(idx) {
                                     if item.state == "queued" {
@@ -1948,7 +1960,7 @@ impl Core {
                             break;
                         }
                     };
-                    if cancel.load(Ordering::SeqCst) || self.stopping.load(Ordering::Acquire) {
+                    if cancel.load(Ordering::SeqCst) {
                         for item in receipts.items.iter_mut().skip(idx) {
                             if item.state == "queued" {
                                 item.state = "cancelled".into();
@@ -1957,6 +1969,9 @@ impl Core {
                         overall_code = Some("cancelled".into());
                         stop_state = Some("cancelled");
                         break;
+                    }
+                    if self.stopping.load(Ordering::Acquire) {
+                        bail!("forward_operation_interrupted");
                     }
                     let core = self.clone();
                     let account_s = account.to_owned();
@@ -2045,6 +2060,12 @@ impl Core {
                     {
                         Ok(asset) => asset,
                         Err(err) => {
+                            if err.to_string() == "forward_operation_interrupted"
+                                || (self.stopping.load(Ordering::Acquire)
+                                    && !cancel.load(Ordering::SeqCst))
+                            {
+                                bail!("forward_operation_interrupted");
+                            }
                             if cancel.load(Ordering::SeqCst) || err.to_string() == "cancelled" {
                                 for item in receipts.items.iter_mut().skip(idx) {
                                     if item.state == "queued" {
@@ -2068,7 +2089,7 @@ impl Core {
                             break;
                         }
                     };
-                    if cancel.load(Ordering::SeqCst) || self.stopping.load(Ordering::Acquire) {
+                    if cancel.load(Ordering::SeqCst) {
                         for item in receipts.items.iter_mut().skip(idx) {
                             if item.state == "queued" {
                                 item.state = "cancelled".into();
@@ -2077,6 +2098,9 @@ impl Core {
                         overall_code = Some("cancelled".into());
                         stop_state = Some("cancelled");
                         break;
+                    }
+                    if self.stopping.load(Ordering::Acquire) {
+                        bail!("forward_operation_interrupted");
                     }
                     let uploaded_source_id = {
                         let core = self.clone();
@@ -2178,10 +2202,10 @@ impl Core {
                         }
                     };
                     if prep_job.state != "available" {
-                        if prep_job.state == "cancelled"
-                            || cancel.load(Ordering::SeqCst)
-                            || self.stopping.load(Ordering::Acquire)
-                        {
+                        if self.stopping.load(Ordering::Acquire) && !cancel.load(Ordering::SeqCst) {
+                            bail!("forward_operation_interrupted");
+                        }
+                        if prep_job.state == "cancelled" || cancel.load(Ordering::SeqCst) {
                             for item in receipts.items.iter_mut().skip(idx) {
                                 if item.state == "queued" {
                                     item.state = "cancelled".into();
