@@ -175,14 +175,7 @@ async fn intent_lock(
         .parent()
         .context("client config location missing")?
         .join("receipts");
-    if !directory.exists() {
-        wechat_platform::private_dir(&directory)?;
-    }
-    let metadata = std::fs::symlink_metadata(&directory)?;
-    if !metadata.is_dir() || !wechat_platform::owned_path(&directory)? {
-        bail!("receipt directory must be owned by this user");
-    }
-    wechat_platform::protect_path(&directory, true)?;
+    ensure_private_user_dir(&directory, "receipt directory")?;
     use sha2::{Digest, Sha256};
     let identity = format!(
         "{:x}",

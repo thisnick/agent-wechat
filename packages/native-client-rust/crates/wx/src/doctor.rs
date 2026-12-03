@@ -944,7 +944,7 @@ fn check_private_path(path: &Path, id: &str, label: &str, expect_dir: bool) -> C
                             path.display()
                         ),
                         Some(format!(
-                            "Restore ownership to your user account while the daemon is stopped (for example `icacls \"{}\" /setowner \"%USERDOMAIN%\\%USERNAME%\"`).",
+                            "Restore ownership to your user account while the daemon is stopped (for example `takeown /F \"{}\"`).",
                             path.display()
                         )),
                     )
@@ -1309,6 +1309,7 @@ fn evaluate_db_inspection(
             if !member.suffix.is_empty() && member.admin_owned_private && main_is_private {
                 admin_owned_companions.push(member.suffix.as_str());
             } else if member.admin_owned_private {
+                let member_path = format!("{}{}", db_path.display(), member.suffix);
                 return (
                     Check::fail(
                         check_id,
@@ -1317,8 +1318,7 @@ fn evaluate_db_inspection(
                             member.suffix
                         ),
                         Some(format!(
-                            "Restore ownership to your user account while the daemon is stopped (for example `icacls \"{}\" /setowner \"%USERDOMAIN%\\%USERNAME%\"`).",
-                            db_path.display()
+                            "Restore ownership to your user account while the daemon is stopped (for example `takeown /F \"{member_path}\"`).",
                         )),
                     ),
                     Some(report),
@@ -3762,6 +3762,14 @@ Error: storage is already owned by another operation
         );
         assert_eq!(check.status, CheckStatus::Fail);
         assert!(check.message.contains("BUILTIN\\Administrators"));
+        assert!(
+            check
+                .next
+                .as_deref()
+                .is_some_and(|step| step.contains("takeown /F")),
+            "expected shell-portable takeown hint, got {:?}",
+            check.next
+        );
     }
 
     #[test]

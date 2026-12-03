@@ -291,7 +291,7 @@ pub(crate) fn open_prepared<T>(
 ) -> Result<(Connection, T)> {
     // Prevent elevated Windows runs from stamping newly created SQLite companions
     // (`-wal`, `-shm`, `-journal`) with BUILTIN\Administrators as owner.
-    let _ = wechat_platform::use_current_user_default_owner();
+    let default_owner_ok = wechat_platform::use_current_user_default_owner().is_ok();
     // Permission failures should be rejected before SQLite can recover or clean
     // companions. This check opens a handle without writing any source bytes.
     let permission_probe = wechat_platform::OpenOptions::new()
@@ -305,7 +305,6 @@ pub(crate) fn open_prepared<T>(
         "database must be private and stable"
     );
     drop(permission_probe);
-    reclaim_companions(path)?;
     if cache
         .and_then(|c| c.get(path))
         .map(|known| known.unchanged(path))
@@ -314,9 +313,12 @@ pub(crate) fn open_prepared<T>(
     {
         let mut db = connect(path)?;
         let value = prepare(&mut db)?;
-        let _ = reclaim_companions(path);
+        if !default_owner_ok {
+            let _ = reclaim_companions(path);
+        }
         return Ok((db, value));
     }
+    reclaim_companions(path)?;
     let family = Family::read(path)?;
     let parent = path.parent().context("database needs a parent")?;
     if family.settled(current)? {
@@ -328,7 +330,9 @@ pub(crate) fn open_prepared<T>(
             )
         })?;
         let value = prepare(&mut db)?;
-        let _ = reclaim_companions(path);
+        if !default_owner_ok {
+            let _ = reclaim_companions(path);
+        }
         sweep_scratch(parent, false);
         return Ok((db, value));
     }
@@ -404,7 +408,9 @@ pub(crate) fn open_prepared<T>(
     let opened = (|| -> Result<(Connection, T)> {
         let mut db = connect(path)?;
         let value = prepare(&mut db)?;
-        let _ = reclaim_companions(path);
+        if !default_owner_ok {
+            let _ = reclaim_companions(path);
+        }
         Ok((db, value))
     })();
     match opened {
@@ -472,7 +478,9 @@ pub(crate) fn remember(cache: &mut AdmissionCache, path: &Path) -> Result<()> {
     if cache.len() >= 64 && !cache.contains_key(path) {
         cache.pop_first();
     }
-    reclaim_companions(path)?;
+    if wechat_platform::use_current_user_default_owner().is_err() {
+        reclaim_companions(path)?;
+    }
     cache.insert(path.to_owned(), Family::read(path)?);
     Ok(())
 }

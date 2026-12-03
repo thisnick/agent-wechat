@@ -1270,6 +1270,30 @@ fn private_input(path: &Path, max: u64) -> Result<Vec<u8>> {
     }
     Ok(bytes)
 }
+fn ensure_private_user_dir(directory: &Path, label: &str) -> Result<()> {
+    if std::fs::symlink_metadata(directory)
+        .err()
+        .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    {
+        wechat_platform::private_dir(directory)?;
+    }
+    let metadata = std::fs::symlink_metadata(directory)?;
+    if !metadata.is_dir() || wechat_platform::is_link(&metadata) {
+        bail!("{label} must be owned by this user");
+    }
+    if !wechat_platform::owned_path(directory)? {
+        if cfg!(windows) {
+            bail!(
+                "{label} must be owned by this user ({}); if an earlier elevated run created it, restore ownership with `takeown /F \"{}\"` or remove it if empty",
+                directory.display(),
+                directory.display()
+            );
+        }
+        bail!("{label} must be owned by this user");
+    }
+    wechat_platform::protect_path(directory, true)?;
+    Ok(())
+}
 fn private_output(path: &Path, bytes: &[u8]) -> Result<()> {
     use std::io::Write;
     let parent = path

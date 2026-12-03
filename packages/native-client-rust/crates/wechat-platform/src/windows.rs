@@ -75,6 +75,9 @@ fn sid_string(sid: PSID) -> io::Result<String> {
 const SYSTEM_SID: &str = "S-1-5-18";
 const BUILTIN_ADMINISTRATORS_SID: &str = "S-1-5-32-544";
 
+static TOKEN_HAS_ADMINISTRATORS_GROUP: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+static DEFAULT_OWNER_SET: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+
 fn current_process_token(access: u32) -> io::Result<Handle> {
     let mut token = std::ptr::null_mut();
     if unsafe { OpenProcessToken(GetCurrentProcess(), access, &mut token) } == 0 {
@@ -115,7 +118,7 @@ pub fn is_elevated() -> io::Result<bool> {
     let elevation = unsafe { &*(storage.as_ptr() as *const TOKEN_ELEVATION) };
     Ok(elevation.TokenIsElevated != 0)
 }
-fn token_has_administrators_group() -> io::Result<bool> {
+fn query_token_has_administrators_group() -> io::Result<bool> {
     let token = current_process_token(TOKEN_QUERY)?;
     let storage = token_information(token.0, TokenGroups)?;
     let total_bytes = storage.len() * std::mem::size_of::<usize>();
@@ -147,13 +150,25 @@ fn token_has_administrators_group() -> io::Result<bool> {
     }
     Ok(false)
 }
+fn token_has_administrators_group() -> io::Result<bool> {
+    if let Some(&has_admin) = TOKEN_HAS_ADMINISTRATORS_GROUP.get() {
+        return Ok(has_admin);
+    }
+    let has_admin = query_token_has_administrators_group()?;
+    let _ = TOKEN_HAS_ADMINISTRATORS_GROUP.set(has_admin);
+    Ok(has_admin)
+}
 pub fn use_current_user_default_owner() -> io::Result<()> {
+    if DEFAULT_OWNER_SET.get().is_some() {
+        return Ok(());
+    }
     let query = current_process_token(TOKEN_QUERY)?;
     let user_storage = token_information(query.0, TokenUser)?;
     let user_sid = unsafe { (*(user_storage.as_ptr() as *const TOKEN_USER)).User.Sid };
     let owner_storage = token_information(query.0, TokenOwner)?;
     let owner_sid = unsafe { (*(owner_storage.as_ptr() as *const TOKEN_OWNER)).Owner };
     if !owner_sid.is_null() && unsafe { EqualSid(owner_sid, user_sid) } != 0 {
+        let _ = DEFAULT_OWNER_SET.set(());
         return Ok(());
     }
     let adjust = current_process_token(TOKEN_ADJUST_DEFAULT)?;
@@ -169,6 +184,7 @@ pub fn use_current_user_default_owner() -> io::Result<()> {
     {
         return Err(error());
     }
+    let _ = DEFAULT_OWNER_SET.set(());
     Ok(())
 }
 fn descriptor() -> io::Result<Local> {
