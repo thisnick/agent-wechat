@@ -13,6 +13,7 @@
     "generate-types": "bash scripts/generate-types.sh",
     "interfaces": "node scripts/interfaces/index.mjs",
     "i18n": "node scripts/i18n/index.mjs",
+    "code-size": "node scripts/ci/code-size.mjs",
     "release": "pnpm build && node scripts/release/policy.mjs --check-registry && pnpm changeset publish",
     "version-packages": "pnpm changeset version && node scripts/release/sync-version.mjs && pnpm install --lockfile-only",
     "native:build": "cargo build --workspace --exclude wechat-protocol --locked --manifest-path packages/native-client-rust/Cargo.toml",
