@@ -1,0 +1,26 @@
+[
+  {
+    "name": "group-avatar-contact-card",
+    "description": "Clicking a member's avatar in a group chat opens their contact card to inspect details or jump to a direct chat.",
+    "viewport": "desktop",
+    "seconds": 14.6,
+    "chapters": [
+      {
+        "title": "Open a contact card",
+        "at": 0.721
+      },
+      {
+        "title": "Jump to a direct chat",
+        "at": 6.034
+      }
+    ],
+    "width": 720,
+    "files": {
+      "preview": "group-avatar-contact-card.gif",
+      "mp4": "group-avatar-contact-card.mp4",
+      "frames": "group-avatar-contact-card-frames.png"
+    },
+    "commit": "a6eb1d5e1ef48c1cb4ef773da05c83ea47770455",
+    "run": "https://github.com/thisnick/agent-wechat/actions/runs/47051466711"
+  }
+]
