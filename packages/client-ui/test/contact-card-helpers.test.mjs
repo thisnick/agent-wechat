@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { NativeApiError } from "@agent-wechat/shared";
 import {
   ContactCardSendError,
+  canOpenMessageSenderCard,
   contactCardSubline,
   contactToCardSummary,
   isOfficialAccountContact,
@@ -351,4 +352,35 @@ test("CardAvatarCache clears stale URLs, ref-counts LRU eviction, aborts infligh
   assert.equal(cache.peek("acc_2", "msg_4"), "");
   assert.deepEqual(revoked, ["blob:card-1", "blob:card-2", "blob:card-3"]);
   releaseE();
+});
+
+test("canOpenMessageSenderCard allows only incoming non-self member avatars in group chats", () => {
+  assert.equal(
+    canOpenMessageSenderCard(
+      { threadId: "room@chatroom", senderId: "wxid_alice", direction: "incoming" },
+      "wxid_self",
+    ),
+    true,
+  );
+  assert.equal(
+    canOpenMessageSenderCard(
+      { threadId: "room@im.chatroom", senderId: "member@openim", direction: "incoming" },
+      "wxid_self",
+    ),
+    true,
+  );
+  for (const denied of [
+    { threadId: "wxid_alice", senderId: "wxid_alice", direction: "incoming" },
+    { threadId: "room@chatroom", senderId: "wxid_self", direction: "outgoing" },
+    { threadId: "room@chatroom", senderId: "wxid_alice", direction: null },
+    { threadId: "room@chatroom", senderId: "wxid_alice", direction: undefined },
+    { threadId: "room@chatroom", senderId: "wxid_self", direction: "incoming" },
+    { threadId: "room@chatroom", senderId: "filehelper", direction: "incoming" },
+    { threadId: "room@chatroom", senderId: "room@chatroom", direction: "incoming" },
+    { threadId: "room@chatroom", senderId: "other@im.chatroom", direction: "incoming" },
+    { threadId: "room@chatroom", senderId: null, direction: "incoming" },
+    { threadId: "room@chatroom", senderId: "   ", direction: "incoming" },
+  ]) {
+    assert.equal(canOpenMessageSenderCard(denied, "wxid_self"), false, JSON.stringify(denied));
+  }
 });

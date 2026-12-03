@@ -4,6 +4,7 @@ import type { OpenClawPluginApi } from "openclaw/plugin-sdk/core";
 import { NATIVE_MAX_SOURCE_BYTES, type NativeMessage } from "@agent-wechat/shared";
 import type { NativeDispatchManifest, NativeSuppliedAsset } from "./native-consumer-state.ts";
 import { nativeMediaFacts, type NativeMediaFact } from "./native-media-facts.ts";
+import { comparableNativeSummary } from "./native-summary.ts";
 
 type Proof = { sessionId: string; provider: string; model: string };
 type Pending = { manifest: NativeDispatchManifest; record: (runId: string) => unknown; expires: number; proof?: Proof; started?: boolean };
@@ -45,9 +46,13 @@ export function nativeDispatchManifest(params: {
     channelAccountId: params.channelAccountId, inputBodySha256: digest(params.inputBody),
     newInputs: Object.freeze([Object.freeze({ id: params.message.id, version: params.message.version ?? "",
       contentSha256: digest(JSON.stringify([params.message.id, params.message.version, params.message.senderId, params.message.type,
-        params.message.body, params.message.mentions, params.message.serverId, params.message.appMessageType, params.message.quote, params.message.link, ...(params.message.location ? [params.message.location] : [])])), role: "trigger" as const })]),
+        params.message.body, params.message.mentions, params.message.serverId, params.message.appMessageType, params.message.quote, params.message.link,
+        ...(params.message.location ? [params.message.location] : []),
+        ...(params.message.summary ? [comparableNativeSummary(params.message.summary)] : [])])), role: "trigger" as const })]),
     ...(history.length ? { historyInputs: Object.freeze(history.map(message => Object.freeze({ id: message.id, version: message.version ?? "",
-      contentSha256: digest(JSON.stringify([message.id, message.version, message.senderId, message.type, message.body, message.mentions, message.serverId, message.appMessageType, message.quote, message.link, ...(message.location ? [message.location] : [])])), role: "history" as const }))) } : {}),
+      contentSha256: digest(JSON.stringify([message.id, message.version, message.senderId, message.type, message.body, message.mentions, message.serverId, message.appMessageType, message.quote, message.link,
+        ...(message.location ? [message.location] : []),
+        ...(message.summary ? [comparableNativeSummary(message.summary)] : [])])), role: "history" as const }))) } : {}),
     assets, policySha256: digest(JSON.stringify(params.policy ?? null)),
     // Exact source-turn identity of OpenClaw 2026.10.2 through 2026.11.12. Requiring it in the later
     // snapshot prevents an identical older image/body from proving this input.

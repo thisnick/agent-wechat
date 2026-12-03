@@ -20,6 +20,13 @@ test("location metadata binds prepared input without changing older message hash
   const first = nativeDispatchManifest({ ...params, message: pin });
   const changed = nativeDispatchManifest({ ...params, message: { ...pin, location: { ...location, longitude: -46 } } });
   assert.notEqual(first.newInputs[0].contentSha256, changed.newInputs[0].contentSha256);
+
+  const card = { ...message, type: 42, body: "[Shared contact]\nAlice", summary: { kind: "contact_card" as const, cardKind: "personal" as const, nickname: "Alice", alias: "alice_wx", recipientRef: "tok_1", contactId: "wxid_alice", avatarAvailable: true } };
+  const cardFirst = nativeDispatchManifest({ ...params, message: card });
+  const cardRotated = nativeDispatchManifest({ ...params, message: { ...card, summary: { ...card.summary, recipientRef: "tok_2", contactId: undefined, avatarAvailable: false } } });
+  const cardChanged = nativeDispatchManifest({ ...params, message: { ...card, summary: { ...card.summary, nickname: "Bob" } } });
+  assert.equal(cardFirst.newInputs[0].contentSha256, cardRotated.newInputs[0].contentSha256);
+  assert.notEqual(cardFirst.newInputs[0].contentSha256, cardChanged.newInputs[0].contentSha256);
 });
 
 function fixture(t: any, options: { access?: boolean; policy?: "never" | "on_model_dispatch" } = {}) {

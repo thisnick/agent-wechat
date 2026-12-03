@@ -6,6 +6,7 @@ import {
   isNativeTombstone,
   type NativeContact,
   type NativeGroup,
+  type NativeGroupMember,
   type NativeMessage,
   type NativeContactRequest,
   type NativeContactSearch,
@@ -42,6 +43,7 @@ export type ContactCardTarget = {
   displayName: string;
   nickname?: string | null;
   alias?: string | null;
+  groupId?: string | null;
 };
 export type RequestSelection =
   | { request: NativeContactRequest }
@@ -752,8 +754,71 @@ export function ContactDetailDialog({
   const savedContact = resolvedContactId
     ? snap.contacts.find((row) => row.id === resolvedContactId)
     : undefined;
-  const nickname = savedContact?.nickname ?? contact?.nickname ?? null;
-  const alias = savedContact?.alias ?? contact?.alias ?? null;
+  const hasSavedContact = Boolean(savedContact);
+  const needsMemberDetail = Boolean(
+    contact?.id &&
+      contact?.groupId &&
+      !hasSavedContact &&
+      !(contact.nickname && contact.alias) &&
+      typeof connection.session.client.groupMembers === "function",
+  );
+  const [memberDetail, setMemberDetail] = useState<NativeGroupMember | null>(null);
+  const [loadingMemberDetail, setLoadingMemberDetail] = useState(needsMemberDetail);
+  useEffect(() => {
+    setMemberDetail(null);
+    if (!needsMemberDetail) {
+      setLoadingMemberDetail(false);
+      return;
+    }
+    const contactId = contact!.id;
+    const groupId = contact!.groupId!;
+    const controller = new AbortController();
+    setLoadingMemberDetail(true);
+    void (async () => {
+      try {
+        let cursor: string | undefined;
+        const seen = new Set<string>();
+        for (let pageIndex = 0; pageIndex < 10; pageIndex++) {
+          const page = await connection.session.client.groupMembers(
+            account,
+            groupId,
+            { limit: 200, query: contactId, cursor },
+            controller.signal,
+          );
+          if (controller.signal.aborted) return;
+          const found = page.items.find(
+            (item): item is NativeGroupMember =>
+              !isNativeTombstone(item) && item.id === contactId,
+          );
+          if (found) {
+            setMemberDetail(found);
+            return;
+          }
+          if (!page.nextCursor || seen.has(page.nextCursor)) return;
+          seen.add(page.nextCursor);
+          cursor = page.nextCursor;
+        }
+      } catch {
+        // Fallback to the initial contact label if member lookup fails.
+      } finally {
+        if (!controller.signal.aborted) setLoadingMemberDetail(false);
+      }
+    })();
+    return () => controller.abort();
+  }, [
+    needsMemberDetail,
+    contact?.id,
+    contact?.groupId,
+    connection,
+    account,
+  ]);
+  const nickname = savedContact?.nickname ?? contact?.nickname ?? memberDetail?.nickname ?? null;
+  const alias = savedContact?.alias ?? contact?.alias ?? memberDetail?.alias ?? null;
+  const memberDisplayName =
+    memberDetail?.nickname?.trim() ||
+    memberDetail?.displayName?.trim() ||
+    memberDetail?.roomDisplayName?.trim() ||
+    "";
   const friendId =
     (savedContact?.relation === "friend" ? resolvedContactId : null) ??
     (cardContactId && !savedContact ? cardContactId : null) ??
@@ -830,6 +895,10 @@ export function ContactDetailDialog({
   const name =
     remarkName ||
     savedContact?.displayName?.trim() ||
+    (contact?.displayName?.trim() && contact.displayName.trim() !== contact.id
+      ? contact.displayName.trim()
+      : "") ||
+    memberDisplayName ||
     contact?.displayName?.trim() ||
     cardSummary?.nickname?.trim() ||
     (cardSummary?.username?.trim() && !cardSummary.username.trim().endsWith("@stranger")
@@ -1389,7 +1458,7 @@ export function ContactDetailDialog({
           </button>
         )}
         {contact && !friendId && !receipt && (
-          <button className="contact-primary-action" disabled={busy} onClick={() => void findForRequest()}>
+          <button className="contact-primary-action" disabled={busy || loadingMemberDetail} onClick={() => void findForRequest()}>
             <Icon name="user-plus" />
             {t("contactsUi.addContact")}
           </button>

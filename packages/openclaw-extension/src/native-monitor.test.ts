@@ -99,6 +99,102 @@ test("transfers and red packets do not auto-start model work, while rich summari
   assert.equal(await dispatchNativeMessage(stale), "needs_review");
 });
 
+test("incoming contact cards reach the model, survive recipientRef rotation, and enter group history", async t => {
+  for (const [type, summary, expected] of [
+    [42, { kind: "contact_card" as const, cardKind: "personal" as const, nickname: "Alice Lin", username: "wxid_alice", alias: "alice_wx", region: "Shanghai", contactId: "wxid_alice", avatarAvailable: true, recipientRef: "tok_1" },
+      "[Contact card (Personal)] Alice Lin (WeChat ID: alice_wx · Username: wxid_alice · Region: Shanghai)"],
+    [42, { kind: "contact_card" as const, cardKind: "official_account" as const, nickname: "WeChat Team", username: "gh_example", verified: true, certInfo: "Official support" },
+      "[Contact card (Official Account)] WeChat Team (Verified · Official support · Username: gh_example)"],
+    [66, { kind: "contact_card" as const, cardKind: "wecom" as const, nickname: "Chen Wei", username: "chenwei@openim", organization: "Acme Corp" },
+      "[Contact card (WeCom)] Chen Wei (Acme Corp · Username: chenwei@openim)"],
+    [67, { kind: "contact_card" as const, cardKind: "customer_support" as const, nickname: "Support Desk", username: "desk@kefu.openim", organization: "Help Center" },
+      "[Contact card (Customer Support)] Support Desk (Help Center · Username: desk@kefu.openim)"],
+  ] as const) {
+    const value = fixture(t, { readPolicy: "on_model_dispatch" });
+    Object.assign(value.message, { type, body: `[Shared contact]\n${summary.nickname}`, summary });
+    assert.equal(await nativeMayAnswer(value.message, value), true);
+    let reads = 0;
+    value.client.message = async () => ({
+      ...value.message,
+      summary: { ...summary, ...(summary.cardKind === "personal" ? { recipientRef: `tok_${++reads}`, avatarAvailable: reads % 2 === 0 } : {}) },
+    });
+    assert.equal(await dispatchNativeMessage(value), "completed");
+    assert.equal(value.runs.length, 1);
+    assert.equal(value.runs[0].ctx.BodyForAgent, expected);
+    assert.ok(!value.runs[0].ctx.BodyForAgent.includes("tok_"));
+    assert.equal(value.state.readPending(value.message.threadId), true);
+  }
+
+  // Genuine card payload changes still hold delivery for review.
+  const tampered = fixture(t);
+  const personal = { kind: "contact_card" as const, cardKind: "personal" as const, nickname: "Alice Lin", alias: "alice_wx", recipientRef: "tok_a" };
+  Object.assign(tampered.message, { type: 42, body: "[Shared contact]\nAlice Lin", summary: personal });
+  tampered.client.message = async () => ({ ...tampered.message, summary: { ...personal, nickname: "Different Person" } });
+  assert.equal(await dispatchNativeMessage(tampered), "needs_review");
+  assert.equal(tampered.runs.length, 0);
+
+  // Malformed contact cards without a parsed contact_card summary remain ignored.
+  for (const type of [42, 66, 67]) {
+    const malformed = fixture(t);
+    Object.assign(malformed.message, { type, body: null, summary: undefined });
+    assert.equal(await nativeMayAnswer(malformed.message, malformed), false);
+    assert.equal(await dispatchNativeMessage(malformed), "ignored");
+    assert.equal(malformed.runs.length, 0);
+  }
+
+  // Unmentioned contact cards in a group stay unread until a mention, then appear in group history
+  // even when the list read omits recipientRef and the single-message recheck adds one.
+  const group = fixture(t, { group: true, mention: true, readPolicy: "on_model_dispatch" });
+  const cardInHistory: NativeMessage = {
+    ...group.message,
+    id: "card-hist",
+    serverId: "9007199254740998",
+    type: 42,
+    body: "[Shared contact]\nLin Mei",
+    summary: { kind: "contact_card", cardKind: "personal", nickname: "Lin Mei", region: "San Francisco, California" },
+    mentions: { state: "unknown", userIds: [], self: null, all: null, source: null },
+  };
+  assert.equal(await nativeMayAnswer(cardInHistory, group), false);
+  group.store.set(cardInHistory.id, cardInHistory);
+  group.store.delete(group.message.id);
+  group.store.set(group.message.id, { ...group.message, body: "Who is this?" });
+  const baseMessage = group.client.message;
+  group.client.message = async (accountId, id) => {
+    const found = await baseMessage(accountId, id);
+    if (id === cardInHistory.id && found.summary?.kind === "contact_card") {
+      return { ...found, summary: { ...found.summary, recipientRef: "fresh_single_read_token" } };
+    }
+    return found;
+  };
+  assert.equal(await dispatchNativeMessage({ ...group, message: group.store.get(group.message.id)! }), "completed");
+  assert.equal(group.runs.length, 1);
+  assert.match(group.runs[0].ctx.BodyForAgent, /\[Contact card \(Personal\)\] Lin Mei \(Region: San Francisco, California\)/);
+  assert.match(group.runs[0].ctx.BodyForAgent, /Who is this\?/);
+  assert.ok(!group.runs[0].ctx.BodyForAgent.includes("fresh_single_read_token"));
+});
+
+test("forwarded chat history batches (49/19 and 49/40) reach the model and confirm read receipts", async t => {
+  for (const appMessageType of [19, 40]) {
+    const body = "[Chat History] Team chat\nAlice: First message\nBob: Second message";
+    for (const group of [false, true]) {
+      const value = fixture(t, { group, readPolicy: "on_model_dispatch" });
+      Object.assign(value.message, { type: 49, appMessageType, body });
+      assert.equal(await nativeMayAnswer(value.message, value), !group);
+      assert.equal(await dispatchNativeMessage(value), group ? "ignored" : "completed");
+      assert.equal(value.runs.length, group ? 0 : 1);
+      if (!group) {
+        assert.equal(value.runs[0].ctx.BodyForAgent, body);
+        assert.equal(value.state.readPending(value.message.threadId), true);
+      }
+    }
+  }
+  const empty40 = fixture(t, { readPolicy: "on_model_dispatch" });
+  Object.assign(empty40.message, { type: 49, appMessageType: 40, body: null });
+  assert.equal(await dispatchNativeMessage(empty40), "completed");
+  assert.match(empty40.runs[0].ctx.BodyForAgent, /Unsupported WeChat app message subtype 40/);
+  assert.equal(empty40.state.readPending(empty40.message.threadId), false);
+});
+
 test("location context respects mention gates, read policy and source rechecks", async t => {
   const location = { latitude: 12.5, longitude: -45.25, name: "Example park", address: null, scale: null, mapType: null, poiId: null, coordinateSystem: "unknown" as const };
   const body = "[Location]\nExample park\nLatitude: 12.5\nLongitude: -45.25\nCoordinate system: unknown";

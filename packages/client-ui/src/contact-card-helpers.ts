@@ -199,6 +199,35 @@ export function contactCardSubline(summary: ContactCardSummary): string | undefi
   return undefined;
 }
 
+/** Whether clicking a message's sender avatar in a group chat should open their contact card. */
+export function canOpenMessageSenderCard(
+  message: {
+    threadId: string;
+    senderId?: string | null;
+    direction?: string | null;
+  },
+  ownUsername?: string | null,
+): boolean {
+  if (message.direction !== "incoming") return false;
+  if (
+    !message.threadId.endsWith("@chatroom") &&
+    !message.threadId.endsWith("@im.chatroom")
+  ) {
+    return false;
+  }
+  const senderId = message.senderId?.trim();
+  if (!senderId) return false;
+  if (
+    senderId === "filehelper" ||
+    (ownUsername && senderId === ownUsername) ||
+    senderId.endsWith("@chatroom") ||
+    senderId.endsWith("@im.chatroom")
+  ) {
+    return false;
+  }
+  return true;
+}
+
 /** Build a uniform ContactCardSummary from a saved contact row (or fallback display info). */
 export function contactToCardSummary(
   contact: {

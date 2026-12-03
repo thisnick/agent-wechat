@@ -7,7 +7,7 @@ import { resolveWeChatIngress, resolveWeChatPolicyContext } from "./access-contr
 import { ensureNativeHost } from "./native-host.ts";
 import { prepareNativeAttachment, type NativePrepareMediaParams } from "./native-media.ts";
 import { renderEmbeddedQuote } from "./native-quote.ts";
-import { formatNativeSummary, isKnownNativeSummary } from "./native-summary.ts";
+import { comparableNativeSummary, formatNativeSummary, isKnownNativeSummary } from "./native-summary.ts";
 import { getWeChatRuntime } from "./runtime.ts";
 import { resolveWeChatAccount } from "./types.ts";
 import { nativeRecallInfo } from "./native-recall-state.ts";
@@ -34,7 +34,7 @@ function messageResult(message: NativeMessage, retrievalTool = "wechat_media", q
   if (nativeRecallInfo(message)) return { id: message.id, threadId: message.threadId, serverId: message.serverId,
     direction: message.direction, type: 10000, body: "[Message recalled]", status: "recalled", recall: nativeRecallInfo(message) };
   const isQuote = message.type === 49 && message.appMessageType === 57;
-  const isForward = message.type === 49 && message.appMessageType === 19;
+  const isForward = message.type === 49 && (message.appMessageType === 19 || (message.appMessageType === 40 && !!message.body?.trim()));
   const isLink = message.type === 49 && [3, 4, 5].includes(message.appMessageType ?? 0) && !!message.link;
   const isChannels = message.type === 49 && message.appMessageType === 51 && !!message.link;
   const isSummary = isKnownNativeSummary(message.summary);
@@ -43,7 +43,7 @@ function messageResult(message: NativeMessage, retrievalTool = "wechat_media", q
   const quote = message.quote && { serverId: message.quote.serverId, type: message.quote.type, state: quotePermitted ? message.quote.state : "not permitted",
     senderId: message.quote.senderId, appMessageType: message.quote.appMessageType, embeddedImage: quotePermitted ? message.quote.embeddedImage : undefined };
   return { id: message.id, threadId: message.threadId, serverId: message.serverId, senderId: message.senderId,
-    direction: message.direction, type: message.type, appMessageType: message.appMessageType, quote, link: isLink || isChannels ? message.link : undefined, summary: isSummary ? message.summary : undefined, createdAt: message.createdAt, body: body.slice(0, 4000), bodyTruncated: body.length > 4000,
+    direction: message.direction, type: message.type, appMessageType: message.appMessageType, quote, link: isLink || isChannels ? message.link : undefined, summary: isSummary ? comparableNativeSummary(message.summary!) : undefined, createdAt: message.createdAt, body: body.slice(0, 4000), bodyTruncated: body.length > 4000,
     attachment: message.type !== 1 && !isForward && !isSummary && kind !== "unsupported" ? { kind, retrievalTool, messageId: message.id } : undefined };
 }
 
