@@ -40,7 +40,7 @@ on:
       - '.github/actions/apt-install/**'
       - '.github/actions/rust-cache/**'
       - 'scripts/ci/apt-reuse.py'
-      - 'scripts/ci/cache-key*.py'
+      - 'scripts/ci/cache-key.py'
   push:
     branches: [main]
     paths:
@@ -48,19 +48,13 @@ on:
       - 'packages/desktop/media-assets.json'
       - 'packages/shared/**'
       - 'packages/native-client-rust/crates/wechat-simulator/**'
-      - 'packages/native-client-rust/Cargo.lock'
-      - 'packages/native-client-rust/Cargo.toml'
-      - 'packages/native-client-rust/crates/*/Cargo.toml'
-      - 'packages/native-client-rust/**/.cargo/config*'
-      - 'rust-toolchain.toml'
-      - '.cargo/config*'
       - 'pnpm-lock.yaml'
       - '.node-version'
       - '.github/workflows/ui-screenshots.yml'
       - '.github/actions/apt-install/**'
       - '.github/actions/rust-cache/**'
       - 'scripts/ci/apt-reuse.py'
-      - 'scripts/ci/cache-key*.py'
+      - 'scripts/ci/cache-key.py'
   schedule:
     - cron: '29 10 * * 0'
 
