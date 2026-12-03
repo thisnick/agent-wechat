@@ -209,7 +209,16 @@ impl Store {
             cause.is::<std::io::Error>()
                 || matches!(
                     cause.downcast_ref::<rusqlite::Error>(),
-                    Some(err) if !matches!(err, rusqlite::Error::QueryReturnedNoRows)
+                    Some(rusqlite::Error::SqliteFailure(err, _))
+                        if matches!(
+                            err.code,
+                            rusqlite::ErrorCode::DatabaseCorrupt
+                                | rusqlite::ErrorCode::NotADatabase
+                                | rusqlite::ErrorCode::SystemIoFailure
+                                | rusqlite::ErrorCode::DiskFull
+                                | rusqlite::ErrorCode::CannotOpen
+                                | rusqlite::ErrorCode::ReadOnly
+                        )
                 )
         })
     }
