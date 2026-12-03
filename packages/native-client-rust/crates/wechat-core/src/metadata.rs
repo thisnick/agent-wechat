@@ -1244,10 +1244,34 @@ impl Core {
             },
             options,
         )?;
+        let existing_nicknames = if value.members.is_empty() {
+            BTreeMap::new()
+        } else {
+            wechat_profile::ProfileReader::open(
+                location.clone(),
+                keys.clone(),
+                wechat_profile::ReadOptions {
+                    stopped_or_consistent_snapshot: true,
+                    allow_plaintext: options.allow_plaintext,
+                    ..Default::default()
+                },
+            )
+            .and_then(|reader| reader.contact_pinyin())
+            .unwrap_or_default()
+        };
         for member in &value.members {
             let mut fields = RawFields::new();
             if let Some(nickname) = &member.nickname {
                 fields.insert("nick_name".into(), SqlValue::Text(nickname.clone()));
+                let prior = existing_nicknames
+                    .get(&member.username)
+                    .and_then(|row| row.nick_name.as_deref());
+                if prior.is_some() && prior != Some(nickname.as_str()) {
+                    // CGI 551 carries no pinyin fields; clear stale pinyin if the
+                    // member's nickname changed so sorting derives from the new name.
+                    fields.insert("pin_yin_initial".into(), SqlValue::Text(String::new()));
+                    fields.insert("quan_pin".into(), SqlValue::Text(String::new()));
+                }
             }
             wechat_profile::apply_contact_patch(
                 location,

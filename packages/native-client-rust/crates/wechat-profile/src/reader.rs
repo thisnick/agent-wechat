@@ -584,6 +584,61 @@ impl ProfileReader {
         }
         Ok(out)
     }
+    /// Read stored phonetic sort fields from `contact.db`, keyed by username.
+    /// Returns an empty map when `contact.db` is unavailable; columns absent
+    /// from an older readable layout are returned as `None`.
+    pub fn contact_pinyin(&self) -> Result<BTreeMap<String, ContactPinyin>> {
+        let Ok(rel) = self.role("contact.db", "contacts") else {
+            return Ok(BTreeMap::new());
+        };
+        let has = |column: &str| {
+            self.schemas
+                .iter()
+                .filter(|schema| schema.database == rel)
+                .flat_map(|schema| &schema.tables)
+                .filter(|table| table.name == "contact")
+                .flat_map(|table| &table.columns)
+                .any(|col| col.name == column)
+        };
+        let col = |name: &'static str| -> &'static str {
+            if has(name) {
+                name
+            } else {
+                "NULL"
+            }
+        };
+        let sql = format!(
+            "SELECT username,{},{},{},{},{},{} FROM contact LIMIT 1000001",
+            col("remark"),
+            col("remark_quan_pin"),
+            col("remark_pin_yin_initial"),
+            col("nick_name"),
+            col("quan_pin"),
+            col("pin_yin_initial"),
+        );
+        let c = self.snapshot.open(rel)?;
+        let mut s = c.prepare(&sql)?;
+        let mut out = BTreeMap::new();
+        let mut rows = s.query([])?;
+        while let Some(r) = rows.next()? {
+            let username: String = r.get(0)?;
+            out.insert(
+                username,
+                ContactPinyin {
+                    remark: r.get(1)?,
+                    remark_quan_pin: r.get(2)?,
+                    remark_pin_yin_initial: r.get(3)?,
+                    nick_name: r.get(4)?,
+                    quan_pin: r.get(5)?,
+                    pin_yin_initial: r.get(6)?,
+                },
+            );
+            if out.len() > 1_000_000 {
+                return Err(ProfileError::ResourceLimit);
+            }
+        }
+        Ok(out)
+    }
     /// Capture complete history membership in one pass per shard. This reads
     /// only IDs/timestamps; callers resolve delivered content with
     /// `messages_by_ids` against this same snapshot. No state is cached across
@@ -2029,5 +2084,42 @@ mod batch_lookup_tests {
         });
         assert!(matches!(error, Err(ProfileError::ResourceLimit)));
         assert_eq!(visited, 1);
+    }
+
+    #[test]
+    fn contact_pinyin_handles_missing_contact_db_and_legacy_contact_schemas() {
+        // Profile without contact.db returns an empty map rather than failing.
+        let (temp, reader) = fixture();
+        assert!(reader.contact_pinyin().unwrap().is_empty());
+        drop(reader);
+
+        // Older contact layout without pinyin columns returns None for absent fields.
+        let directory = temp.path().join("account/db_storage/contact");
+        std::fs::create_dir_all(&directory).unwrap();
+        let db = Connection::open(directory.join("contact.db")).unwrap();
+        db.execute_batch(
+            "CREATE TABLE contact(id INTEGER PRIMARY KEY, username TEXT, nick_name TEXT, remark TEXT, alias TEXT, local_type INTEGER);
+             INSERT INTO contact(id,username,nick_name,remark,alias,local_type) VALUES(1,'wx_legacy','陈明','老陈',NULL,1);",
+        )
+        .unwrap();
+        drop(db);
+        let reader = ProfileReader::open(
+            ProfileLocation::new(temp.path().join("account")).unwrap(),
+            KeyFile::empty("account"),
+            ReadOptions {
+                allow_plaintext: true,
+                stopped_or_consistent_snapshot: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let pinyin = reader.contact_pinyin().unwrap();
+        let row = pinyin.get("wx_legacy").unwrap();
+        assert_eq!(row.nick_name.as_deref(), Some("陈明"));
+        assert_eq!(row.remark.as_deref(), Some("老陈"));
+        assert_eq!(row.quan_pin, None);
+        assert_eq!(row.pin_yin_initial, None);
+        assert_eq!(row.remark_quan_pin, None);
+        assert_eq!(row.remark_pin_yin_initial, None);
     }
 }

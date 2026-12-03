@@ -83,6 +83,25 @@ pub struct Contact {
     pub raw_fields: RawFields,
 }
 
+/// Stored phonetic sort fields for one contact or group row in `contact.db`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct ContactPinyin {
+    /// Personal remark text (`remark`), when present.
+    pub remark: Option<String>,
+    /// Server-supplied full pinyin for `remark` (`remark_quan_pin`), when present.
+    pub remark_quan_pin: Option<String>,
+    /// Server-supplied pinyin initials for `remark` (`remark_pin_yin_initial`), when present.
+    pub remark_pin_yin_initial: Option<String>,
+    /// Contact or group nickname (`nick_name`), when present.
+    pub nick_name: Option<String>,
+    /// Server-supplied full pinyin for `nick_name` (`quan_pin`), when present.
+    pub quan_pin: Option<String>,
+    /// Server-supplied pinyin initials for `nick_name` (`pin_yin_initial`), when present.
+    pub pin_yin_initial: Option<String>,
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Thread {

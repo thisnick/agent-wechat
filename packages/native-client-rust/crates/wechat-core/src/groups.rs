@@ -792,6 +792,19 @@ impl Core {
                 .collect();
             if matches!(rpc.cgi, 119 | 120) {
                 changed = true;
+                let member_pinyin: BTreeMap<_, _> = wechat_protocol::decode_group_member_pinyin(
+                    rpc,
+                    raw,
+                    requested(&attempt.action),
+                )?
+                .into_iter()
+                .map(|entry| {
+                    (
+                        entry.username,
+                        (entry.nickname_initials, entry.nickname_pinyin),
+                    )
+                })
+                .collect();
                 let mut members = Vec::new();
                 if rpc.cgi == 119 {
                     wechat_profile::apply_contact_patch(
@@ -810,10 +823,36 @@ impl Core {
                         display: NativeFieldPatch::Keep,
                     });
                 }
+                let existing_nicknames = self
+                    .profile_reader_owned(account)
+                    .and_then(|reader| Ok(reader.contact_pinyin()?))
+                    .unwrap_or_default();
                 for member in &accepted {
                     let mut fields = RawFields::new();
+                    let nick_changed = member.nickname.as_ref().is_some_and(|nick| {
+                        existing_nicknames
+                            .get(&member.username)
+                            .and_then(|row| row.nick_name.as_deref())
+                            != Some(nick.as_str())
+                    });
                     if let Some(nick) = &member.nickname {
                         fields.insert("nick_name".into(), SqlValue::Text(nick.clone()));
+                    }
+                    if let Some((initials, quan_pin)) = member_pinyin.get(&member.username) {
+                        if !initials.is_empty() {
+                            fields
+                                .insert("pin_yin_initial".into(), SqlValue::Text(initials.clone()));
+                        } else if nick_changed {
+                            fields.insert("pin_yin_initial".into(), SqlValue::Text(String::new()));
+                        }
+                        if !quan_pin.is_empty() {
+                            fields.insert("quan_pin".into(), SqlValue::Text(quan_pin.clone()));
+                        } else if nick_changed {
+                            fields.insert("quan_pin".into(), SqlValue::Text(String::new()));
+                        }
+                    } else if nick_changed {
+                        fields.insert("pin_yin_initial".into(), SqlValue::Text(String::new()));
+                        fields.insert("quan_pin".into(), SqlValue::Text(String::new()));
                     }
                     wechat_profile::apply_contact_patch(
                         &location,
@@ -862,6 +901,10 @@ impl Core {
                         changed = true;
                         let mut fields = RawFields::new();
                         fields.insert("nick_name".into(), SqlValue::Text(name.clone()));
+                        // Clear stale pinyin from the previous group name so sorting
+                        // derives from the new name until the server's contact update arrives.
+                        fields.insert("pin_yin_initial".into(), SqlValue::Text(String::new()));
+                        fields.insert("quan_pin".into(), SqlValue::Text(String::new()));
                         wechat_profile::apply_contact_patch(
                             &location,
                             &keys,
@@ -1843,5 +1886,82 @@ pub(super) mod tests {
         assert_eq!(done.result["groupId"], "synthetic@chatroom");
         core.execute_group("one", &op.id, |_, _| panic!("recovery cannot send"))
             .unwrap();
+    }
+    #[test]
+    fn create_persists_member_pinyin_and_rename_clears_stale_group_pinyin() {
+        let (_temp, core) = fixture();
+        let member_with_pinyin = |id: &str, status: u32, nick: &str, init: &str, qp: &str| {
+            p::message(&[
+                p::bytes(1, &p::bytes(1, id.as_bytes())),
+                p::uint(2, status.into()),
+                p::bytes(3, &p::bytes(1, nick.as_bytes())),
+                p::bytes(4, &p::bytes(1, init.as_bytes())),
+                p::bytes(5, &p::bytes(1, qp.as_bytes())),
+                p::int32(6, 0),
+                p::bytes(9, &p::bytes(1, b"")),
+                p::bytes(10, &p::bytes(1, b"")),
+                p::bytes(11, &p::bytes(1, b"")),
+                p::uint(12, 1),
+            ])
+            .unwrap()
+        };
+        let create_reply = p::message(&[
+            p::bytes(1, &p::int32(1, 0)),
+            p::bytes(2, &p::bytes(1, "项目组".as_bytes())),
+            p::bytes(3, &p::bytes(1, b"XMZ")),
+            p::bytes(4, &p::bytes(1, b"xiangmuzu")),
+            p::uint(5, 2),
+            p::bytes(6, &member_with_pinyin("peer", 0, "陈明", "CM", "chenming")),
+            p::bytes(6, &member_with_pinyin("other", 0, "张伟", "ZW", "zhangwei")),
+            p::bytes(7, &p::bytes(1, b"synthetic@chatroom")),
+            p::bytes(8, &p::uint(1, 0)),
+        ])
+        .unwrap();
+        let (op, _) = core.admit_group("one", create(), "create-pinyin").unwrap();
+        let done = core
+            .execute_group("one", &op.id, |_, _| Ok(create_reply.clone()))
+            .unwrap();
+        assert_eq!(done.state, "succeeded");
+        let reader = core.profile_reader_owned("one").unwrap();
+        let peer = reader.contact("peer").unwrap();
+        assert_eq!(
+            peer.raw_fields.get("pin_yin_initial"),
+            Some(&SqlValue::Text("CM".into()))
+        );
+        assert_eq!(
+            peer.raw_fields.get("quan_pin"),
+            Some(&SqlValue::Text("chenming".into()))
+        );
+        let group = reader.contact("synthetic@chatroom").unwrap();
+        assert_eq!(
+            group.raw_fields.get("quan_pin"),
+            Some(&SqlValue::Text("xiangmuzu".into()))
+        );
+
+        let (rename_op, _) = core
+            .admit_group(
+                "one",
+                GroupMutation::Rename {
+                    group_id: "synthetic@chatroom".into(),
+                    name: "Alpha Room".into(),
+                },
+                "rename-clears-pinyin",
+            )
+            .unwrap();
+        let renamed = core
+            .execute_group("one", &rename_op.id, |_, _| Ok(oplog(0)))
+            .unwrap();
+        assert_eq!(renamed.state, "succeeded");
+        let reader = core.profile_reader_owned("one").unwrap();
+        let updated = reader.contact("synthetic@chatroom").unwrap();
+        assert_eq!(updated.nickname.as_deref(), Some("Alpha Room"));
+        assert_eq!(
+            updated.raw_fields.get("pin_yin_initial"),
+            Some(&SqlValue::Text(String::new()))
+        );
+        assert_eq!(
+            updated.raw_fields.get("quan_pin"),
+            Some(&SqlValue::Text(String::new()))
+        );
     }
 }

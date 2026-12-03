@@ -1,6 +1,7 @@
 //! Local replies follow the checked-in Linux group codec fixtures. Core keeps
 //! admission, immutable requests, one-attempt steps, receipts and projection.
 use super::*;
+use pinyin::ToPinyin;
 use wechat_protocol::GroupRpc;
 
 fn text(fields: &[p::Field], field: u32) -> Result<String> {
@@ -8,6 +9,30 @@ fn text(fields: &[p::Field], field: u32) -> Result<String> {
 }
 fn sk(fields: &[p::Field], field: u32) -> Result<String> {
     text(&p::decode(p::data(fields, field)?)?, 1)
+}
+/// Compute `(pin_yin_initial, quan_pin)` matching WeChat's server format:
+/// Hanzi map to uppercase initials and lowercase full pinyin; ASCII strips
+/// whitespace in `quan_pin` and uppercases alphanumerics in `pin_yin_initial`.
+pub(super) fn pinyin_fields(text: &str) -> (String, String) {
+    let mut initials = String::new();
+    let mut quan_pin = String::new();
+    for ch in text.chars() {
+        if let Some(py) = ch.to_pinyin() {
+            let plain = py.plain();
+            quan_pin.push_str(plain);
+            if let Some(first) = plain.chars().next() {
+                initials.push(first.to_ascii_uppercase());
+            }
+        } else if ch.is_whitespace() {
+            continue;
+        } else {
+            quan_pin.push(ch);
+            if ch.is_ascii_alphanumeric() {
+                initials.push(ch.to_ascii_uppercase());
+            }
+        }
+    }
+    (initials, quan_pin)
 }
 fn label(username: &str) -> &str {
     match username {
@@ -76,10 +101,13 @@ pub(super) fn contact(db: &Connection, account: &str, username: &str) -> Result<
     } else {
         label(username).into()
     };
-    for n in [3, 4, 11, 12] {
-        fields.push(p::bytes(n, &p::bytes(1, b"")));
-    }
+    let (name_initials, name_quan_pin) = pinyin_fields(&name);
+    let (remark_initials, remark_quan_pin) = pinyin_fields(&remark);
+    fields.push(p::bytes(3, &p::bytes(1, name_initials.as_bytes())));
+    fields.push(p::bytes(4, &p::bytes(1, name_quan_pin.as_bytes())));
     fields.push(p::bytes(10, &p::bytes(1, remark.as_bytes())));
+    fields.push(p::bytes(11, &p::bytes(1, remark_initials.as_bytes())));
+    fields.push(p::bytes(12, &p::bytes(1, remark_quan_pin.as_bytes())));
     for n in [5, 9, 13, 14] {
         fields.push(p::uint(n, 0));
     }
@@ -97,18 +125,13 @@ fn member_reply(username: &str, remove: bool, status: u64) -> Result<Vec<u8>> {
     let mut fields = vec![p::bytes(1, &p::bytes(1, username.as_bytes()))];
     if !remove {
         fields.extend([p::uint(2, status), p::int32(6, 0), p::uint(12, 1)]);
-        for field in [3, 4, 5, 9, 10, 11] {
-            fields.push(p::bytes(
-                field,
-                &p::bytes(
-                    1,
-                    if field == 3 {
-                        label(username).as_bytes()
-                    } else {
-                        b""
-                    },
-                ),
-            ));
+        let nick = label(username);
+        let (initials, quan_pin) = pinyin_fields(nick);
+        fields.push(p::bytes(3, &p::bytes(1, nick.as_bytes())));
+        fields.push(p::bytes(4, &p::bytes(1, initials.as_bytes())));
+        fields.push(p::bytes(5, &p::bytes(1, quan_pin.as_bytes())));
+        for field in [9, 10, 11] {
+            fields.push(p::bytes(field, &p::bytes(1, b"")));
         }
     }
     p::message(&fields)
@@ -225,12 +248,10 @@ pub(super) fn mutate(db: &mut Connection, session: &Session, rpc: &GroupRpc) -> 
                 ));
             }
             if create {
-                for field in [2, 3, 4] {
-                    response.push(p::bytes(
-                        field,
-                        &p::bytes(1, if field == 2 { name.as_bytes() } else { b"" }),
-                    ));
-                }
+                let (initials, quan_pin) = pinyin_fields(&name);
+                response.push(p::bytes(2, &p::bytes(1, name.as_bytes())));
+                response.push(p::bytes(3, &p::bytes(1, initials.as_bytes())));
+                response.push(p::bytes(4, &p::bytes(1, quan_pin.as_bytes())));
                 response.push(p::bytes(7, &p::bytes(1, room.as_bytes())));
                 response.push(p::bytes(8, &p::uint(1, 0)));
                 // A synthetic notice gives the new group a visible conversation.

@@ -27,6 +27,7 @@ import {
 } from "./contact-card-helpers.ts";
 import { Icon } from "./ui.tsx";
 import { ComposerHelp } from "./composer-help.tsx";
+import { compareContactLabels, mergeOmniHits } from "./contact-sort.ts";
 
 import {
   contactDetailActions,
@@ -370,20 +371,15 @@ export function OmniSearch({
     (scope === "all" || (scope === "contacts" && r.isContact) || (scope === "otherPeople" && !r.isContact)) &&
     (!query.trim() || `${r.displayName} ${r.peerId} ${r.history.map(h => h.message).join(" ")}`.toLowerCase().includes(query.trim().toLowerCase())),
   );
-  const requestKind = (r: NativeContactRequest) => r.isContact ? "contacts" : "otherPeople";
+  const requestKind = (r: NativeContactRequest): Hit["kind"] => r.isContact ? "contacts" : "otherPeople";
   const visibleRequests = (["contacts", "otherPeople"] as const).flatMap(kind => filteredRequests.filter(r => requestKind(r) === kind).slice(0, requestLimits[kind]));
-  const merged = hits.filter(
-    (h) =>
-      !["contacts", "otherPeople"].includes(h.kind) || !visibleRequests.some((r) => r.peerId === h.id),
-  );
-  for (const r of visibleRequests)
-    merged.push({
-      id: r.peerId,
-      name: r.displayName,
-      subtitle: requestLabel(r),
-      kind: requestKind(r),
-      request: r,
-    });
+  const merged = mergeOmniHits(hits, visibleRequests, (r): Hit => ({
+    id: r.peerId,
+    name: r.displayName,
+    subtitle: requestLabel(r),
+    kind: requestKind(r),
+    request: r,
+  }));
   if (remote?.request) {
     const r = remote.request;
     if (!merged.some((h) => h.request?.id === r.id || h.id === r.peerId))
@@ -475,7 +471,7 @@ export function OmniSearch({
             <Command.Group key={kind} heading={scopeLabel(kind)}>
               {merged
                 .filter((h) => h.kind === kind)
-                .sort((a, b) => kind === "otherPeople" ? a.name.localeCompare(b.name) || a.id.localeCompare(b.id) : 0)
+                .sort((a, b) => kind === "otherPeople" ? compareContactLabels(a.name, b.name, a.id, b.id) : 0)
                 .map((h) => (
                   <Command.Item
                     key={`${kind}:${h.id}`}

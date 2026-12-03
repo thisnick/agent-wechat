@@ -54,6 +54,19 @@ pub struct GroupMemberResult {
     pub status: Option<u32>,
     pub nickname: Option<String>,
 }
+/// Server-supplied nickname phonetic fields (`PYInitial`, `QuanPin`) for a
+/// member returned by `CreateChatRoom` (CGI 119) or `AddChatRoomMember` (CGI 120).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct GroupMemberPinyin {
+    /// The member's WeChat username (`MemberResp` field 1).
+    pub username: String,
+    /// Server-supplied pinyin initials for the member's nickname (`MemberResp` field 4).
+    pub nickname_initials: String,
+    /// Server-supplied full pinyin for the member's nickname (`MemberResp` field 5).
+    pub nickname_pinyin: String,
+}
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GroupMutationReply {
@@ -547,6 +560,50 @@ pub fn decode_group_mutation(
     out.accepted = true;
     Ok(out)
 }
+/// Decode server-supplied nickname pinyin (`MemberResp` fields 4 and 5) from an
+/// accepted `CreateChatRoom` (CGI 119) or `AddChatRoomMember` (CGI 120) reply.
+/// Returns an empty list for other group RPCs or non-zero service codes.
+pub fn decode_group_member_pinyin(
+    rpc: &GroupRpc,
+    raw: &[u8],
+    requested: &[String],
+) -> Result<Vec<GroupMemberPinyin>> {
+    if !matches!(rpc.cgi, 119 | 120) {
+        return Ok(Vec::new());
+    }
+    let f = p::decode(raw)?;
+    if p::base_code(&f)? != 0 {
+        return Ok(Vec::new());
+    }
+    let create = rpc.cgi == 119;
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for field in f.iter().filter(|x| x.number == if create { 6 } else { 3 }) {
+        let p::Value::Bytes(bytes) = &field.value else {
+            bail!("invalid_group_member_reply")
+        };
+        let m = p::decode(bytes)?;
+        let username = text_field(&m, 1)?;
+        ensure!(
+            requested.contains(&username) && seen.insert(username.clone()),
+            "foreign_group_member_reply"
+        );
+        for n in [3, 9, 10, 11] {
+            text_field(&m, n)?;
+        }
+        let nickname_initials = text_field(&m, 4)?;
+        let nickname_pinyin = text_field(&m, 5)?;
+        signed(p::scalar(&m, 6)?)?;
+        u32_field(&m, 12)?;
+        u32_field(&m, 2)?;
+        out.push(GroupMemberPinyin {
+            username,
+            nickname_initials,
+            nickname_pinyin,
+        });
+    }
+    Ok(out)
+}
 pub(crate) fn validate_group_rpc(request: &GroupRpc) -> Result<()> {
     ensure!(
         matches!(request.cgi, 119 | 120 | 179 | 681 | 993),
@@ -768,6 +825,78 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(
             decode_group_mutation(&rpc, &p::message(&missing).unwrap(), &["peer".into()]).is_err()
+        );
+    }
+    #[test]
+    fn decode_group_member_pinyin_extracts_fields_four_and_five() {
+        let member_bytes = p::message(&[
+            p::bytes(1, &sk("peer")),
+            p::uint(2, 0),
+            p::bytes(3, &sk("陈明")),
+            p::bytes(4, &sk("CM")),
+            p::bytes(5, &sk("chenming")),
+            p::int32(6, 0),
+            p::bytes(9, &sk("")),
+            p::bytes(10, &sk("")),
+            p::bytes(11, &sk("")),
+            p::uint(12, 1),
+        ])
+        .unwrap();
+        let create_rpc = GroupRpc {
+            cgi: 119,
+            path: "/cgi-bin/micromsg-bin/createchatroom".into(),
+            opcode: None,
+            body: vec![],
+        };
+        let create_raw = p::message(&[
+            p::bytes(1, &p::int32(1, 0)),
+            p::bytes(2, &sk("Team")),
+            p::bytes(3, &sk("TEAM")),
+            p::bytes(4, &sk("Team")),
+            p::uint(5, 1),
+            p::bytes(6, &member_bytes),
+            p::bytes(7, &sk("room@chatroom")),
+            p::bytes(8, &p::uint(1, 0)),
+        ])
+        .unwrap();
+        assert_eq!(
+            decode_group_member_pinyin(&create_rpc, &create_raw, &["peer".into()]).unwrap(),
+            vec![GroupMemberPinyin {
+                username: "peer".into(),
+                nickname_initials: "CM".into(),
+                nickname_pinyin: "chenming".into(),
+            }]
+        );
+        let add_rpc = GroupRpc {
+            cgi: 120,
+            path: "/cgi-bin/micromsg-bin/addchatroommember".into(),
+            opcode: None,
+            body: vec![],
+        };
+        let add_raw = p::message(&[
+            p::bytes(1, &p::int32(1, 0)),
+            p::uint(2, 1),
+            p::bytes(3, &member_bytes),
+        ])
+        .unwrap();
+        assert_eq!(
+            decode_group_member_pinyin(&add_rpc, &add_raw, &["peer".into()]).unwrap(),
+            vec![GroupMemberPinyin {
+                username: "peer".into(),
+                nickname_initials: "CM".into(),
+                nickname_pinyin: "chenming".into(),
+            }]
+        );
+        let del_rpc = GroupRpc {
+            cgi: 179,
+            path: "/cgi-bin/micromsg-bin/delchatroommember".into(),
+            opcode: None,
+            body: vec![],
+        };
+        assert!(
+            decode_group_member_pinyin(&del_rpc, &add_raw, &["peer".into()])
+                .unwrap()
+                .is_empty()
         );
     }
 }

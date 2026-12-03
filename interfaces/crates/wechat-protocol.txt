@@ -200,6 +200,9 @@ field wechat_protocol::GroupDetail::published_at | u32 | MISSING DOC
 field wechat_protocol::GroupDetail::status | u32 | MISSING DOC
 field wechat_protocol::GroupDetail::version | u32 | MISSING DOC
 field wechat_protocol::GroupDetail::xml | alloc::string::String | MISSING DOC
+field wechat_protocol::GroupMemberPinyin::nickname_initials | alloc::string::String | Server-supplied pinyin initials for the member's nickname (`MemberResp` field 4).
+field wechat_protocol::GroupMemberPinyin::nickname_pinyin | alloc::string::String | Server-supplied full pinyin for the member's nickname (`MemberResp` field 5).
+field wechat_protocol::GroupMemberPinyin::username | alloc::string::String | The member's WeChat username (`MemberResp` field 1).
 field wechat_protocol::GroupMemberResult::nickname | core::option::Option<alloc::string::String> | MISSING DOC
 field wechat_protocol::GroupMemberResult::status | core::option::Option<u32> | Delete replies have no member status. Never synthesize one.
 field wechat_protocol::GroupMemberResult::username | alloc::string::String | MISSING DOC
@@ -1593,6 +1596,7 @@ fn wechat_protocol::decode_contact_search | fn(reply: &[u8], query: &str) -> any
 fn wechat_protocol::decode_friend_message | fn(message: &wechat_protocol::wire::AddMessage, own: &str) -> anyhow::Result<core::option::Option<wechat_protocol::client::contact_requests::FriendMessage>> | Decode supported ordinary verification records. Other message types return None. Malformed or unsupported verification XML returns an error so callers can retain the sync obligation instead of silently advancing its cursor.
 fn wechat_protocol::decode_group_detail | fn(raw: &[u8], group: &str) -> anyhow::Result<wechat_protocol::client::group_detail::GroupDetail> | MISSING DOC
 fn wechat_protocol::decode_group_inventory | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::client::group_inventory::GroupMetadataPage> | MISSING DOC
+fn wechat_protocol::decode_group_member_pinyin | fn(rpc: &wechat_protocol::client::group_mutation::GroupRpc, raw: &[u8], requested: &[alloc::string::String]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::client::group_mutation::GroupMemberPinyin>> | Decode server-supplied nickname pinyin (`MemberResp` fields 4 and 5) from an accepted `CreateChatRoom` (CGI 119) or `AddChatRoomMember` (CGI 120) reply. Returns an empty list for other group RPCs or non-zero service codes.
 fn wechat_protocol::decode_group_mutation | fn(rpc: &wechat_protocol::client::group_mutation::GroupRpc, raw: &[u8], requested: &[alloc::string::String]) -> anyhow::Result<wechat_protocol::client::group_mutation::GroupMutationReply> | MISSING DOC
 fn wechat_protocol::file_upload::FileUploadReservation::validate | fn(&self) -> anyhow::Result<()> | MISSING DOC
 fn wechat_protocol::file_upload::decode_file_upload_reservation | fn(input: &[u8]) -> anyhow::Result<wechat_protocol::file_upload::FileUploadReservation> | Decode the receipt from one authenticated CGI6691 response. This response has no client-ID echo; the caller must retain its association with the intent.
@@ -1875,6 +1879,7 @@ impl core::clone::Clone for wechat_protocol::ContactSearchResult | impl | -
 impl core::clone::Clone for wechat_protocol::DeviceProfile | impl | -
 impl core::clone::Clone for wechat_protocol::FriendMessage | impl | -
 impl core::clone::Clone for wechat_protocol::GroupDetail | impl | -
+impl core::clone::Clone for wechat_protocol::GroupMemberPinyin | impl | -
 impl core::clone::Clone for wechat_protocol::GroupMemberResult | impl | -
 impl core::clone::Clone for wechat_protocol::GroupMetadataPage | impl | -
 impl core::clone::Clone for wechat_protocol::GroupMutation | impl | -
@@ -2033,6 +2038,7 @@ impl core::cmp::Eq for wechat_protocol::AppAttachRequest | impl | -
 impl core::cmp::Eq for wechat_protocol::ChannelsPost | impl | -
 impl core::cmp::Eq for wechat_protocol::ContactPrivacyReply | impl | -
 impl core::cmp::Eq for wechat_protocol::ContactPrivacySettings | impl | -
+impl core::cmp::Eq for wechat_protocol::GroupMemberPinyin | impl | -
 impl core::cmp::Eq for wechat_protocol::GroupMemberResult | impl | -
 impl core::cmp::Eq for wechat_protocol::GroupMutation | impl | -
 impl core::cmp::Eq for wechat_protocol::LoginStatus | impl | -
@@ -2121,6 +2127,7 @@ impl core::cmp::PartialEq for wechat_protocol::AppAttachRequest | impl | -
 impl core::cmp::PartialEq for wechat_protocol::ChannelsPost | impl | -
 impl core::cmp::PartialEq for wechat_protocol::ContactPrivacyReply | impl | -
 impl core::cmp::PartialEq for wechat_protocol::ContactPrivacySettings | impl | -
+impl core::cmp::PartialEq for wechat_protocol::GroupMemberPinyin | impl | -
 impl core::cmp::PartialEq for wechat_protocol::GroupMemberResult | impl | -
 impl core::cmp::PartialEq for wechat_protocol::GroupMutation | impl | -
 impl core::cmp::PartialEq for wechat_protocol::LoginStatus | impl | -
@@ -2259,6 +2266,7 @@ impl core::fmt::Debug for wechat_protocol::ContactPrivacyReply | impl | -
 impl core::fmt::Debug for wechat_protocol::ContactPrivacySettings | impl | -
 impl core::fmt::Debug for wechat_protocol::ContactRequestReply | impl | -
 impl core::fmt::Debug for wechat_protocol::DeviceProfile | impl | -
+impl core::fmt::Debug for wechat_protocol::GroupMemberPinyin | impl | -
 impl core::fmt::Debug for wechat_protocol::Heartbeat | impl | -
 impl core::fmt::Debug for wechat_protocol::LoginAttempt | impl | -
 impl core::fmt::Debug for wechat_protocol::LoginStatus | impl | -
@@ -2437,6 +2445,7 @@ impl core::marker::StructuralPartialEq for wechat_protocol::AppAttachRequest | i
 impl core::marker::StructuralPartialEq for wechat_protocol::ChannelsPost | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::ContactPrivacyReply | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::ContactPrivacySettings | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::GroupMemberPinyin | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::GroupMemberResult | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::GroupMutation | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::LoginStatus | impl | -
@@ -2553,6 +2562,7 @@ impl serde_core::de::Deserialize<'de> for wechat_protocol::ContactSearchResult |
 impl serde_core::de::Deserialize<'de> for wechat_protocol::DeviceProfile | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::FriendMessage | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::GroupDetail | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::GroupMemberPinyin | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::GroupMemberResult | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::GroupMetadataPage | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::GroupMutation | impl<'de> | -
@@ -2647,6 +2657,7 @@ impl serde_core::ser::Serialize for wechat_protocol::ContactSearchResult | impl 
 impl serde_core::ser::Serialize for wechat_protocol::DeviceProfile | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::FriendMessage | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::GroupDetail | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::GroupMemberPinyin | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::GroupMemberResult | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::GroupMetadataPage | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::GroupMutation | impl | -
@@ -2795,6 +2806,7 @@ struct wechat_protocol::ContactSearchResult | struct { public fields } | A disco
 struct wechat_protocol::DeviceProfile | struct { public fields } | MISSING DOC
 struct wechat_protocol::FriendMessage | struct { public fields } | Decoded verification data. Contains tickets; never expose it directly in HTTP or logs.
 struct wechat_protocol::GroupDetail | struct { public fields } | MISSING DOC
+struct wechat_protocol::GroupMemberPinyin | #[non_exhaustive] struct { public fields } | Server-supplied nickname phonetic fields (`PYInitial`, `QuanPin`) for a member returned by `CreateChatRoom` (CGI 119) or `AddChatRoomMember` (CGI 120).
 struct wechat_protocol::GroupMemberResult | struct { public fields } | MISSING DOC
 struct wechat_protocol::GroupMetadataPage | struct { public fields } | MISSING DOC
 struct wechat_protocol::GroupMutationReply | struct { public fields } | MISSING DOC
