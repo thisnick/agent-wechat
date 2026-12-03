@@ -861,10 +861,7 @@ export const scenes = [
         payload.items = [extraMessage, ...(payload.items ?? [])];
         await route.fulfill({ response, json: payload });
       });
-      await page.route(/\/v1\/accounts\/[^/]+\/groups\/[^/]+\/members(?:\?.*)?$/, async (route) => {
-        const response = await route.fetch();
-        if (!response.ok()) return route.fulfill({ response });
-        const payload = await response.json();
+      await page.route(/\/v1\/accounts\/[^/]+\/groups\/[^/]+\/members\/sim_alex(?:\?.*)?$/, async (route) => {
         const guest = {
           id: "sim_alex",
           username: "sim_alex",
@@ -874,8 +871,15 @@ export const scenes = [
           alias: "alex.rivera",
           mentionName: "Alex (guest)",
         };
-        payload.items = [...(payload.items ?? []), guest];
-        await route.fulfill({ response, json: payload });
+        await route.fulfill({
+          json: {
+            groupId: world.group,
+            username: "sim_alex",
+            state: "present",
+            member: guest,
+            source: "cached",
+          },
+        });
       });
     },
     ready: async ({ page, expect }) => {

@@ -760,7 +760,7 @@ export function ContactDetailDialog({
       contact?.groupId &&
       !hasSavedContact &&
       !(contact.nickname && contact.alias) &&
-      typeof connection.session.client.groupMembers === "function",
+      typeof connection.session.client.groupMember === "function",
   );
   const [memberDetail, setMemberDetail] = useState<NativeGroupMember | null>(null);
   const [loadingMemberDetail, setLoadingMemberDetail] = useState(needsMemberDetail);
@@ -774,36 +774,24 @@ export function ContactDetailDialog({
     const groupId = contact!.groupId!;
     const controller = new AbortController();
     setLoadingMemberDetail(true);
-    void (async () => {
-      try {
-        let cursor: string | undefined;
-        const seen = new Set<string>();
-        for (let pageIndex = 0; pageIndex < 10; pageIndex++) {
-          const page = await connection.session.client.groupMembers(
-            account,
-            groupId,
-            { limit: 200, query: contactId, cursor },
-            controller.signal,
-          );
-          if (controller.signal.aborted) return;
-          const found = page.items.find(
-            (item): item is NativeGroupMember =>
-              !isNativeTombstone(item) && item.id === contactId,
-          );
-          if (found) {
-            setMemberDetail(found);
-            return;
-          }
-          if (!page.nextCursor || seen.has(page.nextCursor)) return;
-          seen.add(page.nextCursor);
-          cursor = page.nextCursor;
+    void connection.session.client
+      .groupMember(account, groupId, contactId, controller.signal)
+      .then((lookup) => {
+        if (
+          !controller.signal.aborted &&
+          lookup.state === "present" &&
+          lookup.member &&
+          lookup.member.id === contactId
+        ) {
+          setMemberDetail(lookup.member);
         }
-      } catch {
+      })
+      .catch(() => {
         // Fallback to the initial contact label if member lookup fails.
-      } finally {
+      })
+      .finally(() => {
         if (!controller.signal.aborted) setLoadingMemberDetail(false);
-      }
-    })();
+      });
     return () => controller.abort();
   }, [
     needsMemberDetail,
