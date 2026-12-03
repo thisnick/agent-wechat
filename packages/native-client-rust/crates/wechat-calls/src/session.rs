@@ -639,6 +639,7 @@ impl NativePersonalSession {
         }
         result
     }
+    #[expect(clippy::too_many_lines)]
     fn poll_once(
         &mut self,
         client: &impl PersonalTransport,
@@ -3210,6 +3211,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::too_many_lines)]
     fn peer_member_status_tracks_ringing_and_direct_voice_switch_av_permits_mute() {
         let av_blob = |seq: u32, own_av: u32, peer_av: u32| {
             // Omit zero-valued proto3 scalar fields (`member == 0`, `status == 0`) and

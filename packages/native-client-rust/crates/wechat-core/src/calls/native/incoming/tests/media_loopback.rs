@@ -316,6 +316,7 @@ fn checkin(
     }
     Ok(())
 }
+#[expect(clippy::too_many_lines)]
 fn peer(
     socket: UdpSocket,
     media: ReadyMedia,
@@ -653,6 +654,7 @@ async fn generated_audio_succeeds_with_ipv6_svr_ip_str_and_native_ipv6_relay() -
     Ok(())
 }
 
+#[expect(clippy::too_many_lines)]
 async fn run_loopback_scenario(frames_per_packet: u8, scenario: PeerScenario) -> Result<()> {
     let mut h = Harness::with_scenario(frames_per_packet, scenario)?;
     let expected_checkins = if scenario.merge_mode { 1 } else { 2 };

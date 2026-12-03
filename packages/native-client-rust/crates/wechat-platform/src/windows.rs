@@ -676,6 +676,7 @@ mod tests {
         assert!(!crate::reclaim_admin_owned_private_file(&path).unwrap());
     }
     #[test]
+    #[expect(clippy::too_many_lines)]
     fn admin_owned_private_file_is_detected_and_reclaimed_only_for_user_private_acls() {
         if !crate::is_elevated().unwrap() {
             return;

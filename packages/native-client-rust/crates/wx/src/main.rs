@@ -1845,6 +1845,7 @@ fn query(path: String, values: &[(&str, Option<String>)]) -> String {
         url.query().map(|q| format!("?{q}")).unwrap_or_default()
     )
 }
+#[expect(clippy::too_many_lines)]
 async fn run(cli: Cli) -> Result<()> {
     // Record the parent first, while the process that started serve/session is still running.
     let parent = match &cli.command {

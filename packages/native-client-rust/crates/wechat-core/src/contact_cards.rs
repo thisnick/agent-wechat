@@ -373,6 +373,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::too_many_lines)]
     fn classifies_contact_card_kinds_and_strips_private_attributes() {
         let personal = parse_contact_card(
             42,

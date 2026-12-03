@@ -111,6 +111,7 @@ impl OwnedReaderCache {
     /// The caller must own the profile and hold its account gate until the
     /// returned reader is dropped. This path may update SQLite's WAL index.
     /// Offline inspection must continue to use `ProfileReader::open` instead.
+    #[expect(clippy::too_many_lines)]
     pub fn read(
         &mut self,
         location: ProfileLocation,

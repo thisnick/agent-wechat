@@ -194,6 +194,7 @@ async fn json_monitor_uses_header_auth_pongs_and_never_registers_or_claims() {
 }
 
 #[tokio::test]
+#[expect(clippy::too_many_lines)]
 async fn winning_claim_attaches_generated_pcm_without_opening_devices() {
     use wechat_calls::audio::AudioFormat;
     use wechat_core::{

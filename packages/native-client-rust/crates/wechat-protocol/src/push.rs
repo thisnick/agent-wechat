@@ -603,6 +603,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(clippy::too_many_lines)]
     async fn async_connection_handles_interleaved_notifications_and_keepalive_timeout() {
         use crate::{
             mmtls, protobuf as p,

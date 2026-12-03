@@ -135,6 +135,7 @@ impl IntoResponse for ApiError {
     }
 }
 impl From<anyhow::Error> for ApiError {
+    #[expect(clippy::too_many_lines)]
     fn from(error: anyhow::Error) -> Self {
         let message = error.to_string();
         for (code, status) in [
@@ -2234,6 +2235,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(clippy::too_many_lines)]
     async fn forward_routes_validate_scopes_inputs_and_capabilities() {
         let (_temp, core, app) = setup();
         let read_only = "dddddddddddddddddddddddddddddddd";

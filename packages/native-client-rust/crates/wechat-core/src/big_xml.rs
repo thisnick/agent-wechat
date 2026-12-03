@@ -555,6 +555,7 @@ impl Core {
         self.refresh_big_xml_with_permit(account, allow_fetch, None, None, None)
     }
 
+    #[expect(clippy::too_many_lines)]
     pub(super) fn refresh_big_xml_with_permit(
         &self,
         account: &str,

@@ -6,6 +6,9 @@ license.workspace = true
 publish = false
 description = "Shared Calls Protocol v3 JSON contracts and WXCM v3 binary media framing"
 
+[lints]
+workspace = true
+
 [dependencies]
 serde.workspace = true
 schemars.workspace = true

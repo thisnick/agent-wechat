@@ -281,6 +281,7 @@ impl NativeIncomingSession {
         }
         result
     }
+    #[expect(clippy::too_many_lines)]
     fn ringing_ack_once(
         &mut self,
         client: &impl PersonalTransport,
@@ -1598,6 +1599,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::too_many_lines)]
     fn incoming_video_and_voice_accept_peer_channel_lite_access_flag() {
         let video_invite = InviteNotification::decode(
             &p::message(&[

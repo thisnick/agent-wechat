@@ -434,6 +434,7 @@ impl Core {
         object.insert("viewExpiresAt".into(), json!(expires));
         Ok(result)
     }
+    #[expect(clippy::too_many_lines)]
     fn catalog_rows(
         &self,
         account: &str,
@@ -1316,6 +1317,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::too_many_lines)]
     fn contacts_groups_and_members_sort_alphabetically_with_pinyin_and_stable_cursors() {
         let temp = tempfile::tempdir().unwrap();
         #[cfg(unix)]

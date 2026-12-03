@@ -562,6 +562,7 @@ async fn calls_grant_stays_passive_until_ready_and_revocation_closes_socket() {
 }
 
 #[tokio::test]
+#[expect(clippy::too_many_lines)]
 async fn first_answer_owns_media_and_generated_pcm_roundtrips_without_keys() {
     let f = Fixture::new(true).await;
     let calls_token = "calls-participant";
@@ -1097,6 +1098,7 @@ async fn pcm_sent_faster_than_it_plays_reports_capacity_before_the_sockets_close
 }
 
 #[tokio::test]
+#[expect(clippy::too_many_lines)]
 async fn call_socket_tickets_are_single_use_scoped_and_revoked_with_bearer() {
     use axum::{body::Body, http::Request};
     use http_body_util::BodyExt;
@@ -1285,6 +1287,7 @@ async fn call_socket_tickets_are_single_use_scoped_and_revoked_with_bearer() {
 }
 
 #[tokio::test]
+#[expect(clippy::too_many_lines)]
 async fn video_call_negotiates_passthrough_and_roundtrips_binary_video_and_keyframe_requests() {
     let f = Fixture::new(true).await;
     f.backend.direct_video.store(true, Ordering::Release);

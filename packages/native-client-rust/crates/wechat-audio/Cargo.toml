@@ -6,6 +6,9 @@ license.workspace = true
 publish = false
 description = "Optional native microphone and speaker adapter for WeChat calls"
 
+[lints]
+workspace = true
+
 [features]
 default = ["native-audio"]
 native-audio = ["dep:libloading", "dep:coreaudio-rs", "dep:coreaudio-sys", "dep:wasapi"]

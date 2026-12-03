@@ -11,6 +11,11 @@ repository = "https://github.com/thisnick/agent-wechat"
 homepage = "https://thisnick.github.io/agent-wechat/reference/rust-libraries/"
 publish = false
 
+# Lints every workspace crate inherits through `[lints] workspace = true`.
+# Thresholds are in clippy.toml. See "Code health" in AGENTS.md.
+[workspace.lints.clippy]
+too_many_lines = "warn"
+
 [workspace.dependencies]
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }

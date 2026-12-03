@@ -1750,6 +1750,7 @@ impl CdnClient {
         sink.flush()?;
         state.into_receipt()
     }
+    #[expect(clippy::too_many_lines)]
     async fn download_on_route_async(
         &self,
         descriptor: &MediaDescriptor,
@@ -6246,6 +6247,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(clippy::too_many_lines)]
     async fn async_cdn_download_failover_storage_sink_and_expiry() {
         let ip_a = Ipv4Addr::new(1, 1, 1, 1);
         let ip_b = Ipv4Addr::new(8, 8, 8, 8);

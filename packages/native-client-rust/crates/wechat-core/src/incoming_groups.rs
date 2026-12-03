@@ -316,6 +316,7 @@ impl Core {
     ) -> Result<usize> {
         self.refresh_incoming_groups_with_permit(account, allow_fetch, None, None, None)
     }
+    #[expect(clippy::too_many_lines)]
     pub(super) fn refresh_incoming_groups_with_permit(
         &self,
         account: &str,
@@ -1020,6 +1021,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::too_many_lines)]
     fn incoming_group_refresh_clears_display_name_for_changed_members_and_keeps_unchanged_delta_members(
     ) {
         let (_temp, core) = super::super::groups::tests::fixture();

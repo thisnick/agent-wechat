@@ -139,6 +139,7 @@ impl MonitorStaging {
     }
 }
 
+#[expect(clippy::too_many_lines)]
 pub(super) async fn run(remote: &Remote, command: CallsCommand, json: bool) -> Result<()> {
     if json {
         bail!("use calls monitor --json for passive observation; dial and answer are interactive sessions");
@@ -443,6 +444,7 @@ fn print_conference_staging(
     eprintln!("Staged join: Mic {mic} | Camera {cam}\n{controls}");
 }
 
+#[expect(clippy::too_many_lines)]
 async fn monitor(
     remote: &Remote,
     control: &mut Control,
@@ -782,6 +784,7 @@ struct ActiveCallIntent {
     camera_source: super::video::CameraSource,
 }
 
+#[expect(clippy::too_many_lines)]
 async fn participate(
     remote: &Remote,
     control: &mut Control,
@@ -1107,6 +1110,7 @@ fn media_closed_grace_expired(media_closed_at: Option<Instant>, now: Instant) ->
     media_closed_at.is_some_and(|at| now.saturating_duration_since(at) >= MEDIA_CLOSED_END_GRACE)
 }
 
+#[expect(clippy::too_many_lines)]
 async fn owned_call(
     remote: &Remote,
     control: &mut Control,

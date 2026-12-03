@@ -771,6 +771,7 @@ impl Core {
         }
         Ok(op)
     }
+    #[expect(clippy::too_many_lines)]
     fn admit_contact(
         &self,
         account: &str,
@@ -1140,6 +1141,7 @@ impl Core {
         self.save_network_state(account, &state, &expected, &fence, desired.as_deref())?;
         self.finish_contact(account, id, &attempt, &mut receipts)
     }
+    #[expect(clippy::too_many_lines)]
     fn finish_contact(
         &self,
         account: &str,

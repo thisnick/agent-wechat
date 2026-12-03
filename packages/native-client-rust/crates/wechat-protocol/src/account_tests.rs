@@ -859,6 +859,7 @@ pub(super) fn synthetic_short_session() -> crate::mmtls::ShortSession {
 }
 
 #[tokio::test]
+#[expect(clippy::too_many_lines)]
 async fn async_transport_reuses_short_ticket_persists_cookie_and_enforces_fences() {
     use crate::protobuf as p;
 

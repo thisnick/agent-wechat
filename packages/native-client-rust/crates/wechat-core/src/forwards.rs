@@ -738,6 +738,7 @@ fn contact_display_name(reader: &wechat_profile::ProfileReader, username: &str) 
     username.to_owned()
 }
 
+#[expect(clippy::too_many_lines)]
 fn build_combine_data_item(
     op_id: &str,
     index: usize,
@@ -1255,6 +1256,7 @@ impl Core {
         Ok((cipher, epoch))
     }
 
+    #[expect(clippy::too_many_lines)]
     fn admit_forward(
         &self,
         account: &str,
@@ -1875,6 +1877,7 @@ impl Core {
         }
     }
 
+    #[expect(clippy::too_many_lines)]
     async fn execute_forward(
         self: &Arc<Self>,
         account: &str,
@@ -2869,6 +2872,7 @@ impl Core {
 
     /// Repair locally owned accepted forward receipts that have not finished official-profile
     /// projection yet. Uses only already persisted receipts and never sends network requests.
+    #[expect(clippy::too_many_lines)]
     pub(crate) fn repair_message_forwards(&self, account: &str) -> Result<usize> {
         let mut repaired = 0usize;
         for record in self.store.projecting_message_forwards(account)? {
@@ -3366,6 +3370,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::too_many_lines)]
     fn repair_message_forwards_reconciles_recovery_and_promotes_received_accepted() {
         let temp = tempfile::tempdir().unwrap();
         let store = Arc::new(crate::Store::open(&temp.path().join("data")).unwrap());
@@ -3576,6 +3581,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::too_many_lines)]
     fn hold_forward_preserves_submitting_uncertainty_and_cancel_allows_queued_later_step() {
         let temp = tempfile::tempdir().unwrap();
         let store = Arc::new(crate::Store::open(&temp.path().join("data")).unwrap());

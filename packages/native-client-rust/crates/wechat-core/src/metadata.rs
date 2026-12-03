@@ -563,6 +563,7 @@ impl Core {
             &sealed,
         )?)?)
     }
+    #[expect(clippy::too_many_lines)]
     fn apply_metadata_receipt(
         &self,
         account: &str,
@@ -1225,6 +1226,7 @@ impl Core {
             json!({"recordCount":count,"pages":max_pages,"complete":false,"reason":"page_bound","profileProjection":"complete"}),
         )
     }
+    #[expect(clippy::too_many_lines)]
     pub(super) fn project_metadata_roster(
         &self,
         location: &wechat_profile::ProfileLocation,

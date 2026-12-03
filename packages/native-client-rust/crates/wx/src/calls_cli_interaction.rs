@@ -34,6 +34,7 @@ impl Interaction {
             task: None,
         }
     }
+    #[expect(clippy::too_many_lines)]
     pub(super) fn line(
         &mut self,
         line: &str,

@@ -614,6 +614,7 @@ impl CallBackend for NativeCallBackend {
         let inner = self.inner.clone();
         Box::pin(async move { incoming::cancel(inner, identity, note).await })
     }
+    #[expect(clippy::too_many_lines)]
     fn submit(&self, request: BackendRequest, sink: BackendSink) -> BackendFuture<BackendOutcome> {
         let inner = self.inner.clone();
         Box::pin(async move {
@@ -1215,6 +1216,7 @@ impl PersonalTransport for FencedTransport {
 }
 
 impl FencedTransport {
+    #[expect(clippy::too_many_lines)]
     fn call_rpc_inner(
         &self,
         state: &mut AccountState,
@@ -1691,6 +1693,7 @@ fn start_caller_preconnect(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_lines)]
 fn run_control(
     inner: &Arc<Inner>,
     worker: &Arc<Worker>,

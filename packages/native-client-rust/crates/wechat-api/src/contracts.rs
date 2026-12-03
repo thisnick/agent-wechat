@@ -734,6 +734,7 @@ pub struct NativeUploadRelease {
     pub released: bool,
 }
 
+#[expect(clippy::too_many_lines)]
 pub fn typescript() -> String {
     let declarations = [
         wechat_core::StickerPreparationRequest::decl(),

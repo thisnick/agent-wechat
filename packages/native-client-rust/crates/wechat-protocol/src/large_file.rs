@@ -819,6 +819,7 @@ impl LargeFileExchange<'_, '_, '_> {
     }
 }
 
+#[expect(clippy::too_many_lines)]
 async fn upload_large_file_async(
     conf: &CdnConfig,
     prepared: UploadRef<'_>,
@@ -1389,6 +1390,7 @@ mod tests {
             self.prepared.encrypted.len().div_ceil(self.block_size)
         }
 
+        #[expect(clippy::too_many_lines)]
         fn respond(&mut self, path: &str, fields: &CdnFields) -> Result<CdnFields> {
             self.requests += 1;
             let step = self.requests;
@@ -3265,6 +3267,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(clippy::too_many_lines)]
     async fn async_large_file_upload_coalesces_concurrent_sibling_rejections_per_wave() {
         use std::sync::{atomic::AtomicU64, Mutex};
 

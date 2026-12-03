@@ -1985,6 +1985,7 @@ impl StreamReassembler {
         self.pending_drops.clear();
     }
 
+    #[expect(clippy::too_many_lines)]
     fn ingest_stream(
         &mut self,
         packet: &[u8],
@@ -3411,6 +3412,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::too_many_lines)]
     fn late_fec_parity_after_newer_frame_does_not_reemit_or_create_zombie() {
         let mut p_frame_10 = vec![0, 0, 0, 1, 0x02, 0x01];
         p_frame_10.extend_from_slice(&[0x10; 40]);

@@ -365,6 +365,7 @@ async fn read_asset_bytes(remote: &Remote, id: &str, asset: &Value) -> Result<Ve
     );
     Ok(bytes.to_vec())
 }
+#[expect(clippy::too_many_lines)]
 async fn resumable_original(remote: &Remote, id: &str, output: &Path, asset: &Value) -> Result<()> {
     use futures_util::StreamExt;
     use sha2::{Digest, Sha256};
@@ -520,6 +521,7 @@ async fn resumable_original(remote: &Remote, id: &str, output: &Path, asset: &Va
     wechat_platform::sync_dir(parent)?;
     Ok(())
 }
+#[expect(clippy::too_many_lines)]
 pub async fn run(remote: &Remote, command: StickerCommand) -> Result<Value> {
     match command {
         StickerCommand::Packs { command } => run_packs(remote, command).await,

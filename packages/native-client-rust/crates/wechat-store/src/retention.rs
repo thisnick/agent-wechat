@@ -2217,6 +2217,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::too_many_lines)]
     fn finished_sticker_jobs_keep_plans_only_while_repair_or_reuse_reads_them() {
         let (_temp, store) = fixture();
         let acquired = |profile: &str| json!({"packId":"pack","serverAcceptance":"accepted","profileWriteback":profile});

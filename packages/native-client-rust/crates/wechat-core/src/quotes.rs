@@ -575,6 +575,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::too_many_lines)]
     fn quotes_use_embedded_content_even_when_an_original_is_stored() {
         use md5::Digest;
         use std::sync::Arc;

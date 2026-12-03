@@ -12,6 +12,7 @@ use wechat_calls::native_media::{
 use wechat_protocol::calls::relay::SelectedRelay;
 
 #[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_lines)]
 pub(super) fn run(
     transport: &FencedTransport,
     state: &mut AccountState,

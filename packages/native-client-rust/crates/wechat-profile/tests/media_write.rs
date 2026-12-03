@@ -483,6 +483,7 @@ fn assert_exact_image_cache(bytes: &[u8]) {
 }
 
 #[test]
+#[expect(clippy::too_many_lines)]
 fn generic_image_variants_and_hardlink_bytes_roundtrip_without_fixture_metadata() {
     let d = fixture();
     let location = ProfileLocation::new(d.path().join("account")).unwrap();

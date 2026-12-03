@@ -180,6 +180,7 @@ pub async fn fetch_tp_media_async(
 /// `"tp_media_size_limit"` rather than `"Advertised media size mismatch"` or
 /// `"media_integrity_failed"`. Similarly, a misbehaving `206` on chunk 0 can be
 /// buffered up to chunk 0's receive budget before the range check rejects it.
+#[expect(clippy::too_many_lines)]
 pub async fn fetch_tp_media_to_async(
     descriptor: &TpMediaDescriptor,
     http: &dyn HttpTransport,
@@ -462,6 +463,7 @@ fn parse_content_range(value: &str) -> Result<(usize, usize, usize)> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+#[expect(clippy::too_many_lines)]
 fn fetch_tp_media_at(
     url: url::Url,
     address: SocketAddr,
@@ -1074,6 +1076,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::too_many_lines)]
     fn handles_unaligned_206_chunks_and_rejects_header_framing_bounds_and_cancel_edge_cases() {
         let key = [0x33u8; 16];
         let plain: Vec<u8> = (0..123).map(|i| (i * 7 + 3) as u8).collect();
@@ -1419,6 +1422,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(clippy::too_many_lines)]
     async fn async_tp_media_downloads_ranged_chunks_and_enforces_expiry_and_integrity() {
         let key = [0x44u8; 16];
         let plain: Vec<u8> = (0..(TP_CHUNK_BYTES + 1234))

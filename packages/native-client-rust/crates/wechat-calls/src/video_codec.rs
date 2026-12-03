@@ -461,6 +461,7 @@ impl Drop for VideoTranscoder {
     }
 }
 
+#[expect(clippy::too_many_lines)]
 fn spawn_worker(
     ffmpeg: &Path,
     config: TranscodeConfig,
