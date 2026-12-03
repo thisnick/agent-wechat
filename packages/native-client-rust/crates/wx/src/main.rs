@@ -1270,6 +1270,39 @@ fn private_input(path: &Path, max: u64) -> Result<Vec<u8>> {
     }
     Ok(bytes)
 }
+pub(crate) fn windows_shell_path(path: &Path) -> String {
+    let raw = path.display().to_string();
+    if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{unc}")
+    } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        raw
+    }
+}
+fn ensure_private_user_dir(directory: &Path, label: &str) -> Result<()> {
+    if std::fs::symlink_metadata(directory)
+        .err()
+        .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    {
+        wechat_platform::private_dir(directory)?;
+    }
+    let metadata = std::fs::symlink_metadata(directory)?;
+    if !metadata.is_dir() || wechat_platform::is_link(&metadata) {
+        bail!("{label} must be owned by this user");
+    }
+    if !wechat_platform::owned_path(directory)? {
+        if cfg!(windows) {
+            let display = windows_shell_path(directory);
+            bail!(
+                "{label} must be owned by this user ({display}); if an earlier elevated run created it, restore ownership with `takeown /F \"{display}\"` or remove it if empty"
+            );
+        }
+        bail!("{label} must be owned by this user");
+    }
+    wechat_platform::protect_path(directory, true)?;
+    Ok(())
+}
 fn private_output(path: &Path, bytes: &[u8]) -> Result<()> {
     use std::io::Write;
     let parent = path
@@ -1333,6 +1366,7 @@ async fn private_media_output(
 }
 #[tokio::main]
 async fn main() {
+    let _ = wechat_platform::use_current_user_default_owner();
     let arguments = std::env::args_os().collect::<Vec<_>>();
     let json = arguments.iter().any(|s| s == "--json");
     let cli = match cli_help::command()

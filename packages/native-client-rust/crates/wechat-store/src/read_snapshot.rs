@@ -27,17 +27,27 @@ impl Store {
     /// Caller coordinates this admission with profile writes. Registry and account
     /// read transactions survive until this request-owned Store is dropped.
     pub fn read_snapshot(self: &Arc<Self>, account: &str) -> Result<Self> {
+        let default_owner_ok = wechat_platform::use_current_user_default_owner().is_ok();
         // Only our admitted operational stores change journal mode. Official
         // profile modes are never changed by the reader.
+        let registry_path = self.root.join("registry.sqlite");
         self.db
             .lock()
             .map_err(|_| anyhow::anyhow!("registry lock poisoned"))?
             .pragma_update(None, "journal_mode", "WAL")?;
         let control = self.control(account, |db| {
             db.pragma_update(None, "journal_mode", "WAL")?;
-            pin(&self.account_dir(account)?.join("agent/control.sqlite"))
+            let control_path = self.account_dir(account)?.join("agent/control.sqlite");
+            let pinned = pin(&control_path)?;
+            if !default_owner_ok {
+                let _ = crate::admission::reclaim_companions(&control_path);
+            }
+            Ok(pinned)
         })?;
-        let db = pin(&self.root.join("registry.sqlite"))?;
+        let db = pin(&registry_path)?;
+        if !default_owner_ok {
+            let _ = crate::admission::reclaim_companions(&registry_path);
+        }
         Self::require_registered(&db, account)?;
         Ok(Self {
             root: self.root.clone(),

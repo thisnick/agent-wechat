@@ -14,6 +14,8 @@ fn wechat_platform::OpenOptions::write | fn(&mut self, value: bool) -> &mut Self
 fn wechat_platform::PrivateTempDir::keep | fn(self) -> std::path::PathBuf | MISSING DOC
 fn wechat_platform::PrivateTempDir::path | fn(&self) -> &std::path::Path | MISSING DOC
 fn wechat_platform::detach | fn(command: &mut std::process::Command) | MISSING DOC
+fn wechat_platform::is_admin_owned_private_path | fn(path: &std::path::Path) -> std::io::error::Result<bool> | Return whether a Windows path has a private user-only ACL while owned by `BUILTIN\Administrators` (always `false` on Unix).
+fn wechat_platform::is_elevated | fn() -> std::io::error::Result<bool> | Return whether the current process runs with an elevated administrator token on Windows (always `false` on Unix).
 fn wechat_platform::is_link | fn(metadata: &std::fs::Metadata) -> bool | Includes Windows junctions and other reparse points, not only symlinks.
 fn wechat_platform::local_ipv4_addresses | fn() -> std::io::error::Result<alloc::vec::Vec<core::net::ip_addr::Ipv4Addr>> | MISSING DOC
 fn wechat_platform::owned_path | fn(path: &std::path::Path) -> std::io::error::Result<bool> | MISSING DOC
@@ -28,10 +30,12 @@ fn wechat_platform::process_identity | fn(pid: u32) -> core::option::Option<(all
 fn wechat_platform::protect | fn(file: &std::fs::File) -> std::io::error::Result<()> | MISSING DOC
 fn wechat_platform::protect_path | fn(path: &std::path::Path, directory: bool) -> std::io::error::Result<()> | MISSING DOC
 fn wechat_platform::publish_directory | fn(source: &std::path::Path, destination: &std::path::Path) -> std::io::error::Result<()> | Atomically publish a new directory, refusing any existing destination.
+fn wechat_platform::reclaim_admin_owned_private_file | fn(path: &std::path::Path) -> std::io::error::Result<bool> | Restore a Windows regular file owned by `BUILTIN\Administrators` with a private user-only ACL back to the current user. Returns `true` when ownership was updated, or `false` on Unix and for files that do not match.
 fn wechat_platform::same_file | #[cfg(unix)] fn(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool | MISSING DOC
 fn wechat_platform::same_path_file | fn(path: &std::path::Path, file: &std::fs::File) -> std::io::error::Result<bool> | MISSING DOC
 fn wechat_platform::sync_dir | fn(path: &std::path::Path) -> std::io::error::Result<()> | Windows has no directory fsync equivalent; files are flushed before publication.
 fn wechat_platform::sync_file | fn(path: &std::path::Path) -> std::io::error::Result<()> | MISSING DOC
+fn wechat_platform::use_current_user_default_owner | fn() -> std::io::error::Result<()> | Set the Windows process token default owner to the current user so elevated runs do not stamp newly created files (such as SQLite WAL/SHM companions) with `BUILTIN\Administrators`. No-op on Unix.
 fn wechat_platform::user_key | fn() -> alloc::string::String | MISSING DOC
 impl core::default::Default for wechat_platform::OpenOptions | impl | -
 impl core::ops::drop::Drop for wechat_platform::PrivateTempDir | impl | -

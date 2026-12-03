@@ -196,6 +196,7 @@ impl Store {
         Self::open_inner(root, false)
     }
     fn open_inner(root: &Path, initialize: bool) -> Result<Self> {
+        let _ = wechat_platform::use_current_user_default_owner();
         private_dir(root)?;
         let root = fs::canonicalize(root)?;
         let lease = lock(&root.join("owner.lock"))?;

@@ -162,14 +162,7 @@ impl File {
     }
     pub fn save(&self) -> Result<()> {
         let parent = self.path.parent().context("invalid client config path")?;
-        if !parent.exists() {
-            wechat_platform::private_dir(parent)?;
-        }
-        let metadata = std::fs::symlink_metadata(parent)?;
-        if !metadata.is_dir() || !wechat_platform::owned_path(parent)? {
-            bail!("client config directory must be owned by this user");
-        }
-        wechat_platform::protect_path(parent, true)?;
+        ensure_private_user_dir(parent, "client config directory")?;
         if let Ok(metadata) = std::fs::symlink_metadata(&self.path) {
             if !metadata.is_file() || !wechat_platform::private_path(&self.path)? {
                 bail!("client config must be an owner-only regular file");
