@@ -195,6 +195,7 @@
     "accepted": "已通过好友申请",
     "addContact": "添加联系人",
     "addSomeoneOnWechat": "在微信中添加好友",
+    "openContactCard": "打开 {{name}} 的联系人名片",
     "all": "全部",
     "cancelled": "此操作在提交前已取消。",
     "checkBeforeRetry": "提交状态未知。再次操作前请先检查状态。",
