@@ -29,6 +29,7 @@ filetime = "0.2"
 openssl = { version = "0.10", features = ["vendored"] }
 base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
+pinyin = "0.11"
 zeroize = "1"
 
 # Encrypted-profile fixtures retain production KDF parameters. Optimize their

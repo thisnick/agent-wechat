@@ -447,6 +447,12 @@ impl Core {
         let mut cursor = None;
         let mut encoded_bytes = 0usize;
         let mut thread_order = BTreeMap::new();
+        let mut sort_keys = BTreeMap::new();
+        let group_pinyin = if kind == "groups" {
+            reader.contact_pinyin()?
+        } else {
+            BTreeMap::new()
+        };
         if let Some(limit) = message_limit {
             let references = reader.message_references(subject, MAX_ITEMS).map_err(|e| {
                 if matches!(e, wechat_profile::ProfileError::ResourceLimit) {
@@ -538,15 +544,50 @@ impl Core {
                 }
                 "contacts" => {
                     let page = reader.contacts(&q)?;
-                    (page.items.into_iter().filter(|c|!c.is_group).map(|c|json!({"id":c.username,"username":c.username,"displayName":c.label,"nickname":c.nickname,"remark":c.remark,"alias":c.alias,"relation":crate::runtime::contact_requests::contact_relation(&c),"version":reader.generation()})).collect(),page.next_cursor)
+                    let rows = page
+                        .items
+                        .into_iter()
+                        .filter(|c| !c.is_group)
+                        .map(|c| {
+                            sort_keys
+                                .insert(c.username.clone(), crate::contact_sort::contact_sort_key(&c));
+                            let relation = crate::runtime::contact_requests::contact_relation(&c);
+                            json!({"id":c.username,"username":c.username,"displayName":c.label,"nickname":c.nickname,"remark":c.remark,"alias":c.alias,"relation":relation,"version":reader.generation()})
+                        })
+                        .collect();
+                    (rows, page.next_cursor)
                 }
                 "groups" => {
                     let page = reader.groups(&q)?;
-                    (page.items.into_iter().map(|g|json!({"id":g.username,"roomId":g.username,"displayName":g.label,"ownerId":g.owner,"announcement":g.announcement,"version":reader.generation()})).collect(),page.next_cursor)
+                    let rows = page
+                        .items
+                        .into_iter()
+                        .map(|g| {
+                            sort_keys.insert(
+                                g.username.clone(),
+                                crate::contact_sort::group_sort_key(
+                                    &g,
+                                    group_pinyin.get(&g.username),
+                                ),
+                            );
+                            json!({"id":g.username,"roomId":g.username,"displayName":g.label,"ownerId":g.owner,"announcement":g.announcement,"version":reader.generation()})
+                        })
+                        .collect();
+                    (rows, page.next_cursor)
                 }
                 "members" => {
                     let page = reader.group_members(subject.context("room required")?, &q)?;
-                    (page.items.into_iter().map(|m|json!({"id":m.username,"username":m.username,"displayName":m.label,"roomDisplayName":m.room_display_name,"nickname":m.contact.nickname,"alias":m.contact.alias,"mentionName":crate::mention_send::mention_name(&m),"version":reader.generation()})).collect(),page.next_cursor)
+                    let rows = page
+                        .items
+                        .into_iter()
+                        .map(|m| {
+                            sort_keys
+                                .insert(m.username.clone(), crate::contact_sort::member_sort_key(&m));
+                            let mention_name = crate::mention_send::mention_name(&m);
+                            json!({"id":m.username,"username":m.username,"displayName":m.label,"roomDisplayName":m.room_display_name,"nickname":m.contact.nickname,"alias":m.contact.alias,"mentionName":mention_name,"version":reader.generation()})
+                        })
+                        .collect();
+                    (rows, page.next_cursor)
                 }
                 "messages" => {
                     let page = reader.messages(&MessageQuery {
@@ -588,6 +629,15 @@ impl Core {
                 let id = row["id"].as_str().unwrap_or_default();
                 let (pinned, timestamp) = thread_order.get(id).copied().unwrap_or_default();
                 (Reverse(pinned), Reverse(timestamp), id.to_owned())
+            });
+        } else if matches!(kind, "contacts" | "groups" | "members") {
+            result.sort_by(|left, right| {
+                let left_id = left["id"].as_str().unwrap_or_default();
+                let right_id = right["id"].as_str().unwrap_or_default();
+                sort_keys
+                    .get(left_id)
+                    .cmp(&sort_keys.get(right_id))
+                    .then_with(|| left_id.cmp(right_id))
             });
         }
         Ok(result)
@@ -1263,5 +1313,200 @@ mod tests {
             &catalog_search_terms(Some("   "))
         ));
         assert!(catalog_item_matches(&item, &catalog_search_terms(None)));
+    }
+
+    #[test]
+    fn contacts_groups_and_members_sort_alphabetically_with_pinyin_and_stable_cursors() {
+        let temp = tempfile::tempdir().unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(temp.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let profile = temp.path().join("fixture");
+        let password = [43u8; 32];
+        let (_, keys, _) = wechat_profile::initialize_profile(&profile, &password).unwrap();
+        let open = |relative: &str| {
+            let db = rusqlite::Connection::open(profile.join("db_storage").join(relative)).unwrap();
+            assert_eq!(
+                unsafe { rusqlite::ffi::sqlite3_key(db.handle(), password.as_ptr().cast(), 32) },
+                0
+            );
+            db.execute_batch("PRAGMA cipher_compatibility=4;PRAGMA cipher_page_size=4096;PRAGMA kdf_iter=256000;").unwrap();
+            db
+        };
+        let db = open("contact/contact.db");
+        // Usernames intentionally reverse alphabetical order vs display/pinyin order.
+        let contact_rows = [
+            (1, "u_01", "⭐ VIP", None, None, None, None, None),
+            (
+                2,
+                "u_02",
+                "张伟",
+                Some("zhangwei"),
+                Some("ZW"),
+                None,
+                None,
+                None,
+            ),
+            (3, "u_03", "Bob", Some("Bob"), Some("BOB"), None, None, None),
+            (4, "u_04", "陈明", None, None, None, None, None),
+            (
+                5,
+                "u_05",
+                "Zoe",
+                Some("Zoe"),
+                Some("ZOE"),
+                Some("安娜"),
+                Some("anna"),
+                Some("AN"),
+            ),
+            (
+                6,
+                "u_06",
+                "alice",
+                Some("alice"),
+                Some("ALICE"),
+                None,
+                None,
+                None,
+            ),
+        ];
+        for (id, user, nick, qp, pyi, rem, rqp, rpyi) in contact_rows {
+            db.execute(
+                "INSERT INTO contact(id,username,local_type,flag,delete_flag,nick_name,quan_pin,pin_yin_initial,remark,remark_quan_pin,remark_pin_yin_initial) VALUES(?1,?2,1,1,0,?3,?4,?5,?6,?7,?8)",
+                rusqlite::params![id, user, nick, qp, pyi, rem, rqp, rpyi],
+            )
+            .unwrap();
+        }
+        // Two groups whose usernames reverse their alphabetical/pinyin order.
+        db.execute(
+            "INSERT INTO contact(id,username,local_type,flag,delete_flag,nick_name,quan_pin,pin_yin_initial) VALUES(10,'g_01@chatroom',2,2,0,'项目组','xiangmuzu','XMZ')",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO contact(id,username,local_type,flag,delete_flag,nick_name,quan_pin,pin_yin_initial) VALUES(11,'g_02@chatroom',2,2,0,'Alpha Team','AlphaTeam','ALPHATEAM')",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO chat_room(id,username,owner) VALUES(1,'g_01@chatroom','u_06'),(2,'g_02@chatroom','u_06')",
+            [],
+        )
+        .unwrap();
+        // Add members to g_01@chatroom (including non-friend with NULL pinyin u_04).
+        for member_id in [1, 2, 3, 4, 5, 6] {
+            db.execute(
+                "INSERT INTO chatroom_member(room_id,member_id) VALUES(1,?1)",
+                [member_id],
+            )
+            .unwrap();
+        }
+        drop(db);
+        let store = Arc::new(wechat_store::Store::open(&temp.path().join("data")).unwrap());
+        store.attach("a", &profile, true).unwrap();
+        let key_path = temp.path().join("keys.json");
+        keys.write_new(&key_path).unwrap();
+        store.set_keys_file("a", &key_path).unwrap();
+        let core = Core::new(store, None).unwrap();
+
+        // Paginate contacts 2 per page and verify full alphabetical+pinyin order across pages.
+        let p1 = core
+            .catalog_page(
+                "a",
+                "contacts",
+                None,
+                &CatalogQuery {
+                    limit: Some(2),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let ids1: Vec<_> = p1["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["id"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(ids1, vec!["u_06", "u_05"]); // alice, 安娜 (remark)
+        let cursor = p1["nextCursor"].as_str().unwrap().to_owned();
+
+        // Rename u_02 mid-pagination: existing cursor view stays stable; fresh query re-sorts.
+        let db = open("contact/contact.db");
+        db.execute(
+            "UPDATE contact SET nick_name='Aaron', quan_pin='', pin_yin_initial='' WHERE username='u_02'",
+            [],
+        )
+        .unwrap();
+        drop(db);
+
+        let p2 = core
+            .catalog_page(
+                "a",
+                "contacts",
+                None,
+                &CatalogQuery {
+                    limit: Some(10),
+                    cursor: Some(cursor),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let ids2: Vec<_> = p2["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["id"].as_str().unwrap().to_owned())
+            .collect();
+        // Old cursor view retains the remaining items in original view order without duplicates.
+        assert_eq!(ids2, vec!["u_03", "u_04", "u_02", "u_01"]);
+
+        // Fresh query immediately reflects Aaron first (despite empty quan_pin!).
+        let fresh = core
+            .catalog_page("a", "contacts", None, &CatalogQuery::default())
+            .unwrap();
+        let fresh_ids: Vec<_> = fresh["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["id"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(
+            fresh_ids,
+            vec!["u_02", "u_06", "u_05", "u_03", "u_04", "u_01"]
+        );
+
+        // Groups sort alphabetically using contact pinyin metadata.
+        let groups = core
+            .catalog_page("a", "groups", None, &CatalogQuery::default())
+            .unwrap();
+        let group_ids: Vec<_> = groups["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["id"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(group_ids, vec!["g_02@chatroom", "g_01@chatroom"]);
+
+        // Group members sort alphabetically including fallback pinyin for NULL rows.
+        let members = core
+            .catalog_page(
+                "a",
+                "members",
+                Some("g_01@chatroom"),
+                &CatalogQuery::default(),
+            )
+            .unwrap();
+        let member_ids: Vec<_> = members["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["id"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(
+            member_ids,
+            vec!["u_02", "u_06", "u_05", "u_03", "u_04", "u_01"]
+        );
     }
 }

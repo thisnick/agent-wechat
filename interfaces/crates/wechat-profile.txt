@@ -87,6 +87,12 @@ field wechat_profile::Contact::nickname | core::option::Option<alloc::string::St
 field wechat_profile::Contact::raw_fields | wechat_profile::model::RawFields | MISSING DOC
 field wechat_profile::Contact::remark | core::option::Option<alloc::string::String> | MISSING DOC
 field wechat_profile::Contact::username | alloc::string::String | MISSING DOC
+field wechat_profile::ContactPinyin::nick_name | core::option::Option<alloc::string::String> | Contact or group nickname (`nick_name`), when present.
+field wechat_profile::ContactPinyin::pin_yin_initial | core::option::Option<alloc::string::String> | Server-supplied pinyin initials for `nick_name` (`pin_yin_initial`), when present.
+field wechat_profile::ContactPinyin::quan_pin | core::option::Option<alloc::string::String> | Server-supplied full pinyin for `nick_name` (`quan_pin`), when present.
+field wechat_profile::ContactPinyin::remark | core::option::Option<alloc::string::String> | Personal remark text (`remark`), when present.
+field wechat_profile::ContactPinyin::remark_pin_yin_initial | core::option::Option<alloc::string::String> | Server-supplied pinyin initials for `remark` (`remark_pin_yin_initial`), when present.
+field wechat_profile::ContactPinyin::remark_quan_pin | core::option::Option<alloc::string::String> | Server-supplied full pinyin for `remark` (`remark_quan_pin`), when present.
 field wechat_profile::ContactProjection::fields | wechat_profile::model::RawFields | MISSING DOC
 field wechat_profile::ContactProjection::username | alloc::string::String | MISSING DOC
 field wechat_profile::ContactRequestMessage::content | alloc::string::String | Verification greeting retained in this history entry.
@@ -463,6 +469,7 @@ fn wechat_profile::ProfileReader::cached_image | fn(&self, id: &wechat_profile::
 fn wechat_profile::ProfileReader::cached_voice | fn(&self, database: &str, chat: &str, local_id: &str, server_id: core::option::Option<&str>) -> wechat_profile::Result<wechat_profile::model::CachedBytes> | Read one exact cached voice record. The supplied media-shard namespace is explicit; its Name2Id is not interchangeable with the message shard.
 fn wechat_profile::ProfileReader::contact | fn(&self, username: &str) -> wechat_profile::Result<wechat_profile::model::Contact> | Read one retained contact or group row by its exact username, including deleted rows. Callers must check its flags before admitting mutations. Missing rows return `NotCached`; duplicate usernames return `InvalidMetadata`.
 fn wechat_profile::ProfileReader::contact_for_request | fn(&self, username: &str) -> wechat_profile::Result<core::option::Option<wechat_profile::model::Contact>> | Resolve the saved contact for an ordinary or encrypted request identity. An @stranger alias is tried first and must identify exactly one row; ordinary identities use the canonical username lookup. No relationship is inferred from the lookup alone; inspect membership flags.
+fn wechat_profile::ProfileReader::contact_pinyin | fn(&self) -> wechat_profile::Result<alloc::collections::btree::map::BTreeMap<alloc::string::String, wechat_profile::model::ContactPinyin>> | Read stored phonetic sort fields from `contact.db`, keyed by username. Returns an empty map when `contact.db` is unavailable; columns absent from an older readable layout are returned as `None`.
 fn wechat_profile::ProfileReader::contact_request | fn(&self, username: &str) -> wechat_profile::Result<wechat_profile::contact_requests::ContactRequestRecord> | Read one exact retained request row, including its current version.
 fn wechat_profile::ProfileReader::contact_requests | fn(&self) -> wechat_profile::Result<alloc::vec::Vec<wechat_profile::contact_requests::ContactRequestRecord>> | Read retained per-peer request rows. No network access or pending-state inference.
 fn wechat_profile::ProfileReader::contacts | fn(&self, q: &wechat_profile::model::ListQuery) -> wechat_profile::Result<wechat_profile::model::Page<wechat_profile::model::Contact>> | MISSING DOC
@@ -620,6 +627,7 @@ impl core::clone::Clone for wechat_profile::CachedBytes | impl | -
 impl core::clone::Clone for wechat_profile::CachedImage | impl | -
 impl core::clone::Clone for wechat_profile::ColumnSchema | impl | -
 impl core::clone::Clone for wechat_profile::Contact | impl | -
+impl core::clone::Clone for wechat_profile::ContactPinyin | impl | -
 impl core::clone::Clone for wechat_profile::ContactProjection | impl | -
 impl core::clone::Clone for wechat_profile::ContactRequestMessage | impl | -
 impl core::clone::Clone for wechat_profile::ContactRequestProjection | impl | -
@@ -698,6 +706,7 @@ impl core::clone::Clone for wechat_profile::WalConversionReport | impl | -
 impl core::clone::Clone for wechat_profile::WriteOptions | impl | -
 impl core::cmp::Eq for wechat_profile::AppMessageExpansion | impl | -
 impl core::cmp::Eq for wechat_profile::ColumnSchema | impl | -
+impl core::cmp::Eq for wechat_profile::ContactPinyin | impl | -
 impl core::cmp::Eq for wechat_profile::DatLayout | impl | -
 impl core::cmp::Eq for wechat_profile::DatabaseState | impl | -
 impl core::cmp::Eq for wechat_profile::DecodeState | impl | -
@@ -718,6 +727,7 @@ impl core::cmp::Eq for wechat_profile::WalConversionReport | impl | -
 impl core::cmp::Ord for wechat_profile::SourceMessageId | impl | -
 impl core::cmp::PartialEq for wechat_profile::AppMessageExpansion | impl | -
 impl core::cmp::PartialEq for wechat_profile::ColumnSchema | impl | -
+impl core::cmp::PartialEq for wechat_profile::ContactPinyin | impl | -
 impl core::cmp::PartialEq for wechat_profile::DatLayout | impl | -
 impl core::cmp::PartialEq for wechat_profile::DatabaseState | impl | -
 impl core::cmp::PartialEq for wechat_profile::DecodeState | impl | -
@@ -741,6 +751,7 @@ impl core::convert::From<rusqlite::error::Error> for wechat_profile::ProfileErro
 impl core::convert::From<std::io::error::Error> for wechat_profile::ProfileError | impl | -
 impl core::convert::From<wechat_profile::wal_conversion::WalConversionReport> for wechat_profile::WalConversionReport | impl | -
 impl core::default::Default for wechat_profile::BusinessContactProjection | impl | -
+impl core::default::Default for wechat_profile::ContactPinyin | impl | -
 impl core::default::Default for wechat_profile::ListQuery | impl | -
 impl core::default::Default for wechat_profile::MessageQuery | impl | -
 impl core::default::Default for wechat_profile::NativeFieldPatch | impl<T> | -
@@ -765,6 +776,7 @@ impl core::fmt::Debug for wechat_profile::CachedBytes | impl | -
 impl core::fmt::Debug for wechat_profile::CachedImage | impl | -
 impl core::fmt::Debug for wechat_profile::ColumnSchema | impl | -
 impl core::fmt::Debug for wechat_profile::Contact | impl | -
+impl core::fmt::Debug for wechat_profile::ContactPinyin | impl | -
 impl core::fmt::Debug for wechat_profile::ContactProjection | impl | -
 impl core::fmt::Debug for wechat_profile::Coverage | impl | -
 impl core::fmt::Debug for wechat_profile::DatLayout | impl | -
@@ -848,6 +860,7 @@ impl core::marker::Copy for wechat_profile::VerifiedImageQuality | impl | -
 impl core::marker::Copy for wechat_profile::VideoQuality | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::AppMessageExpansion | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::ColumnSchema | impl | -
+impl core::marker::StructuralPartialEq for wechat_profile::ContactPinyin | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::DatLayout | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::DatabaseState | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::DecodeState | impl | -
@@ -911,6 +924,7 @@ impl serde_core::ser::Serialize for wechat_profile::CachedBytes | impl | -
 impl serde_core::ser::Serialize for wechat_profile::CachedImage | impl | -
 impl serde_core::ser::Serialize for wechat_profile::ColumnSchema | impl | -
 impl serde_core::ser::Serialize for wechat_profile::Contact | impl | -
+impl serde_core::ser::Serialize for wechat_profile::ContactPinyin | impl | -
 impl serde_core::ser::Serialize for wechat_profile::ContactProjection | impl | -
 impl serde_core::ser::Serialize for wechat_profile::ContactRequestMessage | impl | -
 impl serde_core::ser::Serialize for wechat_profile::ContactRequestProjection | impl | -
@@ -986,6 +1000,7 @@ struct wechat_profile::CachedBytes | struct { public fields } | MISSING DOC
 struct wechat_profile::CachedImage | struct { public fields } | MISSING DOC
 struct wechat_profile::ColumnSchema | struct { public fields } | MISSING DOC
 struct wechat_profile::Contact | struct { public fields } | MISSING DOC
+struct wechat_profile::ContactPinyin | #[non_exhaustive] struct { public fields } | Stored phonetic sort fields for one contact or group row in `contact.db`.
 struct wechat_profile::ContactProjection | struct { public fields } | Full scalar/BLOB contact data with id/username allocated from the destination name map. Existing rows accept patches; new rows require every remaining field.
 struct wechat_profile::ContactRequestMessage | struct { public fields } | A retained verification-history entry. A locally sent entry may have ID zero.
 struct wechat_profile::ContactRequestProjection | struct { public fields } | Exact row values prepared by the application from retained protocol evidence. The adapter validates the schema and preserves unrelated profile databases.

@@ -25,6 +25,7 @@ wechat-protocol = { path = "../wechat-protocol", default-features = false, featu
 wechat-media = { path = "../wechat-media" }
 uuid.workspace = true
 chrono.workspace = true
+pinyin.workspace = true
 sha2.workspace = true
 md-5 = "0.10"
 base64.workspace = true

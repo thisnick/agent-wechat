@@ -39,6 +39,7 @@ wechat-protocol = { path = "../wechat-protocol", default-features = false, featu
 wechat-platform = { path = "../wechat-platform" }
 qrcodegen = "1.8.0"
 base64.workspace = true
+pinyin.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]

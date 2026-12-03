@@ -1244,10 +1244,52 @@ impl Core {
             },
             options,
         )?;
+        let existing_nicknames: BTreeMap<String, Option<String>> = if value.members.is_empty() {
+            BTreeMap::new()
+        } else if let Ok(reader) = wechat_profile::ProfileReader::open(
+            location.clone(),
+            keys.clone(),
+            wechat_profile::ReadOptions {
+                stopped_or_consistent_snapshot: true,
+                allow_plaintext: options.allow_plaintext,
+                ..Default::default()
+            },
+        ) {
+            if value.members.len() <= 16 {
+                value
+                    .members
+                    .iter()
+                    .filter_map(|member| {
+                        reader
+                            .contact(&member.username)
+                            .ok()
+                            .map(|contact| (member.username.clone(), contact.nickname))
+                    })
+                    .collect()
+            } else {
+                reader
+                    .contact_pinyin()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|(user, row)| (user, row.nick_name))
+                    .collect()
+            }
+        } else {
+            BTreeMap::new()
+        };
         for member in &value.members {
             let mut fields = RawFields::new();
             if let Some(nickname) = &member.nickname {
                 fields.insert("nick_name".into(), SqlValue::Text(nickname.clone()));
+                let prior = existing_nicknames
+                    .get(&member.username)
+                    .and_then(|nick| nick.as_deref());
+                if prior.is_some() && prior != Some(nickname.as_str()) {
+                    // CGI 551 carries no pinyin fields; clear stale pinyin if the
+                    // member's nickname changed so sorting derives from the new name.
+                    fields.insert("pin_yin_initial".into(), SqlValue::Text(String::new()));
+                    fields.insert("quan_pin".into(), SqlValue::Text(String::new()));
+                }
             }
             wechat_profile::apply_contact_patch(
                 location,
@@ -2420,6 +2462,112 @@ mod tests {
         assert_eq!(
             patch.fields["is_in_chat_room"],
             SqlValue::Integer("2".into())
+        );
+    }
+    #[test]
+    fn project_metadata_roster_clears_stale_pinyin_only_on_nickname_change() {
+        let (_temp, core) = super::super::groups::tests::fixture();
+        let (location, keys) = core.profile_location_keys("one").unwrap();
+        let options = core.write_options("one", "seed-roster-pinyin").unwrap();
+        for (user, nick, init, qp) in [
+            ("peer", "张伟", "ZW", "zhangwei"),
+            ("other", "陈明", "CM", "chenming"),
+        ] {
+            let mut fields = RawFields::new();
+            fields.insert("nick_name".into(), SqlValue::Text(nick.into()));
+            fields.insert("pin_yin_initial".into(), SqlValue::Text(init.into()));
+            fields.insert("quan_pin".into(), SqlValue::Text(qp.into()));
+            wechat_profile::apply_contact_patch(
+                &location,
+                &keys,
+                &ContactProjection {
+                    username: user.into(),
+                    fields,
+                },
+                &options,
+            )
+            .unwrap();
+        }
+        let room = "roster@chatroom";
+        let raw = p::message(&[
+            p::bytes(1, &p::int32(1, 0)),
+            p::uint(3, 1),
+            p::bytes(
+                4,
+                &p::message(&[
+                    p::uint(1, 3),
+                    p::bytes(
+                        2,
+                        &p::message(&[
+                            p::bytes(1, b"peer"),
+                            p::bytes(2, "张伟".as_bytes()),
+                            p::uint(6, 1),
+                        ])
+                        .unwrap(),
+                    ),
+                    p::bytes(
+                        2,
+                        &p::message(&[
+                            p::bytes(1, b"other"),
+                            p::bytes(2, "安娜".as_bytes()),
+                            p::uint(6, 1),
+                        ])
+                        .unwrap(),
+                    ),
+                    p::bytes(
+                        2,
+                        &p::message(&[
+                            p::bytes(1, b"new_member"),
+                            p::bytes(2, "李雷".as_bytes()),
+                            p::uint(6, 1),
+                        ])
+                        .unwrap(),
+                    ),
+                ])
+                .unwrap(),
+            ),
+            p::bytes(5, b"peer"),
+            p::uint(6, 3),
+            p::bytes(7, &p::bytes(1, b"peer")),
+            p::bytes(7, &p::bytes(1, b"other")),
+            p::bytes(7, &p::bytes(1, b"new_member")),
+        ])
+        .unwrap();
+        let reply = MetadataReply {
+            value: wechat_protocol::wire::decode_room(&raw, room).unwrap(),
+            raw,
+        };
+        core.project_metadata_roster(&location, &keys, &reply, &options, true)
+            .unwrap();
+        let reader = core.profile_reader_owned("one").unwrap();
+        // Unchanged nickname preserves stored server pinyin.
+        let peer = reader.contact("peer").unwrap();
+        assert_eq!(
+            peer.raw_fields.get("quan_pin"),
+            Some(&SqlValue::Text("zhangwei".into()))
+        );
+        assert_eq!(
+            peer.raw_fields.get("pin_yin_initial"),
+            Some(&SqlValue::Text("ZW".into()))
+        );
+        // Changed nickname clears stale pinyin so sorting derives from the new name.
+        let other = reader.contact("other").unwrap();
+        assert_eq!(other.nickname.as_deref(), Some("安娜"));
+        assert_eq!(
+            other.raw_fields.get("quan_pin"),
+            Some(&SqlValue::Text(String::new()))
+        );
+        assert_eq!(
+            other.raw_fields.get("pin_yin_initial"),
+            Some(&SqlValue::Text(String::new()))
+        );
+        // New CGI 551 member row leaves pinyin columns NULL (no synthetic writes).
+        let added = reader.contact("new_member").unwrap();
+        assert_eq!(added.nickname.as_deref(), Some("李雷"));
+        assert_eq!(added.raw_fields.get("quan_pin"), Some(&SqlValue::Null));
+        assert_eq!(
+            added.raw_fields.get("pin_yin_initial"),
+            Some(&SqlValue::Null)
         );
     }
 }

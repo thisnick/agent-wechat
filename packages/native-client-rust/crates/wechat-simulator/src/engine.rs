@@ -1101,6 +1101,7 @@ fn seed(db: &mut Connection, account: &str) -> Result<()> {
         ("sim_daniel".into(), "Daniel Park"),
         ("filehelper".into(), "File Transfer"),
     ] {
+        let (initials, quan_pin) = groups::pinyin_fields(name);
         append(
             &tx,
             account,
@@ -1109,6 +1110,8 @@ fn seed(db: &mut Connection, account: &str) -> Result<()> {
                 payload: p::message(&[
                     p::bytes(1, &p::bytes(1, id.as_bytes())),
                     p::bytes(2, &p::bytes(1, name.as_bytes())),
+                    p::bytes(3, &p::bytes(1, initials.as_bytes())),
+                    p::bytes(4, &p::bytes(1, quan_pin.as_bytes())),
                     p::uint(7, u32::MAX.into()),
                     p::uint(8, if id == "filehelper" { 0 } else { 1 }),
                 ])?,
