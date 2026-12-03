@@ -7,9 +7,11 @@
 // area allows none there, so every other rule is enforced in full. Counts are per area,
 // not per file, so moving code between files of a package needs no baseline edit.
 //
-// A count may fall without the baseline changing. After fixing findings, or when an
-// increase is agreed, run `pnpm lint --update` and commit the baseline; the pull request
-// then shows the change for review.
+// A count may fall without the baseline changing, so a fix needs no baseline edit. The
+// check then lists the counts that are below the baseline, because that slack would let
+// the same number of new findings in. After fixing findings, or when an increase is
+// agreed, run `pnpm lint --update` and commit the baseline; the pull request then shows
+// the change for review.
 //
 //   pnpm lint            check the working tree
 //   pnpm lint --update   rewrite the baseline from the working tree
@@ -81,6 +83,18 @@ export function compare(findings, baseline) {
   return problems;
 }
 
+/** The baseline entries that the findings no longer reach, as `area: rule is n, baseline m`. */
+export function slack(findings, baseline) {
+  const lines = [];
+  for (const area of Object.keys(baseline).sort()) {
+    for (const rule of Object.keys(baseline[area]).sort()) {
+      const now = findings[area]?.[rule]?.length ?? 0;
+      if (now < baseline[area][rule]) lines.push(`${area}: ${rule} is ${now}, baseline ${baseline[area][rule]}`);
+    }
+  }
+  return lines;
+}
+
 function runBiome() {
   const result = spawnSync(BIOME, ['lint', '--max-diagnostics=none', '--reporter=json', '.'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
   if (result.error) throw new Error(`Could not run Biome (${result.error.message}). Run \`pnpm install\` first.`);
@@ -110,6 +124,10 @@ function main(args) {
   const problems = compare(findings, baseline);
   if (problems.length === 0) {
     console.log('Lint check passed: no area has more findings of a rule than the baseline records.');
+    const loose = slack(findings, baseline);
+    if (loose.length > 0) {
+      console.log(`\nThe baseline allows more than the tree has. Run \`pnpm lint --update\` and commit it:\n${loose.map((line) => `  ${line}`).join('\n')}`);
+    }
     return 0;
   }
   console.error(problems.join('\n\n'));

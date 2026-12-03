@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { areaOf, compare, countsOf, group } from './lint.mjs';
+import { areaOf, compare, countsOf, group, slack } from './lint.mjs';
 
 const finding = (path, rule, line = 1) => ({ category: `lint/${rule}`, location: { path, start: { line } } });
 
@@ -45,4 +45,10 @@ test('a count may stay or fall, but not rise', () => {
 test('a rule or area missing from the baseline allows no findings', () => {
   assert.match(compare({ scripts: { 'b/rule': ['x:1'] } }, { scripts: { 'a/rule': 2 } })[0], /none are allowed/);
   assert.match(compare({ docs: { 'a/rule': ['y:1'] } }, { scripts: { 'a/rule': 2 } })[0], /docs: a\/rule has 1 finding/);
+});
+
+test('slack lists baseline entries the findings no longer reach', () => {
+  const baseline = { scripts: { 'a/rule': 2, 'b/rule': 1 }, docs: { 'a/rule': 1 } };
+  assert.deepEqual(slack({ scripts: { 'a/rule': ['x:1', 'x:2'], 'b/rule': ['x:3'] }, docs: { 'a/rule': ['y:1'] } }, baseline), []);
+  assert.deepEqual(slack({ scripts: { 'a/rule': ['x:1'] } }, baseline), ['docs: a/rule is 0, baseline 1', 'scripts: a/rule is 1, baseline 2', 'scripts: b/rule is 0, baseline 1']);
 });
