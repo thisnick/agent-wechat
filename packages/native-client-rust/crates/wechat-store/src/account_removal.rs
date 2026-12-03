@@ -4,10 +4,7 @@ use super::*;
 impl Store {
     pub fn remove_account(&self, account: &str) -> Result<()> {
         // All account sidecar writes also hold this lock and recheck registration.
-        let mut registry = self
-            .db
-            .lock()
-            .map_err(|_| anyhow::anyhow!("registry lock poisoned"))?;
+        let mut registry = self.registry()?;
         Self::require_registered(&registry, account)?;
         let path = self.account_dir(account)?.join("agent/control.sqlite");
         if !fs::symlink_metadata(&path)?.is_file() || !wechat_platform::private_path(&path)? {
@@ -17,22 +14,43 @@ impl Store {
             .admitted
             .lock()
             .map_err(|_| anyhow::anyhow!("database admission lock poisoned"))?;
+        let mut controls = self
+            .controls
+            .lock()
+            .map_err(|_| anyhow::anyhow!("control connection cache lock poisoned"))?;
+        if let Some(cached) = controls.remove(&path) {
+            Self::close_cached_control(&path, cached, &mut admitted)?;
+        }
         let (control, ()) = admission::open_prepared(
             &path,
             Some(&admitted),
             operations::ACCOUNT_SCHEMA_VERSION,
             Self::prepare_account,
         )?;
-        let signed_in: bool = control.query_row("SELECT EXISTS(SELECT 1 FROM runtime WHERE key='account-state') AND NOT EXISTS(SELECT 1 FROM runtime WHERE key='logged-out')", [], |r| r.get(0))?;
-        if signed_in {
-            bail!("account_sign_out_required");
+        let check_result: Result<()> = (|| {
+            let signed_in: bool = control.query_row("SELECT EXISTS(SELECT 1 FROM runtime WHERE key='account-state') AND NOT EXISTS(SELECT 1 FROM runtime WHERE key='logged-out')", [], |r| r.get(0))?;
+            if signed_in {
+                bail!("account_sign_out_required");
+            }
+            let pending: bool = control.query_row("SELECT EXISTS(SELECT 1 FROM operations WHERE state NOT IN ('succeeded','failed','cancelled','rejected','expired','needs_login','needs_review')) OR EXISTS(SELECT 1 FROM runtime WHERE key='logout-pending') OR EXISTS(SELECT 1 FROM media_jobs WHERE state IN ('queued','running')) OR EXISTS(SELECT 1 FROM outbox WHERE state IN ('queued','submitting')) OR EXISTS(SELECT 1 FROM call_sessions WHERE state!='ended')", [], |r| r.get(0))?;
+            if pending {
+                bail!("operation_in_progress");
+            }
+            Ok(())
+        })();
+        let close_result = match &check_result {
+            Err(error) if Self::is_fatal_control_error(error) => {
+                Self::close_without_checkpoint(control);
+                Ok(())
+            }
+            _ => control.close().map_err(|(_, error)| error),
+        };
+        if wechat_platform::use_current_user_default_owner().is_err() {
+            let _ = admission::reclaim_companions(&path);
         }
-        let pending: bool = control.query_row("SELECT EXISTS(SELECT 1 FROM operations WHERE state NOT IN ('succeeded','failed','cancelled','rejected','expired','needs_login','needs_review')) OR EXISTS(SELECT 1 FROM runtime WHERE key='logout-pending') OR EXISTS(SELECT 1 FROM media_jobs WHERE state IN ('queued','running')) OR EXISTS(SELECT 1 FROM outbox WHERE state IN ('queued','submitting')) OR EXISTS(SELECT 1 FROM call_sessions WHERE state!='ended')", [], |r| r.get(0))?;
-        if pending {
-            bail!("operation_in_progress");
-        }
-        control.close().map_err(|(_, error)| error)?;
-        admission::remember(&mut admitted, &path)?;
+        check_result?;
+        close_result?;
+        admitted.remove(&path);
         let tx = registry.transaction()?;
         // Retain profile paths, key references and IDs for recovery and prevent reuse
         // by an old account-scoped token. Only its display alias becomes available.
@@ -125,7 +143,7 @@ mod tests {
         assert!(keys.is_file());
         assert!(store.set_account_alias("direct", "renamed").is_err());
         assert!(store.set_keys_file("direct", &keys).is_err());
-        let registry = store.db.lock().unwrap();
+        let registry = store.registry().unwrap();
         let retained: String = registry
             .query_row(
                 "SELECT keys_file FROM account_settings WHERE account_id='direct'",

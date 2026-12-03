@@ -19,10 +19,7 @@ impl Default for AccountSettings {
 }
 impl Store {
     pub fn account_settings(&self, account: &str) -> Result<AccountSettings> {
-        let db = self
-            .db
-            .lock()
-            .map_err(|_| anyhow::anyhow!("registry lock poisoned"))?;
+        let db = self.registry()?;
         Self::require_registered(&db, account)?;
         use rusqlite::OptionalExtension;
         let limit = db
@@ -41,10 +38,7 @@ impl Store {
         if settings.auto_download_max_bytes > wechat_media::MAX_FILE_BYTES as u64 {
             bail!("invalid_auto_download_limit");
         }
-        let db = self
-            .db
-            .lock()
-            .map_err(|_| anyhow::anyhow!("registry lock poisoned"))?;
+        let db = self.registry()?;
         Self::require_registered(&db, account)?;
         db.execute("INSERT INTO account_settings(account_id,auto_download_max_bytes) VALUES(?1,?2) ON CONFLICT(account_id) DO UPDATE SET auto_download_max_bytes=excluded.auto_download_max_bytes",params![account,settings.auto_download_max_bytes])?;
         Ok(())
@@ -54,10 +48,7 @@ impl Store {
         if self.accounts()?.iter().any(|a| a.id == value) {
             return Ok(value.into());
         }
-        let db = self
-            .db
-            .lock()
-            .map_err(|_| anyhow::anyhow!("registry lock poisoned"))?;
+        let db = self.registry()?;
         db.query_row(
             "SELECT s.account_id FROM account_settings s JOIN accounts a ON a.id=s.account_id WHERE s.alias=?1 AND a.removed_at IS NULL",
             [value],
@@ -67,10 +58,7 @@ impl Store {
     }
     pub fn account_alias(&self, account: &str) -> Result<Option<String>> {
         self.account(account)?;
-        let db = self
-            .db
-            .lock()
-            .map_err(|_| anyhow::anyhow!("registry lock poisoned"))?;
+        let db = self.registry()?;
         use rusqlite::OptionalExtension;
         Ok(db
             .query_row(
@@ -94,10 +82,7 @@ impl Store {
         if alias != account && self.accounts()?.iter().any(|a| a.id == alias) {
             bail!("account_alias_conflict");
         }
-        let mut db = self
-            .db
-            .lock()
-            .map_err(|_| anyhow::anyhow!("registry lock poisoned"))?;
+        let mut db = self.registry()?;
         Self::require_registered(&db, account)?;
         let tx = db.transaction()?;
         use rusqlite::OptionalExtension;
@@ -176,7 +161,7 @@ mod tests {
         let store = Store::open(&path).unwrap();
         store.create_account("a").unwrap();
         store.set_account_alias("a", "personal").unwrap();
-        store.db.lock().unwrap().execute_batch("ALTER TABLE account_settings DROP COLUMN auto_download_max_bytes; PRAGMA user_version=3;").unwrap();
+        store.registry().unwrap().execute_batch("ALTER TABLE account_settings DROP COLUMN auto_download_max_bytes; PRAGMA user_version=3;").unwrap();
         drop(store);
         let store = Store::open(&path).unwrap();
         assert_eq!(store.resolve_account("personal").unwrap(), "a");

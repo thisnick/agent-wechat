@@ -205,12 +205,18 @@ async fn hub(root: &Path, upstream: SocketAddr, listen: SocketAddr) -> Result<()
         json!({"state":"ready","endpoint":format!("http://{}",listener.local_addr()?),"tokenFile":root.join("hub-token"),"serverId":core.store.server_id,"pid":std::process::id(),"ownershipGeneration":core.ownership_generation})
     );
     let stopping = core.clone();
-    axum::serve(listener,wechat_api::router(core,&token)).with_graceful_shutdown(async move {
-        tokio::select! {
-            _=tokio::signal::ctrl_c()=>{stopping.shutdown();},
-            _=async {while !stopping.stopping.load(Ordering::Acquire) {tokio::time::sleep(Duration::from_millis(50)).await;}}=>{},
-        }
-    }).await?;
+    let serve_result = axum::serve(listener, wechat_api::router(core.clone(), &token))
+        .with_graceful_shutdown(async move {
+            tokio::select! {
+                _=tokio::signal::ctrl_c()=>{stopping.shutdown();},
+                _=async {while !stopping.stopping.load(Ordering::Acquire) {tokio::time::sleep(Duration::from_millis(50)).await;}}=>{},
+            }
+        })
+        .await;
+    core.shutdown();
+    let close_result = core.store.close();
+    serve_result?;
+    close_result?;
     Ok(())
 }
 struct Process {

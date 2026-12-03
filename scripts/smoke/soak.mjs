@@ -7,16 +7,19 @@
 // - work queues are empty once activity stops;
 // - notes kept forever stop growing once the contacts and groups are fixed;
 // - notes that grow with traffic grow at a steady rate per operation;
-// - no `.sqlite-admission-*` copy is left after a start.
-// Before each checkpoint the hub must also stay quiet: while idle it sends the
-// simulator nothing but its notification polls and heartbeats.
+// - no `.sqlite-admission-*` copy is left after a start;
+// - graceful shutdown checkpoints and removes `-wal`/`-shm` for both registry and control stores.
+// Before each checkpoint the hub must also stay quiet: while idle (with an active
+// SSE `/events/stream` consumer) it sends the simulator nothing but its notification
+// polls and heartbeats, keeps `control.sqlite-shm` mapped without inode churn, and
+// avoids physical disk write churn.
 //
 // SOAK_ROUNDS (default 6), SOAK_CHECKPOINT_EVERY (2), SOAK_IDLE_SECONDS (12) and
 // SOAK_SEED (1) size the run. SOAK_DATA_DIR keeps the data folder, and
 // SOAK_REPORT writes the checkpoint measurements as JSON.
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -40,6 +43,7 @@ const checkpoints = [];
 const totals = { operations: 0, groupChanges: 0, races: 0, crashes: 0, restarts: 0 };
 let remote;
 let hub;
+let hubToken;
 let a;
 let controlToken;
 let room;
@@ -114,7 +118,8 @@ function active(counts) {
 }
 async function startHub() {
   hub = await start("hub", ["--upstream", remote.ready.upstream]);
-  a = new NativeWeChatClient({ baseUrl: hub.ready.endpoint, token: (await readFile(hub.ready.tokenFile, "utf8")).trim() });
+  hubToken = (await readFile(hub.ready.tokenFile, "utf8")).trim();
+  a = new NativeWeChatClient({ baseUrl: hub.ready.endpoint, token: hubToken });
 }
 async function waitConnected() {
   await waitFor(`${account} push connected`, async () => (await a.account(account)).incomingTransport === "simulator_push", 60000);
@@ -218,6 +223,45 @@ async function round(index) {
     await waitConnected();
   }
 }
+async function linuxProcWriteBytes(pid) {
+  if (process.platform !== "linux" || !pid) return null;
+  try {
+    const text = await readFile(`/proc/${pid}/io`, "utf8");
+    const match = text.match(/^write_bytes:\s*(\d+)$/m);
+    return match ? Number(match[1]) : null;
+  } catch {
+    return null;
+  }
+}
+async function statOrNull(path) {
+  try {
+    return await stat(path);
+  } catch (error) {
+    if (error && error.code === "ENOENT") return null;
+    throw error;
+  }
+}
+async function openIdleEventStream() {
+  const controller = new AbortController();
+  const response = await fetch(`${hub.ready.endpoint}/v1/accounts/${account}/events/stream?newest=true`, {
+    headers: { Authorization: `Bearer ${hubToken}`, Accept: "text/event-stream" },
+    signal: controller.signal,
+  });
+  assert.equal(response.status, 200, "SSE /events/stream should connect while idle");
+  const reader = response.body.getReader();
+  // Read the initial `: connected` chunk so the server-side 500ms polling loop is active.
+  const first = await reader.read();
+  assert.ok(!first.done, "SSE /events/stream closed immediately");
+  const drain = (async () => {
+    try {
+      while (!(await reader.read()).done) {}
+    } catch {}
+  })();
+  return async () => {
+    controller.abort();
+    await drain;
+  };
+}
 // Waits for the hub to stop working, then requires it to stay quiet.
 async function idle() {
   const busy = (before, after) => Object.keys(after).filter(op => !IDLE_REQUESTS.has(op) && after[op] !== (before[op] ?? 0)).map(op => `${op} +${after[op] - (before[op] ?? 0)}`);
@@ -233,21 +277,66 @@ async function idle() {
   } catch (error) {
     throw new Error(`hub kept sending requests for 120s after activity stopped: ${busy(start, await requests()).join(", ")}`, { cause: error });
   }
-  const before = await requests();
-  await new Promise(resolve => setTimeout(resolve, idleSeconds * 1000));
-  assert.deepEqual(busy(before, await requests()), [], `hub sent requests while idle for ${idleSeconds}s`);
+  const controlShm = join(data, "hub", "accounts", account, "agent", "control.sqlite-shm");
+  const closeStream = await openIdleEventStream();
+  try {
+    const before = await requests();
+    const initialShm = await statOrNull(controlShm);
+    assert.ok(initialShm && initialShm.size >= 32768, `expected live WAL control.sqlite-shm while idle, got ${initialShm?.size ?? "missing"}`);
+    const writeBytesBefore = await linuxProcWriteBytes(hub.child.pid);
+    const deadline = Date.now() + idleSeconds * 1000;
+    let samples = 0;
+    while (Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, Math.min(500, Math.max(50, deadline - Date.now()))));
+      const currentShm = await statOrNull(controlShm);
+      assert.ok(currentShm && currentShm.size >= 32768, `control.sqlite-shm disappeared during idle SSE polling (sample ${samples})`);
+      if (process.platform !== "win32") {
+        assert.equal(currentShm.ino, initialShm.ino, `control.sqlite-shm inode changed during idle SSE polling (${initialShm.ino} -> ${currentShm.ino}, sample ${samples})`);
+      }
+      samples += 1;
+    }
+    const writeBytesAfter = await linuxProcWriteBytes(hub.child.pid);
+    const after = await requests();
+    const idleWriteBytes =
+      writeBytesBefore !== null && writeBytesAfter !== null
+        ? Math.max(0, writeBytesAfter - writeBytesBefore)
+        : null;
+    const idleHeartbeats = (after.heartbeat ?? 0) - (before.heartbeat ?? 0);
+    // When no push heartbeat fired during the idle window (avoiding a 30s
+    // heartbeat WAL write or 1000-page auto-checkpoint), physical writes must
+    // stay well below uncached WAL -shm churn (~32 KiB per 500ms SSE poll).
+    if (idleWriteBytes !== null && idleHeartbeats === 0) {
+      const budget = Math.max(262144, idleSeconds * 8192);
+      assert.ok(idleWriteBytes <= budget, `hub wrote ${idleWriteBytes} physical bytes while idle for ${idleSeconds}s with SSE stream open and 0 heartbeats (budget ${budget})`);
+    }
+    assert.deepEqual(busy(before, after), [], `hub sent requests while idle for ${idleSeconds}s`);
+    return { idleWriteBytes, idleHeartbeats, idleSamples: samples };
+  } finally {
+    await closeStream();
+  }
 }
 function traffic(families) {
   return Object.values(families).filter(f => f.growth === "perTraffic" || f.growth === "archive").reduce((sum, f) => ({ rows: sum.rows + f.rows, bytes: sum.bytes + f.bytes }), { rows: 0, bytes: 0 });
 }
 async function checkpoint(afterRound) {
-  await idle();
+  const idleMetrics = await idle();
   await stopHub();
   totals.restarts += 1;
+  const hubDir = join(data, "hub");
+  const agentDir = join(hubDir, "accounts", account, "agent");
+  for (const companion of [
+    join(hubDir, "registry.sqlite-wal"),
+    join(hubDir, "registry.sqlite-shm"),
+    join(agentDir, "control.sqlite-wal"),
+    join(agentDir, "control.sqlite-shm"),
+  ]) {
+    assert.equal(await statOrNull(companion), null, `graceful shutdown left unsettled WAL companion behind: ${companion}`);
+  }
   const report = await audit();
   const store = report.accounts[account];
   assert.ok(store, "audit found the account");
-  const point = { afterRound, operations: totals.operations, requests: await requests(), store, leftovers: report.leftovers };
+  assert.equal(store.walBytes, 0, `expected settled control.sqlite WAL (0 bytes) after graceful shutdown, got ${store.walBytes}`);
+  const point = { afterRound, operations: totals.operations, requests: await requests(), idle: idleMetrics, store, leftovers: report.leftovers };
   checkpoints.push(point);
   const index = checkpoints.length - 1;
   console.error(`checkpoint ${index} after round ${afterRound}: ${store.rows} notes, ${store.bytes} bytes, longest key ${store.maxKey}, file ${store.fileBytes} bytes (WAL ${store.walBytes}, journal ${store.journalBytes}), ${totals.operations} operations`);
