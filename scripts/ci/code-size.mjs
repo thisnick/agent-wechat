@@ -50,8 +50,12 @@ export function covered(path) {
  * is set: in Rust they also start lifetimes, so Rust files leave them alone, apart from
  * the char literals `'"'` and `'\\"'`, which would otherwise open a string.
  *
- * The measure errs towards not counting: an apostrophe in JSX text, or a line inside a
- * multi-line literal, can hide code after it. It never counts a line that is short.
+ * State is not carried between lines, so the measure is approximate in both directions:
+ *
+ * - It can miss code: an apostrophe in JSX text opens a string that hides what follows.
+ * - It counts as code the inner lines of a multi-line string or template literal, the
+ *   lines of a block comment, and part of a raw string with embedded quotes. Wrap those
+ *   lines too: a 250-column line of SQL is no easier to review than one of code.
  */
 export function withoutLiterals(line, singleQuotes = false) {
   let out = '';
