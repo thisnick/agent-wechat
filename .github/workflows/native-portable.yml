@@ -209,17 +209,18 @@ jobs:
           exit "$smoke_status"
       # Cargo picks dependency features per command. Build wx-dev alongside the
       # profile and store test targets under one package set (excluding
-      # wechat-protocol so its default openssl-crypto feature is not unified
-      # into wx-dev) so wechat-platform, wechat-media, wechat-store,
+      # wechat-protocol so its legacy default openssl-crypto feature is not
+      # unified into wx-dev) so wechat-platform, wechat-media, wechat-store,
       # wechat-profile, serde, reqwest and ts-rs compile once instead of twice.
-      # Test wechat-protocol itself separately without rebuilding downstream
-      # crates.
+      # Test wechat-protocol itself with the shipped voice-silk,pure-rust-crypto
+      # feature set (matching native-client.yml) so it tests the backend shipped
+      # on macOS/Windows and does not rebuild vendored openssl-sys a second time.
       - name: Build the local upstream development runtime
         if: inputs.simulator_checks && runner.os != 'Windows'
         run: |
           cargo build --profile test --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-profile -p wechat-store -p wechat-simulator --test initialize --test projection --test preservation --test storage --bin wx-dev --target ${{ matrix.target }}
           cargo test --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-profile -p wechat-store -p wechat-simulator --lib --test initialize --test projection --test preservation --test storage --target ${{ matrix.target }}
-          cargo test --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-protocol --lib --target ${{ matrix.target }}
+          cargo test --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-protocol --no-default-features --features voice-silk,pure-rust-crypto --lib --target ${{ matrix.target }}
       - name: Build the Windows local upstream development runtime
         if: inputs.simulator_checks && inputs.windows_simulator && runner.os == 'Windows'
         shell: pwsh
@@ -231,7 +232,7 @@ jobs:
           # ownership, preservation, storage, simulator, protocol, and profile test active.
           cargo test --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-profile -p wechat-store -p wechat-simulator --lib --test initialize --test projection --test preservation --test storage --target ${{ matrix.target }} -- --skip retention::tests:: --skip outgoing_recall::tests:: --skip media::tests::completed_upload_retry_cas_rejects_job_source_and_authorization_races
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-protocol --lib --target ${{ matrix.target }}
+          cargo test --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-protocol --no-default-features --features voice-silk,pure-rust-crypto --lib --target ${{ matrix.target }}
       - name: Install verified media helpers for simulator sends
         if: inputs.simulator_checks && (runner.os != 'Windows' || inputs.windows_simulator)
         run: node scripts/ci/media-runtime.mjs "$RUNNER_TEMP/native-simulator-media"
