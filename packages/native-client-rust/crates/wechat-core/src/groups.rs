@@ -823,16 +823,36 @@ impl Core {
                         display: NativeFieldPatch::Keep,
                     });
                 }
-                let existing_nicknames = self
-                    .profile_reader_owned(account)
-                    .and_then(|reader| Ok(reader.contact_pinyin()?))
-                    .unwrap_or_default();
+                let existing_nicknames: BTreeMap<String, Option<String>> = if accepted.is_empty() {
+                    BTreeMap::new()
+                } else if let Ok(reader) = self.profile_reader_owned(account) {
+                    if accepted.len() <= 16 {
+                        accepted
+                            .iter()
+                            .filter_map(|member| {
+                                reader
+                                    .contact(&member.username)
+                                    .ok()
+                                    .map(|contact| (member.username.clone(), contact.nickname))
+                            })
+                            .collect()
+                    } else {
+                        reader
+                            .contact_pinyin()
+                            .unwrap_or_default()
+                            .into_iter()
+                            .map(|(user, row)| (user, row.nick_name))
+                            .collect()
+                    }
+                } else {
+                    BTreeMap::new()
+                };
                 for member in &accepted {
                     let mut fields = RawFields::new();
                     let nick_changed = member.nickname.as_ref().is_some_and(|nick| {
                         existing_nicknames
                             .get(&member.username)
-                            .and_then(|row| row.nick_name.as_deref())
+                            .and_then(|prior| prior.as_deref())
                             != Some(nick.as_str())
                     });
                     if let Some(nick) = &member.nickname {
@@ -1961,6 +1981,90 @@ pub(super) mod tests {
         );
         assert_eq!(
             updated.raw_fields.get("quan_pin"),
+            Some(&SqlValue::Text(String::new()))
+        );
+    }
+    #[test]
+    fn add_members_clears_stale_pinyin_only_when_nickname_changes() {
+        let (_temp, core) = fixture();
+        make_group(&core);
+        let (location, keys) = core.profile_location_keys("one").unwrap();
+        let options = core.write_options("one", "seed-pinyin").unwrap();
+        for (user, nick, init, qp) in [
+            ("peer", "张伟", "ZW", "zhangwei"),
+            ("other", "陈明", "CM", "chenming"),
+        ] {
+            let mut fields = RawFields::new();
+            fields.insert("nick_name".into(), SqlValue::Text(nick.into()));
+            fields.insert("pin_yin_initial".into(), SqlValue::Text(init.into()));
+            fields.insert("quan_pin".into(), SqlValue::Text(qp.into()));
+            wechat_profile::apply_contact_patch(
+                &location,
+                &keys,
+                &ContactProjection {
+                    username: user.into(),
+                    fields,
+                },
+                &options,
+            )
+            .unwrap();
+        }
+        let member_empty_pinyin = |id: &str, nick: &str| {
+            p::message(&[
+                p::bytes(1, &p::bytes(1, id.as_bytes())),
+                p::uint(2, 0),
+                p::bytes(3, &p::bytes(1, nick.as_bytes())),
+                p::bytes(4, &p::bytes(1, b"")),
+                p::bytes(5, &p::bytes(1, b"")),
+                p::int32(6, 0),
+                p::bytes(9, &p::bytes(1, b"")),
+                p::bytes(10, &p::bytes(1, b"")),
+                p::bytes(11, &p::bytes(1, b"")),
+                p::uint(12, 1),
+            ])
+            .unwrap()
+        };
+        // CGI 120 reply: `peer` kept the same nickname (empty f4/f5 must keep saved pinyin);
+        // `other` changed nickname to a symbol-only name (empty f4/f5 must clear stale pinyin).
+        let add_reply = p::message(&[
+            p::bytes(1, &p::int32(1, 0)),
+            p::uint(2, 2),
+            p::bytes(3, &member_empty_pinyin("peer", "张伟")),
+            p::bytes(3, &member_empty_pinyin("other", "⭐")),
+        ])
+        .unwrap();
+        let (op, _) = core
+            .admit_group(
+                "one",
+                GroupMutation::AddMembers {
+                    group_id: "synthetic@chatroom".into(),
+                    members: vec!["peer".into(), "other".into()],
+                },
+                "add-pinyin-branches",
+            )
+            .unwrap();
+        let done = core
+            .execute_group("one", &op.id, |_, _| Ok(add_reply.clone()))
+            .unwrap();
+        assert_eq!(done.state, "succeeded");
+        let reader = core.profile_reader_owned("one").unwrap();
+        let peer = reader.contact("peer").unwrap();
+        assert_eq!(
+            peer.raw_fields.get("quan_pin"),
+            Some(&SqlValue::Text("zhangwei".into()))
+        );
+        assert_eq!(
+            peer.raw_fields.get("pin_yin_initial"),
+            Some(&SqlValue::Text("ZW".into()))
+        );
+        let other = reader.contact("other").unwrap();
+        assert_eq!(other.nickname.as_deref(), Some("⭐"));
+        assert_eq!(
+            other.raw_fields.get("quan_pin"),
+            Some(&SqlValue::Text(String::new()))
+        );
+        assert_eq!(
+            other.raw_fields.get("pin_yin_initial"),
             Some(&SqlValue::Text(String::new()))
         );
     }

@@ -7,8 +7,11 @@ test("compareContactLabels orders letters and CJK pinyin before non-letters with
     { id: "u_star", name: "⭐ VIP" },
     { id: "u_num", name: "123 Support" },
     { id: "u_hash", name: "#general" },
+    { id: "u_cyrillic", name: "Иван" },
+    { id: "u_kana", name: "さくら" },
     { id: "u_z", name: "张伟" },
     { id: "u_c", name: "陈明" },
+    { id: "u_e", name: "Élodie" },
     { id: "u_b2", name: "Bob" },
     { id: "u_b1", name: "bob" },
     { id: "u_a", name: "alice" },
@@ -20,21 +23,24 @@ test("compareContactLabels orders letters and CJK pinyin before non-letters with
   // Chinese names sort by pinyin (鲍勃 < 陈明 < 张伟), not raw Unicode codepoint.
   assert.ok(ids.indexOf("u_baobo") < ids.indexOf("u_c"));
   assert.ok(ids.indexOf("u_c") < ids.indexOf("u_z"));
-  // Latin names sort case-insensitively with deterministic tie-break.
+  // Latin names (including folded diacritics) sort case-insensitively with deterministic tie-break.
   assert.ok(ids.indexOf("u_a") < ids.indexOf("u_b1"));
   assert.ok(ids.indexOf("u_b1") < ids.indexOf("u_b2"));
-  // All letters/CJK sort before digits, symbols and emoji (# bucket).
-  const firstSymbol = Math.min(
+  assert.ok(ids.indexOf("u_b2") < ids.indexOf("u_e"));
+  // All Latin/Han names sort before digits, symbols, emoji, and non-Latin/non-Han scripts (# bucket).
+  const firstHashBucket = Math.min(
     ids.indexOf("u_hash"),
     ids.indexOf("u_num"),
     ids.indexOf("u_star"),
+    ids.indexOf("u_cyrillic"),
+    ids.indexOf("u_kana"),
   );
   const lastLetter = Math.max(
     ids.indexOf("u_a"),
-    ids.indexOf("u_b2"),
+    ids.indexOf("u_e"),
     ids.indexOf("u_z"),
   );
-  assert.ok(lastLetter < firstSymbol);
+  assert.ok(lastLetter < firstHashBucket);
 });
 
 test("compareContactLabels falls back to ID when labels are identical", () => {

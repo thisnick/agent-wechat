@@ -9,7 +9,14 @@ const exactCollator = new Intl.Collator("zh-Hans-CN", {
 });
 
 function sortBucket(label: string): number {
-  return /^\p{L}/u.test(label) ? 0 : 1;
+  const first = label.charAt(0);
+  if (!first) return 1;
+  // Match backend contact_sort.rs: Latin letters (including folded diacritics)
+  // and Han ideographs (sorted via pinyin) belong to bucket 0 (A–Z); digits,
+  // symbols, emoji, and other scripts (Cyrillic, Greek, kana, Hangul) go in #.
+  if (/^\p{Script=Han}/u.test(first)) return 0;
+  const folded = first.normalize("NFD").replace(/\p{Diacritic}/gu, "");
+  return /^[A-Za-z]/.test(folded) ? 0 : 1;
 }
 
 /**
