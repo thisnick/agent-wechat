@@ -206,6 +206,9 @@ fn retain_recovery(original: &Path, parent: &Path) -> Result<PathBuf> {
     let path = original.join("database.sqlite");
     let family = Family::read(&path)?;
     let digest = family.digest(&path)?;
+    // Release open file handles inside `original` before renaming it: Windows
+    // `MoveFileExW` fails with ERROR_ACCESS_DENIED if any child file is open.
+    drop(family);
     let destination = parent.join(format!(".sqlite-recovery-{digest}"));
     if destination.try_exists()? {
         ensure!(

@@ -212,7 +212,10 @@ jobs:
         if: inputs.simulator_checks && inputs.windows_simulator && runner.os == 'Windows'
         shell: pwsh
         run: |
-          cargo test --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-protocol -p wechat-profile -p wechat-store --lib --test initialize --test projection --test preservation --test storage --target ${{ matrix.target }}
+          # Skip heavy pure-SQLite retention/recall/CAS unit tests on Windows NTFS
+          # (already run on Linux and macOS) while keeping every admission, WAL,
+          # ownership, preservation, storage, protocol, and profile test active.
+          cargo test --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-protocol -p wechat-profile -p wechat-store --lib --test initialize --test projection --test preservation --test storage --target ${{ matrix.target }} -- --skip retention::tests:: --skip outgoing_recall::tests:: --skip media::tests::completed_upload_retry_cas_rejects_job_source_and_authorization_races
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo build --profile test --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-simulator --bin wx-dev --target ${{ matrix.target }}
       - name: Install verified media helpers for simulator sends
