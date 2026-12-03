@@ -831,6 +831,83 @@ export const scenes = [
     },
   },
   {
+    name: "group-avatar-card",
+    route: "chat",
+    description: "Clicking a sender's avatar in a group chat opens their contact card without opening Conversation details.",
+    viewports: ["desktop"],
+    coveredBy: "group-member-card",
+    setup: standardWorld,
+    target: (world) => ({ account: ACCOUNT.id, thread: world.group }),
+    prepare: async ({ page, world }) => {
+      await page.route(/\/threads\/[^/]+\/messages(?:\?.*)?$/, async (route) => {
+        const response = await route.fetch();
+        if (!response.ok()) return route.fulfill({ response });
+        const payload = await response.json();
+        const extraMessage = {
+          id: "scene-group-guest-msg",
+          accountId: ACCOUNT.id,
+          threadId: world.group,
+          peerId: world.group,
+          serverId: "990501",
+          senderId: "sim_alex",
+          direction: "incoming",
+          type: 1,
+          body: "Count me in for Saturday!",
+          createdAt: "2023-11-14T12:08:00Z",
+          version: "scene",
+          media: [],
+          projection: "official-profile",
+        };
+        payload.items = [extraMessage, ...(payload.items ?? [])];
+        await route.fulfill({ response, json: payload });
+      });
+      await page.route(/\/v1\/accounts\/[^/]+\/groups\/[^/]+\/members\/sim_alex(?:\?.*)?$/, async (route) => {
+        const guest = {
+          id: "sim_alex",
+          username: "sim_alex",
+          displayName: "Alex Rivera",
+          roomDisplayName: "Alex (guest)",
+          nickname: "Alex Rivera",
+          alias: "alex.rivera",
+          mentionName: "Alex (guest)",
+        };
+        await route.fulfill({
+          json: {
+            groupId: world.group,
+            username: "sim_alex",
+            state: "present",
+            member: guest,
+            source: "cached",
+          },
+        });
+      });
+    },
+    ready: async ({ page, expect }) => {
+      await expect(page.getByText("Who is driving on Saturday?")).toBeVisible();
+      await expect(page.getByText("Count me in for Saturday!")).toBeVisible();
+      await expect(page.getByRole("complementary", { name: "Conversation details" })).toHaveCount(0);
+    },
+    actions: async ({ page, expect }) => {
+      const conversation = page.getByRole("region", { name: "Conversation" });
+      // Clicking an uncached non-friend's avatar opens their card and resolves their group member profile.
+      await conversation.getByRole("button", { name: "Open contact card for sim_alex", exact: true }).click();
+      const card = page.getByRole("dialog", { name: "Contact details" });
+      await expect(card).toBeVisible();
+      await expect(card.getByRole("heading", { name: "Alex Rivera", exact: true })).toBeVisible();
+      await expect(card.getByText("WeChat ID: alex.rivera", { exact: true })).toBeVisible();
+      await expect(card.getByRole("button", { name: "Add contact", exact: true })).toBeEnabled();
+      await card.getByRole("button", { name: "Close", exact: true }).click();
+      await expect(card).toHaveCount(0);
+
+      // Clicking a saved friend's avatar opens their full friend contact card.
+      await conversation.getByRole("button", { name: "Open contact card for Mei Chen", exact: true }).first().click();
+      await expect(card).toBeVisible();
+      await expect(card.getByRole("heading", { name: "Mei Chen", exact: true })).toBeVisible();
+      await expect(card.getByRole("textbox", { name: "Remark" })).toBeVisible();
+      await expect(card.getByRole("button", { name: "Message", exact: true })).toBeVisible();
+    },
+  },
+  {
     name: "omni-progressive-search", route: "contacts",
     description: "Contacts opens prefiltered; fast contact results remain usable while message search is pending or fails.",
     viewports: ["desktop", "compact"], setup: standardWorld, target: () => ({ account: ACCOUNT.id }),
@@ -2984,6 +3061,22 @@ scenes.push(
           summary: { kind: "contact_card", cardKind: "wecom", nickname: "Chen Wei", username: "chenwei@openim", organization: "Acme Corp" },
         },
         {
+          id: "scene-sum-card-personal",
+          type: 42,
+          direction: "incoming",
+          senderId: world.mei,
+          body: "[Shared contact]\nDaniel Park",
+          summary: {
+            kind: "contact_card",
+            cardKind: "personal",
+            nickname: "Daniel Park",
+            username: world.daniel,
+            alias: "daniel.park",
+            contactId: world.daniel,
+            avatarAvailable: true,
+          },
+        },
+        {
           id: "scene-sum-call-video",
           type: 50,
           direction: "outgoing",
@@ -3062,8 +3155,15 @@ scenes.push(
       await expect(page.getByText("Got the transfer, thanks!")).toBeVisible();
       await expect(page.locator(".summary-transfer")).toHaveCount(3);
       await expect(page.locator(".summary-redpacket")).toHaveCount(1);
-      await expect(page.locator(".summary-contact-card")).toHaveCount(2);
+      await expect(page.locator(".summary-contact-card")).toHaveCount(3);
       await expect(page.locator(".summary-call")).toHaveCount(2);
+      const cardAvatarBox = await page.locator(".summary-contact-card .summary-contact-avatar").first().evaluate((wrap) => {
+        const avatar = wrap.querySelector(".avatar");
+        const w = wrap.getBoundingClientRect();
+        const a = avatar?.getBoundingClientRect();
+        return a ? { width: Math.round(a.width), height: Math.round(a.height), topDelta: Math.round(Math.abs(a.top - w.top)) } : null;
+      });
+      expect(cardAvatarBox).toEqual({ width: 38, height: 38, topDelta: 0 });
     },
   },
   {
@@ -3116,6 +3216,10 @@ scenes.push(
     setup: standardWorld,
     target: (world) => ({ account: ACCOUNT.id, thread: world.mei }),
     prepare: async ({ page, world }) => {
+      const avatar = await readFile(new URL("./fixtures/channels-cover.jpg", import.meta.url));
+      await page.route(/\/messages\/scene-card-stranger\/card-avatar(?:\?.*)?$/, (route) =>
+        route.fulfill({ body: avatar, contentType: "image/jpeg" }),
+      );
       const cardMessage = {
         id: "scene-card-stranger",
         type: 42,
@@ -3127,6 +3231,7 @@ scenes.push(
           cardKind: "personal",
           nickname: "Lin Mei",
           region: "San Francisco, California",
+          avatarAvailable: true,
           recipientRef: "scene-card-recipient-ref",
         },
       };
@@ -3134,8 +3239,16 @@ scenes.push(
     },
     ready: async ({ page, expect }) => {
       await expect(page.locator(".summary-contact-card")).toHaveCount(1);
+      await expect(page.locator(".summary-contact-card .summary-contact-avatar .avatar img")).toBeVisible();
     },
     actions: async ({ page, expect }) => {
+      const avatarBox = await page.locator(".summary-contact-card .summary-contact-avatar").evaluate((wrap) => {
+        const inner = wrap.querySelector(".avatar");
+        const w = wrap.getBoundingClientRect();
+        const a = inner?.getBoundingClientRect();
+        return a ? { width: Math.round(a.width), height: Math.round(a.height), topDelta: Math.round(Math.abs(a.top - w.top)) } : null;
+      });
+      expect(avatarBox).toEqual({ width: 38, height: 38, topDelta: 0 });
       await page.locator(".summary-contact-card").click();
       const dialog = page.getByRole("dialog", { name: "Contact details" });
       await expect(dialog).toBeVisible();

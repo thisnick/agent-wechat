@@ -78,6 +78,7 @@ import {
   waitContactCardSend,
 } from "./contact-cards.tsx";
 import {
+  canOpenMessageSenderCard,
   shouldResetContactCardSendKey,
   type ContactCardDraft,
   type ContactCardSummary,
@@ -1795,6 +1796,16 @@ function Chats({
     }
     setRequestSelection({ contact });
   }
+  function openGroupSenderCard(senderId: string, groupId: string) {
+    const saved = state.contacts.find((row) => row.id === senderId);
+    openContactCard({
+      id: senderId,
+      displayName: saved?.nickname || saved?.displayName || name(senderId),
+      nickname: saved?.nickname,
+      alias: saved?.alias,
+      groupId,
+    });
+  }
   const unreadCounts = useMemo(() => conversationUnreadCounts(state.threads), [state.threads]);
   const search = query.toLowerCase();
   const threads = orderThreads(useThreadPinPreview(connection, state.account!, state.threads)).filter((thread) => {
@@ -2436,6 +2447,12 @@ function Chats({
                               message={m}
                               connection={connection}
                               name={name}
+                              ownUsername={account?.ownUsername}
+                              onOpenSenderCard={
+                                selectingForThread
+                                  ? undefined
+                                  : openGroupSenderCard
+                              }
                               onOpenContactCard={
                                 selectingForThread
                                   ? undefined
@@ -3144,11 +3161,15 @@ function Message({
   message: m,
   connection,
   name,
+  ownUsername,
+  onOpenSenderCard,
   onOpenContactCard,
 }: {
   message: NativeMessage;
   connection: Connection;
   name: (id: string) => string;
+  ownUsername?: string | null;
+  onOpenSenderCard?: (senderId: string, groupId: string) => void;
   onOpenContactCard?: (messageId: string, summary: ContactCardSummary) => void;
 }) {
   const navigation = useConversationNavigation();
@@ -3176,6 +3197,17 @@ function Message({
         </div>
       </article>
     );
+  const senderName = own ? t("main.you") : name(m.senderId || m.threadId);
+  const avatar = (
+    <HubAvatar
+      connection={connection}
+      account={m.accountId}
+      username={m.senderId || (!own ? m.threadId : null)}
+      name={senderName}
+    />
+  );
+  const canOpenSender =
+    !!onOpenSenderCard && canOpenMessageSenderCard(m, ownUsername);
   return (
     <article
       className={`message ${own ? "own" : ""}${
@@ -3184,12 +3216,19 @@ function Message({
       data-message-id={m.id}
       data-direction={m.direction}
     >
-      <HubAvatar
-        connection={connection}
-        account={m.accountId}
-        username={m.senderId || (!own ? m.threadId : null)}
-        name={own ? t("main.you") : name(m.senderId || m.threadId)}
-      />
+      {canOpenSender ? (
+        <button
+          type="button"
+          className="message-avatar-btn"
+          aria-label={t("contactsUi.openContactCard", { name: senderName })}
+          title={t("contactsUi.openContactCard", { name: senderName })}
+          onClick={() => onOpenSenderCard(m.senderId!.trim(), m.threadId)}
+        >
+          {avatar}
+        </button>
+      ) : (
+        avatar
+      )}
       <div className="message-body">
         {!own && (
           <div className="message-meta">

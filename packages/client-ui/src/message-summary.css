@@ -35,6 +35,8 @@ button.bubble.summary-contact-card.is-interactive:focus-visible {
 .summary-contact-avatar .avatar {
   width: 38px;
   height: 38px;
+  margin: 0;
+  align-self: auto;
   border-radius: 8px;
   font-size: 14px;
 }

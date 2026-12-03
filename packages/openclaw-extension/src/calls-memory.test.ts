@@ -84,6 +84,10 @@ test("chat lines show a reply's text and a link's title, never an app message's 
   const now = Date.parse("2026-11-04T12:00:00Z");
   const at = new Date(now - 60_000).toISOString();
   const messages = [
+    { id: "m8", threadId: "peer", type: 49, appMessageType: 40, body: null, direction: "incoming", createdAt: at },
+    { id: "m7", threadId: "peer", type: 49, appMessageType: 40, body: "[Chat History] Team", direction: "incoming", createdAt: at },
+    { id: "m6", threadId: "peer", type: 67, body: "[Shared contact]\nSupport", direction: "incoming", createdAt: at },
+    { id: "m5", threadId: "peer", type: 66, body: "[Shared contact]\nWeCom", direction: "incoming", createdAt: at },
     { id: "m4", threadId: "peer", type: 49, appMessageType: 33, body: "<msg><appmsg>raw</appmsg></msg>", direction: "outgoing", createdAt: at },
     { id: "m3", threadId: "peer", type: 49, appMessageType: 5, body: "<msg/>", link: { title: "A story" }, direction: "incoming", createdAt: at },
     { id: "m2", threadId: "peer", type: 49, appMessageType: 57, body: "Pong, I'm here.", direction: "outgoing", createdAt: at },
@@ -91,6 +95,7 @@ test("chat lines show a reply's text and a link's title, never an app message's 
   ] as unknown as NativeMessage[];
   assert.equal(formatConsultChatContext(messages, now)!.split("\n").slice(1).join("\n"), [
     "- (1 min ago) Caller: [forwarded chat]", "- (1 min ago) You: Pong, I'm here.", "- (1 min ago) Caller: [link] A story", "- (1 min ago) You: [shared item]",
+    "- (1 min ago) Caller: [contact card]", "- (1 min ago) Caller: [contact card]", "- (1 min ago) Caller: [forwarded chat]", "- (1 min ago) Caller: [shared item]",
   ].join("\n"));
 });
 

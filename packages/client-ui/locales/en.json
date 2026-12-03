@@ -1051,6 +1051,7 @@
     "requestUnavailable": "This result has no friend-request reference. Search again to try adding this person.",
     "details": "Details",
     "detailsFor": "Details for {{name}}",
+    "openContactCard": "Open contact card for {{name}}",
     "contactDetails": "Contact details",
     "privacy": "Privacy",
     "fullAccess": "Full access",

@@ -138,14 +138,14 @@ function ago(ms: number, now: number): string {
   return days === 1 ? "yesterday" : `${days} days ago`;
 }
 
-const KINDS: Record<number, string> = { 3: "image", 34: "voice message", 42: "contact card", 43: "video", 47: "sticker", 48: "location", 49: "shared item", 50: "call" };
+const KINDS: Record<number, string> = { 3: "image", 34: "voice message", 42: "contact card", 43: "video", 47: "sticker", 48: "location", 49: "shared item", 50: "call", 66: "contact card", 67: "contact card" };
 
 /** A message's text: plain text, a reply's own text, a link's title; otherwise its kind. Never raw XML. */
 function messageText(message: NativeMessage): string {
   const app = message.type === 49 ? message.appMessageType : undefined;
   if (message.type === 1 || (app === 57 && message.body?.trim())) return clip(message.body ?? "", MAX_MESSAGE_CHARS);
   if (app !== undefined && [3, 4, 5].includes(app) && message.link?.title) return `[link] ${clip(message.link.title, MAX_MESSAGE_CHARS)}`;
-  return `[${app === 19 ? "forwarded chat" : KINDS[message.type] ?? "message"}]`;
+  return `[${app === 19 || (app === 40 && message.body?.trim()) ? "forwarded chat" : KINDS[message.type] ?? "message"}]`;
 }
 
 /** One chat message as the voice model sees it; system notices and recalls are skipped. */

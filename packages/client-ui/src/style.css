@@ -521,13 +521,35 @@ h1 {
   margin: 0 0 22px;
   position: relative;
 }
-.message .avatar {
+.message > .avatar,
+.message > .message-avatar-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  flex-shrink: 0;
+  align-self: flex-start;
+  margin-top: 20px;
+}
+.message > .avatar,
+.message > .message-avatar-btn > .avatar {
   width: 32px;
   height: 32px;
   border-radius: 10px;
   font-size: 10px;
-  align-self: flex-start;
-  margin-top: 20px;
+}
+.message > .message-avatar-btn {
+  display: inline-flex;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.message > .message-avatar-btn:hover > .avatar {
+  opacity: 0.86;
+}
+.message > .message-avatar-btn:focus-visible {
+  outline: 2px solid var(--accent-ink, var(--ink));
+  outline-offset: 2px;
 }
 .message.own {
   flex-direction: row-reverse;
