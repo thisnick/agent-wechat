@@ -668,12 +668,6 @@ pub(crate) async fn forward(
         validate_forward_operation(r, value, &destination, Some(operation_id))
     })
     .await?;
-    if matches!(
-        result["state"].as_str(),
-        Some("failed" | "needs_review" | "cancelled")
-    ) {
-        set_exit(1);
-    }
     result["receiptPath"] = json!(path);
     Ok(result)
 }

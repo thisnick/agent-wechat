@@ -295,7 +295,10 @@ impl Store {
                     phase,
                     "succeeded" | "failed" | "projecting" | "needs_review" | "cancelled"
                 ),
-                "needs_review" => matches!(phase, "needs_review" | "projecting" | "succeeded"),
+                "needs_review" => matches!(
+                    phase,
+                    "needs_review" | "projecting" | "succeeded" | "failed" | "cancelled"
+                ),
                 "succeeded" => phase == "succeeded",
                 "failed" => phase == "failed",
                 "cancelled" => phase == "cancelled",
@@ -395,13 +398,27 @@ impl Store {
         Ok(ids.len())
     }
 
-    /// Find forward operations with owned receipts awaiting local profile projection,
+    /// Find forward operations with owned receipts awaiting local profile projection
+    /// or with a locally settled child media/sticker send job awaiting reconciliation,
     /// without starting any network retries.
     pub fn projecting_message_forwards(&self, account: &str) -> Result<Vec<StoredMessageForward>> {
         self.control(account, |db| {
             let ids = {
                 let mut q = db.prepare(
-                    "SELECT operation_id FROM message_forwards WHERE length(encrypted_receipts)>0 AND (phase='projecting' OR (phase IN ('succeeded','failed','cancelled','needs_review') AND json_extract((SELECT result_json FROM operations WHERE id=operation_id),'$.profileProjection') IN ('pending','partial')))",
+                    "SELECT operation_id FROM message_forwards WHERE length(encrypted_receipts)>0 AND (\
+                        phase='projecting' \
+                        OR (phase IN ('succeeded','failed','cancelled','needs_review') \
+                            AND json_extract((SELECT result_json FROM operations WHERE id=operation_id),'$.profileProjection') IN ('pending','partial')) \
+                        OR (phase='needs_review' \
+                            AND coalesce(json_extract((SELECT result_json FROM operations WHERE id=operation_id),'$.reviewExpired'),0)!=1 \
+                            AND EXISTS(\
+                                SELECT 1 FROM media_jobs mj \
+                                WHERE mj.idempotency_key >= 'send:__fwd:'||operation_id||':' \
+                                  AND mj.idempotency_key < 'send:__fwd:'||operation_id||';' \
+                                  AND mj.state IN ('accepted','available','failed','cancelled') \
+                                  AND json_extract((SELECT result_json FROM operations WHERE id=operation_id),'$.items['||substr(mj.idempotency_key,length('send:__fwd:'||operation_id||':')+1)||'].state')='needs_review'\
+                            ))\
+                    )",
                 )?;
                 let rows = q.query_map([], |r| r.get::<_, String>(0))?;
                 rows.collect::<rusqlite::Result<Vec<_>>>()?

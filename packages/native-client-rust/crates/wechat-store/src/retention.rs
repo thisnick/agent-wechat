@@ -460,32 +460,36 @@ fn compact(tx: &Transaction, now: i64, budget: &mut i64) -> Result<usize> {
             params![before, (*budget).max(0)],
         )?,
     );
-    for (table, blobs, phases) in [
+    for (table, blobs, phases, keep_projections) in [
         (
             "group_mutations",
             "encrypted_request=x'',encrypted_receipts=x''",
             "'succeeded','failed','cancelled'",
+            "'pending','awaiting_contact_sync'",
         ),
         (
             "contact_mutations",
             "encrypted_request=x'',encrypted_receipts=x''",
             "'succeeded','failed','cancelled'",
+            "'pending','awaiting_contact_sync'",
         ),
         (
             "message_forwards",
             "encrypted_request=x'',encrypted_receipts=x''",
             "'succeeded','failed','cancelled'",
+            "'pending','partial','awaiting_contact_sync'",
         ),
         (
             "outgoing_recalls",
             "encrypted_request=x''",
             "'succeeded','failed'",
+            "'pending','awaiting_contact_sync'",
         ),
     ] {
         compacted += take(
             budget,
             tx.execute(
-                &format!("UPDATE {table} SET {blobs} WHERE operation_id IN (SELECT t.operation_id FROM {table} t JOIN operations o ON o.id=t.operation_id WHERE length(t.encrypted_request)>0 AND t.phase IN ({phases}) AND o.updated_at<=?1 AND coalesce(json_extract(o.result_json,'$.profileProjection'),'') NOT IN ('pending','partial','awaiting_contact_sync') LIMIT ?2)"),
+                &format!("UPDATE {table} SET {blobs} WHERE operation_id IN (SELECT t.operation_id FROM {table} t JOIN operations o ON o.id=t.operation_id WHERE length(t.encrypted_request)>0 AND t.phase IN ({phases}) AND o.updated_at<=?1 AND coalesce(json_extract(o.result_json,'$.profileProjection'),'') NOT IN ({keep_projections}) LIMIT ?2)"),
                 params![before, (*budget).max(0)],
             )?,
         );

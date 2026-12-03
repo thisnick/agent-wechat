@@ -21,8 +21,8 @@ const MAX_NOTE_BYTES: usize = 64 * 1024;
 const MAX_TITLE_BYTES: usize = 1024;
 const MAX_MESSAGE_ID_BYTES: usize = 8192;
 const MAX_FORWARD_XML_NODES: u32 = 20_000;
-const MEDIA_JOB_WAIT_LIMIT: Duration = Duration::from_secs(120);
 const MEDIA_JOB_POLL_STEP: Duration = Duration::from_millis(50);
+const ACCEPTED_PROJECTION_WAIT_LIMIT: Duration = Duration::from_secs(5);
 
 /// How selected messages are forwarded to the destination chat.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
@@ -1216,8 +1216,14 @@ impl Core {
         }
         if matches!(record.phase.as_str(), "queued" | "submitting" | "received") {
             let (plan, _) = self.load_forward_plan(&record)?;
-            // Only signal mid-batch cancellation if there are remaining unstarted steps.
-            if record.step + 1 < plan.steps.len() {
+            // In `queued`, `record.step` has not started submission yet; in `submitting`/`received`,
+            // `record.step` is already in flight so only steps after it can be cancelled.
+            let has_unstarted_step = if record.phase == "queued" {
+                record.step < plan.steps.len()
+            } else {
+                record.step + 1 < plan.steps.len()
+            };
+            if has_unstarted_step {
                 if let Ok(cancels) = self.cancels.lock() {
                     if let Some(flag) = cancels.get(id) {
                         flag.store(true, Ordering::SeqCst);
@@ -1674,6 +1680,18 @@ impl Core {
             }
             "failed"
         } else {
+            // `begin_forward_step` records `submitting` in `operations.result_json` while the
+            // sealed receipt for `record.step` still reads `queued`. Preserve uncertainty for
+            // that in-flight step unless `receive_forward_step` already sealed its reply.
+            if matches!(record.phase.as_str(), "submitting" | "received") {
+                if let Some(in_flight) = receipts.items.get_mut(record.step) {
+                    if matches!(in_flight.state.as_str(), "queued" | "submitting") {
+                        in_flight.state = "needs_review".into();
+                        in_flight.error_code =
+                            Some(code.unwrap_or("submission_outcome_unknown").into());
+                    }
+                }
+            }
             for item in &mut receipts.items {
                 if item.state == "submitting" {
                     item.state = "needs_review".into();
@@ -1761,7 +1779,7 @@ impl Core {
         let candidates = pick_forward_download_candidates(&assets);
         ensure!(!candidates.is_empty(), "forward_media_unavailable");
         for candidate in candidates {
-            if cancel.load(Ordering::SeqCst) {
+            if cancel.load(Ordering::SeqCst) || self.stopping.load(Ordering::Acquire) {
                 bail!("cancelled");
             }
             let guard = self.lock_account(account).await?;
@@ -1788,7 +1806,10 @@ impl Core {
                 continue;
             };
             let job = self.wait_media_job(account, &job.id, cancel).await?;
-            if job.state == "cancelled" || cancel.load(Ordering::SeqCst) {
+            if job.state == "cancelled"
+                || cancel.load(Ordering::SeqCst)
+                || self.stopping.load(Ordering::Acquire)
+            {
                 bail!("cancelled");
             }
             if job.state != "available" {
@@ -1814,9 +1835,8 @@ impl Core {
         job_id: &str,
         cancel: &AtomicBool,
     ) -> Result<crate::MediaJob> {
-        let deadline = Instant::now() + MEDIA_JOB_WAIT_LIMIT;
         let mut cancel_sent = false;
-        let mut pending_projection_since: Option<Instant> = None;
+        let mut accepted_since: Option<Instant> = None;
         loop {
             let job = {
                 let core = self.clone();
@@ -1828,13 +1848,14 @@ impl Core {
                 if media_job_projection_settled(&job) {
                     return Ok(job);
                 }
-                if media_job_projection_status(&job) == Some("pending") {
-                    let started = *pending_projection_since.get_or_insert_with(Instant::now);
-                    if started.elapsed() >= Duration::from_secs(5) {
-                        return Ok(job);
-                    }
+                let started = *accepted_since.get_or_insert_with(Instant::now);
+                if started.elapsed() >= ACCEPTED_PROJECTION_WAIT_LIMIT {
+                    return Ok(job);
                 }
             } else if !matches!(job.state.as_str(), "queued" | "running") {
+                return Ok(job);
+            }
+            if self.stopping.load(Ordering::Acquire) {
                 return Ok(job);
             }
             if cancel.load(Ordering::SeqCst)
@@ -1846,9 +1867,6 @@ impl Core {
                 let account = account.to_owned();
                 let job_id = job_id.to_owned();
                 let _ = blocking(move || core.cancel_media_job(&account, &job_id)).await;
-            }
-            if Instant::now() >= deadline {
-                return Ok(job);
             }
             tokio::time::sleep(MEDIA_JOB_POLL_STEP).await;
         }
@@ -1930,7 +1948,7 @@ impl Core {
                             break;
                         }
                     };
-                    if cancel.load(Ordering::SeqCst) {
+                    if cancel.load(Ordering::SeqCst) || self.stopping.load(Ordering::Acquire) {
                         for item in receipts.items.iter_mut().skip(idx) {
                             if item.state == "queued" {
                                 item.state = "cancelled".into();
@@ -2050,7 +2068,7 @@ impl Core {
                             break;
                         }
                     };
-                    if cancel.load(Ordering::SeqCst) {
+                    if cancel.load(Ordering::SeqCst) || self.stopping.load(Ordering::Acquire) {
                         for item in receipts.items.iter_mut().skip(idx) {
                             if item.state == "queued" {
                                 item.state = "cancelled".into();
@@ -2160,7 +2178,10 @@ impl Core {
                         }
                     };
                     if prep_job.state != "available" {
-                        if prep_job.state == "cancelled" || cancel.load(Ordering::SeqCst) {
+                        if prep_job.state == "cancelled"
+                            || cancel.load(Ordering::SeqCst)
+                            || self.stopping.load(Ordering::Acquire)
+                        {
                             for item in receipts.items.iter_mut().skip(idx) {
                                 if item.state == "queued" {
                                     item.state = "cancelled".into();
@@ -2860,6 +2881,60 @@ impl Core {
                     }
                 }
             }
+            // Locally reconcile `needs_review` media/sticker send steps from their child
+            // `media_jobs` row without starting any network I/O.
+            for (idx, step) in plan.steps.iter().enumerate() {
+                if receipts.items[idx].state == "needs_review"
+                    && matches!(
+                        step.payload,
+                        ForwardStepPayload::Media { .. } | ForwardStepPayload::Sticker { .. }
+                    )
+                {
+                    let job = if let Some(job_id) = receipts.items[idx].media_job_id.as_deref() {
+                        self.media_job(account, job_id).ok()
+                    } else {
+                        self.store
+                            .media_job_by_key(account, &format!("send:__fwd:{id}:{idx}"))
+                            .ok()
+                            .and_then(|row| self.media_job(account, &row.id).ok())
+                    };
+                    if let Some(job) = job {
+                        if receipts.items[idx].media_job_id.is_none() {
+                            receipts.items[idx].media_job_id = Some(job.id.clone());
+                            receipts.items[idx].projected_externally = true;
+                        }
+                        match job.state.as_str() {
+                            "accepted" | "available" => {
+                                receipts.items[idx].state = "accepted".into();
+                                if receipts.items[idx].server_id.is_none() {
+                                    receipts.items[idx].server_id =
+                                        extract_media_job_server_id(&job);
+                                }
+                                if receipts.items[idx].local_message_id.is_none() {
+                                    receipts.items[idx].local_message_id =
+                                        extract_media_job_message_id(&job);
+                                }
+                                receipts.items[idx].projection_terminal =
+                                    media_job_projection_settled(&job);
+                                receipts.items[idx].error_code = None;
+                                changed = true;
+                            }
+                            "failed" => {
+                                receipts.items[idx].state = "failed".into();
+                                receipts.items[idx].error_code =
+                                    Some(job.reason.unwrap_or_else(|| "service_rejected".into()));
+                                changed = true;
+                            }
+                            "cancelled" => {
+                                receipts.items[idx].state = "cancelled".into();
+                                receipts.items[idx].error_code = Some("cancelled".into());
+                                changed = true;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
             for (idx, step) in plan.steps.iter().enumerate() {
                 if receipts.items[idx].state == "accepted"
                     && receipts.items[idx].local_message_id.is_none()
@@ -2897,6 +2972,14 @@ impl Core {
             }
             let all_accepted = !receipts.items.is_empty()
                 && receipts.items.iter().all(|item| item.state == "accepted");
+            let any_uncertain = receipts.items.iter().any(|item| {
+                matches!(
+                    item.state.as_str(),
+                    "needs_review" | "queued" | "submitting"
+                )
+            });
+            let any_failed = receipts.items.iter().any(|item| item.state == "failed");
+            let any_accepted = receipts.items.iter().any(|item| item.state == "accepted");
             let prior_code = record
                 .operation
                 .result
@@ -2914,9 +2997,20 @@ impl Core {
             let promote_succeeded = (record.phase == "projecting"
                 || (record.phase == "needs_review" && all_accepted))
                 && done;
+            let promote_failed = record.phase == "needs_review"
+                && !any_uncertain
+                && any_failed
+                && (done || !any_accepted);
+            let promote_cancelled =
+                record.phase == "needs_review" && !any_uncertain && !any_failed && !any_accepted;
             let projection_changed =
                 prior_projection.as_deref() != Some(result.profile_projection.as_str());
-            if changed || promote_succeeded || projection_changed {
+            if changed
+                || promote_succeeded
+                || promote_failed
+                || promote_cancelled
+                || projection_changed
+            {
                 if changed {
                     let sealed = self.vault.seal(
                         account,
@@ -2927,11 +3021,27 @@ impl Core {
                 }
                 if promote_succeeded {
                     result = build_result(&plan, &receipts, None, None);
+                } else if promote_failed {
+                    let failed_code = receipts
+                        .items
+                        .iter()
+                        .find(|item| item.state == "failed")
+                        .and_then(|item| item.error_code.clone())
+                        .or_else(|| Some("service_rejected".into()));
+                    result = build_result(&plan, &receipts, failed_code, None);
+                } else if promote_cancelled {
+                    result = build_result(&plan, &receipts, Some("cancelled".into()), None);
                 }
                 let mut op = record.operation;
                 let next_phase = if promote_succeeded {
                     op.state = "succeeded".into();
                     "succeeded"
+                } else if promote_failed {
+                    op.state = "failed".into();
+                    "failed"
+                } else if promote_cancelled {
+                    op.state = "cancelled".into();
+                    "cancelled"
                 } else if record.phase == "projecting" {
                     op.state = "running".into();
                     "projecting"
@@ -3438,5 +3548,311 @@ mod tests {
         assert!(after1.result.get("code").is_none());
         assert_eq!(after1.result["items"][0]["state"], "accepted");
         assert_eq!(after1.result["items"][0]["localMessageId"], "msg_out_step0");
+    }
+
+    #[test]
+    fn hold_forward_preserves_submitting_uncertainty_and_cancel_allows_queued_later_step() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Arc::new(crate::Store::open(&temp.path().join("data")).unwrap());
+        store.create_account("one").unwrap();
+        let core = Core::new(store.clone(), None).unwrap();
+
+        // Setup account runtime fences so `begin_forward_step` succeeds.
+        store
+            .put_runtime("one", "account-state", b"state-v1")
+            .unwrap();
+        store.put_runtime("one", "desired", b"connected").unwrap();
+        store
+            .put_runtime(
+                "one",
+                "validated-generation",
+                core.ownership_generation.as_bytes(),
+            )
+            .unwrap();
+        let state_gen = format!("{:x}", Sha256::digest(b"state-v1"));
+        store
+            .put_runtime(
+                "one",
+                "saved-login-accepted-state-generation",
+                state_gen.as_bytes(),
+            )
+            .unwrap();
+
+        let make_plan = |steps: Vec<ForwardStepPlan>| ForwardPlan {
+            request: MessageForwardRequest {
+                destination: "wxid_dest".into(),
+                message_ids: steps
+                    .iter()
+                    .flat_map(|s| s.source_message_ids.clone())
+                    .collect(),
+                source_thread_id: Some("wxid_src".into()),
+                mode: MessageForwardMode::Separate,
+                title: None,
+                note: None,
+            },
+            resolved_source_thread: Some("wxid_src".into()),
+            own: "wxid_me".into(),
+            uin: 1,
+            authorization: [0; 32],
+            owner: core.ownership_generation.clone(),
+            epoch: None,
+            steps,
+        };
+
+        // 1. After `begin_forward_step` moves phase to `submitting` (while sealed receipt is
+        // still `queued`), `hold_forward` must mark the in-flight item `needs_review` with
+        // `remoteOutcome: "unknown"`, NEVER `cancelled` / `not_attempted`.
+        let plan_sub = make_plan(vec![
+            ForwardStepPlan {
+                index: 0,
+                kind: "message".into(),
+                source_message_ids: vec!["m0".into()],
+                client_id: "c0".into(),
+                payload: ForwardStepPayload::Text {
+                    text: "hello".into(),
+                    created_at: 1,
+                    client_id_num: 1,
+                },
+            },
+            ForwardStepPlan {
+                index: 1,
+                kind: "message".into(),
+                source_message_ids: vec!["m1".into()],
+                client_id: "c1".into(),
+                payload: ForwardStepPayload::Text {
+                    text: "world".into(),
+                    created_at: 2,
+                    client_id_num: 2,
+                },
+            },
+        ]);
+        let receipts_sub = ForwardReceipts {
+            items: vec![
+                ForwardStepReceipt {
+                    state: "queued".into(),
+                    ..Default::default()
+                },
+                ForwardStepReceipt {
+                    state: "queued".into(),
+                    ..Default::default()
+                },
+            ],
+        };
+        let op_sub = Operation {
+            id: "fwd-sub-hold".into(),
+            account_id: "one".into(),
+            kind: "message_forward".into(),
+            state: "queued".into(),
+            result: serde_json::to_value(build_result(&plan_sub, &receipts_sub, None, None))
+                .unwrap(),
+            created_at: now(),
+            updated_at: now(),
+        };
+        let req_sub = core
+            .vault
+            .seal(
+                "one",
+                &purpose("fwd-sub-hold", "request"),
+                &serde_json::to_vec(&plan_sub).unwrap(),
+            )
+            .unwrap();
+        let rec_sub = core
+            .vault
+            .seal(
+                "one",
+                &purpose("fwd-sub-hold", "receipts"),
+                &serde_json::to_vec(&receipts_sub).unwrap(),
+            )
+            .unwrap();
+        store
+            .create_message_forward(&op_sub, "k-sub-hold", &"1".repeat(64), &req_sub, &rec_sub)
+            .unwrap();
+        assert!(store
+            .begin_forward_step(
+                "one",
+                "fwd-sub-hold",
+                0,
+                b"state-v1",
+                None,
+                &core.ownership_generation
+            )
+            .unwrap());
+
+        let held = core
+            .hold_forward("one", "fwd-sub-hold", Some("forward_operation_interrupted"))
+            .unwrap();
+        assert_eq!(held.state, "needs_review");
+        assert_eq!(held.result["remoteOutcome"], "unknown");
+        assert_eq!(held.result["items"][0]["state"], "needs_review");
+        assert_eq!(held.result["items"][1]["state"], "cancelled");
+
+        // 2. In a 2-step batch at `phase = "queued", step = 1` (step 0 accepted, step 1 not yet
+        // submitted), `cancel_message_forward` must signal the cancel flag instead of failing
+        // with `operation_cannot_cancel`.
+        let mut op_q = Operation {
+            id: "fwd-cancel-step1".into(),
+            account_id: "one".into(),
+            kind: "message_forward".into(),
+            state: "queued".into(),
+            result: serde_json::to_value(build_result(&plan_sub, &receipts_sub, None, None))
+                .unwrap(),
+            created_at: now(),
+            updated_at: now(),
+        };
+        let req_q = core
+            .vault
+            .seal(
+                "one",
+                &purpose("fwd-cancel-step1", "request"),
+                &serde_json::to_vec(&plan_sub).unwrap(),
+            )
+            .unwrap();
+        let rec_q = core
+            .vault
+            .seal(
+                "one",
+                &purpose("fwd-cancel-step1", "receipts"),
+                &serde_json::to_vec(&receipts_sub).unwrap(),
+            )
+            .unwrap();
+        store
+            .create_message_forward(&op_q, "k-cancel-step1", &"2".repeat(64), &req_q, &rec_q)
+            .unwrap();
+        op_q.state = "running".into();
+        store.advance_message_forward(&op_q, "queued", 1).unwrap();
+        let cancel_flag = Arc::new(AtomicBool::new(false));
+        core.cancels
+            .lock()
+            .unwrap()
+            .insert("fwd-cancel-step1".into(), cancel_flag.clone());
+        core.cancel_message_forward("one", "fwd-cancel-step1")
+            .unwrap();
+        assert!(cancel_flag.load(Ordering::SeqCst));
+
+        // 3. `repair_message_forwards` locally reconciles a `needs_review` media step once its
+        // child `media_jobs` row finishes (`accepted` -> `succeeded`, `failed` -> `failed`)
+        // without starting any network I/O.
+        let plan_media = make_plan(vec![ForwardStepPlan {
+            index: 0,
+            kind: "message".into(),
+            source_message_ids: vec!["m_vid".into()],
+            client_id: "c_vid".into(),
+            payload: ForwardStepPayload::Media {
+                source_message_id: "m_vid".into(),
+                kind: MediaKind::Video,
+                filename: Some("clip.mp4".into()),
+            },
+        }]);
+        for (op_id, key, hash_ch, job_id, job_state, expected_state) in [
+            (
+                "fwd-media-ok",
+                "k-media-ok",
+                "3",
+                "job-media-ok",
+                "accepted",
+                "succeeded",
+            ),
+            (
+                "fwd-media-fail",
+                "k-media-fail",
+                "4",
+                "job-media-fail",
+                "failed",
+                "failed",
+            ),
+        ] {
+            let (mut job_row, _) = store
+                .create_media_job(
+                    "one",
+                    job_id,
+                    &format!("send:__fwd:{op_id}:0"),
+                    &hash_ch.repeat(64),
+                    "send",
+                    &serde_json::json!({
+                        "threadId": "wxid_dest",
+                        "serverMessageId": "77701",
+                        "result": if job_state == "accepted" {
+                            serde_json::json!({
+                                "profileProjection": "complete",
+                                "messageIds": ["msg_vid_out"]
+                            })
+                        } else {
+                            serde_json::json!({})
+                        }
+                    }),
+                    b"sealed",
+                )
+                .unwrap();
+            job_row.state = job_state.into();
+            job_row.phase = "completed".into();
+            if job_state == "failed" {
+                job_row.error_code = Some("upload_failed".into());
+            }
+            store.save_media_job("one", &job_row).unwrap();
+
+            let receipts_m = ForwardReceipts {
+                items: vec![ForwardStepReceipt {
+                    state: "needs_review".into(),
+                    server_id: None,
+                    local_message_id: None,
+                    error_code: Some("submission_outcome_unknown".into()),
+                    projected_externally: true,
+                    media_job_id: Some(job_id.into()),
+                    projection_terminal: false,
+                }],
+            };
+            let mut op_m = Operation {
+                id: op_id.into(),
+                account_id: "one".into(),
+                kind: "message_forward".into(),
+                state: "queued".into(),
+                result: serde_json::to_value(build_result(
+                    &plan_media,
+                    &receipts_m,
+                    Some("submission_outcome_unknown".into()),
+                    None,
+                ))
+                .unwrap(),
+                created_at: now(),
+                updated_at: now(),
+            };
+            let req_m = core
+                .vault
+                .seal(
+                    "one",
+                    &purpose(op_id, "request"),
+                    &serde_json::to_vec(&plan_media).unwrap(),
+                )
+                .unwrap();
+            let rec_m = core
+                .vault
+                .seal(
+                    "one",
+                    &purpose(op_id, "receipts"),
+                    &serde_json::to_vec(&receipts_m).unwrap(),
+                )
+                .unwrap();
+            store
+                .create_message_forward(&op_m, key, &hash_ch.repeat(64), &req_m, &rec_m)
+                .unwrap();
+            op_m.state = "needs_review".into();
+            store
+                .advance_message_forward(&op_m, "needs_review", 0)
+                .unwrap();
+
+            assert_eq!(core.repair_message_forwards("one").unwrap(), 1);
+            let done = store.operation("one", op_id).unwrap();
+            assert_eq!(done.state, expected_state);
+            if expected_state == "succeeded" {
+                assert_eq!(done.result["items"][0]["state"], "accepted");
+                assert_eq!(done.result["items"][0]["localMessageId"], "msg_vid_out");
+                assert!(done.result.get("code").is_none());
+            } else {
+                assert_eq!(done.result["items"][0]["state"], "failed");
+                assert_eq!(done.result["code"], "upload_failed");
+            }
+            // Second pass does not re-select the settled operation.
+            assert_eq!(core.repair_message_forwards("one").unwrap(), 0);
+        }
     }
 }

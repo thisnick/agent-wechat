@@ -150,6 +150,17 @@ test("waitForwardOperation settles succeeded, retryable failed, and non-retryabl
 
   assert.equal(
     forwardMessagePreviewText({ type: 48, location: { name: "Station" } }),
-    "[Location] Station",
+    "Station",
+  );
+  assert.equal(forwardMessagePreviewText({ type: 3 }), "Image");
+  assert.equal(forwardMessagePreviewText({ type: 43 }), "Video");
+  assert.equal(forwardMessagePreviewText({ type: 47 }), "Sticker");
+  assert.equal(
+    forwardMessagePreviewText({ type: 49, appMessageType: 6, body: "report.pdf" }),
+    "File: report.pdf",
+  );
+  assert.equal(
+    forwardMessagePreviewText({ type: 49, appMessageType: 5, link: { title: "Release notes" } }),
+    "Release notes",
   );
 });

@@ -5,6 +5,8 @@ import {
   type NativeOperation,
   type NativeWeChatClient,
 } from "@agent-wechat/shared";
+import { t } from "./i18n.ts";
+import { messageSummary } from "./thread-preview.ts";
 
 const FORWARDABLE_APP_SUBTYPES = new Set([
   1, 3, 4, 5, 6, 8, 19, 24, 33, 36, 50, 51, 53, 57, 63, 68, 82, 87, 92, 93, 101,
@@ -191,33 +193,11 @@ export async function waitForwardOperation(
   );
 }
 
-/** Short single-line label describing a message inside the forward preview list. */
+/** Short single-line localized label describing a message inside the forward preview list. */
 export function forwardMessagePreviewText(message: NativeMessage): string {
   const body = message.body?.trim();
-  if (message.type === 3) return "[Photo]";
-  if (message.type === 43) return "[Video]";
-  if (message.type === 47 || (message.type === 49 && message.appMessageType === 8)) {
-    return "[Sticker]";
+  if (message.type === 49 && message.appMessageType === 6 && body) {
+    return `${t("threadPreview.labelFile")}: ${body}`.replace(/\s+/g, " ").slice(0, 140);
   }
-  if (message.type === 48) {
-    const place = message.location?.name || message.location?.address;
-    return place ? `[Location] ${place}` : "[Location]";
-  }
-  if (message.type === 42 || message.type === 67) {
-    if (message.summary?.kind === "contact_card") {
-      const nick = message.summary.nickname?.trim();
-      return nick ? `[Contact card] ${nick}` : "[Contact card]";
-    }
-    return "[Contact card]";
-  }
-  if (message.type === 49) {
-    if (message.appMessageType === 6) return body ? `[File] ${body}` : "[File]";
-    if (message.appMessageType === 5 || message.appMessageType === 4) {
-      const title = message.link?.title?.trim() || body;
-      return title ? `[Link] ${title}` : "[Link]";
-    }
-    if (message.appMessageType === 19) return body ? `[Chat History] ${body}` : "[Chat History]";
-  }
-  if (body) return body.replace(/\s+/g, " ").slice(0, 140);
-  return "[Message]";
+  return messageSummary(message, null).text.slice(0, 140);
 }
