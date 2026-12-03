@@ -243,6 +243,7 @@
   "contactsUi.notSaved": {"source":"22b3467c1ba9","machine":"6a1be012c99c"},
   "contactsUi.notSynced": {"source":"c10529851ad8","machine":"439e864e8324"},
   "contactsUi.officialAccountFollowNote": {"source":"fa04db69c754","machine":"b1867718256b"},
+  "contactsUi.openContactCard": {"source":"9117b9978753","machine":"18b461a80db5"},
   "contactsUi.operationMismatch": {"source":"0e75dd8bccc0","machine":"cafb019fb7d5"},
   "contactsUi.otherPeople": {"source":"5460ee7363b2","machine":"86ef1e9c2eae"},
   "contactsUi.privacy": {"source":"54a57c3147c4","machine":"86651d17a401"},

@@ -209,6 +209,7 @@
     "deleteLocal": "删除本地聊天记录",
     "details": "详情",
     "detailsFor": "{{name}} 的详情",
+    "openContactCard": "打开 {{name}} 的联系人名片",
     "discoveryRejected": "微信无法查询此内容。请尝试输入准确的微信号。",
     "discoveryUnavailable": "无法使用微信搜索，仍会显示已保存的结果。",
     "failed": "操作失败。请查看其状态了解详情。",
