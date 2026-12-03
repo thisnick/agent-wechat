@@ -1891,6 +1891,7 @@ impl Core {
         if record.phase != "queued" {
             return Ok(());
         }
+        let start_step = record.step;
         let (plan, mut receipts) = {
             let core = self.clone();
             blocking(move || core.load_forward_plan(&record)).await?
@@ -1899,7 +1900,7 @@ impl Core {
         let mut overall_code: Option<String> = None;
         let mut stop_state: Option<&'static str> = None;
 
-        for idx in 0..plan.steps.len() {
+        for idx in start_step..plan.steps.len() {
             let step = &plan.steps[idx];
 
             // Honor user cancellation vs daemon shutdown BEFORE starting the next unstarted step.
@@ -3878,5 +3879,160 @@ mod tests {
             // Second pass does not re-select the settled operation.
             assert_eq!(core.repair_message_forwards("one").unwrap(), 0);
         }
+    }
+
+    #[tokio::test]
+    async fn execute_forward_distinguishes_daemon_shutdown_from_user_cancel() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Arc::new(crate::Store::open(&temp.path().join("data")).unwrap());
+        store.create_account("one").unwrap();
+        let core = Core::new(store.clone(), None).unwrap();
+
+        let plan = ForwardPlan {
+            request: MessageForwardRequest {
+                destination: "wxid_dest".into(),
+                message_ids: vec!["m0".into(), "m1".into()],
+                source_thread_id: Some("wxid_src".into()),
+                mode: MessageForwardMode::Separate,
+                title: None,
+                note: None,
+            },
+            resolved_source_thread: Some("wxid_src".into()),
+            own: "wxid_me".into(),
+            uin: 1,
+            authorization: [0; 32],
+            owner: core.ownership_generation.clone(),
+            epoch: None,
+            steps: vec![
+                ForwardStepPlan {
+                    index: 0,
+                    kind: "message".into(),
+                    source_message_ids: vec!["m0".into()],
+                    client_id: "c0".into(),
+                    payload: ForwardStepPayload::Text {
+                        text: "first".into(),
+                        created_at: 1,
+                        client_id_num: 1,
+                    },
+                },
+                ForwardStepPlan {
+                    index: 1,
+                    kind: "message".into(),
+                    source_message_ids: vec!["m1".into()],
+                    client_id: "c1".into(),
+                    payload: ForwardStepPayload::Text {
+                        text: "second".into(),
+                        created_at: 2,
+                        client_id_num: 2,
+                    },
+                },
+            ],
+        };
+
+        let seed = |op_id: &str, key: &str, ch: &str, receipts: &ForwardReceipts| {
+            let op = Operation {
+                id: op_id.into(),
+                account_id: "one".into(),
+                kind: "message_forward".into(),
+                state: "queued".into(),
+                result: serde_json::to_value(build_result(&plan, receipts, None, None)).unwrap(),
+                created_at: now(),
+                updated_at: now(),
+            };
+            let req = core
+                .vault
+                .seal(
+                    "one",
+                    &purpose(op_id, "request"),
+                    &serde_json::to_vec(&plan).unwrap(),
+                )
+                .unwrap();
+            let rec = core
+                .vault
+                .seal(
+                    "one",
+                    &purpose(op_id, "receipts"),
+                    &serde_json::to_vec(receipts).unwrap(),
+                )
+                .unwrap();
+            store
+                .create_message_forward(&op, key, &ch.repeat(64), &req, &rec)
+                .unwrap();
+            op
+        };
+
+        // 1. User cancel before step 0 settles as `cancelled` with code `cancelled`.
+        let queued_all = ForwardReceipts {
+            items: vec![
+                ForwardStepReceipt {
+                    state: "queued".into(),
+                    ..Default::default()
+                },
+                ForwardStepReceipt {
+                    state: "queued".into(),
+                    ..Default::default()
+                },
+            ],
+        };
+        seed("fwd-user-cancel", "k-user-cancel", "a", &queued_all);
+        core.execute_forward("one", "fwd-user-cancel", Arc::new(AtomicBool::new(true)))
+            .await
+            .unwrap();
+        let op_cancel = store.operation("one", "fwd-user-cancel").unwrap();
+        assert_eq!(op_cancel.state, "cancelled");
+        assert_eq!(op_cancel.result["code"], "cancelled");
+        assert_eq!(op_cancel.result["items"][0]["state"], "cancelled");
+
+        // 2. Daemon shutdown (`stopping`) before step 0 bails with `forward_operation_interrupted`
+        // and `hold_forward` settles as `failed` (distinct from user `cancelled`).
+        core.stopping.store(true, Ordering::Release);
+        seed("fwd-stop-step0", "k-stop-step0", "b", &queued_all);
+        let err0 = core
+            .execute_forward("one", "fwd-stop-step0", Arc::new(AtomicBool::new(false)))
+            .await
+            .unwrap_err();
+        assert_eq!(err0.to_string(), "forward_operation_interrupted");
+        let op0 = core
+            .hold_forward("one", "fwd-stop-step0", Some(&err0.to_string()))
+            .unwrap();
+        assert_eq!(op0.state, "failed");
+        assert_eq!(op0.result["code"], "forward_operation_interrupted");
+        assert_eq!(op0.result["items"][0]["state"], "failed");
+
+        // 3. Daemon shutdown (`stopping`) after step 0 accepted bails with
+        // `forward_operation_interrupted` and `hold_forward` settles as `needs_review` with
+        // step 0 `accepted` and remaining step 1 `cancelled`.
+        let step0_accepted = ForwardReceipts {
+            items: vec![
+                ForwardStepReceipt {
+                    state: "accepted".into(),
+                    server_id: Some("91001".into()),
+                    local_message_id: Some("msg_out_0".into()),
+                    error_code: None,
+                    projected_externally: false,
+                    media_job_id: None,
+                    projection_terminal: true,
+                },
+                ForwardStepReceipt {
+                    state: "queued".into(),
+                    ..Default::default()
+                },
+            ],
+        };
+        let mut op1 = seed("fwd-stop-step1", "k-stop-step1", "c", &step0_accepted);
+        op1.state = "running".into();
+        store.advance_message_forward(&op1, "queued", 1).unwrap();
+        let err1 = core
+            .execute_forward("one", "fwd-stop-step1", Arc::new(AtomicBool::new(false)))
+            .await
+            .unwrap_err();
+        assert_eq!(err1.to_string(), "forward_operation_interrupted");
+        let held1 = core
+            .hold_forward("one", "fwd-stop-step1", Some(&err1.to_string()))
+            .unwrap();
+        assert_eq!(held1.state, "needs_review");
+        assert_eq!(held1.result["code"], "forward_operation_interrupted");
+        assert_eq!(held1.result["items"][0]["state"], "accepted");
+        assert_eq!(held1.result["items"][1]["state"], "cancelled");
     }
 }
