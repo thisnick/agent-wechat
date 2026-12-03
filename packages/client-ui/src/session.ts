@@ -23,6 +23,7 @@ import { quotedText, quoteTargetMatches } from "./quote-preview.ts";
 import { ContactQueries } from "./contact-queries.ts";
 import { StickerJobError } from "./sticker-jobs.ts";
 import { ContactCardSendError } from "./contact-card-helpers.ts";
+import { ForwardError } from "./forward-helpers.ts";
 
 export type Account = {
   id: string;
@@ -96,6 +97,7 @@ function isSignOut(event: NativeEvent): boolean {
 export function readableError(error: unknown): string {
   if (error instanceof StickerJobError) return error.message;
   if (error instanceof ContactCardSendError) return error.message;
+  if (error instanceof ForwardError) return error.message;
   if (error instanceof NativeApiError)
     return (
       (
@@ -111,6 +113,14 @@ export function readableError(error: unknown): string {
           contact_not_found: t("session.contactCardNotFound"),
           unsupported_contact_card_target: t("session.contactCardUnsupported"),
           invalid_contact_card_request: t("session.contactCardInvalid"),
+          invalid_forward_request: t("session.forwardInvalid"),
+          forward_source_thread_mismatch: t("session.forwardSourceMismatch"),
+          unsupported_forward_message_type: t("session.forwardUnsupportedType"),
+          unsupported_combine_message_type: t("session.forwardCombineUnsupported"),
+          forward_disabled: t("session.forwardDisabled"),
+          forward_media_unavailable: t("session.forwardMediaUnavailable"),
+          forward_payload_too_large: t("session.forwardPayloadTooLarge"),
+          message_recalled: t("session.forwardRecalled"),
           invalid_mentions: t("session.chooseMentionedMembersAgain"),
           invalid_mention_text: t("session.messageMentionPositionsInvalidEdit"),
           mentions_require_group: t("session.mentionsAvailableGroupsOnly"),

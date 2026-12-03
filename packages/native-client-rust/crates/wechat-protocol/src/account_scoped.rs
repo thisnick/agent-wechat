@@ -513,6 +513,45 @@ impl AsyncAccountRequest {
             .await
     }
 
+    /// Submit one static location message (`Type` 48) with a final check
+    /// right before transport handoff.
+    pub async fn send_location_guarded<F>(
+        &mut self,
+        destination: &str,
+        content_xml: &str,
+        created_at: u32,
+        client_message_id: u32,
+        before_submit: F,
+    ) -> Result<crate::TextSendResult>
+    where
+        F: FnOnce() -> Result<()> + MaybeSend + 'static,
+    {
+        self.client
+            .send_location_guarded_impl(
+                destination,
+                content_xml,
+                created_at,
+                client_message_id,
+                before_submit,
+            )
+            .await
+    }
+
+    /// Submit one type-`49` application message over CGI `222` with a final check
+    /// right before transport handoff.
+    pub async fn send_app_msg_guarded<F>(
+        &mut self,
+        params: &crate::forward::AppMsgSendParams,
+        before_submit: F,
+    ) -> Result<crate::media_send::MediaSendResult>
+    where
+        F: FnOnce() -> Result<()> + MaybeSend + 'static,
+    {
+        self.client
+            .send_app_msg_guarded_impl(params, before_submit)
+            .await
+    }
+
     /// Execute one call request, retaining the verified reply before its
     /// cookie is adopted. See [`NativeClient::call_rpc_observed`].
     pub async fn call_rpc<F, O>(

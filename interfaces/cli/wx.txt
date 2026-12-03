@@ -571,6 +571,16 @@ wx lookup-group | hidden | Look up a known group ID on the selected account
 wx lookup-group --version | takes <VERSION>, default 0 | Roster version to request from WeChat; the reply shows the current version
 wx lookup-group <ROOM> | position 1, required | Group ID, ending in @chatroom, to fetch the member roster for
 wx messages | - | Read or send messages and retrieve their attachments
+wx messages forward | - | Forward one or more stored messages to a chat, individually or combined into a chat-history record
+wx messages forward --detach | switch | Return as soon as the forward operation is queued instead of waiting for completion
+wx messages forward --from | takes <SOURCE_CHAT> | Optional source chat ID guard; every referenced message must belong to this chat
+wx messages forward --idempotency-key | takes <KEY> | Reuse this key when retrying so the daemon executes the forward only once
+wx messages forward --mode | takes <MODE>, default separate, values separate|combine | Forwarding mode: separate (one by one) or combine (single chat-history record)
+wx messages forward --note | takes <TEXT> | Optional trailing comment message sent after the forwarded message(s)
+wx messages forward --title | takes <TEXT> | Optional chat-history title override; only valid with --mode combine
+wx messages forward --wait | takes <SECONDS>, default 30 | Seconds to wait for completion; the operation keeps running after the wait ends
+wx messages forward <MESSAGE_ID> | position 2, required, repeatable | One or more opaque local message IDs from wx messages list (up to 100)
+wx messages forward <TO_CHAT> | position 1, required | Destination chat ID from wx chats list
 wx messages get | - | Show a message by local ID, optionally qualified by chat
 wx messages get <ID> | position 2 | Message ID from wx messages list, checked to belong to the chat
 wx messages get <THREAD_OR_ID> | position 1, required | Message ID, or the chat ID when a message ID follows

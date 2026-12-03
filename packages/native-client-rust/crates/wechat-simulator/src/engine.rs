@@ -158,6 +158,7 @@ impl Engine {
         let send_kind = match &request {
             Request::SendQuote { .. } => 49,
             Request::SendContactCard { msg_type, .. } => *msg_type,
+            Request::SendLocation { .. } => 48,
             _ => 1,
         };
         let source = match &request {
@@ -427,6 +428,13 @@ impl Engine {
                 msg_type: _,
                 created_at,
                 client_id,
+            }
+            | Request::SendLocation {
+                session,
+                destination,
+                content,
+                created_at,
+                client_id,
             } => {
                 check_session(&db, &session)?;
                 validate_destination(&db, &session.account, &destination)?;
@@ -451,7 +459,14 @@ impl Engine {
                     !matches!(send_kind, 42 | 66 | 67) || content.contains("<msg"),
                     "invalid_contact_card_send"
                 );
-                ensure!(matches!(send_kind, 1 | 42 | 49 | 66 | 67), "invalid_send");
+                ensure!(
+                    send_kind != 48 || content.contains("<location"),
+                    "invalid_location_send"
+                );
+                ensure!(
+                    matches!(send_kind, 1 | 42 | 48 | 49 | 66 | 67),
+                    "invalid_send"
+                );
                 ensure!(
                     source
                         .as_ref()
@@ -511,6 +526,95 @@ impl Engine {
                 };
                 tx.execute(
                     "INSERT INTO sends VALUES(?1,?2,?3,?4,?5)",
+                    params![session.account, client_id, hash, server_id, accepted],
+                )?;
+                tx.commit()?;
+                if fault == "lost_acknowledgment" {
+                    bail!("simulated_lost_acknowledgment");
+                }
+                Ok(serde_json::to_value(SendReply {
+                    accepted,
+                    server_id,
+                })?)
+            }
+            Request::SendAppMsg {
+                session,
+                destination,
+                client_id,
+                created_at,
+                subtype,
+                content,
+            } => {
+                check_session(&db, &session)?;
+                validate_destination(&db, &session.account, &destination)?;
+                ensure!(
+                    !client_id.is_empty()
+                        && client_id.len() <= 1024
+                        && !client_id.chars().any(char::is_control)
+                        && !content.is_empty()
+                        && content.len() <= wechat_protocol::forward::MAX_FORWARD_APP_MSG_XML_BYTES
+                        && !content.contains('\0')
+                        && content.contains("<appmsg")
+                        && subtype > 0
+                        && created_at > 0,
+                    "invalid_app_msg_send"
+                );
+                let hash = format!(
+                    "{:x}",
+                    Sha256::digest(serde_json::to_vec(&(
+                        49u32,
+                        subtype,
+                        destination.as_str(),
+                        content.as_str(),
+                        created_at,
+                    ))?)
+                );
+                let old: Option<(String, Option<String>, bool)> = db
+                    .query_row(
+                        "SELECT hash,server_id,accepted FROM media_sends WHERE account=?1 AND client_id=?2",
+                        params![session.account, client_id],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    )
+                    .optional()?;
+                if let Some((old_hash, server_id, accepted)) = old {
+                    ensure!(old_hash == hash, "simulator_send_identity_conflict");
+                    return Ok(serde_json::to_value(SendReply {
+                        accepted,
+                        server_id,
+                    })?);
+                }
+                let tx = db.transaction()?;
+                let fault: String = tx.query_row(
+                    "SELECT fault FROM accounts WHERE id=?1",
+                    [&session.account],
+                    |r| r.get(0),
+                )?;
+                tx.execute(
+                    "UPDATE accounts SET fault='none' WHERE id=?1",
+                    [&session.account],
+                )?;
+                let accepted = fault != "reject";
+                let server_id = if accepted {
+                    let stored_xml = if content.trim_start().starts_with("<msg") {
+                        content.clone()
+                    } else {
+                        format!("<msg>{content}</msg>")
+                    };
+                    let (sid, _) = store_message(
+                        &tx,
+                        &session.account,
+                        49,
+                        &own(&session.account),
+                        &destination,
+                        (stored_xml.as_bytes(), "<msgsource/>"),
+                        created_at,
+                    )?;
+                    Some(sid)
+                } else {
+                    None
+                };
+                tx.execute(
+                    "INSERT INTO media_sends VALUES(?1,?2,?3,?4,?5)",
                     params![session.account, client_id, hash, server_id, accepted],
                 )?;
                 tx.commit()?;

@@ -140,6 +140,43 @@ The token needs `send` scope. Use `GET /messages/{id}/card-avatar` (with `media`
 </TabItem>
 </Tabs>
 
+## Forward messages
+
+Forward one or more saved messages to another chat either one by one (`separate`) or packaged into a single chat-history card (`combine`). You can also include an optional trailing comment (`--note` / `note`).
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+# Forward one message with a trailing note
+wx messages forward TARGET_CHAT_ID MESSAGE_ID --note "For reference"
+
+# Combine multiple messages into a single chat-history card
+wx messages forward TARGET_CHAT_ID MSG_1 MSG_2 --from SOURCE_CHAT_ID \
+  --mode combine --title "Lunch plans"
+```
+
+The command waits up to 30 seconds for completion (use `--detach` to return immediately, then inspect with `wx operations get OPERATION_ID`).
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -H "Idempotency-Key: forward-001" \
+  -d '{"destination": "TARGET_CHAT_ID", "messageIds": ["MSG_1", "MSG_2"],
+       "sourceThreadId": "SOURCE_CHAT_ID", "mode": "combine",
+       "title": "Lunch plans", "note": "For reference"}' \
+  "$WX/accounts/$ACCOUNT/forwards"
+```
+
+The token needs `read` and `send` scope (plus `media` scope when forwarding media attachments or stickers one by one). The request returns `202` with an operation (`kind: "message_forward"`) to poll with `GET /operations/{id}` or stop unstarted items with `DELETE /operations/{id}`. If a response is lost, look it up with `GET /forwards/by-idempotency-key?key=`.
+
+</TabItem>
+</Tabs>
+
+Text, photos, videos, files, stickers, locations, links, quoted replies, forwarded chats, Channels cards and contact cards can be forwarded one by one. Voice notes, call records, payments, system notices, WeCom cards and recalled messages cannot be forwarded. Contact cards can be forwarded one by one, not combined.
+
 ## Recall a message
 
 Recall a message you sent. You need its full `id` and `serverId`, which you can get from `wx messages list CHAT_ID --json`.

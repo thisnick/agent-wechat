@@ -99,6 +99,7 @@ pub mod contact_card;
 pub mod contact_sync;
 pub mod crypto;
 pub mod file_upload;
+pub mod forward;
 pub mod media;
 pub mod media_send;
 pub mod mmtls;

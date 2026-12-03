@@ -430,6 +430,31 @@ impl crate::upstream::Upstream for BoundUpstream {
                 .await
         })
     }
+    fn send_location(
+        &self,
+        state: &mut AccountState,
+        destination: &str,
+        content: &str,
+        created_at: u32,
+        client_message_id: u32,
+    ) -> Result<wechat_protocol::TextSendResult> {
+        mirror(&self.client, state, async |request| {
+            request
+                .send_location_guarded(destination, content, created_at, client_message_id, || {
+                    Ok(())
+                })
+                .await
+        })
+    }
+    fn send_app_msg(
+        &self,
+        state: &mut AccountState,
+        params: &wechat_protocol::forward::AppMsgSendParams,
+    ) -> Result<wechat_protocol::media_send::MediaSendResult> {
+        mirror(&self.client, state, async |request| {
+            request.send_app_msg_guarded(params, || Ok(())).await
+        })
+    }
     fn renew_session(&self, _state: &AccountState, computer_name: &str) -> Result<AccountState> {
         if let Err(error) = block_on(self.client.renew_session(computer_name)) {
             if error.is::<wechat_protocol::AccountPersistenceFailed>() {

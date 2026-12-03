@@ -368,6 +368,37 @@ pub trait Upstream: Send + Sync {
             }
         )
     }
+    fn send_location(
+        &self,
+        _state: &mut AccountState,
+        _destination: &str,
+        _content: &str,
+        _created_at: u32,
+        _client_message_id: u32,
+    ) -> Result<TextSendResult> {
+        bail!(
+            "{}",
+            if self.kind() == UpstreamKind::Simulator {
+                "unsupported_simulator_operation"
+            } else {
+                "account_runtime_required"
+            }
+        )
+    }
+    fn send_app_msg(
+        &self,
+        _state: &mut AccountState,
+        _params: &wechat_protocol::forward::AppMsgSendParams,
+    ) -> Result<MediaSendResult> {
+        bail!(
+            "{}",
+            if self.kind() == UpstreamKind::Simulator {
+                "unsupported_simulator_operation"
+            } else {
+                "account_runtime_required"
+            }
+        )
+    }
     fn media_transport_route(
         &self,
         _state: &mut AccountState,

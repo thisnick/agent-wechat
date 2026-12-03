@@ -12,6 +12,11 @@ mod checkpoint;
 mod contact_remarks;
 #[path = "contact_sync.rs"]
 mod contact_sync;
+#[path = "forwards.rs"]
+pub(crate) mod forwards;
+pub use forwards::{
+    MessageForwardItemOutcome, MessageForwardMode, MessageForwardRequest, MessageForwardResult,
+};
 #[path = "groups.rs"]
 mod groups;
 #[path = "incoming_groups.rs"]
@@ -470,6 +475,7 @@ impl Core {
             core.store.recover_message_recalls(&account.id)?;
             core.store.recover_group_mutations(&account.id)?;
             core.store.recover_contact_mutations(&account.id)?;
+            core.store.recover_message_forwards(&account.id)?;
             core.recover_logout(&account.id)?;
             core.store.recover_interrupted_operations(&account.id)?;
             core.store.recover_call_sessions(&account.id)?;
@@ -482,6 +488,7 @@ impl Core {
             let _ = core.recover_outgoing_recall_projections(&account.id);
             let _ = core.repair_group_mutations(&account.id);
             let _ = core.repair_contact_mutations(&account.id);
+            let _ = core.repair_message_forwards(&account.id);
             let _ = core.refresh_incoming_groups(&account.id, false);
             let _ = core.refresh_big_xml(&account.id, false);
             let _ = core.settle_stale_streaming_voices(&account.id, chrono::Utc::now().timestamp());
@@ -902,6 +909,9 @@ impl Core {
         }
         if op.kind == "group_mutation" {
             return self.store.cancel_group_mutation(account, id);
+        }
+        if op.kind == "message_forward" {
+            return self.cancel_message_forward(account, id);
         }
         if let Some(cancel) = self
             .cancels
@@ -2281,6 +2291,7 @@ impl Core {
     fn prepare_projection_recovery(&self, account: &str) -> Result<()> {
         self.repair_group_mutations(account)?;
         self.repair_contact_mutations(account)?;
+        self.repair_message_forwards(account)?;
         self.refresh_incoming_groups(account, false)?;
         self.refresh_big_xml(account, false)?;
         self.settle_stale_streaming_voices(account, chrono::Utc::now().timestamp())?;
@@ -2745,6 +2756,7 @@ impl Core {
                 };
                 core.session_state(&owned, &fence)?;
                 let _ = core.recover_text_projections(&owned)?;
+                let _ = core.repair_message_forwards(&owned);
                 if core.refresh_incoming_groups_with_permit(
                     &owned,
                     true,
@@ -3739,6 +3751,479 @@ pub(crate) mod tests {
             .find(|item| item["id"] == stranger_id)
             .unwrap();
         assert!(listed["summary"].get("recipientRef").is_none());
+    }
+
+    #[tokio::test]
+    async fn forward_messages_executes_separate_and_combine_with_idempotency_and_guards() {
+        use wechat_protocol::protobuf as p;
+
+        struct ForwardUpstream {
+            sent: Mutex<Vec<(String, u32, String)>>,
+        }
+        impl crate::upstream::Upstream for ForwardUpstream {
+            fn kind(&self) -> crate::upstream::UpstreamKind {
+                crate::upstream::UpstreamKind::Native
+            }
+            fn send_text(
+                &self,
+                _: &mut AccountState,
+                destination: &str,
+                content: &str,
+                _: u32,
+                _: u32,
+            ) -> Result<wechat_protocol::wire::TextSendResult> {
+                let mut sent = self.sent.lock().unwrap();
+                sent.push((destination.to_owned(), 1, content.to_owned()));
+                let sid = 95_000 + sent.len();
+                Ok(wechat_protocol::wire::TextSendResult {
+                    accepted: true,
+                    outer_code: 0,
+                    item_code: Some(0),
+                    server_message_id: Some(sid.to_string()),
+                    returned_destination_matches: true,
+                    returned_client_id_matches: true,
+                })
+            }
+            fn send_contact_card(
+                &self,
+                _: &mut AccountState,
+                destination: &str,
+                content: &str,
+                msg_type: u32,
+                _: u32,
+                _: u32,
+            ) -> Result<wechat_protocol::wire::TextSendResult> {
+                let mut sent = self.sent.lock().unwrap();
+                sent.push((destination.to_owned(), msg_type, content.to_owned()));
+                let sid = 95_000 + sent.len();
+                Ok(wechat_protocol::wire::TextSendResult {
+                    accepted: true,
+                    outer_code: 0,
+                    item_code: Some(0),
+                    server_message_id: Some(sid.to_string()),
+                    returned_destination_matches: true,
+                    returned_client_id_matches: true,
+                })
+            }
+            fn send_location(
+                &self,
+                _: &mut AccountState,
+                destination: &str,
+                content: &str,
+                _: u32,
+                _: u32,
+            ) -> Result<wechat_protocol::wire::TextSendResult> {
+                let mut sent = self.sent.lock().unwrap();
+                sent.push((destination.to_owned(), 48, content.to_owned()));
+                let sid = 95_000 + sent.len();
+                Ok(wechat_protocol::wire::TextSendResult {
+                    accepted: true,
+                    outer_code: 0,
+                    item_code: Some(0),
+                    server_message_id: Some(sid.to_string()),
+                    returned_destination_matches: true,
+                    returned_client_id_matches: true,
+                })
+            }
+            fn send_app_msg(
+                &self,
+                _: &mut AccountState,
+                params: &wechat_protocol::forward::AppMsgSendParams,
+            ) -> Result<wechat_protocol::media_send::MediaSendResult> {
+                let mut sent = self.sent.lock().unwrap();
+                sent.push((
+                    params.destination.clone(),
+                    (params.subtype << 8) | 49,
+                    params.content_xml.clone(),
+                ));
+                let sid = 95_000 + sent.len();
+                Ok(wechat_protocol::media_send::MediaSendResult {
+                    status: wechat_protocol::media_send::SendStatus::ServerAccepted,
+                    service_code: 0,
+                    server_message_id: Some(sid.to_string()),
+                    client_id_matches: Some(true),
+                })
+            }
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(&tmp.path().join("data")).unwrap());
+        let upstream = Arc::new(ForwardUpstream {
+            sent: Mutex::new(vec![]),
+        });
+        let core = Core::with_upstream(store.clone(), None, upstream.clone()).unwrap();
+        core.create_account("one").unwrap();
+        let mut accepted = state();
+        accepted.database_password = vec![7; 32];
+        accepted.key_info = vec![8; 32];
+        accepted.auto_auth_key = p::message(&[
+            p::bytes(1, &p::buffer(&[1; 16])),
+            p::bytes(2, &p::buffer(&[2; 16])),
+        ])
+        .unwrap();
+        core.test_managed_profile("one", &accepted).unwrap();
+        store.put_runtime("one", "desired", b"connected").unwrap();
+        store
+            .mark_validated_if_active("one", &core.ownership_generation)
+            .unwrap();
+
+        let text_id = crate::message_id(
+            &core
+                .project_accepted_text(
+                    "one",
+                    "src_peer",
+                    "Meet at station",
+                    1_700_000_010,
+                    "80001",
+                    "fwd-seed-1",
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        let loc_xml = r#"<msg><location x="37.7749" y="-122.4194" scale="15" label="Market St" poiname="Station"/></msg>"#;
+        let loc_id = crate::message_id(
+            &core
+                .project_accepted_media(
+                    "one",
+                    "src_peer",
+                    48,
+                    loc_xml,
+                    "[Location] Station",
+                    1_700_000_020,
+                    "80002",
+                    "fwd-seed-2",
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        let link_xml = r#"<msg><appmsg appid="" sdkver="0"><title>Docs</title><des>Guide</des><type>5</type><url>https://example.invalid/docs</url></appmsg></msg>"#;
+        let link_id = crate::message_id(
+            &core
+                .project_accepted_media(
+                    "one",
+                    "src_peer",
+                    49,
+                    link_xml,
+                    "[Link] Docs",
+                    1_700_000_030,
+                    "80003",
+                    "fwd-seed-3",
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        let card_xml = r#"<msg username="v3_tok@stranger" nickname="Lin Mei" city="San Francisco" province="California" />"#;
+        let card_id = crate::message_id(
+            &core
+                .project_accepted_media(
+                    "one",
+                    "src_peer",
+                    42,
+                    card_xml,
+                    "[Contact card] Lin Mei",
+                    1_700_000_040,
+                    "80004",
+                    "fwd-seed-4",
+                )
+                .unwrap(),
+        )
+        .unwrap();
+
+        let sticker_xml = r#"<?xml version="1.0"?><msg><emoji md5="0123456789abcdef0123456789abcdef" type="2" len="2048" width="120" height="120" cdnurl="https://example.invalid/sticker.gif" aeskey="00112233445566778899aabbccddeeff"/><gameext type="0" content="0"/></msg>"#;
+        let sticker_id = crate::message_id(
+            &core
+                .project_accepted_media(
+                    "one",
+                    "src_peer",
+                    47,
+                    sticker_xml,
+                    "[Sticker]",
+                    1_700_000_045,
+                    "80005",
+                    "fwd-seed-5",
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        let game_sticker_xml = r#"<msg><emoji md5="abcdef0123456789abcdef0123456789" type="2" len="2048"/><gameext type="1" content="2"/></msg>"#;
+        let game_sticker_id = crate::message_id(
+            &core
+                .project_accepted_media(
+                    "one",
+                    "src_peer",
+                    47,
+                    game_sticker_xml,
+                    "[Sticker]",
+                    1_700_000_046,
+                    "80006",
+                    "fwd-seed-6",
+                )
+                .unwrap(),
+        )
+        .unwrap();
+
+        let disabled_file_xml = r#"<msg><appmsg appid="" sdkver="0"><title>secret.pdf</title><type>6</type><disableforward>1</disableforward><appattach><totallen>42</totallen><fileext>pdf</fileext></appattach></appmsg></msg>"#;
+        let disabled_file_id = crate::message_id(
+            &core
+                .project_accepted_media(
+                    "one",
+                    "src_peer",
+                    49,
+                    disabled_file_xml,
+                    "[File] secret.pdf",
+                    1_700_000_047,
+                    "80007",
+                    "fwd-seed-7",
+                )
+                .unwrap(),
+        )
+        .unwrap();
+
+        // Separate mode enforces `<disableforward>` on app subtypes 6/8/57 too.
+        assert_eq!(
+            core.forward_messages(
+                "one",
+                "fwd-disabled-file",
+                MessageForwardRequest {
+                    destination: "dest_peer".into(),
+                    message_ids: vec![disabled_file_id],
+                    source_thread_id: Some("src_peer".into()),
+                    mode: MessageForwardMode::Separate,
+                    title: None,
+                    note: None,
+                },
+            )
+            .await
+            .unwrap_err()
+            .to_string(),
+            "forward_disabled"
+        );
+
+        // Forwarding media/stickers one by one requires `media` scope (`allow_media = true`).
+        assert_eq!(
+            core.forward_messages_with_scope(
+                "one",
+                "fwd-no-media-scope",
+                MessageForwardRequest {
+                    destination: "dest_peer".into(),
+                    message_ids: vec![sticker_id.clone()],
+                    source_thread_id: Some("src_peer".into()),
+                    mode: MessageForwardMode::Separate,
+                    title: None,
+                    note: None,
+                },
+                false,
+            )
+            .await
+            .unwrap_err()
+            .to_string(),
+            "forbidden"
+        );
+
+        // Source-thread guard rejects mismatched thread.
+        assert_eq!(
+            core.forward_messages(
+                "one",
+                "fwd-mismatch",
+                MessageForwardRequest {
+                    destination: "dest_peer".into(),
+                    message_ids: vec![text_id.clone()],
+                    source_thread_id: Some("other_peer".into()),
+                    mode: MessageForwardMode::Separate,
+                    title: None,
+                    note: None,
+                },
+            )
+            .await
+            .unwrap_err()
+            .to_string(),
+            "forward_source_thread_mismatch"
+        );
+
+        // Combine mode rejects contact cards cleanly.
+        assert_eq!(
+            core.forward_messages(
+                "one",
+                "fwd-bad-combine",
+                MessageForwardRequest {
+                    destination: "dest_peer".into(),
+                    message_ids: vec![text_id.clone(), card_id.clone()],
+                    source_thread_id: Some("src_peer".into()),
+                    mode: MessageForwardMode::Combine,
+                    title: None,
+                    note: None,
+                },
+            )
+            .await
+            .unwrap_err()
+            .to_string(),
+            "unsupported_combine_message_type"
+        );
+
+        // Separate mode forwards text + location + link + contact card + note in order.
+        let sep_req = MessageForwardRequest {
+            destination: "dest_peer".into(),
+            message_ids: vec![
+                text_id.clone(),
+                loc_id.clone(),
+                link_id.clone(),
+                card_id.clone(),
+            ],
+            source_thread_id: Some("src_peer".into()),
+            mode: MessageForwardMode::Separate,
+            title: None,
+            note: Some("Take a look".into()),
+        };
+        let sep_op = core
+            .forward_messages("one", "fwd-sep-key", sep_req.clone())
+            .await
+            .unwrap();
+        let replay = core
+            .forward_messages("one", "fwd-sep-key", sep_req)
+            .await
+            .unwrap();
+        assert_eq!(sep_op.id, replay.id);
+        assert_eq!(
+            core.forward_messages(
+                "one",
+                "fwd-sep-key",
+                MessageForwardRequest {
+                    destination: "other_dest".into(),
+                    message_ids: vec![text_id.clone()],
+                    source_thread_id: None,
+                    mode: MessageForwardMode::Separate,
+                    title: None,
+                    note: None,
+                },
+            )
+            .await
+            .unwrap_err()
+            .to_string(),
+            "idempotency_conflict"
+        );
+
+        let settled_sep = tokio::time::timeout(Duration::from_secs(60), async {
+            loop {
+                let op = store.operation("one", &sep_op.id).unwrap();
+                if matches!(
+                    op.state.as_str(),
+                    "succeeded" | "failed" | "needs_review" | "cancelled"
+                ) {
+                    break op;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(settled_sep.state, "succeeded", "sep op: {:?}", settled_sep);
+        assert_eq!(settled_sep.result["remoteOutcome"], "accepted");
+        assert_eq!(settled_sep.result["profileProjection"], "complete");
+        assert_eq!(settled_sep.result["items"].as_array().unwrap().len(), 5);
+        for item in settled_sep.result["items"].as_array().unwrap() {
+            assert_eq!(item["state"], "accepted");
+            assert!(item["serverId"].as_str().is_some());
+            assert!(item["localMessageId"].as_str().is_some());
+        }
+
+        // Separate mode rejects game stickers (`<gameext type="1" .../>`).
+        assert_eq!(
+            core.forward_messages(
+                "one",
+                "fwd-bad-sep-game-sticker",
+                MessageForwardRequest {
+                    destination: "dest_peer".into(),
+                    message_ids: vec![game_sticker_id.clone()],
+                    source_thread_id: Some("src_peer".into()),
+                    mode: MessageForwardMode::Separate,
+                    title: None,
+                    note: None,
+                },
+            )
+            .await
+            .unwrap_err()
+            .to_string(),
+            "unsupported_forward_message_type"
+        );
+
+        // Combine mode rejects game stickers (`<gameext type="1" .../>`).
+        assert_eq!(
+            core.forward_messages(
+                "one",
+                "fwd-bad-game-sticker",
+                MessageForwardRequest {
+                    destination: "dest_peer".into(),
+                    message_ids: vec![text_id.clone(), game_sticker_id],
+                    source_thread_id: Some("src_peer".into()),
+                    mode: MessageForwardMode::Combine,
+                    title: None,
+                    note: None,
+                },
+            )
+            .await
+            .unwrap_err()
+            .to_string(),
+            "unsupported_forward_message_type"
+        );
+
+        // Combine mode sends one 49/19 record (including regular `<gameext type="0"/>` sticker) + trailing note,
+        // and does not require `media` scope because it forwards metadata references without local downloads.
+        let comb_op = core
+            .forward_messages_with_scope(
+                "one",
+                "fwd-comb-key",
+                MessageForwardRequest {
+                    destination: "dest_peer".into(),
+                    message_ids: vec![text_id, loc_id, link_id, sticker_id],
+                    source_thread_id: Some("src_peer".into()),
+                    mode: MessageForwardMode::Combine,
+                    title: Some("Trip Notes".into()),
+                    note: Some("Summary above".into()),
+                },
+                false,
+            )
+            .await
+            .unwrap();
+        let settled_comb = tokio::time::timeout(Duration::from_secs(60), async {
+            loop {
+                let op = store.operation("one", &comb_op.id).unwrap();
+                if matches!(
+                    op.state.as_str(),
+                    "succeeded" | "failed" | "needs_review" | "cancelled"
+                ) {
+                    break op;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            settled_comb.state, "succeeded",
+            "comb op: {:?}",
+            settled_comb
+        );
+        assert_eq!(settled_comb.result["items"].as_array().unwrap().len(), 2);
+        assert_eq!(settled_comb.result["items"][0]["kind"], "combined_record");
+        assert_eq!(settled_comb.result["items"][1]["kind"], "note");
+
+        let sent = upstream.sent.lock().unwrap();
+        assert_eq!(sent.len(), 7);
+        assert_eq!(sent[0].1, 1);
+        assert_eq!(sent[1].1, 48);
+        assert_eq!(sent[2].1, (5 << 8) | 49);
+        assert_eq!(sent[3].1, 42);
+        assert_eq!(sent[4].1, 1);
+        assert_eq!(sent[4].2, "Take a look");
+        assert_eq!(sent[5].1, (19 << 8) | 49);
+        assert!(sent[5].2.contains("<title>Trip Notes</title>"));
+        assert!(sent[5].2.contains("datalist count=\"4\""));
+        assert!(store
+            .runtime("one", &format!("forward-projection:{}:0", sep_op.id))
+            .unwrap()
+            .is_some());
+        assert_eq!(sent[6].1, 1);
+        assert_eq!(sent[6].2, "Summary above");
     }
     #[test]
     fn auth_fallback_requires_a_whole_rejection_from_a_known_protocol_boundary() {

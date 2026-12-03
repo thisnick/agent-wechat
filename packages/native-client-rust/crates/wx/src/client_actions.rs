@@ -569,6 +569,124 @@ pub async fn recall(
     result["receiptPath"] = json!(path);
     Ok(result)
 }
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn forward(
+    r: &Remote,
+    config: &settings::File,
+    destination: String,
+    message_ids: Vec<String>,
+    from: Option<String>,
+    mode: String,
+    title: Option<String>,
+    note: Option<String>,
+    key: Option<String>,
+    detach: bool,
+    wait: u64,
+) -> Result<Value> {
+    if destination.is_empty() || destination.len() > 256 {
+        bail!("invalid destination chat ID");
+    }
+    if message_ids.is_empty() || message_ids.len() > 100 {
+        bail!("provide between 1 and 100 message IDs");
+    }
+    if title.is_some() && mode != "combine" {
+        bail!("--title is only valid with --mode combine");
+    }
+    if wait > 900 {
+        bail!("wait must be at most 900 seconds");
+    }
+    let mut body = json!({
+        "destination": destination,
+        "messageIds": message_ids,
+        "mode": mode,
+    });
+    if let Some(source_thread) = &from {
+        body["sourceThreadId"] = json!(source_thread);
+    }
+    if let Some(title_value) = &title {
+        body["title"] = json!(title_value);
+    }
+    if let Some(note_value) = &note {
+        body["note"] = json!(note_value);
+    }
+    let hash = format!("{:x}", Sha256::digest(serde_json::to_vec(&body)?));
+    let key = key.unwrap_or_else(|| format!("forward-{}", uuid::Uuid::new_v4()));
+    let (path, mut saved) = receipt(
+        config,
+        r,
+        &destination,
+        "message_forward",
+        &hash,
+        &key,
+        None,
+    )?;
+    eprintln!("Forward receipt: {}", path.display());
+    let op = if let Some(id) = saved["operationId"].as_str() {
+        r.get(&r.path(&format!("operations/{}", encode(id)))?)
+            .await?
+    } else {
+        saved["state"] = json!("submitting");
+        write_replace(&path, &saved)?;
+        let op = match r
+            .request(
+                reqwest::Method::POST,
+                &r.path("forwards")?,
+                Some(body),
+                Some(&key),
+            )
+            .await
+        {
+            Ok(op) => op,
+            Err(err) => {
+                let described = outcome::describe(&err);
+                let definite_client_rejection = matches!(described.exit, 4 | 9)
+                    || described.message.starts_with("daemon request failed (4");
+                if definite_client_rejection {
+                    saved["state"] = json!("rejected");
+                    saved["errorCode"] = json!(described.code);
+                    let _ = write_replace(&path, &saved);
+                    return Err(err);
+                }
+                return Err(err).with_context(|| {
+                    format!(
+                        "forward response unavailable; keep the same request and key from receipt {} and inspect the daemon before retrying",
+                        path.display()
+                    )
+                });
+            }
+        };
+        validate_forward_operation(r, &op, &destination, None)?;
+        saved["operationId"] = op["id"].clone();
+        saved["state"] = json!("accepted_by_daemon");
+        write_replace(&path, &saved)?;
+        op
+    };
+    let operation_id = saved["operationId"]
+        .as_str()
+        .context("invalid forward operation receipt")?;
+    let mut result = wait_operation_checked(r, op, if detach { 0 } else { wait }, |value| {
+        validate_forward_operation(r, value, &destination, Some(operation_id))
+    })
+    .await?;
+    result["receiptPath"] = json!(path);
+    Ok(result)
+}
+fn validate_forward_operation(
+    r: &Remote,
+    operation: &Value,
+    destination: &str,
+    expected_id: Option<&str>,
+) -> Result<()> {
+    if operation["accountId"].as_str() != Some(r.account()?)
+        || operation["kind"] != "message_forward"
+        || operation["id"].as_str().is_none_or(str::is_empty)
+        || expected_id.is_some_and(|id| operation["id"].as_str() != Some(id))
+        || operation["result"]["destination"].as_str() != Some(destination)
+    {
+        bail!("daemon returned an unexpected forward operation");
+    }
+    Ok(())
+}
 fn validate_recall_operation(
     r: &Remote,
     operation: &Value,
@@ -1530,5 +1648,131 @@ mod tests {
                 .to_string()
                 .contains("source must be a nonempty regular file"));
         }
+    }
+
+    #[tokio::test]
+    async fn forward_4xx_rejection_returns_clean_error_and_marks_receipt_rejected() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        async fn serve_once(
+            status: &str,
+            body: &str,
+        ) -> (reqwest::Url, tokio::task::JoinHandle<()>) {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let status = status.to_owned();
+            let body = body.to_owned();
+            let task = tokio::spawn(async move {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 4096];
+                let _ = socket.read(&mut buf).await;
+                let resp = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = socket.write_all(resp.as_bytes()).await;
+            });
+            (
+                reqwest::Url::parse(&format!("http://{addr}/")).unwrap(),
+                task,
+            )
+        }
+
+        let temp = tempfile::tempdir().unwrap();
+        let config = settings::File {
+            path: temp.path().join("client.toml"),
+            settings: Default::default(),
+        };
+
+        // 1. Clean 400 validation error: direct error without "forward response unavailable",
+        //    and receipt transitions to "rejected" instead of staying "submitting".
+        let (url, task) = serve_once(
+            "400 Bad Request",
+            r#"{"error":{"code":"unsupported_forward_message_type"}}"#,
+        )
+        .await;
+        let remote = Remote::from_parts(
+            reqwest::Client::new(),
+            url,
+            "synthetic-test-token",
+            Some("synthetic".into()),
+        );
+        let err = forward(
+            &remote,
+            &config,
+            "filehelper".into(),
+            vec!["msg_1".into()],
+            None,
+            "separate".into(),
+            None,
+            None,
+            Some("fwd-400-key".into()),
+            false,
+            0,
+        )
+        .await
+        .unwrap_err();
+        task.await.unwrap();
+        let rendered = format!("{err:#}");
+        assert!(
+            rendered.contains("unsupported_forward_message_type"),
+            "unexpected error: {rendered}"
+        );
+        assert!(
+            !rendered.contains("forward response unavailable"),
+            "4xx rejection must not look like an unavailable response: {rendered}"
+        );
+        let receipt_path = temp.path().join("receipts").join(format!(
+            "{:x}.json",
+            Sha256::digest(format!("{}\0synthetic\0fwd-400-key", remote.base).as_bytes())
+        ));
+        let receipt_json: Value =
+            serde_json::from_slice(&std::fs::read(&receipt_path).unwrap()).unwrap();
+        assert_eq!(receipt_json["state"], "rejected");
+        assert_eq!(
+            receipt_json["errorCode"],
+            "unsupported_forward_message_type"
+        );
+
+        // 2. 503 server error: uncertain outcome keeps "submitting" and wraps with recovery hint.
+        let (url, task) = serve_once(
+            "503 Service Unavailable",
+            r#"{"error":{"code":"service_unavailable"}}"#,
+        )
+        .await;
+        let remote = Remote::from_parts(
+            reqwest::Client::new(),
+            url,
+            "synthetic-test-token",
+            Some("synthetic".into()),
+        );
+        let err = forward(
+            &remote,
+            &config,
+            "filehelper".into(),
+            vec!["msg_1".into()],
+            None,
+            "separate".into(),
+            None,
+            None,
+            Some("fwd-503-key".into()),
+            false,
+            0,
+        )
+        .await
+        .unwrap_err();
+        task.await.unwrap();
+        let rendered = format!("{err:#}");
+        assert!(
+            rendered.contains("forward response unavailable"),
+            "5xx failure must include receipt recovery guidance: {rendered}"
+        );
+        let receipt_path = temp.path().join("receipts").join(format!(
+            "{:x}.json",
+            Sha256::digest(format!("{}\0synthetic\0fwd-503-key", remote.base).as_bytes())
+        ));
+        let receipt_json: Value =
+            serde_json::from_slice(&std::fs::read(&receipt_path).unwrap()).unwrap();
+        assert_eq!(receipt_json["state"], "submitting");
     }
 }

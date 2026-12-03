@@ -25,6 +25,9 @@ const wechat_protocol::calls::video_packet::VIDEO_ARQ_RESPONSE_PREFIX | u8 | Fir
 const wechat_protocol::calls::video_qos::POST_DROP_KEYFRAME_HOLD_MS | u64 | Longest time received P-frames are held after an unrecovered frame loss while waiting for a keyframe. Shared by the receive path, which keeps showing the last good picture, and by P2S telemetry, so both agree on frames lost in the network. Frames the daemon drops from its own queue are held by the receive path only.
 const wechat_protocol::contact_sync::CONTACT_SELECTOR | u64 | MISSING DOC
 const wechat_protocol::file_upload::MAX_RESERVED_FILE_BYTES | usize | MISSING DOC
+const wechat_protocol::forward::MAX_COMBINE_FORWARD_ITEMS | usize | Maximum number of source messages packaged into one combine-and-forward (`49/19`) record.
+const wechat_protocol::forward::MAX_FORWARD_APP_MSG_XML_BYTES | usize | Maximum serialized byte length of a forwarded or combined type-`49` app-message XML payload.
+const wechat_protocol::forward::MAX_LOCATION_XML_BYTES | usize | Maximum serialized byte length of a forwarded type-`48` location XML payload.
 const wechat_protocol::media::MAX_CDN_TRANSFER_BYTES | usize | MISSING DOC
 const wechat_protocol::media::MAX_CHANNELS_VIDEO_BYTES | usize | Upper bound on a Channels video download.
 const wechat_protocol::media::MAX_LARGE_FILE_BYTES | usize | MISSING DOC
@@ -691,6 +694,60 @@ field wechat_protocol::custom_stickers::CustomStickerPage::raw | alloc::vec::Vec
 field wechat_protocol::custom_stickers::CustomStickerPage::version | core::option::Option<alloc::string::String> | Server version extension, used only after a complete list.
 field wechat_protocol::file_upload::FileUploadReservation::file_upload_token | alloc::string::String | MISSING DOC
 field wechat_protocol::file_upload::FileUploadReservation::overwrite_newmsgid | u64 | MISSING DOC
+field wechat_protocol::forward::AppMsgSendParams::client_id | alloc::string::String | Persisted unique client message ID used to correlate the reply.
+field wechat_protocol::forward::AppMsgSendParams::content_xml | alloc::string::String | Serialized `<appmsg ...>...</appmsg><fromusername>...</fromusername>` content without an outer `<msg>` wrapper.
+field wechat_protocol::forward::AppMsgSendParams::created_at | u32 | Creation timestamp in Unix seconds.
+field wechat_protocol::forward::AppMsgSendParams::destination | alloc::string::String | Target chat username (`wxid_*`, `@chatroom`, `filehelper`, etc.).
+field wechat_protocol::forward::AppMsgSendParams::file_type | core::option::Option<u32> | Optional outer file type indicator (field `6`; `7` for large files above 25 MiB).
+field wechat_protocol::forward::AppMsgSendParams::md5 | core::option::Option<alloc::string::String> | Optional 32-hex plaintext MD5 digest (field `5`, used for file attachments).
+field wechat_protocol::forward::AppMsgSendParams::msg_forward_type | u32 | Outer forward type flag (field `11`; `2` for standard and forwarded app messages).
+field wechat_protocol::forward::AppMsgSendParams::subtype | u32 | WeChat app-message subtype (`AppMsg.Type`, e.g. `5`, `6`, `19`, `24`, `33`, `36`, `51`, `63`).
+field wechat_protocol::forward::CombineRecordPayload::description | alloc::string::String | Compact preview description (outer `<des>` and `<recordinfo><desc>`, up to 4 lines).
+field wechat_protocol::forward::CombineRecordPayload::fav_create_time | u64 | Record creation timestamp in Unix seconds (`<favcreatetime>`).
+field wechat_protocol::forward::CombineRecordPayload::is_chat_room | bool | Whether the source conversation is a group chat (`<isChatRoom>`).
+field wechat_protocol::forward::CombineRecordPayload::items | alloc::vec::Vec<wechat_protocol::forward::RecordDataItem> | Ordered list of 1 to 100 items in `<datalist>`.
+field wechat_protocol::forward::CombineRecordPayload::title | alloc::string::String | Card title (outer `<title>` and `<recordinfo><title>`).
+field wechat_protocol::forward::RecordDataItem::cdn_data_key | core::option::Option<alloc::string::String> | Primary hex AES-128 key (`<cdndatakey>`).
+field wechat_protocol::forward::RecordDataItem::cdn_data_url | core::option::Option<alloc::string::String> | Primary encrypted CDN object ID (`<cdndataurl>`).
+field wechat_protocol::forward::RecordDataItem::cdn_encry_ver | core::option::Option<u32> | CDN encryption version (`<cdnencryver>`).
+field wechat_protocol::forward::RecordDataItem::cdn_thumb_key | core::option::Option<alloc::string::String> | Thumbnail hex AES-128 key (`<cdnthumbkey>`).
+field wechat_protocol::forward::RecordDataItem::cdn_thumb_url | core::option::Option<alloc::string::String> | Thumbnail encrypted CDN object ID (`<cdnthumburl>`).
+field wechat_protocol::forward::RecordDataItem::data_desc | core::option::Option<alloc::string::String> | Entry text or description (`<datadesc>`).
+field wechat_protocol::forward::RecordDataItem::data_fmt | core::option::Option<alloc::string::String> | File or media format suffix (`<datafmt>`).
+field wechat_protocol::forward::RecordDataItem::data_id | alloc::string::String | Unique identifier for this record entry (`dataid` attribute, e.g. 32 lowercase hex chars).
+field wechat_protocol::forward::RecordDataItem::data_size | core::option::Option<u64> | Primary plaintext byte length (`<datasize>`).
+field wechat_protocol::forward::RecordDataItem::data_title | core::option::Option<alloc::string::String> | Entry title (`<datatitle>`).
+field wechat_protocol::forward::RecordDataItem::datatype | u32 | WeChat `datatype` attribute (`1` text/quote, `2` image, `4` video, `5` link, `6` location, `7` music, `8` file, `17` nested chat history, `19` mini program, `21` note, `22` channels feed, `23` channels live, `37` sticker).
+field wechat_protocol::forward::RecordDataItem::duration | core::option::Option<u32> | Media duration in seconds (`<duration>`).
+field wechat_protocol::forward::RecordDataItem::from_new_msg_id | core::option::Option<alloc::string::String> | Original server message ID (`<fromnewmsgid>`).
+field wechat_protocol::forward::RecordDataItem::from_user | core::option::Option<alloc::string::String> | Original sender username (`<dataitemsource><fromusr>`).
+field wechat_protocol::forward::RecordDataItem::full_md5 | core::option::Option<alloc::string::String> | Plaintext MD5 hex digest (`<fullmd5>`).
+field wechat_protocol::forward::RecordDataItem::link | core::option::Option<alloc::string::String> | Link URL (`<link>`).
+field wechat_protocol::forward::RecordDataItem::location | core::option::Option<wechat_protocol::forward::RecordLocationItem> | Static location payload (`<locitem>`).
+field wechat_protocol::forward::RecordDataItem::nested_record_xml | core::option::Option<alloc::string::String> | Inner `<recordinfo>...</recordinfo>` XML for a nested chat-history record (`<recordxml>`).
+field wechat_protocol::forward::RecordDataItem::preserved_child_xml | core::option::Option<alloc::string::String> | Preserved well-formed child XML fragment for specialized subtypes (`<finderFeed>`, `<emojiitem>`, `<appbranditem>`).
+field wechat_protocol::forward::RecordDataItem::real_chat_name | core::option::Option<alloc::string::String> | Original group chatroom ID when the source came from a group (`<dataitemsource><realchatname>`).
+field wechat_protocol::forward::RecordDataItem::refer_msg | core::option::Option<wechat_protocol::forward::RecordReferMsgItem> | Quoted-message excerpt (`<refermsgitem>`).
+field wechat_protocol::forward::RecordDataItem::source_name | alloc::string::String | Sender display name (`<sourcename>`).
+field wechat_protocol::forward::RecordDataItem::source_time | alloc::string::String | Formatted timestamp (`YYYY-MM-DD HH:MM:SS`, `<sourcetime>`).
+field wechat_protocol::forward::RecordDataItem::src_msg_create_time | u64 | Original message Unix creation timestamp in seconds (`<srcMsgCreateTime>`).
+field wechat_protocol::forward::RecordDataItem::src_msg_local_id | core::option::Option<alloc::string::String> | Original local message ID (`<srcMsgLocalid>`).
+field wechat_protocol::forward::RecordDataItem::thumb_size | core::option::Option<u64> | Thumbnail plaintext byte length (`<thumbsize>`).
+field wechat_protocol::forward::RecordDataItem::web_url | core::option::Option<wechat_protocol::forward::RecordWebUrlItem> | Link metadata (`<weburlitem>`).
+field wechat_protocol::forward::RecordLocationItem::label | core::option::Option<alloc::string::String> | Optional address label (`<label>`).
+field wechat_protocol::forward::RecordLocationItem::lat | alloc::string::String | Latitude formatted as decimal text (`<lat>`).
+field wechat_protocol::forward::RecordLocationItem::lng | alloc::string::String | Longitude formatted as decimal text (`<lng>`).
+field wechat_protocol::forward::RecordLocationItem::poiid | core::option::Option<alloc::string::String> | Optional POI identifier (`<poiid>`).
+field wechat_protocol::forward::RecordLocationItem::poiname | core::option::Option<alloc::string::String> | Optional place name (`<poiname>`).
+field wechat_protocol::forward::RecordLocationItem::scale | core::option::Option<i32> | Optional map zoom scale (`<scale>`).
+field wechat_protocol::forward::RecordReferMsgItem::content | alloc::string::String | Quoted content or excerpt (`<content>`).
+field wechat_protocol::forward::RecordReferMsgItem::display_name | alloc::string::String | Sender display name of the referenced message (`<displayname>`).
+field wechat_protocol::forward::RecordReferMsgItem::msg_type | i32 | Numeric WeChat message type of the referenced message (`<type>`).
+field wechat_protocol::forward::RecordReferMsgItem::svrid | alloc::string::String | Server ID of the referenced message (`<svrid>`).
+field wechat_protocol::forward::RecordWebUrlItem::clean_url | alloc::string::String | Canonical URL (`<clean_url>`).
+field wechat_protocol::forward::RecordWebUrlItem::page_desc | alloc::string::String | Page description (`<pagedesc>`).
+field wechat_protocol::forward::RecordWebUrlItem::page_thumb_url | core::option::Option<alloc::string::String> | Optional thumbnail URL (`<pagethumb_url>`).
+field wechat_protocol::forward::RecordWebUrlItem::page_title | alloc::string::String | Page title (`<pagetitle>`).
 field wechat_protocol::media::CdnConfig::auth_key | alloc::vec::Vec<u8> | MISSING DOC
 field wechat_protocol::media::CdnConfig::client_os_type | alloc::string::String | MISSING DOC
 field wechat_protocol::media::CdnConfig::client_version | u32 | MISSING DOC
@@ -1102,10 +1159,12 @@ fn wechat_protocol::AsyncAccountRequest::recall_message | async fn(&mut self, re
 fn wechat_protocol::AsyncAccountRequest::remove_contact | async fn(&mut self, username: &str) -> anyhow::Result<wechat_protocol::client::group_mutation::GroupMutationReply> | Remove this account's contact relationship once.
 fn wechat_protocol::AsyncAccountRequest::reserve_file_upload | async fn(&mut self, destination: &str, client_id: &str, name: &str, length: usize, md5: &str) -> anyhow::Result<wechat_protocol::file_upload::FileUploadReservation> | Reserve a file upload before sending a large file.
 fn wechat_protocol::AsyncAccountRequest::search_contact | async fn(&mut self, query: &str) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactSearchResult> | Discover a contact by WeChat ID; does not establish friendship.
+fn wechat_protocol::AsyncAccountRequest::send_app_msg_guarded | async fn<F>(&mut self, params: &wechat_protocol::forward::AppMsgSendParams, before_submit: F) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + wechat_protocol::transport::MaybeSend + 'static | Submit one type-`49` application message over CGI `222` with a final check right before transport handoff.
 fn wechat_protocol::AsyncAccountRequest::send_contact_card_guarded | async fn<F>(&mut self, destination: &str, content: &str, msg_type: u32, created_at: u32, client_message_id: u32, before_submit: F) -> anyhow::Result<wechat_protocol::wire::TextSendResult> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + wechat_protocol::transport::MaybeSend + 'static | Submit one contact-card message (`Type` 42, 66, or 67) with a final check right before transport handoff.
 fn wechat_protocol::AsyncAccountRequest::send_contact_request | async fn(&mut self, input: &wechat_protocol::client::contact_requests::SendContactRequest) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactRequestReply> | Submit a friend request once, without profile writeback.
 fn wechat_protocol::AsyncAccountRequest::send_file | async fn(&mut self, destination: &str, client_id: &str, created_at: u32, upload: &wechat_protocol::media::UploadedMedia, reservation: core::option::Option<&wechat_protocol::file_upload::FileUploadReservation>) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | Submit an uploaded file.
 fn wechat_protocol::AsyncAccountRequest::send_image | async fn(&mut self, destination: &str, client_id: &str, upload: &wechat_protocol::media::UploadedImage) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | Submit the uploaded standard and thumbnail copies, including an original when present.
+fn wechat_protocol::AsyncAccountRequest::send_location_guarded | async fn<F>(&mut self, destination: &str, content_xml: &str, created_at: u32, client_message_id: u32, before_submit: F) -> anyhow::Result<wechat_protocol::wire::TextSendResult> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + wechat_protocol::transport::MaybeSend + 'static | Submit one static location message (`Type` 48) with a final check right before transport handoff.
 fn wechat_protocol::AsyncAccountRequest::send_quote | async fn(&mut self, destination: &str, client_id: &str, created_at: u32, content: &str, source: core::option::Option<&str>) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | Send one quoted reply.
 fn wechat_protocol::AsyncAccountRequest::send_share | async fn(&mut self, destination: &str, client_id: &str, created_at: u32, content: &str) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | Send one shared app message.
 fn wechat_protocol::AsyncAccountRequest::send_sticker_chunk_raw | async fn(&mut self, chunk: &wechat_protocol::sticker_send::StickerSendChunk<'_>) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit one journaled probe or byte continuation for a single sticker send.
@@ -1209,11 +1268,15 @@ fn wechat_protocol::NativeClient::request | async fn<T, F>(&self, operation: F) 
 fn wechat_protocol::NativeClient::request_blocking | #[deprecated] fn<T>(&self, operation: impl core::ops::function::FnOnce(&mut wechat_protocol::client::account::request::AccountRequest<'_>) -> anyhow::Result<T>) -> anyhow::Result<T> | Execute one scoped account operation on the caller's blocking worker. Uses the same admission, generation, storage and handoff barriers as async operations. No executor or independent credential owner is constructed.
 fn wechat_protocol::NativeClient::reserve_file_upload | async fn(&self, destination: &str, progress_client_id: &str, file_name: &str, plaintext_bytes: usize, md5: &str) -> anyhow::Result<wechat_protocol::file_upload::FileUploadReservation> | MISSING DOC
 fn wechat_protocol::NativeClient::search_contact | async fn(&self, query: &str) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactSearchResult> | Discover a contact without saving or requesting friendship.
+fn wechat_protocol::NativeClient::send_app_msg | async fn(&self, params: &wechat_protocol::forward::AppMsgSendParams) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | Submit one type-`49` application message (such as a forwarded link, Channels card, or combine-and-forward `49/19` record) over CGI `222` (`/cgi-bin/micromsg-bin/sendappmsg`). No automatic renewal or retry is performed.
+fn wechat_protocol::NativeClient::send_app_msg_guarded | #[cfg(not(target_arch = \"wasm32\"))] async fn<F>(&self, params: &wechat_protocol::forward::AppMsgSendParams, before_submit: F) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + core::marker::Send + 'static | Submit one type-`49` application message over CGI `222` with a final pre-submission guard invoked right before transport handoff. No automatic renewal or retry is performed.
 fn wechat_protocol::NativeClient::send_contact_card | async fn(&self, destination: &str, content: &str, msg_type: u32, created_at: u32, client_message_id: u32) -> anyhow::Result<wechat_protocol::wire::TextSendResult> | Submit one contact-card message (`Type` 42, 66, or 67) over CGI `522` (`/cgi-bin/micromsg-bin/newsendmsg`). No automatic renewal or retry is performed.
 fn wechat_protocol::NativeClient::send_contact_card_guarded | #[cfg(not(target_arch = \"wasm32\"))] async fn<F>(&self, destination: &str, content: &str, msg_type: u32, created_at: u32, client_message_id: u32, before_submit: F) -> anyhow::Result<wechat_protocol::wire::TextSendResult> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + core::marker::Send + 'static | Submit one contact-card message with a final pre-submission guard invoked right before transport handoff. No automatic renewal or retry is performed.
 fn wechat_protocol::NativeClient::send_contact_request | async fn(&self, input: &wechat_protocol::client::contact_requests::SendContactRequest) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactRequestReply> | Submit one request; the embedding application owns journals and profile writeback.
 fn wechat_protocol::NativeClient::send_file | async fn(&self, destination: &str, client_id: &str, created_at: u32, upload: &wechat_protocol::media::UploadedMedia, reservation: core::option::Option<&wechat_protocol::file_upload::FileUploadReservation>) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | MISSING DOC
 fn wechat_protocol::NativeClient::send_image | async fn(&self, destination: &str, client_id: &str, upload: &wechat_protocol::media::UploadedImage) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | Submit the uploaded standard and thumbnail copies, including an original when present.
+fn wechat_protocol::NativeClient::send_location | async fn(&self, destination: &str, content_xml: &str, created_at: u32, client_message_id: u32) -> anyhow::Result<wechat_protocol::wire::TextSendResult> | Submit one static location message (`Type` 48) over CGI `522` (`/cgi-bin/micromsg-bin/newsendmsg`). No automatic renewal or retry is performed.
+fn wechat_protocol::NativeClient::send_location_guarded | #[cfg(not(target_arch = \"wasm32\"))] async fn<F>(&self, destination: &str, content_xml: &str, created_at: u32, client_message_id: u32, before_submit: F) -> anyhow::Result<wechat_protocol::wire::TextSendResult> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + core::marker::Send + 'static | Submit one static location message (`Type` 48) with a final pre-submission guard invoked right before transport handoff. No automatic renewal or retry is performed.
 fn wechat_protocol::NativeClient::send_quote | async fn(&self, destination: &str, client_id: &str, created_at: u32, content: &str, source: core::option::Option<&str>) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | MISSING DOC
 fn wechat_protocol::NativeClient::send_share | async fn(&self, destination: &str, client_id: &str, created_at: u32, content: &str) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | MISSING DOC
 fn wechat_protocol::NativeClient::send_sticker_chunk_raw | async fn(&self, chunk: &wechat_protocol::sticker_send::StickerSendChunk<'_>) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit one journaled probe or byte continuation for a single sticker send on the short link. Retain the raw reply before validating it.
@@ -1534,6 +1597,11 @@ fn wechat_protocol::decode_group_mutation | fn(rpc: &wechat_protocol::client::gr
 fn wechat_protocol::file_upload::FileUploadReservation::validate | fn(&self) -> anyhow::Result<()> | MISSING DOC
 fn wechat_protocol::file_upload::decode_file_upload_reservation | fn(input: &[u8]) -> anyhow::Result<wechat_protocol::file_upload::FileUploadReservation> | Decode the receipt from one authenticated CGI6691 response. This response has no client-ID echo; the caller must retain its association with the intent.
 fn wechat_protocol::file_upload::file_upload_request | fn(state: &wechat_protocol::client::AccountState, destination: &str, progress_client_id: &str, file_name: &str, plaintext_bytes: usize, md5: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
+fn wechat_protocol::forward::app_msg_send_request | fn(state: &wechat_protocol::client::AccountState, params: &wechat_protocol::forward::AppMsgSendParams) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a CGI `222` (`/cgi-bin/micromsg-bin/sendappmsg`) request for a verified type-`49` application message subtype.
+fn wechat_protocol::forward::combine_record_xml | fn(sender: &str, payload: &wechat_protocol::forward::CombineRecordPayload) -> anyhow::Result<alloc::string::String> | Build the wire-format `<appmsg>...</appmsg><fromusername>...</fromusername>` XML (without an outer `<msg>` wrapper) for a combine-and-forward (`49/19`) record message.
+fn wechat_protocol::forward::forward_app_msg_xml | fn(sender: &str, raw_xml: &str) -> anyhow::Result<(u32, alloc::string::String)> | Extract the `<appmsg ...>...</appmsg>` subtree from a stored type-`49` message XML, enforce `<disableforward>` restrictions, and append a sibling `<fromusername>` naming `sender` (without an outer `<msg>` wrapper) for CGI `222` submission.
+fn wechat_protocol::forward::location_send_request | fn(destination: &str, content_xml: &str, created_at: u32, client_id: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a CGI `522` (`/cgi-bin/micromsg-bin/newsendmsg`) request for a type-`48` static location pin.
+fn wechat_protocol::forward::validate_location_xml | fn(raw_xml: &str) -> anyhow::Result<alloc::string::String> | Validate a static location XML document (`<msg><location x="..." y="..." .../></msg>`) and return the trimmed canonical XML string.
 fn wechat_protocol::group_detail_request | fn(state: &wechat_protocol::client::AccountState, group: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::group_inventory_request | fn(state: &wechat_protocol::client::AccountState, cursor: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::group_mutation_requests | fn(state: &wechat_protocol::client::AccountState, action: &wechat_protocol::client::group_mutation::GroupMutation, minimized: bool) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::client::group_mutation::GroupRpc>> | Steps are separate requests. An uncertain step must stop the entire flow. A known cleanup rejection can be retained while a later quit is attempted.
@@ -1879,6 +1947,12 @@ impl core::clone::Clone for wechat_protocol::custom_stickers::CustomStickerMetad
 impl core::clone::Clone for wechat_protocol::custom_stickers::CustomStickerMutation | impl | -
 impl core::clone::Clone for wechat_protocol::custom_stickers::CustomStickerPage | impl | -
 impl core::clone::Clone for wechat_protocol::file_upload::FileUploadReservation | impl | -
+impl core::clone::Clone for wechat_protocol::forward::AppMsgSendParams | impl | -
+impl core::clone::Clone for wechat_protocol::forward::CombineRecordPayload | impl | -
+impl core::clone::Clone for wechat_protocol::forward::RecordDataItem | impl | -
+impl core::clone::Clone for wechat_protocol::forward::RecordLocationItem | impl | -
+impl core::clone::Clone for wechat_protocol::forward::RecordReferMsgItem | impl | -
+impl core::clone::Clone for wechat_protocol::forward::RecordWebUrlItem | impl | -
 impl core::clone::Clone for wechat_protocol::media::CdnConfig | impl | -
 impl core::clone::Clone for wechat_protocol::media::CdnLocation | impl | -
 impl core::clone::Clone for wechat_protocol::media::ChannelsDownloadFacts | impl | -
@@ -2008,6 +2082,12 @@ impl core::cmp::Eq for wechat_protocol::calls::video_qos::ScheduledIRequest | im
 impl core::cmp::Eq for wechat_protocol::calls::voice_offer::VideoOfferOptions | impl | -
 impl core::cmp::Eq for wechat_protocol::contact_card::ContactCardProfile | impl | -
 impl core::cmp::Eq for wechat_protocol::crypto::Curve | impl | -
+impl core::cmp::Eq for wechat_protocol::forward::AppMsgSendParams | impl | -
+impl core::cmp::Eq for wechat_protocol::forward::CombineRecordPayload | impl | -
+impl core::cmp::Eq for wechat_protocol::forward::RecordDataItem | impl | -
+impl core::cmp::Eq for wechat_protocol::forward::RecordLocationItem | impl | -
+impl core::cmp::Eq for wechat_protocol::forward::RecordReferMsgItem | impl | -
+impl core::cmp::Eq for wechat_protocol::forward::RecordWebUrlItem | impl | -
 impl core::cmp::Eq for wechat_protocol::media::ChannelsDownloadFacts | impl | -
 impl core::cmp::Eq for wechat_protocol::media::LargeCdnRoute | impl | -
 impl core::cmp::Eq for wechat_protocol::media::LargeFileDownloadControl | impl | -
@@ -2090,6 +2170,12 @@ impl core::cmp::PartialEq for wechat_protocol::calls::video_qos::ScheduledIReque
 impl core::cmp::PartialEq for wechat_protocol::calls::voice_offer::VideoOfferOptions | impl | -
 impl core::cmp::PartialEq for wechat_protocol::contact_card::ContactCardProfile | impl | -
 impl core::cmp::PartialEq for wechat_protocol::crypto::Curve | impl | -
+impl core::cmp::PartialEq for wechat_protocol::forward::AppMsgSendParams | impl | -
+impl core::cmp::PartialEq for wechat_protocol::forward::CombineRecordPayload | impl | -
+impl core::cmp::PartialEq for wechat_protocol::forward::RecordDataItem | impl | -
+impl core::cmp::PartialEq for wechat_protocol::forward::RecordLocationItem | impl | -
+impl core::cmp::PartialEq for wechat_protocol::forward::RecordReferMsgItem | impl | -
+impl core::cmp::PartialEq for wechat_protocol::forward::RecordWebUrlItem | impl | -
 impl core::cmp::PartialEq for wechat_protocol::media::ChannelsDownloadFacts | impl | -
 impl core::cmp::PartialEq for wechat_protocol::media::LargeCdnRoute | impl | -
 impl core::cmp::PartialEq for wechat_protocol::media::LargeFileDownloadControl | impl | -
@@ -2139,6 +2225,7 @@ impl core::default::Default for wechat_protocol::calls::video_packet::VideoS2pCo
 impl core::default::Default for wechat_protocol::calls::video_qos::VideoNackTracker | impl | -
 impl core::default::Default for wechat_protocol::calls::voice_offer::VideoOfferOptions | impl | -
 impl core::default::Default for wechat_protocol::contact_card::ContactCardProfile | impl | -
+impl core::default::Default for wechat_protocol::forward::RecordDataItem | impl | -
 impl core::default::Default for wechat_protocol::media::ChannelsDownloadFacts | impl | -
 impl core::default::Default for wechat_protocol::transport::SystemClock | impl | -
 impl core::default::Default for wechat_protocol::transport::TokioStreamTransport | impl | -
@@ -2226,6 +2313,12 @@ impl core::fmt::Debug for wechat_protocol::calls::voice_offer::VideoOfferOptions
 impl core::fmt::Debug for wechat_protocol::contact_card::ContactCardProfile | impl | -
 impl core::fmt::Debug for wechat_protocol::crypto::Curve | impl | -
 impl core::fmt::Debug for wechat_protocol::file_upload::FileUploadReservation | impl | -
+impl core::fmt::Debug for wechat_protocol::forward::AppMsgSendParams | impl | -
+impl core::fmt::Debug for wechat_protocol::forward::CombineRecordPayload | impl | -
+impl core::fmt::Debug for wechat_protocol::forward::RecordDataItem | impl | -
+impl core::fmt::Debug for wechat_protocol::forward::RecordLocationItem | impl | -
+impl core::fmt::Debug for wechat_protocol::forward::RecordReferMsgItem | impl | -
+impl core::fmt::Debug for wechat_protocol::forward::RecordWebUrlItem | impl | -
 impl core::fmt::Debug for wechat_protocol::media::CdnConfig | impl | -
 impl core::fmt::Debug for wechat_protocol::media::ChannelsDownloadFacts | impl | -
 impl core::fmt::Debug for wechat_protocol::media::ChannelsDownloadFailure | impl | -
@@ -2393,6 +2486,12 @@ impl core::marker::StructuralPartialEq for wechat_protocol::calls::video_qos::Sc
 impl core::marker::StructuralPartialEq for wechat_protocol::calls::voice_offer::VideoOfferOptions | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::contact_card::ContactCardProfile | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::crypto::Curve | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::forward::AppMsgSendParams | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::forward::CombineRecordPayload | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::forward::RecordDataItem | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::forward::RecordLocationItem | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::forward::RecordReferMsgItem | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::forward::RecordWebUrlItem | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::media::ChannelsDownloadFacts | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::media::LargeCdnRoute | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::media::LargeFileDownloadControl | impl | -
@@ -2482,6 +2581,12 @@ impl serde_core::de::Deserialize<'de> for wechat_protocol::custom_stickers::Cust
 impl serde_core::de::Deserialize<'de> for wechat_protocol::custom_stickers::CustomStickerMutation | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::custom_stickers::CustomStickerPage | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::file_upload::FileUploadReservation | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::forward::AppMsgSendParams | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::forward::CombineRecordPayload | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::forward::RecordDataItem | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::forward::RecordLocationItem | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::forward::RecordReferMsgItem | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::forward::RecordWebUrlItem | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::media::CdnConfig | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::media::CdnLocation | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::media::MediaDescriptor | impl<'de> | -
@@ -2570,6 +2675,12 @@ impl serde_core::ser::Serialize for wechat_protocol::custom_stickers::CustomStic
 impl serde_core::ser::Serialize for wechat_protocol::custom_stickers::CustomStickerMutation | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::custom_stickers::CustomStickerPage | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::file_upload::FileUploadReservation | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::forward::AppMsgSendParams | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::forward::CombineRecordPayload | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::forward::RecordDataItem | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::forward::RecordLocationItem | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::forward::RecordReferMsgItem | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::forward::RecordWebUrlItem | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::media::CdnConfig | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::media::CdnLocation | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::media::MediaDescriptor | impl | -
@@ -2640,6 +2751,7 @@ mod wechat_protocol::contact_sync | - | Linux 4.1.13.26 contact stream (CGI8674)
 mod wechat_protocol::crypto | - | Cryptographic primitives shared by MMTLS, business envelopes, media transfers and call packets.
 mod wechat_protocol::custom_stickers | - | Custom collection reads and mutations, separate from sticker chat sends.
 mod wechat_protocol::file_upload | - | File-upload message reservation. This authenticated request can affect the account's message state; callers must persist its receipt and never retry an uncertain response automatically.
+mod wechat_protocol::forward | - | Wire codecs and XML builders for native message forwarding: - Static location pins (type `48`) over CGI `522` (`/cgi-bin/micromsg-bin/newsendmsg`). - Preserved application messages (type `49` subtypes) and combine-and-forward chat history records (type `49` / subtype `19`) over CGI `222` (`/cgi-bin/micromsg-bin/sendappmsg`).
 mod wechat_protocol::media | - | Bounded native CDN transport. This uses the observed HTTP carrier on port 443, not HTTPS. Media encryption and advertised size/digests are checked separately.
 mod wechat_protocol::media_send | - | Final media-message metadata. CDN upload and message submission are separate steps; persist source bytes, generated keys and intent before either step.
 mod wechat_protocol::mmtls | - | Fresh pinned MMTLS handshake and authenticated shortlink exchange.
@@ -2781,6 +2893,12 @@ struct wechat_protocol::crypto::Ecdh | struct { private fields } | Ephemeral or 
 struct wechat_protocol::custom_stickers::CustomStickerMetadata | struct { public fields } | Private transport metadata. These URLs and keys must not be exposed by an API.
 struct wechat_protocol::custom_stickers::CustomStickerPage | struct { public fields } | One custom-collection response, retained before profile writeback.
 struct wechat_protocol::file_upload::FileUploadReservation | struct { public fields } | MISSING DOC
+struct wechat_protocol::forward::AppMsgSendParams | struct { public fields } | Parameters for submitting a type-`49` application message via CGI `222` (`/cgi-bin/micromsg-bin/sendappmsg`).
+struct wechat_protocol::forward::CombineRecordPayload | struct { public fields } | Complete combine-and-forward (`49/19`) record message payload.
+struct wechat_protocol::forward::RecordDataItem | struct { public fields } | One message entry serialized as `<dataitem>` inside a combine-and-forward (`49/19`) record.
+struct wechat_protocol::forward::RecordLocationItem | struct { public fields } | Location sub-element (`<locitem>`) embedded inside a combine-and-forward `<dataitem datatype="6">`.
+struct wechat_protocol::forward::RecordReferMsgItem | struct { public fields } | Quoted-reference sub-element (`<refermsgitem>`) embedded inside a combine-and-forward quote item.
+struct wechat_protocol::forward::RecordWebUrlItem | struct { public fields } | Web-link sub-element (`<weburlitem>`) embedded inside a combine-and-forward `<dataitem datatype="5">`.
 struct wechat_protocol::media::CdnClient | struct { private fields } | MISSING DOC
 struct wechat_protocol::media::CdnConfig | struct { public fields } | MISSING DOC
 struct wechat_protocol::media::CdnLocation | struct { public fields } | MISSING DOC

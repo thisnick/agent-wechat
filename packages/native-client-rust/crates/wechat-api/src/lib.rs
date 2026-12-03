@@ -6,6 +6,7 @@ mod calls;
 mod calls_interface_tests;
 mod contact_requests;
 pub mod contracts;
+mod forwards;
 mod groups;
 #[cfg(test)]
 mod http_interface_tests;
@@ -156,6 +157,16 @@ impl From<anyhow::Error> for ApiError {
             ("invalid_contact_idempotency_key", StatusCode::BAD_REQUEST),
             ("invalid_contact_card_request", StatusCode::BAD_REQUEST),
             ("unsupported_contact_card_target", StatusCode::BAD_REQUEST),
+            ("invalid_forward_request", StatusCode::BAD_REQUEST),
+            ("forward_source_thread_mismatch", StatusCode::BAD_REQUEST),
+            ("unsupported_forward_message_type", StatusCode::BAD_REQUEST),
+            ("unsupported_combine_message_type", StatusCode::BAD_REQUEST),
+            ("forward_disabled", StatusCode::FORBIDDEN),
+            ("forbidden", StatusCode::FORBIDDEN),
+            ("forward_media_unavailable", StatusCode::CONFLICT),
+            ("forward_payload_too_large", StatusCode::PAYLOAD_TOO_LARGE),
+            ("forward_not_found", StatusCode::NOT_FOUND),
+            ("message_not_found", StatusCode::NOT_FOUND),
             ("contact_not_found", StatusCode::NOT_FOUND),
             ("contact_card_avatar_unavailable", StatusCode::NOT_FOUND),
             ("sticker_preparation_not_found", StatusCode::NOT_FOUND),
@@ -779,6 +790,11 @@ async fn login(
     ))
 }
 fn require_operation_scope(claims: &Claims, account: &str, kind: &str) -> ApiResult<()> {
+    if kind == "message_forward" {
+        claims.require(Some(account), "read")?;
+        claims.require(Some(account), "send")?;
+        return Ok(());
+    }
     claims.require(
         Some(account),
         match kind {
@@ -1487,6 +1503,7 @@ pub fn router(core: Arc<Core>, token: &str) -> Router {
         .merge(media::routes())
         .merge(stickers::routes())
         .merge(actions::routes())
+        .merge(forwards::routes())
         .merge(groups::routes())
         .merge(contact_requests::routes())
         .merge(call_routes())
@@ -2214,6 +2231,181 @@ mod tests {
             .0,
             StatusCode::FORBIDDEN
         );
+    }
+
+    #[tokio::test]
+    async fn forward_routes_validate_scopes_inputs_and_capabilities() {
+        let (_temp, core, app) = setup();
+        let read_only = "dddddddddddddddddddddddddddddddd";
+        let send_only = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+        let read_and_send = "ffffffffffffffffffffffffffffffff";
+        for (token, name, scopes) in [
+            (read_only, "read", vec!["read".into()]),
+            (send_only, "send", vec!["send".into()]),
+            (
+                read_and_send,
+                "read-send",
+                vec!["read".into(), "send".into()],
+            ),
+        ] {
+            core.store
+                .issue_token(
+                    name,
+                    &format!("{:x}", Sha256::digest(token.as_bytes())),
+                    &["one".into()],
+                    &scopes,
+                    None,
+                )
+                .unwrap();
+        }
+
+        // Capabilities advertises messageForward: true.
+        let (status, caps) = call(
+            app.clone(),
+            "GET",
+            "/v1/accounts/one/capabilities",
+            Some(read_only),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(caps["messageForward"], true);
+
+        let valid = json!({
+            "destination": "wxid_dest",
+            "messageIds": ["msg_one"],
+            "mode": "separate"
+        });
+        // Both read and send scopes are required for POST /forwards and GET /forwards/by-idempotency-key.
+        for token in [read_only, send_only] {
+            let res = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/v1/accounts/one/forwards")
+                        .header("authorization", format!("Bearer {token}"))
+                        .header("idempotency-key", "fwd-scope-key")
+                        .header("content-type", "application/json")
+                        .body(Body::from(valid.to_string()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::FORBIDDEN);
+            let (status, _) = call(
+                app.clone(),
+                "GET",
+                "/v1/accounts/one/forwards/by-idempotency-key?key=fwd-scope-key",
+                Some(token),
+                None,
+            )
+            .await;
+            assert_eq!(status, StatusCode::FORBIDDEN);
+        }
+
+        // Token with both read and send passes scope check and gets 404 for unknown key.
+        let (status, body) = call(
+            app.clone(),
+            "GET",
+            "/v1/accounts/one/forwards/by-idempotency-key?key=missing-key",
+            Some(read_and_send),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(body["error"]["code"], "forward_not_found");
+
+        // Invalid forward payloads (empty messageIds, title on separate, unknown field, duplicates) fail with 400/422.
+        for bad in [
+            json!({"destination":"wxid_dest","messageIds":[],"mode":"separate"}),
+            json!({"destination":"wxid_dest","messageIds":["msg_1"],"mode":"separate","title":"Bad"}),
+            json!({"destination":"wxid_dest","messageIds":["msg_1","msg_1"],"mode":"combine"}),
+            json!({"destination":"wxid_dest","messageIds":["msg_1"],"mode":"separate","extra":true}),
+        ] {
+            let res = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/v1/accounts/one/forwards")
+                        .header("authorization", format!("Bearer {read_and_send}"))
+                        .header("idempotency-key", "fwd-bad-key")
+                        .header("content-type", "application/json")
+                        .body(Body::from(bad.to_string()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert!(
+                matches!(
+                    res.status(),
+                    StatusCode::BAD_REQUEST | StatusCode::UNPROCESSABLE_ENTITY
+                ),
+                "unexpected status {} for {bad}",
+                res.status()
+            );
+        }
+
+        // Verify GET /operations/{id} and DELETE /operations/{id} enforce BOTH read + send for message_forward.
+        let op = wechat_store::Operation {
+            id: "fwd-scope-op".into(),
+            account_id: "one".into(),
+            kind: "message_forward".into(),
+            state: "queued".into(),
+            result: json!({"destination":"wxid_dest","sourceThreadId":null,"mode":"separate","messageIds":["msg_1"],"partial":false,"remoteOutcome":"not_attempted","profileProjection":"pending","items":[{"index":0,"kind":"message","sourceMessageIds":["msg_1"],"state":"queued","clientId":"1","serverId":null,"localMessageId":null,"errorCode":null}]}),
+            created_at: "2026-12-01T00:00:00Z".into(),
+            updated_at: "2026-12-01T00:00:00Z".into(),
+        };
+        core.store
+            .create_message_forward(&op, "fwd-op-scope-key", &"a".repeat(64), b"req", b"rec")
+            .unwrap();
+        for token in [read_only, send_only] {
+            assert_eq!(
+                call(
+                    app.clone(),
+                    "GET",
+                    "/v1/accounts/one/operations/fwd-scope-op",
+                    Some(token),
+                    None
+                )
+                .await
+                .0,
+                StatusCode::FORBIDDEN
+            );
+            assert_eq!(
+                call(
+                    app.clone(),
+                    "DELETE",
+                    "/v1/accounts/one/operations/fwd-scope-op",
+                    Some(token),
+                    None
+                )
+                .await
+                .0,
+                StatusCode::FORBIDDEN
+            );
+        }
+        let (status, got) = call(
+            app.clone(),
+            "GET",
+            "/v1/accounts/one/operations/fwd-scope-op",
+            Some(read_and_send),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(got["kind"], "message_forward");
+        let (status, cancelled) = call(
+            app.clone(),
+            "DELETE",
+            "/v1/accounts/one/operations/fwd-scope-op",
+            Some(read_and_send),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(cancelled["state"], "cancelled");
     }
 
     #[tokio::test]

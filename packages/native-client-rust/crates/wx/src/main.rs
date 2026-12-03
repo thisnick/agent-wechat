@@ -997,6 +997,41 @@ enum MessageCommand {
     },
     /// Send text, a URL share, a contact card, an image, a file, a video or a voice note.
     Send(Box<MessageSendArgs>),
+    /// Forward one or more stored messages to a chat, individually or combined into a chat-history record.
+    Forward {
+        /// Destination chat ID from wx chats list.
+        #[arg(value_name = "TO_CHAT")]
+        destination: String,
+        /// One or more opaque local message IDs from wx messages list (up to 100).
+        #[arg(required = true, value_name = "MESSAGE_ID")]
+        message_ids: Vec<String>,
+        /// Optional source chat ID guard; every referenced message must belong to this chat.
+        #[arg(long, value_name = "SOURCE_CHAT")]
+        from: Option<String>,
+        /// Forwarding mode: separate (one by one) or combine (single chat-history record).
+        #[arg(long, default_value = "separate", value_parser = ["separate", "combine"])]
+        mode: String,
+        /// Optional chat-history title override; only valid with --mode combine.
+        #[arg(long, value_name = "TEXT")]
+        title: Option<String>,
+        /// Optional trailing comment message sent after the forwarded message(s).
+        #[arg(long, value_name = "TEXT")]
+        note: Option<String>,
+        /// Reuse this key when retrying so the daemon executes the forward only once.
+        #[arg(long, value_name = "KEY")]
+        idempotency_key: Option<String>,
+        /// Return as soon as the forward operation is queued instead of waiting for completion.
+        #[arg(long)]
+        detach: bool,
+        /// Seconds to wait for completion; the operation keeps running after the wait ends.
+        #[arg(
+            long,
+            default_value_t = 30,
+            conflicts_with = "detach",
+            value_name = "SECONDS"
+        )]
+        wait: u64,
+    },
     /// Show an outgoing send by ID.
     SendStatus {
         /// Send ID printed by wx messages send.
@@ -2942,6 +2977,32 @@ async fn run(cli: Cli) -> Result<()> {
                 .await?;
                 count_send = !replayed;
                 value
+            }
+            MessageCommand::Forward {
+                destination,
+                message_ids,
+                from,
+                mode,
+                title,
+                note,
+                idempotency_key,
+                detach,
+                wait,
+            } => {
+                client_actions::forward(
+                    &r,
+                    &settings,
+                    destination,
+                    message_ids,
+                    from,
+                    mode,
+                    title,
+                    note,
+                    idempotency_key,
+                    detach,
+                    wait,
+                )
+                .await?
             }
             MessageCommand::SendStatus { id } => {
                 r.get(&r.path(&format!("sends/{}", encode(&id)))?).await?

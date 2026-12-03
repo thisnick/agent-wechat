@@ -739,3 +739,69 @@ test('issueCallTicket posts to the account ticket endpoint for control and media
     { path: '/v1/accounts/a/calls/tickets', method: 'POST', auth: 'Bearer fixture-secret', body: { socket: 'media', callId: 'call-1' } },
   ]);
 });
+
+test('forwardMessages and forwardByKey hit the forward routes with idempotency key and identity checks', async () => {
+  const requests = [];
+  const client = new NativeWeChatClient({
+    ...options,
+    fetch: async (url, init) => {
+      const parsed = new URL(url);
+      requests.push({
+        path: parsed.pathname + parsed.search,
+        method: init.method ?? 'GET',
+        key: init.headers.get('Idempotency-Key'),
+        body: init.body ? JSON.parse(init.body) : null,
+      });
+      return Response.json({
+        id: 'op-fwd-1',
+        accountId: 'a',
+        kind: 'message_forward',
+        state: 'queued',
+        result: { destination: 'wxid_bob', mode: 'combine', messageIds: ['msg_1', 'msg_2'] },
+        createdAt: '2026-12-01T00:00:00Z',
+        updatedAt: '2026-12-01T00:00:00Z',
+      });
+    },
+  });
+  const op = await client.forwardMessages(
+    'a',
+    {
+      destination: 'wxid_bob',
+      messageIds: ['msg_1', 'msg_2'],
+      sourceThreadId: 'wxid_alice',
+      mode: 'combine',
+      title: 'Notes',
+      note: 'FYI',
+    },
+    'fwd-key-1',
+  );
+  assert.equal(op.id, 'op-fwd-1');
+  assert.equal(op.kind, 'message_forward');
+  const lookedUp = await client.forwardByKey('a', 'fwd-key-1');
+  assert.equal(lookedUp.id, 'op-fwd-1');
+  assert.deepEqual(requests, [
+    {
+      path: '/v1/accounts/a/forwards',
+      method: 'POST',
+      key: 'fwd-key-1',
+      body: {
+        destination: 'wxid_bob',
+        messageIds: ['msg_1', 'msg_2'],
+        sourceThreadId: 'wxid_alice',
+        mode: 'combine',
+        title: 'Notes',
+        note: 'FYI',
+      },
+    },
+    {
+      path: '/v1/accounts/a/forwards/by-idempotency-key?key=fwd-key-1',
+      method: 'GET',
+      key: null,
+      body: null,
+    },
+  ]);
+  await assert.rejects(
+    client.forwardMessages('a', { destination: 'wxid_bob', messageIds: ['msg_1'], mode: 'separate' }, ''),
+    /idempotency key/,
+  );
+});
