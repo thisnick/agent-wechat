@@ -65,6 +65,21 @@ jobs:
         shell: bash
     steps: &build-steps
       - uses: actions/checkout@v7
+      - name: Exclude build and temp paths from Windows Defender
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          try {
+            $status = Get-MpComputerStatus -ErrorAction Stop
+            Write-Host "Defender RealTimeProtectionEnabled=$($status.RealTimeProtectionEnabled)"
+            if ($status.RealTimeProtectionEnabled) {
+              $paths = @($env:GITHUB_WORKSPACE, "$env:USERPROFILE\.cargo", $env:RUNNER_TEMP, $env:TEMP) | Where-Object { $_ } | Select-Object -Unique
+              Add-MpPreference -ExclusionPath $paths -ErrorAction Stop
+              Write-Host "Excluded from Windows Defender: $($paths -join ', ')"
+            }
+          } catch {
+            Write-Host "Skipping Windows Defender exclusions: $_"
+          }
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:

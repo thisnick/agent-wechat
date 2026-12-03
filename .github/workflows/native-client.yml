@@ -7,6 +7,10 @@ on:
         description: Build and exercise the development upstream simulator
         type: boolean
         default: true
+      arm64_only:
+        description: Only run Linux ARM64 tests (x64 lint and tests already ran on PRs)
+        type: boolean
+        default: false
   pull_request:
     paths:
       - 'packages/native-client-rust/**'
@@ -25,6 +29,7 @@ on:
       - 'scripts/ci/cache-key*.py'
       - '.github/workflows/native-client.yml'
       - '.github/actions/apt-install/**'
+      - '.github/actions/rust-cache/**'
       - 'scripts/ci/apt-reuse.py'
   # PR runs only read the Rust cache, so main fills it. rust-cache stores
   # dependencies, not workspace crates, so main needs a run only when the
@@ -42,6 +47,7 @@ on:
       - 'scripts/ci/cache-key*.py'
       - '.github/workflows/native-client.yml'
       - '.github/actions/apt-install/**'
+      - '.github/actions/rust-cache/**'
       - 'scripts/ci/apt-reuse.py'
   schedule:
     - cron: '23 10 * * 0'
@@ -71,18 +77,21 @@ jobs:
   # native jobs, which take longer, so it adds no wall-clock time; the nightly
   # run in soak.yml is longer.
   soak:
-    if: toJSON(inputs.simulator_checks) != 'false'
+    if: toJSON(inputs.simulator_checks) != 'false' && (github.event_name != 'push' || (!startsWith(github.event.head_commit.message, 'Version Packages') && !contains(github.event.head_commit.message, 'changeset-release/main')))
     uses: ./.github/workflows/soak.yml
     with:
       rounds: 6
       seed: 1
   native:
+    # Version Packages commits only bump versions (ignored by cache-key.py); skip
+    # redundant cache-warming pushes on main during releases.
+    if: toJSON(inputs.simulator_checks) == 'false' || github.event_name != 'push' || (!startsWith(github.event.head_commit.message, 'Version Packages') && !contains(github.event.head_commit.message, 'changeset-release/main'))
     strategy:
       fail-fast: false
       matrix:
-        # Releases add ARM64; main-branch runs fill the cache PRs read, so they
-        # use the PR matrix.
-        runner: ${{ fromJSON(toJSON(inputs.simulator_checks) == 'false' && '["ubuntu-24.04","ubuntu-24.04-arm"]' || '["ubuntu-24.04"]') }}
+        # Releases add ARM64 (or run ARM64-only when arm64_only is set);
+        # main-branch runs fill the cache PRs read, so they use the PR matrix.
+        runner: ${{ fromJSON(inputs.arm64_only && '["ubuntu-24.04-arm"]' || (toJSON(inputs.simulator_checks) == 'false' && '["ubuntu-24.04","ubuntu-24.04-arm"]' || '["ubuntu-24.04"]')) }}
         suite: [lint, test]
         exclude:
           - runner: ubuntu-24.04-arm
@@ -107,14 +116,11 @@ jobs:
           toolchain: 1.93.1
           components: rustfmt, clippy
           targets: ${{ matrix.suite == 'test' && runner.arch == 'X64' && 'wasm32-unknown-unknown' || '' }}
-      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/rust-cache
         with:
-          workspaces: packages/native-client-rust -> target
-          # The automatic hash includes unused preinstalled toolchains, which
-          # differ across runner images. Key the compiler we actually select.
-          add-rust-environment-hash-key: false
           # A release skips the simulator and so builds a different set.
-          key: native-${{ matrix.runner }}-${{ matrix.suite }}-${{ steps.rust.outputs.cachekey }}-opt${{ env.CARGO_PROFILE_DEV_OPT_LEVEL }}-debug${{ env.CARGO_PROFILE_DEV_DEBUG }}-${{ env.CARGO_PROFILE_TEST_DEBUG }}-sim${{ env.SIMULATOR_CHECKS }}-${{ steps.cache-key.outputs.rust }}
+          key-prefix: native-${{ matrix.runner }}-${{ matrix.suite }}-${{ steps.rust.outputs.cachekey }}-opt${{ env.CARGO_PROFILE_DEV_OPT_LEVEL }}-debug${{ env.CARGO_PROFILE_DEV_DEBUG }}-${{ env.CARGO_PROFILE_TEST_DEBUG }}-sim${{ env.SIMULATOR_CHECKS }}
+          lockfile-hash: ${{ steps.cache-key.outputs.rust }}
           # Each PR saving its own copy filled the repository's 10 GB cache
           # limit and evicted the others. PRs read what main saved.
           save-if: ${{ github.event_name != 'pull_request' }}

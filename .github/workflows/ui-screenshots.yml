@@ -38,7 +38,9 @@ on:
       - '.node-version'
       - '.github/workflows/ui-screenshots.yml'
       - '.github/actions/apt-install/**'
+      - '.github/actions/rust-cache/**'
       - 'scripts/ci/apt-reuse.py'
+      - 'scripts/ci/cache-key*.py'
   push:
     branches: [main]
     paths:
@@ -46,11 +48,21 @@ on:
       - 'packages/desktop/media-assets.json'
       - 'packages/shared/**'
       - 'packages/native-client-rust/crates/wechat-simulator/**'
+      - 'packages/native-client-rust/Cargo.lock'
+      - 'packages/native-client-rust/Cargo.toml'
+      - 'packages/native-client-rust/crates/*/Cargo.toml'
+      - 'packages/native-client-rust/**/.cargo/config*'
+      - 'rust-toolchain.toml'
+      - '.cargo/config*'
       - 'pnpm-lock.yaml'
       - '.node-version'
       - '.github/workflows/ui-screenshots.yml'
       - '.github/actions/apt-install/**'
+      - '.github/actions/rust-cache/**'
       - 'scripts/ci/apt-reuse.py'
+      - 'scripts/ci/cache-key*.py'
+  schedule:
+    - cron: '29 10 * * 0'
 
 permissions:
   contents: read
@@ -108,17 +120,19 @@ jobs:
         with:
           node-version-file: .node-version
           cache: pnpm
+      - name: Identify native build dependencies
+        id: cache-key
+        run: python scripts/ci/cache-key.py rust --github-output
       - uses: dtolnay/rust-toolchain@stable
         id: rust
         with:
           toolchain: 1.93.1
-      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/rust-cache
         with:
-          workspaces: packages/native-client-rust -> target
-          # The automatic hash includes unused preinstalled toolchains, which
-          # differ across runner images. Key the compiler we actually select.
-          add-rust-environment-hash-key: false
-          key: ui-screenshots-${{ steps.rust.outputs.cachekey }}
+          key-prefix: ui-screenshots-${{ steps.rust.outputs.cachekey }}
+          lockfile-hash: ${{ steps.cache-key.outputs.rust }}
+          # Main-branch pushes fill the cache; PRs read it without saving copies.
+          save-if: ${{ github.event_name != 'pull_request' }}
       # The fonts decide how text renders, so every run installs the same ones.
       - name: Install build tools and fonts
         uses: ./.github/actions/apt-install
@@ -126,13 +140,16 @@ jobs:
           packages: cmake fonts-noto-cjk fonts-noto-color-emoji
       - run: pnpm install --frozen-lockfile
       - name: Build the simulator
-        run: cargo build --profile test --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-simulator
+        run: cargo build --profile test --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-simulator --bin wx-dev
       - name: Install Chromium
+        if: github.event_name != 'schedule'
         working-directory: packages/client-ui
         run: npx playwright install --with-deps chromium
       - name: Build the UI and the SDK it uses
+        if: github.event_name != 'schedule'
         run: pnpm --filter "@agent-wechat/client-ui..." build
       - name: Capture the scenes
+        if: github.event_name != 'schedule'
         run: pnpm --filter @agent-wechat/client-ui scenes
         env:
           WX_DEV_BINARY: ${{ github.workspace }}/packages/native-client-rust/target/debug/wx-dev
@@ -203,7 +220,7 @@ jobs:
           git worktree add --detach "$RUNNER_TEMP/ui-base" HEAD^1
           cd "$RUNNER_TEMP/ui-base"
           pnpm install --frozen-lockfile
-          cargo build --profile test --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-simulator
+          cargo build --profile test --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-simulator --bin wx-dev
           (cd packages/client-ui && npx playwright install chromium)
           pnpm --filter "@agent-wechat/client-ui..." build
           env -u CI pnpm --filter @agent-wechat/client-ui scenes --retries=1

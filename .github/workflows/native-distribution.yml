@@ -16,6 +16,7 @@ on:
       - '.github/workflows/native-*'
       - '.github/workflows/desktop.yml'
       - '.github/actions/apt-install/**'
+      - '.github/actions/rust-cache/**'
       - '.github/workflows/windows-signing.yml'
       - '.github/workflows/release.yml'
       - 'package.json'
@@ -45,7 +46,14 @@ on:
       - '.github/workflows/native-portable.yml'
       - '.github/workflows/desktop.yml'
       - '.github/actions/apt-install/**'
+      - '.github/actions/rust-cache/**'
       - 'scripts/ci/apt-reuse.py'
+      - 'package.json'
+      - 'packages/*/package.json'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - '.npmrc'
+      - '.node-version'
   schedule:
     - cron: '41 10 * * 0'
 permissions:
@@ -55,6 +63,10 @@ concurrency:
   cancel-in-progress: true
 jobs:
   changes:
+    # Version Packages commits only bump versions (which cache-key.py ignores),
+    # so main's caches are already warm from the merged PRs and weekly cron.
+    # Skipping them avoids competing for runner slots with Prepare native release assets.
+    if: github.event_name != 'push' || (!startsWith(github.event.head_commit.message, 'Version Packages') && !contains(github.event.head_commit.message, 'changeset-release/main'))
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -94,6 +106,7 @@ jobs:
               - '.github/workflows/native-distribution.yml'
               - '.github/workflows/native-portable.yml'
               - '.github/workflows/native-release.yml'
+              - '.github/actions/rust-cache/**'
               - 'package.json'
               - '.node-version'
               - 'pnpm-lock.yaml'

@@ -4,6 +4,25 @@ name: Interfaces
 # See interfaces/README.md. The approval check lives in interfaces-approval.yml.
 on:
   pull_request:
+  # PR runs only read the Rust cache, so main fills it when the dependency set,
+  # compiler or this workflow changes. The weekly run renews entries GitHub
+  # deletes after seven days unread.
+  push:
+    branches: [main]
+    paths:
+      - 'packages/native-client-rust/Cargo.lock'
+      - 'packages/native-client-rust/Cargo.toml'
+      - 'packages/native-client-rust/crates/*/Cargo.toml'
+      - 'packages/native-client-rust/**/.cargo/config*'
+      - 'rust-toolchain.toml'
+      - '.cargo/config*'
+      - 'scripts/ci/cache-key*.py'
+      - '.github/workflows/interfaces.yml'
+      - '.github/actions/apt-install/**'
+      - '.github/actions/rust-cache/**'
+      - 'scripts/ci/apt-reuse.py'
+  schedule:
+    - cron: '11 10 * * 0'
 
 permissions:
   contents: read
@@ -20,6 +39,9 @@ env:
 jobs:
   listings:
     name: Interfaces up to date
+    # Version Packages commits only bump versions (ignored by cache-key.py); skip
+    # redundant cache-warming pushes on main during releases.
+    if: github.event_name != 'push' || (!startsWith(github.event.head_commit.message, 'Version Packages') && !contains(github.event.head_commit.message, 'changeset-release/main'))
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -39,7 +61,12 @@ jobs:
         env:
           INTERFACES_BASE: origin/${{ github.base_ref }}
         run: |
-          listings=$(node scripts/interfaces/index.mjs --affected | xargs)
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            # Main and scheduled runs populate the Rust cache that pull requests read.
+            listings="cli storage websocket http crates"
+          else
+            listings=$(node scripts/interfaces/index.mjs --affected | xargs)
+          fi
           echo "Listings to check: ${listings:-none}"
           {
             echo "listings=$listings"
@@ -61,15 +88,14 @@ jobs:
         id: rust
         with:
           toolchain: 1.93.1
-      # Covers the cargo-test build and the rustdoc builds in target/interfaces-rustdoc. The key
-      # follows the dependency set, so it no longer keeps one stale copy per compiler. No main-branch
-      # run fills it, so a PR saves its own copy for its later pushes.
+      # Covers the cargo-test build and the rustdoc builds in target/interfaces-rustdoc.
+      # Main-branch runs fill this cache and PRs read it without saving per-PR copies.
       - if: steps.affected.outputs.rust == 'true'
-        uses: Swatinem/rust-cache@v2
+        uses: ./.github/actions/rust-cache
         with:
-          workspaces: packages/native-client-rust -> target
-          add-rust-environment-hash-key: false
-          key: interfaces-${{ steps.rust.outputs.cachekey }}-${{ steps.cache-key.outputs.rust }}
+          key-prefix: interfaces-${{ steps.rust.outputs.cachekey }}
+          lockfile-hash: ${{ steps.cache-key.outputs.rust }}
+          save-if: ${{ github.event_name != 'pull_request' }}
       # Reuses the cmake packages Native client's main-branch runs cache.
       - if: steps.affected.outputs.rust == 'true'
         name: Install native build tools
