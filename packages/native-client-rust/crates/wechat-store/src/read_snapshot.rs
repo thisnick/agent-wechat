@@ -32,10 +32,7 @@ impl Store {
         // profile modes are never changed by the reader.
         let registry_path = self.root.join("registry.sqlite");
         {
-            let registry = self
-                .db
-                .lock()
-                .map_err(|_| anyhow::anyhow!("registry lock poisoned"))?;
+            let registry = self.registry()?;
             let mode: String = registry.pragma_query_value(None, "journal_mode", |r| r.get(0))?;
             if !mode.eq_ignore_ascii_case("wal") {
                 registry.pragma_update(None, "journal_mode", "WAL")?;
@@ -44,7 +41,7 @@ impl Store {
                 r.get::<_, i64>(0)
             })?;
         }
-        let control = self.control(account, |db| {
+        let (control, db) = self.control(account, |db| {
             let mode: String = db.pragma_query_value(None, "journal_mode", |r| r.get(0))?;
             if !mode.eq_ignore_ascii_case("wal") {
                 db.pragma_update(None, "journal_mode", "WAL")?;
@@ -56,25 +53,28 @@ impl Store {
                 r.get::<_, i64>(0)
             })?;
             let control_path = self.account_dir(account)?.join("agent/control.sqlite");
-            let pinned = pin(&control_path)?;
+            let pinned_control = pin(&control_path)?;
             if !default_owner_ok {
                 let _ = crate::admission::reclaim_companions(&control_path);
             }
-            Ok(pinned)
+            // Pin registry while still holding `self.db` so a concurrent
+            // `Store::close()` cannot close `registry.sqlite` and latch the
+            // store closed before this read-only handle opens.
+            let pinned_registry = pin(&registry_path)?;
+            if !default_owner_ok {
+                let _ = crate::admission::reclaim_companions(&registry_path);
+            }
+            Self::require_registered(&pinned_registry, account)?;
+            Ok((pinned_control, pinned_registry))
         })?;
-        let db = pin(&registry_path)?;
-        if !default_owner_ok {
-            let _ = crate::admission::reclaim_companions(&registry_path);
-        }
-        Self::require_registered(&db, account)?;
         Ok(Self {
             root: self.root.clone(),
             server_id: self.server_id.clone(),
-            db: Mutex::new(db),
+            db: Mutex::new(Some(db)),
             admitted: Mutex::new(Default::default()),
             controls: Mutex::new(Default::default()),
             _lease: self._lease.clone(),
-            snapshot: Some((account.into(), Mutex::new(control))),
+            snapshot: Some((account.into(), Mutex::new(Some(control)))),
         })
     }
 

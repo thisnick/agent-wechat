@@ -40,6 +40,33 @@ struct Member {
     modified: SystemTime,
     #[cfg(unix)]
     changed: (i64, i64),
+    /// Content digest captured for `-shm` when remembering an admitted family so
+    /// delayed OS `mtime`/`ctime` flushes on memory-mapped `-shm` pages do not
+    /// trigger false tamper evictions when the bytes are unchanged.
+    shm_digest: Option<[u8; 32]>,
+}
+const MAX_SHM_DIGEST_BYTES: u64 = 4 * 1024 * 1024;
+fn hash_file(file: &File, expected_length: u64) -> Result<Option<[u8; 32]>> {
+    let mut input = file.try_clone()?;
+    input.seek(SeekFrom::Start(0))?;
+    let mut hash = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    let mut remaining = expected_length;
+    while remaining > 0 {
+        let wanted = remaining.min(buffer.len() as u64) as usize;
+        match input.read(&mut buffer[..wanted])? {
+            0 => return Ok(None),
+            n => {
+                hash.update(&buffer[..n]);
+                remaining -= n as u64;
+            }
+        }
+    }
+    let mut extra = [0u8; 1];
+    if input.read(&mut extra)? != 0 {
+        return Ok(None);
+    }
+    Ok(Some(hash.finalize().into()))
 }
 pub(crate) struct Family(BTreeMap<&'static str, Member>);
 fn member_path(path: &Path, suffix: &str) -> Result<PathBuf> {
@@ -83,10 +110,20 @@ impl Family {
                         use std::os::unix::fs::MetadataExt;
                         (metadata.ctime(), metadata.ctime_nsec())
                     },
+                    shm_digest: None,
                 },
             );
         }
         Ok(Self(members))
+    }
+    fn read_remembered(path: &Path) -> Result<Self> {
+        let mut family = Self::read(path)?;
+        if let Some(shm) = family.0.get_mut("-shm") {
+            if shm.length <= MAX_SHM_DIGEST_BYTES {
+                shm.shm_digest = hash_file(&shm.file, shm.length)?;
+            }
+        }
+        Ok(family)
     }
     pub(crate) fn unchanged(&self, path: &Path) -> Result<bool> {
         let current = Self::read(path)?;
@@ -97,12 +134,22 @@ impl Family {
             let after = &current.0[suffix];
             if !wechat_platform::same_path_file(&member_path(path, suffix)?, &before.file)?
                 || before.length != after.length
-                || before.modified != after.modified
             {
                 return Ok(false);
             }
+            let mut timestamp_changed = before.modified != after.modified;
             #[cfg(unix)]
             if before.changed != after.changed {
+                timestamp_changed = true;
+            }
+            if timestamp_changed {
+                if *suffix == "-shm" {
+                    if let Some(expected) = before.shm_digest {
+                        if hash_file(&after.file, after.length)? == Some(expected) {
+                            continue;
+                        }
+                    }
+                }
                 return Ok(false);
             }
         }
@@ -481,7 +528,7 @@ pub(crate) fn remember(cache: &mut AdmissionCache, path: &Path) -> Result<()> {
     if wechat_platform::use_current_user_default_owner().is_err() {
         reclaim_companions(path)?;
     }
-    cache.insert(path.to_owned(), Family::read(path)?);
+    cache.insert(path.to_owned(), Family::read_remembered(path)?);
     Ok(())
 }
 
@@ -699,6 +746,7 @@ pub fn inspect_readonly(path: &Path, supported_schema_version: i64) -> DatabaseI
                             modified,
                             #[cfg(unix)]
                             changed,
+                            shm_digest: None,
                         },
                     );
                 }
@@ -850,7 +898,16 @@ pub fn read_accounts_immutable(registry_path: &Path) -> Result<Vec<crate::Accoun
         meta.is_file() && !wechat_platform::is_link(&meta),
         "registry must be a regular file"
     );
-    let uri = sqlite_immutable_uri(registry_path)?;
+    // Resolve ancestor symlinks (such as `/var -> /private/var` on macOS) so
+    // `SQLITE_OPEN_NOFOLLOW` checks only the final database path component.
+    let parent = match registry_path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => fs::canonicalize(parent)?,
+        _ => fs::canonicalize(".")?,
+    };
+    let file_name = registry_path
+        .file_name()
+        .context("database path needs a filename")?;
+    let uri = sqlite_immutable_uri(&parent.join(file_name))?;
     let db = Connection::open_with_flags(
         uri,
         OpenFlags::SQLITE_OPEN_READ_ONLY
@@ -894,6 +951,8 @@ mod tests {
     use std::cell::Cell;
 
     fn database(directory: &Path, version: i64) -> PathBuf {
+        let _ = wechat_platform::use_current_user_default_owner();
+        let directory = fs::canonicalize(directory).unwrap();
         let path = directory.join("store.sqlite");
         private(&path, b"");
         let db = Connection::open(&path).unwrap();
@@ -941,7 +1000,7 @@ mod tests {
 
     #[test]
     fn current_database_without_companions_opens_in_place_and_others_are_copied_first() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = wechat_platform::private_tempdir("store-admission-").unwrap();
         let path = database(temp.path(), 3);
         // An earlier schema version is migrated on a copy before the original.
         assert_eq!(open(&path, 4).unwrap(), 2);
@@ -973,7 +1032,7 @@ mod tests {
 
     #[test]
     fn a_corrupt_current_database_is_refused_in_place_without_being_changed() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = wechat_platform::private_tempdir("store-corrupt-").unwrap();
         let path = database(temp.path(), 4);
         let mut bytes = fs::read(&path).unwrap();
         assert!(Family::read(&path).unwrap().settled(4).unwrap());
@@ -996,7 +1055,7 @@ mod tests {
 
     #[test]
     fn copying_again_first_removes_leftovers_even_when_admission_then_fails() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = wechat_platform::private_tempdir("store-leftovers-").unwrap();
         let path = database(temp.path(), 4);
         // Stopped before opening the original: only copies of an unchanged family.
         let stale = temp.path().join(format!("{SCRATCH}interrupted"));
@@ -1070,7 +1129,7 @@ mod tests {
 
     #[test]
     fn leftovers_of_an_interrupted_admission_are_removed_and_a_kept_copy_stays() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = wechat_platform::private_tempdir("store-interrupted-").unwrap();
         let path = database(temp.path(), 4);
         let stale = temp.path().join(format!("{SCRATCH}interrupted"));
         fs::create_dir_all(stale.join("original")).unwrap();
@@ -1218,6 +1277,33 @@ mod tests {
             normalize_uri_path(r"\\?\UNC\server\share\registry.sqlite", true),
             "file://server/share/registry.sqlite?immutable=1"
         );
+    }
+
+    #[test]
+    fn remembered_shm_tolerates_timestamp_flush_but_rejects_byte_tamper() {
+        use std::io::Write;
+        let temp = wechat_platform::private_tempdir("store-shm-digest-").unwrap();
+        let path = database(temp.path(), 4);
+        let shm = member_path(&path, "-shm").unwrap();
+        private(&shm, &[0x11; 32768]);
+
+        let mut cache = AdmissionCache::new();
+        remember(&mut cache, &path).unwrap();
+        let known = cache.get(&path).unwrap();
+        assert!(known.unchanged(&path).unwrap());
+
+        // Simulating a delayed OS flush that advances mtime/ctime with identical bytes.
+        let future = filetime::FileTime::from_unix_time(2_000_000_000, 0);
+        filetime::set_file_mtime(&shm, future).unwrap();
+        assert!(known.unchanged(&path).unwrap());
+
+        // Changing a single byte of -shm must still be detected immediately.
+        let mut f = fs::OpenOptions::new().write(true).open(&shm).unwrap();
+        f.write_all(&[0x22]).unwrap();
+        drop(f);
+        filetime::set_file_mtime(&shm, filetime::FileTime::from_unix_time(2_000_000_001, 0))
+            .unwrap();
+        assert!(!known.unchanged(&path).unwrap());
     }
 
     #[cfg(windows)]

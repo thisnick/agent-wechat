@@ -62,8 +62,9 @@ pub(crate) fn trim_events(db: &Connection) -> rusqlite::Result<usize> {
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
+    ops::{Deref, DerefMut},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, MutexGuard},
 };
 
 pub struct Lease(Vec<File>);
@@ -176,17 +177,138 @@ pub struct Account {
 /// The `registry.sqlite` schema version after every migration.
 pub const REGISTRY_SCHEMA_VERSION: i64 = 4;
 
+pub(crate) struct RegistryGuard<'a>(MutexGuard<'a, Option<Connection>>);
+impl Deref for RegistryGuard<'_> {
+    type Target = Connection;
+    fn deref(&self) -> &Connection {
+        self.0.as_ref().expect("registry connection checked open")
+    }
+}
+impl DerefMut for RegistryGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Connection {
+        self.0.as_mut().expect("registry connection checked open")
+    }
+}
+
 pub struct Store {
     pub root: PathBuf,
     pub server_id: String,
-    db: Mutex<Connection>,
+    db: Mutex<Option<Connection>>,
     admitted: Mutex<admission::AdmissionCache>,
     controls: Mutex<std::collections::BTreeMap<PathBuf, Connection>>,
     _lease: Arc<Lease>,
-    snapshot: Option<(String, Mutex<Connection>)>,
+    snapshot: Option<(String, Mutex<Option<Connection>>)>,
+}
+
+impl Drop for Store {
+    fn drop(&mut self) {
+        let _ = self.close();
+    }
 }
 
 impl Store {
+    pub(crate) fn registry(&self) -> Result<RegistryGuard<'_>> {
+        let guard = self
+            .db
+            .lock()
+            .map_err(|_| anyhow::anyhow!("registry lock poisoned"))?;
+        if guard.is_none() {
+            bail!("store is closed");
+        }
+        Ok(RegistryGuard(guard))
+    }
+
+    pub(crate) fn close_without_checkpoint(db: Connection) {
+        let _ = db.set_db_config(
+            rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
+            true,
+        );
+        let _ = db.close();
+    }
+
+    pub(crate) fn close_cached_control(
+        path: &Path,
+        db: Connection,
+        admitted: &mut admission::AdmissionCache,
+    ) -> rusqlite::Result<()> {
+        let unchanged = admitted
+            .get(path)
+            .and_then(|known| known.unchanged(path).ok())
+            .unwrap_or(false);
+        // Release held admission read handles before SQLite closes and unlinks
+        // `-wal`/`-shm` so Windows does not leave companions in DELETE_PENDING.
+        admitted.remove(path);
+        if !unchanged {
+            // The on-disk family changed or failed validation externally; close
+            // without checkpointing or unlinking `-wal`/`-shm` so admission can
+            // inspect the untouched files.
+            Self::close_without_checkpoint(db);
+            return Ok(());
+        }
+        let result = db.close().map_err(|(_, error)| error);
+        if wechat_platform::use_current_user_default_owner().is_err() {
+            let _ = admission::reclaim_companions(path);
+        }
+        result
+    }
+
+    /// Close all cached account `control.sqlite` connections and `registry.sqlite`,
+    /// latching the store closed so subsequent calls fail instead of reopening handles.
+    ///
+    /// Clean WAL-mode databases are checkpointed and their `-wal`/`-shm` companions
+    /// removed so the next startup opens in place without copy-validation. Any cached
+    /// control database whose on-disk family changed externally is closed with
+    /// `SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE` so its files stay untouched for admission.
+    /// Safe to call more than once.
+    pub fn close(&self) -> Result<()> {
+        let mut first_error: Option<anyhow::Error> = None;
+        let mut record = |error: anyhow::Error| {
+            if first_error.is_none() {
+                first_error = Some(error);
+            }
+        };
+        if let Some((_, snapshot)) = &self.snapshot {
+            let mut guard = snapshot
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(conn) = guard.take() {
+                if let Err((_, error)) = conn.close() {
+                    record(error.into());
+                }
+            }
+        }
+        let mut registry = self
+            .db
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut admitted = self
+            .admitted
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut controls = self
+            .controls
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let cached = std::mem::take(&mut *controls);
+        for (path, conn) in cached {
+            if let Err(error) = Self::close_cached_control(&path, conn, &mut admitted) {
+                record(error.into());
+            }
+        }
+        admitted.clear();
+        if let Some(conn) = registry.take() {
+            if let Err((_, error)) = conn.close() {
+                record(error.into());
+            } else if wechat_platform::use_current_user_default_owner().is_err() {
+                let _ = admission::reclaim_companions(&self.root.join("registry.sqlite"));
+            }
+        }
+        match first_error {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
+    }
+
     pub fn open(root: &Path) -> Result<Self> {
         Self::open_inner(root, true)
     }
@@ -221,7 +343,7 @@ impl Store {
         Ok(Self {
             root,
             server_id,
-            db: Mutex::new(db),
+            db: Mutex::new(Some(db)),
             admitted: Mutex::new(Default::default()),
             controls: Mutex::new(Default::default()),
             _lease: Arc::new(lease),
@@ -286,10 +408,7 @@ impl Store {
         Ok(())
     }
     pub fn accounts(&self) -> Result<Vec<Account>> {
-        let db = self
-            .db
-            .lock()
-            .map_err(|_| anyhow::anyhow!("registry lock poisoned"))?;
+        let db = self.registry()?;
         let mut q = db.prepare(
             "SELECT id,storage_mode,profile_path,schema_compatibility FROM accounts WHERE removed_at IS NULL ORDER BY id",
         )?;
@@ -385,10 +504,7 @@ impl Store {
         if fs::symlink_metadata(&target).is_ok() {
             bail!("account directory already exists; refusing overwrite");
         }
-        let mut db = self
-            .db
-            .lock()
-            .map_err(|_| anyhow::anyhow!("registry lock poisoned"))?;
+        let mut db = self.registry()?;
         let tx = db.transaction()?;
         let alias_collision: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM account_settings WHERE alias=?1)",

@@ -3204,28 +3204,33 @@ async fn serve(
     let router = wechat_api::router(core.clone(), &token);
     let local = axum::serve(listener, router.clone())
         .with_graceful_shutdown(shutdown(core.clone(), parent));
-    if let Some((socket, tls)) = network {
-        let handle = axum_server::Handle::new();
-        let stop_handle = handle.clone();
-        let stopping = core.clone();
-        let watcher = tokio::spawn(async move {
-            while !stopping.stopping.load(std::sync::atomic::Ordering::Acquire) {
-                tokio::time::sleep(Duration::from_millis(100)).await;
-            }
-            stop_handle.graceful_shutdown(Some(Duration::from_secs(30)));
-        });
-        let result = tokio::try_join!(
-            async { local.await },
-            axum_server::tls_rustls::from_tcp_rustls(socket, tls)?
+    let serve_result: Result<()> = async {
+        if let Some((socket, tls)) = network {
+            let handle = axum_server::Handle::new();
+            let stop_handle = handle.clone();
+            let stopping = core.clone();
+            let watcher = tokio::spawn(async move {
+                while !stopping.stopping.load(std::sync::atomic::Ordering::Acquire) {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+                stop_handle.graceful_shutdown(Some(Duration::from_secs(30)));
+            });
+            let tls_server = axum_server::tls_rustls::from_tcp_rustls(socket, tls)?
                 .handle(handle)
-                .serve(router.into_make_service())
-        );
-        watcher.abort();
-        core.shutdown();
-        result?;
-    } else {
-        local.await?;
+                .serve(router.into_make_service());
+            let result = tokio::try_join!(async { local.await }, tls_server);
+            watcher.abort();
+            result?;
+        } else {
+            local.await?;
+        }
+        Ok(())
     }
+    .await;
+    core.shutdown();
+    let close_result = store.close();
+    serve_result?;
+    close_result?;
     Ok(())
 }
 async fn wait_operation(r: &Remote, op: Value, wait: u64) -> Result<Value> {

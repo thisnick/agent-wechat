@@ -117,10 +117,7 @@ impl Store {
             expires_at,
             revoked: false,
         };
-        let db = self
-            .db
-            .lock()
-            .map_err(|_| anyhow::anyhow!("registry lock poisoned"))?;
+        let db = self.registry()?;
         db.execute(
             "INSERT INTO access_tokens VALUES(?1,?2,?3,?4,?5,?6,0)",
             params![
@@ -135,10 +132,7 @@ impl Store {
         Ok(token)
     }
     pub fn access_tokens(&self) -> Result<Vec<AccessToken>> {
-        let db = self
-            .db
-            .lock()
-            .map_err(|_| anyhow::anyhow!("registry lock poisoned"))?;
+        let db = self.registry()?;
         let mut q=db.prepare("SELECT id,name,digest,accounts_json,scopes_json,expires_at,revoked FROM access_tokens ORDER BY id")?;
         let rows = q.query_map([], |r| {
             let a: String = r.get(3)?;
@@ -156,10 +150,7 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
     pub fn revoke_token(&self, id: &str) -> Result<bool> {
-        let db = self
-            .db
-            .lock()
-            .map_err(|_| anyhow::anyhow!("registry lock poisoned"))?;
+        let db = self.registry()?;
         Ok(db.execute("UPDATE access_tokens SET revoked=1 WHERE id=?1", [id])? > 0)
     }
     pub fn account(&self, id: &str) -> Result<Account> {
@@ -193,10 +184,7 @@ impl Store {
     }
     pub fn keys_file(&self, id: &str) -> Result<Option<PathBuf>> {
         self.account(id)?;
-        let db = self
-            .db
-            .lock()
-            .map_err(|_| anyhow::anyhow!("registry lock poisoned"))?;
+        let db = self.registry()?;
         let mut stmt = db.prepare("SELECT keys_file FROM account_settings WHERE account_id=?1")?;
         let mut rows = stmt.query([id])?;
         Ok(rows
@@ -211,13 +199,19 @@ impl Store {
         if !m.is_file() || !wechat_platform::private_path(&path)? {
             bail!("keys file must be an owner-only regular file");
         }
-        let db = self
-            .db
-            .lock()
-            .map_err(|_| anyhow::anyhow!("registry lock poisoned"))?;
+        let db = self.registry()?;
         Self::require_registered(&db, id)?;
         db.execute("INSERT INTO account_settings(account_id,keys_file) VALUES(?1,?2) ON CONFLICT(account_id) DO UPDATE SET keys_file=excluded.keys_file",params![id,path.to_str().context("keys path must be UTF-8")?])?;
         Ok(())
+    }
+    pub(crate) fn is_fatal_control_error(error: &anyhow::Error) -> bool {
+        error.chain().any(|cause| {
+            cause.is::<std::io::Error>()
+                || matches!(
+                    cause.downcast_ref::<rusqlite::Error>(),
+                    Some(err) if !matches!(err, rusqlite::Error::QueryReturnedNoRows)
+                )
+        })
     }
     pub(crate) fn control<T>(
         &self,
@@ -226,17 +220,15 @@ impl Store {
     ) -> Result<T> {
         if let Some((account, db)) = &self.snapshot {
             anyhow::ensure!(account == id, "read snapshot account mismatch");
-            let mut db = db
+            let mut guard = db
                 .lock()
                 .map_err(|_| anyhow::anyhow!("read snapshot unavailable"))?;
-            return f(&mut db);
+            let db = guard.as_mut().context("store is closed")?;
+            return f(db);
         }
         self.account(id)?;
         // Serialize sidecar operations through the store lock as well as SQLite.
-        let guard = self
-            .db
-            .lock()
-            .map_err(|_| anyhow::anyhow!("registry lock poisoned"))?;
+        let guard = self.registry()?;
         // Recheck after taking the registry lock: a removal may have raced admission.
         Self::require_registered(&guard, id)?;
         let path = self.account_dir(id)?.join("agent/control.sqlite");
@@ -252,30 +244,32 @@ impl Store {
             .controls
             .lock()
             .map_err(|_| anyhow::anyhow!("control connection cache lock poisoned"))?;
-        let unchanged = match admitted.get(&path) {
-            Some(known) => known.unchanged(&path).unwrap_or(false),
-            None => false,
-        };
+        let unchanged = admitted
+            .get(&path)
+            .and_then(|known| known.unchanged(&path).ok())
+            .unwrap_or(false);
         let cached = if unchanged {
             controls.remove(&path)
         } else {
+            admitted.remove(&path);
             if let Some(stale) = controls.remove(&path) {
-                // The on-disk family changed or failed validation externally; close
-                // the stale handle without checkpointing or unlinking `-wal`/`-shm`
-                // so admission can inspect the untouched files.
-                let _ = stale.set_db_config(
-                    rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
-                    true,
-                );
-                let _ = stale.close();
+                Self::close_without_checkpoint(stale);
             }
             None
         };
         let mut db = match cached {
             Some(mut db) => {
-                let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
-                if version != ACCOUNT_SCHEMA_VERSION {
-                    Self::prepare_account(&mut db)?;
+                let prepared = (|| -> Result<()> {
+                    let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+                    if version != ACCOUNT_SCHEMA_VERSION {
+                        Self::prepare_account(&mut db)?;
+                    }
+                    Ok(())
+                })();
+                if let Err(error) = prepared {
+                    admitted.remove(&path);
+                    Self::close_without_checkpoint(db);
+                    return Err(error);
                 }
                 db
             }
@@ -290,19 +284,37 @@ impl Store {
             }
         };
         let result = f(&mut db);
-        if result.is_ok() {
-            if let Err(error) = crate::admission::remember(&mut admitted, &path) {
-                let _ = db.close();
-                return Err(error);
-            }
+        let keep = match &result {
+            Ok(_) => true,
+            Err(error) => db.is_autocommit() && !Self::is_fatal_control_error(error),
+        };
+        if keep {
+            // Evict before `admission::remember` so the evicted account's admission
+            // snapshot is still present for `Family::unchanged` verification.
             if controls.len() >= 64 && !controls.contains_key(&path) {
-                if let Some((_, evicted)) = controls.pop_first() {
-                    let _ = evicted.close();
+                if let Some((evicted_path, evicted)) = controls.pop_first() {
+                    let _ = Self::close_cached_control(&evicted_path, evicted, &mut admitted);
                 }
+            }
+            if let Err(error) = crate::admission::remember(&mut admitted, &path) {
+                // On-disk family may have changed or vanished during the call; avoid
+                // checkpointing or unlinking companions before closing.
+                admitted.remove(&path);
+                Self::close_without_checkpoint(db);
+                if result.is_ok() {
+                    return Err(error);
+                }
+                return result;
             }
             controls.insert(path, db);
         } else {
-            let _ = db.close();
+            admitted.remove(&path);
+            // A SQLite/I/O error or open transaction may indicate corruption or
+            // mid-call tampering; avoid checkpointing or unlinking companions.
+            Self::close_without_checkpoint(db);
+            if wechat_platform::use_current_user_default_owner().is_err() {
+                let _ = crate::admission::reclaim_companions(&path);
+            }
         }
         result
     }

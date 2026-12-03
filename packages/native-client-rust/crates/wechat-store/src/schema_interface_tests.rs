@@ -153,7 +153,7 @@ fn listings() -> Vec<(&'static str, String)> {
     store.create_account("schema").unwrap();
     let mut account = store.control("schema", |db| Ok(schema_rows(db))).unwrap();
     account.extend(migration_rows("account"));
-    let mut registry = schema_rows(&store.db.lock().unwrap());
+    let mut registry = schema_rows(&store.registry().unwrap());
     registry.extend(migration_rows("registry"));
     vec![
         (

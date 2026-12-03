@@ -1,3 +1,4 @@
+#[cfg(unix)]
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::{fs, path::Path};
 use wechat_store::{
@@ -25,6 +26,7 @@ fn import_export_preserve_opaque_bytes_metadata_wal_and_safe_links() {
     let t = tempfile::tempdir().unwrap();
     let source = t.path().join("source");
     fixture(&source);
+    #[cfg(unix)]
     symlink("unknown.bin", source.join(".xwechat/link")).unwrap();
     let before = inventory(&source).unwrap();
     let store = Store::open(&t.path().join("data")).unwrap();
@@ -57,7 +59,10 @@ fn direct_attach_preserves_source_and_persists_binding_without_copy() {
     drop(store);
     let store = Store::open(&root).unwrap();
     assert_eq!(store.server_id, id);
-    assert_eq!(store.accounts().unwrap()[0].profile_path, source);
+    assert_eq!(
+        store.accounts().unwrap()[0].profile_path,
+        fs::canonicalize(&source).unwrap()
+    );
 }
 #[test]
 fn ownership_conflicts_and_shared_profile_leases_are_detected() {
@@ -93,12 +98,15 @@ fn escaping_links_special_files_and_duplicate_accounts_fail_without_publishing()
     let t = tempfile::tempdir().unwrap();
     let source = t.path().join("source");
     fixture(&source);
-    symlink("../../outside", source.join(".xwechat/escape")).unwrap();
     let store = Store::open(&t.path().join("data")).unwrap();
-    assert!(store.import("unsafe", &source, true).is_err());
-    assert!(store.accounts().unwrap().is_empty());
-    assert!(!store.root.join("accounts/unsafe").exists());
-    fs::remove_file(source.join(".xwechat/escape")).unwrap();
+    #[cfg(unix)]
+    {
+        symlink("../../outside", source.join(".xwechat/escape")).unwrap();
+        assert!(store.import("unsafe", &source, true).is_err());
+        assert!(store.accounts().unwrap().is_empty());
+        assert!(!store.root.join("accounts/unsafe").exists());
+        fs::remove_file(source.join(".xwechat/escape")).unwrap();
+    }
     store.attach("first", &source, true).unwrap();
     assert!(store.attach("second", &source, true).is_err());
     assert!(store.attach("../escape", &source, true).is_err());
@@ -120,6 +128,7 @@ fn newer_or_unrecognized_sidecar_schema_is_preserved() {
         assert_eq!(fs::read(&path).unwrap(), bytes);
     }
 }
+#[cfg(unix)]
 #[test]
 fn symlink_registry_and_world_readable_data_root_are_rejected() {
     let t = tempfile::tempdir().unwrap();
@@ -151,13 +160,18 @@ fn zero_version_does_not_authorize_replacing_a_foreign_schema() {
     let root = t.path().join("data");
     wechat_store::private_dir(&root).unwrap();
     let path = root.join("registry.sqlite");
+    wechat_platform::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&path)
+        .unwrap();
     let db = rusqlite::Connection::open(&path).unwrap();
     db.execute_batch(
         "CREATE TABLE preserve_me(value TEXT); INSERT INTO preserve_me VALUES('synthetic');",
     )
     .unwrap();
     drop(db);
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
     let before = fs::read(&path).unwrap();
     let error = Store::open(&root).err().unwrap();
     assert!(error.to_string().contains("unrecognized registry schema"));
