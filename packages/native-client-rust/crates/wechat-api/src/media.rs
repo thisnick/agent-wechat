@@ -1,5 +1,6 @@
 //! Bounded owned uploads and account-scoped media jobs and bytes.
 use super::*;
+use crate::actions::started;
 use axum::extract::Multipart;
 use wechat_core::{MediaSendRequest, MediaTransferRequest, MAX_SOURCE_BYTES};
 use wechat_error::codes;
@@ -55,6 +56,7 @@ pub(super) fn routes() -> Router<App> {
             "/v1/accounts/{a}/uploads/{id}",
             axum::routing::delete(release_upload),
         )
+        .api_route("/v1/accounts/{a}/messages/{id}/image", get(image))
         .api_route("/v1/accounts/{a}/messages/{id}/media", get(assets))
         .api_route(
             "/v1/accounts/{a}/media/lookup",
@@ -99,11 +101,7 @@ async fn repair_writeback(
             "invalid_media_repair_limit",
         ));
     }
-    let operation = app.core.repair_media_writeback_operation(&a, input.limit)?;
-    Ok((
-        StatusCode::ACCEPTED,
-        Json(serde_json::to_value(operation).map_err(anyhow::Error::from)?),
-    ))
+    started(app.core.media(&a).repair_writeback(input.limit)?)
 }
 async fn upload(
     State(app): State<App>,
@@ -112,7 +110,8 @@ async fn upload(
     mut form: Multipart,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     c.require(Some(&a), "send")?;
-    app.core.store.account(&a)?;
+    let media = app.core.media(&a);
+    media.check_account()?;
     let mut file: Option<wechat_store::OwnedMediaSource> = None;
     while let Some(mut field) = form
         .next_field()
@@ -121,10 +120,7 @@ async fn upload(
     {
         if file.is_some() || field.name() != Some("file") {
             if let Some(stored) = file.take() {
-                let core = app.core.clone();
-                let account = a.clone();
-                let id: String = stored.id;
-                let _ = work(move || core.store.delete_media_source(&account, &id)).await;
+                let _ = media.discard_upload(&stored.id).await;
             }
             return Err(ApiError(StatusCode::BAD_REQUEST, "invalid_upload"));
         }
@@ -135,16 +131,12 @@ async fn upload(
             .to_owned();
         // The body is encrypted to disk as it arrives; it is never buffered whole.
         let (sender, chunks) = tokio::sync::mpsc::channel(4);
-        let core = app.core.clone();
-        let account = a.clone();
-        let store = work(move || {
-            let mut reader = ChunkReader {
-                chunks,
-                current: axum::body::Bytes::new(),
-                ended: false,
-            };
-            core.upload_source_stream(&account, &name, &mime, &mut reader)
-        });
+        let reader = ChunkReader {
+            chunks,
+            current: axum::body::Bytes::new(),
+            ended: false,
+        };
+        let store = media.upload(&name, &mime, reader);
         let pump = async move {
             let mut total = 0usize;
             loop {
@@ -179,9 +171,7 @@ async fn upload(
         if let Err(error) = pumped {
             // The writer saw the failure too; never keep a stored body anyway.
             if let Ok(source) = stored {
-                let core = app.core.clone();
-                let account = a.clone();
-                let _ = work(move || core.store.delete_media_source(&account, &source.id)).await;
+                let _ = media.discard_upload(&source.id).await;
             }
             return Err(error);
         }
@@ -202,8 +192,52 @@ async fn release_upload(
     Path((a, id)): Path<(String, String)>,
 ) -> ApiResult<Json<crate::contracts::NativeUploadRelease>> {
     c.require(Some(&a), "send")?;
-    let released = work(move || app.core.release_upload(&a, &id)).await?;
+    let released = app.core.media(&a).release_upload(&id).await?;
     Ok(Json(crate::contracts::NativeUploadRelease { released }))
+}
+/// Options for fetching a saved image.
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct MediaQuery {
+    /// `best` (the default), `original`, `standard` or `thumbnail`.
+    quality: Option<String>,
+}
+async fn image(
+    State(app): State<App>,
+    Extension(c): Extension<Claims>,
+    Path((a, id)): Path<(String, String)>,
+    Query(q): Query<MediaQuery>,
+) -> ApiResult<Response> {
+    c.require(Some(&a), "media")?;
+    let quality = match q.quality.as_deref().unwrap_or("best") {
+        "best" => wechat_profile::ImageQuality::Best,
+        "original" => wechat_profile::ImageQuality::Original,
+        "standard" => wechat_profile::ImageQuality::Standard,
+        "thumbnail" => wechat_profile::ImageQuality::Thumbnail,
+        _ => return Err(ApiError(StatusCode::BAD_REQUEST, "invalid_quality")),
+    };
+    let media = app
+        .core
+        .media(&a)
+        .image(&id, quality)
+        .await
+        .map_err(ApiError::from)?;
+    Ok((
+        [
+            ("content-type", media.media.media_type),
+            ("cache-control", "private, no-store".into()),
+            (
+                "x-wechat-image-quality",
+                serde_json::to_value(media.quality)
+                    .map_err(anyhow::Error::from)?
+                    .as_str()
+                    .unwrap_or("unknown")
+                    .to_string(),
+            ),
+        ],
+        media.media.bytes,
+    )
+        .into_response())
 }
 async fn assets(
     State(app): State<App>,
@@ -211,7 +245,7 @@ async fn assets(
     Path((a, id)): Path<(String, String)>,
 ) -> ApiResult<Json<Value>> {
     c.require(Some(&a), "media")?;
-    let mut rows = app.core.media_assets_concurrent(&a, vec![id]).await?;
+    let mut rows = app.core.media(&a).assets(vec![id]).await?;
     let assets = rows.pop().context(codes::MEDIA_RESULT_MISSING)?.1?;
     Ok(Json(json!({"items": assets})))
 }
@@ -232,10 +266,7 @@ async fn assets_batch(
     {
         return Err(ApiError(StatusCode::BAD_REQUEST, "invalid_request"));
     }
-    let rows = app
-        .core
-        .media_assets_concurrent(&a, input.message_ids)
-        .await?;
+    let rows = app.core.media(&a).assets(input.message_ids).await?;
     let items = rows
         .into_iter()
         .map(|(message_id, result)| match result {
@@ -271,12 +302,7 @@ async fn transfer(
             "message_identity_mismatch",
         ));
     }
-    let guard = app.core.lock_account(&a).await?;
-    let job = work(move || {
-        let _guard = guard;
-        app.core.start_media_transfer(&a, input)
-    })
-    .await?;
+    let job = app.core.media(&a).transfer(input).await?;
     Ok((
         StatusCode::ACCEPTED,
         Json(serde_json::to_value(job).map_err(anyhow::Error::from)?),
@@ -289,10 +315,7 @@ async fn item_assets(
     Path((a, id, item)): Path<(String, String, String)>,
 ) -> ApiResult<Json<contracts::NativeMediaAssets>> {
     c.require(Some(&a), "media")?;
-    let items = app
-        .core
-        .chat_history_item_assets_locked(&a, &id, &item)
-        .await?;
+    let items = app.core.media(&a).item_assets(&id, &item).await?;
     Ok(Json(contracts::NativeMediaAssets { items }))
 }
 async fn item_transfer(
@@ -308,12 +331,7 @@ async fn item_transfer(
             "message_identity_mismatch",
         ));
     }
-    let guard = app.core.lock_account(&a).await?;
-    let job = work(move || {
-        let _guard = guard;
-        app.core.start_chat_history_item_transfer(&a, &item, input)
-    })
-    .await?;
+    let job = app.core.media(&a).item_transfer(&item, input).await?;
     Ok((StatusCode::ACCEPTED, Json(job)))
 }
 async fn asset(
@@ -325,7 +343,8 @@ async fn asset(
     Ok(Json(
         serde_json::to_value(
             app.core
-                .read(&a.clone(), move |core| core.media_asset(&a, &id))
+                .media(&a)
+                .asset(&id)
                 .await
                 .map_err(ApiError::from)?,
         )
@@ -339,7 +358,8 @@ async fn job(
 ) -> ApiResult<Json<Value>> {
     c.require(Some(&a), "media")
         .or_else(|_| c.require(Some(&a), "send"))?;
-    let job = app.core.media_job(&a, &id)?;
+    let media = app.core.media(&a);
+    let job = media.job(&id)?;
     c.require(
         Some(&a),
         if matches!(
@@ -362,7 +382,8 @@ async fn cancel_job(
 ) -> ApiResult<Json<Value>> {
     c.require(Some(&a), "media")
         .or_else(|_| c.require(Some(&a), "send"))?;
-    let job = app.core.media_job(&a, &id)?;
+    let media = app.core.media(&a);
+    let job = media.job(&id)?;
     c.require(
         Some(&a),
         if matches!(
@@ -375,7 +396,7 @@ async fn cancel_job(
         },
     )?;
     Ok(Json(
-        serde_json::to_value(app.core.cancel_media_job(&a, &id)?).map_err(anyhow::Error::from)?,
+        serde_json::to_value(media.cancel_job(&id)?).map_err(anyhow::Error::from)?,
     ))
 }
 async fn retry_job(
@@ -386,7 +407,8 @@ async fn retry_job(
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     c.require(Some(&a), "media")
         .or_else(|_| c.require(Some(&a), "send"))?;
-    let job = app.core.media_job(&a, &id)?;
+    let media = app.core.media(&a);
+    let job = media.job(&id)?;
     c.require(
         Some(&a),
         if matches!(
@@ -407,7 +429,7 @@ async fn retry_job(
             "completed_upload_retry_route_required",
         ));
     }
-    let retried = app.core.retry_media_job(&a, &id)?;
+    let retried = media.retry_job(&id)?;
     Ok((
         StatusCode::ACCEPTED,
         Json(serde_json::to_value(retried).map_err(anyhow::Error::from)?),
@@ -426,10 +448,7 @@ async fn retry_completed_upload(
             "completed_upload_retry_opt_in_required",
         ));
     }
-    let retried = app
-        .core
-        .retry_media_job_reuse_completed_upload(&a, &id)
-        .await?;
+    let retried = app.core.media(&a).retry_completed_upload(&id).await?;
     Ok((
         StatusCode::ACCEPTED,
         Json(serde_json::to_value(retried).map_err(anyhow::Error::from)?),
@@ -447,7 +466,8 @@ async fn content(
         // A still preview is decoded when asked for and is small.
         let (media, timing) = app
             .core
-            .read_timed(&a.clone(), move |core| core.media_preview_content(&a, &id))
+            .media(&a)
+            .preview(&id)
             .await
             .map_err(ApiError::from)?;
         return Ok(timed_response(content_response(media, &headers)?, timing));
@@ -455,9 +475,8 @@ async fn content(
     let wanted = ContentRequest::new(&headers);
     let (media, timing) = app
         .core
-        .read_timed(&a.clone(), move |core| {
-            core.media_content_stream(&a, &id, |total, sha256| wanted.range(total, sha256))
-        })
+        .media(&a)
+        .content(&id, move |total, sha256| wanted.range(total, sha256))
         .await
         .map_err(ApiError::from)?;
     Ok(timed_response(stream_response(media, &headers)?, timing))
@@ -763,140 +782,5 @@ pub(super) async fn send(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use http_body_util::BodyExt;
-    #[test]
-    fn upload_body_ends_only_at_the_end_marker() {
-        use std::io::Read;
-        let reader = |pieces: Vec<UploadPiece>| {
-            let (sender, chunks) = tokio::sync::mpsc::channel(pieces.len().max(1));
-            for piece in pieces {
-                sender.try_send(piece).unwrap();
-            }
-            ChunkReader {
-                chunks,
-                current: axum::body::Bytes::new(),
-                ended: false,
-            }
-        };
-        let mut body = Vec::new();
-        reader(vec![
-            Ok(Some(axum::body::Bytes::from_static(b"GIF"))),
-            Ok(Some(axum::body::Bytes::from_static(b"89a"))),
-            Ok(None),
-        ])
-        .read_to_end(&mut body)
-        .unwrap();
-        assert_eq!(body, b"GIF89a");
-        // A request dropped mid-body closes the channel without the marker.
-        let error = reader(vec![Ok(Some(axum::body::Bytes::from_static(b"GIF")))])
-            .read_to_end(&mut Vec::new())
-            .expect_err("a truncated body must not read as complete");
-        assert_eq!(error.to_string(), "upload_interrupted");
-    }
-    #[test]
-    fn completed_upload_reuse_requires_the_named_boolean_opt_in() {
-        use contracts::NativeMediaJobRetryRequest;
-        let default: NativeMediaJobRetryRequest = serde_json::from_value(json!({})).unwrap();
-        assert_eq!(default.reuse_completed_upload, None);
-        let requested: NativeMediaJobRetryRequest =
-            serde_json::from_value(json!({"reuseCompletedUpload":true})).unwrap();
-        assert_eq!(requested.reuse_completed_upload, Some(true));
-        for invalid in [
-            json!({"reuseCompletedUpload":"true"}),
-            json!({"resume":true}),
-            json!({"reuseCompletedUpload":true,"skipReadback":true}),
-        ] {
-            assert!(serde_json::from_value::<NativeMediaJobRetryRequest>(invalid).is_err());
-        }
-    }
-    #[tokio::test]
-    async fn range_body_reuses_the_verified_allocation() {
-        let bytes = vec![1, 2, 3, 4, 5];
-        let address = bytes.as_ptr() as usize;
-        let media = wechat_core::media_types::MediaContent {
-            bytes,
-            content_type: "application/octet-stream".into(),
-            sha256: "a".repeat(64),
-            filename: None,
-            source_sha256: None,
-        };
-        let mut headers = HeaderMap::new();
-        headers.insert("range", "bytes=1-3".parse().unwrap());
-        let response = content_response(media, &headers).unwrap();
-        assert_eq!(response.headers()["content-length"], "3");
-        let bytes = response.into_body().collect().await.unwrap().to_bytes();
-        assert_eq!(bytes.as_ref(), &[2, 3, 4]);
-        assert_eq!(bytes.as_ptr() as usize, address + 1);
-    }
-    #[test]
-    fn upload_chunk_limit_accepts_exact_maximum_and_rejects_overflow_without_allocation() {
-        assert!(validate_upload_chunk(MAX_SOURCE_BYTES - 1, 1).is_ok());
-        assert!(validate_upload_chunk(MAX_SOURCE_BYTES, 0).is_ok());
-        for (current, next) in [
-            (MAX_SOURCE_BYTES, 1),
-            (0, MAX_SOURCE_BYTES + 1),
-            (usize::MAX, 1),
-        ] {
-            assert_eq!(
-                validate_upload_chunk(current, next).unwrap_err().0,
-                StatusCode::PAYLOAD_TOO_LARGE
-            );
-        }
-    }
-    #[tokio::test]
-    async fn preview_response_binds_source_hash_and_ranges_to_preview_bytes() {
-        let source = "a".repeat(64);
-        let preview_hash = "b".repeat(64);
-        let make = || wechat_core::media_types::MediaContent {
-            bytes: vec![1, 2, 3, 4],
-            content_type: "image/jpeg".into(),
-            sha256: preview_hash.clone(),
-            filename: Some("synthetic.still.jpg".into()),
-            source_sha256: Some(source.clone()),
-        };
-        let mut headers = HeaderMap::new();
-        headers.insert("range", "bytes=1-2".parse().unwrap());
-        let response = content_response(make(), &headers).unwrap();
-        assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
-        assert_eq!(response.headers()["content-range"], "bytes 1-2/4");
-        assert_eq!(response.headers()["x-source-sha256"], source);
-        assert_eq!(response.headers()["etag"], format!("\"{preview_hash}\""));
-        assert_eq!(
-            response
-                .into_body()
-                .collect()
-                .await
-                .unwrap()
-                .to_bytes()
-                .as_ref(),
-            &[2, 3]
-        );
-        headers.insert(
-            "if-none-match",
-            format!("\"{preview_hash}\"").parse().unwrap(),
-        );
-        let response = content_response(make(), &headers).unwrap();
-        assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
-        assert_eq!(response.headers()["x-source-sha256"], source);
-    }
-    #[test]
-    fn ranges_are_single_bounded_and_support_suffixes() {
-        assert_eq!(byte_range("bytes=2-5", 10), Some((2, 5)));
-        assert_eq!(byte_range("bytes=2-50", 10), Some((2, 9)));
-        assert_eq!(byte_range("bytes=7-", 10), Some((7, 9)));
-        assert_eq!(byte_range("bytes=-3", 10), Some((7, 9)));
-        for bad in [
-            "bytes=10-",
-            "bytes=3-1",
-            "bytes=-0",
-            "bytes=1-2,4-5",
-            "bytes=184467440737095516160-",
-            "invalid",
-        ] {
-            assert_eq!(byte_range(bad, 10), None);
-        }
-        assert_eq!(byte_range("bytes=0-", 0), None);
-    }
-}
+#[path = "media_tests.rs"]
+mod tests;

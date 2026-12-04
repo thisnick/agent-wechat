@@ -517,7 +517,7 @@ fn public_job(account: &str, row: &MediaJobRecord) -> MediaJob {
     }
 }
 impl Core {
-    pub fn upload_source(
+    pub(crate) fn upload_source(
         &self,
         account: &str,
         name: &str,
@@ -529,7 +529,7 @@ impl Core {
     /// Store an upload read from `input`, encrypting it as it arrives so the
     /// whole file is never held in memory. An empty input or one longer than the
     /// upload limit fails with `source_size_limit` and stores nothing.
-    pub fn upload_source_stream(
+    pub(crate) fn upload_source_stream(
         &self,
         account: &str,
         name: &str,
@@ -649,7 +649,7 @@ impl Core {
         );
         Ok((meta, bytes))
     }
-    pub fn media_asset(&self, account: &str, id: &str) -> Result<MediaAsset> {
+    pub(crate) fn media_asset(&self, account: &str, id: &str) -> Result<MediaAsset> {
         let row = self.store.media_asset(account, id)?;
         self.authorize_media_record(account, &row)?;
         let mut asset: MediaAsset = serde_json::from_value(row.metadata.clone())?;
@@ -730,7 +730,7 @@ impl Core {
             source_sha256: None,
         })
     }
-    pub fn media_preview_content(&self, account: &str, id: &str) -> Result<MediaContent> {
+    pub(crate) fn media_preview_content(&self, account: &str, id: &str) -> Result<MediaContent> {
         // The preview is decoded from the verified source each time; no copy of
         // it is stored.
         let original = self.media_content(account, id)?;
@@ -771,10 +771,10 @@ impl Core {
             source_sha256: Some(original.sha256),
         })
     }
-    pub fn media_job(&self, account: &str, id: &str) -> Result<MediaJob> {
+    pub(crate) fn media_job(&self, account: &str, id: &str) -> Result<MediaJob> {
         Ok(public_job(account, &self.store.media_job(account, id)?))
     }
-    pub fn media_job_by_key(&self, account: &str, key: &str) -> Result<MediaJob> {
+    pub(crate) fn media_job_by_key(&self, account: &str, key: &str) -> Result<MediaJob> {
         Ok(public_job(
             account,
             &self
@@ -782,16 +782,16 @@ impl Core {
                 .media_job_by_key(account, &format!("send:{key}"))?,
         ))
     }
-    pub fn cancel_media_job(&self, account: &str, id: &str) -> Result<MediaJob> {
+    pub(crate) fn cancel_media_job(&self, account: &str, id: &str) -> Result<MediaJob> {
         let row = self.store.cancel_media_job(account, id)?;
         Ok(public_job(account, &row))
     }
-    pub fn retry_media_job(self: &Arc<Self>, account: &str, id: &str) -> Result<MediaJob> {
+    pub(crate) fn retry_media_job(self: &Arc<Self>, account: &str, id: &str) -> Result<MediaJob> {
         let row = self.store.retry_media_job(account, id)?;
         self.spawn_media_worker(account, id);
         Ok(public_job(account, &row))
     }
-    pub async fn retry_media_job_reuse_completed_upload(
+    pub(crate) async fn retry_media_job_reuse_completed_upload(
         self: &Arc<Self>,
         account: &str,
         id: &str,
@@ -910,7 +910,7 @@ impl Core {
         });
     }
     /// Read already indexed media on consistent snapshots; only missing indexing uses the writer.
-    pub async fn media_assets_concurrent(
+    pub(crate) async fn media_assets_concurrent(
         self: &Arc<Self>,
         account: &str,
         ids: Vec<String>,
@@ -1132,7 +1132,7 @@ impl Core {
             DownloadPlan::Channels { .. }
         ))
     }
-    pub fn start_media_transfer(
+    pub(crate) fn start_media_transfer(
         self: &Arc<Self>,
         account: &str,
         request: MediaTransferRequest,
@@ -1659,21 +1659,6 @@ impl Core {
         // Push can replace the cookie while CDN I/O is in progress. Never save
         // the pre-transfer AccountState over that newly accepted state.
         self.account_state(account)
-    }
-    fn complete_file_cdn_upload(
-        &self,
-        account: &str,
-        id: &str,
-        plan: &mut SendPlan,
-        uploaded: UploadedMedia,
-        fence: Option<&MediaAuthorizationFence>,
-    ) -> Result<Option<wechat_protocol::AccountState>> {
-        // Completion metadata survives a late cancellation or authorization fence.
-        plan.uploaded_file = Some(uploaded);
-        self.save_send_plan(account, id, plan)?;
-        fence
-            .map(|fence| self.resume_media_state(account, id, fence))
-            .transpose()
     }
     fn fail_media_job(&self, account: &str, id: &str, code: &str) -> Result<()> {
         let mut row = self.store.media_job(account, id)?;
@@ -2674,7 +2659,9 @@ impl Core {
                 modern_file,
                 &mut state,
             )?,
-            MediaKind::Image => self.upload_send_image(job, &mut plan, &*cdn)?,
+            MediaKind::Image => {
+                self.upload_send_image(job, permit.as_deref_mut(), &mut plan, &*cdn, &mut state)?
+            }
             MediaKind::Video => {
                 self.upload_send_video(job, permit.as_deref_mut(), &mut plan, &*cdn, &mut state)?
             }
@@ -4363,7 +4350,7 @@ mod tests {
             .unwrap();
         assert!(core.store.claim_media_job("one", id).unwrap());
     }
-    fn saved_plan(core: &Core, id: &str) -> SendPlan {
+    pub(super) fn saved_plan(core: &Core, id: &str) -> SendPlan {
         let row = core.store.media_job("one", id).unwrap();
         serde_json::from_slice(
             &core

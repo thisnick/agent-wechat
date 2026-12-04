@@ -1054,4 +1054,6 @@ async fn read_media(
 }
 
 #[cfg(test)]
+mod entry_tests;
+#[cfg(test)]
 mod socket_tests;

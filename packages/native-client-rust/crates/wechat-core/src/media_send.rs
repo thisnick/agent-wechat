@@ -320,12 +320,32 @@ impl Core {
         Ok(())
     }
 
+    /// Save a completed file upload's receipt, then recheck authorization if
+    /// the upload took a fence, returning the current account state.
+    pub(super) fn complete_file_cdn_upload(
+        &self,
+        account: &str,
+        id: &str,
+        plan: &mut SendPlan,
+        uploaded: UploadedMedia,
+        fence: Option<&MediaAuthorizationFence>,
+    ) -> Result<Option<wechat_protocol::AccountState>> {
+        // Completion metadata survives a late cancellation or authorization fence.
+        plan.uploaded_file = Some(uploaded);
+        self.save_send_plan(account, id, plan)?;
+        fence
+            .map(|fence| self.resume_media_state(account, id, fence))
+            .transpose()
+    }
+
     /// Prepare and upload an image's variants, unless an earlier run uploaded them.
     pub(super) fn upload_send_image(
         &self,
         job: SendUpload<'_>,
+        permit: Option<&mut MediaAccountPermit>,
         plan: &mut SendPlan,
         cdn: &dyn crate::upstream::media::MediaTransport,
+        state: &mut wechat_protocol::AccountState,
     ) -> Result<()> {
         let SendUpload {
             account,
@@ -386,10 +406,15 @@ impl Core {
             row.data["result"]["imagePreparation"] = preparation;
             self.store.save_media_job(account, &row)?;
             self.phase_media(account, id, "uploading")?;
-            let uploaded = cdn.upload_image(&prepared, &callback)?;
+            let fence = self.media_authorization_fence(account)?;
+            let uploaded = cdn_transfer(permit, self, account, || {
+                cdn.upload_image(&prepared, &callback)
+            })?;
             plan.uploaded_image = Some(ImageUploadReceipt::new(uploaded, quality)?);
             plan.image_variant_sizing = sizing;
+            // Retain accepted CDN objects before a late cancellation or logout check.
             self.save_send_plan(account, id, plan)?;
+            *state = self.resume_media_state(account, id, &fence)?;
         }
         Ok(())
     }
@@ -564,7 +589,11 @@ impl Core {
         let mut verified = vec![];
         if let Some(receipt) = &plan.uploaded_image {
             for variant in receipt.variants_for_verification() {
-                let downloaded = cdn.download(&variant.descriptor, &callback)?;
+                let fence = self.media_authorization_fence(account)?;
+                let downloaded = cdn_transfer(permit.as_deref_mut(), self, account, || {
+                    cdn.download(&variant.descriptor, &callback)
+                })?;
+                *state = self.resume_media_state(account, id, &fence)?;
                 ensure!(
                     downloaded.sha256 == variant.sha256,
                     codes::MEDIA_INTEGRITY_FAILED
@@ -658,3 +687,7 @@ impl Core {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "media_send_tests.rs"]
+mod tests;

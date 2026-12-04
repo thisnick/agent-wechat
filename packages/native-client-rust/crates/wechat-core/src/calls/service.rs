@@ -28,6 +28,9 @@ use wechat_calls::audio::AudioFormat;
 mod ingress;
 #[path = "service/output.rs"]
 mod output;
+#[cfg(test)]
+#[path = "service/test_entries.rs"]
+mod test_entries;
 #[path = "service/ticket.rs"]
 mod ticket;
 
@@ -774,7 +777,7 @@ impl CallService {
     }
     /// Stop admission, then give the existing native actor one opportunity to
     /// finish its known call. This never reconstructs or resends an operation.
-    pub async fn shutdown(&self) {
+    pub(crate) async fn shutdown(&self) {
         if self
             .shutdown_state
             .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire)
@@ -837,7 +840,7 @@ impl CallService {
         self.shutdown_state.store(2, Ordering::Release);
         self.shutdown_done.notify_waiters();
     }
-    pub fn new(backend: Arc<dyn CallBackend>) -> Self {
+    pub(crate) fn new(backend: Arc<dyn CallBackend>) -> Self {
         let (incoming_preparations, preparations) = mpsc::channel(1);
         let (incoming_cancellations, cancellations) = mpsc::channel(8);
         Self {
@@ -860,7 +863,7 @@ impl CallService {
     /// Install an unresolved operational journal record before serving clients.
     /// No owner, direction, room context or terminal result is fabricated. The
     /// account barrier remains until a separately verified recovery resolves it.
-    pub fn recover_unknown(&self, account_id: &str, public_call_id: &str) -> Result<()> {
+    pub(crate) fn recover_unknown(&self, account_id: &str, public_call_id: &str) -> Result<()> {
         if [account_id, public_call_id].into_iter().any(|value| {
             value.is_empty() || value.len() > 200 || value.chars().any(char::is_control)
         }) {
@@ -1316,15 +1319,6 @@ impl CallService {
         let s = self.lock()?;
         Ok(self.snapshot(&s, account, None))
     }
-    pub async fn connect(
-        self: &Arc<Self>,
-        account: &str,
-        principal: &str,
-        can_control: bool,
-    ) -> Result<ControlConnection> {
-        self.connect_with_protocol(account, principal, can_control, CALL_PROTOCOL_VERSION)
-            .await
-    }
     /// Open a control connection announcing the negotiated call protocol version.
     pub async fn connect_with_protocol(
         self: &Arc<Self>,
@@ -1424,19 +1418,7 @@ impl CallService {
             self.drop_client(s, &id);
         }
     }
-    /// Trusted account actors only; incoming offers never auto-answer.
-    pub async fn offer(
-        self: &Arc<Self>,
-        authority: AccountAuthority,
-        call_id: String,
-        caller: String,
-        ttl: std::time::Duration,
-    ) -> Result<CallIdentity> {
-        self.offer_with_type(authority, call_id, caller, CallType::Voice, ttl)
-            .await
-    }
-
-    /// Trusted account actors only; incoming voice or video offers never auto-answer.
+    /// Raise an offer directly, not through a notification; it never auto-answers.
     pub async fn offer_with_type(
         self: &Arc<Self>,
         authority: AccountAuthority,
@@ -2908,25 +2890,6 @@ impl CallService {
         let s = self.lock()?;
         Ok(self.media_transport(&s, id)?.state == CallState::Connected)
     }
-    pub async fn attach_media(
-        &self,
-        account: &str,
-        principal: &str,
-        call_id: &str,
-        client: &str,
-        owner_token: &str,
-    ) -> Result<MediaConnection> {
-        self.attach_media_with_options(
-            account,
-            principal,
-            call_id,
-            client,
-            owner_token,
-            CALL_PROTOCOL_VERSION,
-            None,
-        )
-        .await
-    }
     /// Attach a media socket with a negotiated call protocol version and optional
     /// cross-stream A/V sync configuration.
     #[allow(clippy::too_many_arguments)]
@@ -3099,7 +3062,7 @@ impl CallService {
             },
         })
     }
-    pub async fn media_frame(&self, id: &str, bytes: &[u8]) -> Result<()> {
+    pub(crate) async fn media_frame(&self, id: &str, bytes: &[u8]) -> Result<()> {
         self.maintenance().await;
         let request = {
             let mut s = self.lock()?;

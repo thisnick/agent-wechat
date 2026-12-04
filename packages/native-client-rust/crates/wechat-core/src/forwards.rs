@@ -1133,28 +1133,27 @@ fn build_combine_data_item(
 
 impl Core {
     /// Look up an existing `message_forward` operation by its original `Idempotency-Key`.
-    pub fn forward_by_key(&self, account: &str, key: &str) -> Result<Operation> {
+    pub(crate) fn forward_by_key(&self, account: &str, key: &str) -> Result<Operation> {
         let Some(record) = self.store.message_forward_by_key(account, key, None)? else {
             bail!(codes::FORWARD_NOT_FOUND);
         };
         Ok(record.operation)
     }
 
-    /// Admit and execute a unified message-forward operation (`separate` or `combine`),
-    /// returning a durable `NativeOperation` (`kind: "message_forward"`).
-    pub async fn forward_messages(
+    /// Forward through `ForwardAccount` as a caller holding `media` scope.
+    #[cfg(test)]
+    pub(crate) async fn forward_messages(
         self: &Arc<Self>,
         account: &str,
         key: &str,
         request: MessageForwardRequest,
     ) -> Result<Operation> {
-        self.forward_messages_with_scope(account, key, request, true)
-            .await
+        self.forwards(account).forward(key, request, true).await
     }
 
     /// Admit and execute a unified message-forward operation while enforcing whether the
     /// caller holds `media` scope for downloading and forwarding attachments or stickers.
-    pub async fn forward_messages_with_scope(
+    pub(crate) async fn forward_messages_with_scope(
         self: &Arc<Self>,
         account: &str,
         key: &str,

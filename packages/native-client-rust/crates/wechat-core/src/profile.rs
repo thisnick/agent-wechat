@@ -264,7 +264,7 @@ impl Core {
             &reader,
         )
     }
-    pub fn image(
+    pub(crate) fn image(
         &self,
         account: &str,
         id: &str,

@@ -18,6 +18,8 @@ pub use downloads::{
 mod chat_history;
 pub use chat_history::{ChatHistory, ChatHistoryItem, ChatHistoryItemKind, ChatHistoryUnavailable};
 mod format;
+mod forward_handle;
+pub use forward_handle::ForwardAccount;
 mod forwarded;
 mod group_handle;
 pub use group_handle::GroupAccount;
@@ -26,6 +28,8 @@ pub use links::{LinkCard, ShareSendRequest};
 mod locations;
 pub use locations::{LocationCard, LocationCoordinateSystem};
 mod media;
+mod media_handle;
+pub use media_handle::MediaAccount;
 mod message_summary;
 pub use message_summary::{
     CallMedia, CallOutcome, ChannelsLiveStatus, ContactCardKind, MessageSummary, RedPacketScene,

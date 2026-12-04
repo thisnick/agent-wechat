@@ -666,49 +666,6 @@ async fn message(
             .map_err(ApiError::from)?,
     )
 }
-/// Options for fetching a saved image.
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct MediaQuery {
-    /// `best` (the default), `original`, `standard` or `thumbnail`.
-    quality: Option<String>,
-}
-async fn image(
-    State(app): State<App>,
-    Extension(c): Extension<Claims>,
-    Path((a, id)): Path<(String, String)>,
-    Query(q): Query<MediaQuery>,
-) -> ApiResult<Response> {
-    c.require(Some(&a), "media")?;
-    let quality = match q.quality.as_deref().unwrap_or("best") {
-        "best" => wechat_profile::ImageQuality::Best,
-        "original" => wechat_profile::ImageQuality::Original,
-        "standard" => wechat_profile::ImageQuality::Standard,
-        "thumbnail" => wechat_profile::ImageQuality::Thumbnail,
-        _ => return Err(ApiError(StatusCode::BAD_REQUEST, "invalid_quality")),
-    };
-    let media = app
-        .core
-        .read(&a.clone(), move |core| core.image(&a, &id, quality))
-        .await
-        .map_err(ApiError::from)?;
-    Ok((
-        [
-            ("content-type", media.media.media_type),
-            ("cache-control", "private, no-store".into()),
-            (
-                "x-wechat-image-quality",
-                serde_json::to_value(media.quality)
-                    .map_err(anyhow::Error::from)?
-                    .as_str()
-                    .unwrap_or("unknown")
-                    .to_string(),
-            ),
-        ],
-        media.media.bytes,
-    )
-        .into_response())
-}
 async fn recover_projection(
     State(app): State<App>,
     Extension(c): Extension<Claims>,
@@ -750,7 +707,7 @@ async fn send_status(
     c.require(Some(&a), "send")?;
     let value = match app.core.store.send(&a, &id) {
         Ok(send) => serde_json::to_value(send),
-        Err(_) => serde_json::to_value(app.core.media_job(&a, &id)?),
+        Err(_) => serde_json::to_value(app.core.media(&a).job(&id)?),
     };
     Ok(Json(value.map_err(anyhow::Error::from)?))
 }
@@ -1010,7 +967,6 @@ pub fn router(core: Arc<Core>, token: &str) -> Router {
         .api_route("/v1/accounts/{a}/messages", get(archive_messages))
         .api_route("/v1/accounts/{a}/messages/{id}", get(message))
         .api_route("/v1/accounts/{a}/avatars/{id}", get(contacts::avatar))
-        .api_route("/v1/accounts/{a}/messages/{id}/image", get(image))
         .api_route(
             "/v1/accounts/{a}/messages/{id}/card-avatar",
             get(contacts::card_avatar),
@@ -2547,7 +2503,9 @@ mod tests {
         let (_temp, core, app) = setup();
         let gif = include_bytes!("../../wechat-simulator/fixtures/sticker.gif");
         let source = core
-            .upload_source("one", "test.gif", "image/gif", gif)
+            .media("one")
+            .upload("test.gif", "image/gif", &gif[..])
+            .await
             .unwrap();
         let body = json!({"sourceId":source.id,"fit":false});
         assert_eq!(

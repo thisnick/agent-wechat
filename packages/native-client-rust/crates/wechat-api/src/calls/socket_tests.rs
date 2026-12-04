@@ -17,9 +17,9 @@ use tokio_tungstenite::{
     MaybeTlsStream, WebSocketStream,
 };
 use wechat_core::call_types::{
-    CallCapabilities, CallTicketResponse, AUDIO_SEND_TRACK_ID, CALL_LEGACY_PROTOCOL_VERSION,
-    CALL_PROTOCOL_VERSION, CALL_SUPPORTED_PROTOCOL_VERSIONS, VIDEO_RECEIVE_TRACK_BASE,
-    VIDEO_SEND_TRACK_ID,
+    CallCapabilities, CallTicketResponse, CallType, AUDIO_SEND_TRACK_ID,
+    CALL_LEGACY_PROTOCOL_VERSION, CALL_PROTOCOL_VERSION, CALL_SUPPORTED_PROTOCOL_VERSIONS,
+    VIDEO_RECEIVE_TRACK_BASE, VIDEO_SEND_TRACK_ID,
 };
 use wechat_core::{
     calls::{
@@ -216,6 +216,22 @@ impl Fixture {
                 None,
             )
             .unwrap()
+    }
+    /// Raise a 30-second incoming voice offer on `account` directly, without a
+    /// notification, as the simulator's calls fixture does.
+    async fn offer(&self, account: &str, call_id: &str, caller: &str) {
+        self.core
+            .call_service(account)
+            .unwrap()
+            .offer_with_type(
+                self.backend.authority(account).unwrap(),
+                call_id.into(),
+                caller.into(),
+                CallType::Voice,
+                Duration::from_secs(30),
+            )
+            .await
+            .unwrap();
     }
 }
 async fn json_event(socket: &mut Socket) -> Value {
@@ -521,17 +537,7 @@ async fn calls_grant_stays_passive_until_ready_and_revocation_closes_socket() {
     )
     .await;
     assert_eq!(json_event(&mut malformed).await["code"], "invalid_request");
-    f.core
-        .call_service("one")
-        .unwrap()
-        .offer(
-            f.backend.authority("one").unwrap(),
-            "passive-offer".into(),
-            "peer-fixture".into(),
-            Duration::from_secs(30),
-        )
-        .await
-        .unwrap();
+    f.offer("one", "passive-offer", "peer-fixture").await;
     let mut socket = f
         .socket("/v1/accounts/one/calls/socket", "calls-grant")
         .await;
@@ -562,23 +568,11 @@ async fn calls_grant_stays_passive_until_ready_and_revocation_closes_socket() {
 }
 
 #[tokio::test]
-#[expect(clippy::too_many_lines)]
 async fn first_answer_owns_media_and_generated_pcm_roundtrips_without_keys() {
     let f = Fixture::new(true).await;
     let calls_token = "calls-participant";
     f.grant(calls_token, &["calls"], &["one", "two"]);
-    let authority = f.backend.authority("one").unwrap();
-    f.core
-        .call_service("one")
-        .unwrap()
-        .offer(
-            authority,
-            "incoming-fixture".into(),
-            "peer-fixture".into(),
-            Duration::from_secs(30),
-        )
-        .await
-        .unwrap();
+    f.offer("one", "incoming-fixture", "peer-fixture").await;
     let mut one = f.socket("/v1/accounts/one/calls/socket", calls_token).await;
     let mut two = f.socket("/v1/accounts/one/calls/socket", calls_token).await;
     let hello_one = json_event(&mut one).await;
@@ -862,17 +856,8 @@ async fn active_outgoing_call_does_not_block_another_accounts_incoming_call() {
 
     let mut callee = f.socket("/v1/accounts/two/calls/socket", OWNER).await;
     assert_eq!(json_event(&mut callee).await["availability"]["busy"], false);
-    f.core
-        .call_service("two")
-        .unwrap()
-        .offer(
-            f.backend.authority("two").unwrap(),
-            "second-account-offer".into(),
-            "synthetic-caller".into(),
-            Duration::from_secs(30),
-        )
-        .await
-        .unwrap();
+    f.offer("two", "second-account-offer", "synthetic-caller")
+        .await;
     ready(&mut callee, "ready-callee").await;
     command(
         &mut callee,

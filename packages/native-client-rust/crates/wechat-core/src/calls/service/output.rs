@@ -42,37 +42,10 @@ impl CallService {
         Err(error(CallErrorCode::InvalidRequest))
     }
 
-    /// Backwards-compatible helper for starting the audio send track.
-    pub async fn start_media_audio(&self, id: &str, track: u32, generation: u32) -> Result<()> {
-        if track != AUDIO_SEND_TRACK_ID {
-            return Err(error(CallErrorCode::InvalidRequest));
-        }
-        self.start_media_track(id, track, generation).await
-    }
-
-    /// Inspect the active call's negotiated video send track, if any.
-    pub async fn video_send_track(&self, id: &str) -> Result<Option<(u32, CallVideoFormat, bool)>> {
-        let state = self.lock()?;
-        let call = self.media_transport(&state, id)?;
-        Ok(call
-            .video_send_format
-            .map(|format| (call.video_send_generation, format, call.camera_enabled)))
-    }
-
-    /// Accept a whole variable-size PCM chunk or return backpressure without
-    /// accepting any samples. Framing and scheduling belong to this runtime.
-    pub async fn submit_pcm(
-        &self,
-        id: &str,
-        track: u32,
-        generation: u32,
-        bytes: &[u8],
-    ) -> Result<usize> {
-        self.submit_pcm_at(id, track, generation, 0, bytes).await
-    }
-
     /// Accept a whole variable-size PCM chunk tagged with its sender-clock
-    /// `timestamp_micros` (used when `mediaSync: "shared_clock"` is enabled).
+    /// `timestamp_micros` (used when `mediaSync: "shared_clock"` is enabled),
+    /// or return backpressure without accepting any samples. Framing and
+    /// scheduling belong to this runtime.
     pub async fn submit_pcm_at(
         &self,
         id: &str,

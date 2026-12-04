@@ -3007,7 +3007,7 @@ fn white_png(bytes: &[u8]) -> Result<Vec<u8>> {
 }
 
 impl Core {
-    /// Keep both the call controller and its native worker scoped to one account.
+    /// The one entry point to an account's calls: its `CallService`, made on first use.
     pub fn call_service(
         self: &Arc<Self>,
         account: &str,
@@ -4001,22 +4001,22 @@ pub(crate) mod tests {
 
         // Forwarding media/stickers one by one requires `media` scope (`allow_media = true`).
         assert_eq!(
-            core.forward_messages_with_scope(
-                "one",
-                "fwd-no-media-scope",
-                MessageForwardRequest {
-                    destination: "dest_peer".into(),
-                    message_ids: vec![sticker_id.clone()],
-                    source_thread_id: Some("src_peer".into()),
-                    mode: MessageForwardMode::Separate,
-                    title: None,
-                    note: None,
-                },
-                false,
-            )
-            .await
-            .unwrap_err()
-            .to_string(),
+            core.forwards("one")
+                .forward(
+                    "fwd-no-media-scope",
+                    MessageForwardRequest {
+                        destination: "dest_peer".into(),
+                        message_ids: vec![sticker_id.clone()],
+                        source_thread_id: Some("src_peer".into()),
+                        mode: MessageForwardMode::Separate,
+                        title: None,
+                        note: None,
+                    },
+                    false,
+                )
+                .await
+                .unwrap_err()
+                .to_string(),
             "forbidden"
         );
 
@@ -4169,8 +4169,8 @@ pub(crate) mod tests {
         // Combine mode sends one 49/19 record (including regular `<gameext type="0"/>` sticker) + trailing note,
         // and does not require `media` scope because it forwards metadata references without local downloads.
         let comb_op = core
-            .forward_messages_with_scope(
-                "one",
+            .forwards("one")
+            .forward(
                 "fwd-comb-key",
                 MessageForwardRequest {
                     destination: "dest_peer".into(),

@@ -439,7 +439,7 @@ impl Core {
     /// after adding the sticker it was prepared into. An upload that an
     /// unfinished send or preparation still needs is kept: `upload_in_use`.
     /// Returns false when the upload no longer exists.
-    pub fn release_upload(&self, account: &str, id: &str) -> Result<bool> {
+    pub(crate) fn release_upload(&self, account: &str, id: &str) -> Result<bool> {
         self.store.account(account)?;
         let (needed, _) = self.upload_use(account, 0)?.context(codes::UPLOAD_IN_USE)?;
         ensure!(!needed.contains(id), codes::UPLOAD_IN_USE);
