@@ -3007,7 +3007,7 @@ fn white_png(bytes: &[u8]) -> Result<Vec<u8>> {
 }
 
 impl Core {
-    /// Keep both the call controller and its native worker scoped to one account.
+    /// The one entry point to an account's calls: its `CallService`, made on first use.
     pub fn call_service(
         self: &Arc<Self>,
         account: &str,
