@@ -1,42 +1,57 @@
 {
-	"$schema": "https://biomejs.dev/schemas/2.6.10/schema.json",
-	"vcs": {
-		"enabled": true,
-		"clientKind": "git",
-		"useIgnoreFile": true
-	},
-	"files": {
-		"includes": [
-			"packages/**",
-			"scripts/**",
-			"docs/**",
-			"!interfaces",
-			"!**/*.generated.ts",
-			"!**/dist",
-			"!docs/demo",
-			"!**/*.json",
-			"!**/*.css",
-			"!**/*.svg",
-			"!packages/native-client-rust"
-		]
-	},
-	"formatter": {
-		"enabled": false
-	},
-	"assist": {
-		"enabled": false
-	},
-	"linter": {
-		"enabled": true,
-		"rules": {
-			"preset": "recommended",
-			"nursery": {
-				"noFloatingPromises": "warn"
-			},
-			"suspicious": {
-				"noControlCharactersInRegex": "off",
-				"noUndeclaredEnvVars": "off"
-			}
-		}
-	}
+  "$schema": "https://biomejs.dev/schemas/2.6.10/schema.json",
+  "vcs": {
+    "enabled": true,
+    "clientKind": "git",
+    "useIgnoreFile": true
+  },
+  "files": {
+    "includes": [
+      "packages/**",
+      "scripts/**",
+      "docs/**",
+      "!interfaces",
+      "!**/*.generated.ts",
+      "!**/dist",
+      "!docs/demo",
+      "!**/*.json",
+      "!**/*.md",
+      "!**/*.css",
+      "!**/*.svg",
+      "!packages/native-client-rust"
+    ]
+  },
+  "formatter": {
+    "enabled": true,
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineEnding": "lf",
+    "lineWidth": 160
+  },
+  "javascript": {
+    "formatter": {
+      "quoteStyle": "double",
+      "jsxQuoteStyle": "double",
+      "semicolons": "always",
+      "trailingCommas": "all",
+      "arrowParentheses": "always",
+      "bracketSpacing": true
+    }
+  },
+  "assist": {
+    "enabled": false
+  },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "preset": "recommended",
+      "nursery": {
+        "noFloatingPromises": "warn"
+      },
+      "suspicious": {
+        "noControlCharactersInRegex": "off",
+        "noUndeclaredEnvVars": "off"
+      }
+    }
+  }
 }

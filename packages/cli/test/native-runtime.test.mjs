@@ -133,7 +133,7 @@ test('installer fetches pinned bytes from a local HTTP fixture and validates bef
   await installNative({ root, downloadUrl: url, fetchOptions: { allowHttpLoopback: true } });
   assert.equal(await resolveNative({ root }), installPath(root, version));
 });
-test('HTTP is rejected in production and redirect hosts cannot escape the allowlist', async t => {
+test('HTTP is rejected in production and redirect hosts cannot escape the allowlist', async () => {
   await assert.rejects(fetchBytes('http://127.0.0.1/native', 10), /approved HTTPS/);
   await assert.rejects(fetchBytes('https://evil.example/native', 10), /approved HTTPS/);
   await assert.rejects(fetchBytes('https://github.com/native', 10, { fetchImpl: async () => new Response(null, { status: 302, headers: { location: 'https://evil.example/native' } }) }), /approved HTTPS/);

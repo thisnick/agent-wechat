@@ -185,7 +185,8 @@ jobs:
       - name: Check file sizes and long lines
         run: node scripts/ci/code-size.mjs
 
-  # Runs on every change this workflow sees: scripts and docs are linted too.
+  # Runs on every change this workflow sees: scripts and docs are linted and
+  # format-checked too.
   lint:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -200,6 +201,9 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Lint TypeScript and JavaScript
         run: pnpm lint
+      - name: Check TypeScript, JavaScript and Astro formatting
+        if: ${{ !cancelled() }}
+        run: pnpm format
 
   helpers:
     needs: changes

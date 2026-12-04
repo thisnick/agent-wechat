@@ -142,10 +142,7 @@ export function parseLastJson(text) {
  * never appear, so always enter the logged-in account's session.
  */
 export function desktopCommand(script) {
-  return (
-    'sudo -n launchctl asuser "$(id -u computer)" sudo -n -u computer -H ' +
-    `/bin/bash -lc ${shellQuote(script)}`
-  );
+  return `sudo -n launchctl asuser "$(id -u computer)" sudo -n -u computer -H /bin/bash -lc ${shellQuote(script)}`;
 }
 
 /** Split a file for `computer files write`, which takes at most 64 KiB at a time. */

@@ -521,9 +521,7 @@ export class BrowserCache {
     ) as T | undefined;
   }
   states<T>(account: string, prefix: string): T[] {
-    const root =
-      JSON.stringify(["receipts", ...this.namespace, account]).slice(0, -1) +
-      ",";
+    const root = `${JSON.stringify(["receipts", ...this.namespace, account]).slice(0, -1)},`;
     return [...this.recovery]
       .filter(
         ([key]) =>

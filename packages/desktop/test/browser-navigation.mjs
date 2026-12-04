@@ -30,10 +30,7 @@ export async function browserNavigationAcceptance(origin) {
       if (check(value)) return value;
       await pause();
     }
-    throw new Error(
-      "Browser navigation timed out: " +
-        (await script("return document.body.innerText"))
-    );
+    throw new Error(`Browser navigation timed out: ${await script("return document.body.innerText")}`);
   }
   try {
     for (let n = 0; n < 100; n++) {

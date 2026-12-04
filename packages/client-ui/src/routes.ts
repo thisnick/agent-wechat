@@ -161,12 +161,7 @@ export function formatRoute(route: Route): string {
   const entry = compiled.find((item) => item.entry.name === route.name);
   if (!entry) throw new Error(`Unknown route ${(route as { name: string }).name}`);
   const values = route as unknown as Record<string, string>;
-  return (
-    "#/" +
-    entry.parts
-      .map((part) => (part.startsWith("{") ? encodeURIComponent(values[part.slice(1, -1)]) : part))
-      .join("/")
-  );
+  return `#/${entry.parts.map((part) => (part.startsWith("{") ? encodeURIComponent(values[part.slice(1, -1)]) : part)).join("/")}`;
 }
 
 /** True for every route that belongs to one account on one server. */

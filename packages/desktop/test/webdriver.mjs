@@ -90,10 +90,7 @@ async function until(source, expected, timeout = 20000) {
     if (expected(value)) return value;
     await pause(200);
   }
-  throw new Error(
-    "Native UI did not reach the expected state: " +
-      (await script("return document.body.innerText"))
-  );
+  throw new Error(`Native UI did not reach the expected state: ${await script("return document.body.innerText")}`);
 }
 try {
   for (let attempt = 0; attempt < 100; attempt++) {

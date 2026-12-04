@@ -1236,8 +1236,7 @@ async function ensureSandbox({ targetName, baseName, type, typeExplicit, ttl, no
 
   if (plan.action === 'busy') {
     throw new Error(
-      `Sandbox ${plan.sandbox.name} (${plan.sandbox.id}) is currently busy. ` +
-        'Wait for it to finish or pass --name <other> to run in a separate sandbox.',
+      `Sandbox ${plan.sandbox.name} (${plan.sandbox.id}) is currently busy. Wait for it to finish or pass --name <other> to run in a separate sandbox.`,
     );
   }
 
@@ -1465,8 +1464,7 @@ async function main(argv = process.argv.slice(2)) {
   } else {
     if (targetName === opts.baseName) {
       throw new Error(
-        `Sandbox name "${targetName}" is reserved for the warm seed sandbox. ` +
-          'Use `node scripts/boat/run.mjs seed` to update it, or choose another --name.',
+        `Sandbox name "${targetName}" is reserved for the warm seed sandbox. Use \`node scripts/boat/run.mjs seed\` to update it, or choose another --name.`,
       );
     }
     if (opts.preset && opts.command.length > 0) {

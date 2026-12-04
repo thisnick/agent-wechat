@@ -8,7 +8,7 @@
   },
   "packages/cli": {
     "correctness/noUnusedImports": 1,
-    "correctness/noUnusedVariables": 3
+    "correctness/noUnusedVariables": 2
   },
   "packages/client-ui": {
     "a11y/noAutofocus": 7,
@@ -56,7 +56,6 @@
     "correctness/noUnusedVariables": 3,
     "correctness/noVoidTypeReturn": 3,
     "style/noNonNullAssertion": 397,
-    "style/useImportType": 1,
     "style/useTemplate": 37,
     "suspicious/noAssignInExpressions": 4,
     "suspicious/noConfusingVoidType": 1,
