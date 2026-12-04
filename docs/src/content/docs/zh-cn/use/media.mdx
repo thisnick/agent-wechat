@@ -1,7 +1,7 @@
 ---
 title: 发送与下载附件
 description: 发送文件、图片、视频和语音消息，查看各类限制，并下载你收到的内容。
-sourceHash: "355bf3ad21d7"
+sourceHash: "e93a58ba4fe8"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -128,6 +128,38 @@ wx messages media filehelper MESSAGE_ID --output ./saved.pdf --wait 3600
 </Tabs>
 
 微信视频号卡片包含两个附件：封面图片和帖子视频。视频只会在你请求时下载，在 CLI 中使用 `--quality normal`，例如 `wx messages media filehelper MESSAGE_ID --quality normal --output ./post.mp4`。每次请求都会向微信重新获取副本，因此已删除或设为私密的帖子会失败，并返回 `channels_post_unavailable`。已下载的视频会保存在 Daemon 自己的媒体文件中。若该文件被删除，下次请求时会重新下载。
+
+## 批量下载消息 \{#download-multiple-messages}
+
+一次最多可下载 100 条所选消息，包括图片、视频、文件、语音消息、表情、文本消息、链接、位置和名片。只选一条消息时，会直接保存为原始文件；选择两条或更多消息时，则以 ZIP 压缩包的形式下载，其中包含 `messages.txt`（选中文本消息时）、按序编号的附件和 `manifest.json`。默认请求原文件；如果原文件缺失或已过期，会自动改用可用的最佳副本。
+
+<Tabs syncKey="client">
+<TabItem label="App">
+
+1. 打开消息的**更多**菜单，选择**选择**进入多选模式；或在某条消息上点击**下载**。
+2. 勾选最多 100 条消息，然后在选择栏中点击**下载**。
+3. 查看预计大小。如果你更希望使用较小的副本，可以切换**有原文件时使用原文件**，然后点击**下载 ZIP**（只选一条消息时为**下载文件**）。
+
+</TabItem>
+<TabItem label="CLI">
+
+```bash
+wx messages download MSG_ID_1 MSG_ID_2 --output ./chat-export.zip --wait 3600
+```
+
+添加 `--dry-run` 可在不下载的情况下查看大小和备用副本；添加 `--standard` 优先使用较小的副本；添加 `--cached-only` 仅使用 Daemon 上已有的文件；或使用 `--format dir --output ./export-dir`，将 ZIP 解压到一个新文件夹。所有选项请参阅 [`wx messages` 参考](/reference/cli/messages/)。
+
+</TabItem>
+<TabItem label="HTTP API">
+
+1. 使用 `POST /v1/accounts/{account}/downloads/preview` 预览所选内容。
+2. 使用 `POST /v1/accounts/{account}/downloads` 开始准备缺失的附件，然后轮询 `GET /v1/accounts/{account}/downloads/{id}`，直到 `state` 变为 `ready`。
+3. 使用 `GET /v1/accounts/{account}/downloads/{id}/content` 流式获取原始文件或 ZIP，然后使用 `DELETE /v1/accounts/{account}/downloads/{id}` 释放该下载包。
+
+请求和响应字段请参阅 [HTTP 消息参考](/reference/http/messages/)。
+
+</TabItem>
+</Tabs>
 
 <Aside title="使用提示">
 - **网关和代理。** 它们自身的超时同样适用。响应丢失后，请使用相同的幂等键查看任务，而不是再次发送。请参阅[发送与恢复](/how-it-works/sends/)。
