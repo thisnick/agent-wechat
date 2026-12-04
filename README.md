@@ -1,0 +1,506 @@
+# UI screenshots of `e8c0f50`
+
+Every scene the UI screenshots workflow captured on main at [`e8c0f50`](https://github.com/thisnick/agent-wechat/commit/e8c0f509b1dea89be88954c4ade01f1ca4af7574) ([workflow run](https://github.com/thisnick/agent-wechat/actions/runs/47254800896)). Pull requests are compared with these screenshots.
+
+## Possible duplicates
+
+Scenes whose screenshots look alike, at most 1% of their pixels apart. A scene that only checks behavior can take `coveredBy` instead of a screenshot.
+
+- `contact-details` looks like `contact-privacy-saved` at compact, desktop and desktop·zh-CN (0.15–0.67% of pixels differ).
+- `non-contact` looks like `unknown-contact` at desktop and desktop·zh-CN (0.36–0.86% of pixels differ).
+- `support-prompt-issue` looks like `support-prompt-star` at desktop and desktop·zh-CN (0.40–0.48% of pixels differ).
+- `add-contact` looks like `contact-search-saved-only` at desktop and desktop·zh-CN (0.57–0.62% of pixels differ).
+- `omni-progressive-search` looks like `omni-search` at desktop (0.93% of pixels differ).
+
+## account-list
+
+The accounts on a hub: one signed in and one that still needs a QR code.
+
+<img src="account-list%40desktop.png" alt="account-list@desktop" title="account-list@desktop" width="480"> <img src="account-list%40desktop%40zh-CN.png" alt="account-list@desktop@zh-CN" title="account-list@desktop@zh-CN" width="480"> <img src="account-list%40narrow.png" alt="account-list@narrow" title="account-list@narrow" width="240">
+
+## add-contact
+
+The shared contact card with a greeting and privacy choices before sending a friend request.
+
+<img src="add-contact%40compact.png" alt="add-contact@compact" title="add-contact@compact" width="240"> <img src="add-contact%40desktop.png" alt="add-contact@desktop" title="add-contact@desktop" width="480"> <img src="add-contact%40desktop%40zh-CN.png" alt="add-contact@desktop@zh-CN" title="add-contact@desktop@zh-CN" width="480"> <img src="add-contact%40narrow.png" alt="add-contact@narrow" title="add-contact@narrow" width="240">
+
+## call-conference-grid
+
+An active group video conference filling the full-app stage with multi-participant tiles, mute/unknown indicators and Invite action.
+
+<img src="call-conference-grid%40desktop.png" alt="call-conference-grid@desktop" title="call-conference-grid@desktop" width="480"> <img src="call-conference-grid%40desktop%40zh-CN.png" alt="call-conference-grid@desktop@zh-CN" title="call-conference-grid@desktop@zh-CN" width="480">
+
+## call-group-picker
+
+A group chat with an active conference join bar below the header and the group call invitee picker modal open.
+
+<img src="call-group-picker%40desktop.png" alt="call-group-picker@desktop" title="call-group-picker@desktop" width="480"> <img src="call-group-picker%40desktop%40zh-CN.png" alt="call-group-picker@desktop@zh-CN" title="call-group-picker@desktop@zh-CN" width="480">
+
+## call-incoming-offer
+
+An incoming video call toast above a direct conversation with Answer video, Audio only, Decline and ringtone mute.
+
+<img src="call-incoming-offer%40desktop.png" alt="call-incoming-offer@desktop" title="call-incoming-offer@desktop" width="480"> <img src="call-incoming-offer%40desktop%40zh-CN.png" alt="call-incoming-offer@desktop@zh-CN" title="call-incoming-offer@desktop@zh-CN" width="480"> <img src="call-incoming-offer%40narrow.png" alt="call-incoming-offer@narrow" title="call-incoming-offer@narrow" width="240">
+
+## call-passive-observer
+
+A direct chat while another client owns an active call on the account, showing the passive notice and disabled call buttons.
+
+<img src="call-passive-observer%40desktop.png" alt="call-passive-observer@desktop" title="call-passive-observer@desktop" width="480"> <img src="call-passive-observer%40desktop%40zh-CN.png" alt="call-passive-observer@desktop@zh-CN" title="call-passive-observer@desktop@zh-CN" width="480">
+
+## call-video-popout
+
+A popped-out resizable video call floating over another conversation with a live Return chip in the header.
+
+<img src="call-video-popout%40desktop.png" alt="call-video-popout@desktop" title="call-video-popout@desktop" width="480"> <img src="call-video-popout%40desktop%40zh-CN.png" alt="call-video-popout@desktop@zh-CN" title="call-video-popout@desktop@zh-CN" width="480"> <img src="call-video-popout%40narrow.png" alt="call-video-popout@narrow" title="call-video-popout@narrow" width="240">
+
+## call-video-ringing
+
+An outgoing direct video call while ringing showing full-stage mirrored self-view behind the peer status card, preview-only notice, and enabled camera toggle.
+
+<img src="call-video-ringing%40desktop.png" alt="call-video-ringing@desktop" title="call-video-ringing@desktop" width="480"> <img src="call-video-ringing%40desktop%40zh-CN.png" alt="call-video-ringing@desktop@zh-CN" title="call-video-ringing@desktop@zh-CN" width="480"> <img src="call-video-ringing%40narrow.png" alt="call-video-ringing@narrow" title="call-video-ringing@narrow" width="240">
+
+## call-video-split-chat
+
+An active direct video call in the full-app stage paired with the real conversation pane and a resizable split divider.
+
+<img src="call-video-split-chat%40desktop.png" alt="call-video-split-chat@desktop" title="call-video-split-chat@desktop" width="480"> <img src="call-video-split-chat%40desktop%40zh-CN.png" alt="call-video-split-chat@desktop@zh-CN" title="call-video-split-chat@desktop@zh-CN" width="480"> <img src="call-video-split-chat%40narrow.png" alt="call-video-split-chat@narrow" title="call-video-split-chat@narrow" width="240">
+
+## call-video-theater
+
+An active direct video call filling the full-app stage with decoded remote video, draggable corner self-view, floating controls and Pop out action.
+
+<img src="call-video-theater%40desktop.png" alt="call-video-theater@desktop" title="call-video-theater@desktop" width="480"> <img src="call-video-theater%40desktop%40zh-CN.png" alt="call-video-theater@desktop@zh-CN" title="call-video-theater@desktop@zh-CN" width="480"> <img src="call-video-theater%40narrow.png" alt="call-video-theater@narrow" title="call-video-theater@narrow" width="240">
+
+## call-voice-strip
+
+An active direct voice call docked in the compact voice strip above the conversation with a live sidebar badge.
+
+<img src="call-voice-strip%40compact.png" alt="call-voice-strip@compact" title="call-voice-strip@compact" width="240"> <img src="call-voice-strip%40desktop.png" alt="call-voice-strip@desktop" title="call-voice-strip@desktop" width="480"> <img src="call-voice-strip%40desktop%40zh-CN.png" alt="call-voice-strip@desktop@zh-CN" title="call-voice-strip@desktop@zh-CN" width="480">
+
+## channels-video-cards
+
+Received WeChat Channels cards with their cover, play button, publisher and length.
+
+<img src="channels-video-cards%40desktop.png" alt="channels-video-cards@desktop" title="channels-video-cards@desktop" width="480"> <img src="channels-video-cards%40desktop%40zh-CN.png" alt="channels-video-cards@desktop@zh-CN" title="channels-video-cards@desktop@zh-CN" width="480"> <img src="channels-video-cards%40narrow.png" alt="channels-video-cards@narrow" title="channels-video-cards@narrow" width="240">
+
+## chat-filters
+
+The conversation filter bar with All pinned beside the scrolling categories and unread badges for categories with new messages.
+
+<img src="chat-filters%40compact.png" alt="chat-filters@compact" title="chat-filters@compact" width="240"> <img src="chat-filters%40desktop.png" alt="chat-filters@desktop" title="chat-filters@desktop" width="480"> <img src="chat-filters%40desktop%40zh-CN.png" alt="chat-filters@desktop@zh-CN" title="chat-filters@desktop@zh-CN" width="480">
+
+## chat-info
+
+Details of a group conversation with its pin, mute and group settings.
+
+<img src="chat-info%40desktop.png" alt="chat-info@desktop" title="chat-info@desktop" width="480"> <img src="chat-info%40desktop%40zh-CN.png" alt="chat-info@desktop@zh-CN" title="chat-info@desktop@zh-CN" width="480"> <img src="chat-info%40narrow.png" alt="chat-info@narrow" title="chat-info@narrow" width="240">
+
+## chat-list
+
+The full inbox with category and conversation unread counts and the newest conversation open beside it.
+
+<img src="chat-list%40desktop.png" alt="chat-list@desktop" title="chat-list@desktop" width="480"> <img src="chat-list%40desktop%40zh-CN.png" alt="chat-list@desktop@zh-CN" title="chat-list@desktop@zh-CN" width="480"> <img src="chat-list%40narrow.png" alt="chat-list@narrow" title="chat-list@narrow" width="240">
+
+## composer-attachments-original
+
+Original checked for a staged photo and video, with help that explains what it adds for each.
+
+<img src="composer-attachments-original%40compact.png" alt="composer-attachments-original@compact" title="composer-attachments-original@compact" width="240"> <img src="composer-attachments-original%40desktop.png" alt="composer-attachments-original@desktop" title="composer-attachments-original@desktop" width="480"> <img src="composer-attachments-original%40desktop%40zh-CN.png" alt="composer-attachments-original@desktop@zh-CN" title="composer-attachments-original@desktop@zh-CN" width="480"> <img src="composer-attachments-original%40narrow.png" alt="composer-attachments-original@narrow" title="composer-attachments-original@narrow" width="240">
+
+## composer-attachments
+
+A photo and a video staged in the message box with previews, sizes, remove buttons and the unchecked Original choice.
+
+<img src="composer-attachments%40compact.png" alt="composer-attachments@compact" title="composer-attachments@compact" width="240"> <img src="composer-attachments%40desktop.png" alt="composer-attachments@desktop" title="composer-attachments@desktop" width="480"> <img src="composer-attachments%40desktop%40zh-CN.png" alt="composer-attachments@desktop@zh-CN" title="composer-attachments@desktop@zh-CN" width="480"> <img src="composer-attachments%40narrow.png" alt="composer-attachments@narrow" title="composer-attachments@narrow" width="240">
+
+## contact-card-detail
+
+Contact detail dialog opened from an unsaved personal contact card with Add contact action.
+
+<img src="contact-card-detail%40desktop.png" alt="contact-card-detail@desktop" title="contact-card-detail@desktop" width="480"> <img src="contact-card-detail%40desktop%40zh-CN.png" alt="contact-card-detail@desktop@zh-CN" title="contact-card-detail@desktop@zh-CN" width="480">
+
+## contact-card-picker
+
+Composer contact card picker popover showing My contact card and saved contacts.
+
+<img src="contact-card-picker%40desktop.png" alt="contact-card-picker@desktop" title="contact-card-picker@desktop" width="480"> <img src="contact-card-picker%40desktop%40zh-CN.png" alt="contact-card-picker@desktop@zh-CN" title="contact-card-picker@desktop@zh-CN" width="480">
+
+## contact-details-remove
+
+Remove contact opens a distinct confirmation that preserves chat history and recovers an uncertain result with the original key.
+
+<img src="contact-details-remove%40compact.png" alt="contact-details-remove@compact" title="contact-details-remove@compact" width="240"> <img src="contact-details-remove%40desktop.png" alt="contact-details-remove@desktop" title="contact-details-remove@desktop" width="480"> <img src="contact-details-remove%40desktop%40zh-CN.png" alt="contact-details-remove@desktop@zh-CN" title="contact-details-remove@desktop@zh-CN" width="480">
+
+## contact-details-sidebar
+
+A direct-conversation sidebar opens the same contact card and its checked privacy/removal actions.
+
+<img src="contact-details-sidebar%40desktop.png" alt="contact-details-sidebar@desktop" title="contact-details-sidebar@desktop" width="480"> <img src="contact-details-sidebar%40desktop%40zh-CN.png" alt="contact-details-sidebar@desktop@zh-CN" title="contact-details-sidebar@desktop@zh-CN" width="480">
+
+## contact-details
+
+A saved contact card reached from the contact list by its keyboard-accessible Details action.
+
+<img src="contact-details%40compact.png" alt="contact-details@compact" title="contact-details@compact" width="240"> <img src="contact-details%40desktop.png" alt="contact-details@desktop" title="contact-details@desktop" width="480"> <img src="contact-details%40desktop%40zh-CN.png" alt="contact-details@desktop@zh-CN" title="contact-details@desktop@zh-CN" width="480">
+
+## contact-privacy-saved
+
+Moments selections survive Chats Only and save through the simulator with the original privacy version, without a status banner.
+
+<img src="contact-privacy-saved%40compact.png" alt="contact-privacy-saved@compact" title="contact-privacy-saved@compact" width="240"> <img src="contact-privacy-saved%40desktop.png" alt="contact-privacy-saved@desktop" title="contact-privacy-saved@desktop" width="480"> <img src="contact-privacy-saved%40desktop%40zh-CN.png" alt="contact-privacy-saved@desktop@zh-CN" title="contact-privacy-saved@desktop@zh-CN" width="480">
+
+## contact-privacy-unavailable
+
+A contact card omits privacy controls when the hub has no settings.
+
+<img src="contact-privacy-unavailable%40compact.png" alt="contact-privacy-unavailable@compact" title="contact-privacy-unavailable@compact" width="240"> <img src="contact-privacy-unavailable%40desktop.png" alt="contact-privacy-unavailable@desktop" title="contact-privacy-unavailable@desktop" width="480"> <img src="contact-privacy-unavailable%40desktop%40zh-CN.png" alt="contact-privacy-unavailable@desktop@zh-CN" title="contact-privacy-unavailable@desktop@zh-CN" width="480">
+
+## contact-remark-saved
+
+A remark saves through the simulator with the inspected version, shows while WeChat confirms it, then names the contact above their nickname and WeChat ID.
+
+<img src="contact-remark-saved%40compact.png" alt="contact-remark-saved@compact" title="contact-remark-saved@compact" width="240"> <img src="contact-remark-saved%40desktop.png" alt="contact-remark-saved@desktop" title="contact-remark-saved@desktop" width="480"> <img src="contact-remark-saved%40desktop%40zh-CN.png" alt="contact-remark-saved@desktop@zh-CN" title="contact-remark-saved@desktop@zh-CN" width="480">
+
+## contact-request-retry
+
+A lost submission response keeps the original key and greeting until an inspected retry completes.
+
+<img src="contact-request-retry%40desktop.png" alt="contact-request-retry@desktop" title="contact-request-retry@desktop" width="480"> <img src="contact-request-retry%40desktop%40zh-CN.png" alt="contact-request-retry@desktop@zh-CN" title="contact-request-retry@desktop@zh-CN" width="480">
+
+## contact-search-other-people
+
+Empty search shows saved contacts; typing adds a separate Other people section with clear source/membership labels and a separate WeChat discovery result.
+
+<img src="contact-search-other-people%40compact.png" alt="contact-search-other-people@compact" title="contact-search-other-people@compact" width="240"> <img src="contact-search-other-people%40desktop.png" alt="contact-search-other-people@desktop" title="contact-search-other-people@desktop" width="480"> <img src="contact-search-other-people%40desktop%40zh-CN.png" alt="contact-search-other-people@desktop@zh-CN" title="contact-search-other-people@desktop@zh-CN" width="480">
+
+## contact-search-saved-only
+
+Empty search shows saved contacts; typing adds a separate Other people section with clear source/membership labels and a separate WeChat discovery result.
+
+<img src="contact-search-saved-only%40compact.png" alt="contact-search-saved-only@compact" title="contact-search-saved-only@compact" width="240"> <img src="contact-search-saved-only%40desktop.png" alt="contact-search-saved-only@desktop" title="contact-search-saved-only@desktop" width="480"> <img src="contact-search-saved-only%40desktop%40zh-CN.png" alt="contact-search-saved-only@desktop@zh-CN" title="contact-search-saved-only@desktop@zh-CN" width="480">
+
+## contact-search-without-reference
+
+A server match without request material offers View and cannot send a friend request.
+
+<img src="contact-search-without-reference%40compact.png" alt="contact-search-without-reference@compact" title="contact-search-without-reference@compact" width="240"> <img src="contact-search-without-reference%40desktop.png" alt="contact-search-without-reference@desktop" title="contact-search-without-reference@desktop" width="480"> <img src="contact-search-without-reference%40desktop%40zh-CN.png" alt="contact-search-without-reference@desktop@zh-CN" title="contact-search-without-reference@desktop@zh-CN" width="480">
+
+## contacts
+
+The contact list of an account.
+
+<img src="contacts%40desktop.png" alt="contacts@desktop" title="contacts@desktop" width="480"> <img src="contacts%40desktop%40zh-CN.png" alt="contacts@desktop@zh-CN" title="contacts@desktop@zh-CN" width="480">
+
+## desktop-leftover-hub
+
+The desktop app's first screen when a hub left running by an earlier session holds the local port.
+
+<img src="desktop-leftover-hub%40desktop.png" alt="desktop-leftover-hub@desktop" title="desktop-leftover-hub@desktop" width="480"> <img src="desktop-leftover-hub%40desktop%40zh-CN.png" alt="desktop-leftover-hub@desktop@zh-CN" title="desktop-leftover-hub@desktop@zh-CN" width="480"> <img src="desktop-leftover-hub%40narrow.png" alt="desktop-leftover-hub@narrow" title="desktop-leftover-hub@narrow" width="240">
+
+## desktop-settings
+
+Desktop settings, including whether this device's hub keeps running while another hub is used.
+
+<img src="desktop-settings%40desktop.png" alt="desktop-settings@desktop" title="desktop-settings@desktop" width="480"> <img src="desktop-settings%40desktop%40zh-CN.png" alt="desktop-settings@desktop@zh-CN" title="desktop-settings@desktop@zh-CN" width="480"> <img src="desktop-settings%40narrow.png" alt="desktop-settings@narrow" title="desktop-settings@narrow" width="240">
+
+## desktop-troubleshoot-crashed
+
+Desktop settings Troubleshoot section after this device's hub exited unexpectedly.
+
+<img src="desktop-troubleshoot-crashed%40desktop.png" alt="desktop-troubleshoot-crashed@desktop" title="desktop-troubleshoot-crashed@desktop" width="480"> <img src="desktop-troubleshoot-crashed%40desktop%40zh-CN.png" alt="desktop-troubleshoot-crashed@desktop@zh-CN" title="desktop-troubleshoot-crashed@desktop@zh-CN" width="480"> <img src="desktop-troubleshoot-crashed%40narrow.png" alt="desktop-troubleshoot-crashed@narrow" title="desktop-troubleshoot-crashed@narrow" width="240">
+
+## desktop-troubleshoot-official-conflict
+
+Desktop settings Troubleshoot section when official WeChat is open on this device.
+
+<img src="desktop-troubleshoot-official-conflict%40desktop.png" alt="desktop-troubleshoot-official-conflict@desktop" title="desktop-troubleshoot-official-conflict@desktop" width="480"> <img src="desktop-troubleshoot-official-conflict%40desktop%40zh-CN.png" alt="desktop-troubleshoot-official-conflict@desktop@zh-CN" title="desktop-troubleshoot-official-conflict@desktop@zh-CN" width="480"> <img src="desktop-troubleshoot-official-conflict%40narrow.png" alt="desktop-troubleshoot-official-conflict@narrow" title="desktop-troubleshoot-official-conflict@narrow" width="240">
+
+## desktop-troubleshoot-stopped
+
+Desktop settings Troubleshoot section after the user stopped this device's hub.
+
+<img src="desktop-troubleshoot-stopped%40desktop.png" alt="desktop-troubleshoot-stopped@desktop" title="desktop-troubleshoot-stopped@desktop" width="480"> <img src="desktop-troubleshoot-stopped%40desktop%40zh-CN.png" alt="desktop-troubleshoot-stopped@desktop@zh-CN" title="desktop-troubleshoot-stopped@desktop@zh-CN" width="480"> <img src="desktop-troubleshoot-stopped%40narrow.png" alt="desktop-troubleshoot-stopped@narrow" title="desktop-troubleshoot-stopped@narrow" width="240">
+
+## direct-chat
+
+A direct conversation with text from both sides and a photo.
+
+<img src="direct-chat%40desktop.png" alt="direct-chat@desktop" title="direct-chat@desktop" width="480"> <img src="direct-chat%40desktop%40zh-CN.png" alt="direct-chat@desktop@zh-CN" title="direct-chat@desktop@zh-CN" width="480"> <img src="direct-chat%40narrow.png" alt="direct-chat@narrow" title="direct-chat@narrow" width="240">
+
+## existing-contact-search
+
+A server match without a verification ticket opens the saved contact with Message.
+
+<img src="existing-contact-search%40compact.png" alt="existing-contact-search@compact" title="existing-contact-search@compact" width="240"> <img src="existing-contact-search%40desktop.png" alt="existing-contact-search@desktop" title="existing-contact-search@desktop" width="480"> <img src="existing-contact-search%40desktop%40zh-CN.png" alt="existing-contact-search@desktop@zh-CN" title="existing-contact-search@desktop@zh-CN" width="480">
+
+## forward-dialog
+
+Forward messages dialog opened from a message's hover toolbar showing preview, destination picker, and Leave a message input.
+
+<img src="forward-dialog%40desktop.png" alt="forward-dialog@desktop" title="forward-dialog@desktop" width="480"> <img src="forward-dialog%40desktop%40zh-CN.png" alt="forward-dialog@desktop@zh-CN" title="forward-dialog@desktop@zh-CN" width="480">
+
+## forward-multiselect
+
+Multi-select batch forwarding mode with message checkboxes and bottom selection bar.
+
+<img src="forward-multiselect%40desktop.png" alt="forward-multiselect@desktop" title="forward-multiselect@desktop" width="480"> <img src="forward-multiselect%40desktop%40zh-CN.png" alt="forward-multiselect@desktop@zh-CN" title="forward-multiselect@desktop@zh-CN" width="480">
+
+## friend-request-delete-history
+
+Delete local history removes the request conversation without presenting it as a server decline.
+
+<img src="friend-request-delete-history%40desktop.png" alt="friend-request-delete-history@desktop" title="friend-request-delete-history@desktop" width="480"> <img src="friend-request-delete-history%40desktop%40zh-CN.png" alt="friend-request-delete-history@desktop@zh-CN" title="friend-request-delete-history@desktop@zh-CN" width="480">
+
+## friend-request-privacy-accept
+
+Acceptance submits the selected privacy settings together with the exact request version.
+
+<img src="friend-request-privacy-accept%40compact.png" alt="friend-request-privacy-accept@compact" title="friend-request-privacy-accept@compact" width="240"> <img src="friend-request-privacy-accept%40desktop.png" alt="friend-request-privacy-accept@desktop" title="friend-request-privacy-accept@desktop" width="480"> <img src="friend-request-privacy-accept%40desktop%40zh-CN.png" alt="friend-request-privacy-accept@desktop@zh-CN" title="friend-request-privacy-accept@desktop@zh-CN" width="480">
+
+## friend-request-review
+
+The shared contact card with request history, privacy choices, acceptance and local-history deletion.
+
+<img src="friend-request-review%40compact.png" alt="friend-request-review@compact" title="friend-request-review@compact" width="240"> <img src="friend-request-review%40desktop.png" alt="friend-request-review@desktop" title="friend-request-review@desktop" width="480"> <img src="friend-request-review%40desktop%40zh-CN.png" alt="friend-request-review@desktop@zh-CN" title="friend-request-review@desktop@zh-CN" width="480"> <img src="friend-request-review%40narrow.png" alt="friend-request-review@narrow" title="friend-request-review@narrow" width="240">
+
+## friend-requests
+
+Incoming and sent request history with an actionable Contacts badge.
+
+<img src="friend-requests%40compact.png" alt="friend-requests@compact" title="friend-requests@compact" width="240"> <img src="friend-requests%40desktop.png" alt="friend-requests@desktop" title="friend-requests@desktop" width="480"> <img src="friend-requests%40desktop%40zh-CN.png" alt="friend-requests@desktop@zh-CN" title="friend-requests@desktop@zh-CN" width="480"> <img src="friend-requests%40narrow.png" alt="friend-requests@narrow" title="friend-requests@narrow" width="240">
+
+## group-add-members
+
+Add members dialog in group settings listing only saved contacts not already in the group.
+
+<img src="group-add-members%40desktop.png" alt="group-add-members@desktop" title="group-add-members@desktop" width="480"> <img src="group-add-members%40desktop%40zh-CN.png" alt="group-add-members@desktop@zh-CN" title="group-add-members@desktop@zh-CN" width="480"> <img src="group-add-members%40narrow.png" alt="group-add-members@narrow" title="group-add-members@narrow" width="240">
+
+## group-member-card
+
+Group member rows open the shared contact card for saved friends, uncached members and actionable requests.
+
+<img src="group-member-card%40desktop.png" alt="group-member-card@desktop" title="group-member-card@desktop" width="480"> <img src="group-member-card%40desktop%40zh-CN.png" alt="group-member-card@desktop@zh-CN" title="group-member-card@desktop@zh-CN" width="480">
+
+## hub-picker
+
+The screen for choosing which hub to connect to.
+
+<img src="hub-picker%40desktop.png" alt="hub-picker@desktop" title="hub-picker@desktop" width="480"> <img src="hub-picker%40desktop%40zh-CN.png" alt="hub-picker@desktop@zh-CN" title="hub-picker@desktop@zh-CN" width="480"> <img src="hub-picker%40narrow.png" alt="hub-picker@narrow" title="hub-picker@narrow" width="240">
+
+## login-account-busy
+
+Sign-in screen while the hub reports the account busy, waiting to try again instead of showing an error.
+
+<img src="login-account-busy%40desktop.png" alt="login-account-busy@desktop" title="login-account-busy@desktop" width="480"> <img src="login-account-busy%40desktop%40zh-CN.png" alt="login-account-busy@desktop@zh-CN" title="login-account-busy@desktop@zh-CN" width="480"> <img src="login-account-busy%40narrow.png" alt="login-account-busy@narrow" title="login-account-busy@narrow" width="240">
+
+## login-qr
+
+Sign-in screen of an account that is not signed in, showing the QR code to scan.
+
+<img src="login-qr%40desktop.png" alt="login-qr@desktop" title="login-qr@desktop" width="480"> <img src="login-qr%40desktop%40zh-CN.png" alt="login-qr@desktop@zh-CN" title="login-qr@desktop@zh-CN" width="480"> <img src="login-qr%40narrow.png" alt="login-qr@narrow" title="login-qr@narrow" width="240">
+
+## login-saved-failed
+
+Sign-in screen after the saved sign-in failed, offering Try again and a QR code for the same account.
+
+<img src="login-saved-failed%40desktop.png" alt="login-saved-failed@desktop" title="login-saved-failed@desktop" width="480"> <img src="login-saved-failed%40desktop%40zh-CN.png" alt="login-saved-failed@desktop@zh-CN" title="login-saved-failed@desktop@zh-CN" width="480"> <img src="login-saved-failed%40narrow.png" alt="login-saved-failed@narrow" title="login-saved-failed@narrow" width="240">
+
+## login-signed-out-waits
+
+An account signed out while its chats were open: the sign-in screen waits for a choice instead of signing in on its own.
+
+<img src="login-signed-out-waits%40desktop.png" alt="login-signed-out-waits@desktop" title="login-signed-out-waits@desktop" width="480"> <img src="login-signed-out-waits%40desktop%40zh-CN.png" alt="login-signed-out-waits@desktop@zh-CN" title="login-signed-out-waits@desktop@zh-CN" width="480"> <img src="login-signed-out-waits%40narrow.png" alt="login-signed-out-waits@narrow" title="login-signed-out-waits@narrow" width="240">
+
+## media-viewer
+
+The photo viewer open over a conversation, on the photo Mei sent.
+
+<img src="media-viewer%40desktop.png" alt="media-viewer@desktop" title="media-viewer@desktop" width="480"> <img src="media-viewer%40desktop%40zh-CN.png" alt="media-viewer@desktop@zh-CN" title="media-viewer@desktop@zh-CN" width="480"> <img src="media-viewer%40narrow.png" alt="media-viewer@narrow" title="media-viewer@narrow" width="240">
+
+## message-highlight
+
+A conversation opened at one message, which is highlighted.
+
+<img src="message-highlight%40desktop.png" alt="message-highlight@desktop" title="message-highlight@desktop" width="480"> <img src="message-highlight%40desktop%40zh-CN.png" alt="message-highlight@desktop@zh-CN" title="message-highlight@desktop@zh-CN" width="480">
+
+## message-summaries-expired
+
+An expired transfer and an expired red packet, with the payer's expiry notice.
+
+<img src="message-summaries-expired%40desktop.png" alt="message-summaries-expired@desktop" title="message-summaries-expired@desktop" width="480"> <img src="message-summaries-expired%40desktop%40zh-CN.png" alt="message-summaries-expired@desktop@zh-CN" title="message-summaries-expired@desktop@zh-CN" width="480">
+
+## message-summaries
+
+Typed read-only message summary cards (payments, contact cards, call records, Mini Program, note, Channels Live, notices) with localized thread and quote previews.
+
+<img src="message-summaries%40desktop.png" alt="message-summaries@desktop" title="message-summaries@desktop" width="480"> <img src="message-summaries%40desktop%40zh-CN.png" alt="message-summaries@desktop@zh-CN" title="message-summaries@desktop@zh-CN" width="480"> <img src="message-summaries%40narrow.png" alt="message-summaries@narrow" title="message-summaries@narrow" width="240">
+
+## new-chat
+
+The dialog for starting a direct conversation from the contact list.
+
+<img src="new-chat%40desktop.png" alt="new-chat@desktop" title="new-chat@desktop" width="480"> <img src="new-chat%40desktop%40zh-CN.png" alt="new-chat@desktop@zh-CN" title="new-chat@desktop@zh-CN" width="480">
+
+## new-group-avatar
+
+A newly received group shows its room avatar while its member list is unavailable.
+
+<img src="new-group-avatar%40desktop.png" alt="new-group-avatar@desktop" title="new-group-avatar@desktop" width="480"> <img src="new-group-avatar%40desktop%40zh-CN.png" alt="new-group-avatar@desktop@zh-CN" title="new-group-avatar@desktop@zh-CN" width="480">
+
+## new-group
+
+The new chat dialog on its New group tab, with two contacts chosen.
+
+<img src="new-group%40desktop.png" alt="new-group@desktop" title="new-group@desktop" width="480"> <img src="new-group%40desktop%40zh-CN.png" alt="new-group@desktop@zh-CN" title="new-group@desktop@zh-CN" width="480">
+
+## non-contact
+
+A cached person opens from conversation details; confirmed non-contacts say Not friends yet, unknown membership has no label, and Add contact opens request review without submitting.
+
+<img src="non-contact%40compact.png" alt="non-contact@compact" title="non-contact@compact" width="240"> <img src="non-contact%40desktop.png" alt="non-contact@desktop" title="non-contact@desktop" width="480"> <img src="non-contact%40desktop%40zh-CN.png" alt="non-contact@desktop@zh-CN" title="non-contact@desktop@zh-CN" width="480">
+
+## omni-message-search
+
+Message search limits long snippets to two lines while keeping the conversation name, original timestamp and View action visible.
+
+<img src="omni-message-search%40compact.png" alt="omni-message-search@compact" title="omni-message-search@compact" width="240"> <img src="omni-message-search%40desktop.png" alt="omni-message-search@desktop" title="omni-message-search@desktop" width="480"> <img src="omni-message-search%40desktop%40zh-CN.png" alt="omni-message-search@desktop@zh-CN" title="omni-message-search@desktop@zh-CN" width="480">
+
+## omni-pagination-query-change
+
+Each search section loads its own cursor, keeps earlier results on retry, deduplicates pages and shows message timestamps; query changes discard late pages.
+
+<img src="omni-pagination-query-change%40compact.png" alt="omni-pagination-query-change@compact" title="omni-pagination-query-change@compact" width="240"> <img src="omni-pagination-query-change%40desktop.png" alt="omni-pagination-query-change@desktop" title="omni-pagination-query-change@desktop" width="480"> <img src="omni-pagination-query-change%40desktop%40zh-CN.png" alt="omni-pagination-query-change@desktop@zh-CN" title="omni-pagination-query-change@desktop@zh-CN" width="480">
+
+## omni-progressive-search
+
+Contacts opens prefiltered; fast contact results remain usable while message search is pending or fails.
+
+<img src="omni-progressive-search%40compact.png" alt="omni-progressive-search@compact" title="omni-progressive-search@compact" width="240"> <img src="omni-progressive-search%40desktop.png" alt="omni-progressive-search@desktop" title="omni-progressive-search@desktop" width="480"> <img src="omni-progressive-search%40desktop%40zh-CN.png" alt="omni-progressive-search@desktop@zh-CN" title="omni-progressive-search@desktop@zh-CN" width="480">
+
+## omni-search
+
+One search surface for saved contacts, groups, messages and request history.
+
+<img src="omni-search%40compact.png" alt="omni-search@compact" title="omni-search@compact" width="240"> <img src="omni-search%40desktop.png" alt="omni-search@desktop" title="omni-search@desktop" width="480"> <img src="omni-search%40desktop%40zh-CN.png" alt="omni-search@desktop@zh-CN" title="omni-search@desktop@zh-CN" width="480"> <img src="omni-search%40narrow.png" alt="omni-search@narrow" title="omni-search@narrow" width="240">
+
+## omni-section-pagination
+
+Each search section loads its own cursor, keeps earlier results on retry, deduplicates pages and shows message timestamps; query changes discard late pages.
+
+<img src="omni-section-pagination%40compact.png" alt="omni-section-pagination@compact" title="omni-section-pagination@compact" width="240"> <img src="omni-section-pagination%40desktop.png" alt="omni-section-pagination@desktop" title="omni-section-pagination@desktop" width="480"> <img src="omni-section-pagination%40desktop%40zh-CN.png" alt="omni-section-pagination@desktop@zh-CN" title="omni-section-pagination@desktop@zh-CN" width="480">
+
+## quoted-sender-names
+
+Quoted replies use supplied author names, cached names for older replies, and You for own messages.
+
+<img src="quoted-sender-names%40desktop.png" alt="quoted-sender-names@desktop" title="quoted-sender-names@desktop" width="480"> <img src="quoted-sender-names%40desktop%40zh-CN.png" alt="quoted-sender-names@desktop@zh-CN" title="quoted-sender-names@desktop@zh-CN" width="480"> <img src="quoted-sender-names%40narrow.png" alt="quoted-sender-names@narrow" title="quoted-sender-names@narrow" width="240">
+
+## sending-problems
+
+A text and a photo WeChat may have received, and a failed file, the only one that offers Retry.
+
+<img src="sending-problems%40compact.png" alt="sending-problems@compact" title="sending-problems@compact" width="240"> <img src="sending-problems%40desktop.png" alt="sending-problems@desktop" title="sending-problems@desktop" width="480"> <img src="sending-problems%40desktop%40zh-CN.png" alt="sending-problems@desktop@zh-CN" title="sending-problems@desktop@zh-CN" width="480"> <img src="sending-problems%40narrow.png" alt="sending-problems@narrow" title="sending-problems@narrow" width="240">
+
+## sending
+
+A text, a file and a photo being sent: the bubbles look as they will once sent, with a ring and a cancel button beside each.
+
+<img src="sending%40compact.png" alt="sending@compact" title="sending@compact" width="240"> <img src="sending%40desktop.png" alt="sending@desktop" title="sending@desktop" width="480"> <img src="sending%40desktop%40zh-CN.png" alt="sending@desktop@zh-CN" title="sending@desktop@zh-CN" width="480"> <img src="sending%40narrow.png" alt="sending@narrow" title="sending@narrow" width="240">
+
+## settings
+
+Settings for the app, the hub and the signed-in account.
+
+<img src="settings%40desktop.png" alt="settings@desktop" title="settings@desktop" width="480"> <img src="settings%40desktop%40zh-CN.png" alt="settings@desktop@zh-CN" title="settings@desktop@zh-CN" width="480"> <img src="settings%40narrow.png" alt="settings@narrow" title="settings@narrow" width="240">
+
+## stickers-dragging
+
+Holding a Saved sticker shows its existing image under the pointer, dims the source and marks its drop position without staging a send.
+
+<img src="stickers-dragging%40compact.png" alt="stickers-dragging@compact" title="stickers-dragging@compact" width="240"> <img src="stickers-dragging%40desktop.png" alt="stickers-dragging@desktop" title="stickers-dragging@desktop" width="480"> <img src="stickers-dragging%40desktop%40zh-CN.png" alt="stickers-dragging@desktop@zh-CN" title="stickers-dragging@desktop@zh-CN" width="480"> <img src="stickers-dragging%40narrow.png" alt="stickers-dragging@narrow" title="stickers-dragging@narrow" width="240">
+
+## stickers-edit
+
+Saved edit mode stays inside the composer tray with removal, visible drag feedback, Escape cancellation and keyboard placement.
+
+<img src="stickers-edit%40compact.png" alt="stickers-edit@compact" title="stickers-edit@compact" width="240"> <img src="stickers-edit%40desktop.png" alt="stickers-edit@desktop" title="stickers-edit@desktop" width="480"> <img src="stickers-edit%40desktop%40zh-CN.png" alt="stickers-edit@desktop@zh-CN" title="stickers-edit@desktop@zh-CN" width="480"> <img src="stickers-edit%40narrow.png" alt="stickers-edit@narrow" title="stickers-edit@narrow" width="240">
+
+## stickers-import-adjust
+
+Moving a slider prepares again after a pause, returns to an earlier setting without preparing it again, keeps Add off until the row matches its controls, and explains a result too large to send.
+
+<img src="stickers-import-adjust%40compact.png" alt="stickers-import-adjust@compact" title="stickers-import-adjust@compact" width="240"> <img src="stickers-import-adjust%40desktop.png" alt="stickers-import-adjust@desktop" title="stickers-import-adjust@desktop" width="480"> <img src="stickers-import-adjust%40desktop%40zh-CN.png" alt="stickers-import-adjust@desktop@zh-CN" title="stickers-import-adjust@desktop@zh-CN" width="480"> <img src="stickers-import-adjust%40narrow.png" alt="stickers-import-adjust@narrow" title="stickers-import-adjust@narrow" width="240">
+
+## stickers-import
+
+Add to Saved shows each prepared file with its size, bytes and length, a size slider with a phone-size mark, a note when an image is shrunk to 1024 px, and smoothness, start and length for video, with one primary Add action.
+
+<img src="stickers-import%40compact.png" alt="stickers-import@compact" title="stickers-import@compact" width="240"> <img src="stickers-import%40desktop.png" alt="stickers-import@desktop" title="stickers-import@desktop" width="480"> <img src="stickers-import%40desktop%40zh-CN.png" alt="stickers-import@desktop@zh-CN" title="stickers-import@desktop@zh-CN" width="480"> <img src="stickers-import%40narrow.png" alt="stickers-import@narrow" title="stickers-import@narrow" width="240">
+
+## stickers-lazy-loading
+
+Missing Saved originals and pack thumbnails load on visibility, including after scrolling.
+
+<img src="stickers-lazy-loading%40compact.png" alt="stickers-lazy-loading@compact" title="stickers-lazy-loading@compact" width="240"> <img src="stickers-lazy-loading%40desktop.png" alt="stickers-lazy-loading@desktop" title="stickers-lazy-loading@desktop" width="480"> <img src="stickers-lazy-loading%40desktop%40zh-CN.png" alt="stickers-lazy-loading@desktop@zh-CN" title="stickers-lazy-loading@desktop@zh-CN" width="480"> <img src="stickers-lazy-loading%40narrow.png" alt="stickers-lazy-loading@narrow" title="stickers-lazy-loading@narrow" width="240">
+
+## stickers-loading
+
+Added pack contents show loading until the response arrives, with empty state only after an empty response.
+
+<img src="stickers-loading%40compact.png" alt="stickers-loading@compact" title="stickers-loading@compact" width="240"> <img src="stickers-loading%40desktop.png" alt="stickers-loading@desktop" title="stickers-loading@desktop" width="480"> <img src="stickers-loading%40desktop%40zh-CN.png" alt="stickers-loading@desktop@zh-CN" title="stickers-loading@desktop@zh-CN" width="480"> <img src="stickers-loading%40narrow.png" alt="stickers-loading@narrow" title="stickers-loading@narrow" width="240">
+
+## stickers-pack-detail
+
+Official pack detail has complete contents, captions, membership and a copyable ID.
+
+<img src="stickers-pack-detail%40compact.png" alt="stickers-pack-detail@compact" title="stickers-pack-detail@compact" width="240"> <img src="stickers-pack-detail%40desktop.png" alt="stickers-pack-detail@desktop" title="stickers-pack-detail@desktop" width="480"> <img src="stickers-pack-detail%40desktop%40zh-CN.png" alt="stickers-pack-detail@desktop@zh-CN" title="stickers-pack-detail@desktop@zh-CN" width="480"> <img src="stickers-pack-detail%40narrow.png" alt="stickers-pack-detail@narrow" title="stickers-pack-detail@narrow" width="240">
+
+## stickers-packs
+
+Official pack browser shows added and available packs in one dialog.
+
+<img src="stickers-packs%40compact.png" alt="stickers-packs@compact" title="stickers-packs@compact" width="240"> <img src="stickers-packs%40desktop.png" alt="stickers-packs@desktop" title="stickers-packs@desktop" width="480"> <img src="stickers-packs%40desktop%40zh-CN.png" alt="stickers-packs@desktop@zh-CN" title="stickers-packs@desktop@zh-CN" width="480"> <img src="stickers-packs%40narrow.png" alt="stickers-packs@narrow" title="stickers-packs@narrow" width="240">
+
+## stickers-picker
+
+Composer-anchored Saved picker with labeled added-pack tabs.
+
+<img src="stickers-picker%40compact.png" alt="stickers-picker@compact" title="stickers-picker@compact" width="240"> <img src="stickers-picker%40desktop.png" alt="stickers-picker@desktop" title="stickers-picker@desktop" width="480"> <img src="stickers-picker%40desktop%40zh-CN.png" alt="stickers-picker@desktop@zh-CN" title="stickers-picker@desktop@zh-CN" width="480"> <img src="stickers-picker%40narrow.png" alt="stickers-picker@narrow" title="stickers-picker@narrow" width="240">
+
+## support-prompt-issue
+
+The issue follow-up step linking to a GitHub bug report pre-filled with app version and platform.
+
+<img src="support-prompt-issue%40desktop.png" alt="support-prompt-issue@desktop" title="support-prompt-issue@desktop" width="480"> <img src="support-prompt-issue%40desktop%40zh-CN.png" alt="support-prompt-issue@desktop@zh-CN" title="support-prompt-issue@desktop@zh-CN" width="480">
+
+## support-prompt-star
+
+The positive follow-up step inviting the user to star Agent WeChat on GitHub or mark it as already starred.
+
+<img src="support-prompt-star%40desktop.png" alt="support-prompt-star@desktop" title="support-prompt-star@desktop" width="480"> <img src="support-prompt-star%40desktop%40zh-CN.png" alt="support-prompt-star@desktop@zh-CN" title="support-prompt-star@desktop@zh-CN" width="480"> <img src="support-prompt-star%40narrow.png" alt="support-prompt-star@narrow" title="support-prompt-star@narrow" width="240">
+
+## support-prompt
+
+The top-right check-in card over a direct chat asking whether the user is enjoying Agent WeChat.
+
+<img src="support-prompt%40desktop.png" alt="support-prompt@desktop" title="support-prompt@desktop" width="480"> <img src="support-prompt%40desktop%40zh-CN.png" alt="support-prompt@desktop@zh-CN" title="support-prompt@desktop@zh-CN" width="480"> <img src="support-prompt%40narrow.png" alt="support-prompt@narrow" title="support-prompt@narrow" width="240">
+
+## unknown-contact-add
+
+A cached person opens from conversation details; confirmed non-contacts say Not friends yet, unknown membership has no label, and Add contact opens request review without submitting.
+
+<img src="unknown-contact-add%40compact.png" alt="unknown-contact-add@compact" title="unknown-contact-add@compact" width="240"> <img src="unknown-contact-add%40desktop.png" alt="unknown-contact-add@desktop" title="unknown-contact-add@desktop" width="480"> <img src="unknown-contact-add%40desktop%40zh-CN.png" alt="unknown-contact-add@desktop@zh-CN" title="unknown-contact-add@desktop@zh-CN" width="480">
+
+## unknown-contact
+
+A cached person opens from conversation details; confirmed non-contacts say Not friends yet, unknown membership has no label, and Add contact opens request review without submitting.
+
+<img src="unknown-contact%40compact.png" alt="unknown-contact@compact" title="unknown-contact@compact" width="240"> <img src="unknown-contact%40desktop.png" alt="unknown-contact@desktop" title="unknown-contact@desktop" width="480"> <img src="unknown-contact%40desktop%40zh-CN.png" alt="unknown-contact@desktop@zh-CN" title="unknown-contact@desktop@zh-CN" width="480">
+
+## unnamed-group-chat
+
+An unnamed group labeled with member names in the chat list and conversation header.
+
+<img src="unnamed-group-chat%40desktop.png" alt="unnamed-group-chat@desktop" title="unnamed-group-chat@desktop" width="480"> <img src="unnamed-group-chat%40desktop%40zh-CN.png" alt="unnamed-group-chat@desktop@zh-CN" title="unnamed-group-chat@desktop@zh-CN" width="480"> <img src="unnamed-group-chat%40narrow.png" alt="unnamed-group-chat@narrow" title="unnamed-group-chat@narrow" width="240">
+
