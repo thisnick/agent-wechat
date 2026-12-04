@@ -1,5 +1,6 @@
 use super::*;
 use std::future::Future;
+use wechat_error::codes;
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct SessionFence {
@@ -31,7 +32,7 @@ impl Core {
         if self.store.runtime(account, "logout-epoch")? != fence.logout_epoch
             || authorization(&state)? != fence.authorization
         {
-            bail!("session_superseded");
+            bail!(codes::SESSION_SUPERSEDED);
         }
         Ok(state)
     }
@@ -50,7 +51,7 @@ impl Core {
         if let Some(accepted) = self.persisted_native_state(account, state)? {
             anyhow::ensure!(
                 self.store.runtime(account, "desired")?.as_deref() == desired,
-                "session_superseded"
+                codes::SESSION_SUPERSEDED
             );
             self.bind_call_authorization(account, &accepted)?;
             let _ = self.project_saved_login(account, &accepted);
@@ -66,7 +67,7 @@ impl Core {
         {
             anyhow::ensure!(
                 self.store.runtime(account, "desired")?.as_deref() == desired,
-                "session_superseded"
+                codes::SESSION_SUPERSEDED
             );
             return Ok(());
         }
@@ -106,9 +107,9 @@ impl Core {
                     .logout_rejected_session(account, &fence, &error, source)
                     .await?;
                 if logged_out || self.store.runtime(account, "logged-out")?.is_some() {
-                    Err(error.context("auth_required"))
+                    Err(error.context(codes::AUTH_REQUIRED))
                 } else {
-                    bail!("session_superseded")
+                    bail!(codes::SESSION_SUPERSEDED)
                 }
             }
             result => result,
@@ -294,7 +295,7 @@ mod tests {
         let (_directory, core) = core();
         let failure: Result<()> = core
             .session_request("one", "push", |_| async {
-                Err(anyhow::anyhow!("auth_required").context("request failed"))
+                Err(anyhow::anyhow!(codes::AUTH_REQUIRED).context("request failed"))
             })
             .await;
         assert!(failure.is_err());

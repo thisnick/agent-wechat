@@ -145,11 +145,11 @@ fn request_id(username: &str) -> String {
     format!("fr_{}", URL_SAFE_NO_PAD.encode(username))
 }
 fn request_username(id: &str) -> Result<String> {
-    ensure!(id.len() <= 4096, "invalid_contact_request_id");
+    ensure!(id.len() <= 4096, codes::INVALID_CONTACT_REQUEST_ID);
     let value = String::from_utf8(
         URL_SAFE_NO_PAD.decode(
             id.strip_prefix("fr_")
-                .context("invalid_contact_request_id")?,
+                .context(codes::INVALID_CONTACT_REQUEST_ID)?,
         )?,
     )?;
     wechat_protocol::ordinary_identity(&value)?;
@@ -176,60 +176,9 @@ pub(crate) fn contact_relation(contact: &wechat_profile::Contact) -> &'static st
     }
 }
 
-#[derive(Debug, Serialize)]
-struct ContactPrivacySnapshot {
-    privacy: ContactPrivacySettings,
-    version: String,
-}
-
-fn canonical_privacy(
-    account: &str,
-    username: &str,
-    contact: &wechat_profile::Contact,
-) -> Result<ContactPrivacySnapshot> {
-    ensure!(
-        contact.username == username,
-        "contact_privacy_identity_conflict"
-    );
-    let flags = match contact.raw_fields.get("flag") {
-        Some(wechat_profile::SqlValue::Integer(value)) => {
-            value.parse::<u32>().context("contact_flags_unresolved")?
-        }
-        _ => bail!("contact_flags_unresolved"),
-    };
-    let member = flag(contact);
-    // The version covers the flags and membership. A remark write copies
-    // WeChat's current record, so it does not depend on the saved remark.
-    let version = digest(&serde_json::to_vec(&(
-        "contact-privacy-v1",
-        account,
-        username,
-        flags,
-        member,
-    ))?);
-    Ok(ContactPrivacySnapshot {
-        privacy: ContactPrivacySettings::from_contact_flags(flags),
-        version,
-    })
-}
-
-fn ordinary_privacy_contact(contact: &wechat_profile::Contact, own: &str) -> Result<()> {
-    wechat_protocol::ordinary_identity(&contact.username)?;
-    let system = crate::peer_classification::peer_classification(&contact.username, None).category
-        == crate::PeerCategory::System;
-    let verified_service = matches!(contact.raw_fields.get("verify_flag"), Some(wechat_profile::SqlValue::Integer(value)) if value.parse::<u32>().is_ok_and(|value| value & 8 != 0));
-    ensure!(
-        !contact.is_group
-            && !contact.username.contains('@')
-            && contact.username != own
-            && contact.local_type == Some(1)
-            && !system
-            && !verified_service
-            && flag(contact),
-        "ordinary_contact_required"
-    );
-    Ok(())
-}
+#[path = "contact_privacy.rs"]
+mod privacy;
+use privacy::{canonical_privacy, ordinary_privacy_contact, ContactPrivacySnapshot};
 
 impl Core {
     /// Read relationship privacy and an account-bound version from the official contact row.
@@ -311,7 +260,7 @@ impl Core {
             ensure!(
                 text.len() <= wechat_protocol::MAX_CONTACT_REMARK_BYTES
                     && !text.chars().any(char::is_control),
-                "invalid_contact_input"
+                codes::INVALID_CONTACT_INPUT
             );
         }
         // Privacy and remark use different WeChat requests, and one keyed
@@ -331,8 +280,8 @@ impl Core {
                     .filter(|text| !text.is_empty()),
                 expected_version: update.expected_version,
             },
-            (Some(_), Some(_)) => bail!("one_contact_change_per_request"),
-            (None, None) => bail!("no_contact_change"),
+            (Some(_), Some(_)) => bail!(codes::ONE_CONTACT_CHANGE_PER_REQUEST),
+            (None, None) => bail!(codes::NO_CONTACT_CHANGE),
         };
         self.mutate_contact(account, action, key).await
     }
@@ -345,18 +294,18 @@ impl Core {
     ) -> Result<ContactPrivacySnapshot> {
         ensure!(
             self.contact_privacy_resolved(account, username)?,
-            "contact_privacy_unresolved"
+            codes::CONTACT_PRIVACY_UNRESOLVED
         );
         self.ensure_no_pending_contact_privacy(account, username)?;
         let contact = self.profile_reader_owned(account)?.contact(username)?;
         let snapshot = canonical_privacy(account, username, &contact)?;
         ensure!(
             expected_version.is_none_or(|expected| expected == snapshot.version),
-            "stale_contact_privacy"
+            codes::STALE_CONTACT_PRIVACY
         );
         let own = self
             .profile_username(account)?
-            .context("profile_identity_unavailable")?;
+            .context(codes::PROFILE_IDENTITY_UNAVAILABLE)?;
         ordinary_privacy_contact(&contact, &own)?;
         Ok(snapshot)
     }
@@ -371,7 +320,7 @@ impl Core {
             !self
                 .pending_contact_privacy_targets(account, &reader)?
                 .contains(&canonical),
-            "contact_privacy_pending"
+            codes::CONTACT_PRIVACY_PENDING
         );
         Ok(())
     }
@@ -431,7 +380,7 @@ impl Core {
                 !self
                     .store
                     .contact_privacy_guard_overflow(account, own_operation)?,
-                "contact_privacy_pending"
+                codes::CONTACT_PRIVACY_PENDING
             );
         }
         Ok(())
@@ -477,7 +426,7 @@ impl Core {
                     .contact_for_request(target)?
                     .map(|contact| contact.username)
                     .unwrap_or_else(|| target.into());
-                ensure!(target != canonical, "contact_privacy_pending");
+                ensure!(target != canonical, codes::CONTACT_PRIVACY_PENDING);
             }
         }
         Ok(())
@@ -521,10 +470,10 @@ impl Core {
                 .as_ref()
                 .is_none_or(|d| matches!(d.as_str(), "incoming" | "outgoing"))
                 && q.search.as_ref().is_none_or(|s| s.len() <= 512),
-            "invalid_request"
+            codes::INVALID_REQUEST
         );
         let limit = q.limit.unwrap_or(50);
-        ensure!((1..=200).contains(&limit), "invalid_request");
+        ensure!((1..=200).contains(&limit), codes::INVALID_REQUEST);
         let rows = self.profile_reader_owned(account)?.contact_requests()?;
         let mut items = vec![];
         let mut pending = 0;
@@ -593,12 +542,12 @@ impl Core {
         let query = query.to_owned();
         self.session_request(account,"contact_search",|fence|async move{
             let guard=self.lock_account(account).await?;let core=self.clone();let account=account.to_owned();blocking(move||{
-                let mut permit=crate::account_network::AccountNetworkPermit {guard:Some(guard),runtime:tokio::runtime::Handle::current()};let mut state=core.session_state(&account,&fence)?;let expected=core.store.runtime(&account,"account-state")?.context("auth_required")?;let desired=core.store.runtime(&account,"desired")?;
+                let mut permit=crate::account_network::AccountNetworkPermit {guard:Some(guard),runtime:tokio::runtime::Handle::current()};let mut state=core.session_state(&account,&fence)?;let expected=core.store.runtime(&account,"account-state")?.context(codes::AUTH_REQUIRED)?;let desired=core.store.runtime(&account,"desired")?;
                 let rpc=wechat_protocol::contact_search_request(&state,&query)?;let raw=permit.transfer(&core,&account,||core.native_request(&account,&mut state,async |r| r.contact_rpc_raw(&rpc).await))?;
                 core.store.put_runtime(&account,"contact-search-receipt",&core.vault.seal(&account,"contact-search-receipt",&raw)?)?;
                 core.save_network_state(&account,&state,&expected,&fence,desired.as_deref())?;
                 let found=wechat_protocol::decode_contact_search(&raw,&query).map_err(|error| {
-                    if wechat_protocol::ServiceRejected::find(&error).is_some_and(|e| !e.is_session_rejected()) { anyhow::anyhow!("contact_discovery_rejected") } else { error }
+                    if wechat_protocol::ServiceRejected::find(&error).is_some_and(|e| !e.is_session_rejected()) { anyhow::anyhow!(codes::CONTACT_DISCOVERY_REJECTED) } else { error }
                 })?;let expires=wechat_store::unix_seconds()+600;
                 let recipient=Recipient {target:found.target,query:query.clone(),session:digest(&state.session_key),epoch:core.store.runtime(&account,"logout-epoch")?,expires};
                 let reader=core.profile_reader_owned(&account)?;
@@ -656,7 +605,10 @@ impl Core {
         Ok(self.recipient(account, reference, &state)?.target.scene)
     }
     fn recipient(&self, account: &str, reference: &str, state: &AccountState) -> Result<Recipient> {
-        ensure!(reference.len() <= 131072, "invalid_recipient_reference");
+        ensure!(
+            reference.len() <= 131072,
+            codes::INVALID_RECIPIENT_REFERENCE
+        );
         let decode = || -> Result<Recipient> {
             Ok(serde_json::from_slice(&self.vault.open_record(
                 account,
@@ -664,12 +616,12 @@ impl Core {
                 &URL_SAFE_NO_PAD.decode(reference)?,
             )?)?)
         };
-        let v = decode().map_err(|_| anyhow::anyhow!("invalid_recipient_reference"))?;
+        let v = decode().map_err(|_| anyhow::anyhow!(codes::INVALID_RECIPIENT_REFERENCE))?;
         ensure!(
             v.expires >= wechat_store::unix_seconds()
                 && v.session == digest(&state.session_key)
                 && v.epoch == self.store.runtime(account, "logout-epoch")?,
-            "stale_recipient_reference"
+            codes::STALE_RECIPIENT_REFERENCE
         );
         Ok(v)
     }
@@ -724,7 +676,10 @@ impl Core {
         action: ContactMutation,
         key: &str,
     ) -> Result<Operation> {
-        ensure!(!self.stopping.load(Ordering::Acquire), "service_stopping");
+        ensure!(
+            !self.stopping.load(Ordering::Acquire),
+            codes::SERVICE_STOPPING
+        );
         let operation_guard = self.lock_operation(account, "group_recall").await?;
         let guard = self.lock_account(account).await?;
         let core = self.clone();
@@ -826,7 +781,10 @@ impl Core {
                 let row = self
                     .profile_reader_owned(account)?
                     .contact_request(&request_username(id)?)?;
-                ensure!(&row.version == expected_version, "stale_contact_request");
+                ensure!(
+                    &row.version == expected_version,
+                    codes::STALE_CONTACT_REQUEST
+                );
                 if matches!(&action, ContactMutation::AcceptRequest { .. }) {
                     if matches!(
                         &action,
@@ -840,7 +798,7 @@ impl Core {
                     }
                     ensure!(
                         self.request_view(account, &row)?["actionable"] == true,
-                        "contact_request_not_actionable"
+                        codes::CONTACT_REQUEST_NOT_ACTIONABLE
                     );
                     let t = ContactRequestTarget {
                         username: row.username,
@@ -870,7 +828,7 @@ impl Core {
                         && username != &state.own_username
                         && !matches!(username.as_str(), "filehelper" | "weixin")
                         && flag(&contact),
-                    "ordinary_contact_required"
+                    codes::ORDINARY_CONTACT_REQUIRED
                 );
                 Some(wechat_protocol::remove_contact_request(username)?)
             }
@@ -910,14 +868,14 @@ impl Core {
                         if error.to_string().contains("auth_required") {
                             error
                         } else {
-                            anyhow::anyhow!("contact_snapshot_unavailable")
+                            anyhow::anyhow!(codes::CONTACT_SNAPSHOT_UNAVAILABLE)
                         }
                     })?;
                 ensure!(
                     reply.value.contacts.len() == 1
                         && reply.value.contacts[0].username == *username
                         && reply.value.results.iter().all(|result| *result == 0),
-                    "contact_snapshot_unavailable"
+                    codes::CONTACT_SNAPSHOT_UNAVAILABLE
                 );
                 let record = &reply.value.contacts[0];
                 let desired = remark.as_deref().unwrap_or("");
@@ -972,7 +930,7 @@ impl Core {
         let cipher = self
             .store
             .runtime(account, "account-state")?
-            .context("auth_required")?;
+            .context(codes::AUTH_REQUIRED)?;
         let epoch = self.store.runtime(account, "logout-epoch")?;
         ensure!(
             self.store
@@ -983,7 +941,7 @@ impl Core {
                     .runtime(account, "validated-generation")?
                     .as_deref()
                     == Some(self.ownership_generation.as_bytes()),
-            "auth_required"
+            codes::AUTH_REQUIRED
         );
         Ok((cipher, epoch))
     }
@@ -1006,7 +964,7 @@ impl Core {
         ensure!(
             record.operation.kind == "contact_mutation"
                 && record.operation.result["action"] == a.action.name(),
-            "contact_operation_identity_conflict"
+            codes::CONTACT_OPERATION_IDENTITY_CONFLICT
         );
         Ok((a, r))
     }
@@ -1049,13 +1007,13 @@ impl Core {
         let expected = self
             .store
             .runtime(account, "account-state")?
-            .context("auth_required")?;
+            .context(codes::AUTH_REQUIRED)?;
         ensure!(
             attempt.owner == self.ownership_generation
                 && attempt.generation == digest(&expected)
                 && attempt.own == state.own_username
                 && attempt.uin == state.uin,
-            "authorization_generation_changed"
+            codes::AUTHORIZATION_GENERATION_CHANGED
         );
         let fence = self.session_fence(account)?;
         let desired = self.store.runtime(account, "desired")?;
@@ -1073,7 +1031,10 @@ impl Core {
             let row = self
                 .profile_reader_owned(account)?
                 .contact_request(&request_username(id)?)?;
-            ensure!(&row.version == expected_version, "stale_contact_request");
+            ensure!(
+                &row.version == expected_version,
+                codes::STALE_CONTACT_REQUEST
+            );
         }
         if let ContactMutation::UpdatePrivacy {
             username,
@@ -1102,7 +1063,7 @@ impl Core {
             let username = &attempt
                 .target
                 .as_ref()
-                .context("contact_target_missing")?
+                .context(codes::CONTACT_TARGET_MISSING)?
                 .username;
             self.ensure_no_pending_contact_privacy(account, username)?;
             self.ensure_no_active_contact_privacy(account, username, Some(id))?;
@@ -1116,7 +1077,7 @@ impl Core {
                 attempt.epoch.as_deref(),
                 &attempt.owner
             )?,
-            "contact_step_conflict"
+            codes::CONTACT_STEP_CONFLICT
         );
         receipts.reply = if let Some(rpc) = &attempt.rpc {
             Some(permit.transfer(self, account, || {
@@ -1151,7 +1112,10 @@ impl Core {
     ) -> Result<()> {
         let mut op = self.store.contact_mutation(account, id)?.operation;
         if let Some(rpc) = &attempt.rpc {
-            let raw = receipts.reply.as_deref().context("contact_reply_missing")?;
+            let raw = receipts
+                .reply
+                .as_deref()
+                .context(codes::CONTACT_REPLY_MISSING)?;
             let mut partial = false;
             let accepted = if rpc.cgi == 3990 {
                 let result = wechat_protocol::decode_contact_privacy_reply(rpc, raw)?;
@@ -1177,7 +1141,7 @@ impl Core {
                     raw,
                     &[],
                 )?;
-                ensure!(!r.uncertain, "contact_reply_unverified");
+                ensure!(!r.uncertain, codes::CONTACT_REPLY_UNVERIFIED);
                 r.accepted
             } else {
                 let code =
@@ -1224,14 +1188,17 @@ impl Core {
         match &attempt.action {
             ContactMutation::SendRequest { message, .. } => {
                 if receipts.stage.is_none() {
-                    let target = attempt.target.as_ref().context("contact_target_missing")?;
+                    let target = attempt
+                        .target
+                        .as_ref()
+                        .context(codes::CONTACT_TARGET_MISSING)?;
                     let reader = self.profile_reader_owned(account)?;
                     let old = match reader.contact_request(&target.username) {
                         Ok(r) => Some(r),
                         Err(wechat_profile::ProfileError::NotCached) => None,
                         Err(e) => return Err(e.into()),
                     };
-                    let time = receipts.time.context("contact_receipt_time_missing")?;
+                    let time = receipts.time.context(codes::CONTACT_RECEIPT_TIME_MISSING)?;
                     let input = ContactRequestProjection {
                         username: target.username.clone(),
                         encrypted_username: target.username.clone(),
@@ -1533,7 +1500,7 @@ impl Core {
         if let Some(row) = old {
             let flag = match row.raw_fields.get("flag") {
                 Some(wechat_profile::SqlValue::Integer(n)) => n.parse::<u32>()?,
-                _ => bail!("contact_flags_unresolved"),
+                _ => bail!(codes::CONTACT_FLAGS_UNRESOLVED),
             };
             let mut fields = wechat_profile::RawFields::new();
             fields.insert(

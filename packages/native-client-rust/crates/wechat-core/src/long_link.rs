@@ -16,6 +16,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
+use wechat_error::codes;
 
 /// How long a piece may wait for the session to start it.
 const START_WAIT: Duration = Duration::from_secs(20);
@@ -130,15 +131,17 @@ impl LongLinkMailbox {
         }
         // Withdraw the piece unless the session has started it.
         let Ok(mut queue) = self.queue.lock() else {
-            return LongLinkOutcome::Sent(Err(anyhow::anyhow!("sticker_longlink_outcome_unknown")));
+            return LongLinkOutcome::Sent(Err(anyhow::anyhow!(
+                codes::STICKER_LONGLINK_OUTCOME_UNKNOWN
+            )));
         };
         if taken.load(Ordering::Acquire) {
             drop(queue);
             return match receive.try_recv() {
                 Ok(result) => LongLinkOutcome::Sent(result),
-                Err(_) => {
-                    LongLinkOutcome::Sent(Err(anyhow::anyhow!("sticker_longlink_outcome_unknown")))
-                }
+                Err(_) => LongLinkOutcome::Sent(Err(anyhow::anyhow!(
+                    codes::STICKER_LONGLINK_OUTCOME_UNKNOWN
+                ))),
             };
         }
         queue.retain(|request| !Arc::ptr_eq(&request.taken, &taken));

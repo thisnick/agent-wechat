@@ -8,6 +8,7 @@ use super::*;
 use md5::Md5;
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
+use wechat_error::codes;
 
 /// Write step for files created here.
 const STEP: usize = 256 * 1024;
@@ -110,21 +111,21 @@ impl PlainFile {
         let file = std::fs::File::open(&self.path)?;
         ensure!(
             file.metadata()?.len() == self.byte_length,
-            "media_integrity_failed"
+            codes::MEDIA_INTEGRITY_FAILED
         );
         Ok(file)
     }
     /// The whole file in memory, for representations limited to `max` bytes.
     /// The bytes are checked against the recorded SHA-256 again.
     pub(crate) fn read_bounded(&self, max: usize) -> Result<Vec<u8>> {
-        ensure!(self.byte_length <= max as u64, "source_size_limit");
+        ensure!(self.byte_length <= max as u64, codes::SOURCE_SIZE_LIMIT);
         let mut bytes = Vec::with_capacity(self.byte_length as usize);
         self.open()?
             .take(self.byte_length + 1)
             .read_to_end(&mut bytes)?;
         ensure!(
             bytes.len() as u64 == self.byte_length && digest(&bytes) == self.sha256,
-            "media_integrity_failed"
+            codes::MEDIA_INTEGRITY_FAILED
         );
         Ok(bytes)
     }
@@ -210,10 +211,10 @@ impl Core {
             source = Some(meta);
             Ok(())
         })?;
-        let source = source.context("media_source_missing")?;
+        let source = source.context(codes::MEDIA_SOURCE_MISSING)?;
         ensure!(
             file.byte_length == source.byte_length && file.sha256 == source.sha256,
-            "source_integrity_failed"
+            codes::SOURCE_INTEGRITY_FAILED
         );
         Ok((source, file))
     }
@@ -249,7 +250,7 @@ impl Core {
         ensure!(
             asset.byte_length == Some(file.byte_length)
                 && asset.sha256.as_deref() == Some(file.sha256.as_str()),
-            "media_integrity_failed"
+            codes::MEDIA_INTEGRITY_FAILED
         );
         Ok(Some(file))
     }
@@ -273,7 +274,7 @@ impl Core {
                 )?;
                 ensure!(
                     length == file.byte_length && sha256 == file.sha256,
-                    "media_integrity_failed"
+                    codes::MEDIA_INTEGRITY_FAILED
                 );
                 Ok(())
             })?;

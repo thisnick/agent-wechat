@@ -4,6 +4,7 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
+use wechat_error::codes;
 use wechat_profile::{
     KeyFile, ListQuery, MessageQuery, ProfileLocation, ProfileReader, ReadOptions, SourceMessageId,
 };
@@ -89,7 +90,7 @@ impl Core {
         let keys_path = self
             .store
             .keys_file(account)?
-            .context("profile_keys_missing")?;
+            .context(codes::PROFILE_KEYS_MISSING)?;
         let keys = KeyFile::load(keys_path)?;
         let path = if record.profile_path.join("db_storage").is_dir() {
             record.profile_path
@@ -383,7 +384,7 @@ impl Core {
                     .content
                     .text
                     .as_deref()
-                    .context("contact_card_avatar_unavailable")?;
+                    .context(codes::CONTACT_CARD_AVATAR_UNAVAILABLE)?;
                 let stripped = crate::contact_cards::strip_card_sender_prefix(
                     msg.peer.as_deref(),
                     msg.sender.as_deref(),
@@ -391,7 +392,7 @@ impl Core {
                 );
                 let parsed =
                     crate::contact_cards::parse_contact_card_detail(msg.message_type, stripped)
-                        .context("contact_card_avatar_unavailable")?;
+                        .context(codes::CONTACT_CARD_AVATAR_UNAVAILABLE)?;
 
                 // Prefer cached local avatar when the card matches a known local contact or self.
                 if let Some(local_id) = own
@@ -422,7 +423,7 @@ impl Core {
                     }
                 }
                 if urls.is_empty() {
-                    bail!("contact_card_avatar_unavailable");
+                    bail!(codes::CONTACT_CARD_AVATAR_UNAVAILABLE);
                 }
                 let cached = core
                     .card_avatars
@@ -478,7 +479,8 @@ impl Core {
                     Err(_) => continue,
                 }
             }
-            let (url, bytes, media_type) = fetched.context("contact_card_avatar_unavailable")?;
+            let (url, bytes, media_type) =
+                fetched.context(codes::CONTACT_CARD_AVATAR_UNAVAILABLE)?;
             let sha256 = format!("{:x}", Sha256::digest(&bytes));
             let cached = wechat_profile::CachedBytes {
                 media_type: media_type.to_owned(),

@@ -2,6 +2,7 @@
 use super::sticker_media::sticker_extension;
 use super::*;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use wechat_error::codes;
 use wechat_profile::StickerPackCacheKind as Cache;
 use wechat_protocol::sticker_packs as wire;
 
@@ -40,7 +41,7 @@ impl Acquisition {
         let detail = self
             .detail
             .as_ref()
-            .context("sticker_metadata_incomplete")?;
+            .context(codes::STICKER_METADATA_INCOMPLETE)?;
         Ok(PackContents {
             items: detail.items.iter().map(|item| item.id.clone()).collect(),
             captions: self
@@ -72,16 +73,16 @@ impl Core {
     ) -> Result<MediaJob> {
         ensure!(
             !key.is_empty() && key.len() <= 200 && !key.chars().any(char::is_control),
-            "invalid_idempotency_key"
+            codes::INVALID_IDEMPOTENCY_KEY
         );
         ensure!(
             !pack.is_empty() && pack.len() <= 1024 && !pack.chars().any(char::is_control),
-            "invalid_sticker_pack_id"
+            codes::INVALID_STICKER_PACK_ID
         );
         if let Some(item) = item {
             ensure!(
                 item.len() == 32 && item.bytes().all(|b| b.is_ascii_hexdigit()),
-                "invalid_sticker_id"
+                codes::INVALID_STICKER_ID
             );
         }
         let hash = digest(&serde_json::to_vec(&(pack, item))?);
@@ -144,13 +145,13 @@ impl Core {
         let mut plan = self.acquisition(account, id)?;
         ensure!(
             !plan.submitted || plan.locator.is_some(),
-            "sticker_submission_needs_review"
+            codes::STICKER_SUBMISSION_NEEDS_REVIEW
         );
         let archive_id = format!("{id}_archive");
         let owned = self.media_content_owned(account, &archive_id, true).ok();
         ensure!(
             owned.is_some() || self.store.media_job(account, id)?.phase != "projecting",
-            "media_not_cached"
+            codes::MEDIA_NOT_CACHED
         );
         let bytes = if let Some(content) = owned {
             content.bytes
@@ -170,12 +171,12 @@ impl Core {
                         stage: "sticker_pack_detail",
                         code: detail_code,
                     })
-                    .context("sticker_pack_detail_rejected"));
+                    .context(codes::STICKER_PACK_DETAIL_REJECTED));
                 }
                 let detail = wire::decode_sticker_pack_detail(&raw, &plan.pack)?;
                 ensure!(
                     super::sticker_catalog::eligible_pack(&detail.summary),
-                    "sticker_pack_not_eligible"
+                    codes::STICKER_PACK_NOT_ELIGIBLE
                 );
                 ensure!(
                     !detail.items.is_empty()
@@ -183,7 +184,7 @@ impl Core {
                             .item
                             .as_ref()
                             .is_none_or(|id| detail.items.iter().any(|item| &item.id == id)),
-                    "sticker_pack_item_not_found"
+                    codes::STICKER_PACK_ITEM_NOT_FOUND
                 );
                 let mut state = self.resume_media_state(account, id, &plan.fence)?;
                 let captions = permit.transfer(self, account, || {
@@ -199,7 +200,7 @@ impl Core {
                         stage: "sticker_pack_captions",
                         code: captions_code,
                     })
-                    .context("sticker_pack_captions_rejected"));
+                    .context(codes::STICKER_PACK_CAPTIONS_REJECTED));
                 }
                 plan.contents = Some(PackContents {
                     items: detail.items.iter().map(|item| item.id.clone()).collect(),
@@ -225,7 +226,7 @@ impl Core {
                         stage: "acquisition",
                         code,
                     })
-                    .context("sticker_pack_acquisition_rejected"));
+                    .context(codes::STICKER_PACK_ACQUISITION_REJECTED));
                 }
                 plan.locator = Some(wire::decode_sticker_pack_acquisition(&raw)?);
                 self.save_acquisition(account, id, &plan)?;
@@ -249,7 +250,7 @@ impl Core {
             self.resume_media_state(account, id, &plan.fence)?;
             ensure!(
                 downloaded.substituted_filetype.is_none_or(|t| t == 5),
-                "unsupported_media_variant"
+                codes::UNSUPPORTED_MEDIA_VARIANT
             );
             self.store_pack_bytes(
                 account,
@@ -430,7 +431,7 @@ impl Core {
                         &plan.pack,
                         kind
                     )? == data,
-                    "media_integrity_failed"
+                    codes::MEDIA_INTEGRITY_FAILED
                 );
             }
             wechat_profile::apply_sticker_pack_content(
@@ -465,7 +466,7 @@ impl Core {
             }
             let inspection = wechat_media::inspect_image(&item.original)?;
             let extension = sticker_extension(&inspection.content_type)
-                .context("unsupported_sticker_archive")?;
+                .context(codes::UNSUPPORTED_STICKER_ARCHIVE)?;
             let asset = self.store_pack_bytes(
                 account,
                 job,
@@ -477,7 +478,7 @@ impl Core {
             )?;
             let thumb = wechat_media::inspect_image(&item.thumbnail)?;
             let extension = sticker_extension(&thumb.content_type)
-                .context("unsupported_sticker_archive_thumbnail")?;
+                .context(codes::UNSUPPORTED_STICKER_ARCHIVE_THUMBNAIL)?;
             self.store_pack_bytes(
                 account,
                 job,
@@ -555,7 +556,7 @@ impl Core {
             "original" => Cache::Original,
             "thumbnail" => Cache::Thumbnail,
             "icon" => Cache::Icon,
-            _ => bail!("unsupported_media_variant"),
+            _ => bail!(codes::UNSUPPORTED_MEDIA_VARIANT),
         };
         let bytes = wechat_profile::read_sticker_pack_cache(
             &location,
@@ -573,21 +574,23 @@ impl Core {
             .sticker_pack_files(pack)?
             .into_iter()
             .find(|r| r.id == item)
-            .context("sticker_pack_item_not_found")?;
+            .context(codes::STICKER_PACK_ITEM_NOT_FOUND)?;
         let (offset, size) = if role == "original" {
             (row.original_offset, row.original_size)
         } else {
             (row.thumbnail_offset, row.thumbnail_size)
         };
-        let end = offset.checked_add(size).context("media_integrity_failed")?;
+        let end = offset
+            .checked_add(size)
+            .context(codes::MEDIA_INTEGRITY_FAILED)?;
         let slice = bytes
             .get(offset as usize..end as usize)
-            .context("media_integrity_failed")?;
+            .context(codes::MEDIA_INTEGRITY_FAILED)?;
         if role == "original" {
             use md5::Md5;
             ensure!(
                 format!("{:x}", Md5::digest(slice)) == item,
-                "media_integrity_failed"
+                codes::MEDIA_INTEGRITY_FAILED
             );
         }
         wechat_media::inspect_image(slice)?;
@@ -595,7 +598,10 @@ impl Core {
     }
     pub(super) fn repair_sticker_pack_download(&self, account: &str, id: &str) -> Result<bool> {
         let plan = self.acquisition(account, id)?;
-        ensure!(plan.locator.is_some(), "sticker_submission_needs_review");
+        ensure!(
+            plan.locator.is_some(),
+            codes::STICKER_SUBMISSION_NEEDS_REVIEW
+        );
         let bytes = self
             .media_content_owned(account, &format!("{id}_archive"), true)?
             .bytes;
@@ -609,7 +615,7 @@ impl Core {
     pub(super) fn compact_acquisition(&self, account: &str, row: &MediaJobRecord) -> Result<bool> {
         ensure!(
             row.kind == "sticker_acquire" && row.state == "available",
-            "invalid_sticker_consumer"
+            codes::INVALID_STICKER_CONSUMER
         );
         let mut plan: Acquisition = serde_json::from_slice(&self.vault.open_record(
             account,
@@ -644,7 +650,7 @@ impl Core {
             let plan = self.acquisition(account, &id)?;
             ensure!(
                 plan.pack == pack && plan.locator.is_some(),
-                "sticker_pack_identity_mismatch"
+                codes::STICKER_PACK_IDENTITY_MISMATCH
             );
             let mut row = self.store.media_job(account, &id)?;
             row.data["profileWriteback"] = "pending".into();

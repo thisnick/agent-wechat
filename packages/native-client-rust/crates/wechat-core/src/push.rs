@@ -1,4 +1,5 @@
 use super::*;
+use wechat_error::codes;
 use wechat_protocol::wire::{Heartbeat, SyncBatch};
 
 fn heartbeat_interval(heartbeat: &Heartbeat) -> Duration {
@@ -26,11 +27,11 @@ impl Core {
         if !self.push_allowed(account)?
             || self.store.runtime(account, "logout-epoch")? != fence.logout_epoch
         {
-            bail!("push_session_superseded");
+            bail!(codes::PUSH_SESSION_SUPERSEDED);
         }
         let state = self.account_state(account)?;
         if authorization(&state)? != fence.authorization {
-            bail!("push_session_superseded");
+            bail!(codes::PUSH_SESSION_SUPERSEDED);
         }
         Ok(state)
     }
@@ -124,13 +125,13 @@ impl Core {
                 runtime: tokio::runtime::Handle::current(),
             };
             if !core.push_allowed(&owned)? {
-                bail!("push_session_superseded");
+                bail!(codes::PUSH_SESSION_SUPERSEDED);
             }
             let mut state = core.push_state(&owned, &fence)?;
             let expected = core
                 .store
                 .runtime(&owned, "account-state")?
-                .context("auth_required")?;
+                .context(codes::AUTH_REQUIRED)?;
             let cursor = core.cursor(&owned)?;
             let (connection, heartbeat) = permit.transfer(&core, &owned, || {
                 let mut connection = core.account_upstream(&owned)?.push_connection(&state)?;
@@ -183,7 +184,7 @@ impl Core {
                     let expected = core
                         .store
                         .runtime(&owned, "account-state")?
-                        .context("auth_required")?;
+                        .context(codes::AUTH_REQUIRED)?;
                     let cursor = core.cursor(&owned)?;
                     let beat = permit
                         .transfer(&core, &owned, || connection.heartbeat(&mut state, &cursor))?;
@@ -250,7 +251,7 @@ impl Core {
                 let expected = core
                     .store
                     .runtime(&owned, "account-state")?
-                    .context("auth_required")?;
+                    .context(codes::AUTH_REQUIRED)?;
                 let cursor = core.cursor(&owned)?;
                 let batch = permit.transfer(&core, &owned, || {
                     connection.sync(&mut state, &cursor, scene)

@@ -1,6 +1,7 @@
 //! Preparation uses the existing encrypted media/job store, without account writes.
 use super::*;
 use crate::{PreparedSticker, StickerPreparationRequest};
+use wechat_error::codes;
 
 impl Core {
     /// Queue idempotent preparation of an uploaded image, GIF, or MOV/MP4 video. The
@@ -17,7 +18,7 @@ impl Core {
                 && key
                     .bytes()
                     .all(|byte| byte.is_ascii_graphic() || byte == b' '),
-            "invalid_idempotency_key"
+            codes::INVALID_IDEMPOTENCY_KEY
         );
         self.store.expire_sticker_preparation_assets(
             account,
@@ -27,7 +28,7 @@ impl Core {
         if let Some(trim) = &request.trim {
             ensure!(
                 trim.duration_ms > 0 && trim.duration_ms <= 10000,
-                "sticker_trim_invalid"
+                codes::STICKER_TRIM_INVALID
             );
         }
         let source = self
@@ -35,7 +36,7 @@ impl Core {
             .media_source_metadata(account, &request.source_id)?;
         ensure!(
             source.byte_length <= crate::MAX_STICKER_SOURCE_BYTES as u64,
-            "sticker_source_size_limit"
+            codes::STICKER_SOURCE_SIZE_LIMIT
         );
         // Requests without the size options keep their original hash, so a
         // retry of a preparation made by an older daemon still matches.
@@ -81,7 +82,7 @@ impl Core {
         let row = self.store.media_job(account, id)?;
         ensure!(
             row.kind == "sticker_prepare",
-            "sticker_preparation_not_found"
+            codes::STICKER_PREPARATION_NOT_FOUND
         );
         let mut job = public_job(account, &row);
         if row.data["result"]["expiresAt"]
@@ -111,7 +112,7 @@ impl Core {
             .media_source_metadata(account, &request.source_id)?;
         ensure!(
             source.byte_length <= crate::MAX_STICKER_SOURCE_BYTES as u64,
-            "sticker_source_size_limit"
+            codes::STICKER_SOURCE_SIZE_LIMIT
         );
         row.phase = "preparing".into();
         self.store.save_media_job(account, &row)?;
@@ -135,7 +136,7 @@ impl Core {
                 || {
                     ensure!(
                         !self.store.media_job(account, id)?.cancel_requested,
-                        "media_cancelled"
+                        codes::MEDIA_CANCELLED
                     );
                     Ok(())
                 },
@@ -151,7 +152,7 @@ impl Core {
         let expires_at = chrono::DateTime::parse_from_rfc3339(&row.created_at)?.timestamp() + 86400;
         ensure!(
             expires_at > chrono::Utc::now().timestamp(),
-            "sticker_preparation_expired"
+            codes::STICKER_PREPARATION_EXPIRED
         );
         let original = self.store_prepared_sticker_asset(
             account,

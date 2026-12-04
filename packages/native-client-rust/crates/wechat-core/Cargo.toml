@@ -15,6 +15,7 @@ experimental-calls = []
 native-calls = []
 
 [dependencies]
+wechat-error = { path = "../wechat-error" }
 wechat-platform = { path = "../wechat-platform" }
 wechat-call-contracts = { path = "../wechat-call-contracts" }
 anyhow.workspace = true

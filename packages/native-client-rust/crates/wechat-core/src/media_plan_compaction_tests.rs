@@ -4,6 +4,7 @@
 use super::sticker_pack_download::{Acquisition, PackContents};
 use super::*;
 use std::sync::atomic::AtomicUsize;
+use wechat_error::codes;
 use wechat_protocol::sticker_packs as wire;
 
 #[derive(Default)]
@@ -22,7 +23,7 @@ impl crate::upstream::Upstream for CountingUpstream {
         _: u32,
     ) -> Result<wechat_protocol::wire::VoiceChunk> {
         self.voice_transfers.fetch_add(1, Ordering::SeqCst);
-        bail!("transport_unavailable")
+        bail!(codes::TRANSPORT_UNAVAILABLE)
     }
 }
 /// A managed official profile whose only upstream counts transfers.

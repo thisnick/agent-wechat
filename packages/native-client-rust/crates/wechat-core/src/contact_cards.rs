@@ -8,6 +8,7 @@ use crate::{ContactCardKind, MessageSummary};
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+use wechat_error::codes;
 
 /// Send a native WeChat contact card to a chat.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
@@ -45,7 +46,7 @@ impl ContactCardSendRequest {
                 && !thread_id
                     .chars()
                     .any(|c| c.is_control() || c.is_whitespace()),
-            "invalid_contact_card_request"
+            codes::INVALID_CONTACT_CARD_REQUEST
         );
         ensure!(
             !contact_id.is_empty()
@@ -55,7 +56,7 @@ impl ContactCardSendRequest {
                     .any(|c| c.is_control() || c.is_whitespace())
                 && !contact_id.ends_with("@chatroom")
                 && !contact_id.ends_with("@im.chatroom"),
-            "invalid_contact_card_request"
+            codes::INVALID_CONTACT_CARD_REQUEST
         );
         Ok(())
     }

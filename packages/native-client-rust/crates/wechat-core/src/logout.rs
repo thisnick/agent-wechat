@@ -1,5 +1,6 @@
 //! Local inhibition is committed before a single optional remote logout.
 use super::*;
+use wechat_error::codes;
 
 fn result(remote: &str, reason: &str, retained: bool, code: Option<i32>) -> Value {
     json!({"localCommitted":true,"autoLoginSuppressed":true,"credentialsRetained":retained,
@@ -80,7 +81,7 @@ impl Core {
             // A completed idempotent replay must not fence a later login/call.
             if let Ok(prior) = self.store.operation(account, &op.id) {
                 if prior.kind != op.kind {
-                    bail!("idempotency_conflict");
+                    bail!(codes::IDEMPOTENCY_CONFLICT);
                 }
                 return Ok(prior);
             }

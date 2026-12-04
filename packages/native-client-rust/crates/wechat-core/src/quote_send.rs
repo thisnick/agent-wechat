@@ -3,6 +3,7 @@ use crate::{source_message_id, xml_writer::XmlWriter, Core};
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+use wechat_error::codes;
 use wechat_profile::{ListQuery, Message};
 
 /// Identifies the saved message that a text reply quotes. The daemon reads the original itself, so
@@ -21,12 +22,12 @@ impl QuoteSendReference {
         let value = self
             .server_id
             .parse::<u64>()
-            .context("invalid_quote_reference")?;
+            .context(codes::INVALID_QUOTE_REFERENCE)?;
         ensure!(
             value > 0 && value.to_string() == self.server_id,
-            "invalid_quote_reference"
+            codes::INVALID_QUOTE_REFERENCE
         );
-        source_message_id(&self.message_id).context("invalid_quote_reference")?;
+        source_message_id(&self.message_id).context(codes::INVALID_QUOTE_REFERENCE)?;
         Ok(())
     }
 }
@@ -80,7 +81,7 @@ fn forwarded_reference_content(content: &str) -> Result<String> {
             value.len() <= 1024 * 1024
                 && !value.to_ascii_uppercase().contains("<!DOCTYPE")
                 && !value.to_ascii_uppercase().contains("<!ENTITY"),
-            "quote_content_unavailable"
+            codes::QUOTE_CONTENT_UNAVAILABLE
         );
         let doc = roxmltree::Document::parse_with_options(
             value,
@@ -90,11 +91,11 @@ fn forwarded_reference_content(content: &str) -> Result<String> {
                 ..Default::default()
             },
         )
-        .context("quote_content_unavailable")?;
+        .context(codes::QUOTE_CONTENT_UNAVAILABLE)?;
         ensure!(
             doc.descendants()
                 .all(|n| n.ancestors().take(34).count() <= 32),
-            "quote_content_unavailable"
+            codes::QUOTE_CONTENT_UNAVAILABLE
         );
         Ok(doc)
     }
@@ -108,12 +109,12 @@ fn forwarded_reference_content(content: &str) -> Result<String> {
         }
         ensure!(
             nodes.len() == 1 && nodes[0].tag_name().namespace().is_none(),
-            "quote_content_unavailable"
+            codes::QUOTE_CONTENT_UNAVAILABLE
         );
-        let value = crate::quotes::leaf(nodes[0]).context("quote_content_unavailable")?;
+        let value = crate::quotes::leaf(nodes[0]).context(codes::QUOTE_CONTENT_UNAVAILABLE)?;
         ensure!(
             value.len() <= 16384 && !value.contains('\0'),
-            "quote_content_unavailable"
+            codes::QUOTE_CONTENT_UNAVAILABLE
         );
         Ok(value)
     }
@@ -121,24 +122,25 @@ fn forwarded_reference_content(content: &str) -> Result<String> {
     let root = doc.root_element();
     ensure!(
         root.tag_name().name() == "msg" && root.tag_name().namespace().is_none(),
-        "quote_content_unavailable"
+        codes::QUOTE_CONTENT_UNAVAILABLE
     );
-    let app = crate::quotes::child(root, "appmsg").context("quote_content_unavailable")?;
+    let app = crate::quotes::child(root, "appmsg").context(codes::QUOTE_CONTENT_UNAVAILABLE)?;
     ensure!(
         crate::quotes::child(app, "type")
             .and_then(crate::quotes::leaf)
             .is_some_and(|t| t.trim() == "19"),
-        "quote_content_unavailable"
+        codes::QUOTE_CONTENT_UNAVAILABLE
     );
     let title = field(app, "title")?;
     let description = field(app, "des")?;
-    let record = crate::quotes::child(app, "recorditem").context("quote_content_unavailable")?;
+    let record =
+        crate::quotes::child(app, "recorditem").context(codes::QUOTE_CONTENT_UNAVAILABLE)?;
     let embedded;
     let embedded_doc;
     let record = if let Some(node) = crate::quotes::child(record, "recordinfo") {
         node
     } else {
-        embedded = crate::quotes::leaf(record).context("quote_content_unavailable")?;
+        embedded = crate::quotes::leaf(record).context(codes::QUOTE_CONTENT_UNAVAILABLE)?;
         embedded_doc = parse(&embedded)?;
         embedded_doc.root_element()
     };
@@ -146,7 +148,7 @@ fn forwarded_reference_content(content: &str) -> Result<String> {
         record.tag_name().name() == "recordinfo"
             && record.tag_name().namespace().is_none()
             && crate::quotes::child(record, "datalist").is_some(),
-        "quote_content_unavailable"
+        codes::QUOTE_CONTENT_UNAVAILABLE
     );
     let record_title = field(record, "title")?;
     let record_description = field(record, "desc")?;
@@ -155,7 +157,7 @@ fn forwarded_reference_content(content: &str) -> Result<String> {
             || !record_title.trim().is_empty()
             || !description.trim().is_empty()
             || !record_description.trim().is_empty(),
-        "quote_content_unavailable"
+        codes::QUOTE_CONTENT_UNAVAILABLE
     );
     let mut summary = XmlWriter::new();
     summary.element("recordinfo", &[], |w| {
@@ -186,7 +188,7 @@ fn source_content(message: &Message) -> Result<String> {
         .content
         .text
         .as_deref()
-        .context("quote_content_unavailable")?;
+        .context(codes::QUOTE_CONTENT_UNAVAILABLE)?;
     let stored_subtype = message.local_type.parse::<u64>().ok().map(|v| v >> 32);
     let max_bytes = if message.message_type == 49 && stored_subtype == Some(19) {
         1024 * 1024
@@ -195,7 +197,7 @@ fn source_content(message: &Message) -> Result<String> {
     };
     ensure!(
         content.len() <= max_bytes && !content.contains('\0'),
-        "quote_content_unavailable"
+        codes::QUOTE_CONTENT_UNAVAILABLE
     );
     let group = message
         .peer
@@ -217,14 +219,14 @@ fn source_content(message: &Message) -> Result<String> {
         } else {
             content
         };
-        ensure!(!content.is_empty(), "quote_content_unavailable");
+        ensure!(!content.is_empty(), codes::QUOTE_CONTENT_UNAVAILABLE);
         return Ok(content.into());
     }
     if message.message_type == 49 {
         if stored_subtype == Some(19) {
             return forwarded_reference_content(content);
         }
-        let app = crate::quotes::message_app(message).context("unsupported_quote_type")?;
+        let app = crate::quotes::message_app(message).context(codes::UNSUPPORTED_QUOTE_TYPE)?;
         match app.subtype {
             19 => return forwarded_reference_content(content),
             1 | 87 => {
@@ -232,17 +234,17 @@ fn source_content(message: &Message) -> Result<String> {
                     app.text
                         .as_deref()
                         .is_some_and(|title| !title.trim().is_empty()),
-                    "quote_content_unavailable"
+                    codes::QUOTE_CONTENT_UNAVAILABLE
                 );
                 return Ok(raw_content.into());
             }
             51 => {
-                ensure!(app.link.is_some(), "quote_content_unavailable");
+                ensure!(app.link.is_some(), codes::QUOTE_CONTENT_UNAVAILABLE);
                 return Ok(raw_content.into());
             }
             3..=6 => return Ok(raw_content.into()),
             8 => {
-                sticker_identity(content, true).context("quote_content_unavailable")?;
+                sticker_identity(content, true).context(codes::QUOTE_CONTENT_UNAVAILABLE)?;
                 return Ok(if message.outgoing == Some(true) {
                     raw_content
                 } else {
@@ -251,7 +253,7 @@ fn source_content(message: &Message) -> Result<String> {
                 .into());
             }
             57 => {
-                let title = app.title.context("quote_content_unavailable")?;
+                let title = app.title.context(codes::QUOTE_CONTENT_UNAVAILABLE)?;
                 // The official content adapter retains the immediate quoted
                 // message's comment, without recursively copying its reference.
                 let mut out = XmlWriter::new();
@@ -263,11 +265,11 @@ fn source_content(message: &Message) -> Result<String> {
                 });
                 return Ok(out.into_string());
             }
-            _ => bail!("unsupported_quote_type"),
+            _ => bail!(codes::UNSUPPORTED_QUOTE_TYPE),
         }
     }
     if message.message_type == 47 {
-        sticker_identity(content, false).context("quote_content_unavailable")?;
+        sticker_identity(content, false).context(codes::QUOTE_CONTENT_UNAVAILABLE)?;
         return Ok(if message.outgoing == Some(true) {
             raw_content
         } else {
@@ -276,7 +278,7 @@ fn source_content(message: &Message) -> Result<String> {
         .into());
     }
     if message.message_type == 42 {
-        crate::quotes::contact_card_text(content).context("quote_content_unavailable")?;
+        crate::quotes::contact_card_text(content).context(codes::QUOTE_CONTENT_UNAVAILABLE)?;
         return Ok(if message.outgoing == Some(true) {
             raw_content
         } else {
@@ -287,7 +289,7 @@ fn source_content(message: &Message) -> Result<String> {
     if message.message_type == 48 {
         ensure!(
             crate::locations::parse(content).is_some(),
-            "quote_content_unavailable"
+            codes::QUOTE_CONTENT_UNAVAILABLE
         );
         return Ok(raw_content.into());
     }
@@ -295,12 +297,12 @@ fn source_content(message: &Message) -> Result<String> {
         3 => "img",
         34 => "voicemsg",
         43 => "videomsg",
-        _ => bail!("unsupported_quote_type"),
+        _ => bail!(codes::UNSUPPORTED_QUOTE_TYPE),
     };
     ensure!(
         !content.to_ascii_uppercase().contains("<!DOCTYPE")
             && !content.to_ascii_uppercase().contains("<!ENTITY"),
-        "quote_content_unavailable"
+        codes::QUOTE_CONTENT_UNAVAILABLE
     );
     let doc = roxmltree::Document::parse_with_options(
         content,
@@ -310,7 +312,7 @@ fn source_content(message: &Message) -> Result<String> {
             ..Default::default()
         },
     )
-    .context("quote_content_unavailable")?;
+    .context(codes::QUOTE_CONTENT_UNAVAILABLE)?;
     let root = doc.root_element();
     ensure!(
         root.tag_name().name() == "msg"
@@ -319,7 +321,7 @@ fn source_content(message: &Message) -> Result<String> {
             && doc
                 .descendants()
                 .all(|n| n.ancestors().take(34).count() <= 32),
-        "quote_content_unavailable"
+        codes::QUOTE_CONTENT_UNAVAILABLE
     );
     Ok(raw_content.into())
 }
@@ -335,16 +337,16 @@ impl Core {
         let own = self.profile_username(account)?;
         let original = reader
             .message(&source_message_id(&reference.message_id)?, own.as_deref())
-            .context("quote_target_unavailable")?;
+            .context(codes::QUOTE_TARGET_UNAVAILABLE)?;
         ensure!(
             original.peer.as_deref() == Some(thread)
                 && original.server_message_id.as_deref() == Some(reference.server_id.as_str()),
-            "quote_target_mismatch"
+            codes::QUOTE_TARGET_MISMATCH
         );
         let matches = reader.messages_by_server_id(thread, &reference.server_id, own.as_deref())?;
         ensure!(
             matches.len() == 1 && matches[0].id == original.id,
-            "quote_target_ambiguous"
+            codes::QUOTE_TARGET_AMBIGUOUS
         );
         ensure!(
             !self.quote_is_recalled(
@@ -354,7 +356,7 @@ impl Core {
                 &reader,
                 own.as_deref()
             )?,
-            "message_recalled"
+            codes::MESSAGE_RECALLED
         );
         Ok(original)
     }
@@ -373,14 +375,14 @@ impl Core {
                 .text
                 .as_deref()
                 .is_some_and(|s| s.contains("announcement@all")),
-            "unsupported_quote_type"
+            codes::UNSUPPORTED_QUOTE_TYPE
         );
         let content = source_content(&original)?;
         let sender = original
             .sender
             .as_deref()
-            .context("quote_sender_unavailable")?;
-        ensure!(original.outgoing.is_some(), "quote_sender_unavailable");
+            .context(codes::QUOTE_SENDER_UNAVAILABLE)?;
+        ensure!(original.outgoing.is_some(), codes::QUOTE_SENDER_UNAVAILABLE);
         let reader = self.profile_reader(account)?;
         let mut name = match reader.contact(sender) {
             Ok(contact) => contact.label,
@@ -404,7 +406,7 @@ impl Core {
             source
                 .as_ref()
                 .is_none_or(|s| s.len() <= 16384 && !s.contains('\0')),
-            "quote_content_unavailable"
+            codes::QUOTE_CONTENT_UNAVAILABLE
         );
         let reference = wechat_protocol::quote_send::QuoteReference {
             message_type: i32::try_from(original.message_type)?,
@@ -419,7 +421,8 @@ impl Core {
             chat_user: sender.into(),
             display_name: name,
             content,
-            created_at: u32::try_from(original.create_time).context("quote_content_unavailable")?,
+            created_at: u32::try_from(original.create_time)
+                .context(codes::QUOTE_CONTENT_UNAVAILABLE)?,
             msg_source: source,
         };
         Ok(ResolvedQuote {

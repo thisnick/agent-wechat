@@ -1,4 +1,5 @@
 use anyhow::{bail, Result};
+use wechat_error::codes;
 use wechat_profile::BusinessContactProjection;
 use wechat_protocol::{protobuf as p, wire::ContactRecord};
 
@@ -9,7 +10,7 @@ fn string(fields: &[p::Field], number: u32) -> Result<String> {
         return Ok(String::new());
     };
     if bytes.len() > MAX_BUSINESS_TEXT {
-        bail!("business_metadata_capacity_exceeded");
+        bail!(codes::BUSINESS_METADATA_CAPACITY_EXCEEDED);
     }
     Ok(std::str::from_utf8(bytes)?.to_owned())
 }
@@ -22,7 +23,7 @@ pub(crate) fn business_contact_patch(
     let fields = p::decode(&record.raw)?;
     let verify = match p::optional(&fields, 24)? {
         Some(p::Value::Varint(value)) => u32::try_from(*value)?,
-        Some(_) => bail!("invalid_business_metadata"),
+        Some(_) => bail!(codes::INVALID_BUSINESS_METADATA),
         None => return Ok(None),
     };
     if verify & 8 == 0 {
@@ -44,7 +45,7 @@ pub(crate) fn business_contact_patch(
         let customized = p::decode(bytes)?;
         patch.brand_flag = match p::optional(&customized, 1)? {
             Some(p::Value::Varint(value)) => u32::try_from(*value)?,
-            Some(_) => bail!("invalid_business_metadata"),
+            Some(_) => bail!(codes::INVALID_BUSINESS_METADATA),
             None => 0,
         };
         patch.external_info = string(&customized, 2)?;

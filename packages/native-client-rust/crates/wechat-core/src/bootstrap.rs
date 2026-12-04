@@ -1,6 +1,7 @@
 //! Managed fresh profiles use only the accepted account credential generation.
 use super::*;
 use std::path::Path;
+use wechat_error::codes;
 use wechat_profile::{
     KeyFile, OfficialHomeBootstrap, ProfileLocation, ReadOptions, SavedLoginProjection,
 };
@@ -72,7 +73,7 @@ impl Core {
     fn convert_created_profile_to_wal(&self, account: &str) {
         let result = (|| -> Result<Value> {
             let Ok(gate) = self.gate(account)?.try_lock_owned() else {
-                bail!("account_busy");
+                bail!(codes::ACCOUNT_BUSY);
             };
             let (location, keys) = self.profile_location_keys(account)?;
             let options = self.write_options(account, "managed-wal-conversion")?;
@@ -124,12 +125,12 @@ impl Core {
             return Ok(json!({"state":"existing"}));
         }
         if record.storage_mode != "managed" {
-            bail!("fresh_profile_requires_managed_storage");
+            bail!(codes::FRESH_PROFILE_REQUIRES_MANAGED_STORAGE);
         }
         let accepted_cipher = self
             .store
             .runtime(account, "account-state")?
-            .context("auth_required")?;
+            .context(codes::AUTH_REQUIRED)?;
         let accepted_hash = format!("{:x}", Sha256::digest(&accepted_cipher));
         if self.store.runtime(account, "logged-out")?.is_some()
             || self
@@ -138,7 +139,7 @@ impl Core {
                 .as_deref()
                 != Some(accepted_hash.as_bytes())
         {
-            bail!("accepted_profile_credentials_required");
+            bail!(codes::ACCEPTED_PROFILE_CREDENTIALS_REQUIRED);
         }
         if state.database_password.len() != 32 {
             return Ok(json!({"state":"pending","reason":"login_database_password_required"}));
@@ -186,7 +187,7 @@ impl Core {
                 || saved.identity.uin != state.uin
                 || saved.identity.request_device_id()? != state.device.device_id
             {
-                bail!("account_identity_mismatch");
+                bail!(codes::ACCOUNT_IDENTITY_MISMATCH);
             }
             let location =
                 ProfileLocation::new(record.profile_path.join("xwechat_files").join(&directory))?;
@@ -278,7 +279,7 @@ impl Core {
         if self.store.account(account)?.storage_mode != "managed"
             || !self.store.native_profile_creation_receipt(account)?
         {
-            bail!("profile_sync_store_missing");
+            bail!(codes::PROFILE_SYNC_STORE_MISSING);
         }
         let iv = match self.store.runtime(account, purpose)? {
             Some(sealed) => self.vault.open_record(account, purpose, &sealed)?.to_vec(),

@@ -1,6 +1,7 @@
 //! Strictly recognized cross-device read controls; other controls stay opaque.
 use super::*;
 use anyhow::ensure;
+use wechat_error::codes;
 use wechat_protocol::wire::AddMessage;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -92,19 +93,19 @@ fn parse_thread_control(
                 && message.outgoing
                 && identity(&message.to)
                 && message.created_at != 0,
-            "unsupported_read_control"
+            codes::UNSUPPORTED_READ_CONTROL
         );
         let xml = std::str::from_utf8(&message.content)?;
         ensure!(
             xml.len() <= 1024 * 1024
                 && !xml.to_ascii_uppercase().contains("<!DOCTYPE")
                 && !xml.to_ascii_uppercase().contains("<!ENTITY"),
-            "unsupported_read_control"
+            codes::UNSUPPORTED_READ_CONTROL
         );
         let document = roxmltree::Document::parse(xml)?;
         ensure!(
             document.descendants().count() <= 4096,
-            "unsupported_read_control"
+            codes::UNSUPPORTED_READ_CONTROL
         );
         let root = document.root_element();
         let ordinary = |node: roxmltree::Node<'_, '_>, name: &str| {
@@ -117,20 +118,20 @@ fn parse_thread_control(
         };
         ensure!(
             ordinary(root, "msg") && root.attributes().len() == 0 && no_mixed_text(root),
-            "unsupported_read_control"
+            codes::UNSUPPORTED_READ_CONTROL
         );
         let ops: Vec<_> = root.children().filter(|node| node.is_element()).collect();
-        ensure!(ops.len() == 1, "unsupported_read_control");
+        ensure!(ops.len() == 1, codes::UNSUPPORTED_READ_CONTROL);
         let op = ops[0];
         ensure!(
             ordinary(op, "op")
                 && op.attributes().len() == 1
                 && op.attribute("id") == Some(operation)
                 && no_mixed_text(op),
-            "unsupported_read_control"
+            codes::UNSUPPORTED_READ_CONTROL
         );
         let children: Vec<_> = op.children().filter(|node| node.is_element()).collect();
-        ensure!(children.len() == 3, "unsupported_read_control");
+        ensure!(children.len() == 3, codes::UNSUPPORTED_READ_CONTROL);
         let field = |name: &str| -> Result<&str> {
             let nodes: Vec<_> = children
                 .iter()
@@ -142,20 +143,20 @@ fn parse_thread_control(
                     && nodes[0].attributes().len() == 0
                     && nodes[0].children().count() == 1
                     && nodes[0].children().all(|node| node.is_text()),
-                "unsupported_read_control"
+                codes::UNSUPPORTED_READ_CONTROL
             );
-            nodes[0].text().context("unsupported_read_control")
+            nodes[0].text().context(codes::UNSUPPORTED_READ_CONTROL)
         };
         ensure!(
             field("username")? == message.to && field("name")? == "lastMessage",
-            "unsupported_read_control"
+            codes::UNSUPPORTED_READ_CONTROL
         );
         let last: LastMessage = serde_json::from_str(field("arg")?)?;
         ensure!(
             last.server_id
                 .parse::<u64>()
                 .is_ok_and(|value| value != 0 && value.to_string() == last.server_id),
-            "unsupported_read_control"
+            codes::UNSUPPORTED_READ_CONTROL
         );
         ensure!(
             last.create_time
@@ -163,7 +164,7 @@ fn parse_thread_control(
                 // Validate it losslessly without using it as the read cutoff.
                 .parse::<u64>()
                 .is_ok_and(|value| value != 0 && value.to_string() == last.create_time),
-            "unsupported_read_control"
+            codes::UNSUPPORTED_READ_CONTROL
         );
         Ok(RemoteThreadRead {
             thread: message.to.clone(),

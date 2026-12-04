@@ -14,6 +14,7 @@
 //! records to their receipts. It never downloads, uploads or resends anything.
 use super::*;
 use std::collections::BTreeSet;
+use wechat_error::codes;
 
 /// A finished send keeps its upload this long, so a client that reuses the
 /// source ID shortly after a send still finds it.
@@ -35,10 +36,10 @@ impl Core {
     ) -> Result<Vec<u8>> {
         if let Some(reference) = key.strip_prefix("sticker-message:") {
             let mut parts = reference.split(':');
-            let month = parts.next().context("unsupported_media_profile")?;
-            let id = parts.next().context("unsupported_media_profile")?;
+            let month = parts.next().context(codes::UNSUPPORTED_MEDIA_PROFILE)?;
+            let id = parts.next().context(codes::UNSUPPORTED_MEDIA_PROFILE)?;
             let external_md5 = parts.next();
-            ensure!(parts.next().is_none(), "unsupported_media_profile");
+            ensure!(parts.next().is_none(), codes::UNSUPPORTED_MEDIA_PROFILE);
             let identity = self.profile_identity(account)?;
             let (location, _) = self.profile_location_keys(account)?;
             let bytes = wechat_profile::read_message_sticker_cache_with_external_md5(
@@ -53,7 +54,7 @@ impl Core {
                 asset.kind == MediaKind::Sticker
                     && asset.byte_length == Some(bytes.len() as u64)
                     && asset.sha256.as_deref() == Some(digest(&bytes).as_str()),
-                "media_integrity_failed"
+                codes::MEDIA_INTEGRITY_FAILED
             );
             return Ok(bytes);
         }
@@ -69,12 +70,12 @@ impl Core {
                 let (pack, item, role): (String, String, String) = serde_json::from_slice(&bytes)?;
                 self.pack_cache_item(account, &pack, &item, &role)?
             } else {
-                bail!("unsupported_media_profile");
+                bail!(codes::UNSUPPORTED_MEDIA_PROFILE);
             };
             ensure!(
                 asset.byte_length == Some(bytes.len() as u64)
                     && asset.sha256.as_deref() == Some(digest(&bytes).as_str()),
-                "media_integrity_failed"
+                codes::MEDIA_INTEGRITY_FAILED
             );
             return Ok(bytes);
         }
@@ -83,7 +84,7 @@ impl Core {
                 asset
                     .message_id
                     .as_deref()
-                    .context("media_message_missing")?,
+                    .context(codes::MEDIA_MESSAGE_MISSING)?,
             )?;
             let reader = self.profile_reader_owned(account)?;
             Ok(match asset.kind {
@@ -92,7 +93,7 @@ impl Core {
                         MediaVariant::Original => wechat_profile::ImageQuality::Original,
                         MediaVariant::Standard => wechat_profile::ImageQuality::Standard,
                         MediaVariant::Thumbnail => wechat_profile::ImageQuality::Thumbnail,
-                        _ => bail!("unsupported_media_variant"),
+                        _ => bail!(codes::UNSUPPORTED_MEDIA_VARIANT),
                     };
                     let cached = reader.cached_image(&source, quality)?;
                     let verified = match cached.quality {
@@ -107,7 +108,10 @@ impl Core {
                         }
                         wechat_profile::VerifiedImageQuality::Unknown => None,
                     };
-                    ensure!(verified == Some(asset.variant), "unsupported_media_variant");
+                    ensure!(
+                        verified == Some(asset.variant),
+                        codes::UNSUPPORTED_MEDIA_VARIANT
+                    );
                     cached.media.bytes
                 }
                 MediaKind::File => {
@@ -123,17 +127,20 @@ impl Core {
                 MediaKind::Voice => {
                     let own = self.profile_username(account)?;
                     let message = reader.message(&source, own.as_deref())?;
-                    let chat = message.peer.as_deref().context("media_message_missing")?;
+                    let chat = message
+                        .peer
+                        .as_deref()
+                        .context(codes::MEDIA_MESSAGE_MISSING)?;
                     let server = message
                         .server_message_id
                         .as_deref()
-                        .context("media_message_missing")?;
+                        .context(codes::MEDIA_MESSAGE_MISSING)?;
                     let shards = reader
                         .schemas()
                         .iter()
                         .filter(|schema| schema.database.rsplit('/').next() == Some("media_0.db"))
                         .collect::<Vec<_>>();
-                    ensure!(shards.len() == 1, "unsupported_media_profile");
+                    ensure!(shards.len() == 1, codes::UNSUPPORTED_MEDIA_PROFILE);
                     let encoded = reader
                         .cached_voice(&shards[0].database, chat, &source.local_id, Some(server))?
                         .bytes;
@@ -148,17 +155,17 @@ impl Core {
                         MediaVariant::Normal => {
                             voice::decode_voice_to_wav(&encoded, voice_format, || Ok(()))?
                         }
-                        _ => bail!("unsupported_media_variant"),
+                        _ => bail!(codes::UNSUPPORTED_MEDIA_VARIANT),
                     }
                 }
-                MediaKind::Sticker => bail!("unsupported_media_variant"),
+                MediaKind::Sticker => bail!(codes::UNSUPPORTED_MEDIA_VARIANT),
             })
         };
-        let bytes = read().map_err(|_| anyhow::anyhow!("media_not_cached"))?;
+        let bytes = read().map_err(|_| anyhow::anyhow!(codes::MEDIA_NOT_CACHED))?;
         ensure!(
             asset.byte_length == Some(bytes.len() as u64)
                 && asset.sha256.as_deref() == Some(digest(&bytes).as_str()),
-            "media_integrity_failed"
+            codes::MEDIA_INTEGRITY_FAILED
         );
         Ok(bytes)
     }
@@ -225,16 +232,16 @@ impl Core {
         let kind = match asset.kind {
             MediaKind::File => wechat_profile::HardlinkKind::File,
             MediaKind::Video => wechat_profile::HardlinkKind::Video,
-            _ => bail!("unsupported_media_variant"),
+            _ => bail!(codes::UNSUPPORTED_MEDIA_VARIANT),
         };
         let verified = self
             .profile_reader_owned(account)?
             .verified_hardlink_file(kind, key)
-            .map_err(|_| anyhow::anyhow!("media_not_cached"))?;
+            .map_err(|_| anyhow::anyhow!(codes::MEDIA_NOT_CACHED))?;
         ensure!(
             asset.byte_length == Some(verified.byte_length)
                 && asset.sha256.as_deref() == Some(verified.sha256.as_str()),
-            "media_integrity_failed"
+            codes::MEDIA_INTEGRITY_FAILED
         );
         Ok(verified)
     }
@@ -246,7 +253,7 @@ impl Core {
             ["image/jpeg", "image/png"].contains(&decoded.inspection.content_type.as_str())
                 && !decoded.bytes.is_empty()
                 && decoded.bytes.len() <= 16 * 1024 * 1024,
-            "image_decode_failed"
+            codes::IMAGE_DECODE_FAILED
         );
         Ok(decoded)
     }
@@ -370,7 +377,7 @@ impl Core {
         let record = self.store.media_asset_with_payload(account, id)?;
         self.authorize_media_record(account, &record)?;
         let asset: MediaAsset = serde_json::from_value(record.metadata)?;
-        let sealed = record.payload.context("media_not_cached")?;
+        let sealed = record.payload.context(codes::MEDIA_NOT_CACHED)?;
         let bytes = self
             .vault
             .open_media_record(account, &format!("asset:{id}"), &sealed)?;
@@ -434,8 +441,8 @@ impl Core {
     /// Returns false when the upload no longer exists.
     pub fn release_upload(&self, account: &str, id: &str) -> Result<bool> {
         self.store.account(account)?;
-        let (needed, _) = self.upload_use(account, 0)?.context("upload_in_use")?;
-        ensure!(!needed.contains(id), "upload_in_use");
+        let (needed, _) = self.upload_use(account, 0)?.context(codes::UPLOAD_IN_USE)?;
+        ensure!(!needed.contains(id), codes::UPLOAD_IN_USE);
         self.store.delete_media_source(account, id)
     }
     /// Delete uploads whose every send job finished at least a day ago with

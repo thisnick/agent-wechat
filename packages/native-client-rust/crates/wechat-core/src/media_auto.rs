@@ -1,5 +1,6 @@
 //! Receipt-time hub downloads, independent of API clients and UI visibility.
 use super::*;
+use wechat_error::codes;
 
 // Keep the existing voice queue readable across daemon upgrades.
 const VOICE_PREFIX: &str = "received-voice:";
@@ -117,12 +118,12 @@ impl Core {
                         .request
                         .asset_id
                         .as_deref()
-                        .context("invalid_automatic_media")?,
+                        .context(codes::INVALID_AUTOMATIC_MEDIA)?,
                 )?;
                 ensure!(
                     asset.message_id.as_deref() == Some(message_id.as_str())
                         && asset.variant == pending.request.quality,
-                    "invalid_automatic_media"
+                    codes::INVALID_AUTOMATIC_MEDIA
                 );
                 if asset.auto_download_allowed != Some(true) {
                     return Ok(None);

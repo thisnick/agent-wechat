@@ -6,6 +6,7 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
 };
+use wechat_error::codes;
 use wechat_profile::{ProfileLocation, ProfileSavedLogin, ReadOptions};
 
 const GLOBAL: &str = "xwechat_files/all_users/config/global_config";
@@ -45,15 +46,17 @@ pub struct OfficialProfileSelection {
 /// An account-root spelling must match the independently decoded global identity.
 fn selected_home(path: &Path, explicit: bool) -> Result<(PathBuf, Option<PathBuf>)> {
     if !path.is_absolute() {
-        bail!("official_profile_path_must_be_absolute");
+        bail!(codes::OFFICIAL_PROFILE_PATH_MUST_BE_ABSOLUTE);
     }
-    let path =
-        std::fs::canonicalize(path).map_err(|_| anyhow::anyhow!("official_profile_not_found"))?;
+    let path = std::fs::canonicalize(path)
+        .map_err(|_| anyhow::anyhow!(codes::OFFICIAL_PROFILE_NOT_FOUND))?;
     let (home, selected) = if path.join("xwechat_files").is_dir() {
         (path.clone(), None)
     } else if path.file_name().is_some_and(|n| n == "xwechat_files") {
         (
-            path.parent().context("official_profile_not_found")?.into(),
+            path.parent()
+                .context(codes::OFFICIAL_PROFILE_NOT_FOUND)?
+                .into(),
             None,
         )
     } else if path.join("db_storage").is_dir()
@@ -65,17 +68,17 @@ fn selected_home(path: &Path, explicit: bool) -> Result<(PathBuf, Option<PathBuf
         (
             path.parent()
                 .and_then(Path::parent)
-                .context("official_profile_not_found")?
+                .context(codes::OFFICIAL_PROFILE_NOT_FOUND)?
                 .into(),
             Some(path),
         )
     } else {
-        bail!("official_profile_not_found");
+        bail!(codes::OFFICIAL_PROFILE_NOT_FOUND);
     };
     let mut accounts = Vec::new();
     for (i, item) in std::fs::read_dir(home.join("xwechat_files"))?.enumerate() {
         if i >= 4096 {
-            bail!("official_profile_inventory_limit");
+            bail!(codes::OFFICIAL_PROFILE_INVENTORY_LIMIT);
         }
         let item = item?;
         if item.file_type()?.is_dir() && item.path().join("db_storage").is_dir() {
@@ -83,10 +86,10 @@ fn selected_home(path: &Path, explicit: bool) -> Result<(PathBuf, Option<PathBuf
         }
     }
     if accounts.is_empty() {
-        bail!("official_profile_not_found");
+        bail!(codes::OFFICIAL_PROFILE_NOT_FOUND);
     }
     if !explicit && accounts.len() != 1 {
-        bail!("official_profile_ambiguous");
+        bail!(codes::OFFICIAL_PROFILE_AMBIGUOUS);
     }
     Ok((home, selected))
 }
@@ -98,7 +101,7 @@ fn reject_open_profile(home: &Path) -> Result<()> {
     use std::{collections::BTreeSet, os::unix::fs::MetadataExt};
     fn files(path: &Path, depth: usize, ids: &mut BTreeSet<(u64, u64)>) -> Result<()> {
         if depth > 6 || ids.len() > 8192 {
-            bail!("official_profile_inventory_limit");
+            bail!(codes::OFFICIAL_PROFILE_INVENTORY_LIMIT);
         }
         let meta = std::fs::symlink_metadata(path)?;
         if wechat_platform::is_link(&meta) {
@@ -139,7 +142,7 @@ fn reject_open_profile(home: &Path) -> Result<()> {
         for fd in fds.flatten() {
             if let Ok(meta) = fd.path().metadata() {
                 if ids.contains(&(meta.dev(), meta.ino())) {
-                    bail!("official_profile_in_use");
+                    bail!(codes::OFFICIAL_PROFILE_IN_USE);
                 }
             }
         }
@@ -196,7 +199,7 @@ impl Core {
         {
             if let Some((long, short)) =
                 saved_business_hosts(&self.store.account(account)?.profile_path)
-                    .context("profile_network_routing_unavailable")?
+                    .context(codes::PROFILE_NETWORK_ROUTING_UNAVAILABLE)?
             {
                 options.long_host = long;
                 options.short_host = short;
@@ -222,10 +225,10 @@ impl Core {
             .path
             .map(PathBuf::from)
             .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
-            .context("official_profile_not_found")?;
+            .context(codes::OFFICIAL_PROFILE_NOT_FOUND)?;
         let (home, selected) = selected_home(&path, explicit)?;
         if home.starts_with(&self.store.root) {
-            bail!("official_profile_overlaps_store");
+            bail!(codes::OFFICIAL_PROFILE_OVERLAPS_STORE);
         }
         reject_open_profile(&home)?;
         let format_key = self
@@ -233,7 +236,7 @@ impl Core {
             .lock()
             .map_err(|_| anyhow::anyhow!("profile initializer unavailable"))?
             .clone()
-            .context("profile_format_key_required")?;
+            .context(codes::PROFILE_FORMAT_KEY_REQUIRED)?;
         let identity = wechat_profile::read_mmkv_identity(
             &read_saved_file(&home.join(GLOBAL), &home, 4 * 1024 * 1024 + 4)?,
             &read_saved_file(&home.join(format!("{GLOBAL}.crc")), &home, 4096)?,
@@ -245,7 +248,7 @@ impl Core {
         if !account_root.join("db_storage").is_dir()
             || selected.as_ref().is_some_and(|p| p != &account_root)
         {
-            bail!("account_identity_mismatch");
+            bail!(codes::ACCOUNT_IDENTITY_MISMATCH);
         }
         identity.request_device_id()?;
         let accounts = self.store.accounts()?;
@@ -254,7 +257,7 @@ impl Core {
             .filter(|a| a.profile_path == home || a.profile_path == account_root)
             .collect::<Vec<_>>();
         if matches.len() > 1 {
-            bail!("official_profile_ambiguous");
+            bail!(codes::OFFICIAL_PROFILE_AMBIGUOUS);
         }
         let existing = matches.first().copied();
         let selected_id = request
@@ -266,11 +269,11 @@ impl Core {
             .as_ref()
             .is_some_and(|id| existing.is_none_or(|a| &a.id != id))
         {
-            bail!("account_profile_mismatch");
+            bail!(codes::ACCOUNT_PROFILE_MISMATCH);
         }
         let account = if let Some(account) = existing {
             if account.storage_mode != "official" || account.profile_path != home {
-                bail!("account_profile_mismatch");
+                bail!(codes::ACCOUNT_PROFILE_MISMATCH);
             }
             account.clone()
         } else {
@@ -303,13 +306,13 @@ impl Core {
                 &account.id,
                 &self
                     .identity_binding(&account.id)?
-                    .context("profile_identity_unavailable")?,
+                    .context(codes::PROFILE_IDENTITY_UNAVAILABLE)?,
             )?;
             if bound.username != identity.username
                 || bound.uin != identity.uin
                 || bound.device_id != identity.device_id
             {
-                bail!("account_identity_mismatch");
+                bail!(codes::ACCOUNT_IDENTITY_MISMATCH);
             }
             return Ok(OfficialProfileSelection {
                 account_id: account.id.clone(),
@@ -321,7 +324,7 @@ impl Core {
         let gate = self.gate(&account.id)?;
         let _guard = gate
             .try_lock()
-            .map_err(|_| anyhow::anyhow!("operation_in_progress"))?;
+            .map_err(|_| anyhow::anyhow!(codes::OPERATION_IN_PROGRESS))?;
         self.bind_profile_identity(&account.id, &home.join(GLOBAL), &format_key)?;
         // No active authorization is imported, no network request is issued, and
         // no official bytes are changed by preparing the profile.
@@ -345,7 +348,7 @@ impl Core {
         }
         let binding = self
             .identity_binding(account)?
-            .context("profile_identity_unavailable")?;
+            .context(codes::PROFILE_IDENTITY_UNAVAILABLE)?;
         let identity = self.read_bound_identity(account, &binding)?;
         // Missing/unsupported saved trust permits an explicit QR login. It never
         // permits bypassing the independently checked profile identity.
@@ -360,7 +363,7 @@ impl Core {
             || saved.identity.uin != identity.uin
             || saved.identity.device_id != identity.device_id
         {
-            bail!("account_identity_mismatch");
+            bail!(codes::ACCOUNT_IDENTITY_MISMATCH);
         }
         if saved.logout_locked == Some(true) || saved.cookie.len() > 15 {
             return Ok(None);
@@ -377,14 +380,14 @@ impl Core {
         }
         let binding = self
             .identity_binding(account)?
-            .context("profile_identity_unavailable")?;
+            .context(codes::PROFILE_IDENTITY_UNAVAILABLE)?;
         let identity = self.read_bound_identity(account, &binding)?;
         let (key_info, _) = wechat_profile::read_profile_key_info(
             self.store.account(account)?.profile_path,
             &identity.username,
             true,
         )
-        .context("profile_saved_key_info_unavailable")?;
+        .context(codes::PROFILE_SAVED_KEY_INFO_UNAVAILABLE)?;
         Ok(key_info.to_vec())
     }
     /// Derive local keys only from the accepted account password, after identity
@@ -403,16 +406,16 @@ impl Core {
         }
         let binding = self
             .identity_binding(account)?
-            .context("profile_identity_unavailable")?;
+            .context(codes::PROFILE_IDENTITY_UNAVAILABLE)?;
         let identity = self.read_bound_identity(account, &binding)?;
         if identity.username != state.own_username || identity.uin != state.uin {
-            bail!("account_identity_mismatch");
+            bail!(codes::ACCOUNT_IDENTITY_MISMATCH);
         }
         if identity.request_device_id()? != state.device.device_id {
-            bail!("account_device_mismatch");
+            bail!(codes::ACCOUNT_DEVICE_MISMATCH);
         }
         if state.database_password.len() != 32 {
-            bail!("profile_database_password_required");
+            bail!(codes::PROFILE_DATABASE_PASSWORD_REQUIRED);
         }
         let home = self.store.account(account)?.profile_path;
         let directory =
@@ -486,7 +489,7 @@ impl Core {
         }
         let binding = self
             .identity_binding(account)?
-            .context("profile_identity_unavailable")?;
+            .context(codes::PROFILE_IDENTITY_UNAVAILABLE)?;
         let home = self.store.account(account)?.profile_path;
         self.enable_profile_writes(
             account,

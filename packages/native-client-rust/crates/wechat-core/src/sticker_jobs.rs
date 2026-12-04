@@ -1,6 +1,7 @@
 //! Saved operations retain submissions and read receipts in existing media jobs.
 use super::*;
 use crate::{AddCustomStickerRequest, CustomStickerSource, MoveCustomStickerRequest};
+use wechat_error::codes;
 use wechat_protocol::{custom_stickers as wire, protobuf as pb};
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -37,7 +38,7 @@ struct SavedJob {
 fn valid_id(id: &str) -> Result<()> {
     ensure!(
         id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()),
-        "invalid_sticker_id"
+        codes::INVALID_STICKER_ID
     );
     Ok(())
 }
@@ -46,7 +47,7 @@ fn check_key(key: &str) -> Result<()> {
         !key.is_empty()
             && key.len() <= 200
             && key.bytes().all(|b| b.is_ascii_graphic() || b == b' '),
-        "invalid_idempotency_key"
+        codes::INVALID_IDEMPOTENCY_KEY
     );
     Ok(())
 }
@@ -93,7 +94,7 @@ impl Core {
             valid_id(anchor)?;
             ensure!(
                 !id.eq_ignore_ascii_case(anchor),
-                "invalid_sticker_placement"
+                codes::INVALID_STICKER_PLACEMENT
             );
         }
         self.queue_saved_job(
@@ -144,7 +145,7 @@ impl Core {
             SavedIntent::Move { revision, .. } | SavedIntent::Remove { revision, .. } => {
                 ensure!(
                     self.saved_stickers(account)?.revision == *revision,
-                    "sticker_revision_mismatch"
+                    codes::STICKER_REVISION_MISMATCH
                 );
             }
             SavedIntent::Add { request } => {
@@ -198,17 +199,17 @@ impl Core {
                             && pending.data["preparationId"].as_str() == Some(preparation_id)
                             && (pending.state == "running"
                                 || pending.data["serverAcceptance"] == "accepted"),
-                        "invalid_sticker_consumer"
+                        codes::INVALID_STICKER_CONSUMER
                     );
                     let row = self.store.media_job(account, preparation_id)?;
-                    ensure!(row.kind == "sticker_prepare", "invalid_sticker_source");
+                    ensure!(row.kind == "sticker_prepare", codes::INVALID_STICKER_SOURCE);
                     public_job(account, &row)
                 } else {
                     self.sticker_preparation(account, preparation_id)?
                 };
                 ensure!(
                     job.state == "available",
-                    "sticker_preparation_not_available"
+                    codes::STICKER_PREPARATION_NOT_AVAILABLE
                 );
                 let prepared: crate::PreparedSticker = serde_json::from_value(job.result)?;
                 (prepared.original, true)
@@ -220,12 +221,12 @@ impl Core {
                 let row = self.store.media_asset(account, asset_id)?;
                 ensure!(
                     row.message_id.as_deref() == Some(message_id),
-                    "sticker_source_message_mismatch"
+                    codes::STICKER_SOURCE_MESSAGE_MISMATCH
                 );
                 let asset = self.media_asset(account, asset_id)?;
                 ensure!(
                     asset.kind == MediaKind::Sticker && asset.variant == MediaVariant::Original,
-                    "invalid_sticker_source"
+                    codes::INVALID_STICKER_SOURCE
                 );
                 (asset, false)
             }
@@ -234,11 +235,11 @@ impl Core {
         let inspection = wechat_media::inspect_image(&content.bytes)?;
         ensure!(
             inspection.content_type != "image/x-wxgf",
-            "unsupported_sticker_source"
+            codes::UNSUPPORTED_STICKER_SOURCE
         );
         ensure!(
             content.bytes.len() <= wechat_media::MAX_IMAGE_BYTES,
-            "sticker_source_size_limit"
+            codes::STICKER_SOURCE_SIZE_LIMIT
         );
         Ok((
             wechat_protocol::crypto::md5(&content.bytes)
@@ -280,7 +281,7 @@ impl Core {
         ensure!(
             job.reads.len() < 250
                 && job.reads.iter().map(Vec::len).sum::<usize>() + raw.len() <= 8 * 1024 * 1024,
-            "sticker_receipt_limit"
+            codes::STICKER_RECEIPT_LIMIT
         );
         job.reads.push(raw.to_vec());
         self.save_saved_job(account, id, job)
@@ -336,7 +337,7 @@ impl Core {
         // without a durable acceptance must never reach this worker again.
         ensure!(
             !job.submitted || job.accepted,
-            "sticker_submission_needs_review"
+            codes::STICKER_SUBMISSION_NEEDS_REVIEW
         );
         self.ensure_sticker_database(account, id)?;
         let (mut order, version) = self.read_saved_order(account, id, &mut job, permit)?;
@@ -351,16 +352,19 @@ impl Core {
                 } => {
                     ensure!(
                         crate::stickers::order_revision(&order)? == revision,
-                        "sticker_revision_mismatch"
+                        codes::STICKER_REVISION_MISMATCH
                     );
-                    ensure!(order.contains(&moving), "custom_sticker_not_found");
+                    ensure!(order.contains(&moving), codes::CUSTOM_STICKER_NOT_FOUND);
                     let action = match request.position.after_id {
                         None => wire::CustomStickerMutation::First,
                         Some(anchor) => {
-                            ensure!(order.contains(&anchor), "custom_sticker_anchor_not_found");
+                            ensure!(
+                                order.contains(&anchor),
+                                codes::CUSTOM_STICKER_ANCHOR_NOT_FOUND
+                            );
                             wire::CustomStickerMutation::After {
                                 anchor,
-                                version: version.context("sticker_version_unavailable")?,
+                                version: version.context(codes::STICKER_VERSION_UNAVAILABLE)?,
                                 update_id: format!(
                                     "{}_{}",
                                     uuid::Uuid::new_v4(),
@@ -377,7 +381,7 @@ impl Core {
                 } => {
                     ensure!(
                         crate::stickers::order_revision(&order)? == revision,
-                        "sticker_revision_mismatch"
+                        codes::STICKER_REVISION_MISMATCH
                     );
                     order
                         .contains(&removing)
@@ -409,7 +413,7 @@ impl Core {
                                         stage: "sticker_upload",
                                         code,
                                     })
-                                    .context("sticker_upload_rejected"));
+                                    .context(codes::STICKER_UPLOAD_REJECTED));
                                 }
                                 let ack = wechat_protocol::sticker_upload::decode_sticker_upload(
                                     &raw,
@@ -447,7 +451,7 @@ impl Core {
                         stage: "custom_sticker_mutation",
                         code,
                     })
-                    .context("custom_sticker_mutation_rejected"));
+                    .context(codes::CUSTOM_STICKER_MUTATION_REJECTED));
                 }
                 job.accepted = true;
                 self.save_saved_job(account, id, &job)?;
@@ -459,7 +463,7 @@ impl Core {
         }
         if let Some((identity, action)) = &job.outcome {
             let satisfied = placement_satisfied(&order, identity, action);
-            ensure!(satisfied, "sticker_readback_mismatch");
+            ensure!(satisfied, codes::STICKER_READBACK_MISMATCH);
         }
         if let SavedIntent::Add { request } = &job.intent {
             let (identity, bytes, _) = self.saved_source(account, request, Some(id))?;
@@ -485,13 +489,13 @@ impl Core {
     pub(super) fn repair_saved_sticker_job(&self, account: &str, id: &str) -> Result<bool> {
         self.recover_saved_sticker_projections(account)?;
         let mut row = self.store.media_job(account, id)?;
-        ensure!(row.kind == "sticker_saved", "invalid_sticker_consumer");
+        ensure!(row.kind == "sticker_saved", codes::INVALID_STICKER_CONSUMER);
         let job: SavedJob = serde_json::from_slice(&self.vault.open_record(
             account,
             &format!("media-job:{id}"),
             &row.payload,
         )?)?;
-        ensure!(job.accepted, "sticker_submission_needs_review");
+        ensure!(job.accepted, codes::STICKER_SUBMISSION_NEEDS_REVIEW);
         let saved = self.saved_stickers(account)?;
         let order: Vec<_> = saved.items.iter().map(|item| item.id.clone()).collect();
         if let Some((identity, action)) = &job.outcome {

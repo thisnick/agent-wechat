@@ -3,6 +3,7 @@ use super::{digest, DownloadPlan};
 use crate::{message_id, Core};
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
+use wechat_error::codes;
 use wechat_store::MediaAssetRecord;
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -34,12 +35,15 @@ fn canonical(value: &str) -> bool {
         == Some(value)
 }
 pub(super) fn capture(message: &wechat_profile::Message) -> Result<MessageIdentity> {
-    let thread = message.peer.clone().context("media_identity_unavailable")?;
+    let thread = message
+        .peer
+        .clone()
+        .context(codes::MEDIA_IDENTITY_UNAVAILABLE)?;
     let server = message
         .server_message_id
         .clone()
         .filter(|id| canonical(id))
-        .context("media_identity_unavailable")?;
+        .context(codes::MEDIA_IDENTITY_UNAVAILABLE)?;
     Ok(MessageIdentity {
         message_id: message_id(&message.id)?,
         thread_id: thread,
@@ -68,8 +72,9 @@ impl Core {
         let bytes = self
             .vault
             .open_record(account, &format!("plan:{}", row.id), &row.plan)
-            .map_err(|_| anyhow::anyhow!("media_identity_unavailable"))?;
-        serde_json::from_slice(&bytes).map_err(|_| anyhow::anyhow!("media_identity_unavailable"))
+            .map_err(|_| anyhow::anyhow!(codes::MEDIA_IDENTITY_UNAVAILABLE))?;
+        serde_json::from_slice(&bytes)
+            .map_err(|_| anyhow::anyhow!(codes::MEDIA_IDENTITY_UNAVAILABLE))
     }
     pub(super) fn authorize_media_record(
         &self,
@@ -82,7 +87,7 @@ impl Core {
         let binding = self
             .asset_plan(account, row)?
             .identity
-            .context("media_identity_unavailable")?;
+            .context(codes::MEDIA_IDENTITY_UNAVAILABLE)?;
         ensure!(
             binding.message_id == source
                 && canonical(&binding.server_id)
@@ -90,14 +95,14 @@ impl Core {
                     .quoted_server_id
                     .as_ref()
                     .is_none_or(|id| canonical(id)),
-            "media_identity_unavailable"
+            codes::MEDIA_IDENTITY_UNAVAILABLE
         );
         if self
             .store
             .recall_marker(account, &binding.thread_id, &binding.server_id)?
             .is_some()
         {
-            bail!("message_recalled");
+            bail!(codes::MESSAGE_RECALLED);
         }
         if binding.pending_own {
             if let Some(marker) =
@@ -106,9 +111,9 @@ impl Core {
             {
                 ensure!(
                     marker.thread_id == binding.thread_id,
-                    "media_identity_unavailable"
+                    codes::MEDIA_IDENTITY_UNAVAILABLE
                 );
-                bail!("message_recalled");
+                bail!(codes::MESSAGE_RECALLED);
             }
         }
         if let Some(quoted) = &binding.quoted_server_id {
@@ -117,7 +122,7 @@ impl Core {
                 .recall_marker(account, &binding.thread_id, quoted)?
                 .is_some()
             {
-                bail!("message_recalled");
+                bail!(codes::MESSAGE_RECALLED);
             }
         }
         // API readers supply a pinned view; mutation callers hold the account
@@ -129,7 +134,7 @@ impl Core {
             Err(
                 wechat_profile::ProfileError::NotCached
                 | wechat_profile::ProfileError::InvalidQuery,
-            ) => bail!("media_source_changed"),
+            ) => bail!(codes::MEDIA_SOURCE_CHANGED),
             Err(error) => return Err(error.into()),
         };
         use md5::Digest;
@@ -142,13 +147,13 @@ impl Core {
                     .is_none_or(|thread| thread == &binding.thread_id)
                 && current.server_message_id.as_deref() == Some(binding.server_id.as_str())
                 && current.create_time == binding.created_at,
-            "media_source_changed"
+            codes::MEDIA_SOURCE_CHANGED
         );
         // The sealed thread and table hash remain authoritative if mutable
         // name metadata no longer resolves the current source's peer.
         current.peer = Some(binding.thread_id.clone());
         if self.observe_profile_recall(account, &current)?.is_some() {
-            bail!("message_recalled");
+            bail!(codes::MESSAGE_RECALLED);
         }
         ensure!(
             digest(
@@ -159,7 +164,7 @@ impl Core {
                     .unwrap_or_default()
                     .as_bytes()
             ) == binding.content_hash,
-            "media_source_changed"
+            codes::MEDIA_SOURCE_CHANGED
         );
         if let Some(quoted) = binding.quoted_server_id {
             if self.quote_is_recalled(
@@ -169,7 +174,7 @@ impl Core {
                 &reader,
                 own.as_deref(),
             )? {
-                bail!("message_recalled");
+                bail!(codes::MESSAGE_RECALLED);
             }
         }
         Ok(())

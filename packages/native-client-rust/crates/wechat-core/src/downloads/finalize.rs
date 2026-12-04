@@ -20,6 +20,7 @@ use std::{
     io::{Cursor, Read},
     sync::Arc,
 };
+use wechat_error::codes;
 
 pub(crate) fn build_initial_bundle(
     account: &str,
@@ -587,14 +588,14 @@ fn open_asset_reader(
         let content = core.media_preview_content(account, asset_id)?;
         ensure!(
             content.bytes.len() as u64 == expected_len,
-            "media_preview_length_changed"
+            codes::MEDIA_PREVIEW_LENGTH_CHANGED
         );
         return Ok(Box::new(Cursor::new(content.bytes)));
     }
     let stream = core.media_content_stream(account, asset_id, |_, _| None)?;
     ensure!(
         stream.byte_length == expected_len,
-        "media_content_length_changed"
+        codes::MEDIA_CONTENT_LENGTH_CHANGED
     );
     Ok(stream.body)
 }

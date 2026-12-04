@@ -3,6 +3,7 @@ use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use ts_rs::TS;
+use wechat_error::codes;
 use wechat_profile::ListQuery;
 
 /// UTF-16 offsets into the submitted text, with an exclusive end.
@@ -40,11 +41,14 @@ pub struct TextMentions {
 }
 impl TextMentions {
     pub fn validate(&self) -> Result<()> {
-        ensure!(self.all == self.user_ids.is_empty(), "invalid_mentions");
+        ensure!(
+            self.all == self.user_ids.is_empty(),
+            codes::INVALID_MENTIONS
+        );
         let unique: BTreeSet<_> = self.user_ids.iter().collect();
         ensure!(
             self.user_ids.len() <= 128 && unique.len() == self.user_ids.len(),
-            "invalid_mentions"
+            codes::INVALID_MENTIONS
         );
         for id in &self.user_ids {
             ensure!(
@@ -54,10 +58,10 @@ impl TextMentions {
                     && id
                         .bytes()
                         .all(|b| b.is_ascii_alphanumeric() || b"_-@.".contains(&b)),
-                "invalid_mentions"
+                codes::INVALID_MENTIONS
             );
         }
-        ensure!(self.positions.len() <= 256, "invalid_mentions");
+        ensure!(self.positions.len() <= 256, codes::INVALID_MENTIONS);
         if !self.positions.is_empty() {
             let recipients = if self.all { 1 } else { self.user_ids.len() };
             let mut covered = BTreeSet::new();
@@ -67,12 +71,12 @@ impl TextMentions {
                     position.start >= end
                         && position.start < position.end
                         && (position.index as usize) < recipients,
-                    "invalid_mentions"
+                    codes::INVALID_MENTIONS
                 );
                 end = position.end;
                 covered.insert(position.index as usize);
             }
-            ensure!(covered.len() == recipients, "invalid_mentions");
+            ensure!(covered.len() == recipients, codes::INVALID_MENTIONS);
         }
         Ok(())
     }
@@ -94,7 +98,7 @@ fn render(
     request.validate()?;
     ensure!(
         !text.is_empty() && !text.contains('\0') && text.len() <= 64 * 1024,
-        "invalid_mention_text"
+        codes::INVALID_MENTION_TEXT
     );
     let mut rendered = String::new();
     let name = |index: usize| -> Result<&str> {
@@ -104,7 +108,7 @@ fn render(
             names
                 .get(&request.user_ids[index])
                 .map(String::as_str)
-                .ok_or_else(|| anyhow::anyhow!("mention_member_unavailable"))
+                .ok_or_else(|| anyhow::anyhow!(codes::MENTION_MEMBER_UNAVAILABLE))
         }
     };
     if request.positions.is_empty() {
@@ -132,17 +136,17 @@ fn render(
                 .get(position.start as usize)
                 .copied()
                 .flatten()
-                .ok_or_else(|| anyhow::anyhow!("invalid_mentions"))?;
+                .ok_or_else(|| anyhow::anyhow!(codes::INVALID_MENTIONS))?;
             let end = boundaries
                 .get(position.end as usize)
                 .copied()
                 .flatten()
-                .ok_or_else(|| anyhow::anyhow!("invalid_mentions"))?;
+                .ok_or_else(|| anyhow::anyhow!(codes::INVALID_MENTIONS))?;
             let label = text[start..end]
                 .strip_prefix('@')
                 .and_then(|span| span.strip_suffix('\u{2005}'))
-                .ok_or_else(|| anyhow::anyhow!("invalid_mentions"))?;
-            ensure!(safe_label(label), "invalid_mentions");
+                .ok_or_else(|| anyhow::anyhow!(codes::INVALID_MENTIONS))?;
+            ensure!(safe_label(label), codes::INVALID_MENTIONS);
             rendered.push_str(&text[previous..start]);
             rendered.push('@');
             rendered.push_str(name(position.index as usize)?);
@@ -151,7 +155,7 @@ fn render(
         }
         rendered.push_str(&text[previous..]);
     }
-    ensure!(rendered.len() <= 64 * 1024, "invalid_mention_text");
+    ensure!(rendered.len() <= 64 * 1024, codes::INVALID_MENTION_TEXT);
     let list = if request.all {
         "notify@all".into()
     } else {
@@ -192,14 +196,14 @@ impl Core {
     pub(crate) fn require_mention_all(&self, account: &str, room: &str, own: &str) -> Result<()> {
         let reader = self
             .profile_reader_owned(account)
-            .context("mention_all_permission_unavailable")?;
+            .context(codes::MENTION_ALL_PERMISSION_UNAVAILABLE)?;
         let permission = reader
             .group_mention_permissions(room, Some(own))
-            .context("mention_all_permission_unavailable")?;
+            .context(codes::MENTION_ALL_PERMISSION_UNAVAILABLE)?;
         match permission.can_mention_all {
             Some(true) => Ok(()),
-            Some(false) => bail!("mention_all_forbidden"),
-            None => bail!("mention_all_permission_unavailable"),
+            Some(false) => bail!(codes::MENTION_ALL_FORBIDDEN),
+            None => bail!(codes::MENTION_ALL_PERMISSION_UNAVAILABLE),
         }
     }
 
@@ -233,7 +237,7 @@ impl Core {
         own: &str,
     ) -> Result<BTreeMap<String, String>> {
         request.validate()?;
-        ensure!(room.ends_with("@chatroom"), "mentions_require_group");
+        ensure!(room.ends_with("@chatroom"), codes::MENTIONS_REQUIRE_GROUP);
         if request.all {
             self.require_mention_all(account, room, own)?;
         }
@@ -266,9 +270,9 @@ impl Core {
             }
         }
         if !is_member {
-            bail!("mention_group_membership_unavailable");
+            bail!(codes::MENTION_GROUP_MEMBERSHIP_UNAVAILABLE);
         }
-        bail!("mention_member_unavailable")
+        bail!(codes::MENTION_MEMBER_UNAVAILABLE)
     }
 }
 

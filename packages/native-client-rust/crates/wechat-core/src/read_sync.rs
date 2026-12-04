@@ -1,5 +1,6 @@
 //! Explicit whole-conversation reads and one-attempt cross-device notification.
 use super::*;
+use wechat_error::codes;
 use wechat_protocol::{SessionReadNotification, SessionReadReply};
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -61,7 +62,7 @@ impl Core {
         let mut receipt: ReadNotificationReceipt =
             serde_json::from_slice(&self.vault.open_record(account, &key, &cipher)?)?;
         if receipt.notification != *notification {
-            bail!("read_notification_identity_conflict");
+            bail!(codes::READ_NOTIFICATION_IDENTITY_CONFLICT);
         }
         if receipt.state == "submitting" {
             // An admitted request can have reached the service before a crash.
@@ -74,7 +75,7 @@ impl Core {
             receipt.state.as_str(),
             "accepted" | "rejected" | "needs_review"
         ) {
-            bail!("invalid_read_notification_state");
+            bail!(codes::INVALID_READ_NOTIFICATION_STATE);
         }
         Ok(Some(receipt))
     }
@@ -133,14 +134,14 @@ impl Core {
                         })
                         && u32::try_from(message.create_time).is_ok_and(|time| time != 0)
                 })
-                .context("read_notification_boundary_unavailable")?;
+                .context(codes::READ_NOTIFICATION_BOUNDARY_UNAVAILABLE)?;
             let through = crate::message_id(&latest.id)?;
             let mut notification = SessionReadNotification {
                 peer_username: thread.clone(),
                 last_message_server_id: latest
                     .server_message_id
                     .clone()
-                    .context("read_notification_boundary_unavailable")?,
+                    .context(codes::READ_NOTIFICATION_BOUNDARY_UNAVAILABLE)?,
                 last_message_create_time: u32::try_from(latest.create_time)?,
                 client_message_id: String::new(),
             };
@@ -207,7 +208,7 @@ impl Core {
                 .as_deref()
                 != Some(serde_json::to_vec(&intent)?.as_slice())
         {
-            bail!("read_state_conflict");
+            bail!(codes::READ_STATE_CONFLICT);
         }
         drop(reader);
         let durable = format!(

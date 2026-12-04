@@ -2,6 +2,7 @@
 //! The encrypted journal binds both original MMKV files and received generation;
 //! its retirement and public commit event share one sidecar transaction.
 use super::*;
+use wechat_error::codes;
 #[derive(Serialize, Deserialize)]
 struct CursorPublication {
     username: String,
@@ -111,7 +112,7 @@ impl Core {
                                 "cursor-projection-needed",
                                 b"profile_generation_changed",
                             )?;
-                            bail!("profile_checkpoint_generation_changed");
+                            bail!(codes::PROFILE_CHECKPOINT_GENERATION_CHANGED);
                         }
                     }
                     let hash = format!("{:x}", Sha256::digest(&cursor));
@@ -147,7 +148,7 @@ impl Core {
                     (journal, sealed)
                 };
             if journal.username != identity.username {
-                bail!("account_identity_mismatch");
+                bail!(codes::ACCOUNT_IDENTITY_MISMATCH);
             }
             wechat_protocol::wire::decode_cursor(&journal.cursor)?;
             if journal.received.is_empty() {

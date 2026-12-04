@@ -7,6 +7,7 @@
 use super::*;
 use sha2::{Digest, Sha256};
 use std::io::{Read, Seek};
+use wechat_error::codes;
 
 /// How many checked attachments are remembered. A full record is cleared.
 const VERIFIED_LIMIT: usize = 256;
@@ -99,7 +100,7 @@ fn drain_checked(input: impl Read, length: u64, sha256: &str) -> Result<()> {
     let mut buffer = vec![0u8; STEP];
     while checked
         .read(&mut buffer)
-        .map_err(|_| anyhow::anyhow!("media_integrity_failed"))?
+        .map_err(|_| anyhow::anyhow!(codes::MEDIA_INTEGRITY_FAILED))?
         > 0
     {}
     Ok(())
@@ -125,8 +126,11 @@ fn identity_of(
         location,
         file_length: metadata.len(),
         modified: metadata.modified().ok(),
-        byte_length: asset.byte_length.context("media_integrity_failed")?,
-        sha256: asset.sha256.clone().context("media_integrity_failed")?,
+        byte_length: asset.byte_length.context(codes::MEDIA_INTEGRITY_FAILED)?,
+        sha256: asset
+            .sha256
+            .clone()
+            .context(codes::MEDIA_INTEGRITY_FAILED)?,
     })
 }
 
@@ -147,15 +151,18 @@ impl Core {
             metadata.metadata["preparationExpiresAt"]
                 .as_i64()
                 .is_none_or(|expiry| expiry > chrono::Utc::now().timestamp()),
-            "sticker_preparation_expired"
+            codes::STICKER_PREPARATION_EXPIRED
         );
         let asset: MediaAsset = serde_json::from_value(metadata.metadata.clone())?;
-        ensure!(asset.state == "available", "media_not_available");
-        let length = asset.byte_length.context("media_integrity_failed")?;
-        let sha256 = asset.sha256.clone().context("media_integrity_failed")?;
+        ensure!(asset.state == "available", codes::MEDIA_NOT_AVAILABLE);
+        let length = asset.byte_length.context(codes::MEDIA_INTEGRITY_FAILED)?;
+        let sha256 = asset
+            .sha256
+            .clone()
+            .context(codes::MEDIA_INTEGRITY_FAILED)?;
         let range = select(length, &sha256);
         if let Some((start, end)) = range {
-            ensure!(start <= end && end < length, "invalid_media_range");
+            ensure!(start <= end && end < length, codes::INVALID_MEDIA_RANGE);
         }
         let key = (account.to_string(), id.to_string());
         let body: Box<dyn Read + Send> = match self.store.media_asset_payload(account, id)? {
@@ -210,7 +217,7 @@ impl Core {
                 let bytes = std::mem::take(&mut *opened);
                 ensure!(
                     bytes.len() as u64 == length && digest(&bytes) == sha256,
-                    "media_integrity_failed"
+                    codes::MEDIA_INTEGRITY_FAILED
                 );
                 slice_reader(bytes, range)
             }
@@ -218,7 +225,7 @@ impl Core {
                 let profile_key = self
                     .store
                     .media_asset_profile_key(account, id)?
-                    .context("media_not_cached")?;
+                    .context(codes::MEDIA_NOT_CACHED)?;
                 if matches!(asset.kind, MediaKind::File | MediaKind::Video) {
                     let file = self.profile_content_file(account, &asset, &profile_key, &key)?;
                     let mut file = std::io::BufReader::with_capacity(STEP, file);
@@ -279,8 +286,8 @@ impl Core {
             byte_length: verified.byte_length,
             sha256: verified.sha256.clone(),
         };
-        let file =
-            open_unchanged(&verified.path, &identity, asset)?.context("media_integrity_failed")?;
+        let file = open_unchanged(&verified.path, &identity, asset)?
+            .context(codes::MEDIA_INTEGRITY_FAILED)?;
         self.remember_verified(key.clone(), identity);
         Ok(file)
     }

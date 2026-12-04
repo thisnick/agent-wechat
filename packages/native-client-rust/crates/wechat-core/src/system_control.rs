@@ -1,5 +1,6 @@
 //! Narrow Linux 4.1.13.26 system controls without a local profile effect.
 use anyhow::{ensure, Context, Result};
+use wechat_error::codes;
 use wechat_protocol::wire::AddMessage;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -112,10 +113,13 @@ fn update_wxa_usage_list_shape(node: roxmltree::Node<'_, '_>) -> bool {
 fn exact_fields(node: roxmltree::Node<'_, '_>, fields: &[&str]) -> Result<()> {
     ensure!(
         node.attributes().len() == 0 && elements_and_spacing(node),
-        "unsupported_system_control"
+        codes::UNSUPPORTED_SYSTEM_CONTROL
     );
     let children: Vec<_> = node.children().filter(|child| child.is_element()).collect();
-    ensure!(children.len() == fields.len(), "unsupported_system_control");
+    ensure!(
+        children.len() == fields.len(),
+        codes::UNSUPPORTED_SYSTEM_CONTROL
+    );
     for name in fields {
         let matches: Vec<_> = children
             .iter()
@@ -123,7 +127,7 @@ fn exact_fields(node: roxmltree::Node<'_, '_>, fields: &[&str]) -> Result<()> {
             .collect();
         ensure!(
             matches.len() == 1 && leaf(*matches[0]),
-            "unsupported_system_control"
+            codes::UNSUPPORTED_SYSTEM_CONTROL
         );
     }
     Ok(())
@@ -146,10 +150,10 @@ pub(super) fn parse_no_local_effect_system(
                 && identity(&message.from)
                 && identity(&message.to)
                 && message.created_at != 0,
-            "unsupported_system_control"
+            codes::UNSUPPORTED_SYSTEM_CONTROL
         );
         let xml = std::str::from_utf8(&message.content)?;
-        ensure!(xml.len() <= 1024 * 1024, "unsupported_system_control");
+        ensure!(xml.len() <= 1024 * 1024, codes::UNSUPPORTED_SYSTEM_CONTROL);
         let document = roxmltree::Document::parse_with_options(
             xml,
             roxmltree::ParsingOptions {
@@ -168,7 +172,7 @@ pub(super) fn parse_no_local_effect_system(
                     && !node.is_comment()
                     && !node.is_pi()
             }),
-            "unsupported_system_control"
+            codes::UNSUPPORTED_SYSTEM_CONTROL
         );
         let root = document.root_element();
         if ordinary(root, "appmsg") {
@@ -183,7 +187,7 @@ pub(super) fn parse_no_local_effect_system(
                         .attribute("sdkver")
                         .is_some_and(|value| !value.is_empty())
                     && elements_and_spacing(root),
-                "unsupported_system_control"
+                codes::UNSUPPORTED_SYSTEM_CONTROL
             );
             let types: Vec<_> = root
                 .children()
@@ -191,22 +195,22 @@ pub(super) fn parse_no_local_effect_system(
                 .collect();
             ensure!(
                 types.len() == 1 && leaf(types[0]) && types[0].text() == Some("35"),
-                "unsupported_system_control"
+                codes::UNSUPPORTED_SYSTEM_CONTROL
             );
             // Other appmsg fields are not consumed by this log-only branch.
             return Ok(NoLocalEffectSystem::SelfAppMessage35);
         }
         ensure!(
             ordinary(root, "sysmsg") && root.attributes().len() == 1 && elements_and_spacing(root),
-            "unsupported_system_control"
+            codes::UNSUPPORTED_SYSTEM_CONTROL
         );
         let kind = root
             .attribute("type")
-            .context("unsupported_system_control")?;
+            .context(codes::UNSUPPORTED_SYSTEM_CONTROL)?;
         let children: Vec<_> = root.children().filter(|child| child.is_element()).collect();
         ensure!(
             children.len() == 1 && ordinary(children[0], kind),
-            "unsupported_system_control"
+            codes::UNSUPPORTED_SYSTEM_CONTROL
         );
         match kind {
             "ClientCheckGetExtInfo" => {
@@ -215,7 +219,7 @@ pub(super) fn parse_no_local_effect_system(
                         && message.to == own_username
                         && message.peer == "weixin"
                         && !message.outgoing,
-                    "unsupported_system_control"
+                    codes::UNSUPPORTED_SYSTEM_CONTROL
                 );
                 exact_fields(children[0], &["ReportContext", "Basic", "Cellular"])?;
                 Ok(NoLocalEffectSystem::ClientCheckWithoutHandler)
@@ -226,7 +230,7 @@ pub(super) fn parse_no_local_effect_system(
                         && message.to.ends_with("@chatroom")
                         && message.peer == message.to
                         && message.outgoing,
-                    "unsupported_system_control"
+                    codes::UNSUPPORTED_SYSTEM_CONTROL
                 );
                 exact_fields(children[0], &["content", "xmlcontent", "announcement_id"])?;
                 Ok(NoLocalEffectSystem::ChatroomBarWithoutHandler)
@@ -238,7 +242,7 @@ pub(super) fn parse_no_local_effect_system(
                         && message.peer == "weixin"
                         && !message.outgoing
                         && wechat_out_shape(children[0]),
-                    "unsupported_system_control"
+                    codes::UNSUPPORTED_SYSTEM_CONTROL
                 );
                 Ok(NoLocalEffectSystem::WeChatOutWithoutHandler)
             }
@@ -249,11 +253,11 @@ pub(super) fn parse_no_local_effect_system(
                         && message.peer == "weixin"
                         && !message.outgoing
                         && update_wxa_usage_list_shape(children[0]),
-                    "unsupported_system_control"
+                    codes::UNSUPPORTED_SYSTEM_CONTROL
                 );
                 Ok(NoLocalEffectSystem::UpdateWxaUsageListWithoutHandler)
             }
-            _ => anyhow::bail!("unsupported_system_control"),
+            _ => anyhow::bail!(codes::UNSUPPORTED_SYSTEM_CONTROL),
         }
     };
     parse().ok()

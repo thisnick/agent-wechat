@@ -3338,6 +3338,7 @@ dependencies = [
  "uuid",
  "wechat-call-contracts",
  "wechat-calls",
+ "wechat-error",
  "wechat-media",
  "wechat-platform",
  "wechat-profile",
