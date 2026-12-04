@@ -31,7 +31,7 @@
     "correctness/noComponentHookFactories": 3,
     "correctness/noEmptyPattern": 2,
     "correctness/noUnusedFunctionParameters": 2,
-    "correctness/noUnusedImports": 6,
+    "correctness/noUnusedImports": 2,
     "correctness/noUnusedVariables": 2,
     "correctness/useExhaustiveDependencies": 150,
     "correctness/useYield": 2,

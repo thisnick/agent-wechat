@@ -1,0 +1,57 @@
+import { ACCOUNT } from "./accounts.mjs";
+
+/** Desktop, phone and compact phone sizes for visual review. */
+export const viewports = {
+  desktop: { width: 1280, height: 800 },
+  narrow: { width: 390, height: 844 },
+  compact: { width: 320, height: 700 },
+};
+
+/**
+ * The browser clock for every scene, a quarter of an hour after the simulator's
+ * fixed start (1700000000, 2023-11-14T22:13:20Z). Messages are stamped from the
+ * simulator clock, so this makes "today" the day they were sent.
+ */
+export const FIXED_TIME = "2023-11-14T22:30:00Z";
+
+/** Signs in the account and creates the conversations most scenes show. Returns the identifiers scenes need. */
+export async function standardWorld(sim) {
+  await sim.addAccount(ACCOUNT);
+  await sim.signIn(ACCOUNT);
+  await sim.warmAvatars(["sim_mei", "sim_daniel"], ["MC", "DP"]);
+  await sim.advance(120);
+  await sim.inbound("sim_mei", "Are we still on for lunch tomorrow?");
+  await sim.advance(45);
+  await sim.inbound("sim_mei", "Yes, noon works. Where should we meet?", { self: true });
+  await sim.advance(30);
+  await sim.inbound("sim_mei", "I booked the place near the station");
+  await sim.advance(20);
+  await sim.media("sim_mei", "image");
+  await sim.settled("sim_mei", 5);
+  await sim.warmPhotos("sim_mei");
+  await sim.advance(240);
+  await sim.inbound("sim_daniel", "The draft is ready for review");
+  await sim.advance(15);
+  await sim.inbound("sim_daniel", "I left a few comments in the doc");
+  await sim.settled("sim_daniel", 2);
+  const group = await sim.createGroup("Weekend trip", ["sim_mei", "sim_daniel"]);
+  await sim.advance(60);
+  await sim.inbound(group, "Who is driving on Saturday?", { sender: "sim_mei" });
+  await sim.advance(25);
+  await sim.inbound(group, "I can take my car, it fits four", { sender: "sim_daniel" });
+  await sim.advance(40);
+  await sim.media(group, "image", { sender: "sim_mei" });
+  await sim.settled(group, 4);
+  await sim.warmPhotos(group);
+  const mei = await sim.messages("sim_mei");
+  return {
+    mei: "sim_mei",
+    daniel: "sim_daniel",
+    group,
+    booked: mei.find((message) => message.body === "I booked the place near the station").id,
+    photo: mei.find((message) => message.type === 3).id,
+  };
+}
+
+/** A row of the chat or contact list, found by the conversation's name rather than its preview text. */
+export const row = (page, name) => page.locator(".chat-row").filter({ has: page.getByText(name, { exact: true }) });
