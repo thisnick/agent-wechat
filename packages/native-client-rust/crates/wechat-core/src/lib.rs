@@ -28,6 +28,8 @@ pub use links::{LinkCard, ShareSendRequest};
 mod locations;
 pub use locations::{LocationCard, LocationCoordinateSystem};
 mod media;
+mod media_handle;
+pub use media_handle::MediaAccount;
 mod message_summary;
 pub use message_summary::{
     CallMedia, CallOutcome, ChannelsLiveStatus, ContactCardKind, MessageSummary, RedPacketScene,

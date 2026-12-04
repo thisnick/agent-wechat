@@ -54,7 +54,7 @@ impl Core {
     /// [`Self::chat_history_item_assets`] for an API request. Listing creates an item's asset
     /// records on first use, which needs the account writer, so it runs under the account lock
     /// rather than in a read-only view.
-    pub async fn chat_history_item_assets_locked(
+    pub(crate) async fn chat_history_item_assets_locked(
         self: &Arc<Self>,
         account: &str,
         message_id: &str,
@@ -76,7 +76,7 @@ impl Core {
 
     /// Start downloading one copy of a chat-history item: the requested asset, or the copy that
     /// matches `quality`. The item's assets are listed first, as for a message.
-    pub fn start_chat_history_item_transfer(
+    pub(crate) fn start_chat_history_item_transfer(
         self: &Arc<Self>,
         account: &str,
         item_id: &str,

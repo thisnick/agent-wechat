@@ -63,7 +63,7 @@ payloads! {
     "EventAckRequest" => crate::EventAckRequest,
     "PageQuery" => crate::PageQuery,
     "QrQuery" => crate::QrQuery,
-    "MediaQuery" => crate::MediaQuery,
+    "MediaQuery" => crate::media::MediaQuery,
     "RoomQuery" => crate::groups::RoomQuery,
     "EventQuery" => crate::EventQuery,
     "SendKeyQuery" => crate::actions::SendKeyQuery,

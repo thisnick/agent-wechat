@@ -110,7 +110,7 @@ impl Core {
     }
     /// Reconcile already accepted/cached bytes into supported official files.
     /// This operation never submits a send or requests a network transfer.
-    pub fn repair_media_writeback_operation(
+    pub(crate) fn repair_media_writeback_operation(
         self: &Arc<Self>,
         account: &str,
         limit: usize,

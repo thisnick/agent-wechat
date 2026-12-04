@@ -141,7 +141,7 @@ async fn poll_active_jobs(
         };
         let core_c = core.clone();
         let acc_c = account.to_owned();
-        let job_res = tokio::task::spawn_blocking(move || core_c.media_job(&acc_c, &job_id)).await;
+        let job_res = tokio::task::spawn_blocking(move || core_c.media(&acc_c).job(&job_id)).await;
         let Ok(Ok(job)) = job_res else {
             advance_or_fail_item(
                 core,
@@ -546,7 +546,7 @@ async fn cancel_owned_jobs(core: &Arc<Core>, account: &str, job_ids: &[String]) 
         let core_c = core.clone();
         let acc_c = account.to_owned();
         let jid = job_id.clone();
-        let _ = tokio::task::spawn_blocking(move || core_c.cancel_media_job(&acc_c, &jid)).await;
+        let _ = tokio::task::spawn_blocking(move || core_c.media(&acc_c).cancel_job(&jid)).await;
     }
 }
 

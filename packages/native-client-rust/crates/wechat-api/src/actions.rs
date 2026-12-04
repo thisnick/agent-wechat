@@ -285,7 +285,7 @@ async fn cancel_send(
     c.require(Some(&a), "send")?;
     let result = match app.core.store.send(&a, &id) {
         Ok(_) => serde_json::to_value(app.core.store.cancel_send(&a, &id)?),
-        Err(_) => serde_json::to_value(app.core.cancel_media_job(&a, &id)?),
+        Err(_) => serde_json::to_value(app.core.media(&a).cancel_job(&id)?),
     };
     Ok(Json(result.map_err(anyhow::Error::from)?))
 }

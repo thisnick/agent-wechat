@@ -139,7 +139,7 @@ impl Core {
     /// attachment's length and SHA-256 and returns the inclusive byte range to
     /// read, or `None` for all of it. The returned body reads only what was
     /// selected. A read error from it means the bytes failed a check.
-    pub fn media_content_stream(
+    pub(crate) fn media_content_stream(
         &self,
         account: &str,
         id: &str,
