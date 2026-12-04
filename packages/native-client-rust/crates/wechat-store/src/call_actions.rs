@@ -1,6 +1,7 @@
 //! Call operation receipts, separate from canonical chat/call summary state.
 use super::*;
 use rusqlite::OptionalExtension;
+use wechat_error::codes;
 fn id(value: &str) -> bool {
     !value.is_empty() && value.len() <= 200 && !value.chars().any(char::is_control)
 }
@@ -47,7 +48,7 @@ impl Store {
         authority_generation: &str,
     ) -> Result<bool> {
         if !id(call_id) || !id(authority_generation) {
-            bail!("invalid_call_intent");
+            bail!(codes::INVALID_CALL_INTENT);
         }
         self.control(account,|db|{
             let inserted=db.execute("INSERT INTO call_sessions(call_id,authority_generation,state,updated_at) SELECT ?1,?2,'active',?3 WHERE NOT EXISTS(SELECT 1 FROM call_sessions WHERE state!='ended') ON CONFLICT(call_id) DO NOTHING",params![call_id,authority_generation,unix_seconds()])?;
@@ -77,14 +78,14 @@ impl Store {
                 7994 | 8069 | 11421 | 10342 | 9332 | 9262 | 14754 | 10857
             )
         {
-            bail!("invalid_call_action");
+            bail!(codes::INVALID_CALL_ACTION);
         }
         self.control(account,|db|{
             let tx=db.transaction()?;
             let active:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM call_sessions WHERE call_id=?1 AND state='active')",[call_id],|r|r.get(0))?;
-            if !active{bail!("call_needs_review");}
+            if !active{bail!(codes::CALL_NEEDS_REVIEW);}
             let prior:Option<(u16,String)>=tx.query_row("SELECT route,request_digest FROM call_actions WHERE call_id=?1 AND action_id=?2",params![call_id,action_id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
-            if let Some((old_route,old_digest))=prior{if old_route!=route||old_digest!=request_digest{bail!("call_idempotency_conflict");}return Ok(false);}
+            if let Some((old_route,old_digest))=prior{if old_route!=route||old_digest!=request_digest{bail!(codes::CALL_IDEMPOTENCY_CONFLICT);}return Ok(false);}
             tx.execute("INSERT INTO call_actions(call_id,action_id,route,request_digest,outcome,updated_at,encrypted_request)VALUES(?1,?2,?3,?4,'prepared',?5,?6)",params![call_id,action_id,route,request_digest,unix_seconds(),encrypted_request])?;
             tx.commit()?;Ok(true)
         })
@@ -105,12 +106,12 @@ impl Store {
             || encrypted_reply.is_some_and(|v| v.is_empty() || v.len() > 1024 * 1024 + 4096)
             || (outcome == "received" && encrypted_reply.is_none())
         {
-            bail!("invalid_call_result");
+            bail!(codes::INVALID_CALL_RESULT);
         }
         self.control(account,|db|{
             let tx=db.transaction()?;
             let changed=tx.execute("UPDATE call_actions SET outcome=?3,encrypted_reply=?4,updated_at=?5 WHERE call_id=?1 AND action_id=?2 AND outcome='prepared'",params![call_id,action_id,outcome,encrypted_reply,unix_seconds()])?;
-            if changed!=1{bail!("call_action_already_recorded");}
+            if changed!=1{bail!(codes::CALL_ACTION_ALREADY_RECORDED);}
             if outcome=="needs_review"{tx.execute("UPDATE call_sessions SET state='needs_review',updated_at=?2 WHERE call_id=?1 AND state!='ended'",params![call_id,unix_seconds()])?;}
             tx.commit()?;Ok(())
         })
@@ -126,7 +127,7 @@ impl Store {
         action_id: &str,
     ) -> Result<()> {
         if !id(call_id) || !id(action_id) {
-            bail!("invalid_call_result");
+            bail!(codes::INVALID_CALL_RESULT);
         }
         self.control(account, |db| {
             let changed = db.execute(
@@ -134,7 +135,7 @@ impl Store {
                 params![call_id, action_id, unix_seconds()],
             )?;
             if changed != 1 {
-                bail!("call_action_already_recorded");
+                bail!(codes::CALL_ACTION_ALREADY_RECORDED);
             }
             Ok(())
         })
@@ -149,7 +150,7 @@ impl Store {
         action_id: &str,
     ) -> Result<()> {
         if !id(call_id) || !id(action_id) {
-            bail!("invalid_call_result");
+            bail!(codes::INVALID_CALL_RESULT);
         }
         self.control(account, |db| {
             let changed = db.execute(
@@ -157,7 +158,7 @@ impl Store {
                 params![call_id, action_id, unix_seconds()],
             )?;
             if changed != 1 {
-                bail!("call_action_already_recorded");
+                bail!(codes::CALL_ACTION_ALREADY_RECORDED);
             }
             Ok(())
         })
@@ -169,7 +170,7 @@ impl Store {
         confirmed_terminal: bool,
     ) -> Result<()> {
         if !id(call_id) {
-            bail!("invalid_call_intent");
+            bail!(codes::INVALID_CALL_INTENT);
         }
         self.control(account, |db| {
             let changed = db.execute(
@@ -186,7 +187,7 @@ impl Store {
                 ],
             )?;
             if changed != 1 {
-                bail!("call_not_found");
+                bail!(codes::CALL_NOT_FOUND);
             }
             Ok(())
         })
@@ -206,7 +207,7 @@ impl Store {
         reason: CallLocalEndReason,
     ) -> Result<()> {
         if !id(call_id) {
-            bail!("invalid_call_intent");
+            bail!(codes::INVALID_CALL_INTENT);
         }
         self.control(account, |db| {
             db.execute("UPDATE call_sessions SET state='ended',local_end_reason=COALESCE(local_end_reason,?2),updated_at=?3 WHERE call_id=?1 AND remote_terminal_confirmed=0",
@@ -230,12 +231,12 @@ impl Store {
         call_id: &str,
     ) -> Result<Vec<CallActionRecord>> {
         if !id(call_id) {
-            bail!("invalid_call_intent");
+            bail!(codes::INVALID_CALL_INTENT);
         }
         self.control(account,|db|{
             let mut query=db.prepare("SELECT action_id,route,request_digest,outcome,encrypted_request,encrypted_reply FROM call_actions WHERE call_id=?1 ORDER BY rowid LIMIT 4097")?;
             let records=query.query_map([call_id],|r|Ok(CallActionRecord{action_id:r.get(0)?,route:r.get(1)?,request_digest:r.get(2)?,outcome:r.get(3)?,encrypted_request:r.get(4)?,encrypted_reply:r.get(5)?}))?.collect::<rusqlite::Result<Vec<_>>>()?;
-            if records.len()>4096 {bail!("call_action_budget_exceeded");}Ok(records)
+            if records.len()>4096 {bail!(codes::CALL_ACTION_BUDGET_EXCEEDED);}Ok(records)
         })
     }
     pub fn unresolved_call(&self, account: &str) -> Result<Option<String>> {

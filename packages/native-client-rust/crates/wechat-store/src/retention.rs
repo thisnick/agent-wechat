@@ -246,7 +246,7 @@ pub(crate) fn is_retired(db: &Connection, family: &str, value: &str) -> Result<b
 /// Refuse a request that reuses a retired idempotency key.
 pub(crate) fn ensure_key_live(db: &Connection, family: &str, value: &str) -> Result<()> {
     if is_retired(db, family, value)? {
-        bail!("idempotency_key_expired");
+        bail!(codes::IDEMPOTENCY_KEY_EXPIRED);
     }
     Ok(())
 }
@@ -264,7 +264,7 @@ pub(crate) fn expired_if_missing<T>(
                 Some(rusqlite::Error::QueryReturnedNoRows)
             ) && is_retired(db, family, id)? =>
         {
-            bail!("operation_expired")
+            bail!(codes::OPERATION_EXPIRED)
         }
         other => other,
     }

@@ -1,6 +1,7 @@
 //! Submission and cancellation compete in one transaction before network I/O.
 use super::*;
 use rusqlite::OptionalExtension;
+use wechat_error::codes;
 pub(super) fn event(tx: &rusqlite::Transaction<'_>, intent: &SendIntent) -> Result<()> {
     tx.execute(
         "INSERT INTO events(kind,data_json,created_at)VALUES('send.updated',?1,?2)",
@@ -43,7 +44,7 @@ impl Store {
                 )
                 .optional()?;
             if logged_out || epoch.as_deref() != expected_logout_epoch {
-                bail!("auth_required");
+                bail!(codes::AUTH_REQUIRED);
             }
             // A retired receipt means this boundary was already notified.
             crate::retention::ensure_key_live(&tx, crate::retention::READ_NOTIFICATION, key)?;
@@ -74,7 +75,7 @@ impl Store {
             let completed: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM runtime WHERE key=?1)",[&receipt],|r|r.get(0))?;
             if completed && old == next {return Ok(());}
             let pending: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM runtime WHERE key=?1)",[&pending_key],|r|r.get(0))?;
-            if !pending || old.parse::<u64>()?.checked_add(1).map(|v|v.to_string()).as_deref()!=Some(next) {bail!("read_state_conflict");}
+            if !pending || old.parse::<u64>()?.checked_add(1).map(|v|v.to_string()).as_deref()!=Some(next) {bail!(codes::READ_STATE_CONFLICT);}
             tx.execute("INSERT INTO runtime VALUES(?1,?2)ON CONFLICT(key)DO UPDATE SET value=excluded.value",params![version_key,next.as_bytes()])?;
             tx.execute("INSERT INTO events(kind,data_json,created_at)VALUES('thread.read-state',?1,?2)",params![serde_json::to_string(data)?,chrono::Utc::now().to_rfc3339()])?;
             let seq=tx.last_insert_rowid();

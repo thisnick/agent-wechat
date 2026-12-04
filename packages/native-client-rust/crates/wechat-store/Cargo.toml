@@ -9,6 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+wechat-error = { path = "../wechat-error" }
 wechat-platform = { path = "../wechat-platform" }
 wechat-media = { path = "../wechat-media" }
 ts-rs = "10"

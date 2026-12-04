@@ -10,11 +10,12 @@ table, and the "Uses" column lists the ones it depends on today.
 
 | Crate | Job | Uses | Published |
 | --- | --- | --- | --- |
+| `wechat-error` | The error codes the daemon's crates raise and the API reports, and the `ErrorCode` type. Nothing else | none | no |
 | `wechat-platform` | OS boundaries: private files, permissions, network interfaces, Windows calls | none | yes |
 | `wechat-media` | Inspecting media bytes: images, video containers, WXGF; preparing stickers | platform (not on wasm) | yes |
 | `wechat-protocol` | WeChat transport, authentication and wire codecs. No storage | platform (not on wasm), media | yes |
 | `wechat-profile` | Reading and writing official-format profiles. See its own `AGENTS.md` | platform, media | yes |
-| `wechat-store` | Our own data: the account registry and each account's sidecar (pending work, receipts, idempotency, recovery). Its migrations are here | platform, media | no |
+| `wechat-store` | Our own data: the account registry and each account's sidecar (pending work, receipts, idempotency, recovery). Its migrations are here | error, platform, media | no |
 | `wechat-calls` | Call session and audio/video building blocks. No devices, no storage | protocol (optional, on by default, not on wasm) | yes |
 | `wechat-call-contracts` | Messages and binary framing of the calls WebSocket | calls | no |
 | `wechat-audio` | Microphone and speaker devices | none | no |

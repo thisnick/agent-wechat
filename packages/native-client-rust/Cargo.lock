@@ -3348,6 +3348,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "wechat-error"
+version = "3.10.0"
+dependencies = [
+ "anyhow",
+]
+
+[[package]]
 name = "wechat-media"
 version = "3.10.0"
 dependencies = [
@@ -3488,6 +3495,7 @@ dependencies = [
  "tempfile",
  "ts-rs",
  "uuid",
+ "wechat-error",
  "wechat-media",
  "wechat-platform",
  "zeroize",

@@ -1,5 +1,6 @@
 //! Registry settings are separate from the official operating profile.
 use super::*;
+use wechat_error::codes;
 /// Hub policy; this is never written into an official WeChat profile.
 #[derive(Clone, Debug, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -36,7 +37,7 @@ impl Store {
     }
     pub fn set_account_settings(&self, account: &str, settings: &AccountSettings) -> Result<()> {
         if settings.auto_download_max_bytes > wechat_media::MAX_FILE_BYTES as u64 {
-            bail!("invalid_auto_download_limit");
+            bail!(codes::INVALID_AUTO_DOWNLOAD_LIMIT);
         }
         let db = self.registry()?;
         Self::require_registered(&db, account)?;
@@ -80,7 +81,7 @@ impl Store {
             bail!("invalid account alias");
         }
         if alias != account && self.accounts()?.iter().any(|a| a.id == alias) {
-            bail!("account_alias_conflict");
+            bail!(codes::ACCOUNT_ALIAS_CONFLICT);
         }
         let mut db = self.registry()?;
         Self::require_registered(&db, account)?;
@@ -94,7 +95,7 @@ impl Store {
             )
             .optional()?;
         if existing.is_some_and(|id| id != account) {
-            bail!("account_alias_conflict");
+            bail!(codes::ACCOUNT_ALIAS_CONFLICT);
         }
         tx.execute("INSERT INTO account_settings(account_id,alias)VALUES(?1,?2) ON CONFLICT(account_id)DO UPDATE SET alias=excluded.alias",params![account,alias])?;
         tx.commit()?;

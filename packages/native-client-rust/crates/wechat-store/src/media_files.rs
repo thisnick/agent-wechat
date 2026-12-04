@@ -13,6 +13,7 @@ use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
 };
+use wechat_error::codes;
 
 const TEMPORARY: &str = ".tmp-";
 const SUFFIX: &str = ".bin";
@@ -85,7 +86,9 @@ pub(crate) fn open(directory: &Path, name: &str) -> Result<fs::File> {
     ensure!(valid(name), "invalid media file name");
     let path = directory.join(name);
     match fs::symlink_metadata(&path) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => bail!("media_not_cached"),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            bail!(codes::MEDIA_NOT_CACHED)
+        }
         Err(error) => return Err(error.into()),
         Ok(metadata) => ensure!(
             metadata.is_file() && !wechat_platform::is_link(&metadata),

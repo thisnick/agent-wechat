@@ -1,5 +1,6 @@
 use super::*;
 use rusqlite::OptionalExtension;
+use wechat_error::codes;
 
 pub struct PaginationView {
     pub query_hash: String,
@@ -41,7 +42,7 @@ impl Store {
         payload: &[u8],
     ) -> Result<()> {
         if payload.len() > 16 * 1024 * 1024 {
-            bail!("pagination_capacity_exceeded");
+            bail!(codes::PAGINATION_CAPACITY_EXCEEDED);
         }
         self.control(account, |db| {
             let tx = db.transaction()?;
@@ -60,8 +61,8 @@ impl Store {
     pub fn pagination_view(&self, account: &str, id: &str) -> Result<PaginationView> {
         self.control(account, |db| {
             let row = db.query_row("SELECT query_hash,event_cursor,expires_at,payload FROM pagination_views WHERE id=?1", [id], |r| Ok(PaginationView { query_hash:r.get(0)?,event_cursor:r.get(1)?,expires_at:r.get(2)?,payload:r.get(3)? })).optional()?;
-            let view=row.context("pagination_cursor_expired")?;
-            if view.expires_at<=unix_seconds() { bail!("pagination_cursor_expired"); }
+            let view=row.context(codes::PAGINATION_CURSOR_EXPIRED)?;
+            if view.expires_at<=unix_seconds() { bail!(codes::PAGINATION_CURSOR_EXPIRED); }
             Ok(view)
         })
     }
