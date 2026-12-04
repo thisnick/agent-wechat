@@ -119,13 +119,17 @@ impl Core {
         )?;
         Ok(())
     }
-    pub(super) fn project_contact_pending(&self, account: &str) -> Result<()> {
+    /// Returns the batches left held, up to the report limit, with the
+    /// commands holding each one.
+    pub(super) fn project_contact_pending(&self, account: &str) -> Result<Vec<Value>> {
+        let mut held = Vec::new();
         for (id, sealed) in self.store.pending_contact_sync(account)? {
             let raw = self
                 .vault
                 .open_record(account, &format!("apply:{id}"), &sealed)?;
             let batch: ContactSyncBatch = serde_json::from_slice(&raw)?;
             let mut blockers = Vec::new();
+            let mut blocked_count = 0usize;
             for (index, command) in batch.commands.iter().enumerate() {
                 let receipt = format!("projected:{id}:{index}");
                 if self.store.runtime(account, &receipt)?.is_some() {
@@ -138,8 +142,9 @@ impl Core {
                     self.apply_sync_command(account, command, &receipt, "contact_sync")
                 };
                 if let Err(error) = result {
+                    blocked_count += 1;
                     if blockers.len() < 50 {
-                        blockers.push(sync_projection::projection_blocker(&error).unwrap_or_else(||json!({"commandId":command.id,"reason":"unsupported_or_unavailable_profile"})));
+                        blockers.push(sync_projection::held_command(command.id, &error));
                     }
                 }
             }
@@ -153,9 +158,12 @@ impl Core {
                     "projection.blocked",
                     &json!({"batchId":id,"stream":"contact","commands":blockers}),
                 )?;
+                if held.len() < sync_projection::HELD_BATCH_REPORT_LIMIT {
+                    held.push(json!({"batchId":id,"stream":"contact","commands":blockers,"blockedCommandCount":blocked_count,"truncated":blocked_count>50}));
+                }
             }
         }
-        Ok(())
+        Ok(held)
     }
     fn publish_contact_checkpoint(&self, account: &str, fence: &SessionFence) -> Result<()> {
         if self.store.pending_contact_sync_count(account)? != 0 {
