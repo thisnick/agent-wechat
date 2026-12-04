@@ -15,13 +15,6 @@ pub(super) fn routes() -> Router<App> {
         .api_route("/v1/accounts/{a}/disconnect", post(disconnect))
         .api_route("/v1/accounts/{a}/logout", post(logout))
         .api_route("/v1/accounts/{a}/forget-credentials", post(forget))
-        .api_route("/v1/accounts/{a}/login-attempts", post(login))
-        .api_route(
-            "/v1/accounts/{a}/login-attempts/{id}",
-            get(operation).delete(cancel),
-        )
-        .api_route("/v1/accounts/{a}/login-attempts/{id}/qr", get(qr))
-        .api_route("/v1/accounts/{a}/login-attempts/{id}/cancel", post(cancel))
         .api_route(
             "/v1/accounts/{a}/sends/by-idempotency-key",
             get(send_by_key),

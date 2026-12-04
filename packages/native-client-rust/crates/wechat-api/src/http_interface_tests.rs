@@ -281,10 +281,9 @@ fn param_doc(path: &str, name: &str) -> String {
         "id" => {
             let before = path.split("/{id}").next().unwrap_or("");
             match before.rsplit('/').next().unwrap_or("") {
-                "tokens" | "access-tokens" => "Token ID.",
+                "tokens" => "Token ID.",
                 "operations" => "Operation ID.",
                 "contact-requests" => "Opaque friend request conversation ID from list/get.",
-                "login-attempts" => "Login attempt ID.",
                 "threads" => "Chat ID.",
                 "messages" => "Message ID.",
                 "avatars" | "contacts" => "Contact ID.",

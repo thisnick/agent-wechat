@@ -1447,12 +1447,7 @@ pub fn router(core: Arc<Core>, token: &str) -> Router {
         .api_route("/v1/status", get(status))
         .api_route("/v1/daemon/shutdown", post(shutdown_daemon))
         .api_route("/v1/tokens", get(tokens).post(issue_token))
-        .api_route("/v1/access-tokens", get(tokens).post(issue_token))
         .api_route("/v1/tokens/{id}", axum::routing::delete(revoke_token))
-        .api_route(
-            "/v1/access-tokens/{id}",
-            axum::routing::delete(revoke_token),
-        )
         .api_route("/v1/accounts", get(accounts).post(create_account))
         .api_route("/v1/profiles/official", post(prepare_official_profile))
         .api_route(
@@ -1497,7 +1492,6 @@ pub fn router(core: Arc<Core>, token: &str) -> Router {
             post(read_state),
         )
         .api_route("/v1/accounts/{a}/events", get(events))
-        .api_route("/v1/accounts/{a}/event-log", get(events))
         .api_route("/v1/accounts/{a}/events/stream", get(stream))
         .api_route("/v1/accounts/{a}/consumers/{consumer}/ack", post(ack))
         .layer(DefaultBodyLimit::max(128 * 1024))
@@ -2864,7 +2858,7 @@ mod tests {
         let request = |body: &Value| {
             Request::builder()
                 .method("POST")
-                .uri("/v1/accounts/one/login-attempts")
+                .uri("/v1/accounts/one/auth/login")
                 .header("authorization", format!("Bearer {OWNER}"))
                 .header("idempotency-key", "login-retry-test")
                 .header("content-type", "application/json")
