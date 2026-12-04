@@ -25,13 +25,8 @@ on:
       - '.github/workflows/ui-screenshots.yml'
       - '.github/workflows/visual-approval.yml'
       - '.github/actions/apt-install/**'
-      - 'scripts/i18n/**'
-      - 'scripts/ci/**'
-      - 'scripts/boat/**'
-      - 'scripts/revyl/**'
-      - 'scripts/release/**'
-      - 'scripts/smoke/media-assertions*.mjs'
-      # The code-size job measures every script.
+      # The helper tests cover several script folders, and the code-size job
+      # measures every script.
       - 'scripts/**'
       - '.github/workflows/rust-crates.yml'
       - '.changeset/**'

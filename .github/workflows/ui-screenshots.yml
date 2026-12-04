@@ -137,6 +137,8 @@ jobs:
         run: cargo build --profile test --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-simulator --bin wx-dev
       - name: Install Chromium
         if: github.event_name != 'schedule'
+        # A stalled Ubuntu mirror has held this step until the job's limit.
+        timeout-minutes: 10
         working-directory: packages/client-ui
         run: npx playwright install --with-deps chromium
       - name: Build the UI and the SDK it uses
