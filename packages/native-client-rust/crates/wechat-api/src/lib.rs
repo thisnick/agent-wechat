@@ -585,35 +585,24 @@ impl PageQuery {
         })
     }
 }
-macro_rules! listing {
-    ($name:ident,$method:ident) => {
-        async fn $name(
-            State(app): State<App>,
-            Extension(c): Extension<Claims>,
-            Path(a): Path<String>,
-            Query(q): Query<PageQuery>,
-        ) -> ApiResult<Response> {
-            c.require(Some(&a), "read")?;
-            let q = q.catalog()?;
-            let (value, timing) = app
-                .core
-                .read_timed(&a.clone(), move |core| {
-                    core.catalog_page(&a, stringify!($method), None, &q)
-                })
-                .await
-                .map_err(ApiError::from)?;
-            let value = match stringify!($method) {
-                "threads" => checked::<contracts::NativePage<contracts::NativeThread>>(value),
-                _ => Err(ApiError(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "invalid_server_response",
-                )),
-            }?;
-            Ok(timed_response(value, timing))
-        }
-    };
+async fn threads(
+    State(app): State<App>,
+    Extension(c): Extension<Claims>,
+    Path(a): Path<String>,
+    Query(q): Query<PageQuery>,
+) -> ApiResult<Response> {
+    c.require(Some(&a), "read")?;
+    let q = q.catalog()?;
+    let (value, timing) = app
+        .core
+        .read_timed(&a.clone(), move |core| {
+            core.catalog_page(&a, "threads", None, &q)
+        })
+        .await
+        .map_err(ApiError::from)?;
+    let value = checked::<contracts::NativePage<contracts::NativeThread>>(value)?;
+    Ok(timed_response(value, timing))
 }
-listing!(threads, threads);
 async fn schema(
     State(app): State<App>,
     Extension(c): Extension<Claims>,
