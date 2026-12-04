@@ -975,7 +975,9 @@ impl DialFixture {
         let (call_id, outcome) = tokio::time::timeout(Duration::from_secs(2), async {
             while let Some(event) = observer.events.recv().await {
                 if let CallEvent::State { call } = event {
-                    if matches!(call.state, CallState::Ended | CallState::Uncertain) {
+                    // Not `Uncertain`: the service still holds that call, so the
+                    // next dial's observer would take it for its own.
+                    if call.state == CallState::Ended {
                         let worker = self.backend.inner.active.lock().unwrap().clone().unwrap();
                         assert_eq!(worker.identity.call_id(), call.call_id);
                         return (call.call_id, worker.wait().await.unwrap());
