@@ -136,6 +136,7 @@ fn admission_cases() -> Vec<Case> {
         post(OWNER, VALID, k, [ACCOUNT, AUTH]),
         post(OWNER, empty, k, [REQUEST; 2]),
         post(OWNER, empty, None, [NO_KEY; 2]),
+        post(OWNER, empty, Some(b""), [BAD_KEY; 2]),
         post(OWNER, VALID, None, [NO_KEY; 2]),
         post(OWNER, VALID, Some(long.as_bytes()), [BAD_KEY; 2]),
         post(OWNER, VALID, Some(b"a\tb"), [BAD_KEY; 2]),
@@ -294,7 +295,7 @@ async fn a_recorded_key_replays_its_operation_under_the_same_request_hash() {
             (200, recorded),
         ]
     );
-    // A replay starts no worker and leaves the operation as it was.
+    // A replay leaves the recorded operation as it was.
     assert_eq!(
         core.store.operation("one", "fwd-recorded").unwrap().state,
         "queued"
