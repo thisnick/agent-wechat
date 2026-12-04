@@ -6,10 +6,17 @@
 //!
 //! These tables match codes by the error's text, which `AGENTS.md` ("Code
 //! health", Errors) asks new code not to do. They record the errors that
-//! already work this way; they are not the pattern for a new one. A new error
-//! gets a type that `classify` downcasts, as it does for `ProfileError`.
+//! already work this way. For a new error, declare a code in `wechat-error`
+//! and add an exact row for it here, or give it a type that `classify`
+//! downcasts, as `ProfileError` has. Don't add a substring rule, and don't
+//! match a string that is not a declared code. `error_map_recorded.rs` lists
+//! what every declared code maps to.
 
 use axum::http::StatusCode;
+
+#[cfg(test)]
+#[path = "error_map_recorded.rs"]
+mod recorded;
 
 /// The error's own message is exactly this code.
 const BY_MESSAGE: &[(&str, StatusCode)] = &[
@@ -447,5 +454,37 @@ mod tests {
             classify(&anyhow!("Invalid thing")),
             (StatusCode::BAD_REQUEST, "invalid_request")
         );
+    }
+
+    /// Declaring a code in `wechat-error` without recording its status fails
+    /// here, and so does a table change that moves an existing code. Each code
+    /// is checked raised on its own, not below a message or another code.
+    #[test]
+    fn every_declared_code_has_its_recorded_status() {
+        use super::recorded::RECORDED;
+        let declared: Vec<_> = wechat_error::codes::ALL
+            .iter()
+            .map(|(_, code)| *code)
+            .collect();
+        let recorded: Vec<_> = RECORDED.iter().map(|(code, _, _)| *code).collect();
+        assert_eq!(
+            declared, recorded,
+            "error_map_recorded.rs must list every code in order"
+        );
+        for (code, status, public) in RECORDED {
+            let (got_status, got_public) = classify(&anyhow!(*code));
+            assert_eq!(
+                (got_status.as_u16(), got_public),
+                (*status, *public),
+                "{code}"
+            );
+            // A code raised as a plain message, as the published crates do, maps the same.
+            let (plain_status, plain_public) = classify(&anyhow!(code.as_str()));
+            assert_eq!(
+                (plain_status, plain_public),
+                (got_status, got_public),
+                "{code}"
+            );
+        }
     }
 }

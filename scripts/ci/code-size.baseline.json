@@ -124,7 +124,7 @@
     "longLines": 0
   },
   "packages/native-client-rust/crates/wechat-core/src/contact_requests.rs": {
-    "lines": 1626,
+    "lines": 1623,
     "longLines": 5
   },
   "packages/native-client-rust/crates/wechat-core/src/forwards.rs": {
@@ -136,7 +136,7 @@
     "longLines": 0
   },
   "packages/native-client-rust/crates/wechat-core/src/media.rs": {
-    "lines": 9236,
+    "lines": 9232,
     "longLines": 0
   },
   "packages/native-client-rust/crates/wechat-core/src/metadata.rs": {

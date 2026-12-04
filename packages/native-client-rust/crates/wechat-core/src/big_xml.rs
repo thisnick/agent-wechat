@@ -83,15 +83,12 @@ fn parse_positive_i32(value: Option<String>) -> Option<i32> {
 
 fn is_session_superseded(error: &anyhow::Error) -> bool {
     wechat_protocol::AccountInterrupted::find(error).is_some()
-        || error.chain().any(|cause| {
-            matches!(
-                cause.to_string().as_str(),
-                "session_superseded"
-                    | "push_session_superseded"
-                    | "authorization_generation_changed"
-                    | "account runtime stopped"
-            )
-        })
+        || codes::SESSION_SUPERSEDED.is_in(error)
+        || codes::PUSH_SESSION_SUPERSEDED.is_in(error)
+        || codes::AUTHORIZATION_GENERATION_CHANGED.is_in(error)
+        || error
+            .chain()
+            .any(|cause| cause.to_string() == "account runtime stopped")
 }
 
 fn strip_xml_prolog(text: &str) -> Result<&str> {

@@ -57,12 +57,11 @@ fn retry_backoff_seconds(attempts: u8) -> i64 {
 }
 fn is_session_ended(error: &anyhow::Error) -> bool {
     wechat_protocol::AccountInterrupted::find(error).is_some()
-        || error.chain().any(|cause| {
-            matches!(
-                cause.to_string().as_str(),
-                "session_superseded" | "push_session_superseded" | "account runtime stopped"
-            )
-        })
+        || codes::SESSION_SUPERSEDED.is_in(error)
+        || codes::PUSH_SESSION_SUPERSEDED.is_in(error)
+        || error
+            .chain()
+            .any(|cause| cause.to_string() == "account runtime stopped")
 }
 fn key(receipt: &str) -> String {
     format!(
@@ -501,12 +500,12 @@ impl Core {
                                 "retryable": false
                             }),
                         )?;
-                    } else if error.to_string() != "group_refresh_superseded" {
+                    } else if !codes::GROUP_REFRESH_SUPERSEDED.is(&error) {
                         let fail_now = chrono::Utc::now().timestamp();
                         job.not_before = fail_now + retry_backoff_seconds(job.attempts);
                         self.save_incoming_group(account, &key, &job)?;
                     }
-                    if error.to_string() != "group_refresh_superseded" {
+                    if !codes::GROUP_REFRESH_SUPERSEDED.is(&error) {
                         break;
                     }
                 }

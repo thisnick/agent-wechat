@@ -1,6 +1,7 @@
 //! Resource-oriented local sticker views and owned-media preparation.
 use super::*;
 use wechat_core::StickerPreparationRequest;
+use wechat_error::codes;
 
 pub(super) fn routes() -> Router<App> {
     Router::new()
@@ -224,7 +225,7 @@ async fn download(
             }
             (None, Some(item), None) => app.core.download_custom_sticker(&a, &key, &item),
             (None, None, Some(asset)) => app.core.download_sticker_preview(&a, &key, &asset),
-            _ => anyhow::bail!("invalid_sticker_download"),
+            _ => anyhow::bail!(codes::INVALID_STICKER_DOWNLOAD),
         }
     })
     .await?;

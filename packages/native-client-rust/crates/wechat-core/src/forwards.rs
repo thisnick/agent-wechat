@@ -1947,13 +1947,13 @@ impl Core {
                     {
                         Ok(asset) => asset,
                         Err(err) => {
-                            if err.to_string() == "forward_operation_interrupted"
+                            if codes::FORWARD_OPERATION_INTERRUPTED.is(&err)
                                 || (self.stopping.load(Ordering::Acquire)
                                     && !cancel.load(Ordering::SeqCst))
                             {
                                 bail!(codes::FORWARD_OPERATION_INTERRUPTED);
                             }
-                            if cancel.load(Ordering::SeqCst) || err.to_string() == "cancelled" {
+                            if cancel.load(Ordering::SeqCst) || codes::CANCELLED.is(&err) {
                                 for item in receipts.items.iter_mut().skip(idx) {
                                     if item.state == "queued" {
                                         item.state = "cancelled".into();
@@ -2076,13 +2076,13 @@ impl Core {
                     {
                         Ok(asset) => asset,
                         Err(err) => {
-                            if err.to_string() == "forward_operation_interrupted"
+                            if codes::FORWARD_OPERATION_INTERRUPTED.is(&err)
                                 || (self.stopping.load(Ordering::Acquire)
                                     && !cancel.load(Ordering::SeqCst))
                             {
                                 bail!(codes::FORWARD_OPERATION_INTERRUPTED);
                             }
-                            if cancel.load(Ordering::SeqCst) || err.to_string() == "cancelled" {
+                            if cancel.load(Ordering::SeqCst) || codes::CANCELLED.is(&err) {
                                 for item in receipts.items.iter_mut().skip(idx) {
                                     if item.state == "queued" {
                                         item.state = "cancelled".into();

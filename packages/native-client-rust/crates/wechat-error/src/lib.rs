@@ -45,14 +45,19 @@ impl ErrorCode {
         self.0
     }
 
-    /// The code `error` reports: the one it was raised from, or the one given
-    /// as its outermost context. `None` when the error has no code, or when a
-    /// plain message was added as context on top of one.
+    /// The code `error` reports: the declared code that its message is, or
+    /// `None`. The message is the outermost layer, so a plain message added
+    /// as context on top of a code hides it; see [`ErrorCode::is_in`].
+    ///
+    /// The lookup is by text so that it also recognizes a code raised as a
+    /// plain message. The published crates and the simulator raise codes that
+    /// way, because they do not depend on this crate.
     pub fn of(error: &anyhow::Error) -> Option<Self> {
-        // `downcast_ref` also finds a code below a context message. The
-        // outermost layer is the code only when the error prints as the code.
-        let code = *error.downcast_ref::<Self>()?;
-        (error.to_string() == code.0).then_some(code)
+        let message = error.to_string();
+        codes::ALL
+            .binary_search_by(|(_, code)| code.0.cmp(message.as_str()))
+            .ok()
+            .map(|index| codes::ALL[index].1)
     }
 
     /// Whether `error` reports this code. See [`ErrorCode::of`].
@@ -60,12 +65,12 @@ impl ErrorCode {
         Self::of(error) == Some(self)
     }
 
-    /// Whether this code is `error` or any of its causes.
+    /// Whether this code is `error` or any of its causes. Use it where a
+    /// message may have been added on top of the code.
     ///
-    /// `downcast_ref` returns only the outermost code, and `chain()` does not
-    /// expose a code given as context, so this compares each cause's message
-    /// with the code's text. It is the one place that does; callers compare
-    /// codes.
+    /// Like [`ErrorCode::of`], it compares message text, here each cause's:
+    /// `anyhow` does not expose a code given as context below another layer.
+    /// Callers compare codes and leave the text to these two functions.
     pub fn is_in(self, error: &anyhow::Error) -> bool {
         error.chain().any(|cause| cause.to_string() == self.0)
     }
@@ -120,11 +125,17 @@ mod tests {
     }
 
     #[test]
-    fn an_error_without_a_code_reports_none() {
+    fn a_declared_code_raised_as_a_plain_message_is_still_recognized() {
         let error = anyhow!("invalid_request");
-        assert_eq!(ErrorCode::of(&error), None);
-        // Not yet migrated raise sites are still found by their message.
+        assert_eq!(ErrorCode::of(&error), Some(codes::INVALID_REQUEST));
         assert!(codes::INVALID_REQUEST.is_in(&error));
+    }
+
+    #[test]
+    fn a_message_that_is_not_a_declared_code_reports_none() {
+        assert_eq!(ErrorCode::of(&anyhow!("disk full")), None);
+        assert_eq!(ErrorCode::of(&anyhow!("invalid_request ")), None);
+        assert_eq!(ErrorCode::of(&anyhow!("not_a_declared_code")), None);
     }
 
     #[test]

@@ -1931,12 +1931,12 @@ impl Core {
                 ) {
                     // Membership and roles may change while queued. Check them
                     // without replacing the frozen visible names or source.
-                    let code = match error.to_string().as_str() {
-                        "mention_all_forbidden" => "mention_all_forbidden",
-                        "mention_all_permission_unavailable" => {
-                            "mention_all_permission_unavailable"
-                        }
-                        "mention_member_unavailable" => "mention_member_unavailable",
+                    let code = match wechat_error::ErrorCode::of(&error) {
+                        Some(
+                            code @ (codes::MENTION_ALL_FORBIDDEN
+                            | codes::MENTION_ALL_PERMISSION_UNAVAILABLE
+                            | codes::MENTION_MEMBER_UNAVAILABLE),
+                        ) => code.as_str(),
                         _ => "mention_group_membership_unavailable",
                     };
                     if core.store.claim_send(&account, &id)? {

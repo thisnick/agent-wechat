@@ -2,6 +2,7 @@
 use super::*;
 use axum::extract::Multipart;
 use wechat_core::{MediaSendRequest, MediaTransferRequest, MAX_SOURCE_BYTES};
+use wechat_error::codes;
 
 fn validate_upload_chunk(current: usize, next: usize) -> ApiResult<()> {
     if current
@@ -203,7 +204,7 @@ async fn assets(
 ) -> ApiResult<Json<Value>> {
     c.require(Some(&a), "media")?;
     let mut rows = app.core.media_assets_concurrent(&a, vec![id]).await?;
-    let assets = rows.pop().context("media_result_missing")?.1?;
+    let assets = rows.pop().context(codes::MEDIA_RESULT_MISSING)?.1?;
     Ok(Json(json!({"items": assets})))
 }
 
