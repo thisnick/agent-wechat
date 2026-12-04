@@ -944,6 +944,7 @@ export const scenes = [
               direction: "incoming",
               createdAt: "2023-11-14T12:05:00Z",
             },
+            sceneServerId: "990601",
           },
         ],
         [
@@ -973,14 +974,19 @@ export const scenes = [
               direction: "incoming",
               createdAt: "2023-11-14T12:04:00Z",
             },
+            sceneServerId: "990602",
           },
         ],
       ]);
+      const threadRow = ({ sceneServerId: _sceneServerId, ...thread }) => thread;
       await page.route(/\/threads(?:\?.*)?$/, async (route) => {
         const response = await route.fetch();
         if (!response.ok()) return route.fulfill({ response });
         const payload = await response.json();
-        payload.items = [...(payload.items ?? []), ...syntheticThreads.values()];
+        payload.items = [
+          ...(payload.items ?? []),
+          ...[...syntheticThreads.values()].map(threadRow),
+        ];
         await route.fulfill({ response, json: payload });
       });
       await page.route(/\/threads\/([^/?]+)(?:\?.*)?$/, async (route) => {
@@ -989,7 +995,7 @@ export const scenes = [
         );
         const synthetic = syntheticThreads.get(id);
         if (!synthetic) return route.fallback();
-        await route.fulfill({ json: synthetic });
+        await route.fulfill({ json: threadRow(synthetic) });
       });
       await page.route(/\/threads\/([^/?]+)\/messages(?:\?.*)?$/, async (route) => {
         const id = decodeURIComponent(
@@ -1005,7 +1011,7 @@ export const scenes = [
                 accountId: ACCOUNT.id,
                 threadId: id,
                 peerId: id,
-                serverId: `${id}-srv-1`,
+                serverId: synthetic.sceneServerId,
                 senderId: id,
                 direction: "incoming",
                 type: 1,
