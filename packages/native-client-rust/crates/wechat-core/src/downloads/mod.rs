@@ -2,8 +2,8 @@
 //!
 //! No download bundle state or ZIP archive is stored in `control.sqlite`. Metadata lives
 //! in a bounded, TTL-evicted in-memory registry on [`CoreShared`], invalidated on logout
-//! or credential changes, and `/content` streams verified media bytes directly in 64 KiB
-//! chunks.
+//! or ownership-generation changes, and `/content` streams verified media bytes directly
+//! in 64 KiB chunks.
 mod candidates;
 mod finalize;
 mod plan;

@@ -38,6 +38,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
 
 struct MockDownloadUpstream {
     fail_original: bool,
+    renew_session_on_route: bool,
     original_bytes: Vec<u8>,
     standard_bytes: Vec<u8>,
     requested_qualities: Mutex<Vec<MediaQuality>>,
@@ -53,9 +54,14 @@ impl Upstream for Arc<MockDownloadUpstream> {
 
     fn media_transport_route(
         &self,
-        _: &mut AccountState,
+        state: &mut AccountState,
         _: Option<LargeCdnRoute>,
     ) -> Result<Box<dyn MediaTransport>> {
+        if self.renew_session_on_route {
+            state.session_key = vec![9; 16];
+            state.request_key = vec![8; 24];
+            state.response_key = vec![7; 24];
+        }
         Ok(Box::new(MockCdn(self.clone())))
     }
 }
@@ -131,11 +137,12 @@ fn test_core(
     Vec<u8>,
     Vec<u8>,
 ) {
-    test_core_with_gate(fail_original, None)
+    test_core_with_opts(fail_original, false, None)
 }
 
-fn test_core_with_gate(
+fn test_core_with_opts(
     fail_original: bool,
+    renew_session_on_route: bool,
     gate: Option<Arc<(Mutex<bool>, Condvar)>>,
 ) -> (
     tempfile::TempDir,
@@ -150,6 +157,7 @@ fn test_core_with_gate(
     let std_img = png_bytes([40, 120, 220]);
     let upstream = Arc::new(MockDownloadUpstream {
         fail_original,
+        renew_session_on_route,
         original_bytes: orig.clone(),
         standard_bytes: std_img.clone(),
         requested_qualities: Mutex::new(Vec::new()),
@@ -590,7 +598,8 @@ async fn disconnected_account_skips_uncached_media_without_hanging() {
 #[tokio::test]
 async fn pre_existing_shared_job_survives_bundle_cancel() {
     let gate = Arc::new((Mutex::new(false), Condvar::new()));
-    let (_tmp, core, _up, orig_bytes, std_bytes) = test_core_with_gate(false, Some(gate.clone()));
+    let (_tmp, core, _up, orig_bytes, std_bytes) =
+        test_core_with_opts(false, false, Some(gate.clone()));
     let img_id = seed_image_message(&core, "peer_e", orig_bytes.len(), std_bytes.len(), "95001");
 
     // Pre-existing transfer owned by another consumer (e.g. forward / auto-download / API).
@@ -721,4 +730,89 @@ async fn queue_full_keeps_item_queued_and_recovers_original_when_slot_opens() {
         Some(DownloadVariant::Original)
     );
     assert_eq!(ready.items[0].fallback_reason, None);
+}
+
+#[tokio::test]
+async fn session_renewal_mid_download_does_not_cancel_bundle() {
+    let gate = Arc::new((Mutex::new(false), Condvar::new()));
+    let (_tmp, core, _up, orig_bytes, std_bytes) =
+        test_core_with_opts(false, true, Some(gate.clone()));
+    let img_id = seed_image_message(&core, "peer_g", orig_bytes.len(), std_bytes.len(), "97001");
+
+    assert_eq!(core.account_state("one").unwrap().session_key, vec![1; 16]);
+    let bundle = core
+        .create_message_download_with_scope(
+            "one",
+            MessageDownloadRequest {
+                message_ids: vec![img_id],
+                source_thread_id: Some("peer_g".into()),
+                quality: Some(DownloadQuality::Original),
+                cached_only: None,
+            },
+            true,
+        )
+        .await
+        .unwrap();
+
+    // Wait until `media_transport_route` has renewed and persisted the session keys mid-transfer.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        if core.account_state("one").unwrap().session_key == vec![9; 16] {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    // Wait across multiple worker poll ticks; the bundle must remain Preparing (not Cancelled).
+    tokio::time::sleep(Duration::from_millis(280)).await;
+    let mid = core
+        .message_download_with_scope("one", &bundle.id, true)
+        .unwrap();
+    assert_eq!(mid.state, DownloadBundleState::Preparing);
+
+    // Release the CDN transfer and verify the bundle finishes Ready with the Original bytes.
+    {
+        let (lock, cvar) = &*gate;
+        *lock.lock().unwrap() = true;
+        cvar.notify_all();
+    }
+    let ready = wait_ready(&core, &bundle.id).await;
+    assert_eq!(ready.state, DownloadBundleState::Ready);
+    assert_eq!(
+        ready.items[0].resolved_variant,
+        Some(DownloadVariant::Original)
+    );
+
+    // A further key renewal after the bundle is Ready must not drop it either.
+    let mut renewed_again = core.account_state("one").unwrap();
+    renewed_again.session_key = vec![5; 16];
+    let sealed = core
+        .vault
+        .seal(
+            "one",
+            "account-state",
+            &serde_json::to_vec(&renewed_again).unwrap(),
+        )
+        .unwrap();
+    core.store
+        .save_active_authorization("one", &sealed)
+        .unwrap();
+
+    let mut content = core
+        .open_message_download_content_with_scope("one", &ready.id, true)
+        .unwrap();
+    let mut bytes = Vec::new();
+    content.body.read_to_end(&mut bytes).unwrap();
+    assert_eq!(bytes, orig_bytes);
+
+    // Changing ownership validation generation invalidates the ready bundle.
+    core.store
+        .put_runtime("one", "validated-generation", b"other-owner")
+        .unwrap();
+    assert_eq!(
+        core.message_download_with_scope("one", &ready.id, true)
+            .unwrap_err(),
+        DownloadError::NotFound
+    );
 }
