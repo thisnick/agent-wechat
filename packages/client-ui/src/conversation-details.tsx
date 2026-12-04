@@ -1,5 +1,5 @@
 import { ConversationAvatar } from "./avatars.tsx";
-import { CallDetailActions } from "./calls/call-stage.tsx";
+import { CallDetailActions } from "./calls/call-entry.tsx";
 import type { Connection } from "./connection.ts";
 import type { ShareCardTarget } from "./contact-card-helpers.ts";
 import { ContactDetails } from "./contact-detail-dialog.tsx";
