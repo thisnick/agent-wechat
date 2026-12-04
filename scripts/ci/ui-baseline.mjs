@@ -28,7 +28,9 @@ export const TRIGGER_PATHS = [
   '.node-version',
   '.github/workflows/ui-screenshots.yml',
   '.github/actions/apt-install/**',
+  '.github/actions/rust-cache/**',
   'scripts/ci/apt-reuse.py',
+  'scripts/ci/cache-key.py',
 ];
 /** Rust files outside the simulator's crates that change what it builds. */
 export const RUST_INPUTS = [

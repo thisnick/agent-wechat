@@ -1,0 +1,96 @@
+name: Restore and save Rust build cache
+description: >-
+  Wraps Swatinem/rust-cache@v2 with add-rust-environment-hash-key disabled so
+  unused preinstalled runner toolchains do not bust the cache, and adds a
+  prefix-based restore fallback when Cargo manifests or Cargo.lock change so
+  builds reuse the closest cached third-party dependencies instead of compiling
+  everything from scratch.
+inputs:
+  workspaces:
+    description: Swatinem/rust-cache workspaces specification.
+    default: packages/native-client-rust -> target
+  target-path:
+    description: Target directory path matching workspaces, used for fallback restore.
+    default: packages/native-client-rust/target
+  key-prefix:
+    description: >-
+      Cache key prefix excluding the lockfile digest. Must uniquely identify the
+      job (unless shared-key is true), OS, architecture, target, compiler, flags
+      and profile settings.
+    required: true
+  lockfile-hash:
+    description: Dependency digest from scripts/ci/cache-key.py.
+    required: true
+  shared-key:
+    description: >-
+      Pass the key through Swatinem/rust-cache's shared-key input so multiple
+      jobs in the workflow share one cache entry without the job ID suffix.
+    default: 'false'
+  save-if:
+    description: Whether Swatinem/rust-cache should save a new cache entry.
+    default: 'true'
+  cache-on-failure:
+    description: Whether Swatinem/rust-cache should save on job failure.
+    default: 'false'
+outputs:
+  cache-hit:
+    description: True when the exact cache key matched.
+    value: ${{ steps.primary.outputs.cache-hit }}
+  fallback-hit:
+    description: True when the prefix fallback restored an earlier dependency cache.
+    value: ${{ steps.fallback.outputs.cache-matched-key != '' }}
+runs:
+  using: composite
+  steps:
+    - id: primary
+      uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: ${{ inputs.workspaces }}
+        add-rust-environment-hash-key: false
+        key: ${{ inputs.shared-key != 'true' && format('{0}-{1}', inputs.key-prefix, inputs.lockfile-hash) || '' }}
+        shared-key: ${{ inputs.shared-key == 'true' && format('{0}-{1}', inputs.key-prefix, inputs.lockfile-hash) || '' }}
+        save-if: ${{ inputs.save-if }}
+        cache-on-failure: ${{ inputs.cache-on-failure }}
+    - name: Resolve exact rust-cache paths for fallback restore
+      id: paths
+      if: steps.primary.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        TARGET_PATH: ${{ inputs.target-path }}
+      run: |
+        python - <<'PY'
+        import os
+
+        # Match Swatinem/rust-cache@v2's exact resolved path list byte-for-byte:
+        # @actions/cache hashes the raw path strings into the cache version, so
+        # tilde or relative paths will not match entries saved by rust-cache.
+        cargo_home = os.environ.get("CARGO_HOME") or os.path.join(os.path.expanduser("~"), ".cargo")
+        workspace = os.environ["GITHUB_WORKSPACE"]
+        target = os.path.normpath(os.path.join(workspace, os.environ["TARGET_PATH"]))
+        paths = [
+            os.path.join(cargo_home, "bin"),
+            os.path.join(cargo_home, ".crates.toml"),
+            os.path.join(cargo_home, ".crates2.json"),
+            os.path.join(cargo_home, "registry"),
+            os.path.join(cargo_home, "git"),
+            target,
+        ]
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+            out.write("paths<<EOF\n")
+            for p in paths:
+                out.write(p + "\n")
+            out.write("EOF\n")
+        PY
+    - name: Restore closest Rust dependency cache
+      id: fallback
+      if: steps.primary.outputs.cache-hit != 'true'
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ steps.paths.outputs.paths }}
+        # Swatinem/rust-cache prefixes keys with v0-rust- and appends the job
+        # (unless shared-key is set) and OS/arch after the input key. Prefix
+        # matching on key-prefix- restores the newest cache from an earlier
+        # Cargo.toml/Cargo.lock with identical toolchain, target, flags and profile.
+        key: v0-rust-${{ inputs.key-prefix }}-${{ inputs.lockfile-hash }}
+        restore-keys: |
+          v0-rust-${{ inputs.key-prefix }}-

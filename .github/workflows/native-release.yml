@@ -162,13 +162,15 @@ jobs:
       # The jobs above that upload those artifacts: Linux, then macOS/Windows.
       native_artifact_jobs: build, portable / build
     secrets: inherit
-  # Runs alongside the release for information. No publishing job waits for it.
+  # Runs Linux ARM64 workspace tests alongside the release (PRs cover x64 lint
+  # and tests). No publishing job waits for it.
   checks:
     needs: plan
     if: needs.plan.outputs.publish == 'true' || needs.plan.outputs.crate_publish == 'true'
     uses: ./.github/workflows/native-client.yml
     with:
       simulator_checks: false
+      arm64_only: true
   prepare:
     needs: [plan, build, portable, desktop]
     environment: native-release
