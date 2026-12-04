@@ -6,7 +6,9 @@ use super::{
         sanitize_filename, should_use_wxgf_preview, summarize_items, AssetCandidate, DownloadPlan,
     },
     types::*,
-    zip_stream::{compute_stream_crc32, dos_datetime, ZipArchiveStream, ZipEntryData, ZipEntrySpec},
+    zip_stream::{
+        compute_stream_crc32, dos_datetime, ZipArchiveStream, ZipEntryData, ZipEntrySpec,
+    },
 };
 use crate::{Core, MediaAsset, MediaTransferRequest, MediaVariant};
 use sha2::{Digest, Sha256};
@@ -120,9 +122,7 @@ impl DownloadRegistry {
 
     pub(crate) fn get_mut(&mut self, account: &str, id: &str) -> Option<&mut BundleRecord> {
         self.sweep(account, Instant::now());
-        let rec = self
-            .bundles
-            .get_mut(&(account.to_owned(), id.to_owned()))?;
+        let rec = self.bundles.get_mut(&(account.to_owned(), id.to_owned()))?;
         rec.last_touched = Instant::now();
         Some(rec)
     }
@@ -635,7 +635,16 @@ pub(crate) fn spawn_bundle_worker(
     cancel: Arc<AtomicBool>,
 ) {
     tokio::spawn(async move {
-        run_bundle_worker(core, account, bundle_id, plan, &mut runtime, logout_epoch, cancel).await;
+        run_bundle_worker(
+            core,
+            account,
+            bundle_id,
+            plan,
+            &mut runtime,
+            logout_epoch,
+            cancel,
+        )
+        .await;
     });
 }
 
@@ -660,21 +669,14 @@ async fn run_bundle_worker(
         }
 
         let mut active_count = runtime.iter().filter(|r| r.active_job.is_some()).count();
-        for idx in 0..runtime.len() {
+        for (msg, rt) in plan.messages.iter().zip(runtime.iter_mut()) {
             if active_count >= MAX_CONCURRENT_TRANSFERS {
                 break;
             }
-            if runtime[idx].settled || runtime[idx].active_job.is_some() {
+            if rt.settled || rt.active_job.is_some() {
                 continue;
             }
-            let started = start_item_candidate(
-                &core,
-                &account,
-                &plan.messages[idx],
-                &mut runtime[idx],
-                &mut started_jobs,
-            )
-            .await;
+            let started = start_item_candidate(&core, &account, msg, rt, &mut started_jobs).await;
             if started {
                 active_count += 1;
             }
@@ -682,8 +684,8 @@ async fn run_bundle_worker(
 
         // Poll every active job once.
         let mut any_running = false;
-        for idx in 0..runtime.len() {
-            let Some(job_id) = runtime[idx].active_job.clone() else {
+        for (msg, rt) in plan.messages.iter().zip(runtime.iter_mut()) {
+            let Some(job_id) = rt.active_job.clone() else {
                 continue;
             };
             let core_c = core.clone();
@@ -691,41 +693,31 @@ async fn run_bundle_worker(
             let job_res =
                 tokio::task::spawn_blocking(move || core_c.media_job(&acc_c, &job_id)).await;
             let Ok(Ok(job)) = job_res else {
-                advance_or_fail_item(&core, &account, &plan.messages[idx], &mut runtime[idx], "media_transfer_failed", false).await;
+                advance_or_fail_item(&core, &account, msg, rt, "media_transfer_failed", false)
+                    .await;
                 continue;
             };
-            runtime[idx].item.completed_bytes = job.completed_bytes;
+            rt.item.completed_bytes = job.completed_bytes;
             if let Some(total) = job.total_bytes {
-                runtime[idx].item.estimated_bytes = Some(total);
-                runtime[idx].item.size_known = true;
+                rt.item.estimated_bytes = Some(total);
+                rt.item.size_known = true;
             }
             match job.state.as_str() {
                 "queued" => {
-                    runtime[idx].item.state = DownloadItemState::Queued;
+                    rt.item.state = DownloadItemState::Queued;
                     any_running = true;
                 }
                 "running" => {
-                    runtime[idx].item.state = DownloadItemState::Downloading;
+                    rt.item.state = DownloadItemState::Downloading;
                     any_running = true;
                 }
                 "available" => {
-                    finish_downloaded_item(&core, &account, &plan.messages[idx], &mut runtime[idx])
-                        .await;
+                    finish_downloaded_item(&core, &account, msg, rt).await;
                 }
                 other => {
                     let expired = is_terminal_unavailable_state(other);
-                    let reason = job
-                        .reason
-                        .unwrap_or_else(|| format!("media_{other}"));
-                    advance_or_fail_item(
-                        &core,
-                        &account,
-                        &plan.messages[idx],
-                        &mut runtime[idx],
-                        &reason,
-                        expired,
-                    )
-                    .await;
+                    let reason = job.reason.unwrap_or_else(|| format!("media_{other}"));
+                    advance_or_fail_item(&core, &account, msg, rt, &reason, expired).await;
                 }
             }
         }
@@ -759,8 +751,7 @@ async fn run_bundle_worker(
     let mut rt_owned = runtime.to_vec_snapshot();
     let pub_snapshot = {
         let mut reg = core.message_downloads.lock().unwrap();
-        reg.get_mut(&account, &bundle_id)
-            .map(|r| r.public.clone())
+        reg.get_mut(&account, &bundle_id).map(|r| r.public.clone())
     };
     let Some(mut public) = pub_snapshot else {
         return;
@@ -846,8 +837,7 @@ async fn start_item_candidate(
 
     match start_res {
         Ok(Ok(job)) => {
-            if matches!(job.state.as_str(), "queued" | "running")
-                && !started_jobs.contains(&job.id)
+            if matches!(job.state.as_str(), "queued" | "running") && !started_jobs.contains(&job.id)
             {
                 started_jobs.push(job.id.clone());
             }
@@ -889,14 +879,12 @@ async fn finish_downloaded_item(
     };
     if asset.state != "available" {
         let expired = is_terminal_unavailable_state(&asset.state);
-        let reason = asset
-            .reason
-            .unwrap_or_else(|| "media_not_available".into());
+        let reason = asset.reason.unwrap_or_else(|| "media_not_available".into());
         advance_or_fail_item(core, account, msg, rt, &reason, expired).await;
         return;
     }
-    let use_preview =
-        rt.use_preview || (rt.item.resolved_variant != Some(DownloadVariant::Original) && asset.preview.is_some());
+    let use_preview = rt.use_preview
+        || (rt.item.resolved_variant != Some(DownloadVariant::Original) && asset.preview.is_some());
     rt.use_preview = use_preview;
     let bytes = asset_byte_estimate(&asset, use_preview);
     rt.item.actual_bytes = bytes;
@@ -1014,12 +1002,7 @@ async fn cancel_started_jobs(core: &Arc<Core>, account: &str, job_ids: &[String]
     }
 }
 
-fn mark_bundle_cancelled(
-    core: &Core,
-    account: &str,
-    bundle_id: &str,
-    runtime: &mut [RuntimeItem],
-) {
+fn mark_bundle_cancelled(core: &Core, account: &str, bundle_id: &str, runtime: &mut [RuntimeItem]) {
     for rt in runtime.iter_mut() {
         if !rt.settled {
             rt.item.state = DownloadItemState::Cancelled;
@@ -1089,7 +1072,9 @@ pub(crate) fn open_finalized_content(
                     data: ZipEntryData::Stream {
                         byte_length: *byte_length,
                         crc32: *crc32,
-                        opener: Box::new(move || open_asset_reader(&core_clone, &acc, &aid, preview)),
+                        opener: Box::new(move || {
+                            open_asset_reader(&core_clone, &acc, &aid, preview)
+                        }),
                     },
                 });
             }

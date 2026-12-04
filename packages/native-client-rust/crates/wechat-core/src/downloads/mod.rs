@@ -92,7 +92,7 @@ impl Core {
                 account.to_owned(),
                 id,
                 plan,
-                runtime.drain(..).collect(),
+                std::mem::take(&mut runtime),
                 logout_epoch,
                 cancel,
             );
@@ -187,8 +187,11 @@ impl Core {
         Ok(public)
     }
 
-    /// Drops all ephemeral download bundles for an account (e.g. on logout or reset).
-    pub(crate) fn clear_message_downloads(&self, account: &str) {
+    /// Drops all ephemeral in-memory caches for an account (e.g. on logout or reset).
+    pub(crate) fn clear_ephemeral_account_caches(&self, account: &str) {
+        if let Ok(mut cache) = self.card_avatars.lock() {
+            cache.clear_account(account);
+        }
         if let Ok(mut reg) = self.message_downloads.lock() {
             reg.clear_account(account);
         }

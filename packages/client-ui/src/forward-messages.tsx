@@ -9,12 +9,14 @@ import type { Connection } from "./connection.ts";
 import { ConversationAvatar, HubAvatar } from "./avatars.tsx";
 import {
   canCombineMessage,
+  canForwardMessage,
   forwardAttemptKey,
   forwardMessagePreviewText,
   shouldResetForwardKey,
   waitForwardOperation,
   type ForwardAttempt,
 } from "./forward-helpers.ts";
+import { canDownloadMessage } from "./download-helpers.ts";
 import { isShareableContact } from "./contact-card-helpers.ts";
 import { Icon } from "./ui.tsx";
 import { t } from "./i18n.ts";
@@ -24,18 +26,36 @@ import "./forward-messages.css";
 
 export function ForwardSelectionBar({
   selectedMessages,
+  forwardEnabled = true,
+  downloadEnabled = false,
   onForwardSeparate,
   onForwardCombine,
+  onDownload,
   onCancel,
 }: {
   selectedMessages: NativeMessage[];
+  forwardEnabled?: boolean;
+  downloadEnabled?: boolean;
   onForwardSeparate: () => void;
   onForwardCombine: () => void;
+  onDownload?: () => void;
   onCancel: () => void;
 }) {
   const count = selectedMessages.length;
-  const combinable = count > 0 && selectedMessages.every(canCombineMessage);
-  const hasNonCombinable = count > 0 && !combinable;
+  const forwardable =
+    forwardEnabled && count > 0 && selectedMessages.every(canForwardMessage);
+  const hasNonForwardable =
+    forwardEnabled && count > 0 && !selectedMessages.every(canForwardMessage);
+  const combinable =
+    forwardable && selectedMessages.every(canCombineMessage);
+  const hasNonCombinable = forwardable && !combinable;
+  const downloadable =
+    downloadEnabled && count > 0 && selectedMessages.every(canDownloadMessage);
+  const hint = hasNonForwardable
+    ? t("download.forwardDisabledHint")
+    : hasNonCombinable
+      ? t("forward.combineDisabledHint")
+      : "";
 
   return (
     <section
@@ -44,30 +64,47 @@ export function ForwardSelectionBar({
     >
       <div className="forward-selection-meta">
         <strong>{t("forward.selectedCount", { count })}</strong>
-        {hasNonCombinable && (
-          <small>{t("forward.combineDisabledHint")}</small>
-        )}
+        {hint && <small>{hint}</small>}
       </div>
       <div className="forward-selection-actions">
-        <button
-          key="separate"
-          type="button"
-          className="forward-primary-btn"
-          disabled={count === 0}
-          onClick={onForwardSeparate}
-        >
-          <Icon name="forward" />
-          {t("forward.forwardOneByOne")}
-        </button>
-        <button
-          key="combine"
-          type="button"
-          disabled={!combinable}
-          title={hasNonCombinable ? t("forward.combineDisabledHint") : undefined}
-          onClick={onForwardCombine}
-        >
-          {t("forward.combineAndForward")}
-        </button>
+        {downloadEnabled && onDownload && (
+          <button
+            key="download"
+            type="button"
+            className={!forwardable && downloadable ? "forward-primary-btn" : undefined}
+            disabled={!downloadable}
+            onClick={onDownload}
+          >
+            <Icon name="download" />
+            {t("download.download")}
+          </button>
+        )}
+        {forwardEnabled && (
+          <>
+            <button
+              key="separate"
+              type="button"
+              className={forwardable || !downloadEnabled ? "forward-primary-btn" : undefined}
+              disabled={!forwardable}
+              title={
+                hasNonForwardable ? t("download.forwardDisabledHint") : undefined
+              }
+              onClick={onForwardSeparate}
+            >
+              <Icon name="forward" />
+              {t("forward.forwardOneByOne")}
+            </button>
+            <button
+              key="combine"
+              type="button"
+              disabled={!combinable}
+              title={hint || undefined}
+              onClick={onForwardCombine}
+            >
+              {t("forward.combineAndForward")}
+            </button>
+          </>
+        )}
         <button key="cancel" type="button" onClick={onCancel}>
           {t("contactsUi.cancel")}
         </button>

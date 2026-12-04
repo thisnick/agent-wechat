@@ -1290,17 +1290,6 @@ async fn desktop_save_local(
     result.map_err(|error: anyhow::Error| error.to_string())
 }
 #[tauri::command]
-async fn desktop_reveal(state: State<'_, Desktop>, id: String) -> Result<String, String> {
-    let inner = state.inner.lock().await;
-    if !inner.config.connections.iter().any(|value| value.id == id) {
-        return Err("Saved hub was not found".into());
-    }
-    credentials::read(&inner.config.installation_id, &id)
-        .map_err(|error| error.to_string())?
-        .map(|value| value.to_string())
-        .ok_or("The saved access key is missing".into())
-}
-#[tauri::command]
 async fn desktop_copy_key(
     app: tauri::AppHandle,
     state: State<'_, Desktop>,
@@ -1645,7 +1634,7 @@ fn main() {
             desktop_restart_local,
             desktop_stop_local,
             desktop_cancel_local_start,
-            desktop_reveal,
+            files::desktop_reveal,
             desktop_copy_key,
             desktop_forget,
             desktop_install_cli,
@@ -1685,6 +1674,7 @@ fn main() {
             updates::updates_preferences,
             updates::updates_check,
             updates::updates_install,
+            files::desktop_save_download,
             files::desktop_save_file,
             files::desktop_export_key,
             transport::http_body_begin,

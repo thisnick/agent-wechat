@@ -591,8 +591,7 @@ impl Core {
             .lock()
             .map_err(|_| anyhow::anyhow!("recall cache unavailable"))?
             .remove(account);
-        if let Ok(mut cache) = self.card_avatars.lock() { cache.clear_account(account); }
-        self.clear_message_downloads(account);
+        self.clear_ephemeral_account_caches(account);
         Ok(())
     }
     pub(crate) fn owns_profile(&self, account: &str) -> Result<bool> {
@@ -879,8 +878,7 @@ impl Core {
     }
     pub fn logout_local(&self, account: &str) -> Result<()> {
         self.sticker_metadata.invalidate_account(account);
-        if let Ok(mut cache) = self.card_avatars.lock() { cache.clear_account(account); }
-        self.clear_message_downloads(account);
+        self.clear_ephemeral_account_caches(account);
         self.disconnect(account)?;
         let stamp = now();
         let mut op = Operation {

@@ -4,10 +4,7 @@ use wechat_core::DownloadError;
 
 pub(super) fn routes() -> Router<App> {
     Router::new()
-        .api_route(
-            "/v1/accounts/{a}/downloads/preview",
-            post(preview_download),
-        )
+        .api_route("/v1/accounts/{a}/downloads/preview", post(preview_download))
         .api_route("/v1/accounts/{a}/downloads", post(create_download))
         .api_route(
             "/v1/accounts/{a}/downloads/{id}",
@@ -146,10 +143,9 @@ async fn download_content(
     c.require(Some(&a), "read")?;
     let allow_media = c.require(Some(&a), "media").is_ok();
     let core = app.core.clone();
-    let content = run_download(move || {
-        core.open_message_download_content_with_scope(&a, &id, allow_media)
-    })
-    .await?;
+    let content =
+        run_download(move || core.open_message_download_content_with_scope(&a, &id, allow_media))
+            .await?;
     let disposition = content_disposition_header(&content.filename);
     Response::builder()
         .status(StatusCode::OK)
@@ -159,7 +155,12 @@ async fn download_content(
         .header("content-length", content.byte_length)
         .header("content-disposition", disposition)
         .body(media::streaming_body(content.body))
-        .map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "invalid_download_response"))
+        .map_err(|_| {
+            ApiError(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "invalid_download_response",
+            )
+        })
 }
 
 #[cfg(test)]

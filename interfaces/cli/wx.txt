@@ -571,6 +571,25 @@ wx lookup-group | hidden | Look up a known group ID on the selected account
 wx lookup-group --version | takes <VERSION>, default 0 | Roster version to request from WeChat; the reply shows the current version
 wx lookup-group <ROOM> | position 1, required | Group ID, ending in @chatroom, to fetch the member roster for
 wx messages | - | Read or send messages and retrieve their attachments
+wx messages download | - | Download one or more stored messages as a raw file, ZIP archive or extracted directory
+wx messages download --cached-only | switch | Use only rendered text and copies the daemon has already saved; never start a transfer
+wx messages download --detach | switch | Return as soon as the download bundle is created instead of waiting or saving
+wx messages download --dry-run | switch | Preview included files, fallbacks and likely size without retrieving media or writing files
+wx messages download --format | takes <FORMAT>, default zip, values zip|dir | Output format for multi-item downloads: zip archive (default) or extracted directory
+wx messages download --from | takes <SOURCE_CHAT> | Optional source chat ID guard; every referenced message must belong to this chat
+wx messages download --output | takes <PATH> | Save the downloaded file, archive or directory to this new path; existing paths are not overwritten
+wx messages download --standard | switch | Prefer compressed standard/normal copies instead of retrieving uncached original files
+wx messages download --wait | takes <SECONDS>, default 60 | Seconds to wait for media retrieval before returning; work continues after the wait ends
+wx messages download <MESSAGE_ID> | position 1, required, repeatable | One or more opaque local message IDs from wx messages list (up to 100)
+wx messages downloads | - | Inspect, save or cancel an ephemeral message download bundle
+wx messages downloads cancel | - | Cancel an in-progress download bundle and release its ephemeral state
+wx messages downloads cancel <ID> | position 1, required | Download bundle ID printed by wx messages download --detach
+wx messages downloads get | - | Show the current status, progress and resolved items of a download bundle
+wx messages downloads get <ID> | position 1, required | Download bundle ID printed by wx messages download --detach
+wx messages downloads save | - | Save a ready download bundle to a new local file or directory
+wx messages downloads save --format | takes <FORMAT>, default zip, values zip|dir | Output format for multi-item downloads: zip archive (default) or extracted directory
+wx messages downloads save --output | takes <PATH> | Save the downloaded file, archive or directory to this new path; existing paths are not overwritten
+wx messages downloads save <ID> | position 1, required | Download bundle ID printed by wx messages download --detach
 wx messages forward | - | Forward one or more stored messages to a chat, individually or combined into a chat-history record
 wx messages forward --detach | switch | Return as soon as the forward operation is queued instead of waiting for completion
 wx messages forward --from | takes <SOURCE_CHAT> | Optional source chat ID guard; every referenced message must belong to this chat

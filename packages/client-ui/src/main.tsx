@@ -47,7 +47,6 @@ import {
 } from "react";
 import {
   NativeApiError,
-  type MessageForwardMode,
   type NativeMessage,
 } from "@agent-wechat/shared";
 import {
@@ -98,8 +97,9 @@ import { RouteMessage } from "./route-message.tsx";
 import { ReplyContext } from "./reply-context.ts";
 import { canReply } from "./reply.ts";
 import { ForwardContext } from "./forward-context.ts";
-import { canForwardMessage, type ForwardAttempt } from "./forward-helpers.ts";
+import { DownloadMessagesDialog } from "./download-messages.tsx";
 import { ForwardMessagesDialog, ForwardSelectionBar } from "./forward-messages.tsx";
+import { useMessageSelection } from "./message-selection.ts";
 import { ConversationNavigation } from "./conversation-navigation.tsx";
 import {
   ConversationScroll,
@@ -950,59 +950,10 @@ function Chats({
   }
   const [shareCardTarget, setShareCardTarget] = useState<ShareCardTarget | null>(null);
   const shareCardAttempts = useRef(new Map<string, ShareCardAttempt>());
-  const [forwardSelection, setForwardSelection] = useState<{
-    threadId: string;
-    ids: string[];
-  } | null>(null);
-  const [forwardDialog, setForwardDialog] = useState<{
-    sourceThreadId: string;
-    messages: NativeMessage[];
-    initialMode: MessageForwardMode;
-  } | null>(null);
-  const forwardAttempts = useRef(new Map<string, ForwardAttempt>());
   useEffect(() => {
     setShareCardTarget(null);
     shareCardAttempts.current.clear();
-    setForwardSelection(null);
-    setForwardDialog(null);
-    forwardAttempts.current.clear();
   }, [state.account, connection]);
-  useEffect(() => {
-    setForwardSelection((current) =>
-      current && current.threadId === state.selected ? current : null,
-    );
-  }, [state.selected]);
-  const selectingForThread =
-    !!forwardSelection && forwardSelection.threadId === state.selected;
-  const selectedForwardIds = useMemo(
-    () => new Set(selectingForThread ? forwardSelection.ids : []),
-    [selectingForThread, forwardSelection],
-  );
-  const selectedForwardMessages = useMemo(
-    () =>
-      selectingForThread
-        ? state.messages.filter(
-            (m) => selectedForwardIds.has(m.id) && canForwardMessage(m),
-          )
-        : [],
-    [selectingForThread, state.messages, selectedForwardIds],
-  );
-  function toggleForwardSelect(message: NativeMessage) {
-    if (!canForwardMessage(message)) return;
-    setForwardSelection((current) => {
-      if (!current || current.threadId !== message.threadId) {
-        return { threadId: message.threadId, ids: [message.id] };
-      }
-      if (current.ids.includes(message.id)) {
-        return {
-          ...current,
-          ids: current.ids.filter((id) => id !== message.id),
-        };
-      }
-      if (current.ids.length >= 100) return current;
-      return { ...current, ids: [...current.ids, message.id] };
-    });
-  }
   const [attachmentSendError, setAttachmentSendError] = useState<{ target: string; message: string } | null>(null);
   const draftMentions = mentionDrafts[draftKey] ?? EMPTY_MENTIONS;
   const allowAllMention = canMentionAll(state.selectedGroup, state.selected);
@@ -1113,6 +1064,16 @@ function Chats({
   ]);
   const leftGroup = state.selectedGroup?.isInGroup === false;
   const active = account?.authenticated !== false && !leftGroup;
+  const forwardEnabled = active && state.capabilities.messageForward === true;
+  const downloadEnabled = state.capabilities.messageDownload === true;
+  const msgSelection = useMessageSelection({
+    connection,
+    account: state.account,
+    selectedThreadId: state.selected,
+    messages: state.messages,
+    forwardEnabled,
+    downloadEnabled,
+  });
   const supportIssueUrl = useSupportIssueUrl(connection.hubVersion);
   const supportHardInterrupt =
     !state.connected ||
@@ -1853,34 +1814,15 @@ function Chats({
           >
             <ForwardContext.Provider
               value={{
-                enabled: active && state.capabilities.messageForward === true,
-                selecting: selectingForThread,
-                selectedIds: selectedForwardIds,
-                forwardOne(message) {
-                  if (
-                    message.accountId !== state.account ||
-                    !canForwardMessage(message)
-                  )
-                    return;
-                  setForwardDialog({
-                    sourceThreadId: message.threadId,
-                    messages: [message],
-                    initialMode: "separate",
-                  });
-                },
-                startSelect(message) {
-                  if (
-                    message.accountId !== state.account ||
-                    message.threadId !== state.selected ||
-                    !canForwardMessage(message)
-                  )
-                    return;
-                  setForwardSelection({
-                    threadId: message.threadId,
-                    ids: [message.id],
-                  });
-                },
-                toggleSelect: toggleForwardSelect,
+                enabled: forwardEnabled,
+                downloadEnabled,
+                selecting: msgSelection.selectingForThread,
+                selectedIds: msgSelection.selectedIds,
+                canSelect: msgSelection.canSelect,
+                forwardOne: msgSelection.forwardOne,
+                downloadOne: msgSelection.downloadOne,
+                startSelect: msgSelection.startSelect,
+                toggleSelect: msgSelection.toggleSelect,
               }}
             >
             <PhotoViewer
@@ -1957,8 +1899,8 @@ function Chats({
                     ) : (
                       <>
                         {state.messages.map((m, index) => {
-                          const canSelect = canForwardMessage(m);
-                          const isChecked = selectedForwardIds.has(m.id);
+                          const canSelect = msgSelection.canSelect(m);
+                          const isChecked = msgSelection.selectedIds.has(m.id);
                           const messageNode = (
                             <Message
                               message={m}
@@ -1971,12 +1913,12 @@ function Chats({
                               name={name}
                               ownUsername={account?.ownUsername}
                               onOpenSenderCard={
-                                selectingForThread
+                                msgSelection.selectingForThread
                                   ? undefined
                                   : openMessageSenderCard
                               }
                               onOpenContactCard={
-                                selectingForThread
+                                msgSelection.selectingForThread
                                   ? undefined
                                   : (messageId, summary) =>
                                       setRequestSelection({
@@ -1987,7 +1929,7 @@ function Chats({
                           );
                           return (
                             <ConversationItem key={m.id} messageId={m.id}>
-                              {selectingForThread ? (
+                              {msgSelection.selectingForThread ? (
                                 <div
                                   className={`message-select-row${canSelect ? " is-selectable" : ""}${isChecked ? " is-selected" : ""}`}
                                   onClick={(event) => {
@@ -1998,7 +1940,7 @@ function Chats({
                                       )
                                     )
                                       return;
-                                    toggleForwardSelect(m);
+                                    msgSelection.toggleSelect(m);
                                   }}
                                 >
                                   <button
@@ -2008,7 +1950,7 @@ function Chats({
                                     aria-label={t("forward.selectMessage")}
                                     disabled={!canSelect}
                                     className="message-select-check"
-                                    onClick={() => toggleForwardSelect(m)}
+                                    onClick={() => msgSelection.toggleSelect(m)}
                                   >
                                     {isChecked && <Icon name="check" />}
                                   </button>
@@ -2071,26 +2013,15 @@ function Chats({
                     )}
                   </ConversationScroll>
                   <div className="composer-wrap">
-                    {selectingForThread ? (
+                    {msgSelection.selectingForThread ? (
                       <ForwardSelectionBar
-                        selectedMessages={selectedForwardMessages}
-                        onForwardSeparate={() => {
-                          if (!state.selected || selectedForwardMessages.length === 0) return;
-                          setForwardDialog({
-                            sourceThreadId: state.selected,
-                            messages: selectedForwardMessages,
-                            initialMode: "separate",
-                          });
-                        }}
-                        onForwardCombine={() => {
-                          if (!state.selected || selectedForwardMessages.length === 0) return;
-                          setForwardDialog({
-                            sourceThreadId: state.selected,
-                            messages: selectedForwardMessages,
-                            initialMode: "combine",
-                          });
-                        }}
-                        onCancel={() => setForwardSelection(null)}
+                        selectedMessages={msgSelection.selectedMessages}
+                        forwardEnabled={forwardEnabled}
+                        downloadEnabled={downloadEnabled}
+                        onForwardSeparate={() => msgSelection.openForward("separate")}
+                        onForwardCombine={() => msgSelection.openForward("combine")}
+                        onDownload={msgSelection.openDownload}
+                        onCancel={msgSelection.clearSelection}
                       />
                     ) : (
                     <div className="composer" ref={composerInput}>
@@ -2382,21 +2313,31 @@ function Chats({
           }}
         />
       )}
-      {forwardDialog && state.account && (
+      {msgSelection.forwardDialog && state.account && (
         <ForwardMessagesDialog
           connection={connection}
           account={state.account}
-          sourceThreadId={forwardDialog.sourceThreadId}
-          messages={forwardDialog.messages}
-          initialMode={forwardDialog.initialMode}
-          attempts={forwardAttempts.current}
+          sourceThreadId={msgSelection.forwardDialog.sourceThreadId}
+          messages={msgSelection.forwardDialog.messages}
+          initialMode={msgSelection.forwardDialog.initialMode}
+          attempts={msgSelection.forwardAttempts.current}
           resolveName={name}
-          close={() => setForwardDialog(null)}
+          close={() => msgSelection.setForwardDialog(null)}
           forwarded={(destination) => {
-            setForwardSelection(null);
+            msgSelection.clearSelection();
             void session.refresh().catch(() => {});
             select(destination);
           }}
+        />
+      )}
+      {msgSelection.downloadDialog && state.account && (
+        <DownloadMessagesDialog
+          connection={connection}
+          account={state.account}
+          sourceThreadId={msgSelection.downloadDialog.sourceThreadId}
+          messages={msgSelection.downloadDialog.messages}
+          close={() => msgSelection.setDownloadDialog(null)}
+          completed={() => msgSelection.clearSelection()}
         />
       )}
 

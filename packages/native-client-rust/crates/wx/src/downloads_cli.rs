@@ -42,7 +42,12 @@ pub(crate) struct DownloadArgs {
     #[arg(long)]
     pub detach: bool,
     /// Seconds to wait for media retrieval before returning; work continues after the wait ends.
-    #[arg(long, default_value_t = 60, conflicts_with = "detach", value_name = "SECONDS")]
+    #[arg(
+        long,
+        default_value_t = 60,
+        conflicts_with = "detach",
+        value_name = "SECONDS"
+    )]
     pub wait: u64,
 }
 
@@ -119,7 +124,9 @@ pub(crate) async fn run_download(r: &Remote, args: DownloadArgs) -> Result<Value
 pub(crate) async fn run_downloads_action(r: &Remote, action: DownloadsAction) -> Result<Value> {
     match action {
         DownloadsAction::Get { id } => {
-            let raw = r.get(&r.path(&format!("downloads/{}", encode(&id)))?).await?;
+            let raw = r
+                .get(&r.path(&format!("downloads/{}", encode(&id)))?)
+                .await?;
             let bundle: MessageDownload = serde_json::from_value(raw)?;
             Ok(serde_json::to_value(bundle)?)
         }
@@ -136,7 +143,9 @@ pub(crate) async fn run_downloads_action(r: &Remote, action: DownloadsAction) ->
             Ok(serde_json::to_value(bundle)?)
         }
         DownloadsAction::Save { id, output, format } => {
-            let raw = r.get(&r.path(&format!("downloads/{}", encode(&id)))?).await?;
+            let raw = r
+                .get(&r.path(&format!("downloads/{}", encode(&id)))?)
+                .await?;
             let bundle: MessageDownload = serde_json::from_value(raw)?;
             ensure!(
                 bundle.state == DownloadBundleState::Ready,
@@ -298,7 +307,10 @@ async fn stream_response_to_tempfile(
         received = received
             .checked_add(chunk.len() as u64)
             .context("download size overflow")?;
-        ensure!(received <= expected_bytes, "download size exceeded expected bytes");
+        ensure!(
+            received <= expected_bytes,
+            "download size exceeded expected bytes"
+        );
         temp.write_all(&chunk)?;
     }
     ensure!(received == expected_bytes, "download stream ended early");

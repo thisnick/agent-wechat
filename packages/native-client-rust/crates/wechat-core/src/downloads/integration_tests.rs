@@ -167,7 +167,13 @@ fn test_core(
     (tmp, core, upstream, orig, std_img)
 }
 
-fn seed_image_message(core: &Core, peer: &str, orig_len: usize, std_len: usize, sid: &str) -> String {
+fn seed_image_message(
+    core: &Core,
+    peer: &str,
+    orig_len: usize,
+    std_len: usize,
+    sid: &str,
+) -> String {
     let aes = "00112233445566778899aabbccddeeff";
     let xml = format!(
         r#"<msg><img aeskey="{aes}" cdnbigimgurl="file_orig_{sid}" cdnmidimgurl="file_std_{sid}" hdlength="{orig_len}" length="{std_len}" /></msg>"#
@@ -344,11 +350,7 @@ async fn multi_item_zip_streams_messages_manifest_and_auto_fallbacks_on_original
     assert_eq!(ready.summary.included_items, 3);
     assert_eq!(ready.summary.fallback_items, 1);
 
-    let img_item = ready
-        .items
-        .iter()
-        .find(|i| i.message_id == img_id)
-        .unwrap();
+    let img_item = ready.items.iter().find(|i| i.message_id == img_id).unwrap();
     assert_eq!(img_item.state, DownloadItemState::FallbackReady);
     assert_eq!(img_item.requested_variant, DownloadVariant::Original);
     assert_eq!(img_item.resolved_variant, Some(DownloadVariant::Standard));
@@ -383,7 +385,10 @@ async fn multi_item_zip_streams_messages_manifest_and_auto_fallbacks_on_original
     let manifest: serde_json::Value = serde_json::from_str(&manifest_raw).unwrap();
     assert_eq!(manifest["version"], 1);
     assert_eq!(manifest["summary"]["fallbackItems"], 1);
-    assert_eq!(std::fs::read(out_dir.join(&img_archive_path)).unwrap(), std_bytes);
+    assert_eq!(
+        std::fs::read(out_dir.join(&img_archive_path)).unwrap(),
+        std_bytes
+    );
 }
 
 #[tokio::test]

@@ -61,6 +61,11 @@ request MediaTransferRequest | object, rejects unknown fields | Request to downl
 request MediaTransferRequest.assetId | string, nullable | ID of the specific attachment to download. When null, the daemon picks the attachment that matches `quality`.
 request MediaTransferRequest.messageId | string, required | ID of the message to download from. It must match the message ID in the URL.
 request MediaTransferRequest.quality | string, values best|thumbnail|standard|original|normal|encoded, default best | Which copy to download. The default is `best`.
+request MessageDownloadRequest | object, rejects unknown fields | Request to preview or start downloading one or more stored messages.
+request MessageDownloadRequest.cachedOnly | boolean, nullable | When true, never start WeChat media transfers; use only rendered text and already-cached bytes.
+request MessageDownloadRequest.messageIds | array of string, required | Ordered, unique opaque local message IDs to download (1..=100).
+request MessageDownloadRequest.quality | string, nullable, values original|standard | Preferred quality (`original` by default, with automatic fallback; or `standard`).
+request MessageDownloadRequest.sourceThreadId | string, nullable | Optional source chat ID guard. When provided, every referenced message must belong to this chat.
 request MessageForwardRequest | object, rejects unknown fields | Request to forward one or more local messages to a single destination chat.
 request MessageForwardRequest.destination | string, required | Target chat ID (`wxid_*`, `@chatroom`, `filehelper`, etc.).
 request MessageForwardRequest.messageIds | array of string, required | Ordered, non-empty list of local opaque message IDs to forward (1..=100, unique).
@@ -392,6 +397,82 @@ response MediaJob.state | string, required | Where the job stands: `queued`, `ru
 response MediaJob.threadId | string, required, nullable | ID of the chat a send goes to. Null for downloads.
 response MediaJob.totalBytes | integer, required, nullable, min 0, format uint64 | Total bytes to transfer, when known. Null otherwise.
 response MediaJob.updatedAt | string, required | When the job last changed, as an RFC 3339 time.
+response MessageDownload | object | Ephemeral download bundle state and live transfer progress.
+response MessageDownload.accountId | string, required | ID of the account this download belongs to.
+response MessageDownload.completedBytes | integer, required, min 0, format uint64 | Aggregate bytes ready or transferred so far across all included items.
+response MessageDownload.contentBytes | integer, required, nullable, min 0, format uint64 | Exact byte length of `/content` once `state` is `ready`, or null beforehand.
+response MessageDownload.contentType | string, required, nullable | MIME type of `/content` once `state` is `ready`, or null beforehand.
+response MessageDownload.createdAt | string, required | When the download bundle was created, as an RFC 3339 timestamp.
+response MessageDownload.expiresAt | string, required | When this ephemeral bundle expires if unused, as an RFC 3339 timestamp.
+response MessageDownload.id | string, required | Opaque ephemeral download bundle ID.
+response MessageDownload.items | array of object, required | Ordered per-message progress and resolution records.
+response MessageDownload.items[] | object | Resolved plan or live progress for one selected message in a download.
+response MessageDownload.items[].actualBytes | integer, required, nullable, min 0, format uint64 | Exact verified size in bytes once ready, or null until ready.
+response MessageDownload.items[].archivePath | string, required, nullable | Entry path inside the ZIP archive (or raw filename for single-file downloads), or null when skipped/failed.
+response MessageDownload.items[].assetId | string, required, nullable | Media asset ID backing this item when it is a media attachment.
+response MessageDownload.items[].completedBytes | integer, required, min 0, format uint64 | Bytes transferred so far for this item.
+response MessageDownload.items[].estimatedBytes | integer, required, nullable, min 0, format uint64 | Known or advertised size in bytes, or null when the sender omitted size metadata.
+response MessageDownload.items[].fallbackReason | string, required, nullable, values original_not_offered|original_expired|original_failed|original_not_cached|standard_unavailable | Why a fallback variant was chosen, or null when the requested variant was used.
+response MessageDownload.items[].jobId | string, required, nullable | Active or finished media transfer job ID when a transfer was started.
+response MessageDownload.items[].kind | string, required, values text|image|video|file|voice|sticker | Logical message kind.
+response MessageDownload.items[].messageId | string, required | Opaque local message ID.
+response MessageDownload.items[].reason | string, required, nullable | Machine-readable reason when skipped or failed, or null otherwise.
+response MessageDownload.items[].requestedVariant | string, required, values text|original|standard|normal|thumbnail|encoded | Variant requested under the chosen quality policy.
+response MessageDownload.items[].resolvedVariant | string, required, nullable, values text|original|standard|normal|thumbnail|encoded | Variant actually selected or used, or null when no downloadable copy exists.
+response MessageDownload.items[].sizeKnown | boolean, required | True when `estimatedBytes` is known; false when the size is unknown until retrieved.
+response MessageDownload.items[].state | string, required, values ready|needs_fetch|queued|downloading|fallback_ready|skipped|failed|cancelled | Current state of this item.
+response MessageDownload.packaging | string, required, values single_file|zip | Output packaging (`single_file` or `zip`).
+response MessageDownload.quality | string, required, values original|standard | Requested quality policy.
+response MessageDownload.reason | string, required, nullable | Machine-readable error code when `state` is `failed`, or null otherwise.
+response MessageDownload.state | string, required, values preparing|ready|failed|cancelled | Current bundle lifecycle state.
+response MessageDownload.suggestedFilename | string, required | Suggested filename for saving the downloaded response.
+response MessageDownload.summary | object, required | Aggregate item and byte summary.
+response MessageDownload.summary.cachedBytes | integer, required, min 0, format uint64 | Sum of bytes already cached locally (plus rendered text).
+response MessageDownload.summary.failedItems | integer, required, min 0, format uint32 | Number of items that failed retrieval with no usable fallback.
+response MessageDownload.summary.fallbackItems | integer, required, min 0, format uint32 | Number of items using a fallback variant instead of the requested variant.
+response MessageDownload.summary.fetchBytes | integer, required, min 0, format uint64 | Sum of known advertised bytes that must be retrieved from WeChat.
+response MessageDownload.summary.fetchCount | integer, required, min 0, format uint32 | Number of items that require a WeChat media transfer.
+response MessageDownload.summary.includedItems | integer, required, min 0, format uint32 | Number of items that will be or were included in the download.
+response MessageDownload.summary.skippedItems | integer, required, min 0, format uint32 | Number of items skipped because they are expired, unsupported, or uncached under `cachedOnly`.
+response MessageDownload.summary.totalItems | integer, required, min 0, format uint32 | Total selected messages inspected.
+response MessageDownload.summary.unknownSizeCount | integer, required, min 0, format uint32 | Number of included items whose size is unknown until retrieved.
+response MessageDownload.totalBytes | integer, required, nullable, min 0, format uint64 | Aggregate known total bytes across included items, or null if any included item size is unknown.
+response MessageDownload.updatedAt | string, required | When the download bundle last changed, as an RFC 3339 timestamp.
+response MessageDownloadPreview | object | Side-effect-free preview of what a multi-message download will produce.
+response MessageDownloadPreview.includesTextFile | boolean, required | Whether `messages.txt` will be included when `packaging` is `zip`.
+response MessageDownloadPreview.items | array of object, required | Ordered per-message preview items in chronological order.
+response MessageDownloadPreview.items[] | object | Resolved plan or live progress for one selected message in a download.
+response MessageDownloadPreview.items[].actualBytes | integer, required, nullable, min 0, format uint64 | Exact verified size in bytes once ready, or null until ready.
+response MessageDownloadPreview.items[].archivePath | string, required, nullable | Entry path inside the ZIP archive (or raw filename for single-file downloads), or null when skipped/failed.
+response MessageDownloadPreview.items[].assetId | string, required, nullable | Media asset ID backing this item when it is a media attachment.
+response MessageDownloadPreview.items[].completedBytes | integer, required, min 0, format uint64 | Bytes transferred so far for this item.
+response MessageDownloadPreview.items[].estimatedBytes | integer, required, nullable, min 0, format uint64 | Known or advertised size in bytes, or null when the sender omitted size metadata.
+response MessageDownloadPreview.items[].fallbackReason | string, required, nullable, values original_not_offered|original_expired|original_failed|original_not_cached|standard_unavailable | Why a fallback variant was chosen, or null when the requested variant was used.
+response MessageDownloadPreview.items[].jobId | string, required, nullable | Active or finished media transfer job ID when a transfer was started.
+response MessageDownloadPreview.items[].kind | string, required, values text|image|video|file|voice|sticker | Logical message kind.
+response MessageDownloadPreview.items[].messageId | string, required | Opaque local message ID.
+response MessageDownloadPreview.items[].reason | string, required, nullable | Machine-readable reason when skipped or failed, or null otherwise.
+response MessageDownloadPreview.items[].requestedVariant | string, required, values text|original|standard|normal|thumbnail|encoded | Variant requested under the chosen quality policy.
+response MessageDownloadPreview.items[].resolvedVariant | string, required, nullable, values text|original|standard|normal|thumbnail|encoded | Variant actually selected or used, or null when no downloadable copy exists.
+response MessageDownloadPreview.items[].sizeKnown | boolean, required | True when `estimatedBytes` is known; false when the size is unknown until retrieved.
+response MessageDownloadPreview.items[].state | string, required, values ready|needs_fetch|queued|downloading|fallback_ready|skipped|failed|cancelled | Current state of this item.
+response MessageDownloadPreview.originalUpgrade | object, required | Precomputed upgrade delta for toggling original files on or off.
+response MessageDownloadPreview.originalUpgrade.additionalBytes | integer, required, min 0, format uint64 | Additional known bytes required by choosing `original` over `standard`.
+response MessageDownloadPreview.originalUpgrade.unknownSizeCount | integer, required, min 0, format uint32 | Number of upgradable originals whose advertised size is unknown.
+response MessageDownloadPreview.originalUpgrade.upgradableCount | integer, required, min 0, format uint32 | Number of selected items that offer a higher-quality original copy.
+response MessageDownloadPreview.packaging | string, required, values single_file|zip | Whether this download will stream one raw file or a ZIP archive.
+response MessageDownloadPreview.quality | string, required, values original|standard | Effective quality policy used to build this preview.
+response MessageDownloadPreview.suggestedFilename | string, required | Suggested filename for the downloaded file or ZIP archive.
+response MessageDownloadPreview.summary | object, required | Aggregate counts and estimated byte totals.
+response MessageDownloadPreview.summary.cachedBytes | integer, required, min 0, format uint64 | Sum of bytes already cached locally (plus rendered text).
+response MessageDownloadPreview.summary.failedItems | integer, required, min 0, format uint32 | Number of items that failed retrieval with no usable fallback.
+response MessageDownloadPreview.summary.fallbackItems | integer, required, min 0, format uint32 | Number of items using a fallback variant instead of the requested variant.
+response MessageDownloadPreview.summary.fetchBytes | integer, required, min 0, format uint64 | Sum of known advertised bytes that must be retrieved from WeChat.
+response MessageDownloadPreview.summary.fetchCount | integer, required, min 0, format uint32 | Number of items that require a WeChat media transfer.
+response MessageDownloadPreview.summary.includedItems | integer, required, min 0, format uint32 | Number of items that will be or were included in the download.
+response MessageDownloadPreview.summary.skippedItems | integer, required, min 0, format uint32 | Number of items skipped because they are expired, unsupported, or uncached under `cachedOnly`.
+response MessageDownloadPreview.summary.totalItems | integer, required, min 0, format uint32 | Total selected messages inspected.
+response MessageDownloadPreview.summary.unknownSizeCount | integer, required, min 0, format uint32 | Number of included items whose size is unknown until retrieved.
 response NativeAccountRemoval | object | Result of removing an account.
 response NativeAccountRemoval.accountId | string, required | ID of the account that was removed.
 response NativeAccountRemoval.filesRetained | boolean, required | True when the account's local files were kept. They are always kept.
@@ -1543,6 +1624,7 @@ route DELETE /v1/accounts/{a} | scope admin, request NativeAccountRemovalRequest
 route DELETE /v1/accounts/{a}/contact-requests/{id} | scope admin, idempotency key required, request NativeContactRequestVersion, response NativeOperation, status 202, sdk response NativeOperation | Delete local request history; does not reject or cancel on the server.
 route DELETE /v1/accounts/{a}/contacts/{id} | scope admin, idempotency key required, response NativeOperation, status 202, sdk response NativeOperation | Remove this account contact relationship, preserving chat history.
 route DELETE /v1/accounts/{a}/custom-stickers/{id} | scope send, idempotency key required, response MediaJob, status 202, sdk response MediaJob | Remove Saved membership asynchronously using If-Match.
+route DELETE /v1/accounts/{a}/downloads/{id} | scope varies, response MessageDownload, sdk response MessageDownload | Cancel an in-progress message download bundle and release its ephemeral state. Scope: Needs read; bundles containing media attachments also need media.
 route DELETE /v1/accounts/{a}/groups/{id}/announcement | scope admin, idempotency key required, response NativeOperation, status 202, sdk response NativeOperation | Clear the announcement of a group.
 route DELETE /v1/accounts/{a}/groups/{room}/members | scope admin, idempotency key required, request NativeGroupMembersRequest, response NativeOperation, status 202, sdk response NativeOperation | Remove members from a group.
 route DELETE /v1/accounts/{a}/operations/{id} | scope varies, response NativeOperation, sdk response NativeOperation | Ask a background operation to stop. Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall needs send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.
@@ -1564,6 +1646,8 @@ route GET /v1/accounts/{a}/contacts | scope read, query PageQuery, response Nati
 route GET /v1/accounts/{a}/contacts/{id} | scope read, response NativeContact, sdk response NativeContact | Show one contact and its relationship privacy when available.
 route GET /v1/accounts/{a}/custom-stickers | scope media, response CustomStickerList, sdk response CustomStickerList | Read ordered Saved membership from the official profile without a network refresh.
 route GET /v1/accounts/{a}/custom-stickers/{id} | scope media, response CustomSticker, sdk response CustomSticker | Read one Saved sticker by its stable identity.
+route GET /v1/accounts/{a}/downloads/{id} | scope varies, response MessageDownload, sdk response MessageDownload | Read the status, progress and resolved items of an ephemeral message download bundle. Scope: Needs read; bundles containing media attachments also need media.
+route GET /v1/accounts/{a}/downloads/{id}/content | scope varies, response application/octet-stream | Stream a ready download bundle as one raw file (single item) or a ZIP archive (multiple items). Scope: Needs read; bundles containing media attachments also need media.
 route GET /v1/accounts/{a}/events | scope read, query EventQuery, response untyped or sse NativeEvent, sdk response NativeEvent | Read events after a cursor as a JSON page. With Accept: text/event-stream it streams them instead.
 route GET /v1/accounts/{a}/events/stream | scope read, query EventQuery, response sse NativeEvent, sdk response NativeEvent | Stream events as server-sent events, resuming after a cursor or Last-Event-ID.
 route GET /v1/accounts/{a}/forwards/by-idempotency-key | scope read and send, query ForwardKeyQuery, response NativeOperation, sdk response NativeOperation | Inspect a message-forward operation using its original idempotency key.
@@ -1619,6 +1703,8 @@ route POST /v1/accounts/{a}/contacts/lookup | scope read, request ContactLookupR
 route POST /v1/accounts/{a}/contacts/{id}/refresh | scope read, response untyped, status 202, sdk response NativeOperation | Ask WeChat for the latest contact details and privacy. Poll the returned operation.
 route POST /v1/accounts/{a}/custom-stickers | scope send, idempotency key required, request AddCustomStickerRequest, response MediaJob, status 202, sdk request AddCustomStickerRequest, sdk response MediaJob | Save a prepared or received sticker asynchronously without sending a message.
 route POST /v1/accounts/{a}/disconnect | scope login, response untyped | Close the connection to WeChat but keep the saved login trust.
+route POST /v1/accounts/{a}/downloads | scope varies, request MessageDownloadRequest, response MessageDownload, status 202, sdk request MessageDownloadRequest, sdk response MessageDownload | Create an ephemeral download bundle for selected messages and retrieve any missing attachments. Scope: Needs read; selecting messages with media attachments also needs media.
+route POST /v1/accounts/{a}/downloads/preview | scope varies, request MessageDownloadRequest, response MessageDownloadPreview, sdk request MessageDownloadRequest, sdk response MessageDownloadPreview | Preview files, resolved variants, fallbacks and likely size for downloading selected messages without starting transfers. Scope: Needs read; selecting messages with media attachments also needs media.
 route POST /v1/accounts/{a}/forget-credentials | scope login, idempotency key required, request NativeForgetRequest, response untyped, status 202, sdk response NativeOperation | Delete the saved login credentials of the account. The body must confirm.
 route POST /v1/accounts/{a}/forwards | scope varies, idempotency key required, request MessageForwardRequest, response NativeOperation, status 202, sdk request MessageForwardRequest, sdk response NativeOperation | Forward one or more local messages to a single destination chat, either one by one or combined into a chat-history record. Scope: Needs read and send; forwarding media attachments or stickers one by one also needs media.
 route POST /v1/accounts/{a}/group-sync | scope read, response untyped, status 202, sdk response NativeOperation | Start syncing the group catalog from WeChat. Poll the returned operation.

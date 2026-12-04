@@ -1498,7 +1498,6 @@ pub fn router(core: Arc<Core>, token: &str) -> Router {
         .merge(media::routes())
         .merge(stickers::routes())
         .merge(actions::routes())
-        .merge(downloads::routes())
         .merge(forwards::routes())
         .merge(groups::routes())
         .merge(contact_requests::routes())

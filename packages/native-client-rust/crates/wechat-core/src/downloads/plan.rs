@@ -1,8 +1,6 @@
 //! Download validation, message classification, variant fallback planning, and text/manifest rendering.
 use super::types::*;
-use crate::{
-    Core, LinkCard, LocationCard, MediaAsset, MediaKind, MediaVariant, MessageSummary,
-};
+use crate::{Core, LinkCard, LocationCard, MediaAsset, MediaKind, MediaVariant, MessageSummary};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -468,7 +466,10 @@ fn compute_original_upgrade(
     let (std_viable, std_state, _) = select_viable_candidates(std_req, std_chain, cached_only);
     let (orig_req, orig_chain) = build_candidate_chain(kind, DownloadQuality::Original, assets);
     let (orig_viable, orig_state, _) = select_viable_candidates(orig_req, orig_chain, cached_only);
-    if matches!(orig_state, DownloadItemState::Skipped | DownloadItemState::Failed) {
+    if matches!(
+        orig_state,
+        DownloadItemState::Skipped | DownloadItemState::Failed
+    ) {
         return (0, 0, 0);
     }
     let Some(orig_pick) = orig_viable.first() else {
@@ -477,7 +478,10 @@ fn compute_original_upgrade(
     if orig_pick.variant != DownloadVariant::Original {
         return (0, 0, 0);
     }
-    let std_pick = if matches!(std_state, DownloadItemState::Skipped | DownloadItemState::Failed) {
+    let std_pick = if matches!(
+        std_state,
+        DownloadItemState::Skipped | DownloadItemState::Failed
+    ) {
         None
     } else {
         std_viable.first()
@@ -512,8 +516,8 @@ pub(crate) fn build_download_plan(
     let mut raw_messages = Vec::with_capacity(request.message_ids.len());
     let mut threads = BTreeSet::new();
     for (req_idx, opaque_id) in request.message_ids.iter().enumerate() {
-        let source_id = crate::source_message_id(opaque_id)
-            .map_err(|_| DownloadError::InvalidRequest)?;
+        let source_id =
+            crate::source_message_id(opaque_id).map_err(|_| DownloadError::InvalidRequest)?;
         let msg = reader
             .message(&source_id, own.as_deref())
             .map_err(|_| DownloadError::MessageNotFound)?;
@@ -568,8 +572,8 @@ pub(crate) fn build_download_plan(
     let quality = request.effective_quality();
     let cached_only = request.is_cached_only();
     for ((_, opaque_id, raw_msg), norm_val) in raw_messages.into_iter().zip(normalized_values) {
-        let view: NormalizedMessageView = serde_json::from_value(norm_val)
-            .map_err(|e| DownloadError::Internal(e.to_string()))?;
+        let view: NormalizedMessageView =
+            serde_json::from_value(norm_val).map_err(|e| DownloadError::Internal(e.to_string()))?;
         if view.recall.is_some() {
             return Err(DownloadError::MessageRecalled);
         }
@@ -581,7 +585,8 @@ pub(crate) fn build_download_plan(
             }
         }
         let sender_label = resolve_sender_label(&reader, &mut sender_cache, &view);
-        let created_at_label = format_message_timestamp(raw_msg.create_time, view.created_at.as_deref());
+        let created_at_label =
+            format_message_timestamp(raw_msg.create_time, view.created_at.as_deref());
         let (requested_variant, candidates, initial_state, initial_reason, text_block) =
             if kind == DownloadItemKind::Text {
                 let rendered = render_text_message(&view);
@@ -596,14 +601,12 @@ pub(crate) fn build_download_plan(
                 let assets = core
                     .media_assets(account, &opaque_id)
                     .map_err(|e| DownloadError::Internal(e.to_string()))?;
-                let (u_cnt, u_add, u_unk) =
-                    compute_original_upgrade(kind, &assets, cached_only);
+                let (u_cnt, u_add, u_unk) = compute_original_upgrade(kind, &assets, cached_only);
                 upgradable_count += u_cnt;
                 additional_bytes = additional_bytes.saturating_add(u_add);
                 upgrade_unknown += u_unk;
                 let (req_var, chain) = build_candidate_chain(kind, quality, &assets);
-                let (viable, state, reason) =
-                    select_viable_candidates(req_var, chain, cached_only);
+                let (viable, state, reason) = select_viable_candidates(req_var, chain, cached_only);
                 (req_var, viable, state, reason, None)
             };
 
@@ -628,8 +631,8 @@ pub(crate) fn build_download_plan(
     } else {
         DownloadPackaging::Zip
     };
-    let includes_text_file =
-        packaging == DownloadPackaging::Zip && planned.iter().any(|m| m.kind == DownloadItemKind::Text);
+    let includes_text_file = packaging == DownloadPackaging::Zip
+        && planned.iter().any(|m| m.kind == DownloadItemKind::Text);
     assign_archive_paths(&mut planned, packaging);
     let suggested_filename = build_suggested_filename(&planned, packaging, &chat_label);
 
@@ -756,32 +759,30 @@ fn render_text_message(view: &NormalizedMessageView) -> String {
         lines.push(format!("Coordinates: {}, {}", loc.latitude, loc.longitude));
         return lines.join("\n");
     }
-    if let Some(summary) = &view.summary {
-        if let MessageSummary::ContactCard {
-            nickname,
-            alias,
-            username,
-            organization,
-            ..
-        } = summary
-        {
-            let name = nickname
-                .as_deref()
-                .filter(|v| !v.trim().is_empty())
-                .or(username.as_deref())
-                .unwrap_or("Contact")
-                .trim();
-            lines.push(format!("[Contact Card] {name}"));
-            if let Some(org) = organization.as_deref().filter(|v| !v.trim().is_empty()) {
-                lines.push(format!("Organization: {}", org.trim()));
-            }
-            if let Some(a) = alias.as_deref().filter(|v| !v.trim().is_empty()) {
-                lines.push(format!("WeChat ID: {}", a.trim()));
-            } else if let Some(u) = username.as_deref().filter(|v| !v.trim().is_empty()) {
-                lines.push(format!("Username: {}", u.trim()));
-            }
-            return lines.join("\n");
+    if let Some(MessageSummary::ContactCard {
+        nickname,
+        alias,
+        username,
+        organization,
+        ..
+    }) = &view.summary
+    {
+        let name = nickname
+            .as_deref()
+            .filter(|v| !v.trim().is_empty())
+            .or(username.as_deref())
+            .unwrap_or("Contact")
+            .trim();
+        lines.push(format!("[Contact Card] {name}"));
+        if let Some(org) = organization.as_deref().filter(|v| !v.trim().is_empty()) {
+            lines.push(format!("Organization: {}", org.trim()));
         }
+        if let Some(a) = alias.as_deref().filter(|v| !v.trim().is_empty()) {
+            lines.push(format!("WeChat ID: {}", a.trim()));
+        } else if let Some(u) = username.as_deref().filter(|v| !v.trim().is_empty()) {
+            lines.push(format!("Username: {}", u.trim()));
+        }
+        return lines.join("\n");
     }
     let body = view.body.as_deref().unwrap_or("").trim();
     if !body.is_empty() {
@@ -816,7 +817,10 @@ pub(crate) fn render_messages_txt(
         plan.messages.len()
     ));
     for (msg, item) in plan.messages.iter().zip(items.iter()) {
-        out.push_str(&format!("[{}] {}:\n", msg.created_at_label, msg.sender_label));
+        out.push_str(&format!(
+            "[{}] {}:\n",
+            msg.created_at_label, msg.sender_label
+        ));
         if let Some(text) = &msg.text_block {
             out.push_str(text);
             out.push('\n');
@@ -1121,18 +1125,14 @@ pub(crate) fn plan_to_preview(plan: &DownloadPlan) -> MessageDownloadPreview {
         .iter()
         .map(|msg| planned_item_preview(msg, None))
         .collect();
-    let text_bytes = if plan.packaging == DownloadPackaging::SingleFile
-        && plan
-            .messages
-            .first()
-            .is_some_and(|m| m.kind == DownloadItemKind::Text)
-    {
-        Some(render_messages_txt(plan, &placeholder_items, &now_str).len() as u64)
-    } else if plan.includes_text_file {
-        Some(render_messages_txt(plan, &placeholder_items, &now_str).len() as u64)
-    } else {
-        None
-    };
+    let has_text_output = plan.includes_text_file
+        || (plan.packaging == DownloadPackaging::SingleFile
+            && plan
+                .messages
+                .first()
+                .is_some_and(|m| m.kind == DownloadItemKind::Text));
+    let text_bytes = has_text_output
+        .then(|| render_messages_txt(plan, &placeholder_items, &now_str).len() as u64);
 
     let mut text_counted = false;
     let items: Vec<MessageDownloadItem> = plan

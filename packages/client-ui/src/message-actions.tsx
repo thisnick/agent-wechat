@@ -16,6 +16,7 @@ import { useReply } from "./reply-context.ts";
 import { canReply } from "./reply.ts";
 import { useForward } from "./forward-context.ts";
 import { canForwardMessage } from "./forward-helpers.ts";
+import { canDownloadMessage } from "./download-helpers.ts";
 import { messageSummary } from "./thread-preview.ts";
 import { emojiText } from "./emoji-text.ts";
 import { Button, Icon } from "./ui.tsx";
@@ -38,6 +39,9 @@ export function MessageActions({
   const photo = [3, 43].includes(message.type) && !message.recall && gallery;
   const sticker = message.type === 47 && !message.recall && connection.session.snapshot().capabilities.stickers===true;
   const forwardable = !!forward?.enabled && canForwardMessage(message);
+  const downloadable = !!forward?.downloadEnabled && canDownloadMessage(message);
+  const selectable =
+    !!forward && (forward.enabled || forward.downloadEnabled) && forward.canSelect(message);
   const saveKey=useRef(crypto.randomUUID()),saveBusy=useRef(false);
   const [status, setStatus] = useState("");
   const [open, setOpen] = useState(false);
@@ -83,7 +87,7 @@ export function MessageActions({
         {canRecall(message) && (
           <RecallButton key="recall" message={message} connection={connection} />
         )}
-        {(copyable || photo || sticker || forwardable) && (
+        {(copyable || photo || sticker || selectable || downloadable) && (
           <details
             key="more"
             className="message-menu"
@@ -104,7 +108,7 @@ export function MessageActions({
               <Icon name="more" />
             </summary>
             <div className="message-menu-items">
-              {forwardable && (
+              {selectable && (
                 <button
                   key="select-messages"
                   type="button"
@@ -114,6 +118,18 @@ export function MessageActions({
                   }}
                 >
                   {t("forward.selectMessages")}
+                </button>
+              )}
+              {downloadable && (
+                <button
+                  key="download-message"
+                  type="button"
+                  onClick={() => {
+                    forward.downloadOne(message);
+                    if (menu.current) menu.current.open = false;
+                  }}
+                >
+                  {t("download.download")}
                 </button>
               )}
               {sticker && <button key="save-sticker" onClick={() => {

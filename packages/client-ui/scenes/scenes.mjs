@@ -28,6 +28,7 @@ import {
 import { readFile } from "node:fs/promises";
 import { callScenes, encodeWxcmJpeg, prepareCallScene } from "./call-scenes.mjs";
 import { contactScenes } from "./contact-scenes.mjs";
+import { downloadScenes } from "./download-scenes.mjs";
 import { FIXED_TIME, row, standardWorld, viewports } from "./shared.mjs";
 import { stickerScenes } from "./sticker-scenes.mjs";
 
@@ -1221,4 +1222,5 @@ export const scenes = [
       await expect(bar.getByRole("button", { name: "Combine and forward" })).toBeEnabled();
     },
   },
+  ...downloadScenes,
 ];

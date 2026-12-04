@@ -43,7 +43,8 @@ async fn start_mock_server(state: MockServerState) -> (String, tokio::task::Join
         .route(
             "/v1/accounts/{a}/downloads/{id}",
             get(|State(s): State<MockServerState>| async move { Json(s.bundle) }).delete(
-                |State(s): State<MockServerState>, AxumPath((_a, _id)): AxumPath<(String, String)>| async move {
+                |State(s): State<MockServerState>,
+                 AxumPath((_a, _id)): AxumPath<(String, String)>| async move {
                     s.delete_count.fetch_add(1, Ordering::SeqCst);
                     let mut cancelled = s.bundle;
                     cancelled.state = DownloadBundleState::Cancelled;
@@ -80,9 +81,6 @@ fn sample_zip_bytes() -> Vec<u8> {
     let spec = ZipEntrySpec {
         name: "messages.txt".into(),
         mtime: dos_datetime(1_700_000_000),
-        uncompressed_size: body.len() as u64,
-        crc32: crc32fast::hash(&body),
-        compress: false,
         data: ZipEntryData::Memory(body),
     };
     let mut stream = ZipArchiveStream::new(vec![spec]).unwrap();
@@ -137,6 +135,7 @@ fn mock_bundle(packaging: DownloadPackaging, filename: &str, bytes: usize) -> Me
         reason: None,
         created_at: "2026-01-01T00:00:00Z".into(),
         updated_at: "2026-01-01T00:00:00Z".into(),
+        expires_at: "2026-01-01T00:30:00Z".into(),
     }
 }
 
@@ -172,7 +171,8 @@ fn clap_parses_download_and_downloads_subcommands() {
         _ => panic!("expected messages download"),
     }
 
-    let parsed_get = Cli::try_parse_from(["wx", "messages", "downloads", "cancel", "dl_9"]).unwrap();
+    let parsed_get =
+        Cli::try_parse_from(["wx", "messages", "downloads", "cancel", "dl_9"]).unwrap();
     match parsed_get.command {
         Command::Messages {
             command:

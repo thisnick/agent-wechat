@@ -298,6 +298,7 @@ fn param_doc(path: &str, name: &str) -> String {
                 "custom-stickers" => "Stable Saved sticker identity.",
                 "sticker-preparations" => "Preparation job ID.",
                 "uploads" => "Upload source ID.",
+                "downloads" => "Ephemeral download bundle ID.",
                 other => panic!("describe the {{id}} parameter after /{other}/"),
             }
         }

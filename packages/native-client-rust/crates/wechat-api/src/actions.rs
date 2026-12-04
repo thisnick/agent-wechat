@@ -38,6 +38,7 @@ pub(super) fn routes() -> Router<App> {
         )
         .api_route("/v1/accounts/{a}/contact-sync", post(sync_contacts))
         .api_route("/v1/accounts/{a}/group-sync", post(sync_groups))
+        .merge(downloads::routes())
 }
 async fn recall_message(
     State(app): State<App>,

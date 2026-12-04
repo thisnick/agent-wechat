@@ -48,11 +48,26 @@ fn fake_asset(
 
 #[test]
 fn classify_message_kinds_distinguishes_media_and_text_cards() {
-    assert_eq!(classify_message_kind(MSG_TYPE_TEXT, None), DownloadItemKind::Text);
-    assert_eq!(classify_message_kind(MSG_TYPE_IMAGE, None), DownloadItemKind::Image);
-    assert_eq!(classify_message_kind(MSG_TYPE_VIDEO, None), DownloadItemKind::Video);
-    assert_eq!(classify_message_kind(MSG_TYPE_VOICE, None), DownloadItemKind::Voice);
-    assert_eq!(classify_message_kind(MSG_TYPE_STICKER, None), DownloadItemKind::Sticker);
+    assert_eq!(
+        classify_message_kind(MSG_TYPE_TEXT, None),
+        DownloadItemKind::Text
+    );
+    assert_eq!(
+        classify_message_kind(MSG_TYPE_IMAGE, None),
+        DownloadItemKind::Image
+    );
+    assert_eq!(
+        classify_message_kind(MSG_TYPE_VIDEO, None),
+        DownloadItemKind::Video
+    );
+    assert_eq!(
+        classify_message_kind(MSG_TYPE_VOICE, None),
+        DownloadItemKind::Voice
+    );
+    assert_eq!(
+        classify_message_kind(MSG_TYPE_STICKER, None),
+        DownloadItemKind::Sticker
+    );
     assert_eq!(
         classify_message_kind(MSG_TYPE_APP, Some(APP_SUBTYPE_FILE)),
         DownloadItemKind::File
@@ -66,8 +81,14 @@ fn classify_message_kinds_distinguishes_media_and_text_cards() {
         DownloadItemKind::Video
     );
     // Link card (49/5) and quoted reply (49/57) render into messages.txt.
-    assert_eq!(classify_message_kind(MSG_TYPE_APP, Some(5)), DownloadItemKind::Text);
-    assert_eq!(classify_message_kind(MSG_TYPE_APP, Some(57)), DownloadItemKind::Text);
+    assert_eq!(
+        classify_message_kind(MSG_TYPE_APP, Some(5)),
+        DownloadItemKind::Text
+    );
+    assert_eq!(
+        classify_message_kind(MSG_TYPE_APP, Some(57)),
+        DownloadItemKind::Text
+    );
 }
 
 #[test]
@@ -83,7 +104,7 @@ fn image_original_falls_back_when_original_absent_or_expired() {
     let (req, chain) = build_candidate_chain(
         DownloadItemKind::Image,
         DownloadQuality::Original,
-        &[std_cached.clone()],
+        std::slice::from_ref(&std_cached),
     );
     let (viable, state, reason) = select_viable_candidates(req, chain, false);
     assert_eq!(req, DownloadVariant::Original);
@@ -181,15 +202,23 @@ fn cached_only_falls_back_to_cached_standard_without_fetching_original() {
 #[test]
 fn sanitize_filename_blocks_traversal_and_reserved_names() {
     assert_eq!(sanitize_filename("../../etc/passwd", "bin"), "passwd.bin");
-    assert_eq!(sanitize_filename(r"C:\secret\report.pdf", "bin"), "report.pdf");
+    assert_eq!(
+        sanitize_filename(r"C:\secret\report.pdf", "bin"),
+        "report.pdf"
+    );
     assert_eq!(sanitize_filename("CON.txt", "bin"), "_CON.txt");
     assert_eq!(sanitize_filename("   ...  ", "jpg"), "file.jpg");
-    assert_eq!(sanitize_filename("bad\0name:*.png", "jpg"), "bad_name__.png");
+    assert_eq!(
+        sanitize_filename("bad\0name:*.png", "jpg"),
+        "bad_name__.png"
+    );
 }
 
 #[test]
 fn zip_stream_matches_exact_length_and_roundtrips_memory_and_streamed_entries() {
-    let text = "Hello WeChat multi-select download!\n".repeat(40).into_bytes();
+    let text = "Hello WeChat multi-select download!\n"
+        .repeat(40)
+        .into_bytes();
     let media: Vec<u8> = (0u32..180_000)
         .map(|i| ((i.wrapping_mul(31) ^ (i >> 3)) & 0xff) as u8)
         .collect();

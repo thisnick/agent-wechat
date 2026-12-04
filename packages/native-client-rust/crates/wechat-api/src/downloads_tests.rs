@@ -10,6 +10,64 @@ use wechat_store::Store;
 
 const OWNER: &str = "0123456789abcdef0123456789abcdef";
 
+fn seed_projected_message(
+    location: &wechat_profile::ProfileLocation,
+    keys: &wechat_profile::KeyFile,
+    local_type: i64,
+    server_id: &str,
+    create_time: i64,
+    content: &str,
+    intent: &str,
+) -> String {
+    let mut fields = BTreeMap::new();
+    for (k, v) in [
+        ("local_type", local_type),
+        ("sort_seq", create_time * 1000),
+        ("create_time", create_time),
+        ("status", 3),
+        ("upload_status", 0),
+        ("download_status", 0),
+        ("server_seq", create_time % 1000),
+        ("origin_source", 2),
+        ("WCDB_CT_message_content", 4),
+        ("WCDB_CT_source", 4),
+    ] {
+        fields.insert(k.into(), wechat_profile::SqlValue::Integer(v.to_string()));
+    }
+    fields.insert(
+        "message_content".into(),
+        wechat_profile::compressed_profile_field(content.as_bytes()).unwrap(),
+    );
+    fields.insert(
+        "source".into(),
+        wechat_profile::compressed_profile_field(b"<msgsource/>").unwrap(),
+    );
+    fields.insert(
+        "compress_content".into(),
+        wechat_profile::SqlValue::Text(String::new()),
+    );
+    let applied = wechat_profile::apply_message_projection(
+        location,
+        keys,
+        &wechat_profile::MessageProjection {
+            peer: "peer_http".into(),
+            sender: "peer_http".into(),
+            from: "peer_http".into(),
+            to: "wxid_self".into(),
+            server_message_id: server_id.into(),
+            fields,
+            packed_other_fields: vec![88, 0],
+        },
+        &wechat_profile::WriteOptions {
+            exclusive_ownership_confirmed: true,
+            allow_plaintext: false,
+            durable_intent_id: intent.into(),
+        },
+    )
+    .unwrap();
+    wechat_core::message_id(&applied.source_id).unwrap()
+}
+
 fn setup_download_api() -> (tempfile::TempDir, Arc<Core>, Router, String, String, String) {
     let tmp = tempfile::tempdir().unwrap();
     let store = Arc::new(Store::open(&tmp.path().join("data")).unwrap());
@@ -22,92 +80,34 @@ fn setup_download_api() -> (tempfile::TempDir, Arc<Core>, Router, String, String
     keys.write_new(&keyfile).unwrap();
     core.store.set_keys_file("one", &keyfile).unwrap();
 
-    let opts = |id: &str| wechat_profile::WriteOptions {
-        exclusive_ownership_confirmed: true,
-        allow_plaintext: false,
-        durable_intent_id: id.into(),
-    };
-    let applied1 = wechat_profile::apply_incoming_text(
+    let text1 = seed_projected_message(
         &location,
         &keys,
-        &wechat_profile::IncomingText {
-            peer: "peer_http".into(),
-            own_username: "wxid_self".into(),
-            server_message_id: "71001".into(),
-            server_sequence: 1,
-            create_time: 1_700_000_010,
-            content: "Alpha message".into(),
-            source_xml: "<msgsource/>".into(),
-            unread: false,
-        },
-        &opts("http-dl-1"),
-    )
-    .unwrap();
-    let applied2 = wechat_profile::apply_incoming_text(
+        1,
+        "71001",
+        1_700_000_010,
+        "Alpha message",
+        "http-dl-1",
+    );
+    let text2 = seed_projected_message(
         &location,
         &keys,
-        &wechat_profile::IncomingText {
-            peer: "peer_http".into(),
-            own_username: "wxid_self".into(),
-            server_message_id: "71002".into(),
-            server_sequence: 2,
-            create_time: 1_700_000_020,
-            content: "Beta message".into(),
-            source_xml: "<msgsource/>".into(),
-            unread: false,
-        },
-        &opts("http-dl-2"),
-    )
-    .unwrap();
-
+        1,
+        "71002",
+        1_700_000_020,
+        "Beta message",
+        "http-dl-2",
+    );
     let img_xml = r#"<msg><img aeskey="00112233445566778899aabbccddeeff" cdnbigimgurl="f_big" cdnmidimgurl="f_mid" hdlength="5000" length="1000" /></msg>"#;
-    let mut fields = BTreeMap::new();
-    fields.insert("local_type".into(), wechat_profile::SqlValue::Integer("3".into()));
-    fields.insert(
-        "create_time".into(),
-        wechat_profile::SqlValue::Integer("1700000030".into()),
-    );
-    fields.insert(
-        "sort_seq".into(),
-        wechat_profile::SqlValue::Integer("1700000030000".into()),
-    );
-    fields.insert(
-        "server_seq".into(),
-        wechat_profile::SqlValue::Integer("3".into()),
-    );
-    fields.insert(
-        "message_content".into(),
-        wechat_profile::SqlValue::Text(img_xml.into()),
-    );
-    fields.insert(
-        "source".into(),
-        wechat_profile::SqlValue::Text("<msgsource/>".into()),
-    );
-    fields.insert("status".into(), wechat_profile::SqlValue::Integer("3".into()));
-    fields.insert(
-        "WCDB_CT_message_content".into(),
-        wechat_profile::SqlValue::Null,
-    );
-    fields.insert("WCDB_CT_source".into(), wechat_profile::SqlValue::Null);
-    let applied_img = wechat_profile::apply_message_projection(
+    let img_id = seed_projected_message(
         &location,
         &keys,
-        &wechat_profile::MessageProjection {
-            peer: "peer_http".into(),
-            sender: "peer_http".into(),
-            from: "peer_http".into(),
-            to: "wxid_self".into(),
-            server_message_id: "71003".into(),
-            fields: wechat_profile::RawFields(fields),
-            packed_other_fields: Vec::new(),
-        },
-        &opts("http-dl-3"),
-    )
-    .unwrap();
-
-    let text1 = wechat_core::message_id(&applied1.source_id).unwrap();
-    let text2 = wechat_core::message_id(&applied2.source_id).unwrap();
-    let img_id = wechat_core::message_id(&applied_img.source_id).unwrap();
+        3,
+        "71003",
+        1_700_000_030,
+        img_xml,
+        "http-dl-3",
+    );
 
     let app = router(core.clone(), OWNER);
     (tmp, core, app, text1, text2, img_id)
@@ -200,7 +200,7 @@ async fn capabilities_advertise_message_download_and_enforce_scopes() {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
-    assert_eq!(err["error"], "media_scope_required");
+    assert_eq!(err["error"]["code"], "forbidden");
 }
 
 #[tokio::test]
@@ -217,7 +217,7 @@ async fn download_routes_stream_single_file_zip_and_cleanup() {
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(err["error"], "invalid_download_request");
+    assert_eq!(err["error"]["code"], "invalid_download_request");
 
     let (status, _) = send_json(
         app.clone(),
@@ -267,7 +267,9 @@ async fn download_routes_stream_single_file_zip_and_cleanup() {
         .unwrap();
     let body = resp.into_body().collect().await.unwrap().to_bytes();
     assert_eq!(body.len(), expected_len);
-    assert!(std::str::from_utf8(&body).unwrap().contains("Alpha message"));
+    assert!(std::str::from_utf8(&body)
+        .unwrap()
+        .contains("Alpha message"));
 
     // Multi-message streams ZIP archive and DELETE cleans up.
     let (status, multi) = send_json(

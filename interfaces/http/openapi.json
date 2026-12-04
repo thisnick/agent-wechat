@@ -1308,6 +1308,235 @@
           }
         ]
       },
+      "DownloadBundleState": {
+        "description": "Lifecycle state of an ephemeral download bundle.",
+        "oneOf": [
+          {
+            "const": "preparing",
+            "description": "Missing attachments are still being retrieved from WeChat.",
+            "type": "string"
+          },
+          {
+            "const": "ready",
+            "description": "All downloadable items have settled and `/content` can be streamed.",
+            "type": "string"
+          },
+          {
+            "const": "failed",
+            "description": "No selected items could be downloaded or preparation failed.",
+            "type": "string"
+          },
+          {
+            "const": "cancelled",
+            "description": "Cancelled before completion.",
+            "type": "string"
+          }
+        ]
+      },
+      "DownloadFallbackReason": {
+        "description": "Machine-readable reason explaining why a download item fell back from its requested variant.",
+        "oneOf": [
+          {
+            "const": "original_not_offered",
+            "description": "The message did not offer an original copy.",
+            "type": "string"
+          },
+          {
+            "const": "original_expired",
+            "description": "The original copy is expired on WeChat.",
+            "type": "string"
+          },
+          {
+            "const": "original_failed",
+            "description": "Retrieving the original copy failed, so an available copy was used instead.",
+            "type": "string"
+          },
+          {
+            "const": "original_not_cached",
+            "description": "`cachedOnly` prevented fetching the uncached original copy.",
+            "type": "string"
+          },
+          {
+            "const": "standard_unavailable",
+            "description": "The standard copy was unavailable, so a cached thumbnail was used.",
+            "type": "string"
+          }
+        ]
+      },
+      "DownloadItemKind": {
+        "description": "Logical kind of one message included in a download bundle.",
+        "oneOf": [
+          {
+            "const": "text",
+            "description": "Text message, quote reply, link card, location, contact card, or structured notice rendered to text.",
+            "type": "string"
+          },
+          {
+            "const": "image",
+            "description": "Image attachment.",
+            "type": "string"
+          },
+          {
+            "const": "video",
+            "description": "Video attachment or Channels video.",
+            "type": "string"
+          },
+          {
+            "const": "file",
+            "description": "File attachment.",
+            "type": "string"
+          },
+          {
+            "const": "voice",
+            "description": "Playable voice note.",
+            "type": "string"
+          },
+          {
+            "const": "sticker",
+            "description": "Sticker attachment.",
+            "type": "string"
+          }
+        ]
+      },
+      "DownloadItemState": {
+        "description": "Lifecycle state of one message inside a download preview or bundle.",
+        "oneOf": [
+          {
+            "const": "ready",
+            "description": "Ready locally (already cached media or rendered text).",
+            "type": "string"
+          },
+          {
+            "const": "needs_fetch",
+            "description": "Preview-only state indicating the file will be retrieved from WeChat when started.",
+            "type": "string"
+          },
+          {
+            "const": "queued",
+            "description": "Waiting for a media transfer slot.",
+            "type": "string"
+          },
+          {
+            "const": "downloading",
+            "description": "Actively transferring from WeChat.",
+            "type": "string"
+          },
+          {
+            "const": "fallback_ready",
+            "description": "Requested variant was unavailable or failed; resolved using an available fallback copy.",
+            "type": "string"
+          },
+          {
+            "const": "skipped",
+            "description": "Expired, unsupported, or uncached under `cachedOnly` with no usable fallback.",
+            "type": "string"
+          },
+          {
+            "const": "failed",
+            "description": "Retrieval failed with no usable fallback.",
+            "type": "string"
+          },
+          {
+            "const": "cancelled",
+            "description": "Cancelled before finishing.",
+            "type": "string"
+          }
+        ]
+      },
+      "DownloadOriginalUpgrade": {
+        "description": "Precomputed difference between `standard` and `original` quality for the same selection.",
+        "properties": {
+          "additionalBytes": {
+            "description": "Additional known bytes required by choosing `original` over `standard`.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "unknownSizeCount": {
+            "description": "Number of upgradable originals whose advertised size is unknown.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "upgradableCount": {
+            "description": "Number of selected items that offer a higher-quality original copy.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "upgradableCount",
+          "additionalBytes",
+          "unknownSizeCount"
+        ],
+        "type": "object"
+      },
+      "DownloadPackaging": {
+        "description": "Output packaging of a download bundle's `/content` stream.",
+        "oneOf": [
+          {
+            "const": "single_file",
+            "description": "One selected downloadable item saved directly with its real filename and media type.",
+            "type": "string"
+          },
+          {
+            "const": "zip",
+            "description": "Multiple items packaged into a streaming ZIP archive with `manifest.json` (and `messages.txt` when text is included).",
+            "type": "string"
+          }
+        ]
+      },
+      "DownloadQuality": {
+        "description": "Requested quality policy for a multi-message download.",
+        "oneOf": [
+          {
+            "const": "original",
+            "description": "Prefer original files when offered, automatically falling back to the best available copy.",
+            "type": "string"
+          },
+          {
+            "const": "standard",
+            "description": "Prefer compressed standard/normal copies without fetching uncached originals.",
+            "type": "string"
+          }
+        ]
+      },
+      "DownloadVariant": {
+        "description": "Variant selected for one message inside a download plan or bundle.",
+        "oneOf": [
+          {
+            "const": "text",
+            "description": "Rendered UTF-8 text content.",
+            "type": "string"
+          },
+          {
+            "const": "original",
+            "description": "Full-resolution original media or unchanged file attachment.",
+            "type": "string"
+          },
+          {
+            "const": "standard",
+            "description": "Standard compressed image copy.",
+            "type": "string"
+          },
+          {
+            "const": "normal",
+            "description": "Normal playback video or decoded WAV voice note.",
+            "type": "string"
+          },
+          {
+            "const": "thumbnail",
+            "description": "Cached thumbnail fallback.",
+            "type": "string"
+          },
+          {
+            "const": "encoded",
+            "description": "Raw encoded voice bytes.",
+            "type": "string"
+          }
+        ]
+      },
       "EventAckRequest": {
         "additionalProperties": false,
         "description": "Request to record how far a consumer has read the events.",
@@ -2086,6 +2315,390 @@
             "type": "string"
           }
         ]
+      },
+      "MessageDownload": {
+        "description": "Ephemeral download bundle state and live transfer progress.",
+        "properties": {
+          "accountId": {
+            "description": "ID of the account this download belongs to.",
+            "type": "string"
+          },
+          "completedBytes": {
+            "description": "Aggregate bytes ready or transferred so far across all included items.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "contentBytes": {
+            "description": "Exact byte length of `/content` once `state` is `ready`, or null beforehand.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "contentType": {
+            "description": "MIME type of `/content` once `state` is `ready`, or null beforehand.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "description": "When the download bundle was created, as an RFC 3339 timestamp.",
+            "type": "string"
+          },
+          "expiresAt": {
+            "description": "When this ephemeral bundle expires if unused, as an RFC 3339 timestamp.",
+            "type": "string"
+          },
+          "id": {
+            "description": "Opaque ephemeral download bundle ID.",
+            "type": "string"
+          },
+          "items": {
+            "description": "Ordered per-message progress and resolution records.",
+            "items": {
+              "$ref": "#/components/schemas/MessageDownloadItem"
+            },
+            "type": "array"
+          },
+          "packaging": {
+            "$ref": "#/components/schemas/DownloadPackaging",
+            "description": "Output packaging (`single_file` or `zip`)."
+          },
+          "quality": {
+            "$ref": "#/components/schemas/DownloadQuality",
+            "description": "Requested quality policy."
+          },
+          "reason": {
+            "description": "Machine-readable error code when `state` is `failed`, or null otherwise.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/DownloadBundleState",
+            "description": "Current bundle lifecycle state."
+          },
+          "suggestedFilename": {
+            "description": "Suggested filename for saving the downloaded response.",
+            "type": "string"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/MessageDownloadSummary",
+            "description": "Aggregate item and byte summary."
+          },
+          "totalBytes": {
+            "description": "Aggregate known total bytes across included items, or null if any included item size is unknown.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "description": "When the download bundle last changed, as an RFC 3339 timestamp.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "accountId",
+          "state",
+          "packaging",
+          "quality",
+          "suggestedFilename",
+          "contentBytes",
+          "contentType",
+          "completedBytes",
+          "totalBytes",
+          "summary",
+          "items",
+          "reason",
+          "createdAt",
+          "updatedAt",
+          "expiresAt"
+        ],
+        "type": "object"
+      },
+      "MessageDownloadItem": {
+        "description": "Resolved plan or live progress for one selected message in a download.",
+        "properties": {
+          "actualBytes": {
+            "description": "Exact verified size in bytes once ready, or null until ready.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "archivePath": {
+            "description": "Entry path inside the ZIP archive (or raw filename for single-file downloads), or null when skipped/failed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "assetId": {
+            "description": "Media asset ID backing this item when it is a media attachment.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "completedBytes": {
+            "description": "Bytes transferred so far for this item.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "estimatedBytes": {
+            "description": "Known or advertised size in bytes, or null when the sender omitted size metadata.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "fallbackReason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DownloadFallbackReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why a fallback variant was chosen, or null when the requested variant was used."
+          },
+          "jobId": {
+            "description": "Active or finished media transfer job ID when a transfer was started.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/DownloadItemKind",
+            "description": "Logical message kind."
+          },
+          "messageId": {
+            "description": "Opaque local message ID.",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Machine-readable reason when skipped or failed, or null otherwise.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "requestedVariant": {
+            "$ref": "#/components/schemas/DownloadVariant",
+            "description": "Variant requested under the chosen quality policy."
+          },
+          "resolvedVariant": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DownloadVariant"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Variant actually selected or used, or null when no downloadable copy exists."
+          },
+          "sizeKnown": {
+            "description": "True when `estimatedBytes` is known; false when the size is unknown until retrieved.",
+            "type": "boolean"
+          },
+          "state": {
+            "$ref": "#/components/schemas/DownloadItemState",
+            "description": "Current state of this item."
+          }
+        },
+        "required": [
+          "messageId",
+          "kind",
+          "archivePath",
+          "requestedVariant",
+          "resolvedVariant",
+          "fallbackReason",
+          "state",
+          "estimatedBytes",
+          "sizeKnown",
+          "actualBytes",
+          "completedBytes",
+          "assetId",
+          "jobId",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "MessageDownloadPreview": {
+        "description": "Side-effect-free preview of what a multi-message download will produce.",
+        "properties": {
+          "includesTextFile": {
+            "description": "Whether `messages.txt` will be included when `packaging` is `zip`.",
+            "type": "boolean"
+          },
+          "items": {
+            "description": "Ordered per-message preview items in chronological order.",
+            "items": {
+              "$ref": "#/components/schemas/MessageDownloadItem"
+            },
+            "type": "array"
+          },
+          "originalUpgrade": {
+            "$ref": "#/components/schemas/DownloadOriginalUpgrade",
+            "description": "Precomputed upgrade delta for toggling original files on or off."
+          },
+          "packaging": {
+            "$ref": "#/components/schemas/DownloadPackaging",
+            "description": "Whether this download will stream one raw file or a ZIP archive."
+          },
+          "quality": {
+            "$ref": "#/components/schemas/DownloadQuality",
+            "description": "Effective quality policy used to build this preview."
+          },
+          "suggestedFilename": {
+            "description": "Suggested filename for the downloaded file or ZIP archive.",
+            "type": "string"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/MessageDownloadSummary",
+            "description": "Aggregate counts and estimated byte totals."
+          }
+        },
+        "required": [
+          "suggestedFilename",
+          "packaging",
+          "quality",
+          "includesTextFile",
+          "summary",
+          "originalUpgrade",
+          "items"
+        ],
+        "type": "object"
+      },
+      "MessageDownloadRequest": {
+        "additionalProperties": false,
+        "description": "Request to preview or start downloading one or more stored messages.",
+        "properties": {
+          "cachedOnly": {
+            "description": "When true, never start WeChat media transfers; use only rendered text and already-cached bytes.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "messageIds": {
+            "description": "Ordered, unique opaque local message IDs to download (1..=100).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "quality": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DownloadQuality"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Preferred quality (`original` by default, with automatic fallback; or `standard`)."
+          },
+          "sourceThreadId": {
+            "description": "Optional source chat ID guard. When provided, every referenced message must belong to this chat.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "messageIds"
+        ],
+        "type": "object"
+      },
+      "MessageDownloadSummary": {
+        "description": "Aggregate item and size totals for a download preview or active bundle.",
+        "properties": {
+          "cachedBytes": {
+            "description": "Sum of bytes already cached locally (plus rendered text).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "failedItems": {
+            "description": "Number of items that failed retrieval with no usable fallback.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "fallbackItems": {
+            "description": "Number of items using a fallback variant instead of the requested variant.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "fetchBytes": {
+            "description": "Sum of known advertised bytes that must be retrieved from WeChat.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "fetchCount": {
+            "description": "Number of items that require a WeChat media transfer.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "includedItems": {
+            "description": "Number of items that will be or were included in the download.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "skippedItems": {
+            "description": "Number of items skipped because they are expired, unsupported, or uncached under `cachedOnly`.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "totalItems": {
+            "description": "Total selected messages inspected.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "unknownSizeCount": {
+            "description": "Number of included items whose size is unknown until retrieved.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "totalItems",
+          "includedItems",
+          "skippedItems",
+          "failedItems",
+          "fallbackItems",
+          "cachedBytes",
+          "fetchBytes",
+          "unknownSizeCount",
+          "fetchCount"
+        ],
+        "type": "object"
       },
       "MessageForwardMode": {
         "description": "How selected messages are forwarded to the destination chat.",
@@ -8302,6 +8915,317 @@
         "tags": [
           "auth"
         ]
+      }
+    },
+    "/v1/accounts/{a}/downloads": {
+      "post": {
+        "description": "Scope: Needs read; selecting messages with media attachments also needs media.",
+        "operationId": "createMessageDownload",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MessageDownloadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageDownload"
+                }
+              }
+            },
+            "description": "Accepted. The work continues in the background."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Create an ephemeral download bundle for selected messages and retrieve any missing attachments.",
+        "tags": [
+          "messages"
+        ],
+        "x-agent-wechat-scope": "depends on the request",
+        "x-agent-wechat-sdk-request": [
+          {
+            "$ref": "#/components/schemas/MessageDownloadRequest"
+          }
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/MessageDownload"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/downloads/preview": {
+      "post": {
+        "description": "Scope: Needs read; selecting messages with media attachments also needs media.",
+        "operationId": "previewMessageDownload",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MessageDownloadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageDownloadPreview"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Preview files, resolved variants, fallbacks and likely size for downloading selected messages without starting transfers.",
+        "tags": [
+          "messages"
+        ],
+        "x-agent-wechat-scope": "depends on the request",
+        "x-agent-wechat-sdk-request": [
+          {
+            "$ref": "#/components/schemas/MessageDownloadRequest"
+          }
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/MessageDownloadPreview"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/downloads/{id}": {
+      "delete": {
+        "description": "Scope: Needs read; bundles containing media attachments also need media.",
+        "operationId": "cancelMessageDownload",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Ephemeral download bundle ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageDownload"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Cancel an in-progress message download bundle and release its ephemeral state.",
+        "tags": [
+          "messages"
+        ],
+        "x-agent-wechat-scope": "depends on the request",
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/MessageDownload"
+          }
+        ]
+      },
+      "get": {
+        "description": "Scope: Needs read; bundles containing media attachments also need media.",
+        "operationId": "getMessageDownload",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Ephemeral download bundle ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageDownload"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Read the status, progress and resolved items of an ephemeral message download bundle.",
+        "tags": [
+          "messages"
+        ],
+        "x-agent-wechat-scope": "depends on the request",
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/MessageDownload"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/downloads/{id}/content": {
+      "get": {
+        "description": "Scope: Needs read; bundles containing media attachments also need media.",
+        "operationId": "getMessageDownloadContent",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Ephemeral download bundle ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Stream a ready download bundle as one raw file (single item) or a ZIP archive (multiple items).",
+        "tags": [
+          "messages"
+        ],
+        "x-agent-wechat-scope": "depends on the request"
       }
     },
     "/v1/accounts/{a}/events": {
