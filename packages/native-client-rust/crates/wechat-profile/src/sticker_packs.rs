@@ -67,16 +67,6 @@ pub(crate) fn product(id: &str) -> Result<()> {
     Ok(())
 }
 impl ProfileReader {
-    /// Read a complete canonical package row without contacting the server.
-    /// Missing membership is NotCached, not a conclusion about catalog existence.
-    pub fn sticker_pack_record(&self, pack: &str) -> Result<StickerPackRecord> {
-        product(pack)?;
-        let db = self.snapshot.open(self.emoticon_database()?)?;
-        use rusqlite::OptionalExtension;
-        db.query_row("SELECT package_id_,package_name_,payment_status_,download_status_,install_time_,remove_time_,sort_order_,introduction_,full_description_,copyright_,author_,store_icon_url_,panel_url_ FROM kStoreEmoticonPackageTable WHERE package_id_=?1",[pack],|r|Ok(StickerPackRecord {
-            id:r.get(0)?,name:r.get(1)?,payment_status:r.get(2)?,download_status:r.get(3)?,install_time:r.get(4)?,remove_time:r.get(5)?,sort_order:r.get(6)?,introduction:r.get(7)?,full_description:r.get(8)?,copyright:r.get(9)?,author:r.get(10)?,store_icon_url:r.get(11)?,panel_url:r.get(12)?,
-        })).optional()?.ok_or(ProfileError::NotCached)
-    }
     /// Read bounded original/thumbnail slice descriptors in native ordinal order.
     /// The caller decrypts the complete aggregate before applying these offsets.
     pub fn sticker_pack_files(&self, pack: &str) -> Result<Vec<StickerPackFileRecord>> {

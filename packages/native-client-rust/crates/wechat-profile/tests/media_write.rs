@@ -209,9 +209,9 @@ fn file_cache_hardlink_resource_and_avatar_roundtrip_without_opaque_defaults() {
         packed_info: vec![],
         details: vec![detail],
     };
-    let first = apply_media_resource_projection(&location, &keys, &input, &o).unwrap();
+    let first = apply_media_resource_variants(&location, &keys, &input, &o).unwrap();
     assert!(first.changed);
-    let next = apply_media_resource_projection(&location, &keys, &input, &o).unwrap();
+    let next = apply_media_resource_variants(&location, &keys, &input, &o).unwrap();
     assert!(!next.changed);
     assert_eq!(first.message_id, next.message_id);
     assert_eq!(first.detail_ids, next.detail_ids);
@@ -338,7 +338,7 @@ fn image_quality_requires_message_resource_type_and_encoded_size_binding() {
     }
     let mut packed = vec![18, 34, 10, 32];
     packed.extend(base.as_bytes());
-    apply_media_resource_projection(
+    apply_media_resource_variants(
         &location,
         &keys,
         &MediaResourceProjection {
@@ -714,57 +714,6 @@ fn generic_image_variants_and_hardlink_bytes_roundtrip_without_fixture_metadata(
         assert_eq!(best.quality, VerifiedImageQuality::Original);
         assert_eq!(best.media.bytes, transcoded_original);
     }
-    let mut message = row(49);
-    message.server_message_id = "79".into();
-    message
-        .fields
-        .insert("sort_seq".into(), SqlValue::Integer("101000".into()));
-    message
-        .fields
-        .insert("create_time".into(), SqlValue::Integer("101".into()));
-    message.fields.insert(
-        "local_type".into(),
-        SqlValue::Integer(((6u64 << 32) | 49).to_string()),
-    );
-    let source = apply_message_projection(&location, &keys, &message, &o)
-        .unwrap()
-        .source_id;
-    let bytes = b"Synthetic ordinary attachment\n";
-    assert!(
-        cache_hardlink_media_projection(
-            &location,
-            &keys,
-            &source,
-            "peer",
-            HardlinkKind::File,
-            "sample.txt",
-            bytes,
-            &o
-        )
-        .unwrap()
-        .changed
-    );
-    assert!(
-        !cache_hardlink_media_projection(
-            &location,
-            &keys,
-            &source,
-            "peer",
-            HardlinkKind::File,
-            "sample.txt",
-            bytes,
-            &o
-        )
-        .unwrap()
-        .changed
-    );
-    assert_eq!(
-        reader(location, keys)
-            .cached_hardlink_file(HardlinkKind::File, &format!("{:x}", Md5::digest(bytes)))
-            .unwrap()
-            .bytes,
-        bytes
-    );
 }
 
 #[test]
@@ -995,7 +944,7 @@ fn pending_file_resource_adds_only_local_name_and_preserves_access_time() {
         "packed_info".into(),
         SqlValue::Blob(STANDARD.encode([10, 7, 10, 5, b'a', b'.', b't', b'x', b't'])),
     );
-    let applied = apply_media_resource_projection(
+    let applied = apply_media_resource_variants(
         &location,
         &keys,
         &MediaResourceProjection {
@@ -1200,47 +1149,6 @@ fn video_resource_variants_share_basename_and_preserve_other_variants() {
             .media_type,
         "video/quicktime"
     );
-}
-#[test]
-fn legacy_quicktime_hardlink_cache_preserves_bytes_and_reports_its_container_type() {
-    let d = fixture();
-    let location = ProfileLocation::new(d.path().join("account")).unwrap();
-    let keys = KeyFile::empty("account");
-    let o = options();
-    let source = apply_message_projection(&location, &keys, &row(43), &o)
-        .unwrap()
-        .source_id;
-    let original = movie_container_fixture(None, b"legacy original");
-    cache_hardlink_media_projection(
-        &location,
-        &keys,
-        &source,
-        "peer",
-        HardlinkKind::Video,
-        "legacy.mov",
-        &original,
-        &o,
-    )
-    .unwrap();
-    assert!(cache_hardlink_media_projection(
-        &location,
-        &keys,
-        &source,
-        "peer",
-        HardlinkKind::Video,
-        "wrong.mov",
-        b"RIFFxxxxAVI ",
-        &o,
-    )
-    .is_err());
-    let cached = reader(location, keys)
-        .cached_hardlink_file(
-            HardlinkKind::Video,
-            &format!("{:x}", Md5::digest(&original)),
-        )
-        .unwrap();
-    assert_eq!(cached.bytes, original);
-    assert_eq!(cached.media_type, "video/quicktime");
 }
 #[test]
 fn malformed_attachment_metadata_does_not_create_cache_or_resource_rows() {

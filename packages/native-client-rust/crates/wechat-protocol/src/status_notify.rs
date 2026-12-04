@@ -78,21 +78,6 @@ pub(crate) fn response(bytes: &[u8]) -> Result<SessionReadReply> {
     })
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-impl NativeClient {
-    /// Submit once, with no renewal, retry, or login fallback. A caller must
-    /// retain the boundary and request identity before invoking this method.
-    #[doc(hidden)]
-    pub(crate) fn notify_read_session_snapshot(
-        &self,
-        state: &mut AccountState,
-        notification: &SessionReadNotification,
-    ) -> Result<SessionReadReply> {
-        let body = request(state, notification)?;
-        response(&self.authenticated_rpc(state, CGI, PATH, &body)?)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

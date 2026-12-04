@@ -107,22 +107,6 @@ pub fn decode_group_detail(raw: &[u8], group: &str) -> Result<GroupDetail> {
         xml: text(12)?,
     })
 }
-#[cfg(not(target_arch = "wasm32"))]
-impl NativeClient {
-    #[doc(hidden)]
-    pub(crate) fn group_detail_raw_snapshot(
-        &self,
-        state: &mut AccountState,
-        group: &str,
-    ) -> Result<Vec<u8>> {
-        self.authenticated_rpc(
-            state,
-            223,
-            "/cgi-bin/micromsg-bin/getchatroominfodetail",
-            &group_detail_request(state, group)?,
-        )
-    }
-}
 #[cfg(test)]
 mod tests {
     use super::*;

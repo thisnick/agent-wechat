@@ -1,8 +1,5 @@
 //! Bounded native CDN transport. This uses the observed HTTP carrier on port 443,
 //! not HTTPS. Media encryption and advertised size/digests are checked separately.
-// This module defines or still uses the blocking APIs deprecated in 3.2;
-// 4.0 removes them (#701).
-#![allow(deprecated)]
 use crate::errors::{Service, ServiceRejected};
 use crate::transport::{
     find_transport_error, Clock, HttpMethod, HttpRequest, HttpTransport, TransportError,
@@ -24,8 +21,6 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
     time::Duration,
 };
-#[cfg(not(target_arch = "wasm32"))]
-use std::{io::Read, net::SocketAddr, time::Instant};
 use zeroize::Zeroize;
 pub type CdnFields = BTreeMap<String, Vec<u8>>;
 const MAX_CDN_BODY: usize = 2 * 1024 * 1024;
@@ -68,9 +63,7 @@ mod upload_source;
 #[cfg(not(target_arch = "wasm32"))]
 pub use upload_source::FileUploadSource;
 use upload_source::UploadRef;
-pub use upload_source::{
-    AsyncDownloadSink, AsyncUploadSource, PreparedAsyncUpload, PreparedFileUpload,
-};
+pub use upload_source::{AsyncDownloadSink, AsyncUploadSource, PreparedAsyncUpload};
 
 /// Name a standalone download's transport failure with that downloader's own
 /// error codes: an oversized body, a refused destination, or anything else.
@@ -585,10 +578,6 @@ pub struct UploadedMedia {
     pub width: Option<u32>,
     pub height: Option<u32>,
 }
-#[cfg(not(target_arch = "wasm32"))]
-const CDN_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-#[cfg(not(target_arch = "wasm32"))]
-const CDN_POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(15);
 const CDN_RETRY_SLEEP_SLICE: Duration = Duration::from_millis(100);
 const CDN_RETRY_BACKOFFS: [Duration; 5] = [
     Duration::from_millis(150),
@@ -794,217 +783,6 @@ fn cdn_request_body<E>(
 
 fn is_retryable_http_status(status: u16) -> bool {
     matches!(status, 408 | 429 | 500..=599)
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn sleep_with_fence(
-    delay: Duration,
-    slice: Duration,
-    check_fence: &mut dyn FnMut() -> Result<()>,
-) -> Result<()> {
-    if delay.is_zero() {
-        return check_fence();
-    }
-    let slice = slice.max(Duration::from_millis(1));
-    let deadline = Instant::now() + delay;
-    loop {
-        check_fence()?;
-        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-            return Ok(());
-        };
-        if remaining.is_zero() {
-            return Ok(());
-        }
-        std::thread::sleep(remaining.min(slice));
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn build_cdn_http_client(timeout: Duration) -> Result<reqwest::blocking::Client> {
-    Ok(reqwest::blocking::Client::builder()
-        .timeout(timeout)
-        .connect_timeout(timeout.min(CDN_CONNECT_TIMEOUT))
-        .pool_max_idle_per_host(1)
-        .pool_idle_timeout(CDN_POOL_IDLE_TIMEOUT)
-        .redirect(reqwest::redirect::Policy::none())
-        .no_proxy()
-        .build()?)
-}
-
-// Legacy blocking `reqwest::blocking` CDN session and blocking `CdnClient` methods
-// are kept for 3.x native compatibility (#701). Prefer `AsyncCdnSession` and the
-// `CdnClient::*_async` methods over `HttpTransport` + `Clock` for new code.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) struct CdnSession<'a> {
-    client: &'a CdnClient,
-    endpoints: Vec<SocketAddr>,
-    policy: RetryPolicy,
-    http: Option<reqwest::blocking::Client>,
-    current_ip: usize,
-    had_success_on_current_ip: bool,
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl<'a> CdnSession<'a> {
-    fn new(client: &'a CdnClient, endpoints: Vec<SocketAddr>, policy: RetryPolicy) -> Self {
-        let current_ip = if endpoints.is_empty() {
-            0
-        } else {
-            client.preferred_ip.load(Ordering::Relaxed) % endpoints.len()
-        };
-        Self {
-            client,
-            endpoints,
-            policy,
-            http: None,
-            current_ip,
-            had_success_on_current_ip: false,
-        }
-    }
-
-    fn http_client(&mut self) -> Result<&reqwest::blocking::Client> {
-        if self.http.is_none() {
-            self.http = Some(build_cdn_http_client(self.client.timeout)?);
-        }
-        Ok(self.http.as_ref().unwrap())
-    }
-
-    fn post_once(
-        &mut self,
-        endpoint: SocketAddr,
-        path: &str,
-        sequence: u32,
-        body: &[u8],
-    ) -> std::result::Result<CdnFields, PostAttemptError> {
-        let http = self.http_client().map_err(PostAttemptError::Fatal)?;
-        let mut response = http
-            .post(format!("http://{endpoint}{path}"))
-            .header("Accept", "*/*")
-            .header("Content-Type", "application/octet-stream")
-            .header("User-Agent", "MicroMessenger Client")
-            .header("C-Seq", sequence)
-            .body(body.to_vec())
-            .send()
-            .map_err(|error| {
-                let prefer_failover = error.is_connect();
-                PostAttemptError::Retryable {
-                    error: anyhow::Error::new(error),
-                    prefer_failover,
-                }
-            })?;
-        let status = response.status().as_u16();
-        if status != 200 {
-            let error = anyhow::anyhow!("CDN HTTP status {status}");
-            return if is_retryable_http_status(status) {
-                Err(PostAttemptError::Retryable {
-                    error,
-                    prefer_failover: true,
-                })
-            } else {
-                Err(PostAttemptError::Fatal(error))
-            };
-        }
-        let mut raw = vec![];
-        response
-            .by_ref()
-            .take((MAX_CDN_BODY + 1) as u64)
-            .read_to_end(&mut raw)
-            .map_err(|error| PostAttemptError::Retryable {
-                error: anyhow::Error::new(error).context("CDN connection read failed"),
-                prefer_failover: false,
-            })?;
-        decode_cdn_reply(&raw)
-    }
-
-    pub(crate) fn post(
-        &mut self,
-        path: &str,
-        fields: &CdnFields,
-        check_fence: &mut dyn FnMut() -> Result<()>,
-    ) -> Result<CdnFields> {
-        self.post_counted(path, fields, check_fence)
-            .map(|(reply, _)| reply)
-            .map_err(|failure| failure.error)
-    }
-
-    /// [`Self::post`], also returning how many HTTP attempts the request took and,
-    /// on failure, why the session gave up.
-    pub(crate) fn post_counted(
-        &mut self,
-        path: &str,
-        fields: &CdnFields,
-        check_fence: &mut dyn FnMut() -> Result<()>,
-    ) -> std::result::Result<(CdnFields, u32), CdnPostFailure> {
-        let (sequence, body) =
-            cdn_request_body(path, fields, self.client.config.uin, &self.endpoints)
-                .map_err(|error| CdnPostFailure::local(error, 0))?;
-        let mut ip_index = self.current_ip % self.endpoints.len();
-        let mut retried_same_ip = false;
-        let max_attempts = self.policy.backoffs.len() + 1;
-        for attempt in 0..max_attempts {
-            let attempts = attempt as u32 + 1;
-            let endpoint = self.endpoints[ip_index];
-            match self.post_once(endpoint, path, sequence, &body) {
-                Ok(reply) => {
-                    self.current_ip = ip_index;
-                    self.had_success_on_current_ip = true;
-                    self.client.preferred_ip.store(ip_index, Ordering::Relaxed);
-                    return Ok((reply, attempts));
-                }
-                Err(PostAttemptError::Fatal(error)) => {
-                    return Err(CdnPostFailure::attempt(error, attempts))
-                }
-                Err(PostAttemptError::Retryable {
-                    error,
-                    prefer_failover,
-                }) => {
-                    // Drop any pooled socket before retrying so a stale or half-open
-                    // keep-alive connection is never reused.
-                    self.http = None;
-                    let Some(&delay) = self.policy.backoffs.get(attempt) else {
-                        return Err(CdnPostFailure::attempt(error, attempts));
-                    };
-                    let retry_same_ip =
-                        !prefer_failover && self.had_success_on_current_ip && !retried_same_ip;
-                    if retry_same_ip {
-                        retried_same_ip = true;
-                    } else if self.endpoints.len() > 1 {
-                        ip_index = (ip_index + 1) % self.endpoints.len();
-                        self.current_ip = ip_index;
-                        self.had_success_on_current_ip = false;
-                        retried_same_ip = false;
-                    }
-                    sleep_with_fence(delay, self.policy.sleep_slice, check_fence)
-                        .map_err(|error| CdnPostFailure::local(error, attempts))?;
-                }
-            }
-        }
-        unreachable!("max_attempts is always at least 1")
-    }
-
-    /// Move to the next CDN address on a new connection, as the official client
-    /// does after a server error it retries.
-    pub(crate) fn switch_endpoint(&mut self) {
-        self.http = None;
-        if self.endpoints.len() > 1 {
-            self.current_ip = (self.current_ip + 1) % self.endpoints.len();
-            self.had_success_on_current_ip = false;
-        }
-    }
-
-    /// One large-file request, first moving to the next CDN address when asked.
-    pub(crate) fn post_large(
-        &mut self,
-        path: &str,
-        fields: &CdnFields,
-        check_fence: &mut dyn FnMut() -> Result<()>,
-        switch_endpoint: bool,
-    ) -> std::result::Result<(CdnFields, u32), CdnPostFailure> {
-        if switch_endpoint {
-            self.switch_endpoint();
-        }
-        self.post_counted(path, fields, check_fence)
-    }
 }
 
 async fn sleep_with_fence_async(
@@ -1416,17 +1194,6 @@ impl CdnClient {
             preferred_ip: AtomicUsize::new(0),
         })
     }
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn session(&self) -> CdnSession<'_> {
-        let mut endpoints = Vec::with_capacity(self.config.server_ips.len());
-        for ip in &self.config.server_ips {
-            let endpoint = SocketAddr::from((*ip, 443));
-            if !endpoints.contains(&endpoint) {
-                endpoints.push(endpoint);
-            }
-        }
-        CdnSession::new(self, endpoints, RetryPolicy::DEFAULT)
-    }
     pub(crate) fn async_session<'a>(
         &'a self,
         http: &'a dyn HttpTransport,
@@ -1440,15 +1207,6 @@ impl CdnClient {
         }
         AsyncCdnSession::new(self, endpoints, RetryPolicy::DEFAULT, http, clock)
     }
-    /// Download and decrypt one bounded CDN media object into memory.
-    #[deprecated(
-        since = "3.2.0",
-        note = "use `CdnClient::download_async`; blocking APIs are removed in 4.0 (#701)"
-    )]
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn download(&self, descriptor: &MediaDescriptor) -> Result<DownloadedMedia> {
-        self.download_with_progress(descriptor, |_, _| Ok(()))
-    }
     /// Asynchronously download and decrypt one bounded CDN media object into
     /// memory using a pluggable [`HttpTransport`] and [`Clock`].
     pub async fn download_async(
@@ -1459,29 +1217,6 @@ impl CdnClient {
     ) -> Result<DownloadedMedia> {
         self.download_with_progress_async(descriptor, http, clock, |_, _| Ok(()))
             .await
-    }
-    /// Download and decrypt one bounded CDN media object into memory while
-    /// reporting cumulative ciphertext progress before each chunk.
-    #[deprecated(
-        since = "3.2.0",
-        note = "use `CdnClient::download_with_progress_async`; blocking APIs are removed in 4.0 (#701)"
-    )]
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn download_with_progress(
-        &self,
-        descriptor: &MediaDescriptor,
-        progress: impl FnMut(u64, Option<u64>) -> Result<()>,
-    ) -> Result<DownloadedMedia> {
-        let mut session = self.session();
-        let mut bytes = vec![];
-        let receipt = self.download_on_route(
-            descriptor,
-            DownloadRoute::Standard,
-            progress,
-            |path, fields, fence| session.post(path, fields, fence),
-            &mut bytes,
-        )?;
-        Ok(DownloadedMedia::from_receipt(receipt, bytes))
     }
     /// Asynchronously download and decrypt one bounded CDN media object into
     /// memory while reporting cumulative ciphertext progress before each chunk.
@@ -1506,30 +1241,6 @@ impl CdnClient {
             .await?;
         Ok(DownloadedMedia::from_receipt(receipt, bytes))
     }
-    /// Download into `sink`, decrypting each piece as it arrives, so the object
-    /// is never held in memory. Every check [`Self::download_with_progress`]
-    /// makes is made on the returned receipt. Until this returns `Ok`, the
-    /// bytes in `sink` are unverified: on an error the caller must discard them.
-    #[deprecated(
-        since = "3.2.0",
-        note = "use `CdnClient::download_to_with_progress_async`; blocking APIs are removed in 4.0 (#701)"
-    )]
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn download_to_with_progress(
-        &self,
-        descriptor: &MediaDescriptor,
-        progress: impl FnMut(u64, Option<u64>) -> Result<()>,
-        sink: &mut dyn std::io::Write,
-    ) -> Result<DownloadReceipt> {
-        let mut session = self.session();
-        self.download_on_route(
-            descriptor,
-            DownloadRoute::Standard,
-            progress,
-            |path, fields, fence| session.post(path, fields, fence),
-            sink,
-        )
-    }
     /// Asynchronously download into `sink`, decrypting each piece as it arrives
     /// without buffering the whole object in memory. Until this returns `Ok`,
     /// bytes written to `sink` are unverified and must be discarded on error.
@@ -1552,37 +1263,14 @@ impl CdnClient {
         )
         .await
     }
-    /// Download a storage object, as the official client does for sticker pack
-    /// archives: `POST /downloadstorage` with the storage request fields
+    /// Asynchronously download a storage object, as the official client does
+    /// for sticker pack archives: `POST /downloadstorage` with the storage
+    /// request fields
     /// (`apptype` 10, `isstorevideo` 0, `nocheckaeskey` 1, `enablehit` 1,
     /// `existancecheck` 0 and `filekey`). `file_key` is the caller's task ID
     /// for the object; it correlates requests and is not a credential. Only
     /// whole-file descriptors are accepted; the downloaded bytes get the same
     /// size and integrity checks as an ordinary file download.
-    #[deprecated(
-        since = "3.2.0",
-        note = "use `CdnClient::download_storage_with_progress_async`; blocking APIs are removed in 4.0 (#701)"
-    )]
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn download_storage_with_progress(
-        &self,
-        descriptor: &MediaDescriptor,
-        file_key: &str,
-        progress: impl FnMut(u64, Option<u64>) -> Result<()>,
-    ) -> Result<DownloadedMedia> {
-        let mut session = self.session();
-        let mut bytes = vec![];
-        let receipt = self.download_on_route(
-            descriptor,
-            DownloadRoute::Storage(file_key),
-            progress,
-            |path, fields, fence| session.post(path, fields, fence),
-            &mut bytes,
-        )?;
-        Ok(DownloadedMedia::from_receipt(receipt, bytes))
-    }
-    /// Asynchronously download a CDN storage object (`POST /downloadstorage`)
-    /// using a pluggable [`HttpTransport`] and [`Clock`].
     pub async fn download_storage_with_progress_async(
         &self,
         descriptor: &MediaDescriptor,
@@ -1604,39 +1292,6 @@ impl CdnClient {
             )
             .await?;
         Ok(DownloadedMedia::from_receipt(receipt, bytes))
-    }
-    /// Download an incoming voice note over CDN (`POST /download` with `filetype = 15`),
-    /// bounded to [`MAX_VOICE_CDN_BYTES`] (16 MiB) and tolerating transcoded length
-    /// differences from `expected_bytes`.
-    #[deprecated(
-        since = "3.2.0",
-        note = "use `CdnClient::download_voice_with_progress_async`; blocking APIs are removed in 4.0 (#701)"
-    )]
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn download_voice_with_progress(
-        &self,
-        descriptor: &VoiceCdnDescriptor,
-        progress: impl FnMut(u64, Option<u64>) -> Result<()>,
-    ) -> Result<Vec<u8>> {
-        let mut session = self.session();
-        let internal = MediaDescriptor {
-            file_id: descriptor.file_id.clone(),
-            aes_key: descriptor.aes_key.clone(),
-            quality: MediaQuality::File,
-            expected_bytes: descriptor.expected_bytes,
-            expected_md5: None,
-            strict_size: false,
-            expires_at: None,
-        };
-        let mut bytes = vec![];
-        self.download_on_route(
-            &internal,
-            DownloadRoute::Voice,
-            progress,
-            |path, fields, fence| session.post(path, fields, fence),
-            &mut bytes,
-        )?;
-        Ok(bytes)
     }
     /// Asynchronously download an incoming voice note over CDN (`POST /download`
     /// with `filetype = 15`), bounded to [`MAX_VOICE_CDN_BYTES`] (16 MiB) and
@@ -1669,86 +1324,6 @@ impl CdnClient {
         )
         .await?;
         Ok(bytes)
-    }
-    #[cfg(all(test, not(target_arch = "wasm32")))]
-    fn download_voice_with_transport(
-        &self,
-        descriptor: &VoiceCdnDescriptor,
-        progress: impl FnMut(u64, Option<u64>) -> Result<()>,
-        mut post: impl FnMut(&str, &CdnFields) -> Result<CdnFields>,
-    ) -> Result<Vec<u8>> {
-        let internal = MediaDescriptor {
-            file_id: descriptor.file_id.clone(),
-            aes_key: descriptor.aes_key.clone(),
-            quality: MediaQuality::File,
-            expected_bytes: descriptor.expected_bytes,
-            expected_md5: None,
-            strict_size: false,
-            expires_at: None,
-        };
-        let mut bytes = vec![];
-        self.download_on_route(
-            &internal,
-            DownloadRoute::Voice,
-            progress,
-            |path, fields, _| post(path, fields),
-            &mut bytes,
-        )?;
-        Ok(bytes)
-    }
-    #[cfg(all(test, not(target_arch = "wasm32")))]
-    fn download_with_transport(
-        &self,
-        descriptor: &MediaDescriptor,
-        progress: impl FnMut(u64, Option<u64>) -> Result<()>,
-        mut post: impl FnMut(&str, &CdnFields) -> Result<CdnFields>,
-    ) -> Result<DownloadedMedia> {
-        let mut bytes = vec![];
-        let receipt = self.download_on_route(
-            descriptor,
-            DownloadRoute::Standard,
-            progress,
-            |path, fields, _| post(path, fields),
-            &mut bytes,
-        )?;
-        Ok(DownloadedMedia::from_receipt(receipt, bytes))
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    fn download_on_route(
-        &self,
-        descriptor: &MediaDescriptor,
-        route: DownloadRoute<'_>,
-        mut progress: impl FnMut(u64, Option<u64>) -> Result<()>,
-        mut post: impl FnMut(&str, &CdnFields, &mut dyn FnMut() -> Result<()>) -> Result<CdnFields>,
-        sink: &mut dyn std::io::Write,
-    ) -> Result<DownloadReceipt> {
-        let now_unix_secs = if descriptor.expires_at.is_some() {
-            Some(crate::wire::unix_time()? as u64)
-        } else {
-            None
-        };
-        let mut state = DownloadState::new(descriptor, route, now_unix_secs)?;
-        for sequence in 1..=state.max_sequences {
-            let (position, total) = state.progress_snapshot();
-            progress(position, total)?;
-            let (path, fields) = state.build_request(&self.config, sequence);
-            let reply = post(path, &fields, &mut || progress(position, total))?;
-            let (count, done) = state.accept_reply_plaintext(sequence, &reply)?;
-            if count > 0 {
-                sink.write_all(&state.plain[..count])?;
-            }
-            let (next_position, next_total) = state.progress_snapshot();
-            progress(next_position, next_total)?;
-            if done {
-                break;
-            }
-        }
-        let count = state.finalize_plaintext()?;
-        if count > 0 {
-            sink.write_all(&state.plain[..count])?;
-        }
-        sink.flush()?;
-        state.into_receipt()
     }
     #[expect(clippy::too_many_lines)]
     async fn download_on_route_async(
@@ -1988,15 +1563,6 @@ impl CdnClient {
         sink.flush().await?;
         state.into_receipt()
     }
-    /// Upload one prepared in-memory media object to WeChat CDN.
-    #[deprecated(
-        since = "3.2.0",
-        note = "use `CdnClient::upload_async`; blocking APIs are removed in 4.0 (#701)"
-    )]
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn upload(&self, prepared: &PreparedUpload) -> Result<UploadedMedia> {
-        self.upload_with_progress(prepared, |_, _| Ok(()))
-    }
     /// Asynchronously upload one prepared in-memory media object to WeChat CDN
     /// using a pluggable [`HttpTransport`] and [`Clock`].
     pub async fn upload_async(
@@ -2007,25 +1573,6 @@ impl CdnClient {
     ) -> Result<UploadedMedia> {
         self.upload_with_progress_async(prepared, http, clock, |_, _| Ok(()))
             .await
-    }
-    /// Upload one prepared in-memory media object to WeChat CDN while reporting
-    /// cumulative encrypted bytes sent before each chunk.
-    #[deprecated(
-        since = "3.2.0",
-        note = "use `CdnClient::upload_with_progress_async`; blocking APIs are removed in 4.0 (#701)"
-    )]
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn upload_with_progress(
-        &self,
-        prepared: &PreparedUpload,
-        progress: impl FnMut(u64, Option<u64>) -> Result<()>,
-    ) -> Result<UploadedMedia> {
-        let mut session = self.session();
-        self.upload_with_transport(
-            UploadRef::Memory(prepared),
-            progress,
-            |path, fields, fence| session.post(path, fields, fence),
-        )
     }
     /// Asynchronously upload one prepared in-memory media object while
     /// reporting cumulative encrypted bytes sent before each chunk.
@@ -2040,25 +1587,6 @@ impl CdnClient {
         self.upload_with_transport_async(UploadRef::Memory(prepared), progress, &mut session)
             .await
     }
-    /// [`Self::upload_with_progress`] for an upload read from a file in steps.
-    /// The requests are the same as for the equivalent in-memory upload.
-    #[deprecated(
-        since = "3.2.0",
-        note = "use `CdnClient::upload_source_with_progress_async`; blocking APIs are removed in 4.0 (#701)"
-    )]
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn upload_file_with_progress(
-        &self,
-        prepared: &PreparedFileUpload,
-        progress: impl FnMut(u64, Option<u64>) -> Result<()>,
-    ) -> Result<UploadedMedia> {
-        let mut session = self.session();
-        self.upload_with_transport(
-            UploadRef::File(prepared),
-            progress,
-            |path, fields, fence| session.post(path, fields, fence),
-        )
-    }
     /// Asynchronously upload an object streamed from a [`PreparedAsyncUpload`]
     /// in steps without buffering the full ciphertext in memory.
     pub async fn upload_source_with_progress_async(
@@ -2071,41 +1599,6 @@ impl CdnClient {
         let mut session = self.async_session(http, clock);
         self.upload_with_transport_async(UploadRef::Async(prepared), progress, &mut session)
             .await
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    fn upload_with_transport(
-        &self,
-        prepared: UploadRef<'_>,
-        mut progress: impl FnMut(u64, Option<u64>) -> Result<()>,
-        mut post: impl FnMut(&str, &CdnFields, &mut dyn FnMut() -> Result<()>) -> Result<CdnFields>,
-    ) -> Result<UploadedMedia> {
-        prepared.validate()?;
-        let total = prepared.encrypted_len();
-        let path = legacy_upload_path(prepared.kind(), prepared.plaintext_bytes() as usize, total)?;
-        let mut file_id = None;
-        let mut chunks = prepared.chunks();
-        let mut sequence = 0u32;
-        while chunks.position() < total {
-            let start = chunks.position();
-            sequence += 1;
-            progress(start as u64, Some(total as u64))?;
-            let chunk = chunks.next(UPLOAD_CHUNK)?;
-            let end = start + chunk.len() - 1;
-            let mut fields = upload_fields(&self.config, prepared, sequence, start, &chunk)?;
-            fields.insert("filedata".into(), chunk.to_vec());
-            let reply = post(path, &fields, &mut || {
-                progress(start as u64, Some(total as u64))
-            })?;
-            validate_upload_reply(&reply, sequence, start, end, &mut file_id)?;
-            // The final correlated acknowledgement must reach the caller so it
-            // can save completion before applying cancellation/logout fences.
-            if end + 1 < total {
-                progress((end + 1) as u64, Some(total as u64))?;
-            }
-        }
-        let file_id =
-            file_id.ok_or_else(|| anyhow::anyhow!("CDN upload returned no file identifier"))?;
-        Ok(prepared.uploaded(file_id, None, None))
     }
     async fn upload_with_transport_async(
         &self,
@@ -3362,15 +2855,6 @@ fn uploaded_variant(
     }
 }
 impl CdnClient {
-    /// Upload an image's prepared copies (standard, thumbnail, and optional original).
-    #[deprecated(
-        since = "3.2.0",
-        note = "use `CdnClient::upload_image_async`; blocking APIs are removed in 4.0 (#701)"
-    )]
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn upload_image(&self, p: &PreparedImageUpload) -> Result<UploadedImage> {
-        self.upload_image_with_progress(p, |_, _| Ok(()))
-    }
     /// Asynchronously upload an image's prepared copies (original, standard,
     /// and thumbnail) using a pluggable [`HttpTransport`] and [`Clock`].
     pub async fn upload_image_async(
@@ -3381,23 +2865,6 @@ impl CdnClient {
     ) -> Result<UploadedImage> {
         self.upload_image_with_progress_async(p, http, clock, |_, _| Ok(()))
             .await
-    }
-    /// Upload an image's original, standard and thumbnail copies, reporting the encrypted bytes
-    /// of the original sent so far and their total before each request.
-    #[deprecated(
-        since = "3.2.0",
-        note = "use `CdnClient::upload_image_with_progress_async`; blocking APIs are removed in 4.0 (#701)"
-    )]
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn upload_image_with_progress(
-        &self,
-        p: &PreparedImageUpload,
-        progress: impl FnMut(u64, Option<u64>) -> Result<()>,
-    ) -> Result<UploadedImage> {
-        let mut session = self.session();
-        self.upload_image_with_checked_transport(p, progress, |path, fields, fence| {
-            session.post(path, fields, fence)
-        })
     }
     /// Asynchronously upload an image's original, standard, and thumbnail
     /// copies while reporting cumulative encrypted original bytes sent.
@@ -3445,68 +2912,6 @@ impl CdnClient {
             thumbnail: uploaded_variant(&p.original, &p.thumbnail, &id, MediaQuality::Thumbnail),
         })
     }
-    #[cfg(all(test, not(target_arch = "wasm32")))]
-    fn upload_image_with_transport(
-        &self,
-        p: &PreparedImageUpload,
-        progress: impl FnMut(u64, Option<u64>) -> Result<()>,
-        mut post: impl FnMut(&str, &CdnFields) -> Result<CdnFields>,
-    ) -> Result<UploadedImage> {
-        self.upload_image_with_checked_transport(p, progress, |path, fields, _| post(path, fields))
-    }
-    /// Upload the original in 64 KiB ranges like a video. The first request
-    /// also carries the standard and thumbnail copies and the image metadata,
-    /// so an original that fits one range is still a single request.
-    #[cfg(not(target_arch = "wasm32"))]
-    fn upload_image_with_checked_transport(
-        &self,
-        p: &PreparedImageUpload,
-        mut progress: impl FnMut(u64, Option<u64>) -> Result<()>,
-        mut post: impl FnMut(&str, &CdnFields, &mut dyn FnMut() -> Result<()>) -> Result<CdnFields>,
-    ) -> Result<UploadedImage> {
-        p.validate()?;
-        let original = UploadRef::Memory(&p.original);
-        let total = original.encrypted_len();
-        let mut file_id = None;
-        let mut chunks = original.chunks();
-        let mut sequence = 0u32;
-        while chunks.position() < total {
-            let start = chunks.position();
-            sequence += 1;
-            progress(start as u64, Some(total as u64))?;
-            let chunk = chunks.next(UPLOAD_CHUNK)?;
-            let end = start + chunk.len() - 1;
-            let f = image_upload_chunk_fields(&self.config, p, original, sequence, start, &chunk)?;
-            let reply = post("/uploadv3", &f, &mut || {
-                progress(start as u64, Some(total as u64))
-            })?;
-            validate_upload_reply(&reply, sequence, start, end, &mut file_id)?;
-            if end + 1 < total {
-                progress((end + 1) as u64, Some(total as u64))?;
-            }
-        }
-        let id =
-            file_id.ok_or_else(|| anyhow::anyhow!("Image upload returned no file identifier"))?;
-        Ok(UploadedImage {
-            original: Some(uploaded_primary(
-                &p.original,
-                &id,
-                Some(p.width),
-                Some(p.height),
-            )),
-            standard: uploaded_variant(&p.original, &p.standard, &id, MediaQuality::Standard),
-            thumbnail: uploaded_variant(&p.original, &p.thumbnail, &id, MediaQuality::Thumbnail),
-        })
-    }
-    /// Upload a video's prepared playback, thumbnail, and optional original copies.
-    #[deprecated(
-        since = "3.2.0",
-        note = "use `CdnClient::upload_video_async`; blocking APIs are removed in 4.0 (#701)"
-    )]
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn upload_video(&self, p: &PreparedVideoUpload) -> Result<UploadedVideo> {
-        self.upload_video_with_progress(p, |_, _| Ok(()))
-    }
     /// Asynchronously upload a video's prepared playback and thumbnail copies
     /// using a pluggable [`HttpTransport`] and [`Clock`].
     pub async fn upload_video_async(
@@ -3517,22 +2922,6 @@ impl CdnClient {
     ) -> Result<UploadedVideo> {
         self.upload_video_with_progress_async(p, http, clock, |_, _| Ok(()))
             .await
-    }
-    /// Upload a video's prepared copies while reporting cumulative encrypted bytes sent.
-    #[deprecated(
-        since = "3.2.0",
-        note = "use `CdnClient::upload_video_with_progress_async`; blocking APIs are removed in 4.0 (#701)"
-    )]
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn upload_video_with_progress(
-        &self,
-        p: &PreparedVideoUpload,
-        progress: impl FnMut(u64, Option<u64>) -> Result<()>,
-    ) -> Result<UploadedVideo> {
-        let mut session = self.session();
-        self.upload_video_with_transport(p, progress, |path, fields, fence| {
-            session.post(path, fields, fence)
-        })
     }
     /// Asynchronously upload a video's prepared copies while reporting
     /// cumulative encrypted bytes sent.
@@ -3563,43 +2952,6 @@ impl CdnClient {
                     progress(start as u64, Some(total as u64))
                 })
                 .await?;
-            validate_upload_reply(&reply, sequence, start, end, &mut file_id)?;
-            if end + 1 < total {
-                progress((end + 1) as u64, Some(total as u64))?;
-            }
-        }
-        let id =
-            file_id.ok_or_else(|| anyhow::anyhow!("Video upload returned no file identifier"))?;
-        Ok(UploadedVideo {
-            video: uploaded_primary(&p.video, &id, None, None),
-            thumbnail: uploaded_variant(&p.video, &p.thumbnail, &id, MediaQuality::Thumbnail),
-            original: None,
-        })
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    fn upload_video_with_transport(
-        &self,
-        p: &PreparedVideoUpload,
-        mut progress: impl FnMut(u64, Option<u64>) -> Result<()>,
-        mut post: impl FnMut(&str, &CdnFields, &mut dyn FnMut() -> Result<()>) -> Result<CdnFields>,
-    ) -> Result<UploadedVideo> {
-        validate_normal_video_upload(p)?;
-        let mut file_id = None;
-        let video = UploadRef::Memory(&p.video);
-        let total = video.encrypted_len();
-        let mut chunks = video.chunks();
-        let mut sequence = 0u32;
-        while chunks.position() < total {
-            let start = chunks.position();
-            sequence += 1;
-            progress(start as u64, Some(total as u64))?;
-            let chunk = chunks.next(UPLOAD_CHUNK)?;
-            let end = start + chunk.len() - 1;
-            let fields =
-                video_upload_chunk_fields(&self.config, p, video, sequence, start, &chunk)?;
-            let reply = post("/uploadv3", &fields, &mut || {
-                progress(start as u64, Some(total as u64))
-            })?;
             validate_upload_reply(&reply, sequence, start, end, &mut file_id)?;
             if end + 1 < total {
                 progress((end + 1) as u64, Some(total as u64))?;
@@ -3694,6 +3046,112 @@ mod tests {
             Duration::from_secs(25),
         )
         .unwrap()
+    }
+    /// Answers every CDN request with HTTP 200 and the fields `post` returns
+    /// for the request's path and fields. `post` is called once per request,
+    /// in the order the requests are sent; its error fails the request
+    /// without a retry.
+    pub(super) struct PostHttp<F>(std::sync::Mutex<F>);
+    impl<F> PostHttp<F>
+    where
+        F: FnMut(&str, &CdnFields) -> Result<CdnFields> + Send,
+    {
+        pub(super) fn new(post: F) -> Self {
+            Self(std::sync::Mutex::new(post))
+        }
+    }
+    impl<F> HttpTransport for PostHttp<F>
+    where
+        F: FnMut(&str, &CdnFields) -> Result<CdnFields> + Send,
+    {
+        fn send<'a>(
+            &'a self,
+            request: HttpRequest,
+        ) -> TransportFuture<'a, Result<crate::transport::HttpResponse>> {
+            let outcome = (|| {
+                let fields = unpack_cdn(&request.body)?;
+                let mut post = self.0.lock().unwrap();
+                let reply = post(request.url.path(), &fields)?;
+                Ok(crate::transport::HttpResponse {
+                    status: 200,
+                    headers: vec![],
+                    body: pack_cdn(&reply)?,
+                })
+            })();
+            Box::pin(async move { outcome })
+        }
+    }
+
+    /// Run a transfer to completion on the calling thread.
+    pub(super) fn block_on<T>(future: impl std::future::Future<Output = T>) -> T {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(future)
+    }
+
+    /// The transfers below, driven by a request handler instead of a network.
+    impl CdnClient {
+        fn download_with_transport(
+            &self,
+            descriptor: &MediaDescriptor,
+            progress: impl FnMut(u64, Option<u64>) -> Result<()>,
+            post: impl FnMut(&str, &CdnFields) -> Result<CdnFields> + Send,
+        ) -> Result<DownloadedMedia> {
+            let (http, clock) = (PostHttp::new(post), RecordingClock::new(1_700_000_000));
+            block_on(self.download_with_progress_async(descriptor, &http, &clock, progress))
+        }
+        fn download_storage_with_transport(
+            &self,
+            descriptor: &MediaDescriptor,
+            file_key: &str,
+            post: impl FnMut(&str, &CdnFields) -> Result<CdnFields> + Send,
+        ) -> Result<DownloadedMedia> {
+            let (http, clock) = (PostHttp::new(post), RecordingClock::new(1_700_000_000));
+            block_on(self.download_storage_with_progress_async(
+                descriptor,
+                file_key,
+                &http,
+                &clock,
+                |_, _| Ok(()),
+            ))
+        }
+        fn download_voice_with_transport(
+            &self,
+            descriptor: &VoiceCdnDescriptor,
+            progress: impl FnMut(u64, Option<u64>) -> Result<()>,
+            post: impl FnMut(&str, &CdnFields) -> Result<CdnFields> + Send,
+        ) -> Result<Vec<u8>> {
+            let (http, clock) = (PostHttp::new(post), RecordingClock::new(1_700_000_000));
+            block_on(self.download_voice_with_progress_async(descriptor, &http, &clock, progress))
+        }
+        fn upload_with_transport(
+            &self,
+            prepared: &PreparedUpload,
+            progress: impl FnMut(u64, Option<u64>) -> Result<()>,
+            post: impl FnMut(&str, &CdnFields) -> Result<CdnFields> + Send,
+        ) -> Result<UploadedMedia> {
+            let (http, clock) = (PostHttp::new(post), RecordingClock::new(1_700_000_000));
+            block_on(self.upload_with_progress_async(prepared, &http, &clock, progress))
+        }
+        fn upload_image_with_transport(
+            &self,
+            p: &PreparedImageUpload,
+            progress: impl FnMut(u64, Option<u64>) -> Result<()>,
+            post: impl FnMut(&str, &CdnFields) -> Result<CdnFields> + Send,
+        ) -> Result<UploadedImage> {
+            let (http, clock) = (PostHttp::new(post), RecordingClock::new(1_700_000_000));
+            block_on(self.upload_image_with_progress_async(p, &http, &clock, progress))
+        }
+        fn upload_video_with_transport(
+            &self,
+            p: &PreparedVideoUpload,
+            progress: impl FnMut(u64, Option<u64>) -> Result<()>,
+            post: impl FnMut(&str, &CdnFields) -> Result<CdnFields> + Send,
+        ) -> Result<UploadedVideo> {
+            let (http, clock) = (PostHttp::new(post), RecordingClock::new(1_700_000_000));
+            block_on(self.upload_video_with_progress_async(p, &http, &clock, progress))
+        }
     }
     fn download_fixture(size: usize, quality: MediaQuality) -> (MediaDescriptor, Vec<u8>, Vec<u8>) {
         let raw = vec![0x5a; size];
@@ -3852,14 +3310,14 @@ mod tests {
         assert_eq!(ciphertext.len(), 32 * 1024 * 1024 + 16);
         let stored = serde_json::to_vec(&descriptor).unwrap();
         let cold: MediaDescriptor = serde_json::from_slice(&stored).unwrap();
-        let events = std::cell::RefCell::new(Vec::new());
+        let events = std::sync::Mutex::new(Vec::new());
         let mut requests = 0;
         let mut previous = 0;
         let downloaded = client()
             .download_with_transport(
                 &cold,
                 |done, total| {
-                    events.borrow_mut().push("progress");
+                    events.lock().unwrap().push("progress");
                     assert!(done >= previous);
                     previous = done;
                     if let Some(total) = total {
@@ -3868,7 +3326,7 @@ mod tests {
                     Ok(())
                 },
                 |path, fields| {
-                    events.borrow_mut().push("request");
+                    events.lock().unwrap().push("request");
                     requests += 1;
                     assert_eq!(path, "/downloadbig");
                     assert_eq!(integer(fields, "filetype")?, 7);
@@ -3880,9 +3338,13 @@ mod tests {
             .unwrap();
         assert_eq!(requests, 65);
         assert_eq!(previous, ciphertext.len() as u64);
-        for chunk in events.borrow().chunks(3) {
-            assert_eq!(chunk, ["progress", "request", "progress"]);
-        }
+        // Progress is reported before every request and after every accepted
+        // range; later ranges are requested up to four at a time.
+        let events = events.into_inner().unwrap();
+        assert_eq!(events[..3], ["progress", "request", "progress"]);
+        let count = |name| events.iter().filter(|event| **event == name).count();
+        assert_eq!((count("request"), count("progress")), (65, 2 * 65));
+        assert_eq!(events.last(), Some(&"progress"));
         assert_eq!(downloaded.bytes, raw);
         assert_eq!(
             downloaded.md5,
@@ -4181,32 +3643,24 @@ mod tests {
     fn storage_download_uses_the_storage_route_and_fields() {
         let (descriptor, raw, ciphertext) = download_fixture(100_000, MediaQuality::File);
         let mut paths = vec![];
-        let mut bytes = vec![];
         let result = client()
-            .download_on_route(
-                &descriptor,
-                DownloadRoute::Storage("2_pack.fixture"),
-                |_, _| Ok(()),
-                |path, fields, _| {
-                    paths.push(path.to_string());
-                    assert_eq!(integer(fields, "filetype")?, 5);
-                    for (key, value) in [
-                        ("apptype", 10),
-                        ("isstorevideo", 0),
-                        ("nocheckaeskey", 1),
-                        ("enablehit", 1),
-                        ("existancecheck", 0),
-                    ] {
-                        assert_eq!(integer(fields, key)?, value, "{key}");
-                    }
-                    assert_eq!(fields["filekey"], b"2_pack.fixture");
-                    Ok(download_reply(fields, &descriptor, &ciphertext))
-                },
-                &mut bytes,
-            )
+            .download_storage_with_transport(&descriptor, "2_pack.fixture", |path, fields| {
+                paths.push(path.to_string());
+                assert_eq!(integer(fields, "filetype")?, 5);
+                for (key, value) in [
+                    ("apptype", 10),
+                    ("isstorevideo", 0),
+                    ("nocheckaeskey", 1),
+                    ("enablehit", 1),
+                    ("existancecheck", 0),
+                ] {
+                    assert_eq!(integer(fields, key)?, value, "{key}");
+                }
+                assert_eq!(fields["filekey"], b"2_pack.fixture");
+                Ok(download_reply(fields, &descriptor, &ciphertext))
+            })
             .unwrap();
-        assert_eq!(bytes, raw);
-        assert_eq!(result.byte_length, raw.len() as u64);
+        assert_eq!(result.bytes, raw);
         assert_eq!(result.sha256, hex::encode(sha256(&raw)));
         assert_eq!(paths, ["/downloadstorage", "/downloadstorage"]);
         // Ordinary downloads keep their route and send no storage fields.
@@ -4222,28 +3676,13 @@ mod tests {
             )
             .unwrap();
         // Storage keys must be usable and only whole-file descriptors qualify.
-        let unused = |_: &str,
-                      _: &CdnFields,
-                      _: &mut dyn FnMut() -> Result<()>|
-         -> Result<CdnFields> { unreachable!() };
+        let unused = |_: &str, _: &CdnFields| -> Result<CdnFields> { unreachable!() };
         assert!(client()
-            .download_on_route(
-                &descriptor,
-                DownloadRoute::Storage(""),
-                |_, _| Ok(()),
-                unused,
-                &mut vec![]
-            )
+            .download_storage_with_transport(&descriptor, "", unused)
             .is_err());
         let (video, _, _) = download_fixture(1000, MediaQuality::Video);
         assert!(client()
-            .download_on_route(
-                &video,
-                DownloadRoute::Storage("2_pack.fixture"),
-                |_, _| Ok(()),
-                unused,
-                &mut vec![]
-            )
+            .download_storage_with_transport(&video, "2_pack.fixture", unused)
             .is_err());
     }
     #[test]
@@ -4447,17 +3886,40 @@ mod tests {
                     }
                 )
                 .is_err());
-            assert!(client()
+            // The claimed size is over every limit but the video one, so only a video
+            // transfer goes on to ranges outside the fixture, which hold no bytes.
+            let (mut requests, mut outside) = (0, 0);
+            let error = client()
                 .download_with_transport(
                     &descriptor,
                     |_, _| Ok(()),
                     |_, fields| {
-                        let mut reply = download_reply(fields, &descriptor, &ciphertext);
+                        requests += 1;
+                        let start = integer(fields, "rangestart")?;
+                        let mut reply = if (start as usize) < ciphertext.len() {
+                            download_reply(fields, &descriptor, &ciphertext)
+                        } else {
+                            outside += 1;
+                            let mut reply = CdnFields::new();
+                            put(&mut reply, "seq", integer(fields, "seq")?);
+                            put(&mut reply, "retcode", 0);
+                            put(&mut reply, "rangestart", start);
+                            put(&mut reply, "rangeend", start - 1);
+                            reply.insert("filedata".into(), vec![]);
+                            reply
+                        };
                         put(&mut reply, "totalsize", MAX_CDN_TRANSFER_BYTES + 32);
                         Ok(reply)
-                    }
+                    },
                 )
-                .is_err());
+                .err()
+                .unwrap();
+            assert_eq!(error.to_string(), "Inconsistent CDN range response");
+            if quality == MediaQuality::Video {
+                assert!(requests > 2 && outside > 0, "{requests} {outside}");
+            } else {
+                assert_eq!((requests, outside), (1, 0), "{quality:?}");
+            }
         }
         assert!(unpack_cdn(&vec![0; MAX_CDN_BODY + 1]).is_err());
     }
@@ -4496,31 +3958,31 @@ mod tests {
             "filehelper",
         )
         .unwrap();
-        let cancelled = std::cell::Cell::new(false);
-        let calls = std::cell::Cell::new(0);
+        let cancelled = std::sync::atomic::AtomicBool::new(false);
+        let mut calls = 0;
         let upload = client()
             .upload_with_transport(
-                UploadRef::Memory(&prepared),
+                &prepared,
                 |_, _| {
-                    ensure!(!cancelled.get(), "cancelled");
+                    ensure!(!cancelled.load(Ordering::SeqCst), "cancelled");
                     Ok(())
                 },
-                |path, fields, _| {
+                |path, fields| {
                     assert_eq!(path, "/uploadv3");
-                    calls.set(calls.get() + 1);
+                    calls += 1;
                     let mut reply = CdnFields::new();
                     put(&mut reply, "retcode", 0);
                     for key in ["seq", "rangestart", "rangeend"] {
                         reply.insert(key.into(), fields[key].clone());
                     }
                     reply.insert("fileid".into(), b"synthetic-completed-object".to_vec());
-                    cancelled.set(true);
+                    cancelled.store(true, Ordering::SeqCst);
                     Ok(reply)
                 },
             )
             .unwrap();
-        assert!(cancelled.get());
-        assert_eq!(calls.get(), 1);
+        assert!(cancelled.load(Ordering::SeqCst));
+        assert_eq!(calls, 1);
         assert_eq!(upload.descriptor.file_id, "synthetic-completed-object");
     }
 
@@ -4539,15 +4001,15 @@ mod tests {
             "00112233445566778899aabbccddeeff",
         )
         .unwrap();
-        let cancelled = std::cell::Cell::new(false);
+        let cancelled = std::sync::atomic::AtomicBool::new(false);
         let uploaded = client()
             .upload_video_with_transport(
                 &p,
                 |_, _| {
-                    ensure!(!cancelled.get(), "cancelled");
+                    ensure!(!cancelled.load(Ordering::SeqCst), "cancelled");
                     Ok(())
                 },
-                |path, fields, _| {
+                |path, fields| {
                     assert_eq!(path, "/uploadv3");
                     assert!(fields.contains_key("thumbdata"));
                     assert_eq!(integer(fields, "filetype")?, 4);
@@ -4557,7 +4019,7 @@ mod tests {
                         reply.insert(key.into(), fields[key].clone());
                     }
                     reply.insert("fileid".into(), b"paired-object".to_vec());
-                    cancelled.set(true);
+                    cancelled.store(true, Ordering::SeqCst);
                     Ok(reply)
                 },
             )
@@ -4571,7 +4033,7 @@ mod tests {
             .upload_video_with_transport(
                 &altered,
                 |_, _| Ok(()),
-                |_, _, _| { panic!("Large normal video reached legacy transport") }
+                |_, _| { panic!("Large normal video reached legacy transport") }
             )
             .is_err());
     }
@@ -4774,7 +4236,7 @@ mod tests {
         .unwrap();
         assert_eq!((p.width, p.height), (4200, 64));
         let total = p.original.encrypted.len();
-        let requests = std::cell::RefCell::new(vec![]);
+        let mut requests = vec![];
         let reported = std::cell::RefCell::new(vec![]);
         let uploaded = client()
             .upload_image_with_transport(
@@ -4798,7 +4260,7 @@ mod tests {
                         assert_eq!(fields.contains_key(key), first, "{key}");
                     }
                     assert_eq!(integer(fields, "hasthumb")?, i64::from(first));
-                    requests.borrow_mut().push((start, end));
+                    requests.push((start, end));
                     let mut reply = CdnFields::new();
                     put(&mut reply, "retcode", 0);
                     for key in ["seq", "rangestart", "rangeend"] {
@@ -4809,7 +4271,6 @@ mod tests {
                 },
             )
             .unwrap();
-        let requests = requests.into_inner();
         assert_eq!(requests.len(), total.div_ceil(UPLOAD_CHUNK));
         assert_eq!(requests[0], (0, UPLOAD_CHUNK - 1));
         assert!(requests.windows(2).all(|pair| pair[0].1 + 1 == pair[1].0));
@@ -5284,11 +4745,13 @@ mod tests {
             "service",
         ] {
             let mut calls = 0;
+            let mut starts = vec![];
             let result = client().download_with_transport(
                 &descriptor,
                 |_, _| Ok(()),
                 |_, fields| {
                     calls += 1;
+                    starts.push(integer(fields, "rangestart")?);
                     let mut reply =
                         selected_video_reply(fields, &descriptor, &encrypted, &raw, 999);
                     if calls == 2 {
@@ -5321,7 +4784,16 @@ mod tests {
                     .downcast_ref::<ServiceRejected>()
                     .is_some());
             }
-            assert_eq!(calls, 2, "retried changed {fault}");
+            // Up to four later ranges are requested together; none is repeated.
+            assert!(
+                (2..=1 + CDN_DOWNLOAD_CONCURRENCY).contains(&starts.len()),
+                "requested {} ranges after changed {fault}",
+                starts.len()
+            );
+            assert!(
+                starts.windows(2).all(|pair| pair[0] < pair[1]),
+                "retried changed {fault}"
+            );
         }
     }
 
@@ -5466,198 +4938,6 @@ mod tests {
             .is_err());
     }
 
-    pub(super) const ZERO_BACKOFFS: [Duration; 4] = [Duration::ZERO; 4];
-    pub(super) const FAST_RETRY_POLICY: RetryPolicy = RetryPolicy {
-        backoffs: &ZERO_BACKOFFS,
-        sleep_slice: Duration::from_millis(5),
-    };
-
-    pub(super) enum MockCdnAction {
-        Ok {
-            reply: CdnFields,
-            close: bool,
-        },
-        Status(u16),
-        DropBeforeResponse,
-        TruncateMidBody,
-        /// HTTP 200 with this exact body, keeping the connection open.
-        Raw(Vec<u8>),
-    }
-
-    pub(super) struct MockCdnServer {
-        pub(super) addr: SocketAddr,
-        connections: std::sync::Arc<AtomicUsize>,
-        requests: std::sync::Arc<AtomicUsize>,
-        saw_connection_close: std::sync::Arc<std::sync::atomic::AtomicBool>,
-        stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
-        handle: Option<std::thread::JoinHandle<()>>,
-    }
-
-    impl MockCdnServer {
-        pub(super) fn start<F>(handler: F) -> Self
-        where
-            F: Fn(usize, &str, &CdnFields) -> MockCdnAction + Send + Sync + 'static,
-        {
-            use std::io::{BufRead, BufReader, Write};
-            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            let addr = listener.local_addr().unwrap();
-            listener.set_nonblocking(true).unwrap();
-            let connections = std::sync::Arc::new(AtomicUsize::new(0));
-            let requests = std::sync::Arc::new(AtomicUsize::new(0));
-            let saw_connection_close =
-                std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-            let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-            let handler = std::sync::Arc::new(handler);
-
-            let c_conn = connections.clone();
-            let c_req = requests.clone();
-            let c_close = saw_connection_close.clone();
-            let c_stop = stop.clone();
-
-            let handle = std::thread::spawn(move || {
-                while !c_stop.load(Ordering::Relaxed) {
-                    let stream = match listener.accept() {
-                        Ok((stream, _)) => stream,
-                        Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
-                            std::thread::sleep(Duration::from_millis(2));
-                            continue;
-                        }
-                        Err(_) => break,
-                    };
-                    // macOS and Windows inherit non-blocking mode from the listening socket.
-                    stream.set_nonblocking(false).unwrap();
-                    c_conn.fetch_add(1, Ordering::SeqCst);
-                    let req_counter = c_req.clone();
-                    let close_flag = c_close.clone();
-                    let stop_flag = c_stop.clone();
-                    let handler = handler.clone();
-                    std::thread::spawn(move || {
-                        let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-                        let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
-                        let mut writer = stream.try_clone().unwrap();
-                        let mut reader = BufReader::new(stream);
-                        while !stop_flag.load(Ordering::Relaxed) {
-                            let mut request_line = String::new();
-                            match reader.read_line(&mut request_line) {
-                                Ok(0) | Err(_) => break,
-                                Ok(_) => {}
-                            }
-                            let path = request_line
-                                .split_whitespace()
-                                .nth(1)
-                                .unwrap_or("")
-                                .to_string();
-                            let mut content_length = 0usize;
-                            loop {
-                                let mut line = String::new();
-                                match reader.read_line(&mut line) {
-                                    Ok(0) | Err(_) => return,
-                                    Ok(_) => {}
-                                }
-                                let trimmed = line.trim();
-                                if trimmed.is_empty() {
-                                    break;
-                                }
-                                if let Some((k, v)) = trimmed.split_once(':') {
-                                    if k.eq_ignore_ascii_case("content-length") {
-                                        content_length = v.trim().parse().unwrap_or(0);
-                                    } else if k.eq_ignore_ascii_case("connection")
-                                        && v.trim().eq_ignore_ascii_case("close")
-                                    {
-                                        close_flag.store(true, Ordering::SeqCst);
-                                    }
-                                }
-                            }
-                            let mut body = vec![0u8; content_length];
-                            if reader.read_exact(&mut body).is_err() {
-                                break;
-                            }
-                            let fields = unpack_cdn(&body).unwrap();
-                            let req_num = req_counter.fetch_add(1, Ordering::SeqCst) + 1;
-                            match handler(req_num, &path, &fields) {
-                                MockCdnAction::Ok { reply, close } => {
-                                    let payload = pack_cdn(&reply).unwrap();
-                                    let conn = if close { "close" } else { "keep-alive" };
-                                    let header = format!(
-                                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: {conn}\r\n\r\n",
-                                        payload.len()
-                                    );
-                                    if writer.write_all(header.as_bytes()).is_err()
-                                        || writer.write_all(&payload).is_err()
-                                        || writer.flush().is_err()
-                                    {
-                                        break;
-                                    }
-                                    if close {
-                                        break;
-                                    }
-                                }
-                                MockCdnAction::Status(code) => {
-                                    let header = format!(
-                                        "HTTP/1.1 {code} Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                                    );
-                                    let _ = writer.write_all(header.as_bytes());
-                                    let _ = writer.flush();
-                                    break;
-                                }
-                                MockCdnAction::DropBeforeResponse => {
-                                    let _ = writer.shutdown(std::net::Shutdown::Both);
-                                    break;
-                                }
-                                MockCdnAction::Raw(payload) => {
-                                    let header = format!(
-                                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n",
-                                        payload.len()
-                                    );
-                                    if writer.write_all(header.as_bytes()).is_err()
-                                        || writer.write_all(&payload).is_err()
-                                        || writer.flush().is_err()
-                                    {
-                                        break;
-                                    }
-                                }
-                                MockCdnAction::TruncateMidBody => {
-                                    let header =
-                                        "HTTP/1.1 200 OK\r\nContent-Length: 500\r\nConnection: close\r\n\r\npartial";
-                                    let _ = writer.write_all(header.as_bytes());
-                                    let _ = writer.flush();
-                                    let _ = writer.shutdown(std::net::Shutdown::Both);
-                                    break;
-                                }
-                            }
-                        }
-                    });
-                }
-            });
-
-            Self {
-                addr,
-                connections,
-                requests,
-                saw_connection_close,
-                stop,
-                handle: Some(handle),
-            }
-        }
-
-        pub(super) fn connections(&self) -> usize {
-            self.connections.load(Ordering::SeqCst)
-        }
-
-        pub(super) fn requests(&self) -> usize {
-            self.requests.load(Ordering::SeqCst)
-        }
-    }
-
-    impl Drop for MockCdnServer {
-        fn drop(&mut self) {
-            self.stop.store(true, Ordering::SeqCst);
-            if let Some(handle) = self.handle.take() {
-                let _ = handle.join();
-            }
-        }
-    }
-
     fn upload_ok_reply(fields: &CdnFields, file_id: &str) -> CdnFields {
         let mut reply = CdnFields::new();
         put(&mut reply, "retcode", 0);
@@ -5695,276 +4975,204 @@ mod tests {
         (prepared, raw)
     }
 
-    #[test]
-    fn cdn_upload_reuses_single_keepalive_connection_across_chunks() {
-        let (prepared, raw) = multi_chunk_file_fixture(4);
-        let total = prepared.encrypted.len();
-        let received = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let store = received.clone();
-        let server = MockCdnServer::start(move |_req, path, fields| {
-            assert_eq!(path, "/uploadv3");
-            record_chunk(&store, total, fields);
-            MockCdnAction::Ok {
-                reply: upload_ok_reply(fields, "keepalive-file-id"),
-                close: false,
-            }
-        });
-        let cdn = client();
-        let mut session = CdnSession::new(&cdn, vec![server.addr], FAST_RETRY_POLICY);
-        let uploaded = cdn
-            .upload_with_transport(
-                UploadRef::Memory(&prepared),
-                |_, _| Ok(()),
-                |path, fields, fence| session.post(path, fields, fence),
-            )
-            .unwrap();
-        assert_eq!(uploaded.descriptor.file_id, "keepalive-file-id");
-        assert_eq!(server.requests(), total.div_ceil(UPLOAD_CHUNK));
-        assert_eq!(
-            server.connections(),
-            1,
-            "expected one keep-alive TCP connection"
-        );
-        assert!(!server.saw_connection_close.load(Ordering::SeqCst));
-        let decrypted = decrypt_cdn(&received.lock().unwrap(), &prepared.aes_key).unwrap();
-        assert_eq!(decrypted, raw);
+    fn ok_response(reply: &CdnFields) -> Result<crate::transport::HttpResponse> {
+        Ok(crate::transport::HttpResponse {
+            status: 200,
+            headers: vec![],
+            body: pack_cdn(reply)?,
+        })
     }
 
-    #[test]
-    fn cdn_upload_handles_server_connection_close_cleanly() {
-        let (prepared, raw) = multi_chunk_file_fixture(3);
-        let total = prepared.encrypted.len();
-        let received = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let store = received.clone();
-        let server = MockCdnServer::start(move |_req, _path, fields| {
-            record_chunk(&store, total, fields);
-            MockCdnAction::Ok {
-                reply: upload_ok_reply(fields, "close-header-file-id"),
-                close: true,
-            }
-        });
-        let cdn = client();
-        let mut session = CdnSession::new(&cdn, vec![server.addr], FAST_RETRY_POLICY);
-        let uploaded = cdn
-            .upload_with_transport(
-                UploadRef::Memory(&prepared),
-                |_, _| Ok(()),
-                |path, fields, fence| session.post(path, fields, fence),
-            )
-            .unwrap();
-        assert_eq!(uploaded.descriptor.file_id, "close-header-file-id");
-        assert_eq!(server.requests(), total.div_ceil(UPLOAD_CHUNK));
-        let decrypted = decrypt_cdn(&received.lock().unwrap(), &prepared.aes_key).unwrap();
-        assert_eq!(decrypted, raw);
+    fn status_response(status: u16) -> Result<crate::transport::HttpResponse> {
+        Ok(crate::transport::HttpResponse {
+            status,
+            headers: vec![],
+            body: vec![],
+        })
     }
 
-    #[test]
-    fn cdn_upload_retries_tcp_drop_mid_body_eof_and_transient_http_errors() {
+    /// A client with two CDN addresses, `1.1.1.1` then `8.8.8.8`.
+    fn two_address_client() -> CdnClient {
+        let mut config = client().config.clone();
+        config.server_ips = vec![Ipv4Addr::new(1, 1, 1, 1), Ipv4Addr::new(8, 8, 8, 8)];
+        CdnClient::new(config, Duration::from_secs(25)).unwrap()
+    }
+
+    fn requests_to(hosts: &std::sync::Mutex<Vec<String>>, host: &str) -> usize {
+        hosts
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|seen| *seen == host)
+            .count()
+    }
+
+    #[tokio::test]
+    async fn async_cdn_upload_retries_connection_failures_and_transient_http_errors() {
         let (prepared, raw) = multi_chunk_file_fixture(4);
         let total = prepared.encrypted.len();
-        let received = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let store = received.clone();
-        let seq_attempts =
-            std::sync::Arc::new(std::sync::Mutex::new(std::collections::BTreeMap::<
-                i64,
-                usize,
-            >::new()));
-        let attempts_map = seq_attempts.clone();
-        let server = MockCdnServer::start(move |_req, _path, fields| {
-            let seq = integer(fields, "seq").unwrap();
+        let received = std::sync::Mutex::new(Vec::new());
+        let attempts = std::sync::Mutex::new(BTreeMap::<i64, usize>::new());
+        let requests = AtomicUsize::new(0);
+        let http = FnHttp(|req: HttpRequest| {
+            requests.fetch_add(1, Ordering::AcqRel);
+            let fields = unpack_cdn(&req.body)?;
+            let seq = integer(&fields, "seq")?;
             let attempt = {
-                let mut map = attempts_map.lock().unwrap();
-                let entry = map.entry(seq).or_insert(0);
+                let mut attempts = attempts.lock().unwrap();
+                let entry = attempts.entry(seq).or_insert(0);
                 *entry += 1;
                 *entry
             };
             match (seq, attempt) {
-                (2, 1) => MockCdnAction::DropBeforeResponse,
-                (3, 1) => MockCdnAction::TruncateMidBody,
-                (4, 1) => MockCdnAction::Status(503),
-                (4, 2) => MockCdnAction::Status(429),
-                (5, 1) => MockCdnAction::Status(408),
+                (2, 1) => Err(TransportError::Disconnected.into()),
+                (3, 1) => Err(TransportError::Interrupted.into()),
+                (4, 1) => status_response(503),
+                (4, 2) => status_response(429),
+                (5, 1) => status_response(408),
                 _ => {
-                    record_chunk(&store, total, fields);
-                    MockCdnAction::Ok {
-                        reply: upload_ok_reply(fields, "retried-file-id"),
-                        close: false,
-                    }
+                    record_chunk(&received, total, &fields);
+                    ok_response(&upload_ok_reply(&fields, "retried-file-id"))
                 }
             }
         });
-        let cdn = client();
-        let mut session = CdnSession::new(&cdn, vec![server.addr], FAST_RETRY_POLICY);
-        let uploaded = cdn
-            .upload_with_transport(
-                UploadRef::Memory(&prepared),
-                |_, _| Ok(()),
-                |path, fields, fence| session.post(path, fields, fence),
-            )
+        let clock = RecordingClock::new(1_700_000_000);
+        let uploaded = client()
+            .upload_async(&prepared, &http, &clock)
+            .await
             .unwrap();
         assert_eq!(uploaded.descriptor.file_id, "retried-file-id");
-        assert_eq!(server.requests(), total.div_ceil(UPLOAD_CHUNK) + 5);
-        assert!(
-            server.connections() >= 5,
-            "expected fresh connections after failures"
-        );
-        let decrypted = decrypt_cdn(&received.lock().unwrap(), &prepared.aes_key).unwrap();
-        assert_eq!(decrypted, raw);
-    }
-
-    #[test]
-    fn cdn_fails_over_across_ips_and_remembers_healthy_endpoint() {
-        let (prepared, raw) = multi_chunk_file_fixture(3);
-        let total = prepared.encrypted.len();
-        let received = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let store = received.clone();
-
-        // Endpoint 0 always fails with 503; endpoint 1 serves uploads and downloads cleanly.
-        let dead = MockCdnServer::start(|_, _, _| MockCdnAction::Status(503));
-        let ciphertext = prepared.encrypted.clone();
-        let raw_len = raw.len() as u64;
-        let healthy = MockCdnServer::start(move |_req, path, fields| {
-            if path == "/uploadv3" {
-                record_chunk(&store, total, fields);
-                MockCdnAction::Ok {
-                    reply: upload_ok_reply(fields, "failover-file-id"),
-                    close: false,
-                }
-            } else {
-                let descriptor = MediaDescriptor {
-                    file_id: "failover-file-id".into(),
-                    aes_key: vec![0x42; 16],
-                    quality: MediaQuality::File,
-                    expected_bytes: Some(raw_len),
-                    expected_md5: None,
-                    strict_size: true,
-                    expires_at: None,
-                };
-                MockCdnAction::Ok {
-                    reply: download_reply(fields, &descriptor, &ciphertext),
-                    close: false,
-                }
-            }
-        });
-
-        let cdn = client();
-        let endpoints = vec![dead.addr, healthy.addr];
-        let mut upload_session = CdnSession::new(&cdn, endpoints.clone(), FAST_RETRY_POLICY);
-        let uploaded = cdn
-            .upload_with_transport(
-                UploadRef::Memory(&prepared),
-                |_, _| Ok(()),
-                |path, fields, fence| upload_session.post(path, fields, fence),
-            )
-            .unwrap();
-        assert_eq!(uploaded.descriptor.file_id, "failover-file-id");
-        assert_eq!(dead.requests(), 1, "dead IP should only be tried once");
-        assert_eq!(healthy.requests(), total.div_ceil(UPLOAD_CHUNK));
-        assert_eq!(healthy.connections(), 1);
-
-        // Next session on the same CdnClient starts directly on endpoint 1 (readback).
-        let mut readback_session = CdnSession::new(&cdn, endpoints, FAST_RETRY_POLICY);
-        let mut sink = Vec::new();
-        let receipt = cdn
-            .download_on_route(
-                &uploaded.descriptor,
-                DownloadRoute::Standard,
-                |_, _| Ok(()),
-                |path, fields, fence| readback_session.post(path, fields, fence),
-                &mut sink,
-            )
-            .unwrap();
         assert_eq!(
-            dead.requests(),
-            1,
-            "readback should stay on preferred healthy IP"
+            requests.load(Ordering::Acquire),
+            total.div_ceil(UPLOAD_CHUNK) + 5
         );
-        assert_eq!(receipt.sha256, prepared.sha256);
-        assert_eq!(sink, raw);
-    }
-
-    #[test]
-    fn cdn_mid_upload_drop_retries_same_ip_once_then_fails_over() {
-        let (prepared, raw) = multi_chunk_file_fixture(3);
-        let total = prepared.encrypted.len();
-        let received = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let store0 = received.clone();
-        let store1 = received.clone();
-
-        // Endpoint 0 succeeds on chunks 1..2, then always drops on chunk 3+.
-        let ep0 = MockCdnServer::start(move |_req, _path, fields| {
-            let seq = integer(fields, "seq").unwrap();
-            if seq <= 2 {
-                record_chunk(&store0, total, fields);
-                MockCdnAction::Ok {
-                    reply: upload_ok_reply(fields, "affinity-file-id"),
-                    close: false,
-                }
-            } else {
-                MockCdnAction::DropBeforeResponse
-            }
-        });
-        let ep1 = MockCdnServer::start(move |_req, _path, fields| {
-            record_chunk(&store1, total, fields);
-            MockCdnAction::Ok {
-                reply: upload_ok_reply(fields, "affinity-file-id"),
-                close: false,
-            }
-        });
-
-        let cdn = client();
-        let mut session = CdnSession::new(&cdn, vec![ep0.addr, ep1.addr], FAST_RETRY_POLICY);
-        let uploaded = cdn
-            .upload_with_transport(
-                UploadRef::Memory(&prepared),
-                |_, _| Ok(()),
-                |path, fields, fence| session.post(path, fields, fence),
-            )
-            .unwrap();
-        assert_eq!(uploaded.descriptor.file_id, "affinity-file-id");
-        // Chunks 1 & 2 succeeded on ep0 (2), chunk 3 attempted twice on ep0 (initial + 1 fresh retry = 4).
-        assert_eq!(ep0.requests(), 4);
-        // Chunks 3 & 4 succeeded on ep1 without going back to ep0.
-        assert_eq!(ep1.requests(), total.div_ceil(UPLOAD_CHUNK) - 2);
         let decrypted = decrypt_cdn(&received.lock().unwrap(), &prepared.aes_key).unwrap();
         assert_eq!(decrypted, raw);
     }
 
-    #[test]
-    fn cdn_does_not_retry_non_retryable_http_4xx_or_service_rejection() {
+    #[tokio::test]
+    async fn async_cdn_upload_fails_over_and_later_transfers_start_on_the_healthy_address() {
+        let cdn = two_address_client();
+        let (prepared, raw) = multi_chunk_file_fixture(3);
+        let total = prepared.encrypted.len();
+        let received = std::sync::Mutex::new(Vec::new());
+        let hosts = std::sync::Mutex::new(Vec::new());
+        // The first address always answers 503; the second serves the upload
+        // and its readback.
+        let http = FnHttp(|req: HttpRequest| {
+            let host = req.url.host_str().unwrap().to_owned();
+            hosts.lock().unwrap().push(host.clone());
+            if host == "1.1.1.1" {
+                return status_response(503);
+            }
+            let fields = unpack_cdn(&req.body)?;
+            if req.url.path() == "/uploadv3" {
+                record_chunk(&received, total, &fields);
+                return ok_response(&upload_ok_reply(&fields, "failover-file-id"));
+            }
+            let descriptor = MediaDescriptor {
+                file_id: "failover-file-id".into(),
+                aes_key: vec![0x42; 16],
+                quality: MediaQuality::File,
+                expected_bytes: Some(raw.len() as u64),
+                expected_md5: None,
+                strict_size: true,
+                expires_at: None,
+            };
+            ok_response(&download_reply(&fields, &descriptor, &prepared.encrypted))
+        });
+        let clock = RecordingClock::new(1_700_000_000);
+        let uploaded = cdn.upload_async(&prepared, &http, &clock).await.unwrap();
+        assert_eq!(uploaded.descriptor.file_id, "failover-file-id");
+        assert_eq!(
+            requests_to(&hosts, "1.1.1.1"),
+            1,
+            "the failing address is tried once"
+        );
+        assert_eq!(requests_to(&hosts, "8.8.8.8"), total.div_ceil(UPLOAD_CHUNK));
+        let decrypted = decrypt_cdn(&received.lock().unwrap(), &prepared.aes_key).unwrap();
+        assert_eq!(decrypted, raw);
+
+        // The next transfer on the same client starts on the address that worked.
+        let downloaded = cdn
+            .download_async(&uploaded.descriptor, &http, &clock)
+            .await
+            .unwrap();
+        assert_eq!(downloaded.bytes, raw);
+        assert_eq!(downloaded.sha256, prepared.sha256);
+        assert_eq!(
+            requests_to(&hosts, "1.1.1.1"),
+            1,
+            "the readback stays on the healthy address"
+        );
+    }
+
+    #[tokio::test]
+    async fn async_cdn_mid_upload_interruption_retries_the_address_once_then_fails_over() {
+        let cdn = two_address_client();
+        let (prepared, raw) = multi_chunk_file_fixture(3);
+        let total = prepared.encrypted.len();
+        let received = std::sync::Mutex::new(Vec::new());
+        let hosts = std::sync::Mutex::new(Vec::new());
+        // The first address accepts chunks 1 and 2, then drops every reply.
+        let http = FnHttp(|req: HttpRequest| {
+            let host = req.url.host_str().unwrap().to_owned();
+            hosts.lock().unwrap().push(host.clone());
+            let fields = unpack_cdn(&req.body)?;
+            if host == "1.1.1.1" && integer(&fields, "seq")? > 2 {
+                return Err(TransportError::Interrupted.into());
+            }
+            record_chunk(&received, total, &fields);
+            ok_response(&upload_ok_reply(&fields, "affinity-file-id"))
+        });
+        let clock = RecordingClock::new(1_700_000_000);
+        let uploaded = cdn.upload_async(&prepared, &http, &clock).await.unwrap();
+        assert_eq!(uploaded.descriptor.file_id, "affinity-file-id");
+        // Chunks 1 and 2, then chunk 3 and its one retry on the same address.
+        assert_eq!(requests_to(&hosts, "1.1.1.1"), 4);
+        // Chunk 3 and the rest on the second address, without going back.
+        assert_eq!(
+            requests_to(&hosts, "8.8.8.8"),
+            total.div_ceil(UPLOAD_CHUNK) - 2
+        );
+        let decrypted = decrypt_cdn(&received.lock().unwrap(), &prepared.aes_key).unwrap();
+        assert_eq!(decrypted, raw);
+    }
+
+    #[tokio::test]
+    async fn async_cdn_upload_does_not_retry_http_4xx_or_a_service_rejection() {
         let (prepared, _) = multi_chunk_file_fixture(1);
+        let clock = RecordingClock::new(1_700_000_000);
         for status in [400u16, 401, 403, 404] {
-            let server = MockCdnServer::start(move |_, _, _| MockCdnAction::Status(status));
-            let cdn = client();
-            let mut session = CdnSession::new(&cdn, vec![server.addr], FAST_RETRY_POLICY);
-            let error = cdn
-                .upload_with_transport(
-                    UploadRef::Memory(&prepared),
-                    |_, _| Ok(()),
-                    |path, fields, fence| session.post(path, fields, fence),
-                )
+            let requests = AtomicUsize::new(0);
+            let http = FnHttp(|_: HttpRequest| {
+                requests.fetch_add(1, Ordering::AcqRel);
+                status_response(status)
+            });
+            let error = client()
+                .upload_async(&prepared, &http, &clock)
+                .await
                 .err()
                 .unwrap();
             assert_eq!(error.to_string(), format!("CDN HTTP status {status}"));
-            assert_eq!(server.requests(), 1, "HTTP {status} must not retry");
+            assert_eq!(
+                requests.load(Ordering::Acquire),
+                1,
+                "HTTP {status} must not retry"
+            );
         }
-        let rejected_server = MockCdnServer::start(|_, _, fields| {
+        let requests = AtomicUsize::new(0);
+        let http = FnHttp(|req: HttpRequest| {
+            requests.fetch_add(1, Ordering::AcqRel);
+            let fields = unpack_cdn(&req.body)?;
             let mut reply = CdnFields::new();
             put(&mut reply, "retcode", -1);
             reply.insert("seq".into(), fields["seq"].clone());
-            MockCdnAction::Ok {
-                reply,
-                close: false,
-            }
+            ok_response(&reply)
         });
-        let cdn = client();
-        let mut session = CdnSession::new(&cdn, vec![rejected_server.addr], FAST_RETRY_POLICY);
-        let error = cdn
-            .upload_with_transport(
-                UploadRef::Memory(&prepared),
-                |_, _| Ok(()),
-                |path, fields, fence| session.post(path, fields, fence),
-            )
+        let error = client()
+            .upload_async(&prepared, &http, &clock)
+            .await
             .err()
             .unwrap();
         assert_eq!(
@@ -5972,87 +5180,52 @@ mod tests {
             Some(&ServiceRejected::new(Service::CdnUpload, -1))
         );
         assert_eq!(
-            rejected_server.requests(),
+            requests.load(Ordering::Acquire),
             1,
-            "ServiceRejected must not retry"
+            "a service rejection must not retry"
         );
     }
 
-    #[test]
-    fn cdn_retry_aborts_immediately_when_fence_cancels() {
-        const LONG_BACKOFFS: [Duration; 2] = [Duration::from_secs(5), Duration::from_secs(5)];
-        const LONG_POLICY: RetryPolicy = RetryPolicy {
-            backoffs: &LONG_BACKOFFS,
-            sleep_slice: Duration::from_millis(10),
-        };
+    #[tokio::test]
+    async fn async_cdn_upload_retry_stops_when_the_fence_cancels() {
         let (prepared, _) = multi_chunk_file_fixture(2);
-        let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let trigger = cancelled.clone();
-        let server = MockCdnServer::start(move |_req, _path, fields| {
-            let seq = integer(fields, "seq").unwrap();
-            if seq == 1 {
-                MockCdnAction::Ok {
-                    reply: upload_ok_reply(fields, "cancel-file-id"),
-                    close: false,
-                }
-            } else {
-                // Cancel arrives while chunk 2 drops; retry must stop without resending.
-                trigger.store(true, Ordering::SeqCst);
-                MockCdnAction::DropBeforeResponse
+        let cancelled = std::sync::atomic::AtomicBool::new(false);
+        let requests = AtomicUsize::new(0);
+        let http = FnHttp(|req: HttpRequest| {
+            requests.fetch_add(1, Ordering::AcqRel);
+            let fields = unpack_cdn(&req.body)?;
+            if integer(&fields, "seq")? == 1 {
+                return ok_response(&upload_ok_reply(&fields, "cancel-file-id"));
             }
+            // The cancellation arrives while chunk 2 fails.
+            cancelled.store(true, Ordering::Release);
+            Err(TransportError::Interrupted.into())
         });
-        let cdn = client();
-        let mut session = CdnSession::new(&cdn, vec![server.addr], LONG_POLICY);
-        let started = Instant::now();
-        let error = cdn
-            .upload_with_transport(
-                UploadRef::Memory(&prepared),
-                |_, _| {
-                    ensure!(!cancelled.load(Ordering::SeqCst), "media_cancelled");
-                    Ok(())
-                },
-                |path, fields, fence| session.post(path, fields, fence),
-            )
+        let clock = RecordingClock::new(1_700_000_000);
+        let error = client()
+            .upload_with_progress_async(&prepared, &http, &clock, |_, _| {
+                ensure!(!cancelled.load(Ordering::Acquire), "media_cancelled");
+                Ok(())
+            })
+            .await
             .err()
             .unwrap();
         assert_eq!(error.to_string(), "media_cancelled");
         assert_eq!(
-            server.requests(),
+            requests.load(Ordering::Acquire),
             2,
-            "must not retry chunk 2 after fence triggers"
-        );
-        assert!(
-            started.elapsed() < Duration::from_secs(1),
-            "cancellation must not wait for retry backoff"
+            "chunk 2 must not be resent after the fence triggers"
         );
     }
 
-    #[test]
-    fn cdn_exhausted_retries_preserve_transport_error_code() {
-        let (prepared, _) = multi_chunk_file_fixture(1);
-        let server = MockCdnServer::start(|_, _, _| MockCdnAction::Status(503));
-        let cdn = client();
-        let mut session = CdnSession::new(&cdn, vec![server.addr], FAST_RETRY_POLICY);
-        let error = cdn
-            .upload_with_transport(
-                UploadRef::Memory(&prepared),
-                |_, _| Ok(()),
-                |path, fields, fence| session.post(path, fields, fence),
-            )
-            .err()
-            .unwrap();
-        assert_eq!(error.to_string(), "CDN HTTP status 503");
-        assert_eq!(server.requests(), ZERO_BACKOFFS.len() + 1);
-    }
-
-    #[test]
-    fn cdn_file_backed_streaming_upload_recovers_from_mid_stream_drop() {
+    #[tokio::test]
+    async fn async_cdn_file_backed_upload_recovers_from_an_interrupted_chunk() {
         let (memory, raw) = multi_chunk_file_fixture(4);
         let total = memory.encrypted.len();
         let dir = wechat_platform::private_tempdir("wechat-cdn-file-retry-").unwrap();
         let file_path = dir.path().join("source.bin");
         std::fs::write(&file_path, &raw).unwrap();
-        let prepared = PreparedFileUpload::new(
+        let prepared = PreparedAsyncUpload::from_file(
             std::fs::File::open(&file_path).unwrap(),
             raw.len() as u64,
             &memory.md5,
@@ -6064,85 +5237,32 @@ mod tests {
             &memory.file_key,
         )
         .unwrap();
-        let received = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let store = received.clone();
-        let dropped = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let drop_once = dropped.clone();
-        let server = MockCdnServer::start(move |_req, path, fields| {
-            assert_eq!(path, "/uploadv3");
-            let seq = integer(fields, "seq").unwrap();
-            if seq == 3 && !drop_once.swap(true, Ordering::SeqCst) {
-                return MockCdnAction::DropBeforeResponse;
+        let received = std::sync::Mutex::new(Vec::new());
+        let interrupted = std::sync::atomic::AtomicBool::new(false);
+        let requests = AtomicUsize::new(0);
+        let http = FnHttp(|req: HttpRequest| {
+            assert_eq!(req.url.path(), "/uploadv3");
+            requests.fetch_add(1, Ordering::AcqRel);
+            let fields = unpack_cdn(&req.body)?;
+            if integer(&fields, "seq")? == 3 && !interrupted.swap(true, Ordering::AcqRel) {
+                return Err(TransportError::Interrupted.into());
             }
-            record_chunk(&store, total, fields);
-            MockCdnAction::Ok {
-                reply: upload_ok_reply(fields, "streamed-file-id"),
-                close: false,
-            }
+            record_chunk(&received, total, &fields);
+            ok_response(&upload_ok_reply(&fields, "streamed-file-id"))
         });
-        let cdn = client();
-        let mut session = CdnSession::new(&cdn, vec![server.addr], FAST_RETRY_POLICY);
-        let uploaded = cdn
-            .upload_with_transport(
-                UploadRef::File(&prepared),
-                |_, _| Ok(()),
-                |path, fields, fence| session.post(path, fields, fence),
-            )
+        let clock = RecordingClock::new(1_700_000_000);
+        let uploaded = client()
+            .upload_source_with_progress_async(&prepared, &http, &clock, |_, _| Ok(()))
+            .await
             .unwrap();
         assert_eq!(uploaded.descriptor.file_id, "streamed-file-id");
         assert_eq!(uploaded.sha256, memory.sha256);
-        assert_eq!(server.requests(), total.div_ceil(UPLOAD_CHUNK) + 1);
         assert_eq!(
-            server.connections(),
-            2,
-            "initial keep-alive + 1 fresh socket after drop"
+            requests.load(Ordering::Acquire),
+            total.div_ceil(UPLOAD_CHUNK) + 1
         );
         let decrypted = decrypt_cdn(&received.lock().unwrap(), &memory.aes_key).unwrap();
         assert_eq!(decrypted, raw);
-    }
-
-    #[test]
-    fn cdn_retry_sleep_interrupts_promptly_when_fence_triggers_mid_backoff() {
-        const SLOW_BACKOFFS: [Duration; 1] = [Duration::from_secs(5)];
-        const SLOW_POLICY: RetryPolicy = RetryPolicy {
-            backoffs: &SLOW_BACKOFFS,
-            sleep_slice: Duration::from_millis(15),
-        };
-        let (prepared, _) = multi_chunk_file_fixture(1);
-        let (dropped_tx, dropped_rx) = std::sync::mpsc::sync_channel(1);
-        let server = MockCdnServer::start(move |_, _, _| {
-            let _ = dropped_tx.try_send(());
-            MockCdnAction::DropBeforeResponse
-        });
-        let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let signal = cancelled.clone();
-        let cancel_thread = std::thread::spawn(move || {
-            dropped_rx.recv().unwrap();
-            std::thread::sleep(Duration::from_millis(60));
-            signal.store(true, Ordering::SeqCst);
-        });
-        let cdn = client();
-        let mut session = CdnSession::new(&cdn, vec![server.addr], SLOW_POLICY);
-        let started = Instant::now();
-        let error = cdn
-            .upload_with_transport(
-                UploadRef::Memory(&prepared),
-                |_, _| {
-                    ensure!(!cancelled.load(Ordering::SeqCst), "auth_required");
-                    Ok(())
-                },
-                |path, fields, fence| session.post(path, fields, fence),
-            )
-            .err()
-            .unwrap();
-        cancel_thread.join().unwrap();
-        assert_eq!(error.to_string(), "auth_required");
-        assert_eq!(server.requests(), 1);
-        assert!(
-            started.elapsed() < Duration::from_secs(1),
-            "mid-backoff cancellation took {:?}",
-            started.elapsed()
-        );
     }
 
     #[test]
@@ -6150,37 +5270,23 @@ mod tests {
         let ip_a = Ipv4Addr::new(1, 1, 1, 1);
         let ip_b = Ipv4Addr::new(8, 8, 8, 8);
         let ip_c = Ipv4Addr::new(9, 9, 9, 9);
-        let cdn = CdnClient::new(
-            CdnConfig {
-                version: 1,
-                uin: 12345,
-                client_version: 456,
-                client_os_type: "synthetic-client".into(),
-                auth_key: b"synthetic-auth".to_vec(),
-                server_ips: vec![ip_a, ip_a, ip_b, ip_a, ip_c, ip_b],
-                front_id: 0,
-                location: None,
-            },
-            Duration::from_secs(25),
-        )
-        .unwrap();
-        let session = cdn.session();
-        assert_eq!(
-            session.endpoints,
-            vec![
-                SocketAddr::from((ip_a, 443)),
-                SocketAddr::from((ip_b, 443)),
-                SocketAddr::from((ip_c, 443)),
-            ]
-        );
+        let mut config = client().config.clone();
+        config.server_ips = vec![ip_a, ip_a, ip_b, ip_a, ip_c, ip_b];
+        let cdn = CdnClient::new(config, Duration::from_secs(25)).unwrap();
+        let http = FnHttp(|_: HttpRequest| -> Result<crate::transport::HttpResponse> {
+            unreachable!("no request is sent")
+        });
+        let clock = RecordingClock::new(1_700_000_000);
+        let session = cdn.async_session(&http, &clock);
+        assert_eq!(session.endpoints(), [ip_a, ip_b, ip_c]);
     }
 
-    struct RecordingClock {
+    pub(super) struct RecordingClock {
         unix_ms: std::sync::atomic::AtomicU64,
         sleeps: std::sync::Mutex<Vec<Duration>>,
     }
     impl RecordingClock {
-        fn new(unix_secs: u64) -> Self {
+        pub(super) fn new(unix_secs: u64) -> Self {
             Self {
                 unix_ms: std::sync::atomic::AtomicU64::new(unix_secs * 1000),
                 sleeps: std::sync::Mutex::new(Vec::new()),

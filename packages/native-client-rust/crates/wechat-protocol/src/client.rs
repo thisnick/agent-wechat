@@ -1,6 +1,3 @@
-// This module defines or still uses the blocking APIs deprecated in 3.2;
-// 4.0 removes them (#701).
-#![allow(deprecated)]
 #[path = "contact_requests.rs"]
 mod contact_requests;
 pub use contact_requests::*;
@@ -26,11 +23,7 @@ mod logout;
 mod revoke;
 #[path = "status_notify.rs"]
 mod status_notify;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::business::AuthenticatedPacket;
 use crate::errors::{Service, ServiceRejected};
-#[cfg(not(target_arch = "wasm32"))]
-use crate::mmtls::Session;
 pub use crate::wire::{
     AddMessage, AppAttachChunk, AppAttachRequest, AvatarBytes, ContactLookup, ContactRecord,
     Heartbeat, InitContactPage, RoomMember, RoomRoster, SyncBatch, SyncCommand, TextSendResult,
@@ -46,8 +39,6 @@ pub use account::{
     AccountStatus, AsyncAccountRequest, AsyncPushConnection, NativeRequestNotSubmitted,
     PendingLogout, TextSendOptions,
 };
-#[cfg(not(target_arch = "wasm32"))]
-pub use account::{AccountPushConnection, AccountRequest};
 use anyhow::{bail, ensure, Result};
 pub use channels::{ChannelsMedia, ChannelsPage, ChannelsPost, ChannelsTicket};
 pub use logout::LogoutReply;
@@ -414,10 +405,6 @@ impl LoginAttempt {
         let encoded = base64::engine::general_purpose::STANDARD.encode(&self.qr_png);
         Ok(format!("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"530\" height=\"530\" viewBox=\"0 0 265 265\"><rect width=\"265\" height=\"265\" fill=\"white\"/><image x=\"40\" y=\"40\" width=\"185\" height=\"185\" style=\"image-rendering:pixelated\" href=\"data:image/png;base64,{encoded}\"/></svg>"))
     }
-    #[cfg(not(target_arch = "wasm32"))]
-    fn validate(&self) -> Result<()> {
-        self.validate_at(wire::unix_time()?)
-    }
     fn locally_expired(&self, now: u32) -> bool {
         // A scanned QR is an approval challenge. Its image expiry must not end
         // that challenge; the operation and this hard bound still limit it.
@@ -499,30 +486,22 @@ impl Default for NativeOptions {
 }
 /// Native account client and login bootstrap for supported WeChat operations.
 ///
-/// Use [`Self::new`] for login bootstrap, then transfer accepted [`AccountState`]
-/// into [`Self::from_account`]. Cloned account handles share accepted credentials
-/// and lifecycle; methods such as [`Self::send_text`] and [`Self::sync`] run
-/// blocking transport on Tokio workers without holding the state lock across
-/// network waits. This client does not own a daemon, profile, send queue or
-/// recovery journal. Explicit state export is secret data, not a second writer.
+/// Use [`Self::with_transport`] for login bootstrap, then transfer accepted
+/// [`AccountState`] into [`Self::from_account_with_transport`]. Cloned account
+/// handles share accepted credentials and lifecycle; methods such as
+/// [`Self::send_text`] and [`Self::sync`] run on the client's
+/// [`crate::transport::ProtocolTransport`] without holding the state lock
+/// across network waits. This client does not own a daemon, profile, send queue
+/// or recovery journal. Explicit state export is secret data, not a second writer.
 #[derive(Clone)]
 pub struct NativeClient {
     options: NativeOptions,
     account: Option<std::sync::Arc<account::OwnedAccount>>,
-    transport: Option<crate::transport::ProtocolTransport>,
-    #[cfg(not(target_arch = "wasm32"))]
-    submission_guard: Option<std::sync::Arc<dyn Fn() -> Result<()> + Send + Sync>>,
-    #[cfg(not(target_arch = "wasm32"))]
-    call_reply_observer: Option<std::sync::Arc<CallReplyObserver>>,
-    /// The account owner's reusable short-link ticket, set on request transports.
-    #[cfg(not(target_arch = "wasm32"))]
-    short_link: Option<std::sync::Arc<mmtls::ShortLinkCache>>,
+    transport: crate::transport::ProtocolTransport,
     /// Set on the handle inside [`NativeClient::request`]: account operations
     /// borrow that request's exchange instead of beginning their own.
     scope: Option<std::sync::Arc<account::RequestScope>>,
 }
-#[cfg(not(target_arch = "wasm32"))]
-type CallReplyObserver = dyn Fn(&[u8]) -> Result<()> + Send + Sync;
 /// Polling an issued login challenge is repeatable. This does not authorize
 /// retrying QR creation, credential exchange, sends or rejected authentication.
 pub fn is_retryable_login_poll_error(error: &anyhow::Error) -> bool {
@@ -581,35 +560,6 @@ fn validate_native_options(options: &NativeOptions) -> Result<()> {
 }
 
 impl NativeClient {
-    pub(crate) fn from_validated_options(
-        options: NativeOptions,
-        transport: Option<crate::transport::ProtocolTransport>,
-    ) -> Result<Self> {
-        validate_native_options(&options)?;
-        Ok(Self {
-            options,
-            account: None,
-            transport,
-            #[cfg(not(target_arch = "wasm32"))]
-            submission_guard: None,
-            #[cfg(not(target_arch = "wasm32"))]
-            call_reply_observer: None,
-            #[cfg(not(target_arch = "wasm32"))]
-            short_link: None,
-            scope: None,
-        })
-    }
-
-    /// Validate transport options. Construction itself makes no network request.
-    #[deprecated(
-        since = "3.2.0",
-        note = "use `NativeClient::with_transport` with `ProtocolTransport::native()`; a client without a transport runs on the blocking backend; blocking APIs are removed in 4.0 (#701)"
-    )]
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn new(options: NativeOptions) -> Result<Self> {
-        Self::from_validated_options(options, None)
-    }
-
     /// Validate transport options and bind a pluggable
     /// [`crate::transport::ProtocolTransport`] for asynchronous login
     /// bootstrap. Construction itself makes no network request.
@@ -617,13 +567,13 @@ impl NativeClient {
         options: NativeOptions,
         transport: crate::transport::ProtocolTransport,
     ) -> Result<Self> {
-        Self::from_validated_options(options, Some(transport))
-    }
-
-    pub(crate) fn require_transport(&self) -> Result<&crate::transport::ProtocolTransport> {
-        self.transport
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("Native client has no async transport configured"))
+        validate_native_options(&options)?;
+        Ok(Self {
+            options,
+            account: None,
+            transport,
+            scope: None,
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -740,7 +690,7 @@ impl NativeClient {
             self.account.is_none(),
             "Explicit-state transport cannot use a bound account client"
         );
-        let transport = self.require_transport()?;
+        let transport = &self.transport;
         device.validate()?;
         ensure!(key_info.len() <= 1024 * 1024, "Invalid saved key-info");
         let plain = wire::qr_request(&device, computer_name)?;
@@ -846,7 +796,7 @@ impl NativeClient {
             self.account.is_none(),
             "Explicit-state transport cannot use a bound account client"
         );
-        let transport = self.require_transport()?;
+        let transport = &self.transport;
         device.validate()?;
         ensure!(
             !username.is_empty()
@@ -906,8 +856,8 @@ impl NativeClient {
     ///
     /// On native targets with a transport that allows LAN login (as
     /// [`crate::transport::ProtocolTransport::native`] does), a server LAN
-    /// risk challenge opens the same temporary local listener as the blocking
-    /// poll, bounded by the attempt's 15-minute lifetime; use
+    /// risk challenge opens a temporary local listener, bounded by the
+    /// attempt's 15-minute lifetime; use
     /// [`Self::poll_login_guarded_async`] to bound or cancel it sooner. Other
     /// transports cannot open a local listener: a LAN risk challenge then
     /// fails closed with a non-retryable LAN login error (see
@@ -942,7 +892,7 @@ impl NativeClient {
         deadline: std::time::Instant,
         cancelled: impl Fn() -> bool + Send + Sync + 'static,
     ) -> Result<LoginStatus> {
-        let transport = self.require_transport()?;
+        let transport = &self.transport;
         let response = match self.poll_login_notification_async(attempt).await? {
             Ok(response) => response,
             Err(status) => return Ok(status),
@@ -979,7 +929,7 @@ impl NativeClient {
             self.account.is_none(),
             "Explicit-state transport cannot use a bound account client"
         );
-        let transport = self.require_transport()?;
+        let transport = &self.transport;
         let now_ms = transport.clock.unix_time_ms()?;
         let now = u32::try_from(now_ms / 1000)
             .map_err(|_| anyhow::anyhow!("Clock timestamp out of u32 range"))?;
@@ -1019,8 +969,7 @@ impl NativeClient {
     }
 
     /// Open the LAN risk-challenge listener and upload its addresses once on
-    /// this client's transport, as [`Self::start_lan_login`] does on the
-    /// blocking path.
+    /// this client's transport.
     #[cfg(not(target_arch = "wasm32"))]
     async fn start_lan_login_async(
         &self,
@@ -1066,7 +1015,7 @@ impl NativeClient {
             self.account.is_none(),
             "Explicit-state transport cannot use a bound account client"
         );
-        let transport = self.require_transport()?;
+        let transport = &self.transport;
         attempt.stop_lan_login();
         attempt.validate_at(transport.clock.unix_time_secs()?)?;
         ensure!(
@@ -1120,7 +1069,7 @@ impl NativeClient {
             self.account.is_none(),
             "Explicit-state transport cannot use a bound account client"
         );
-        let transport = self.require_transport()?.clone();
+        let transport = self.transport.clone();
         ensure!(
             attempt.status == LoginStatus::Expired && !attempt.qr_png.is_empty(),
             "Only an expired QR may be refreshed"
@@ -1137,944 +1086,6 @@ impl NativeClient {
                 &attempt.key_info,
             )
             .await
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl NativeClient {
-    fn session(&self, host: &str) -> Result<Session> {
-        self.check_snapshot_transport()?;
-        Session::connect(host, self.options.timeout, self.options.receive_budget)
-    }
-    /// A short-link ticket for `host`: the account owner's cached ticket while
-    /// it is reusable, otherwise one from a new long-link handshake, which is
-    /// then cached for later requests.
-    fn short_session(&self, host: &str) -> Result<mmtls::ShortSession> {
-        if let Some(short) = self.short_link.as_ref().and_then(|cache| cache.get(host)) {
-            self.check_snapshot_transport()?;
-            return Ok(short);
-        }
-        let short = self.session(host)?.short.clone();
-        if let Some(cache) = &self.short_link {
-            cache.put(host, short.clone());
-        }
-        Ok(short)
-    }
-    #[allow(clippy::too_many_arguments)]
-    fn prelogin_rpc(
-        &self,
-        long_host: &str,
-        short_host: &str,
-        cgi: u16,
-        path: &str,
-        plain: &[u8],
-        cookie: &[u8],
-        auth_key: &[u8],
-        fixed_version: Option<u16>,
-    ) -> Result<(Vec<u8>, Vec<u8>, u16)> {
-        let session = self.session(long_host)?;
-        let profile = if let Some(version) = fixed_version {
-            business::profile_for_region(if version == 50005 { 2 } else { 1 })?
-        } else {
-            business::profile_for_region(session.certificate_region)?
-        };
-        let prepared = Prelogin::prepare(plain, &profile, auth_key)?;
-        let packet = business::prelogin_packet(&prepared, cgi, profile.version, cookie)?;
-        self.check_submission()?;
-        let reply = mmtls::short_exchange(
-            &session.short,
-            short_host,
-            path,
-            &packet,
-            self.options.timeout,
-        )?;
-        let envelope = business::split(&reply)?;
-        ServiceRejected::check(Service::NativeEnvelope, envelope.return_code)?;
-        ensure!(
-            envelope.cgi == cgi as u64 && envelope.encryption == 12,
-            "Unexpected prelogin response policy"
-        );
-        let plain = prepared.decrypt_reply(&envelope.payload)?;
-        Ok((plain, envelope.cookie, profile.version))
-    }
-    // Legacy blocking login methods below are kept for 3.x native compatibility (#701).
-    // Prefer `NativeClient::with_transport` and the `*_login_async` methods for new code.
-    /// Request one QR challenge for the supplied device. Display
-    /// [`LoginAttempt::qr_png`] privately, poll for phone approval, then call
-    /// [`Self::complete_login`]. This does not grant authorization by itself.
-    #[deprecated(
-        since = "3.2.0",
-        note = "use `start_qr_login_async` on a client from `NativeClient::with_transport`; blocking APIs are removed in 4.0 (#701)"
-    )]
-    pub fn start_qr_login(
-        &self,
-        device: DeviceProfile,
-        computer_name: &str,
-    ) -> Result<LoginAttempt> {
-        self.start_profile_qr_login(device, computer_name, &[])
-    }
-    /// QR approval for an existing installation retains its selected key-info.
-    /// This neither bypasses phone approval nor imports active authorization.
-    #[deprecated(
-        since = "3.2.0",
-        note = "use `start_profile_qr_login_async` on a client from `NativeClient::with_transport`; blocking APIs are removed in 4.0 (#701)"
-    )]
-    pub fn start_profile_qr_login(
-        &self,
-        device: DeviceProfile,
-        computer_name: &str,
-        key_info: &[u8],
-    ) -> Result<LoginAttempt> {
-        device.validate()?;
-        ensure!(key_info.len() <= 1024 * 1024, "Invalid saved key-info");
-        let plain = wire::qr_request(&device, computer_name)?;
-        let (reply, cookie, key_version) = self.prelogin_rpc(
-            &self.options.long_host,
-            &self.options.short_host,
-            502,
-            "/cgi-bin/micromsg-bin/getloginqrcode",
-            &plain,
-            &[],
-            &[],
-            None,
-        )?;
-        let qr = wire::decode_qr(&reply)?;
-        let now = wire::unix_time()?;
-        Ok(LoginAttempt {
-            schema: 1,
-            device,
-            computer_name: computer_name.to_string(),
-            qr_png: qr.image,
-            width: qr.width,
-            height: qr.height,
-            created_at: now,
-            expires_at: now.saturating_add(240),
-            identifier: qr.identifier,
-            notify_key: qr.notify_key,
-            cookie,
-            key_version,
-            long_host: self.options.long_host.clone(),
-            short_host: self.options.short_host.clone(),
-            status: LoginStatus::Pending,
-            key_info: key_info.to_vec(),
-            credential3: None,
-            credential4: None,
-            lan_upload_attempted: false,
-            lan_challenge: None,
-        })
-    }
-    /// Initiates phone approval for an existing remembered device without a QR.
-    /// The caller chooses this fallback explicitly; no automatic auth retries occur.
-    #[deprecated(
-        since = "3.2.0",
-        note = "use `start_saved_device_login_async` on a client from `NativeClient::with_transport`; blocking APIs are removed in 4.0 (#701)"
-    )]
-    pub fn start_saved_device_login(
-        &self,
-        state: &AccountState,
-        computer_name: &str,
-    ) -> Result<LoginAttempt> {
-        state.validate()?;
-        self.start_saved_login(
-            &state.device,
-            &state.own_username,
-            &state.auto_auth_key,
-            &state.cookie,
-            &state.key_info,
-            &state.long_host,
-            &state.short_host,
-            computer_name,
-        )
-    }
-    /// Use remembered official-profile trust without inventing active session keys.
-    #[deprecated(
-        since = "3.2.0",
-        note = "use `start_profile_saved_device_login_async` on a client from `NativeClient::with_transport`; blocking APIs are removed in 4.0 (#701)"
-    )]
-    pub fn start_profile_saved_device_login(
-        &self,
-        device: &DeviceProfile,
-        username: &str,
-        auto_auth_key: &[u8],
-        cookie: &[u8],
-        key_info: &[u8],
-        computer_name: &str,
-    ) -> Result<LoginAttempt> {
-        self.start_saved_login(
-            device,
-            username,
-            auto_auth_key,
-            cookie,
-            key_info,
-            &self.options.long_host,
-            &self.options.short_host,
-            computer_name,
-        )
-    }
-    #[allow(clippy::too_many_arguments)]
-    fn start_saved_login(
-        &self,
-        device: &DeviceProfile,
-        username: &str,
-        auto_auth_key: &[u8],
-        cookie: &[u8],
-        key_info: &[u8],
-        long_host: &str,
-        short_host: &str,
-        computer_name: &str,
-    ) -> Result<LoginAttempt> {
-        device.validate()?;
-        ensure!(
-            !username.is_empty()
-                && username.len() <= 256
-                && !username.contains('\0')
-                && !auto_auth_key.is_empty()
-                && auto_auth_key.len() <= 1024 * 1024
-                && cookie.len() <= 15
-                && key_info.len() <= 1024 * 1024,
-            "Invalid saved-device credentials"
-        );
-        let public = crate::crypto::generate_rsa_1024_public_pem()?;
-        let request = wire::push_login(device, username, auto_auth_key, &public)?;
-        let (reply, cookie, key_version) = self.prelogin_rpc(
-            long_host,
-            short_host,
-            654,
-            "/cgi-bin/micromsg-bin/pushloginurl",
-            &request,
-            cookie,
-            &[],
-            None,
-        )?;
-        let (identifier, notify_key) = wire::decode_push(&reply)?;
-        let now = wire::unix_time()?;
-        Ok(LoginAttempt {
-            schema: 1,
-            device: device.clone(),
-            computer_name: computer_name.to_string(),
-            qr_png: vec![],
-            width: 0,
-            height: 0,
-            created_at: now,
-            expires_at: now.saturating_add(240),
-            identifier,
-            notify_key,
-            cookie,
-            key_version,
-            long_host: long_host.into(),
-            short_host: short_host.into(),
-            status: LoginStatus::Pending,
-            key_info: key_info.to_vec(),
-            credential3: None,
-            credential4: None,
-            lan_upload_attempted: false,
-            lan_challenge: None,
-        })
-    }
-    /// Poll an existing challenge. Only [`LoginStatus::Approved`] permits
-    /// [`Self::complete_login`]; expired/rejected/cancelled attempts must stop.
-    #[deprecated(
-        since = "3.2.0",
-        note = "use `poll_login_async` on a client from `NativeClient::with_transport`; blocking APIs are removed in 4.0 (#701)"
-    )]
-    pub fn poll_login(&self, attempt: &mut LoginAttempt) -> Result<LoginStatus> {
-        self.poll_login_guarded(
-            attempt,
-            std::time::Instant::now() + Duration::from_secs(900),
-            || false,
-        )
-    }
-    /// The guard bounds the temporary LAN listener even while a blocking poll
-    /// or upload is in flight. It must not perform blocking work itself.
-    #[deprecated(
-        since = "3.2.0",
-        note = "use `poll_login_guarded_async` on a client from `NativeClient::with_transport`; blocking APIs are removed in 4.0 (#701)"
-    )]
-    pub fn poll_login_guarded(
-        &self,
-        attempt: &mut LoginAttempt,
-        deadline: std::time::Instant,
-        cancelled: impl Fn() -> bool + Send + Sync + 'static,
-    ) -> Result<LoginStatus> {
-        let now = wire::unix_time()?;
-        if attempt.locally_expired(now) {
-            attempt.stop_lan_login();
-            attempt.status = LoginStatus::Expired;
-            return Ok(attempt.status);
-        }
-        attempt.validate_at(now)?;
-        ensure!(
-            !matches!(
-                attempt.status,
-                LoginStatus::Completed | LoginStatus::Cancelled | LoginStatus::Rejected
-            ),
-            "Login attempt is terminal"
-        );
-        let request = wire::poll_request(&attempt.device, &attempt.identifier)?;
-        let (reply, cookie, _) = self.prelogin_rpc(
-            &attempt.long_host,
-            &attempt.short_host,
-            503,
-            "/cgi-bin/micromsg-bin/checkloginqrcode",
-            &request,
-            &attempt.cookie,
-            &[],
-            Some(attempt.key_version),
-        )?;
-        let response = wire::decode_poll(&reply, &attempt.notify_key)?;
-        if !cookie.is_empty() {
-            attempt.cookie = cookie;
-        }
-        let remaining = attempt
-            .created_at
-            .saturating_add(900)
-            .saturating_sub(wire::unix_time()?);
-        let deadline =
-            deadline.min(std::time::Instant::now() + Duration::from_secs(u64::from(remaining)));
-        let scope = crate::lan_login::Scope::new(deadline, cancelled);
-        apply_login_notification(attempt, response, |attempt| {
-            self.start_lan_login(attempt, scope)
-        })
-    }
-    fn start_lan_login(
-        &self,
-        attempt: &mut LoginAttempt,
-        scope: crate::lan_login::Scope,
-    ) -> Result<std::sync::Arc<crate::lan_login::Challenge>> {
-        use crate::lan_login as lan;
-        let challenge = std::sync::Arc::new(lan::Challenge::bind(scope)?);
-        let request = lan_upload_request(&challenge, attempt)?;
-        let (reply, cookie, _) = self
-            .prelogin_rpc(
-                &attempt.long_host,
-                &attempt.short_host,
-                lan::CGI,
-                lan::PATH,
-                &request,
-                &attempt.cookie,
-                &[],
-                Some(attempt.key_version),
-            )
-            .map_err(|_| lan::failure("upload_failed"))?;
-        accept_lan_upload(&challenge, attempt, reply, cookie)?;
-        Ok(challenge)
-    }
-    /// Exchange an approved challenge for secret account credentials once.
-    /// Keep the returned state in memory or an encrypted application vault.
-    #[deprecated(
-        since = "3.2.0",
-        note = "use `complete_login_async` on a client from `NativeClient::with_transport`; blocking APIs are removed in 4.0 (#701)"
-    )]
-    pub fn complete_login(&self, attempt: &mut LoginAttempt) -> Result<AccountState> {
-        attempt.stop_lan_login();
-        attempt.validate()?;
-        ensure!(
-            attempt.status == LoginStatus::Approved,
-            "Login has not been approved"
-        );
-        let inner = Ecdh::generate_for(Curve::P224)?;
-        let request = attempt.manual_auth_request(&inner.public()?)?;
-        let mut long_host = attempt.long_host.clone();
-        let mut short_host = attempt.short_host.clone();
-        let mut cookie = attempt.cookie.clone();
-        for redirected in 0..=1 {
-            let (reply, next_cookie, _) = self.prelogin_rpc(
-                &long_host,
-                &short_host,
-                252,
-                "/cgi-bin/micromsg-bin/secmanualauth",
-                &request,
-                &cookie,
-                &[],
-                None,
-            )?;
-            let fields = p::decode(&reply)?;
-            let code = p::base_code(&fields)?;
-            if code == -301 && redirected == 0 {
-                (long_host, short_host) = redirect(&fields)?;
-                cookie = next_cookie;
-                continue;
-            }
-            ServiceRejected::check(Service::AccountAuthentication, code)?;
-            let mut state = reduce_auth(&reply, None, &inner, &attempt.device, &next_cookie)?;
-            state.long_host = long_host;
-            state.short_host = short_host;
-            state.validate()?;
-            attempt.status = LoginStatus::Completed;
-            attempt.credential3.zeroize();
-            attempt.credential4.zeroize();
-            return Ok(state);
-        }
-        bail!("Native authentication redirect limit reached")
-    }
-    /// Replace an expired, unscanned QR while preserving installation key-info.
-    #[deprecated(
-        since = "3.2.0",
-        note = "use `refresh_qr_login_async` on a client from `NativeClient::with_transport`; blocking APIs are removed in 4.0 (#701)"
-    )]
-    pub fn refresh_qr_login(&self, attempt: &LoginAttempt) -> Result<LoginAttempt> {
-        self.check_snapshot_transport()?;
-        ensure!(
-            attempt.status == LoginStatus::Expired && !attempt.qr_png.is_empty(),
-            "Only an expired QR may be refreshed"
-        );
-        let options = NativeOptions {
-            long_host: attempt.long_host.clone(),
-            short_host: attempt.short_host.clone(),
-            ..self.options.clone()
-        };
-        Self::new(options)?.start_profile_qr_login(
-            attempt.device.clone(),
-            &attempt.computer_name,
-            &attempt.key_info,
-        )
-    }
-    /// One trusted AutoAuth exchange, retaining identity and replacing selected key
-    /// sections atomically in the returned value. Does not silently fall back to QR.
-    #[doc(hidden)]
-    pub(crate) fn renew_session_snapshot(
-        &self,
-        previous: &AccountState,
-        computer_name: &str,
-    ) -> Result<AccountState> {
-        previous.validate()?;
-        let inner = Ecdh::generate_for(Curve::P224)?;
-        let request = wire::auto_auth(previous, &inner.public()?, computer_name)?;
-        let mut long = previous.long_host.clone();
-        let mut short = previous.short_host.clone();
-        let mut cookie = previous.cookie.clone();
-        for redirected in 0..=1 {
-            let (reply, next_cookie, _) = self.prelogin_rpc(
-                &long,
-                &short,
-                763,
-                "/cgi-bin/micromsg-bin/secautoauth",
-                &request,
-                &cookie,
-                &previous.auto_auth_key,
-                None,
-            )?;
-            let fields = p::decode(&reply)?;
-            let code = p::base_code(&fields)?;
-            if code == -301 && redirected == 0 {
-                (long, short) = redirect(&fields)?;
-                cookie = next_cookie;
-                continue;
-            }
-            ServiceRejected::check(Service::AutomaticAuthentication, code)?;
-            let mut next = reduce_auth(
-                &reply,
-                Some(previous),
-                &inner,
-                &previous.device,
-                &next_cookie,
-            )?;
-            next.long_host = long;
-            next.short_host = short;
-            next.validate()?;
-            return Ok(next);
-        }
-        bail!("AutoAuth redirect limit reached")
-    }
-    /// One internal snapshot exchange with a final account check after
-    /// handshake/preparation and before handing business bytes to transport.
-    /// A guard cannot retract bytes after transport handoff. Handshake traffic
-    /// can already have occurred when this guard stops the business request.
-    pub(crate) fn call_rpc_snapshot_guarded(
-        &self,
-        state: &mut AccountState,
-        route: crate::calls::host_policy::CallHostRoute,
-        request: &[u8],
-        before_submit: impl FnOnce() -> Result<()>,
-    ) -> Result<Vec<u8>> {
-        self.call_rpc_with_exchange(state, route, request, before_submit, mmtls::short_exchange)
-    }
-
-    /// Wait longer for a read-only call poll while retaining the ordinary
-    /// handshake deadline. The host must be able to interrupt this wait when
-    /// its call/media lifetime ends; no request is retried by this method.
-    #[doc(hidden)]
-    pub(crate) fn call_live_sync_snapshot_with_wait_timeout(
-        &self,
-        state: &mut AccountState,
-        request: &[u8],
-        wait_timeout: Duration,
-        before_submit: impl FnOnce() -> Result<()>,
-        wait: impl for<'a> FnOnce(
-            std::pin::Pin<Box<dyn std::future::Future<Output = Result<Vec<u8>>> + Send + 'a>>,
-        ) -> Result<Vec<u8>>,
-    ) -> Result<Vec<u8>> {
-        ensure!(
-            !wait_timeout.is_zero() && wait_timeout <= Duration::from_secs(120),
-            "Invalid call poll wait timeout"
-        );
-        self.call_rpc_with_exchange(
-            state,
-            crate::calls::host_policy::CallHostRoute::LiveSync,
-            request,
-            before_submit,
-            |session, host, path, payload, _| {
-                wait(Box::pin(mmtls::short_exchange_interruptible(
-                    session,
-                    host,
-                    path,
-                    payload,
-                    wait_timeout,
-                )))
-            },
-        )
-    }
-
-    fn call_rpc_with_exchange(
-        &self,
-        state: &mut AccountState,
-        route: crate::calls::host_policy::CallHostRoute,
-        request: &[u8],
-        before_submit: impl FnOnce() -> Result<()>,
-        exchange: impl FnOnce(&mmtls::ShortSession, &str, &str, &[u8], Duration) -> Result<Vec<u8>>,
-    ) -> Result<Vec<u8>> {
-        use crate::calls::{
-            host_policy::{selected_policy, CallHostPolicy},
-            host_transport::{CallHostRpcError, CallHostStage},
-        };
-        self.check_snapshot_transport()?;
-        mmtls::validate_short_route(route.path())
-            .map_err(|error| CallHostRpcError::from_cause(CallHostStage::Route, &error))?;
-        let policy = selected_policy(&state.auth_snapshot, route.command())
-            .map_err(|_| CallHostRpcError::new(CallHostStage::Route, "policy", None))?;
-        if policy != CallHostPolicy::Ordinary {
-            return Err(CallHostRpcError::new(CallHostStage::Route, "ax_unsupported", None).into());
-        }
-        let session = Session::connect(
-            &state.long_host,
-            self.options.timeout,
-            self.options.receive_budget,
-        )
-        .map_err(|error| CallHostRpcError::from_cause(CallHostStage::Handshake, &error))?;
-        let packet = AuthenticatedPacket::prepare(state, route.command(), request)
-            .map_err(|error| CallHostRpcError::from_cause(CallHostStage::Prepare, &error))?;
-        self.check_submission()?;
-        before_submit()?;
-        let reply = exchange(
-            &session.short,
-            &state.short_host,
-            route.path(),
-            &packet.packet,
-            self.options.timeout,
-        )
-        .map_err(|error| {
-            if error.is::<crate::calls::host_transport::CallLiveSyncInterrupted>() {
-                error
-            } else {
-                CallHostRpcError::from_cause(CallHostStage::Exchange, &error).into()
-            }
-        })?;
-        self.accept_call_reply(state, route.command(), &reply)
-    }
-
-    fn accept_call_reply(
-        &self,
-        state: &mut AccountState,
-        command: u16,
-        reply: &[u8],
-    ) -> Result<Vec<u8>> {
-        let (plain, cookie) =
-            crate::calls::host_transport::decode_verified_reply(state, command, reply)?;
-        // The embedding journal must retain an authenticated allocation before
-        // accepted account updates become visible or a call actor advances.
-        if let Some(retain) = &self.call_reply_observer {
-            retain(&plain)?;
-        }
-        if !cookie.is_empty() {
-            state.cookie = cookie;
-        }
-        Ok(plain)
-    }
-
-    pub(crate) fn authenticated_rpc(
-        &self,
-        state: &mut AccountState,
-        cgi: u16,
-        path: &str,
-        request: &[u8],
-    ) -> Result<Vec<u8>> {
-        self.authenticated_rpc_guarded(state, cgi, path, request, || Ok(()))
-    }
-    fn authenticated_rpc_guarded(
-        &self,
-        state: &mut AccountState,
-        cgi: u16,
-        path: &str,
-        request: &[u8],
-        before_submit: impl FnOnce() -> Result<()>,
-    ) -> Result<Vec<u8>> {
-        let short = self.short_session(&state.long_host)?;
-        let packet = AuthenticatedPacket::prepare(state, cgi, request)?;
-        self.check_submission()?;
-        before_submit()?;
-        let reply = mmtls::short_exchange(
-            &short,
-            &state.short_host,
-            path,
-            &packet.packet,
-            self.options.timeout,
-        )
-        .inspect_err(|_| {
-            // Never retried here: the request may have reached the server.
-            // The next request performs a new handshake instead.
-            if let Some(cache) = &self.short_link {
-                cache.invalidate();
-            }
-        })?;
-        let (plain, cookie) = packet.decode_verified_transport_reply(&reply)?;
-        if !cookie.is_empty() {
-            state.cookie = cookie;
-        }
-        Ok(plain)
-    }
-    /// Fetch one scene-6 sync page. An empty cursor starts an initial sync.
-    /// Returned commands include their original payloads. Persist and handle all
-    /// required commands before committing the returned cursor; this call does
-    /// not write history or manage a checkpoint for the application.
-    #[doc(hidden)]
-    pub(crate) fn sync_snapshot(
-        &self,
-        state: &mut AccountState,
-        cursor: &[u8],
-    ) -> Result<SyncBatch> {
-        self.sync_scene_snapshot(state, cursor, 6)
-    }
-    #[doc(hidden)]
-    pub(crate) fn sync_scene_snapshot(
-        &self,
-        state: &mut AccountState,
-        cursor: &[u8],
-        scene: u32,
-    ) -> Result<SyncBatch> {
-        ensure!([6, 7].contains(&scene), "Unsupported sync scene");
-        let wire_cursor = if cursor.is_empty() { &[0][..] } else { cursor };
-        let request = wire::sync_request(wire_cursor, &state.device.device_type, scene)?;
-        wire::decode_sync(
-            &self.authenticated_rpc(state, 138, "/cgi-bin/micromsg-bin/newsync", &request)?,
-            cursor,
-        )
-    }
-    /// Request heartbeat hints for a committed sync cursor. Hints are not message
-    /// contents; the application still needs to fetch and handle sync commands.
-    #[doc(hidden)]
-    pub(crate) fn heartbeat_snapshot(
-        &self,
-        state: &mut AccountState,
-        cursor: &[u8],
-    ) -> Result<Heartbeat> {
-        let request = wire::heartbeat_request(state, cursor)?;
-        wire::decode_heartbeat(&self.authenticated_rpc(
-            state,
-            518,
-            "/cgi-bin/micromsg-bin/heartbeat",
-            &request,
-        )?)
-    }
-
-    /// Look up exact usernames on the server. The returned records are not
-    /// automatically written into a local profile.
-    #[doc(hidden)]
-    pub(crate) fn lookup_contacts_snapshot(
-        &self,
-        state: &mut AccountState,
-        usernames: &[String],
-    ) -> Result<ContactLookup> {
-        let request = wire::contact_request(state, usernames)?;
-        wire::decode_contacts(
-            &self.authenticated_rpc(state, 182, "/cgi-bin/micromsg-bin/getcontact", &request)?,
-            usernames,
-        )
-    }
-    #[doc(hidden)]
-    pub(crate) fn lookup_room_snapshot(
-        &self,
-        state: &mut AccountState,
-        room_id: &str,
-        version: u32,
-    ) -> Result<RoomRoster> {
-        let request = wire::room_request(state, room_id, version)?;
-        wire::decode_room(
-            &self.authenticated_rpc(
-                state,
-                551,
-                "/cgi-bin/micromsg-bin/getchatroommemberdetail",
-                &request,
-            )?,
-            room_id,
-        )
-    }
-    #[doc(hidden)]
-    pub(crate) fn init_contacts_snapshot(
-        &self,
-        state: &mut AccountState,
-        contact_sequence: u32,
-        room_sequence: u32,
-    ) -> Result<InitContactPage> {
-        let request =
-            wire::init_contacts_request(&state.own_username, contact_sequence, room_sequence)?;
-        let page = wire::decode_init_contacts(&self.authenticated_rpc(
-            state,
-            851,
-            "/cgi-bin/micromsg-bin/initcontact",
-            &request,
-        )?)?;
-        ensure!(
-            !page.more
-                || page.contact_sequence != contact_sequence
-                || page.room_sequence != room_sequence,
-            "Contact bootstrap made no cursor progress"
-        );
-        Ok(page)
-    }
-    #[doc(hidden)]
-    pub(crate) fn download_avatars_snapshot(
-        &self,
-        state: &mut AccountState,
-        usernames: &[String],
-    ) -> Result<Vec<AvatarBytes>> {
-        let request = wire::avatar_request(state, usernames)?;
-        wire::decode_avatars(
-            &self.authenticated_rpc(
-                state,
-                123,
-                "/cgi-bin/micromsg-bin/batchgetheadimg",
-                &request,
-            )?,
-            usernames,
-        )
-    }
-    #[doc(hidden)]
-    pub(crate) fn download_voice_chunk_snapshot(
-        &self,
-        state: &mut AccountState,
-        server_message_id: u64,
-        total_length: u32,
-        offset: u32,
-    ) -> Result<VoiceChunk> {
-        let request = wire::voice_request(state, server_message_id, total_length, offset)?;
-        wire::decode_voice(
-            &self.authenticated_rpc(state, 128, "/cgi-bin/micromsg-bin/downloadvoice", &request)?,
-            server_message_id,
-            total_length,
-            offset,
-        )
-    }
-    #[doc(hidden)]
-    pub(crate) fn download_app_attach_chunk_snapshot(
-        &self,
-        state: &mut AccountState,
-        request: &AppAttachRequest,
-    ) -> Result<AppAttachChunk> {
-        let payload = wire::app_attach_request(state, request)?;
-        wire::decode_app_attach(
-            &self.authenticated_rpc(
-                state,
-                221,
-                "/cgi-bin/micromsg-bin/downloadappattach",
-                &payload,
-            )?,
-            request,
-        )
-    }
-    #[doc(hidden)]
-    pub(crate) fn cdn_config_snapshot(
-        &self,
-        state: &mut AccountState,
-    ) -> Result<crate::media::CdnConfig> {
-        let request = p::bytes(1, &wire::base_request(&state.device, state.uin, 0)?);
-        let reply =
-            self.authenticated_rpc(state, 379, "/cgi-bin/micromsg-bin/getcdndns", &request)?;
-        crate::media::decode_cdn_config(&reply, state)
-    }
-    #[doc(hidden)]
-    pub(crate) fn large_cdn_config_snapshot(
-        &self,
-        state: &mut AccountState,
-        route: crate::media::LargeCdnRoute,
-    ) -> Result<crate::media::CdnConfig> {
-        let request = p::bytes(1, &wire::base_request(&state.device, state.uin, 0)?);
-        let reply =
-            self.authenticated_rpc(state, 379, "/cgi-bin/micromsg-bin/getcdndns", &request)?;
-        crate::media::decode_large_cdn_config(&reply, state, route)
-    }
-    /// Submit a URL card once through the app-message carrier. The caller owns
-    /// the durable intent and must inspect an uncertain submission outcome.
-    #[doc(hidden)]
-    pub(crate) fn send_share_snapshot(
-        &self,
-        state: &mut AccountState,
-        destination: &str,
-        client_id: &str,
-        created_at: u32,
-        content: &str,
-    ) -> Result<crate::media_send::MediaSendResult> {
-        let request = crate::media_send::share_send_request(
-            state,
-            destination,
-            client_id,
-            created_at,
-            content,
-        )?;
-        crate::media_send::decode_file_send(
-            &self.authenticated_rpc(state, 222, "/cgi-bin/micromsg-bin/sendappmsg", &request)?,
-            client_id,
-        )
-    }
-
-    #[doc(hidden)]
-    pub(crate) fn send_quote_with_source_snapshot(
-        &self,
-        state: &mut AccountState,
-        destination: &str,
-        client_id: &str,
-        created_at: u32,
-        content: &str,
-        source: Option<&str>,
-    ) -> Result<crate::media_send::MediaSendResult> {
-        let request = crate::quote_send::quote_send_request_with_source(
-            state,
-            destination,
-            client_id,
-            created_at,
-            content,
-            source,
-        )?;
-        crate::media_send::decode_file_send(
-            &self.authenticated_rpc(state, 222, "/cgi-bin/micromsg-bin/sendappmsg", &request)?,
-            client_id,
-        )
-    }
-    /// Reserve one file-upload message. An uncertain response must not be
-    /// retried automatically; retain the returned receipt with the send intent.
-    #[doc(hidden)]
-    pub(crate) fn reserve_file_upload_snapshot(
-        &self,
-        state: &mut AccountState,
-        destination: &str,
-        progress_client_id: &str,
-        file_name: &str,
-        plaintext_bytes: usize,
-        md5: &str,
-    ) -> Result<crate::file_upload::FileUploadReservation> {
-        let request = crate::file_upload::file_upload_request(
-            state,
-            destination,
-            progress_client_id,
-            file_name,
-            plaintext_bytes,
-            md5,
-        )?;
-        crate::file_upload::decode_file_upload_reservation(&self.authenticated_rpc(
-            state,
-            6691,
-            "/cgi-bin/micromsg-bin/sendfileuploadmsg",
-            &request,
-        )?)
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    #[doc(hidden)]
-    pub(crate) fn send_file_with_reservation_snapshot(
-        &self,
-        state: &mut AccountState,
-        destination: &str,
-        client_id: &str,
-        created_at: u32,
-        upload: &crate::media::UploadedMedia,
-        reservation: Option<&crate::file_upload::FileUploadReservation>,
-    ) -> Result<crate::media_send::MediaSendResult> {
-        let request = crate::media_send::file_send_request_with_reservation(
-            state,
-            destination,
-            client_id,
-            created_at,
-            upload,
-            reservation,
-        )?;
-        let reply =
-            self.authenticated_rpc(state, 222, "/cgi-bin/micromsg-bin/sendappmsg", &request)?;
-        if reservation.is_some() {
-            crate::media_send::decode_file_send_correlated(
-                &reply,
-                client_id,
-                &state.own_username,
-                destination,
-                &upload.descriptor.aes_key,
-            )
-        } else {
-            crate::media_send::decode_file_send(&reply, client_id)
-        }
-    }
-    #[doc(hidden)]
-    pub(crate) fn send_image_snapshot(
-        &self,
-        state: &mut AccountState,
-        destination: &str,
-        client_id: &str,
-        upload: &crate::media::UploadedImage,
-    ) -> Result<crate::media_send::MediaSendResult> {
-        let request = crate::media_send::image_send_request(state, destination, client_id, upload)?;
-        crate::media_send::decode_image_send(
-            &self.authenticated_rpc(state, 110, "/cgi-bin/micromsg-bin/uploadmsgimg", &request)?,
-            client_id,
-            &state.own_username,
-            destination,
-        )
-    }
-    #[doc(hidden)]
-    pub(crate) fn send_video_snapshot(
-        &self,
-        state: &mut AccountState,
-        destination: &str,
-        client_id: &str,
-        upload: &crate::media::UploadedVideo,
-        play_seconds: u32,
-    ) -> Result<crate::media_send::MediaSendResult> {
-        let request = crate::media_send::video_send_request(
-            state,
-            destination,
-            client_id,
-            upload,
-            play_seconds,
-        )?;
-        crate::media_send::decode_video_send(
-            &self.authenticated_rpc(state, 149, "/cgi-bin/micromsg-bin/uploadvideo", &request)?,
-            client_id,
-        )
-    }
-    /// Submit one voice note, as consecutive byte ranges when it exceeds one
-    /// request. Each range is sent once; an error after the first submission is
-    /// an uncertain outcome that the caller must not retry automatically.
-    #[doc(hidden)]
-    pub(crate) fn send_voice_snapshot(
-        &self,
-        state: &mut AccountState,
-        destination: &str,
-        client_id: &str,
-        created_at: u32,
-        duration_ms: u32,
-        encoded: &[u8],
-    ) -> Result<crate::media_send::MediaSendResult> {
-        let mut upload = crate::media_send::VoiceUpload::new(
-            destination,
-            client_id,
-            created_at,
-            duration_ms,
-            encoded,
-        )?;
-        loop {
-            let request = upload.request(state)?;
-            let reply =
-                self.authenticated_rpc(state, 127, "/cgi-bin/micromsg-bin/uploadvoice", &request)?;
-            if let Some(result) = upload.accept_reply(&reply)? {
-                return Ok(result);
-            }
-        }
     }
 }
 
@@ -2340,24 +1351,24 @@ fn login_notification_step(
     Ok(LoginStep::Status(attempt.status))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn apply_login_notification(
-    attempt: &mut LoginAttempt,
-    response: wire::PollResponse,
-    start_lan: impl FnOnce(&mut LoginAttempt) -> Result<std::sync::Arc<crate::lan_login::Challenge>>,
-) -> Result<LoginStatus> {
-    match login_notification_step(attempt, response)? {
-        LoginStep::Status(status) => Ok(status),
-        LoginStep::StartLan => {
-            attempt.lan_challenge = Some(start_lan(attempt)?);
-            Ok(attempt.status)
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Apply a poll notification as `poll_login_guarded_async` does, with
+    /// `start_lan` standing in for the listener and its upload.
+    fn apply_login_notification(
+        attempt: &mut LoginAttempt,
+        response: wire::PollResponse,
+        start_lan: impl FnOnce(&mut LoginAttempt) -> Result<std::sync::Arc<crate::lan_login::Challenge>>,
+    ) -> Result<LoginStatus> {
+        match login_notification_step(attempt, response)? {
+            LoginStep::Status(status) => Ok(status),
+            LoginStep::StartLan => {
+                attempt.lan_challenge = Some(start_lan(attempt)?);
+                Ok(attempt.status)
+            }
+        }
+    }
     fn attempt(status: LoginStatus, qr: bool) -> LoginAttempt {
         LoginAttempt {
             schema: 1,

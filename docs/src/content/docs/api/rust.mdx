@@ -27,10 +27,10 @@ cargo add wechat-protocol@=VERSION wechat-profile@=VERSION
 ```
 
 You need Rust 1.93.1 or later, a C compiler, Make and Perl. Native Opus also needs
-CMake and a C++ compiler. In `wechat-protocol`, the `voice-silk` and
-`openssl-crypto` features are on by default. To skip the C SILK codec or the
-vendored OpenSSL, turn off default features and enable `pure-rust-crypto` (or
-`openssl-crypto`). Add `voice-silk` if you need `silk::encode` or `silk::decode`.
+CMake and a C++ compiler. In `wechat-protocol`, the `voice-silk` feature is on by
+default. To skip the C SILK codec, turn off default features; add `voice-silk`
+back if you need `silk::encode` or `silk::decode`. `wechat-protocol` uses pure-Rust
+cryptography and does not need OpenSSL.
 
 ## Read a stopped profile
 
@@ -143,8 +143,9 @@ matching `.crc` file. Publication goes through temporary files. Set
 cannot check that the record exists.
 
 <Aside title="Good to know">
-- Blocking login, request, push, CDN and download methods are deprecated and will be
-  removed in 4.0. Each deprecation note names its async replacement.
+- 4.0 removed the blocking login, request, push, CDN and download methods and the
+  OpenSSL backend of `wechat-protocol`. The changelog names the async replacement of
+  each.
 - A test login can replace an existing desktop session. The examples keep credentials
   in memory only. Encrypt any credentials you save, and check a send that may have
   been accepted before you retry it.

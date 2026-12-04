@@ -391,7 +391,3 @@ pub fn verify_profile_password(
     }
     Ok(verified)
 }
-
-pub fn derive_image_dat_key(uin: u32, username: &str) -> Result<ImageDatKey> {
-    ImageDatKey::derive(uin, username)
-}

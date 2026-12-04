@@ -1,10 +1,10 @@
-//! Scoped async account requests: the async counterpart of `request_blocking`.
+//! Scoped async account requests.
 //!
 //! [`NativeClient::request`] begins one account exchange and hands the caller an
 //! [`AsyncAccountRequest`] for a single operation. The operation's own result
 //! is returned to the closure before the account update is committed, so a
 //! verified reply survives a later commit failure (for example a logout fence
-//! or a persistence error), exactly as with [`super::AccountRequest`].
+//! or a persistence error).
 use super::*;
 use crate::transport::{MaybeSend, MaybeSync};
 
@@ -237,9 +237,9 @@ impl NativeClient {
     }
 
     /// Execute one scoped account operation on this client's
-    /// [`crate::transport::ProtocolTransport`]: the async counterpart of
-    /// `request_blocking`, with the same admission, credential-generation,
-    /// storage and handoff barriers.
+    /// [`crate::transport::ProtocolTransport`], with the same admission,
+    /// credential-generation, storage and handoff barriers as the ordinary
+    /// account operations.
     ///
     /// `operation` is an async closure that receives an [`AsyncAccountRequest`]
     /// for one operation, for example
@@ -260,23 +260,18 @@ impl NativeClient {
     ///
     /// The request holds the account's handoff barrier until the closure
     /// returns: calling `shutdown`, `quiesce_and_export` or `logout` on this
-    /// account from inside the closure waits forever. Clients without a
-    /// configured transport fail with [`NativeRequestNotSubmitted`].
+    /// account from inside the closure waits forever.
     #[cfg_attr(target_arch = "wasm32", allow(clippy::arc_with_non_send_sync))]
     pub async fn request<T, F>(&self, operation: F) -> Result<T>
     where
         F: AsyncFnOnce(&mut AsyncAccountRequest) -> Result<T>,
     {
-        let transport = self.transport.clone().ok_or_else(|| {
-            anyhow::anyhow!("Scoped async requests need a configured transport")
-                .context(NativeRequestNotSubmitted)
-        })?;
         let cancellation = Arc::new(AtomicBool::new(false));
         let _cancel_on_drop = CancelOnDrop(cancellation.clone());
         let scope = Arc::new(RequestScope::new(self.begin_parts(cancellation)?));
         // The scoped handle has no account of its own, so every entry point
         // that would begin another exchange fails closed.
-        let mut client = Self::from_validated_options(self.options.clone(), Some(transport))?;
+        let mut client = Self::with_transport(self.options.clone(), self.transport.clone())?;
         client.scope = Some(scope.clone());
         let mut abandon = AbandonOnDrop(Some(scope.clone()));
         let mut request = AsyncAccountRequest { client };

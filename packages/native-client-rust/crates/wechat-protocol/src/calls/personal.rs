@@ -635,33 +635,6 @@ fn exit_with_wire(
     ))
 }
 
-/// Wrap an inner Cloud request using its separate app BaseRequest. This returns
-/// IlinkRequestInfo bytes, not host CommonRequest or a packed app-task frame.
-pub fn cloud_request_info(request: &CloudRequest, cloud_base: &[u8]) -> Result<Vec<u8>> {
-    let operation = request.operation()?;
-    let base = fields(cloud_base)?;
-    required_u64(&base, 1)?;
-    ensure!(
-        required_bytes(&base, 2)?.len() <= 128,
-        "Cloud device identity too large"
-    );
-    let signed = required_u64(&base, 3)? as i64;
-    i32::try_from(signed)?;
-    let body = request
-        .body
-        .as_deref()
-        .ok_or_else(|| anyhow::anyhow!("Missing Cloud call body"))?;
-    let cloud = message(&[p::bytes(1, cloud_base), p::bytes(2, body)])?;
-    message(&[
-        p::uint(1, u64::from(operation.command_id())),
-        p::bytes(2, operation.path().as_bytes()),
-        p::bytes(3, &cloud),
-        p::uint(5, 1),
-        p::uint(6, 1),
-        p::uint(7, 1),
-    ])
-}
-
 /// Raw caller response, distinct from the callee Join response. Decode after
 /// host CommonResponse authentication and success; it does not install a room.
 /// Secret room values and original fields deliberately have no Debug output.

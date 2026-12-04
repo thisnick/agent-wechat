@@ -7,8 +7,6 @@ use crate::transport::{HttpBodySink, HttpMethod, HttpRequest, HttpResponseHead, 
 use anyhow::{ensure, Result};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
-#[cfg(not(target_arch = "wasm32"))]
-use std::{io::Read, net::SocketAddr};
 use wechat_media::channels::{apply_channels_prefix, channels_prefix_keystream};
 
 /// Upper bound on a Channels video download.
@@ -109,31 +107,6 @@ pub fn channels_video_url(media: &crate::ChannelsMedia) -> Result<url::Url> {
     Ok(address)
 }
 
-// Legacy blocking Channels video downloader kept for 3.x native compatibility (#701).
-// Prefer `fetch_channels_video_async` over `HttpTransport` for new code.
-/// Download the post's video and return the decoded MP4 bytes.
-///
-/// `max_bytes` caps the transfer below [`MAX_CHANNELS_VIDEO_BYTES`]. The advertised size, when
-/// the reply gives one, must fit the cap and match the received length.
-#[deprecated(
-    since = "3.2.0",
-    note = "use `fetch_channels_video_async` with `NativeHttpTransport::new(DestinationPolicy::PublicOnly)`; blocking APIs are removed in 4.0 (#701)"
-)]
-#[cfg(not(target_arch = "wasm32"))]
-pub fn fetch_channels_video(
-    media: &crate::ChannelsMedia,
-    max_bytes: usize,
-    progress: impl FnMut(u64, Option<u64>) -> Result<()>,
-) -> Result<ChannelsVideo> {
-    let url = channels_video_url(media)?;
-    let address = super::link_thumbnail::public_address(
-        &url,
-        "channels_download_failed",
-        "channels_download_failed",
-    )?;
-    download_at(url, address, media, max_bytes, progress)
-}
-
 fn split_http_list_unquoted(value: &str) -> Vec<&str> {
     let mut parts = Vec::new();
     let mut start = 0usize;
@@ -204,8 +177,8 @@ pub async fn fetch_channels_video_async(
         timeout: timeout_for(media.file_size.or(media.cdn_file_size)),
         max_response_bytes: cap as usize,
     };
-    // Report progress from this task as pieces arrive, every 64 KiB as the
-    // blocking download did; the final count is reported once below. An
+    // Report progress from this task as pieces arrive, every 64 KiB; the
+    // final count is reported once below. An
     // error from `progress` (a cancelled job) drops the transfer and stops it.
     let result = {
         let mut transfer = http.send_streaming(request, &mut sink);
@@ -297,8 +270,7 @@ enum Stop {
     Transfer(anyhow::Error),
 }
 
-/// Checks the response head and decodes the body as it streams in, exactly as
-/// the blocking download does.
+/// Checks the response head and decodes the body as it streams in.
 struct ChannelsSink<'c> {
     cap: u64,
     stream: wechat_media::channels::ChannelsPrefixStream,
@@ -406,121 +378,9 @@ fn timeout_for(expected: Option<u64>) -> Duration {
     Duration::from_secs((120 + seconds).min(30 * 60))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn download_at(
-    url: url::Url,
-    address: SocketAddr,
-    media: &crate::ChannelsMedia,
-    max_bytes: usize,
-    mut progress: impl FnMut(u64, Option<u64>) -> Result<()>,
-) -> Result<ChannelsVideo> {
-    let cap = max_bytes.min(MAX_CHANNELS_VIDEO_BYTES) as u64;
-    let advertised = [media.file_size, media.cdn_file_size];
-    ensure!(
-        advertised.iter().flatten().all(|size| *size <= cap),
-        "channels_media_too_large"
-    );
-    let host = url.host_str().unwrap_or_default().to_owned();
-    let client = reqwest::blocking::Client::builder()
-        .timeout(timeout_for(media.file_size.or(media.cdn_file_size)))
-        .connect_timeout(Duration::from_secs(15))
-        .redirect(reqwest::redirect::Policy::none())
-        .no_proxy()
-        .resolve(&host, address)
-        .build()?;
-    let mut response = client
-        .get(url)
-        .header("Accept-Encoding", "identity")
-        .header("User-Agent", USER_AGENT)
-        .header("Referer", REFERER)
-        .send()
-        .map_err(|_| anyhow::anyhow!("channels_download_failed"))?;
-    if response.status() != 200 {
-        anyhow::bail!("CDN HTTP status {}", response.status().as_u16());
-    }
-    let header = |name: &str| {
-        response
-            .headers()
-            .get(name)
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_ascii_lowercase)
-    };
-    ensure!(
-        header("x-errno").is_none_or(|errno| errno.trim() == "0"),
-        "channels_download_failed"
-    );
-    ensure!(
-        header("content-encoding").is_none_or(|v| v == "identity"),
-        "channels_download_failed"
-    );
-    ensure!(
-        header("content-type").is_none_or(
-            |kind| kind.starts_with("video/") || kind.starts_with("application/octet-stream")
-        ),
-        "channels_download_failed"
-    );
-    let content_type = header("content-type")
-        .map(|kind| kind.split(';').next().unwrap_or_default().trim().to_owned())
-        .filter(|kind| {
-            kind.len() <= 64
-                && kind.contains('/')
-                && kind
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"/.+-".contains(&b))
-        });
-    let total = response.content_length();
-    if let Some(length) = total {
-        ensure!(length <= cap, "channels_media_too_large");
-    }
-    let stream = channels_prefix_keystream(media.decode_key());
-    let mut bytes = Vec::with_capacity(total.unwrap_or(0).min(cap) as usize);
-    let mut chunk = vec![0u8; 64 * 1024];
-    let mut head = Vec::with_capacity(8);
-    loop {
-        progress(bytes.len() as u64, total)?;
-        let n = response
-            .read(&mut chunk)
-            .map_err(|_| anyhow::anyhow!("channels_download_failed"))?;
-        if n == 0 {
-            break;
-        }
-        ensure!((bytes.len() + n) as u64 <= cap, "channels_media_too_large");
-        if head.len() < 8 {
-            let wanted = (8 - head.len()).min(n);
-            head.extend_from_slice(&chunk[..wanted]);
-        }
-        let offset = bytes.len() as u64;
-        apply_channels_prefix(&mut chunk[..n], offset, &stream);
-        bytes.extend_from_slice(&chunk[..n]);
-    }
-    let facts = ChannelsDownloadFacts {
-        advertised_bytes: media.file_size,
-        advertised_cdn_bytes: media.cdn_file_size,
-        content_length: total,
-        received_bytes: bytes.len() as u64,
-        content_type,
-        encoded_box: channels_box_type(&head),
-        decoded_box: channels_box_type(&bytes),
-    };
-    // An advertised size that differs is recorded, not fatal: the container check decides
-    // whether the bytes are the expected video.
-    let check = if bytes.is_empty() {
-        Some("empty")
-    } else if total.is_some_and(|n| n != facts.received_bytes) {
-        Some("length")
-    } else {
-        None
-    };
-    if let Some(check) = check {
-        return Err(ChannelsDownloadFailure { check, facts }.into());
-    }
-    Ok(ChannelsVideo { bytes, facts })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{io::Write, net::TcpListener};
     use wechat_media::channels::CHANNELS_PREFIX_BYTES;
 
     fn media(url: &str, token: &str, key: u64, size: Option<u64>) -> crate::ChannelsMedia {
@@ -552,140 +412,6 @@ mod tests {
                 "{bad}"
             );
         }
-    }
-
-    fn serve(
-        head: String,
-        body: Vec<u8>,
-    ) -> (url::Url, SocketAddr, std::thread::JoinHandle<String>) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap();
-        let server = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            stream
-                .set_read_timeout(Some(Duration::from_secs(2)))
-                .unwrap();
-            let mut request = vec![];
-            let mut byte = [0];
-            while !request.ends_with(b"\r\n\r\n") {
-                stream.read_exact(&mut byte).unwrap();
-                request.push(byte[0]);
-            }
-            let _ = stream.write_all(head.as_bytes());
-            let _ = stream.write_all(&body);
-            String::from_utf8(request).unwrap()
-        });
-        let url =
-            url::Url::parse(&format!("http://127.0.0.1:{}/video?x=1", address.port())).unwrap();
-        (url, address, server)
-    }
-
-    #[test]
-    fn decodes_the_prefix_and_checks_length_type_and_redirects() {
-        let mut plain: Vec<u8> = (0..CHANNELS_PREFIX_BYTES + 1000)
-            .map(|i| (i % 253) as u8)
-            .collect();
-        plain[..8].copy_from_slice(&[0, 0, 0, 32, b'f', b't', b'y', b'p']);
-        let mut encrypted = plain.clone();
-        let stream = channels_prefix_keystream(42);
-        apply_channels_prefix(&mut encrypted, 0, &stream);
-        let ok = format!(
-            "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: video/mp4\r\nX-ErrNo: 0\r\nContent-Length: {}\r\n\r\n",
-            encrypted.len()
-        );
-        let (url, address, server) = serve(ok.clone(), encrypted.clone());
-        let size = Some(encrypted.len() as u64);
-        let mut seen = 0;
-        let video = download_at(
-            url,
-            address,
-            &media("u", "", 42, size),
-            usize::MAX,
-            |done, _| {
-                seen = done;
-                Ok(())
-            },
-        )
-        .unwrap();
-        assert_eq!(video.bytes, plain);
-        assert_eq!(video.facts.received_bytes, plain.len() as u64);
-        assert_eq!(video.facts.content_length, size);
-        assert_eq!(video.facts.content_type.as_deref(), Some("video/mp4"));
-        assert_eq!(video.facts.decoded_box.as_deref(), Some("ftyp"));
-        assert_ne!(video.facts.encoded_box.as_deref(), Some("ftyp"));
-        assert_eq!(seen, plain.len() as u64);
-        let request = server.join().unwrap();
-        assert!(
-            request.contains("referer: https://channels.weixin.qq.com/\r\n")
-                || request.contains("Referer: https://channels.weixin.qq.com/\r\n")
-        );
-
-        let cases = [
-            ("HTTP/1.1 302 Found\r\nConnection: close\r\nLocation: http://127.0.0.1/x\r\nContent-Length: 0\r\n\r\n".to_string(), vec![], size, "CDN HTTP status 302"),
-            ("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n".to_string(), vec![], size, "CDN HTTP status 403"),
-            ("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: text/html\r\nContent-Length: 4\r\n\r\n".to_string(), b"<ht>".to_vec(), None, "channels_download_failed"),
-            ("HTTP/1.1 200 OK\r\nConnection: close\r\nX-ErrNo: -5103144\r\nContent-Length: 4\r\n\r\n".to_string(), b"abcd".to_vec(), None, "channels_download_failed"),
-            ("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: video/mp4\r\n\r\n".to_string(), vec![1; 64], Some(32), "channels_media_too_large"),
-        ];
-        for (head, body, advertised, expected) in cases {
-            let cap = if expected == "channels_media_too_large" {
-                32
-            } else {
-                usize::MAX
-            };
-            let (url, address, server) = serve(head, body);
-            let error = download_at(url, address, &media("u", "", 1, advertised), cap, |_, _| {
-                Ok(())
-            })
-            .unwrap_err();
-            assert_eq!(error.to_string(), expected);
-            let _ = server.join();
-        }
-    }
-
-    #[test]
-    fn a_different_advertised_size_is_recorded_and_a_short_body_is_a_length_failure() {
-        let head = "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: video/mp4\r\nContent-Length: 16\r\n\r\n";
-        let (url, address, server) = serve(head.into(), vec![7; 16]);
-        let video = download_at(
-            url,
-            address,
-            &media("u", "", 1, Some(99)),
-            usize::MAX,
-            |_, _| Ok(()),
-        )
-        .unwrap();
-        let _ = server.join();
-        assert_eq!(video.facts.advertised_bytes, Some(99));
-        assert_eq!(video.facts.received_bytes, 16);
-
-        let (url, address, server) = serve(
-            "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: video/mp4\r\n\r\n".into(),
-            vec![],
-        );
-        let error = download_at(
-            url,
-            address,
-            &media("u", "", 1, None),
-            usize::MAX,
-            |_, _| Ok(()),
-        )
-        .unwrap_err();
-        let _ = server.join();
-        let failure = error.downcast_ref::<ChannelsDownloadFailure>().unwrap();
-        assert_eq!(failure.check, "empty");
-        assert_eq!(error.to_string(), "channels_integrity_failed");
-    }
-
-    #[test]
-    fn an_oversized_advertised_size_fails_before_connecting() {
-        let address: SocketAddr = "127.0.0.1:9".parse().unwrap();
-        let url = url::Url::parse("http://127.0.0.1:9/v").unwrap();
-        let error = download_at(url, address, &media("u", "", 1, Some(100)), 99, |_, _| {
-            Ok(())
-        })
-        .unwrap_err();
-        assert_eq!(error.to_string(), "channels_media_too_large");
     }
 
     #[tokio::test]
@@ -922,5 +648,154 @@ mod tests {
         .unwrap_err();
         assert_eq!(error.to_string(), "media_cancelled");
         assert!(delivered.load(Ordering::Acquire) < pieces as u64);
+    }
+
+    #[tokio::test]
+    async fn a_different_advertised_size_is_recorded_and_an_empty_body_is_a_failure() {
+        struct StaticHttp(crate::transport::HttpResponse);
+        impl HttpTransport for StaticHttp {
+            fn send<'a>(
+                &'a self,
+                _req: HttpRequest,
+            ) -> crate::transport::TransportFuture<'a, Result<crate::transport::HttpResponse>>
+            {
+                let resp = self.0.clone();
+                Box::pin(async move { Ok(resp) })
+            }
+        }
+        let source = "http://wxapp.tc.qq.com/251/20302/stodownload?encfilekey=a";
+        let sized = StaticHttp(crate::transport::HttpResponse {
+            status: 200,
+            headers: vec![
+                ("Content-Type".into(), "video/mp4".into()),
+                ("Content-Length".into(), "16".into()),
+            ],
+            body: vec![7; 16],
+        });
+        let video = fetch_channels_video_async(
+            &media(source, "&token=t", 1, Some(99)),
+            usize::MAX,
+            &sized,
+            |_, _| Ok(()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(video.facts.advertised_bytes, Some(99));
+        assert_eq!(video.facts.received_bytes, 16);
+
+        let empty = StaticHttp(crate::transport::HttpResponse {
+            status: 200,
+            headers: vec![("Content-Type".into(), "video/mp4".into())],
+            body: vec![],
+        });
+        let error = fetch_channels_video_async(
+            &media(source, "&token=t", 1, None),
+            usize::MAX,
+            &empty,
+            |_, _| Ok(()),
+        )
+        .await
+        .unwrap_err();
+        let failure = error.downcast_ref::<ChannelsDownloadFailure>().unwrap();
+        assert_eq!(failure.check, "empty");
+        assert_eq!(error.to_string(), "channels_integrity_failed");
+    }
+
+    /// Answers every request with one response and counts the requests.
+    struct CountingHttp {
+        response: crate::transport::HttpResponse,
+        requests: AtomicU64,
+    }
+    impl HttpTransport for CountingHttp {
+        fn send<'a>(
+            &'a self,
+            _req: HttpRequest,
+        ) -> crate::transport::TransportFuture<'a, Result<crate::transport::HttpResponse>> {
+            self.requests.fetch_add(1, Ordering::AcqRel);
+            let response = self.response.clone();
+            Box::pin(async move { Ok(response) })
+        }
+    }
+
+    #[tokio::test]
+    async fn async_channels_video_rejects_a_bad_status_an_error_number_and_sizes_over_the_cap() {
+        const SOURCE: &str = "http://wxapp.tc.qq.com/251/20302/stodownload?encfilekey=a";
+        let header = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+        // Each response is otherwise acceptable, so only the named field can refuse it:
+        // (status, headers, body, advertised size, byte cap, expected error).
+        let cases = [
+            // A redirect is not followed.
+            (
+                302,
+                vec![header("Location", "https://finder.video.qq.com/x")],
+                vec![],
+                Some(16),
+                usize::MAX,
+                "CDN HTTP status 302",
+            ),
+            (
+                403,
+                vec![],
+                vec![],
+                Some(16),
+                usize::MAX,
+                "CDN HTTP status 403",
+            ),
+            (
+                200,
+                vec![header("X-ErrNo", "-5103144"), header("Content-Length", "4")],
+                b"abcd".to_vec(),
+                None,
+                usize::MAX,
+                "channels_download_failed",
+            ),
+            // The declared length is over the cap although the bytes sent are not.
+            (
+                200,
+                vec![
+                    header("Content-Type", "video/mp4"),
+                    header("Content-Length", "64"),
+                ],
+                vec![1; 16],
+                Some(32),
+                32,
+                "channels_media_too_large",
+            ),
+        ];
+        for (status, headers, body, advertised, cap, expected) in cases {
+            let http = CountingHttp {
+                response: crate::transport::HttpResponse {
+                    status,
+                    headers,
+                    body,
+                },
+                requests: AtomicU64::new(0),
+            };
+            let info = media(SOURCE, "&token=t", 1, advertised);
+            let error = fetch_channels_video_async(&info, cap, &http, |_, _| Ok(()))
+                .await
+                .unwrap_err();
+            assert_eq!(error.to_string(), expected, "status {status}");
+            assert_eq!(http.requests.load(Ordering::Acquire), 1, "status {status}");
+        }
+
+        // An advertised size over the cap is refused before any request, whichever field has it.
+        let http = CountingHttp {
+            response: crate::transport::HttpResponse {
+                status: 200,
+                headers: vec![header("Content-Type", "video/mp4")],
+                body: vec![7; 16],
+            },
+            requests: AtomicU64::new(0),
+        };
+        let mut by_cdn_size = media(SOURCE, "&token=t", 1, None);
+        by_cdn_size.cdn_file_size = Some(100);
+        for info in [media(SOURCE, "&token=t", 1, Some(100)), by_cdn_size] {
+            let error = fetch_channels_video_async(&info, 99, &http, |_, _| Ok(()))
+                .await
+                .unwrap_err();
+            assert_eq!(error.to_string(), "channels_media_too_large");
+        }
+        assert_eq!(http.requests.load(Ordering::Acquire), 0);
     }
 }

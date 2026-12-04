@@ -1,7 +1,5 @@
 //! Read one exact OpenIM contact through the supported native contact operation.
 use crate::protobuf as p;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::{AccountState, NativeClient};
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 
@@ -120,31 +118,6 @@ pub fn decode_response(bytes: &[u8], requested_username: &str) -> Result<OpenImC
         large_avatar_url: optional_text(&contact, 5, MAX_URL_BYTES)?,
         small_avatar_url: optional_text(&contact, 6, MAX_URL_BYTES)?,
     })
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl NativeClient {
-    pub(crate) fn openim_contact_raw_snapshot(
-        &self,
-        state: &mut AccountState,
-        username: &str,
-        room: Option<&str>,
-        ticket: Option<&str>,
-    ) -> Result<Vec<u8>> {
-        let request = zeroize::Zeroizing::new(request(username, room, ticket)?);
-        self.authenticated_rpc(state, CGI, PATH, &request)
-    }
-
-    pub(crate) fn openim_contact_snapshot(
-        &self,
-        state: &mut AccountState,
-        username: &str,
-        room: Option<&str>,
-        ticket: Option<&str>,
-    ) -> Result<OpenImContact> {
-        let reply = self.openim_contact_raw_snapshot(state, username, room, ticket)?;
-        decode_response(&reply, username)
-    }
 }
 
 #[cfg(test)]

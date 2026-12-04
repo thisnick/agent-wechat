@@ -1,11 +1,31 @@
-// This module defines or still uses the blocking APIs deprecated in 3.2;
-// 4.0 removes them (#701).
-#![allow(deprecated)]
 use super::*;
 use crate::DeviceProfile;
 
+/// A transport for tests that never reach the network: connecting and
+/// sending both fail.
+fn unused_transport() -> crate::transport::ProtocolTransport {
+    struct UnusedHttp;
+    impl crate::transport::HttpTransport for UnusedHttp {
+        fn send<'a>(
+            &'a self,
+            _request: crate::transport::HttpRequest,
+        ) -> crate::transport::TransportFuture<'a, Result<crate::transport::HttpResponse>> {
+            Box::pin(async {
+                Err(anyhow::Error::new(
+                    crate::transport::TransportError::Disconnected,
+                ))
+            })
+        }
+    }
+    crate::transport::ProtocolTransport::new(
+        Arc::new(UnusedStreamTransport),
+        Arc::new(UnusedHttp),
+        Arc::new(MockClock(AtomicU64::new(100))),
+    )
+}
+
 pub(super) fn client() -> NativeClient {
-    NativeClient::from_account(
+    NativeClient::from_account_with_transport(
         AccountState {
             schema: 1,
             device: DeviceProfile {
@@ -27,6 +47,7 @@ pub(super) fn client() -> NativeClient {
             short_host: "short.weixin.qq.com".into(),
         },
         NativeOptions::default(),
+        unused_transport(),
     )
     .unwrap()
 }
@@ -50,70 +71,6 @@ pub(super) fn call_reply(state: &AccountState) -> Vec<u8> {
     reply.extend(tail);
     reply.extend(cipher);
     reply
-}
-
-#[tokio::test]
-async fn verified_reply_is_retained_before_owned_cookie_adoption() {
-    let client = client();
-    let retained = Arc::new(Mutex::new(Vec::new()));
-    let receipt = retained.clone();
-    let reply = client
-        .account_request(move |transport, state, _| {
-            let reply = call_reply(state);
-            let mut transport = transport.clone();
-            transport.call_reply_observer = Some(Arc::new(move |plain| {
-                *receipt.lock().unwrap() = plain.to_vec();
-                Ok(())
-            }));
-            transport.accept_call_reply(state, 7994, &reply)
-        })
-        .await
-        .unwrap();
-    assert_eq!(*retained.lock().unwrap(), b"synthetic call reply");
-    assert_eq!(reply, b"synthetic call reply");
-    assert_eq!(client.export_account_state().unwrap().cookie, b"new");
-}
-
-#[tokio::test]
-async fn receipt_storage_failure_never_adopts_cookie_or_returns_allocation() {
-    let client = client();
-    let result = client
-        .account_request(move |transport, state, _| {
-            let reply = call_reply(state);
-            let mut transport = transport.clone();
-            transport.call_reply_observer = Some(Arc::new(|_| {
-                anyhow::bail!("Synthetic receipt storage failure")
-            }));
-            transport.accept_call_reply(state, 7994, &reply)
-        })
-        .await;
-    assert!(result.is_err());
-    assert!(client.export_account_state().unwrap().cookie.is_empty());
-    assert_eq!(client.account_status().unwrap().revision, 0);
-}
-
-#[test]
-fn unverified_reply_never_reaches_receipt_observer() {
-    let owner = client();
-    let mut state = owner.export_account_state().unwrap();
-    let mut reply = call_reply(&state);
-    // An authenticated command mismatch must be rejected before journal callbacks.
-    let observed = Arc::new(AtomicBool::new(false));
-    let observer = observed.clone();
-    let mut transport = NativeClient::new(NativeOptions::default()).unwrap();
-    transport.call_reply_observer = Some(Arc::new(move |_| {
-        observer.store(true, Ordering::Release);
-        Ok(())
-    }));
-    assert!(transport
-        .accept_call_reply(&mut state, 8069, &reply)
-        .is_err());
-    reply.pop();
-    assert!(transport
-        .accept_call_reply(&mut state, 7994, &reply)
-        .is_err());
-    assert!(!observed.load(Ordering::Acquire));
-    assert!(state.cookie.is_empty());
 }
 
 #[test]
@@ -272,9 +229,10 @@ fn storage_failure_prevents_cookie_and_credential_adoption_without_retry() {
     });
     let initial = client().export_account_state().unwrap();
     let initial_state = serde_json::to_vec(&initial).unwrap();
-    let client = NativeClient::from_account_with_persistence(
+    let client = NativeClient::from_account_with_transport_and_persistence(
         initial,
         NativeOptions::default(),
+        unused_transport(),
         storage.clone(),
     )
     .unwrap();
@@ -315,9 +273,10 @@ fn accepted_storage_updates_follow_current_state_and_skip_stale_replies() {
         cookies: Mutex::new(vec![]),
     });
     let initial = client().export_account_state().unwrap();
-    let client = NativeClient::from_account_with_persistence(
+    let client = NativeClient::from_account_with_transport_and_persistence(
         initial,
         NativeOptions::default(),
+        unused_transport(),
         storage.clone(),
     )
     .unwrap();
@@ -334,23 +293,6 @@ fn accepted_storage_updates_follow_current_state_and_skip_stale_replies() {
         *storage.cookies.lock().unwrap(),
         vec![(vec![], vec![1]), (vec![1], vec![2])]
     );
-}
-
-#[tokio::test]
-async fn account_fence_preserves_original_interruption_error_for_reconciliation() {
-    let client = client();
-    let stop_client = client.clone();
-    let result: Result<()> = client
-        .account_request(move |_, _, _| {
-            stop_client.stop()?;
-            Err(crate::calls::host_transport::CallLiveSyncInterrupted.into())
-        })
-        .await;
-    assert!(result
-        .err()
-        .unwrap()
-        .is::<crate::calls::host_transport::CallLiveSyncInterrupted>());
-    client.shutdown().await.unwrap();
 }
 
 #[tokio::test]
@@ -424,7 +366,8 @@ async fn dropping_reserved_logout_sends_nothing_and_releases_handoff_barrier() {
 
 #[tokio::test]
 async fn public_owned_operations_require_account_admission() {
-    let client = NativeClient::new(NativeOptions::default()).unwrap();
+    let client =
+        NativeClient::with_transport(NativeOptions::default(), unused_transport()).unwrap();
     assert!(client
         .sync(&[])
         .await
@@ -438,25 +381,6 @@ async fn public_owned_operations_require_account_admission() {
         .unwrap_err()
         .to_string()
         .contains("no bound account"));
-}
-
-#[test]
-fn snapshot_bridge_cannot_bypass_the_bound_clients_account_owner() {
-    let client = client();
-    let mut snapshot = client.export_account_state().unwrap();
-    let error = client.sync_snapshot(&mut snapshot, &[]).err().unwrap();
-    assert!(error
-        .to_string()
-        .contains("cannot use a bound account client"));
-    client.stop().unwrap();
-    let error = client
-        .lookup_contacts_snapshot(&mut snapshot, &["synthetic_peer".into()])
-        .err()
-        .unwrap();
-    assert!(error
-        .to_string()
-        .contains("cannot use a bound account client"));
-    assert_eq!(client.account_status().unwrap().in_flight, 0);
 }
 
 #[tokio::test]
@@ -481,89 +405,6 @@ async fn stopped_account_fences_handoff_and_late_reply_then_transfers_once() {
     assert!(account.lock().unwrap().owned.is_none());
     assert!(client.clone().export_account_state().is_err());
     assert!(client.quiesce_and_export().await.is_err());
-}
-
-#[tokio::test]
-async fn blocked_network_worker_does_not_block_other_requests() {
-    let client = client();
-    let (started_tx, started_rx) = tokio::sync::oneshot::channel();
-    let (finish_tx, finish_rx) = std::sync::mpsc::channel();
-    let worker_client = client.clone();
-    let worker = tokio::spawn(async move {
-        worker_client
-            .account_request(move |_, state, check| {
-                check()?;
-                let _ = started_tx.send(());
-                finish_rx.recv()?;
-                state.cookie = vec![1];
-                Ok(())
-            })
-            .await
-    });
-    started_rx.await.unwrap();
-    client
-        .account_request(|_, state, check| {
-            check()?;
-            state.cookie = vec![2];
-            Ok(())
-        })
-        .await
-        .unwrap();
-    finish_tx.send(()).unwrap();
-    worker.await.unwrap().unwrap();
-    assert_eq!(client.export_account_state().unwrap().cookie, vec![2]);
-}
-
-#[tokio::test]
-async fn cancelled_waiter_keeps_worker_in_handoff_barrier() {
-    let client = client();
-    let (started_tx, started_rx) = tokio::sync::oneshot::channel();
-    let (finish_tx, finish_rx) = std::sync::mpsc::channel();
-    let worker_client = client.clone();
-    let worker = tokio::spawn(async move {
-        worker_client
-            .account_request(move |_, _, check| {
-                check()?;
-                let _ = started_tx.send(());
-                finish_rx.recv()?;
-                Ok(())
-            })
-            .await
-    });
-    started_rx.await.unwrap();
-    worker.abort();
-    let _ = worker.await;
-    assert_eq!(client.account_status().unwrap().in_flight, 1);
-    finish_tx.send(()).unwrap();
-    client.shutdown().await.unwrap();
-    assert_eq!(client.account_status().unwrap().in_flight, 0);
-}
-
-#[tokio::test]
-async fn abandoned_request_cannot_submit_after_preparation() {
-    let client = client();
-    let (started_tx, started_rx) = tokio::sync::oneshot::channel();
-    let (finish_tx, finish_rx) = std::sync::mpsc::channel();
-    let submitted = Arc::new(AtomicBool::new(false));
-    let submitted_worker = submitted.clone();
-    let worker_client = client.clone();
-    let worker = tokio::spawn(async move {
-        worker_client
-            .account_request(move |_, _, check| {
-                let _ = started_tx.send(());
-                finish_rx.recv()?;
-                check()?;
-                submitted_worker.store(true, Ordering::Release);
-                Ok(())
-            })
-            .await
-    });
-    started_rx.await.unwrap();
-    worker.abort();
-    let _ = worker.await;
-    finish_tx.send(()).unwrap();
-    client.shutdown().await.unwrap();
-    assert!(!submitted.load(Ordering::Acquire));
 }
 
 #[tokio::test]
@@ -594,31 +435,6 @@ async fn cancelled_poll_does_not_apply_a_simultaneously_ready_reply() {
     let error = result.unwrap_err();
     assert!(error.is::<crate::calls::host_transport::CallLiveSyncInterrupted>());
     assert!(!error.is::<NativeRequestNotSubmitted>());
-}
-
-#[tokio::test]
-async fn closed_admission_is_distinct_from_a_post_submission_fence() {
-    let client = client();
-    client.stop().unwrap();
-    let result = client.account_request(|_, _, _| Ok(())).await;
-    assert!(result.unwrap_err().is::<NativeRequestNotSubmitted>());
-    assert_eq!(client.account_status().unwrap().in_flight, 0);
-}
-
-#[tokio::test]
-async fn stopping_a_later_chunk_does_not_claim_the_whole_operation_was_unsent() {
-    let client = client();
-    let stop = client.clone();
-    let error = client
-        .account_request(move |_, _, check| {
-            check()?;
-            stop.stop()?;
-            check()
-        })
-        .await
-        .unwrap_err();
-    assert!(!error.is::<NativeRequestNotSubmitted>());
-    assert_eq!(client.account_status().unwrap().in_flight, 0);
 }
 
 #[tokio::test]
@@ -678,85 +494,6 @@ fn heartbeat_sync_and_envelope_rejections_carry_a_typed_session_error() {
         assert!(crate::is_session_rejected(&error));
         assert_eq!(error.root_cause().to_string(), message);
     }
-}
-
-#[test]
-fn blocking_shutdown_waits_for_admitted_requests() {
-    let client = client();
-    let (prior, _) = client.owned_account().unwrap().begin().unwrap();
-    let waiter = client.clone();
-    let shutdown = std::thread::spawn(move || waiter.shutdown_blocking());
-    while client.account_status().unwrap().lifecycle == AccountLifecycle::Active {
-        std::thread::yield_now();
-    }
-    std::thread::sleep(Duration::from_millis(20));
-    assert!(!shutdown.is_finished());
-    drop(prior);
-    shutdown.join().unwrap().unwrap();
-    let status = client.account_status().unwrap();
-    assert_eq!(status.lifecycle, AccountLifecycle::Stopped);
-    assert_eq!(status.in_flight, 0);
-}
-
-#[test]
-fn blocking_logout_waits_until_it_is_the_only_operation() {
-    let client = client();
-    let account = client.owned_account().unwrap().clone();
-    let (prior, _) = account.begin().unwrap();
-    let pending = client.prepare_logout().unwrap();
-    assert!(pending.exchange.check_logout().is_err());
-    let waiting = account.clone();
-    let drained = std::thread::spawn(move || waiting.drain_to_blocking(1));
-    std::thread::sleep(Duration::from_millis(20));
-    assert!(!drained.is_finished());
-    drop(prior);
-    drained.join().unwrap().unwrap();
-    pending.exchange.check_logout().unwrap();
-    // No runtime exists on this thread: reservation and the wait need none.
-    assert!(tokio::runtime::Handle::try_current().is_err());
-    assert!(client.logout_blocking().is_err(), "one reservation only");
-    drop(pending);
-    assert_eq!(client.account_status().unwrap().in_flight, 0);
-}
-
-#[test]
-fn logout_guard_passes_once_and_marks_every_refusal_as_not_submitted() {
-    let guard_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let reserve = |client: &NativeClient| client.prepare_logout().unwrap().exchange;
-    let counted = |calls: &Arc<std::sync::atomic::AtomicUsize>| {
-        let calls = calls.clone();
-        move || {
-            calls.fetch_add(1, Ordering::SeqCst);
-            Ok(())
-        }
-    };
-    let idle = || Arc::new(AtomicBool::new(false));
-
-    let client = client();
-    let guard = logout_guard(reserve(&client), idle(), counted(&guard_calls));
-    guard().unwrap();
-    let second = guard().unwrap_err();
-    assert!(!second.is::<NativeRequestNotSubmitted>());
-    assert_eq!(guard_calls.load(Ordering::SeqCst), 1);
-
-    let client = self::client();
-    let refused = logout_guard(reserve(&client), idle(), || anyhow::bail!("local refusal"));
-    assert!(refused().unwrap_err().is::<NativeRequestNotSubmitted>());
-
-    let client = self::client();
-    let (prior, _) = client.owned_account().unwrap().begin().unwrap();
-    let busy = logout_guard(reserve(&client), idle(), counted(&guard_calls));
-    assert!(busy().unwrap_err().is::<NativeRequestNotSubmitted>());
-    drop(prior);
-
-    let client = self::client();
-    let cancelled = logout_guard(
-        reserve(&client),
-        Arc::new(AtomicBool::new(true)),
-        counted(&guard_calls),
-    );
-    assert!(cancelled().unwrap_err().is::<NativeRequestNotSubmitted>());
-    assert_eq!(guard_calls.load(Ordering::SeqCst), 1);
 }
 
 fn synthetic_business_reply(
@@ -859,7 +596,6 @@ pub(super) fn synthetic_short_session() -> crate::mmtls::ShortSession {
 }
 
 #[tokio::test]
-#[expect(clippy::too_many_lines)]
 async fn async_transport_reuses_short_ticket_persists_cookie_and_enforces_fences() {
     use crate::protobuf as p;
 
@@ -928,25 +664,10 @@ async fn async_transport_reuses_short_ticket_persists_cookie_and_enforces_fences
     let client = NativeClient::from_account_with_transport_and_persistence(
         initial.clone(),
         NativeOptions::default(),
-        transport.clone(),
+        transport,
         storage.clone(),
     )
     .unwrap();
-
-    // Blocking helpers must refuse to bypass the configured async transport,
-    // and logout_blocking refusal must leave the account Active.
-    assert!(client.request_blocking(|_| Ok(())).is_err());
-    assert!(client.open_push_connection_blocking().is_err());
-    assert!(client.renew_session_blocking("synthetic").is_err());
-    assert!(client.logout_blocking().is_err());
-    assert_eq!(
-        client.account_status().unwrap().lifecycle,
-        AccountLifecycle::Active
-    );
-    let bootstrap = NativeClient::with_transport(NativeOptions::default(), transport).unwrap();
-    assert!(bootstrap
-        .start_qr_login(initial.device.clone(), "synthetic")
-        .is_err());
 
     // Pre-seed the short-link ticket cache so RPCs reuse it without opening a long link.
     client
@@ -1019,22 +740,18 @@ async fn async_transport_reuses_short_ticket_persists_cookie_and_enforces_fences
         .get_at_ms("long.weixin.qq.com", 100)
         .is_none());
 
-    // Blocking logout refuses to bypass async transport and reports NativeRequestNotSubmitted;
-    // stop fences future submissions.
-    let pending = client.prepare_logout().unwrap();
-    let blocking_logout_err = pending.submit_blocking().unwrap_err();
-    assert!(blocking_logout_err.is::<NativeRequestNotSubmitted>());
+    // A logout reservation fences future submissions, also once it is dropped.
+    drop(client.prepare_logout().unwrap());
     let stopped_err = client.heartbeat(&[]).await.unwrap_err();
     assert!(stopped_err.is::<NativeRequestNotSubmitted>());
 
-    // Options override preserves account owner and configured transport.
+    // Options override preserves the account owner.
     let updated = client
         .with_request_options(NativeOptions {
             timeout: Duration::from_secs(10),
             ..NativeOptions::default()
         })
         .unwrap();
-    assert!(updated.transport.is_some());
     assert_eq!(
         updated.account_status().unwrap().lifecycle,
         AccountLifecycle::Stopped
@@ -1590,19 +1307,6 @@ async fn a_scoped_async_request_admits_one_operation_and_commits_its_cookie() {
 
 #[tokio::test]
 async fn a_scoped_async_request_refuses_before_submission_when_it_cannot_run() {
-    // No transport: refused before entering the closure.
-    let blocking = client();
-    let mut entered = false;
-    let error = blocking
-        .request(async |_| {
-            entered = true;
-            Ok(())
-        })
-        .await
-        .unwrap_err();
-    assert!(error.is::<NativeRequestNotSubmitted>());
-    assert!(!entered);
-
     // A stopped owner: refused before entering the closure and without HTTP.
     let (client, http, _, _) = scoped_fixture(vec![], false);
     client.stop().unwrap();
@@ -1791,4 +1495,114 @@ async fn an_abandoned_scoped_request_commits_a_finished_operation() {
     let _ = request.await;
     assert_eq!(client.export_account_state().unwrap().cookie, b"c-finished");
     assert_eq!(client.account_status().unwrap().in_flight, 0);
+}
+
+/// Answers each request with the next reply. The first request signals
+/// `submitted` and then waits for `release`; later requests answer at once.
+struct FirstGatedHttp {
+    session: crate::mmtls::ShortSession,
+    replies: Mutex<std::collections::VecDeque<Vec<u8>>>,
+    submitted: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+    release: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
+}
+impl crate::transport::HttpTransport for FirstGatedHttp {
+    fn send<'a>(
+        &'a self,
+        request: crate::transport::HttpRequest,
+    ) -> crate::transport::TransportFuture<'a, Result<crate::transport::HttpResponse>> {
+        let reply = self.replies.lock().unwrap().pop_front().unwrap();
+        let (_, _, _, wire) =
+            crate::mmtls::tests::handle_mock_short_exchange(&self.session, &request.body, &reply)
+                .unwrap();
+        if let Some(tx) = self.submitted.lock().unwrap().take() {
+            let _ = tx.send(());
+        }
+        let release = self.release.lock().unwrap().take();
+        Box::pin(async move {
+            if let Some(release) = release {
+                let _ = release.await;
+            }
+            Ok(crate::transport::HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: wire,
+            })
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_request_waiting_on_the_network_does_not_block_other_requests() {
+    let initial = client().export_account_state().unwrap();
+    let short_session = synthetic_short_session();
+    let (submitted_tx, submitted_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+    let http = Arc::new(FirstGatedHttp {
+        session: short_session.clone(),
+        replies: Mutex::new(
+            [
+                heartbeat_reply(&initial, b"c1"),
+                heartbeat_reply(&initial, b"c2"),
+            ]
+            .into(),
+        ),
+        submitted: Mutex::new(Some(submitted_tx)),
+        release: Mutex::new(Some(release_rx)),
+    });
+    let transport = crate::transport::ProtocolTransport::new(
+        Arc::new(UnusedStreamTransport),
+        http,
+        Arc::new(MockClock(AtomicU64::new(100))),
+    );
+    let client =
+        NativeClient::from_account_with_transport(initial, NativeOptions::default(), transport)
+            .unwrap();
+    client
+        .owned_account()
+        .unwrap()
+        .short_link
+        .put_at_ms("long.weixin.qq.com", short_session, 100);
+    let worker_client = client.clone();
+    let worker = tokio::spawn(async move { worker_client.heartbeat(&[]).await });
+    submitted_rx.await.unwrap();
+    // A second request completes while the first still waits for its reply.
+    client.heartbeat(&[]).await.unwrap();
+    assert_eq!(client.export_account_state().unwrap().cookie, b"c2");
+    assert_eq!(client.account_status().unwrap().in_flight, 1);
+    release_tx.send(()).unwrap();
+    worker.await.unwrap().unwrap();
+    // The first request began before the newer cookie was accepted, so its
+    // own cookie does not replace it.
+    assert_eq!(client.export_account_state().unwrap().cookie, b"c2");
+    let status = client.account_status().unwrap();
+    assert_eq!((status.revision, status.in_flight), (1, 0));
+}
+
+#[tokio::test]
+async fn a_logout_that_fails_before_submission_skips_its_guard_and_stays_stopped() {
+    let client = client();
+    let guard_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let calls = guard_calls.clone();
+    // The handshake that precedes the logout request cannot connect.
+    let error = client
+        .prepare_logout()
+        .unwrap()
+        .submit_guarded(move || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.downcast_ref::<crate::transport::TransportError>(),
+        Some(&crate::transport::TransportError::Disconnected)
+    );
+    assert_eq!(guard_calls.load(Ordering::SeqCst), 0);
+    // The reservation is used up and the owner stays stopped.
+    let status = client.account_status().unwrap();
+    assert_eq!(
+        (status.lifecycle, status.in_flight),
+        (AccountLifecycle::Stopped, 0)
+    );
+    assert!(client.prepare_logout().is_err());
 }

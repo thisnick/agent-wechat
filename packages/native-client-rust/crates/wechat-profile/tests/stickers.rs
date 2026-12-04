@@ -31,7 +31,7 @@ fn reader(root: &tempfile::TempDir) -> ProfileReader {
     .unwrap()
 }
 #[test]
-fn reads_official_order_installed_membership_and_localized_captions_without_transport_secrets() {
+fn reads_official_order_and_installed_membership_without_transport_secrets() {
     let root = fixture();
     let file = root.path().join("account/db_storage/emoticon/emoticon.db");
     let before = std::fs::read(&file).unwrap();
@@ -43,10 +43,6 @@ fn reads_official_order_installed_membership_and_localized_captions_without_tran
     let json = serde_json::to_string(&saved).unwrap();
     assert!(!json.contains("private"));
     assert_eq!(read.installed_sticker_packs().unwrap()[0].id, "not-in-feed");
-    let items = read.installed_pack_stickers("not-in-feed").unwrap();
-    assert_eq!(items[0].id, saved.items[0].id);
-    assert_eq!(items[0].captions.len(), 2);
-    assert!(read.installed_pack_stickers("missing").unwrap().is_empty());
     assert_eq!(std::fs::read(file).unwrap(), before);
 }
 #[test]

@@ -623,18 +623,6 @@ pub(crate) fn validate_group_rpc(request: &GroupRpc) -> Result<()> {
     Ok(())
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-impl NativeClient {
-    #[doc(hidden)]
-    pub(crate) fn group_mutation_raw_snapshot(
-        &self,
-        state: &mut AccountState,
-        request: &GroupRpc,
-    ) -> Result<Vec<u8>> {
-        validate_group_rpc(request)?;
-        self.authenticated_rpc(state, request.cgi, &request.path, &request.body)
-    }
-}
 #[cfg(test)]
 mod tests {
     use super::*;
