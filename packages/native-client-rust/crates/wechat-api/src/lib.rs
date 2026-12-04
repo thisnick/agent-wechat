@@ -604,7 +604,6 @@ macro_rules! listing {
             let value = match stringify!($method) {
                 "threads" => checked::<contracts::NativePage<contracts::NativeThread>>(value),
                 "contacts" => checked::<contracts::NativePage<contracts::NativeContact>>(value),
-                "groups" => checked::<contracts::NativePage<contracts::NativeGroup>>(value),
                 _ => Err(ApiError(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "invalid_server_response",
@@ -616,7 +615,6 @@ macro_rules! listing {
 }
 listing!(threads, threads);
 listing!(contacts, contacts);
-listing!(groups, groups);
 async fn schema(
     State(app): State<App>,
     Extension(c): Extension<Claims>,
@@ -629,25 +627,6 @@ async fn schema(
             .await
             .map_err(ApiError::from)?,
     ))
-}
-async fn members(
-    State(app): State<App>,
-    Extension(c): Extension<Claims>,
-    Path((a, room)): Path<(String, String)>,
-    Query(q): Query<PageQuery>,
-) -> ApiResult<Json<Value>> {
-    c.require(Some(&a), "read")?;
-    let q = q.catalog()?;
-    Ok(Json(contracts::checked::<
-        contracts::NativePage<contracts::NativeGroupMember>,
-    >(
-        app.core
-            .read(&a.clone(), move |core| {
-                core.catalog_page(&a, "members", Some(&room), &q)
-            })
-            .await
-            .map_err(ApiError::from)?,
-    )?))
 }
 async fn messages(
     State(app): State<App>,
@@ -797,23 +776,6 @@ async fn lookup_contacts(
 ) -> ApiResult<Json<Value>> {
     c.require(Some(&a), "read")?;
     Ok(Json(app.core.lookup_contacts(&a, input.ids).await?))
-}
-/// Options for looking up one group.
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct RoomQuery {
-    /// The member-list version you already know. Defaults to 0.
-    #[serde(default)]
-    version: u32,
-}
-async fn lookup_room(
-    State(app): State<App>,
-    Extension(c): Extension<Claims>,
-    Path((a, room)): Path<(String, String)>,
-    Query(q): Query<RoomQuery>,
-) -> ApiResult<Json<Value>> {
-    c.require(Some(&a), "read")?;
-    Ok(Json(app.core.lookup_room(&a, &room, q.version).await?))
 }
 async fn recover_projection(
     State(app): State<App>,
@@ -1101,7 +1063,6 @@ pub fn router(core: Arc<Core>, token: &str) -> Router {
             post(recover_projection),
         )
         .api_route("/v1/accounts/{a}/contacts/lookup", post(lookup_contacts))
-        .api_route("/v1/accounts/{a}/groups/{room}/lookup", get(lookup_room))
         .api_route("/v1/accounts/{a}/auth/login", post(login))
         .api_route("/v1/accounts/{a}/auth/disconnect", post(disconnect))
         .api_route("/v1/accounts/{a}/auth/logout-local", post(local_logout))
@@ -1113,8 +1074,6 @@ pub fn router(core: Arc<Core>, token: &str) -> Router {
         .api_route("/v1/accounts/{a}/sync", post(sync))
         .api_route("/v1/accounts/{a}/threads", get(threads))
         .api_route("/v1/accounts/{a}/contacts", get(contacts))
-        .api_route("/v1/accounts/{a}/groups", get(groups))
-        .api_route("/v1/accounts/{a}/groups/{room}/members", get(members))
         .api_route("/v1/accounts/{a}/threads/{thread}/messages", get(messages))
         .api_route("/v1/accounts/{a}/messages", get(archive_messages))
         .api_route("/v1/accounts/{a}/messages/{id}", get(message))

@@ -92,7 +92,7 @@ impl Core {
             revision.as_bytes(),
         )
     }
-    pub fn group_info(&self, account: &str, id: &str) -> Result<Value> {
+    pub(crate) fn group_info(&self, account: &str, id: &str) -> Result<Value> {
         let mut value = self.catalog_item(account, "groups", id)?;
         let contact = self.group_contact(account, id)?;
         let flag = integer(&contact.raw_fields, "flag");
@@ -157,7 +157,7 @@ impl Core {
         Ok((attempt, receipts))
     }
     /// The account actor covers admission, current contact state and the worker.
-    pub async fn mutate_group(
+    pub(crate) async fn mutate_group(
         self: &Arc<Self>,
         account: &str,
         action: GroupMutation,
@@ -994,7 +994,7 @@ impl Core {
         self.store.append_event_once(&op.account_id, &format!("group-mutation:{}:{receipt_count}", op.id), "group.updated", &json!({"operationId":op.id,"action":action_name(&attempt.action),"groupId":op.result["groupId"],"source":"native_mutation","remoteOutcome":"accepted_steps","receiptCount":receipt_count,"profileProjection":"partial"}))?;
         Ok(())
     }
-    pub fn repair_group_mutations(&self, account: &str) -> Result<usize> {
+    pub(crate) fn repair_group_mutations(&self, account: &str) -> Result<usize> {
         let mut repaired = 0;
         for record in self.store.projecting_group_mutations(account)? {
             let (attempt, receipts) = self.load_group_attempt(&record)?;

@@ -19,6 +19,8 @@ mod chat_history;
 pub use chat_history::{ChatHistory, ChatHistoryItem, ChatHistoryItemKind, ChatHistoryUnavailable};
 mod format;
 mod forwarded;
+mod group_handle;
+pub use group_handle::GroupAccount;
 mod links;
 pub use links::{LinkCard, ShareSendRequest};
 mod locations;

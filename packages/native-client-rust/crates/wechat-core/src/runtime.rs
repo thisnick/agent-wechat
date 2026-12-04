@@ -1491,7 +1491,7 @@ impl Core {
         })
         .await
     }
-    pub async fn lookup_room(
+    pub(crate) async fn lookup_room(
         self: &Arc<Self>,
         account: &str,
         room: &str,

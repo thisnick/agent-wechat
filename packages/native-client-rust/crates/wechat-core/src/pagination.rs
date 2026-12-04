@@ -44,7 +44,7 @@ const MAX_ITEMS: usize = 100_000;
 const VIEW_SECONDS: i64 = 30 * 60;
 
 impl Core {
-    pub fn group_member(&self, account: &str, group: &str, username: &str) -> Result<Value> {
+    pub(crate) fn group_member(&self, account: &str, group: &str, username: &str) -> Result<Value> {
         wechat_protocol::ordinary_identity(group)?;
         wechat_protocol::ordinary_identity(username)?;
         if !group.ends_with("@chatroom") {
