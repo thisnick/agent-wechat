@@ -3,6 +3,37 @@
 These instructions apply to `packages/native-client-rust/`. Follow the
 repository's root `AGENTS.md` as well.
 
+## Crates
+
+Each crate has one job. A crate may depend only on crates above it in this
+table, and the "Uses" column lists the ones it depends on today.
+
+| Crate | Job | Uses | Published |
+| --- | --- | --- | --- |
+| `wechat-platform` | OS boundaries: private files, permissions, network interfaces, Windows calls | none | yes |
+| `wechat-media` | Inspecting media bytes: images, video containers, WXGF; preparing stickers | platform (not on wasm) | yes |
+| `wechat-protocol` | WeChat transport, authentication and wire codecs. No storage | platform (not on wasm), media | yes |
+| `wechat-profile` | Reading and writing official-format profiles. See its own `AGENTS.md` | platform, media | yes |
+| `wechat-store` | Our own data: the account registry and each account's sidecar (pending work, receipts, idempotency, recovery). Its migrations are here | platform, media | no |
+| `wechat-calls` | Call session and audio/video building blocks. No devices, no storage | protocol (optional, on by default, not on wasm) | yes |
+| `wechat-call-contracts` | Messages and binary framing of the calls WebSocket | calls | no |
+| `wechat-audio` | Microphone and speaker devices | none | no |
+| `wechat-call-client` | Client side of a call for `wx` and the desktop app: WebSocket, audio and camera capture, mixing, decoding | calls, call-contracts, audio | no |
+| `wechat-core` | Account actors: sync, sending, media jobs, calls. Joins protocol, profile and store | platform, media, protocol, profile, store, calls, call-contracts | no |
+| `wechat-api` | The daemon's HTTP API, events and calls WebSocket. Generates the TypeScript contracts (`contracts.rs`); some payload types are defined in `wechat-core` | core, store, profile, calls, platform | no |
+| `wechat-simulator` | A local stand-in for the WeChat upstream that exchanges decoded messages (no WeChat transport), and the `wx-dev` and `wx-calls-fixture` executables | api, core, store, profile, protocol, platform | no |
+| `wx` (package `wx-native`) | The CLI and daemon executable | api, core, store, profile, media, platform, calls, audio, call-client | no |
+
+- Put new code in the crate whose job it matches. Don't put a type in a crate
+  only because other crates can already reach it: `wechat-platform` is not a
+  home for shared types that have nothing to do with the OS.
+- If nothing fits, say so and propose where it should go before adding a crate
+  or a dependency between crates.
+- A published crate has users outside this repository. See "Published crates"
+  under "Code health" in the root `AGENTS.md` before changing its public items.
+- Keep the table current when a crate is added, or its job or dependencies
+  change.
+
 ## Keep `wechat-protocol` async and pure Rust
 
 Since 4.0 (`#701`), `wechat-protocol` has no blocking I/O API and no OpenSSL
