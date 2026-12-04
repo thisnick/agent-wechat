@@ -1,5 +1,8 @@
 blank_issues_enabled: false
 contact_links:
+  - name: Tell us how you use agent-wechat
+    url: https://github.com/thisnick/agent-wechat/discussions/954
+    about: Share your use case so we know what to work on. 欢迎分享你的使用场景。
   - name: Questions and help
     url: https://github.com/thisnick/agent-wechat/discussions
     about: Ask how to set up or use agent-wechat.
