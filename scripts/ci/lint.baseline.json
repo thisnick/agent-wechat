@@ -1,0 +1,88 @@
+{
+  "docs": {
+    "complexity/useOptionalChain": 1,
+    "correctness/noUnusedImports": 2,
+    "correctness/noUnusedVariables": 1,
+    "style/useNodejsImportProtocol": 3,
+    "suspicious/useIterableCallbackReturn": 1
+  },
+  "packages/cli": {
+    "correctness/noUnusedImports": 1,
+    "correctness/noUnusedVariables": 3
+  },
+  "packages/client-ui": {
+    "a11y/noAutofocus": 7,
+    "a11y/noLabelWithoutControl": 1,
+    "a11y/noRedundantRoles": 1,
+    "a11y/noStaticElementInteractions": 11,
+    "a11y/useAriaActivedescendantWithTabindex": 1,
+    "a11y/useAriaPropsForRole": 2,
+    "a11y/useAriaPropsSupportedByRole": 13,
+    "a11y/useButtonType": 162,
+    "a11y/useFocusableInteractive": 1,
+    "a11y/useKeyWithClickEvents": 9,
+    "a11y/useMediaCaption": 2,
+    "a11y/useSemanticElements": 16,
+    "complexity/noExtraBooleanCast": 3,
+    "complexity/noUselessEscapeInRegex": 1,
+    "complexity/noUselessLoneBlockStatements": 1,
+    "complexity/noUselessSwitchCase": 4,
+    "complexity/useOptionalChain": 11,
+    "correctness/noComponentHookFactories": 3,
+    "correctness/noEmptyPattern": 2,
+    "correctness/noUnusedFunctionParameters": 2,
+    "correctness/noUnusedImports": 6,
+    "correctness/noUnusedVariables": 2,
+    "correctness/useExhaustiveDependencies": 150,
+    "correctness/useYield": 2,
+    "performance/useDomNodeTextContent": 1,
+    "style/noNonNullAssertion": 93,
+    "style/useConst": 1,
+    "style/useExponentiationOperator": 1,
+    "style/useImportType": 4,
+    "style/useTemplate": 28,
+    "suspicious/noArrayIndexKey": 1,
+    "suspicious/noAssignInExpressions": 6,
+    "suspicious/noShadowRestrictedNames": 2,
+    "suspicious/useIterableCallbackReturn": 10
+  },
+  "packages/desktop": {
+    "style/useTemplate": 39
+  },
+  "packages/openclaw-extension": {
+    "complexity/noCommaOperator": 2,
+    "complexity/useOptionalChain": 8,
+    "correctness/noUnusedImports": 1,
+    "correctness/noUnusedVariables": 3,
+    "correctness/noVoidTypeReturn": 3,
+    "style/noNonNullAssertion": 398,
+    "style/useImportType": 1,
+    "style/useTemplate": 37,
+    "suspicious/noAssignInExpressions": 4,
+    "suspicious/noConfusingVoidType": 1,
+    "suspicious/noExplicitAny": 592,
+    "suspicious/noImplicitAnyLet": 10,
+    "suspicious/noNonNullAssertedOptionalChain": 1,
+    "suspicious/noTemplateCurlyInString": 1,
+    "suspicious/noThenProperty": 1
+  },
+  "packages/shared": {
+    "correctness/noUnusedFunctionParameters": 3,
+    "correctness/noUnusedImports": 2,
+    "style/noNonNullAssertion": 2,
+    "style/useTemplate": 2,
+    "suspicious/noAssignInExpressions": 1
+  },
+  "scripts": {
+    "complexity/noAdjacentSpacesInRegex": 1,
+    "complexity/noCommaOperator": 1,
+    "complexity/useOptionalChain": 1,
+    "correctness/noUnsafeFinally": 1,
+    "correctness/noUnusedFunctionParameters": 1,
+    "correctness/noUnusedImports": 2,
+    "style/useConst": 1,
+    "style/useTemplate": 8,
+    "suspicious/noTemplateCurlyInString": 3,
+    "suspicious/useIterableCallbackReturn": 1
+  }
+}
