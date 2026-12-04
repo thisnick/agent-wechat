@@ -28,6 +28,7 @@ import {
 import { readFile } from "node:fs/promises";
 import { callScenes, encodeWxcmJpeg, prepareCallScene } from "./call-scenes.mjs";
 import { chatHistoryScenes } from "./chat-history-scenes.mjs";
+import { contactCardScenes } from "./contact-card-scenes.mjs";
 import { contactScenes } from "./contact-scenes.mjs";
 import { downloadScenes } from "./download-scenes.mjs";
 import { FIXED_TIME, row, standardWorld, viewports } from "./shared.mjs";
@@ -634,6 +635,7 @@ export const scenes = [
     // The conversation ID of a group is random.
     mask: (page) => [page.locator(".peer-id")],
   },
+  ...contactCardScenes,
   ...contactScenes,
   {
     name: "contacts",
