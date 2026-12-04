@@ -1,5 +1,5 @@
 //! Quote targets are resolved from the selected account, never caller XML.
-use crate::{source_message_id, Core};
+use crate::{source_message_id, xml_writer::XmlWriter, Core};
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -36,15 +36,6 @@ pub(crate) struct ResolvedQuote {
     /// Generated once at admission; replay and local repair reuse these bytes.
     pub xml: String,
 }
-fn escape(value: &str) -> String {
-    value
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&apos;")
-}
-
 // A quote copies an owned descriptor; it does not require a supported/downloadable
 // source URL. Keep alternative/expired representations available for references.
 fn sticker_identity(content: &str, shared: bool) -> Option<()> {
@@ -166,14 +157,29 @@ fn forwarded_reference_content(content: &str) -> Result<String> {
             || !record_description.trim().is_empty(),
         "quote_content_unavailable"
     );
-    let mut summary = String::from("<recordinfo><fromscene>0</fromscene><favcreatetime>0</favcreatetime><isChatRoom>0</isChatRoom>");
-    for (name, value) in [("title", record_title), ("desc", record_description)] {
-        if !value.is_empty() {
-            summary.push_str(&format!("<{name}>{}</{name}>", escape(&value)));
+    let mut summary = XmlWriter::new();
+    summary.element("recordinfo", &[], |w| {
+        w.text_element("fromscene", "0");
+        w.text_element("favcreatetime", "0");
+        w.text_element("isChatRoom", "0");
+        for (name, value) in [("title", record_title), ("desc", record_description)] {
+            if !value.is_empty() {
+                w.text_element(name, &value);
+            }
         }
-    }
-    summary.push_str("<datalist count=\"0\"/></recordinfo>");
-    Ok(format!("<msg><appmsg><title>{}</title><des>{}</des><type>19</type><recorditem>{}</recorditem></appmsg></msg>", escape(&title), escape(&description), escape(&summary)))
+        w.empty_element("datalist", &[("count", "0")]);
+    });
+    let summary = summary.into_string();
+    let mut out = XmlWriter::new();
+    out.element("msg", &[], |w| {
+        w.element("appmsg", &[], |w| {
+            w.text_element("title", &title);
+            w.text_element("des", &description);
+            w.text_element("type", "19");
+            w.text_element("recorditem", &summary);
+        });
+    });
+    Ok(out.into_string())
 }
 fn source_content(message: &Message) -> Result<String> {
     let content = message
@@ -248,10 +254,14 @@ fn source_content(message: &Message) -> Result<String> {
                 let title = app.title.context("quote_content_unavailable")?;
                 // The official content adapter retains the immediate quoted
                 // message's comment, without recursively copying its reference.
-                return Ok(format!(
-                    "<msg><appmsg><title>{}</title><type>57</type></appmsg></msg>",
-                    escape(&title)
-                ));
+                let mut out = XmlWriter::new();
+                out.element("msg", &[], |w| {
+                    w.element("appmsg", &[], |w| {
+                        w.text_element("title", &title);
+                        w.text_element("type", "57");
+                    });
+                });
+                return Ok(out.into_string());
             }
             _ => bail!("unsupported_quote_type"),
         }
@@ -603,7 +613,19 @@ mod tests {
             Some("Summary & title\nSummary description")
         );
         assert!(!app.text.as_deref().unwrap().contains("Nested"));
-        let parent = crate::quotes::app_message(&format!("<msg><appmsg><type>57</type><title>Reply</title><refermsg><type>49</type><svrid>123</svrid><content>{}</content></refermsg></appmsg></msg>", escape(&pruned))).unwrap();
+        let mut parent_xml = XmlWriter::new();
+        parent_xml.element("msg", &[], |w| {
+            w.element("appmsg", &[], |w| {
+                w.text_element("type", "57");
+                w.text_element("title", "Reply");
+                w.element("refermsg", &[], |w| {
+                    w.text_element("type", "49");
+                    w.text_element("svrid", "123");
+                    w.text_element("content", &pruned);
+                });
+            });
+        });
+        let parent = crate::quotes::app_message(&parent_xml.into_string()).unwrap();
         let embedded = crate::quotes::embedded_quote(&parent, None).unwrap();
         assert_eq!(embedded["state"], "embedded");
         assert_eq!(

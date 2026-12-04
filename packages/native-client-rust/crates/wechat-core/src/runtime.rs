@@ -2193,7 +2193,7 @@ impl Core {
                 account,
                 &payload.thread_id,
                 49,
-                &format!("<msg>{}</msg>", quote.xml),
+                &crate::xml_writer::wrap_msg(&quote.xml),
                 payload
                     .mentions
                     .as_ref()
@@ -2216,7 +2216,7 @@ impl Core {
             )?
         } else if let Some(share) = &payload.share {
             let state = self.account_state(account)?;
-            let content = format!("<msg>{}</msg>", share.xml(&state.own_username)?);
+            let content = crate::xml_writer::wrap_msg(&share.xml(&state.own_username)?);
             self.project_accepted_media(
                 account,
                 &payload.thread_id,
@@ -4221,7 +4221,7 @@ pub(crate) mod tests {
         assert_eq!(sent[4].2, "Take a look");
         assert_eq!(sent[5].1, (19 << 8) | 49);
         assert!(sent[5].2.contains("<title>Trip Notes</title>"));
-        assert!(sent[5].2.contains("datalist count=\"4\""));
+        assert!(sent[5].2.contains("&lt;datalist count=&quot;4&quot;&gt;"));
         assert!(store
             .runtime("one", &format!("forward-projection:{}:0", sep_op.id))
             .unwrap()

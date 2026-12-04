@@ -1,4 +1,4 @@
-use crate::Core;
+use crate::{xml_writer::XmlWriter, Core};
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -158,9 +158,12 @@ fn render(
         request.user_ids.join(",")
     };
     // IDs are restricted above, so none can introduce XML or list delimiters.
-    let source = format!(
-        "<msgsource><atuserlist>{list}</atuserlist><alnode><fr>1</fr></alnode></msgsource>"
-    );
+    let mut w = XmlWriter::new();
+    w.element("msgsource", &[], |w| {
+        w.text_element("atuserlist", &list);
+        w.element("alnode", &[], |w| w.text_element("fr", "1"));
+    });
+    let source = w.into_string();
     Ok(ResolvedMentions {
         request,
         text: rendered,

@@ -55,6 +55,7 @@ mod thread_summaries;
 pub use media_types::*;
 mod runtime;
 pub mod upstream;
+mod xml_writer;
 pub use pagination::*;
 pub use profile::*;
 pub use runtime::*;

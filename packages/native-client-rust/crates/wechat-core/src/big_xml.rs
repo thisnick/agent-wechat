@@ -219,7 +219,7 @@ fn assemble_expanded_xml(
     let wrapped = if has_msg_root {
         after_prolog.to_owned()
     } else {
-        format!("<msg>{after_prolog}</msg>")
+        crate::xml_writer::wrap_msg(after_prolog)
     };
     let (subtype, title) = super::sync_projection::app_fields(wrapped.as_bytes())?;
     ensure!(subtype > 0 && subtype != 40, "invalid_big_xml_inner_type");

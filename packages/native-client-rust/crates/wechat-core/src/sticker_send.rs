@@ -556,15 +556,6 @@ impl Core {
         }
     }
 }
-fn escape(value: &str) -> String {
-    value
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&apos;")
-}
-
 struct VerifiedSticker {
     id: String,
     image: wechat_media::ImageInspection,
@@ -597,16 +588,27 @@ fn sticker_xml(
     image: &wechat_media::ImageInspection,
     product: Option<&str>,
 ) -> String {
-    let wire_type = wire::sticker_wire_type(bytes);
-    let product = product
-        .map(|id| format!(" productid=\"{}\"", escape(id)))
-        .unwrap_or_default();
-    format!(
-        "<?xml version=\"1.0\"?><msg><emoji md5=\"{id}\" type=\"{wire_type}\" len=\"{}\" width=\"{}\" height=\"{}\"{product}/><gameext type=\"0\" content=\"0\"/></msg>",
-        bytes.len(),
-        image.width,
-        image.height
-    )
+    let wire_type = wire::sticker_wire_type(bytes).to_string();
+    let len = bytes.len().to_string();
+    let width = image.width.to_string();
+    let height = image.height.to_string();
+    let mut emoji_attrs = vec![
+        ("md5", id),
+        ("type", wire_type.as_str()),
+        ("len", len.as_str()),
+        ("width", width.as_str()),
+        ("height", height.as_str()),
+    ];
+    if let Some(product_id) = product {
+        emoji_attrs.push(("productid", product_id));
+    }
+    let mut w = crate::xml_writer::XmlWriter::new();
+    w.decl_1_0();
+    w.element("msg", &[], |w| {
+        w.empty_element("emoji", &emoji_attrs);
+        w.empty_element("gameext", &[("type", "0"), ("content", "0")]);
+    });
+    w.into_string()
 }
 
 #[cfg(test)]

@@ -5,6 +5,7 @@ use crate::{
     media::{MediaQuality, UploadedImage, UploadedMedia, UploadedVideo},
     protobuf as p, silk,
     wire::base_request,
+    xml::XmlWriter,
     AccountState,
 };
 use anyhow::{ensure, Result};
@@ -46,16 +47,6 @@ fn descriptor_bound(v: &UploadedMedia, kind: MediaQuality, max_bytes: usize) -> 
     );
     Ok(())
 }
-fn escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&apos;")
-}
-fn tag(name: &str, value: impl ToString) -> String {
-    format!("<{name}>{}</{name}>", escape(&value.to_string()))
-}
 /// Generic URL shares use app subtype 5. Metadata is supplied by the caller;
 /// composing or sending a card never fetches the target page or thumbnail.
 pub fn share_xml(
@@ -86,20 +77,23 @@ pub fn share_xml(
     if let Some(url) = thumbnail_url {
         crate::media::validate_link_thumbnail_url(url)?;
     }
-    let xml = format!(
-        "<appmsg appid=\"\" sdkver=\"0\">{}{}{}{}{}{}{}{}{}{}</appmsg>{}",
-        tag("title", title),
-        tag("des", description),
-        tag("action", "view"),
-        tag("type", 5),
-        tag("showtype", 0),
-        tag("url", url),
-        tag("lowurl", ""),
-        tag("thumburl", thumbnail_url.unwrap_or("")),
-        tag("sourceusername", ""),
-        tag("sourcedisplayname", ""),
-        tag("fromusername", sender)
-    );
+    let mut w = XmlWriter::new();
+    w.element("appmsg", &[("appid", ""), ("sdkver", "0")], |w| {
+        w.text_elements(&[
+            ("title", title),
+            ("des", description),
+            ("action", "view"),
+            ("type", "5"),
+            ("showtype", "0"),
+            ("url", url),
+            ("lowurl", ""),
+            ("thumburl", thumbnail_url.unwrap_or("")),
+            ("sourceusername", ""),
+            ("sourcedisplayname", ""),
+        ]);
+    });
+    w.text_element("fromusername", sender);
+    let xml = w.into_string();
     ensure!(xml.len() <= 256 * 1024, "invalid_share_request");
     Ok(xml)
 }
@@ -171,55 +165,52 @@ pub fn file_xml_with_reservation(
         .filter(|(base, _)| !base.is_empty())
         .map(|(_, extension)| extension)
         .unwrap_or("");
-    let mut app = tag("title", name);
-    for name in ["des", "action"] {
-        app.push_str(&tag(name, ""));
-    }
-    app.push_str(&tag("type", 6));
-    app.push_str(&tag("showtype", 0));
-    app.push_str(&tag("soundtype", 0));
-    for name in ["mediatagname", "messageext", "messageaction", "content"] {
-        app.push_str(&tag(name, ""));
-    }
-    app.push_str(&tag("contentattr", 0));
-    for name in ["url", "lowurl", "dataurl", "lowdataurl"] {
-        app.push_str(&tag(name, ""));
-    }
-    app.push_str("<appattach>");
-    app.push_str(&tag("totallen", upload.plaintext_bytes));
+    let md5 = hex32(&upload.md5)?;
+    let total_len = upload.plaintext_bytes.to_string();
     let aes_key = hex::encode(&upload.descriptor.aes_key);
     let attach_id = reservation
         .map(|_| format!("@cdn_{}_{aes_key}_1", upload.descriptor.file_id))
         .unwrap_or_default();
-    app.push_str(&tag("attachid", attach_id));
-    app.push_str(&tag("emoticonmd5", ""));
-    app.push_str(&tag("fileext", extension));
-    app.push_str(&tag("cdnattachurl", &upload.descriptor.file_id));
-    app.push_str(&tag("aeskey", aes_key));
-    app.push_str(&tag("encryver", if reservation.is_some() { 0 } else { 1 }));
-    if let Some(reservation) = reservation {
-        app.push_str(&tag("overwrite_newmsgid", reservation.overwrite_newmsgid));
-        app.push_str(&tag("fileuploadtoken", &reservation.file_upload_token));
-    }
-    app.push_str("</appattach>");
-    for name in ["extinfo", "sourceusername", "sourcedisplayname", "thumburl"] {
-        app.push_str(&tag(name, ""));
-    }
-    app.push_str(&tag("md5", hex32(&upload.md5)?));
-    app.push_str(&tag("statextstr", ""));
-    Ok(format!(
-        "<appmsg appid=\"\" sdkver=\"0\">{app}</appmsg>{}",
-        tag("fromusername", sender)
-    ))
+    let encry_ver = if reservation.is_some() { "0" } else { "1" };
+    let mut w = XmlWriter::new();
+    w.element("appmsg", &[("appid", ""), ("sdkver", "0")], |w| {
+        w.text_element("title", name);
+        w.empty_text_elements(&["des", "action"]);
+        w.text_elements(&[("type", "6"), ("showtype", "0"), ("soundtype", "0")]);
+        w.empty_text_elements(&["mediatagname", "messageext", "messageaction", "content"]);
+        w.text_element("contentattr", "0");
+        w.empty_text_elements(&["url", "lowurl", "dataurl", "lowdataurl"]);
+        w.element("appattach", &[], |w| {
+            w.text_elements(&[
+                ("totallen", total_len.as_str()),
+                ("attachid", attach_id.as_str()),
+                ("emoticonmd5", ""),
+                ("fileext", extension),
+                ("cdnattachurl", upload.descriptor.file_id.as_str()),
+                ("aeskey", aes_key.as_str()),
+                ("encryver", encry_ver),
+            ]);
+            if let Some(r) = reservation {
+                w.text_element("overwrite_newmsgid", &r.overwrite_newmsgid.to_string());
+                w.text_element("fileuploadtoken", &r.file_upload_token);
+            }
+        });
+        w.empty_text_elements(&["extinfo", "sourceusername", "sourcedisplayname", "thumburl"]);
+        w.text_elements(&[("md5", md5.as_str()), ("statextstr", "")]);
+    });
+    w.text_element("fromusername", sender);
+    Ok(w.into_string())
 }
 /// Reconstruct local metadata from accepted uploaded tuples. These are local
 /// cache records, not a claim that a server returned this exact XML spelling.
 fn local_element(name: &str, attributes: Vec<(&str, String)>) -> String {
-    let attributes = attributes
-        .into_iter()
-        .map(|(key, value)| format!(" {key}=\"{}\"", escape(&value)))
-        .collect::<String>();
-    format!("<msg><{name}{attributes}/></msg>")
+    let attrs: Vec<(&str, &str)> = attributes
+        .iter()
+        .map(|(key, value)| (*key, value.as_str()))
+        .collect();
+    let mut w = XmlWriter::new();
+    w.element("msg", &[], |w| w.empty_element(name, &attrs));
+    w.into_string()
 }
 /// Reconstruct metadata for the uploaded image copies, including an original when present.
 pub fn local_image_xml(image: &UploadedImage) -> Result<String> {
@@ -344,10 +335,10 @@ pub fn local_file_xml_with_reservation(
     upload: &UploadedMedia,
     reservation: Option<&FileUploadReservation>,
 ) -> Result<String> {
-    Ok(format!(
-        "<msg>{}</msg>",
-        file_xml_with_reservation(sender, upload, reservation)?
-    ))
+    let inner = file_xml_with_reservation(sender, upload, reservation)?;
+    let mut w = XmlWriter::with_capacity(inner.len() + 16);
+    w.element("msg", &[], |w| w.raw(&inner));
+    Ok(w.into_string())
 }
 pub fn file_send_request(
     state: &AccountState,

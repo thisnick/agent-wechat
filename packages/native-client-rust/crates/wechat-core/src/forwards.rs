@@ -2857,7 +2857,7 @@ impl Core {
                 account,
                 destination,
                 49,
-                &format!("<msg>{wire_xml}</msg>"),
+                &crate::xml_writer::wrap_msg(wire_xml),
                 summary,
                 u64::from(*created_at),
                 server_id,

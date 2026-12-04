@@ -112,6 +112,7 @@ pub mod quote_send;
 pub mod silk;
 pub mod transport;
 pub mod wire;
+pub(crate) mod xml;
 pub use client::*;
 
 pub const MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;

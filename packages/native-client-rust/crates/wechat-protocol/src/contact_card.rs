@@ -1,6 +1,6 @@
 //! Contact-card metadata extraction and XML serialization for CGI `522`
 //! (`/cgi-bin/micromsg-bin/newsendmsg`) sends.
-use crate::protobuf as p;
+use crate::{protobuf as p, xml::XmlWriter};
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 
@@ -183,30 +183,6 @@ pub fn decode_contact_card_profile(raw_mod_contact: &[u8]) -> Result<ContactCard
     })
 }
 
-fn escape_xml_attr(value: &str, out: &mut String) {
-    for ch in value.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '"' => out.push_str("&quot;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '\n' => out.push_str("&#10;"),
-            '\r' => out.push_str("&#13;"),
-            '\t' => out.push_str("&#9;"),
-            c if c.is_control() => {}
-            c => out.push(c),
-        }
-    }
-}
-
-fn push_attr(out: &mut String, name: &str, value: &str) {
-    out.push(' ');
-    out.push_str(name);
-    out.push_str("=\"");
-    escape_xml_attr(value, out);
-    out.push('"');
-}
-
 /// Serialize a [`ContactCardProfile`] into the `<msg .../>` XML payload expected
 /// by WeChat's type-`42` contact-card send handler.
 pub fn contact_card_xml(profile: &ContactCardProfile) -> Result<String> {
@@ -233,35 +209,40 @@ pub fn contact_card_xml(profile: &ContactCardProfile) -> Result<String> {
     };
     let cert_flag = profile.cert_flag.to_string();
 
-    let mut out = String::with_capacity(512);
-    out.push_str("<?xml version=\"1.0\"?>\n<msg");
-    push_attr(&mut out, "bigheadimgurl", &profile.big_head_url);
-    push_attr(&mut out, "smallheadimgurl", &profile.small_head_url);
-    push_attr(&mut out, "username", &profile.username);
-    push_attr(&mut out, "nickname", &profile.nickname);
-    push_attr(&mut out, "sex", &sex);
-    push_attr(&mut out, "antispamticket", &profile.antispam_ticket);
-    push_attr(&mut out, "fullpy", &profile.full_py);
-    push_attr(&mut out, "shortpy", &profile.short_py);
-    push_attr(&mut out, "alias", &profile.alias);
-    push_attr(&mut out, "imagestatus", &image_status);
-    push_attr(&mut out, "scene", &scene);
-    push_attr(&mut out, "province", &profile.province);
-    push_attr(&mut out, "city", &profile.city);
-    push_attr(&mut out, "sign", &profile.signature);
-    push_attr(&mut out, "certflag", &cert_flag);
-    push_attr(&mut out, "certinfo", &profile.cert_info);
-    push_attr(&mut out, "brandIconUrl", &profile.brand_icon_url);
-    push_attr(&mut out, "brandHomeUrl", &profile.brand_home_url);
-    push_attr(
-        &mut out,
-        "brandSubscriptConfigUrl",
-        &profile.brand_subscript_config_url,
+    let mut w = XmlWriter::with_capacity(512);
+    w.decl_1_0();
+    w.raw("\n");
+    w.empty_element(
+        "msg",
+        &[
+            ("bigheadimgurl", &profile.big_head_url),
+            ("smallheadimgurl", &profile.small_head_url),
+            ("username", &profile.username),
+            ("nickname", &profile.nickname),
+            ("sex", &sex),
+            ("antispamticket", &profile.antispam_ticket),
+            ("fullpy", &profile.full_py),
+            ("shortpy", &profile.short_py),
+            ("alias", &profile.alias),
+            ("imagestatus", &image_status),
+            ("scene", &scene),
+            ("province", &profile.province),
+            ("city", &profile.city),
+            ("sign", &profile.signature),
+            ("certflag", &cert_flag),
+            ("certinfo", &profile.cert_info),
+            ("brandIconUrl", &profile.brand_icon_url),
+            ("brandHomeUrl", &profile.brand_home_url),
+            (
+                "brandSubscriptConfigUrl",
+                &profile.brand_subscript_config_url,
+            ),
+            ("brandFlags", &profile.brand_flags),
+            ("regionCode", &profile.region_code),
+            ("biznamecardinfo", &profile.biz_name_card_info),
+        ],
     );
-    push_attr(&mut out, "brandFlags", &profile.brand_flags);
-    push_attr(&mut out, "regionCode", &profile.region_code);
-    push_attr(&mut out, "biznamecardinfo", &profile.biz_name_card_info);
-    out.push_str(" />");
+    let out = w.into_string();
     ensure!(out.len() <= 64 * 1024, "Contact card XML exceeds bound");
     Ok(out)
 }
@@ -322,7 +303,18 @@ mod tests {
         assert!(xml.contains("sign=\"Daily &quot;top&quot; &lt;updates&gt; &amp; more\""));
         assert!(xml.contains("antispamticket=\"\""));
         assert!(xml.contains("regionCode=\"US_New York_New York\""));
-        assert!(xml.ends_with(" />"));
+        assert!(xml.ends_with("/>"));
+        let doc = roxmltree::Document::parse(&xml).unwrap();
+        let root = doc.root_element();
+        assert_eq!(root.attribute("username"), Some("gh_example"));
+        assert_eq!(
+            root.attribute("certinfo"),
+            Some("Official News Account\nLine 2")
+        );
+        assert_eq!(
+            root.attribute("sign"),
+            Some("Daily \"top\" <updates> & more")
+        );
     }
 
     #[test]
