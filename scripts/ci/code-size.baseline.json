@@ -1,42 +1,10 @@
 {
-  "packages/cli/scripts/native-runtime.mjs": {
-    "lines": 353,
-    "longLines": 1
-  },
-  "packages/cli/test/native-runtime.test.mjs": {
-    "lines": 446,
-    "longLines": 2
-  },
   "packages/client-ui/src/calls/call-controller.ts": {
-    "lines": 1659,
+    "lines": 1541,
     "longLines": 0
-  },
-  "packages/client-ui/src/mention-editor.tsx": {
-    "lines": 270,
-    "longLines": 7
-  },
-  "packages/client-ui/src/session.ts": {
-    "lines": 1839,
-    "longLines": 0
-  },
-  "packages/client-ui/src/sticker-tile-media.ts": {
-    "lines": 73,
-    "longLines": 1
-  },
-  "packages/client-ui/src/stickers.tsx": {
-    "lines": 537,
-    "longLines": 24
-  },
-  "packages/client-ui/test/mentions.test.mjs": {
-    "lines": 68,
-    "longLines": 1
-  },
-  "packages/client-ui/test/preview-connect.test.mjs": {
-    "lines": 176,
-    "longLines": 1
   },
   "packages/client-ui/test/session.test.mjs": {
-    "lines": 2158,
+    "lines": 2154,
     "longLines": 0
   },
   "packages/desktop/src-tauri/src/calls.rs": {
@@ -52,7 +20,7 @@
     "longLines": 0
   },
   "packages/desktop/test/pinning.mjs": {
-    "lines": 843,
+    "lines": 578,
     "longLines": 1
   },
   "packages/native-client-rust/crates/wechat-api/src/calls/socket_tests.rs": {
@@ -128,7 +96,7 @@
     "longLines": 0
   },
   "packages/native-client-rust/crates/wechat-core/src/media.rs": {
-    "lines": 7335,
+    "lines": 7293,
     "longLines": 0
   },
   "packages/native-client-rust/crates/wechat-core/src/metadata.rs": {
@@ -300,7 +268,7 @@
     "longLines": 0
   },
   "packages/native-client-rust/crates/wx/src/client_actions.rs": {
-    "lines": 1743,
+    "lines": 1631,
     "longLines": 0
   },
   "packages/native-client-rust/crates/wx/src/doctor.rs": {
@@ -316,219 +284,19 @@
     "longLines": 1
   },
   "packages/native-client-rust/crates/wx/src/main.rs": {
-    "lines": 2208,
+    "lines": 2166,
     "longLines": 1
   },
   "packages/native-client-rust/crates/wx/src/profile_cli.rs": {
     "lines": 595,
     "longLines": 1
   },
-  "packages/openclaw-extension/src/calls-agent.test.ts": {
-    "lines": 139,
-    "longLines": 1
-  },
-  "packages/openclaw-extension/src/calls-agent.ts": {
-    "lines": 154,
-    "longLines": 3
-  },
-  "packages/openclaw-extension/src/calls-conference-authority.test.ts": {
-    "lines": 186,
-    "longLines": 4
-  },
-  "packages/openclaw-extension/src/calls-config.ts": {
-    "lines": 234,
-    "longLines": 4
-  },
   "packages/openclaw-extension/src/calls-context.ts": {
     "lines": 164,
     "longLines": 4
   },
-  "packages/openclaw-extension/src/calls-service.test.ts": {
-    "lines": 1158,
-    "longLines": 8
-  },
-  "packages/openclaw-extension/src/calls-service.ts": {
-    "lines": 809,
-    "longLines": 12
-  },
-  "packages/openclaw-extension/src/calls-tool.ts": {
-    "lines": 56,
-    "longLines": 1
-  },
-  "packages/openclaw-extension/src/calls-voice.test.ts": {
-    "lines": 832,
-    "longLines": 9
-  },
-  "packages/openclaw-extension/src/calls-voice.ts": {
-    "lines": 544,
-    "longLines": 8
-  },
-  "packages/openclaw-extension/src/native-consumer-compat.test.ts": {
-    "lines": 104,
-    "longLines": 1
-  },
-  "packages/openclaw-extension/src/native-consumer-state.test.ts": {
-    "lines": 237,
-    "longLines": 5
-  },
-  "packages/openclaw-extension/src/native-facade.test.ts": {
-    "lines": 66,
-    "longLines": 6
-  },
-  "packages/openclaw-extension/src/native-facade.ts": {
-    "lines": 79,
-    "longLines": 3
-  },
-  "packages/openclaw-extension/src/native-history-tools.test.ts": {
-    "lines": 543,
-    "longLines": 3
-  },
-  "packages/openclaw-extension/src/native-history-tools.ts": {
-    "lines": 242,
-    "longLines": 4
-  },
-  "packages/openclaw-extension/src/native-history.ts": {
-    "lines": 65,
-    "longLines": 2
-  },
-  "packages/openclaw-extension/src/native-host.ts": {
-    "lines": 179,
-    "longLines": 1
-  },
-  "packages/openclaw-extension/src/native-login.test.ts": {
-    "lines": 161,
-    "longLines": 1
-  },
-  "packages/openclaw-extension/src/native-login.ts": {
-    "lines": 122,
-    "longLines": 1
-  },
-  "packages/openclaw-extension/src/native-media.test.ts": {
-    "lines": 838,
-    "longLines": 6
-  },
-  "packages/openclaw-extension/src/native-media.ts": {
-    "lines": 454,
-    "longLines": 6
-  },
-  "packages/openclaw-extension/src/native-monitor.test.ts": {
-    "lines": 947,
-    "longLines": 13
-  },
-  "packages/openclaw-extension/src/native-monitor.ts": {
-    "lines": 572,
-    "longLines": 3
-  },
-  "packages/openclaw-extension/src/native-prepared-boundary.test.ts": {
-    "lines": 106,
-    "longLines": 4
-  },
-  "packages/openclaw-extension/src/native-prepared-boundary.ts": {
-    "lines": 215,
-    "longLines": 3
-  },
-  "packages/openclaw-extension/src/native-prepared-media.test.ts": {
-    "lines": 120,
-    "longLines": 2
-  },
-  "packages/openclaw-extension/src/native-send.test.ts": {
-    "lines": 212,
-    "longLines": 1
-  },
-  "packages/openclaw-extension/src/native-send.ts": {
-    "lines": 91,
-    "longLines": 1
-  },
-  "packages/openclaw-extension/src/native-share-tool.test.ts": {
-    "lines": 84,
-    "longLines": 1
-  },
-  "packages/openclaw-extension/src/native-sticker-send.test.ts": {
-    "lines": 50,
-    "longLines": 2
-  },
-  "packages/openclaw-extension/src/native-sticker-send.ts": {
-    "lines": 52,
-    "longLines": 2
-  },
-  "packages/openclaw-extension/src/native-sticker-tool.ts": {
-    "lines": 176,
-    "longLines": 1
-  },
-  "packages/openclaw-extension/src/outbound-options.ts": {
-    "lines": 132,
-    "longLines": 2
-  },
-  "packages/openclaw-extension/test/fixtures/native-conference-model-plugin.ts": {
-    "lines": 107,
-    "longLines": 1
-  },
-  "packages/openclaw-extension/test/fixtures/native-media-model-plugin.ts": {
-    "lines": 46,
-    "longLines": 1
-  },
-  "packages/openclaw-extension/test/pinned-outbound-options.mjs": {
-    "lines": 148,
-    "longLines": 1
-  },
-  "packages/openclaw-extension/test/smoke/archive-tools.mjs": {
-    "lines": 176,
-    "longLines": 4
-  },
-  "packages/openclaw-extension/test/smoke/conference-model.mjs": {
-    "lines": 119,
-    "longLines": 8
-  },
-  "packages/openclaw-extension/test/smoke/gateway.mjs": {
-    "lines": 58,
-    "longLines": 8
-  },
-  "packages/openclaw-extension/test/smoke/history-model.mjs": {
-    "lines": 245,
-    "longLines": 21
-  },
-  "packages/openclaw-extension/test/smoke/media-model.mjs": {
-    "lines": 185,
-    "longLines": 13
-  },
-  "packages/openclaw-extension/test/smoke/model.mjs": {
-    "lines": 144,
-    "longLines": 8
-  },
-  "packages/openclaw-extension/test/smoke/recall-model.mjs": {
-    "lines": 213,
-    "longLines": 7
-  },
-  "packages/shared/src/native-calls.ts": {
-    "lines": 960,
-    "longLines": 1
-  },
-  "packages/shared/src/native-client.ts": {
-    "lines": 586,
-    "longLines": 27
-  },
-  "packages/shared/test/native-client.test.mjs": {
-    "lines": 807,
-    "longLines": 12
-  },
-  "scripts/boat/run.mjs": {
-    "lines": 1636,
-    "longLines": 0
-  },
   "scripts/ci/visual-review.test.mjs": {
     "lines": 245,
-    "longLines": 2
-  },
-  "scripts/i18n/index.test.mjs": {
-    "lines": 111,
-    "longLines": 1
-  },
-  "scripts/smoke/calls-api.mjs": {
-    "lines": 610,
-    "longLines": 4
-  },
-  "scripts/smoke/package.mjs": {
-    "lines": 79,
     "longLines": 1
   }
 }
