@@ -139,10 +139,6 @@
     "lines": 2456,
     "longLines": 0
   },
-  "packages/native-client-rust/crates/wechat-core/src/contact_classification.rs": {
-    "lines": 16098,
-    "longLines": 0
-  },
   "packages/native-client-rust/crates/wechat-core/src/contact_requests.rs": {
     "lines": 1659,
     "longLines": 5
