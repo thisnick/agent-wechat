@@ -7,6 +7,9 @@ publish = false
 
 [workspace]
 
+[lints.clippy]
+too_many_lines = "warn"
+
 [[bin]]
 name = "agent-wechat"
 path = "src/main.rs"

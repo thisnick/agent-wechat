@@ -8,15 +8,15 @@
     "longLines": 0
   },
   "packages/desktop/src-tauri/src/calls.rs": {
-    "lines": 5036,
+    "lines": 3803,
     "longLines": 0
   },
   "packages/desktop/src-tauri/src/main.rs": {
-    "lines": 2379,
+    "lines": 1712,
     "longLines": 0
   },
   "packages/desktop/src-tauri/src/notifications.rs": {
-    "lines": 2404,
+    "lines": 1941,
     "longLines": 0
   },
   "packages/desktop/test/pinning.mjs": {

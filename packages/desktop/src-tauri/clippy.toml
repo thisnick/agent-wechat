@@ -1,0 +1,4 @@
+# Lint thresholds for the desktop crate, the same as the native workspace's
+# (packages/native-client-rust/clippy.toml). See "Code health" in AGENTS.md.
+# A function over this many lines of code needs #[expect(clippy::too_many_lines)].
+too-many-lines-threshold = 150
