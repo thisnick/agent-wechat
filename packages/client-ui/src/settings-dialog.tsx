@@ -46,28 +46,15 @@ export function SettingsDialog({
 }) {
   return (
     <div className="overlay-backdrop" onClick={() => router.up(view)}>
-      <section
-        className="modal settings-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-label={t("main.settings")}
-        onClick={(e) => e.stopPropagation()}
-      >
+      <section className="modal settings-modal" role="dialog" aria-modal="true" aria-label={t("main.settings")} onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <h2>{t("main.settings")}</h2>
-          <Button
-            icon="close"
-            label={t("main.closeSettings")}
-            onClick={() => router.up(view)}
-          />
+          <Button icon="close" label={t("main.closeSettings")} onClick={() => router.up(view)} />
         </div>
         <div className="modal-body">
           <label className="setting">
             {t("main.appearance")}
-            <select
-              value={theme}
-              onChange={(e) => setTheme(e.target.value)}
-            >
+            <select value={theme} onChange={(e) => setTheme(e.target.value)}>
               <option value="system">{t("main.system")}</option>
               <option value="light">{t("main.light")}</option>
               <option value="dark">{t("main.dark")}</option>
@@ -87,10 +74,7 @@ export function SettingsDialog({
                 ? t("desktopUi.localHubStarting")
                 : isLocalActive && localHubStatus?.state === "official_conflict"
                   ? t("desktopUi.localHubPaused")
-                  : isLocalActive &&
-                      (localHubStatus?.state === "stopped" ||
-                        localHubStatus?.state === "crashed" ||
-                        localHubStatus?.state === "failed")
+                  : isLocalActive && (localHubStatus?.state === "stopped" || localHubStatus?.state === "crashed" || localHubStatus?.state === "failed")
                     ? t("desktopUi.localHubStopped")
                     : state.connected
                       ? t("main.connected")
@@ -108,15 +92,12 @@ export function SettingsDialog({
                 focusTroubleshoot={focusTroubleshoot}
                 issueUrl={supportIssueUrl}
               />
-              <button className="secondary" onClick={() => disconnect(false)}>{t("main.switchHub")}</button>
+              <button className="secondary" onClick={() => disconnect(false)}>
+                {t("main.switchHub")}
+              </button>
             </>
           )}
-          {state.account && (
-            <LocalCacheSettings
-              connection={connection}
-              account={state.account}
-            />
-          )}
+          {state.account && <LocalCacheSettings connection={connection} account={state.account} />}
           <div className="setting settings-accounts">
             <span>{t("main.accounts")}</span>
             <button className="secondary" onClick={() => switchAccount()}>

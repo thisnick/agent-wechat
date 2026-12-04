@@ -1,8 +1,4 @@
-import {
-  NATIVE_MAX_ORDINARY_SOURCE_BYTES,
-  NATIVE_MAX_SOURCE_BYTES,
-  NATIVE_MAX_VIDEO_SOURCE_BYTES,
-} from "@agent-wechat/shared";
+import { NATIVE_MAX_ORDINARY_SOURCE_BYTES, NATIVE_MAX_SOURCE_BYTES, NATIVE_MAX_VIDEO_SOURCE_BYTES } from "@agent-wechat/shared";
 import { formatLocale, t } from "./i18n.ts";
 
 export type AttachmentKind = "image" | "video" | "file";
@@ -12,22 +8,13 @@ export type AttachmentLimits = Record<AttachmentKind, number>;
 
 /** Source limits differ from the smaller prepared playback/image variants. */
 export function attachmentSourceLimit(kind: AttachmentKind): number {
-  return kind === "file"
-    ? NATIVE_MAX_SOURCE_BYTES
-    : kind === "video"
-    ? NATIVE_MAX_VIDEO_SOURCE_BYTES
-    : NATIVE_MAX_ORDINARY_SOURCE_BYTES;
+  return kind === "file" ? NATIVE_MAX_SOURCE_BYTES : kind === "video" ? NATIVE_MAX_VIDEO_SOURCE_BYTES : NATIVE_MAX_ORDINARY_SOURCE_BYTES;
 }
 
 /** Older hubs without per-kind limits retain the conservative ordinary limit. */
-export function accountAttachmentLimits(
-  capabilities: Record<string, unknown>,
-): AttachmentLimits {
-  const advertised = capabilities.mediaSendMaxBytes as
-    | Partial<AttachmentLimits>
-    | undefined;
-  const positive = (value: unknown): value is number =>
-    Number.isSafeInteger(value) && Number(value) > 0;
+export function accountAttachmentLimits(capabilities: Record<string, unknown>): AttachmentLimits {
+  const advertised = capabilities.mediaSendMaxBytes as Partial<AttachmentLimits> | undefined;
+  const positive = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) > 0;
   return Object.fromEntries(
     (["image", "video", "file"] as const).map((kind) => {
       const limit = advertised?.[kind];
@@ -36,9 +23,7 @@ export function accountAttachmentLimits(
         Math.min(
           attachmentSourceLimit(kind),
           positive(limit) ? limit : NATIVE_MAX_ORDINARY_SOURCE_BYTES,
-          positive(capabilities.mediaUploadMaxBytes)
-            ? capabilities.mediaUploadMaxBytes
-            : NATIVE_MAX_ORDINARY_SOURCE_BYTES,
+          positive(capabilities.mediaUploadMaxBytes) ? capabilities.mediaUploadMaxBytes : NATIVE_MAX_ORDINARY_SOURCE_BYTES,
         ),
       ];
     }),
@@ -51,26 +36,17 @@ function kindLabel(kind: AttachmentKind): string {
   return t("composerAttachments.kindFile");
 }
 
-export function validateAttachmentSource(
-  file: { name: string; size: number },
-  kind: AttachmentKind,
-  limits?: AttachmentLimits,
-) {
+export function validateAttachmentSource(file: { name: string; size: number }, kind: AttachmentKind, limits?: AttachmentLimits) {
   if (!Number.isSafeInteger(file.size) || file.size <= 0)
-    throw new Error(
-      t("composerAttachments.chooseNonemptyFile", { name: file.name || t("composerAttachments.thisFile") }),
-    );
-  const limit = Math.min(
-    attachmentSourceLimit(kind),
-    limits?.[kind] ?? attachmentSourceLimit(kind),
-  );
+    throw new Error(t("composerAttachments.chooseNonemptyFile", { name: file.name || t("composerAttachments.thisFile") }));
+  const limit = Math.min(attachmentSourceLimit(kind), limits?.[kind] ?? attachmentSourceLimit(kind));
   if (file.size > limit) {
     const bound =
       limit === NATIVE_MAX_ORDINARY_SOURCE_BYTES
         ? t("composerAttachments.justUnder25Mib")
         : limit % (1024 * 1024) === 0
-        ? `${limit / 1024 / 1024} MiB`
-        : t("composerAttachments.byteCount", { value: limit.toLocaleString(formatLocale()) });
+          ? `${limit / 1024 / 1024} MiB`
+          : t("composerAttachments.byteCount", { value: limit.toLocaleString(formatLocale()) });
     throw new Error(
       t("composerAttachments.sourceLimit", {
         name: file.name || t("composerAttachments.thisFile"),
@@ -82,49 +58,24 @@ export function validateAttachmentSource(
 }
 
 /** Select supported send formats; the hub still validates the actual bytes. */
-export function attachmentKind(
-  file: Pick<File, "name" | "type">,
-): AttachmentKind {
+export function attachmentKind(file: Pick<File, "name" | "type">): AttachmentKind {
   const mime = file.type.toLowerCase().split(";", 1)[0].trim();
-  if (["image/jpeg", "image/png", "image/gif", "image/webp"].includes(mime))
-    return "image";
-  if (
-    [
-      "video/mp4",
-      "video/quicktime",
-      "video/3gpp",
-      "video/3gpp2",
-      "video/mj2",
-    ].includes(mime)
-  )
-    return "video";
+  if (["image/jpeg", "image/png", "image/gif", "image/webp"].includes(mime)) return "image";
+  if (["video/mp4", "video/quicktime", "video/3gpp", "video/3gpp2", "video/mj2"].includes(mime)) return "video";
   if (mime && mime !== "application/octet-stream") return "file";
   const extension = file.name.split(".").at(-1)?.toLowerCase();
-  if (["jpg", "jpeg", "png", "gif", "webp"].includes(extension ?? ""))
-    return "image";
-  return ["mov", "mp4", "3gp", "3g2", "mj2"].includes(extension ?? "")
-    ? "video"
-    : "file";
+  if (["jpg", "jpeg", "png", "gif", "webp"].includes(extension ?? "")) return "image";
+  return ["mov", "mp4", "3gp", "3g2", "mj2"].includes(extension ?? "") ? "video" : "file";
 }
 
 export type ReviewedAttachment = { file: File; kind: AttachmentKind };
-export function reviewAttachments(
-  files: readonly File[],
-  supported: readonly string[],
-  limits?: AttachmentLimits,
-): ReviewedAttachment[] {
-  if (!files.length)
-    throw new Error(t("composerAttachments.chooseFileAttach"));
-  if (files.length > MAX_COMPOSER_ATTACHMENTS)
-    throw new Error(
-      t("composerAttachments.chooseUp10FilesTime"),
-    );
+export function reviewAttachments(files: readonly File[], supported: readonly string[], limits?: AttachmentLimits): ReviewedAttachment[] {
+  if (!files.length) throw new Error(t("composerAttachments.chooseFileAttach"));
+  if (files.length > MAX_COMPOSER_ATTACHMENTS) throw new Error(t("composerAttachments.chooseUp10FilesTime"));
   return files.map((file) => {
     const kind = attachmentKind(file);
     if (!supported.includes(kind)) {
-      throw new Error(
-        t("composerAttachments.unsupportedKind", { kind: kindLabel(kind) }),
-      );
+      throw new Error(t("composerAttachments.unsupportedKind", { kind: kindLabel(kind) }));
     }
     validateAttachmentSource(file, kind, limits);
     return { file, kind };
@@ -132,12 +83,7 @@ export function reviewAttachments(
 }
 
 export function hasTransferredFiles(data: DataTransfer | null): boolean {
-  return (
-    !!data &&
-    (Array.from(data.types).includes("Files") ||
-      data.files.length > 0 ||
-      Array.from(data.items).some((item) => item.kind === "file"))
-  );
+  return !!data && (Array.from(data.types).includes("Files") || data.files.length > 0 || Array.from(data.items).some((item) => item.kind === "file"));
 }
 export function transferredFiles(data: DataTransfer): File[] {
   // Browsers commonly expose the same file in both lists. Never append both.
@@ -149,15 +95,11 @@ export function transferredFiles(data: DataTransfer): File[] {
 }
 
 /** Capture files before either editor handles text; ordinary text stays native. */
-export function bindComposerAttachments(
-  root: HTMLElement,
-  receive: (files: File[]) => void,
-  hover: (value: boolean) => void,
-): () => void {
+export function bindComposerAttachments(root: HTMLElement, receive: (files: File[]) => void, hover: (value: boolean) => void): () => void {
   let depth = 0;
   const capture = { capture: true };
   const delegatedDrop = (event: Event) => {
-    const target=event.target as Element | null;
+    const target = event.target as Element | null;
     return typeof target?.closest === "function" && !!target.closest("[data-composer-file-drop]");
   };
   const reset = () => {
@@ -171,7 +113,10 @@ export function bindComposerAttachments(
     receive(transferredFiles(event.clipboardData!));
   };
   const enter = (event: DragEvent) => {
-    if (delegatedDrop(event)) {reset();return;}
+    if (delegatedDrop(event)) {
+      reset();
+      return;
+    }
     if (!hasTransferredFiles(event.dataTransfer)) return;
     event.preventDefault();
     depth++;

@@ -40,11 +40,7 @@ export function ChatsRail({
       <div className="brand" title="AgentWechat">
         <Logo />
       </div>
-      <button
-        className={`nav-btn ${section === "chats" ? "active" : ""}`}
-        aria-label={t("main.chats")}
-        onClick={() => router.push(listRoute)}
-      >
+      <button className={`nav-btn ${section === "chats" ? "active" : ""}`} aria-label={t("main.chats")} onClick={() => router.push(listRoute)}>
         <Icon name="chat" />
       </button>
       <button
@@ -53,28 +49,19 @@ export function ChatsRail({
         onClick={() => router.push({ name: "contacts", ...here })}
       >
         <Icon name="people" />
-        {requests.count>0 && <span className="contact-request-badge" aria-label={t("contactsUi.needsReview",{count:requests.count})}>{requests.count}</span>}
+        {requests.count > 0 && (
+          <span className="contact-request-badge" aria-label={t("contactsUi.needsReview", { count: requests.count })}>
+            {requests.count}
+          </span>
+        )}
       </button>
       <div className="rail-spacer" />
-      <button
-        className="nav-btn"
-        aria-label={t("main.settings")}
-        onClick={() => router.push({ name: "settings", ...here })}
-      >
+      <button className="nav-btn" aria-label={t("main.settings")} onClick={() => router.push({ name: "settings", ...here })}>
         <Icon name="settings" />
       </button>
       <div className="rail-rule" />
-      <button
-        className="nav-btn account-btn"
-        aria-label={t("main.switchAccount")}
-        onClick={() => setAccountMenu(!accountMenu)}
-      >
-        <HubAvatar
-          connection={connection}
-          account={state.account!}
-          username={account?.ownUsername}
-          name={account?.alias || state.account || "?"}
-        />
+      <button className="nav-btn account-btn" aria-label={t("main.switchAccount")} onClick={() => setAccountMenu(!accountMenu)}>
+        <HubAvatar connection={connection} account={state.account!} username={account?.ownUsername} name={account?.alias || state.account || "?"} />
       </button>
     </nav>
   );
@@ -137,23 +124,15 @@ export function ChatsSidebar({
       <div className="side-head">
         <div className="eyebrow">{account?.alias || "AgentWechat"}</div>
         <div className="title-row">
-          <h1>
-            {section === "chats"
-              ? t("main.messages")
-              : t("main.contacts")}
-          </h1>
+          <h1>{section === "chats" ? t("main.messages") : t("main.contacts")}</h1>
           <Button
             icon="plus"
             label={section === "contacts" ? t("main.findPerson") : t("main.newConversation")}
-            onClick={() => section === "contacts" ? setOmniScope("otherPeople") : router.push({ name: "new-chat", ...here })}
+            onClick={() => (section === "contacts" ? setOmniScope("otherPeople") : router.push({ name: "new-chat", ...here }))}
           />
         </div>
         <button
-          title={
-            section === "contacts"
-              ? t("main.searchContacts")
-              : t("main.searchConversations")
-          }
+          title={section === "contacts" ? t("main.searchContacts") : t("main.searchConversations")}
           className="search search-trigger"
           onFocus={() => setOmniScope(section === "contacts" ? "contacts" : "all")}
           onClick={() => setOmniScope(section === "contacts" ? "contacts" : "all")}
@@ -162,13 +141,7 @@ export function ChatsSidebar({
           <Icon name="search" />
           <span>{t("contactsUi.searchEverything")}</span>
         </button>
-        {section === "chats" && (
-          <ConversationFilterBar
-            selected={categories}
-            counts={unreadCounts}
-            onChange={setCategories}
-          />
-        )}
+        {section === "chats" && <ConversationFilterBar selected={categories} counts={unreadCounts} onChange={setCategories} />}
       </div>
       {shownNotice && !routeThread && (
         <div className="banner route-notice" role="status">
@@ -176,18 +149,19 @@ export function ChatsSidebar({
           <button onClick={dismissNotice}>{t("main.dismiss")}</button>
         </div>
       )}
-      {section==="contacts" && <button className="friend-request-link" onClick={()=>router.push({name:"friend-requests",...here})}><span>{t("contactsUi.requests")}</span>{requests.count>0&&<span className="contact-request-badge">{requests.count}</span>}</button>}
+      {section === "contacts" && (
+        <button className="friend-request-link" onClick={() => router.push({ name: "friend-requests", ...here })}>
+          <span>{t("contactsUi.requests")}</span>
+          {requests.count > 0 && <span className="contact-request-badge">{requests.count}</span>}
+        </button>
+      )}
       <div className="chat-list">
         {section === "chats"
           ? threads.map((t, index) => {
               const liveCall =
-                callState?.currentCall?.ownedByThisClient &&
-                (callState.currentCall.groupId === t.id ||
-                  callState.activePeerId === t.id)
+                callState?.currentCall?.ownedByThisClient && (callState.currentCall.groupId === t.id || callState.activePeerId === t.id)
                   ? "active"
-                  : callState?.conferenceInvitations.some(
-                        (inv) => inv.groupId === t.id,
-                      )
+                  : callState?.conferenceInvitations.some((inv) => inv.groupId === t.id)
                     ? "invitation"
                     : undefined;
               return (
@@ -206,33 +180,28 @@ export function ChatsSidebar({
               );
             })
           : state.contacts
-              .filter((c) =>
-                c.relation === "friend" && (c.displayName || c.id)
-                  .toLowerCase()
-                  .includes(query.toLowerCase()),
-              )
+              .filter((c) => c.relation === "friend" && (c.displayName || c.id).toLowerCase().includes(query.toLowerCase()))
               .map((c) => (
                 <div key={c.id} className="contact-list-row">
                   <button className="chat-row contact-list-main" onClick={() => select(c.id)}>
                     <HubAvatar connection={connection} account={state.account!} username={c.id} name={c.displayName || c.id} />
-                    <div className="chat-copy"><strong>{c.displayName || c.id}</strong><p className="preview">{c.username}</p></div>
+                    <div className="chat-copy">
+                      <strong>{c.displayName || c.id}</strong>
+                      <p className="preview">{c.username}</p>
+                    </div>
                   </button>
-                  <button className="contact-list-details icon-btn"
+                  <button
+                    className="contact-list-details icon-btn"
                     aria-label={t("contactsUi.detailsFor", { name: c.displayName || c.id })}
-                    onClick={() => setRequestSelection({ contact: { id: c.id, displayName: c.displayName || c.id } })}>
+                    onClick={() => setRequestSelection({ contact: { id: c.id, displayName: c.displayName || c.id } })}
+                  >
                     <Icon name="panel" />
                   </button>
                 </div>
               ))}
-        {!state.loading &&
-          (section === "chats" ? threads.length : state.contacts.length) ===
-            0 && (
-            <p className="no-results">
-              {query
-                ? t("main.noMatches")
-                : t("main.noConversationsYet")}
-            </p>
-          )}
+        {!state.loading && (section === "chats" ? threads.length : state.contacts.length) === 0 && (
+          <p className="no-results">{query ? t("main.noMatches") : t("main.noConversationsYet")}</p>
+        )}
       </div>
       <div className="side-footer">
         {localHubBanner ? (
@@ -254,16 +223,10 @@ export function ChatsSidebar({
         ) : (
           <span>
             <i className={`status-dot ${!state.connected ? "off" : ""}`} />
-            {state.connected
-              ? t("main.agentWechatHubConnected")
-              : state.reconnecting
-              ? t("main.reconnectingLiveUpdates")
-              : t("main.connectingAgentWechatHub")}
+            {state.connected ? t("main.agentWechatHubConnected") : state.reconnecting ? t("main.reconnectingLiveUpdates") : t("main.connectingAgentWechatHub")}
           </span>
         )}
-        {simulator && (
-          <span className="sim-label">{t("main.simulator")}</span>
-        )}
+        {simulator && <span className="sim-label">{t("main.simulator")}</span>}
       </div>
     </aside>
   );

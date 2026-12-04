@@ -21,9 +21,7 @@ export function useDesktopActions(connection: Connection) {
         account: action.accountId,
         thread: action.peerId,
       });
-      const isAuthenticated = connection.session
-        .snapshot()
-        .accounts.some((item) => item.id === action.accountId && item.authenticated);
+      const isAuthenticated = connection.session.snapshot().accounts.some((item) => item.id === action.accountId && item.authenticated);
       if (!isAuthenticated) return;
       const controller = connection.calls(action.accountId);
       controller.start();
@@ -31,18 +29,10 @@ export function useDesktopActions(connection: Connection) {
         const answerOptions = { cameraEnabled: action.callType === "video" };
         const tryAnswer = (): boolean => {
           const snap = controller.snapshot();
-          if (
-            snap.currentCall ||
-            snap.status === "disabled" ||
-            snap.status === "unavailable"
-          ) {
+          if (snap.currentCall || snap.status === "disabled" || snap.status === "unavailable") {
             return true;
           }
-          if (
-            snap.status === "ready" &&
-            !snap.actionPending &&
-            snap.currentOffer?.callId === action.callId
-          ) {
+          if (snap.status === "ready" && !snap.actionPending && snap.currentOffer?.callId === action.callId) {
             void controller.answerOffer(answerOptions);
             return true;
           }

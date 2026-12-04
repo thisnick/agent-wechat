@@ -50,22 +50,14 @@ export function ChatHeader({
 }) {
   return (
     <header className="chat-header">
-      <Button
-        icon="back"
-        label={t("main.backConversations")}
-        className="back-btn"
-        onClick={() => router.up(listRoute)}
-      />
+      <Button icon="back" label={t("main.backConversations")} className="back-btn" onClick={() => router.up(listRoute)} />
       {state.selected && state.account && (
         <ConversationAvatar
           connection={connection}
           account={state.account}
           username={state.selected}
           name={selectedName}
-          members={
-            state.threads.find((thread) => thread.id === state.selected)
-              ?.avatarMembers
-          }
+          members={state.threads.find((thread) => thread.id === state.selected)?.avatarMembers}
         />
       )}
       <div className="chat-heading">
@@ -74,10 +66,10 @@ export function ChatHeader({
           {state.selected === "filehelper"
             ? t("main.notesYourself")
             : state.selected
-            ? state.selected.endsWith("@chatroom")
-              ? t("main.groupConversation")
-              : t("main.wechatConversation")
-            : t("main.chooseConversation")}
+              ? state.selected.endsWith("@chatroom")
+                ? t("main.groupConversation")
+                : t("main.wechatConversation")
+              : t("main.chooseConversation")}
         </p>
       </div>
       <div className="header-actions">
@@ -114,13 +106,7 @@ export function ChatHeader({
               : state.selected && router.push({ name: "info", ...here, thread: state.selected })
           }
         />
-        {callSplitActive && (
-          <Button
-            icon="close"
-            label={t("calls.closeChat")}
-            onClick={closeCallSplitChat}
-          />
-        )}
+        {callSplitActive && <Button icon="close" label={t("calls.closeChat")} onClick={closeCallSplitChat} />}
       </div>
       {find && (
         <label className="search conversation-search">

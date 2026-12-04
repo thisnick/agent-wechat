@@ -52,7 +52,7 @@ export type RouteEntry = {
 
 /** Every route the app understands. The listing in interfaces/ui is generated from this. */
 export const routeTable: readonly RouteEntry[] = [
-  {pattern:"/{server}/{account}/contacts/requests",name:"friend-requests",description:"Incoming and sent friend-request conversations for one account."},
+  { pattern: "/{server}/{account}/contacts/requests", name: "friend-requests", description: "Incoming and sent friend-request conversations for one account." },
   {
     pattern: "/servers",
     name: "servers",
@@ -161,12 +161,7 @@ export function formatRoute(route: Route): string {
   const entry = compiled.find((item) => item.entry.name === route.name);
   if (!entry) throw new Error(`Unknown route ${(route as { name: string }).name}`);
   const values = route as unknown as Record<string, string>;
-  return (
-    "#/" +
-    entry.parts
-      .map((part) => (part.startsWith("{") ? encodeURIComponent(values[part.slice(1, -1)]) : part))
-      .join("/")
-  );
+  return `#/${entry.parts.map((part) => (part.startsWith("{") ? encodeURIComponent(values[part.slice(1, -1)]) : part)).join("/")}`;
 }
 
 /** True for every route that belongs to one account on one server. */

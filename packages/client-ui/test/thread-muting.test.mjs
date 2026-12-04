@@ -98,12 +98,7 @@ test("unknown mute is not treated as unmuted", (t) => {
     read: () => null,
     write: () => {},
   });
-  const mute = new ThreadMuting(
-    { snapshot: () => state, subscribe: () => () => {} },
-    mutations,
-    "a",
-    "peer",
-  );
+  const mute = new ThreadMuting({ snapshot: () => state, subscribe: () => () => {} }, mutations, "a", "peer");
   t.after(() => {
     mute.close();
     mutations.close();

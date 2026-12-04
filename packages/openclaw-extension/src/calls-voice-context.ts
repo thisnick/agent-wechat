@@ -9,6 +9,11 @@ export async function resolveCallVoiceContext(cfg: OpenClawConfig, agentId: stri
   const [runtime, sdk] = await Promise.all([import(runtimePath), import(contextPath)]);
   if (typeof sdk.resolveRealtimeVoiceAgentContextInstructions !== "function") throw Error("Calling voice context SDK unavailable");
   const includeFiles = includeWorkspace && !!runtime.resolveAgentConfig(cfg, agentId);
-  return sdk.resolveRealtimeVoiceAgentContextInstructions({ config: cfg, agentId, includeIdentity: true,
-    files: includeFiles ? ["IDENTITY.md", "USER.md", "SOUL.md"] : [], maxChars: 6000 });
+  return sdk.resolveRealtimeVoiceAgentContextInstructions({
+    config: cfg,
+    agentId,
+    includeIdentity: true,
+    files: includeFiles ? ["IDENTITY.md", "USER.md", "SOUL.md"] : [],
+    maxChars: 6000,
+  });
 }

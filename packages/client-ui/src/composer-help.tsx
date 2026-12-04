@@ -16,11 +16,7 @@ export function ComposerHelp({
   const id = useId();
   const [open, setOpen] = useState(false);
   return (
-    <span
-      className={className ? `composer-help ${className}` : "composer-help"}
-      onMouseEnter={() => setOpen(true)}
-      onMouseLeave={() => setOpen(false)}
-    >
+    <span className={className ? `composer-help ${className}` : "composer-help"} onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
       <button
         type="button"
         className="icon-btn"

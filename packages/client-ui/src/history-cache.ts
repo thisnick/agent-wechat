@@ -12,10 +12,7 @@ export type CachedHistory = {
 
 /** Bounded working set; persistence is owned by the connection cache. */
 export class HistoryCache {
-  private entries = new Map<
-    string,
-    { account: string; value: CachedHistory }
-  >();
+  private entries = new Map<string, { account: string; value: CachedHistory }>();
   private maxChats: number;
   private maxMessages: number;
   constructor(maxChats = 20, maxMessages = 5000) {
@@ -37,25 +34,14 @@ export class HistoryCache {
     // Do not truncate pages: their continuation cursor would then skip messages.
     if (value.messages.length > this.maxMessages) return;
     this.entries.set(key, { account, value });
-    while (
-      this.entries.size > this.maxChats ||
-      [...this.entries.values()].reduce(
-        (sum, entry) => sum + entry.value.messages.length,
-        0,
-      ) > this.maxMessages
-    )
+    while (this.entries.size > this.maxChats || [...this.entries.values()].reduce((sum, entry) => sum + entry.value.messages.length, 0) > this.maxMessages)
       this.entries.delete(this.entries.keys().next().value!);
   }
   export(account: string): [string, CachedHistory][] {
-    return [...this.entries].flatMap(([key, entry]) =>
-      entry.account === account
-        ? [[JSON.parse(key)[1], entry.value] as [string, CachedHistory]]
-        : [],
-    );
+    return [...this.entries].flatMap(([key, entry]) => (entry.account === account ? [[JSON.parse(key)[1], entry.value] as [string, CachedHistory]] : []));
   }
   clear(account?: string): void {
-    for (const [key, entry] of this.entries)
-      if (!account || entry.account === account) this.entries.delete(key);
+    for (const [key, entry] of this.entries) if (!account || entry.account === account) this.entries.delete(key);
   }
   delete(account: string, thread: string): void {
     this.entries.delete(JSON.stringify([account, thread]));

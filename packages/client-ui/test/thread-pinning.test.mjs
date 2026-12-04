@@ -66,14 +66,10 @@ function setup(t, overrides = {}, initial = {}) {
       setThreadPinned: async (account, thread, pinned, key) => {
         posts++;
         assert.equal(saved.key, key, "key must be stored before submission");
-        assert.deepEqual(
-          [account, thread, pinned],
-          ["a", initial.thread ?? "peer", true],
-        );
+        assert.deepEqual([account, thread, pinned], ["a", initial.thread ?? "peer", true]);
         return overrides.submit ? overrides.submit() : op();
       },
-      operation: async () =>
-        overrides.operation ? overrides.operation() : op(),
+      operation: async () => (overrides.operation ? overrides.operation() : op()),
       groupMutationByKey: async (_a, key) => {
         assert.equal(key, saved.key);
         return overrides.lookup ? overrides.lookup() : op();
@@ -87,12 +83,7 @@ function setup(t, overrides = {}, initial = {}) {
       },
     },
   );
-  const pin = new ThreadPinning(
-    session,
-    mutations,
-    "a",
-    initial.thread ?? "peer",
-  );
+  const pin = new ThreadPinning(session, mutations, "a", initial.thread ?? "peer");
   t.after(() => {
     pin.close();
     mutations.close();
@@ -124,11 +115,7 @@ test("pin controls share authoritative state and one busy receipt without openin
   assert.equal(f.posts(), 1);
   response.resolve(op());
   await until(() => f.reads() === 1);
-  assert.equal(
-    f.pin.snapshot().disabled,
-    true,
-    "accepted operation awaits canonical list",
-  );
+  assert.equal(f.pin.snapshot().disabled, true, "accepted operation awaits canonical list");
   f.publish({ threads: [{ id: "peer", pinned: true, unreadCount: 3 }] });
   view.resolve();
   await saving;
@@ -193,11 +180,7 @@ test("lost admission and needs_review retain the key across reload without retry
   assert.equal(f.pin.snapshot().uncertain, true);
   await f.pin.toggle();
   assert.equal(f.posts(), 1);
-  const reopened = setup(
-    t,
-    { lookup: () => unknown, operation: () => unknown },
-    { receipt },
-  );
+  const reopened = setup(t, { lookup: () => unknown, operation: () => unknown }, { receipt });
   await until(() => reopened.saved().operation?.state === "needs_review");
   assert.equal(reopened.posts(), 0);
   assert.equal(reopened.pin.snapshot().uncertain, true);
@@ -213,11 +196,7 @@ for (const [name, state] of [
   ["legacy", undefined],
 ])
   test(`unknown ${name} state is not Off and can be refreshed`, async (t) => {
-    const f = setup(
-      t,
-      {},
-      { state: { threads: [{ id: "peer", pinned: state }] } },
-    );
+    const f = setup(t, {}, { state: { threads: [{ id: "peer", pinned: state }] } });
     assert.equal(f.pin.snapshot().pinned, null);
     assert.equal(f.pin.snapshot().disabled, true);
     await f.pin.toggle();
@@ -225,10 +204,7 @@ for (const [name, state] of [
     await f.pin.check();
     assert.equal(f.pin.snapshot().pinned, true);
   });
-for (const initial of [
-  { thread: "filehelper" },
-  { state: { capabilities: { threadPinningTargets: ["group"] } } },
-])
+for (const initial of [{ thread: "filehelper" }, { state: { capabilities: { threadPinningTargets: ["group"] } } }])
   test("unsupported target cannot submit", async (t) => {
     const f = setup(t, {}, initial);
     assert.equal(f.pin.snapshot().supported, false);
@@ -267,27 +243,9 @@ for (const bad of [
   });
 test("stored pin requests validate their target and desired boolean", () => {
   for (const pinned of [null, undefined, "true", 1])
-    assert.equal(
-      validGroupReceipt(
-        { key: "k", input: { action: "pin", groupId: "peer", pinned } },
-        "peer",
-      ),
-      false,
-    );
-  assert.equal(
-    validGroupReceipt(
-      { key: "k", input: { action: "pin", groupId: "peer", pinned: true } },
-      "other",
-    ),
-    false,
-  );
-  assert.equal(
-    validGroupReceipt(
-      { key: "k", input: { action: "pin", groupId: "peer", pinned: false } },
-      "peer",
-    ),
-    true,
-  );
+    assert.equal(validGroupReceipt({ key: "k", input: { action: "pin", groupId: "peer", pinned } }, "peer"), false);
+  assert.equal(validGroupReceipt({ key: "k", input: { action: "pin", groupId: "peer", pinned: true } }, "other"), false);
+  assert.equal(validGroupReceipt({ key: "k", input: { action: "pin", groupId: "peer", pinned: false } }, "peer"), true);
 });
 test("an older operation read cannot overwrite a newer confirmed pin", async (t) => {
   const old = deferred();
@@ -371,11 +329,7 @@ test("confirmed receipts reuse the current inventory after reload without per-ro
     { receipt },
   );
   await new Promise((done) => setTimeout(done, 10));
-  assert.equal(
-    f.pin.snapshot().pinned,
-    false,
-    "a later phone unpin wins over an older completed receipt",
-  );
+  assert.equal(f.pin.snapshot().pinned, false, "a later phone unpin wins over an older completed receipt");
   assert.equal(f.pin.snapshot().busy, false);
   assert.equal(f.reads(), 0);
   assert.equal(lookups, 0);
@@ -402,20 +356,13 @@ test("a running operation with an unsettled remote outcome is saving, not uncert
 });
 
 test("optimistic pin is presentation only and rolls back on rejection or uncertainty", async (t) => {
-  for (const result of [
-    op({ state: "rejected" }),
-    op({ state: "needs_review" }),
-  ]) {
+  for (const result of [op({ state: "rejected" }), op({ state: "needs_review" })]) {
     const response = deferred();
     const f = setup(t, { submit: () => response.promise });
     const saving = f.pin.toggle();
     assert.equal(f.pin.snapshot().preview, true);
     assert.equal(f.pin.snapshot().pinned, false);
-    assert.equal(
-      f.state().threads[0].pinned,
-      false,
-      "canonical cache is untouched",
-    );
+    assert.equal(f.state().threads[0].pinned, false, "canonical cache is untouched");
     response.resolve(result);
     await saving;
     assert.equal(f.pin.snapshot().preview, undefined);

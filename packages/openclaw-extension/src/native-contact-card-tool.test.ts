@@ -2,10 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { NativeApiError } from "@agent-wechat/shared";
-import {
-  createNativeContactCardTools,
-  registerNativeContactCardTools,
-} from "./native-contact-card-tool.ts";
+import { createNativeContactCardTools, registerNativeContactCardTools } from "./native-contact-card-tool.ts";
 
 const selfArgs = { contactId: "self", idempotencyKey: "logical-card-1" };
 const peerArgs = { contactId: "gh_example", idempotencyKey: "logical-card-2" };
@@ -225,10 +222,7 @@ test("sender admission, invocation freshness and account changes are checked bef
 });
 
 test("uncertain sends return the original key without retry or claiming success", async () => {
-  for (const error of [
-    new NativeApiError(503, "transport_unavailable", true),
-    Error("synthetic lost response"),
-  ]) {
+  for (const error of [new NativeApiError(503, "transport_unavailable", true), Error("synthetic lost response")]) {
     const f = fixture();
     f.failure(error);
     const result: any = await f.run();
@@ -265,8 +259,6 @@ test("foreign receipts fail without another submission and registration matches 
   } as any);
   assert.equal(registrations[0][0].contextVersion, 2);
   assert.deepEqual(registrations[0][1].names, ["wechat_send_contact_card"]);
-  const manifest = JSON.parse(
-    readFileSync(new URL("../openclaw.plugin.json", import.meta.url), "utf8"),
-  );
+  const manifest = JSON.parse(readFileSync(new URL("../openclaw.plugin.json", import.meta.url), "utf8"));
   assert.ok(manifest.contracts.tools.includes("wechat_send_contact_card"));
 });

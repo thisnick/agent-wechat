@@ -16,13 +16,7 @@ export class HistoryPaging {
   }
 
   async request(page: HistoryPage, automatic: boolean): Promise<void> {
-    if (
-      this.pending ||
-      page.loading ||
-      !page.hasMore ||
-      (automatic && this.attempted)
-    )
-      return;
+    if (this.pending || page.loading || !page.hasMore || (automatic && this.attempted)) return;
     this.attempted = true;
     this.pending = true;
     try {

@@ -1,0 +1,5 @@
+# Commits that only reformat code. GitHub's blame view skips them; locally run
+#   git config blame.ignoreRevsFile .git-blame-ignore-revs
+
+# Format TypeScript, JavaScript and Astro with Biome
+2f5ac35ee40fcc1e96d41564f2b4db988346c85e

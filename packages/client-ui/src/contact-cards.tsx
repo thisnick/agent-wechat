@@ -1,10 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ContactRound, Search } from "lucide-react";
-import {
-  NativeApiError,
-  type NativeSendIntent,
-  type NativeWeChatClient,
-} from "@agent-wechat/shared";
+import { NativeApiError, type NativeSendIntent, type NativeWeChatClient } from "@agent-wechat/shared";
 import type { Connection } from "./connection.ts";
 import { ConversationAvatar, HubAvatar } from "./avatars.tsx";
 import { ContactCardSurface } from "./message-summary.tsx";
@@ -51,29 +47,13 @@ export function ContactCardDraftPreview({
   remove: () => void;
 }) {
   return (
-    <section
-      className="contact-card-draft"
-      aria-label={t("contactCards.draft")}
-    >
-      <ContactCardSurface
-        summary={draft.summary}
-        connection={connection}
-        account={account}
-      />
+    <section className="contact-card-draft" aria-label={t("contactCards.draft")}>
+      <ContactCardSurface summary={draft.summary} connection={connection} account={account} />
       <div className="contact-card-draft-meta">
-        <span>
-          {draft.busy
-            ? t("contactCards.sending")
-            : t("contactCards.readyToSend")}
-        </span>
+        <span>{draft.busy ? t("contactCards.sending") : t("contactCards.readyToSend")}</span>
         {draft.error && <small role="alert">{draft.error}</small>}
       </div>
-      <Button
-        icon="close"
-        label={t("contactCards.discardDraft")}
-        disabled={draft.busy}
-        onClick={remove}
-      />
+      <Button icon="close" label={t("contactCards.discardDraft")} disabled={draft.busy} onClick={remove} />
     </section>
   );
 }
@@ -124,15 +104,9 @@ export function ContactCardPicker({
   const snap = connection.session.snapshot();
   const accountRecord = snap.accounts.find((a) => a.id === account);
   const ownUsername = accountRecord?.ownUsername ?? null;
-  const ownContact = ownUsername
-    ? snap.contacts.find((c) => c.id === ownUsername)
-    : undefined;
+  const ownContact = ownUsername ? snap.contacts.find((c) => c.id === ownUsername) : undefined;
   const ownDisplayName =
-    ownContact?.nickname?.trim() ||
-    ownContact?.displayName?.trim() ||
-    accountRecord?.alias?.trim() ||
-    ownUsername ||
-    t("contactCards.myContactCard");
+    ownContact?.nickname?.trim() || ownContact?.displayName?.trim() || accountRecord?.alias?.trim() || ownUsername || t("contactCards.myContactCard");
 
   const shareableContacts = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -157,9 +131,7 @@ export function ContactCardPicker({
     const q = query.trim().toLowerCase();
     if (!q) return true;
     return (
-      ownDisplayName.toLowerCase().includes(q) ||
-      t("contactCards.myContactCard").toLowerCase().includes(q) ||
-      (ownUsername ?? "").toLowerCase().includes(q)
+      ownDisplayName.toLowerCase().includes(q) || t("contactCards.myContactCard").toLowerCase().includes(q) || (ownUsername ?? "").toLowerCase().includes(q)
     );
   }, [filter, query, ownDisplayName, ownUsername]);
 
@@ -205,11 +177,7 @@ export function ContactCardPicker({
         <ContactRound className="icon" aria-hidden="true" strokeWidth={1.7} />
       </button>
       {open && (
-        <section
-          className="contact-card-tray"
-          role="dialog"
-          aria-label={t("contactCards.pickerTitle")}
-        >
+        <section className="contact-card-tray" role="dialog" aria-label={t("contactCards.pickerTitle")}>
           <div className="contact-card-tray-head">
             <div className="contact-card-search">
               <Search size={14} aria-hidden="true" />
@@ -222,11 +190,7 @@ export function ContactCardPicker({
                 aria-label={t("contactCards.searchPlaceholder")}
               />
             </div>
-            <div
-              className="contact-card-filters"
-              role="tablist"
-              aria-label={t("contactCards.pickerTitle")}
-            >
+            <div className="contact-card-filters" role="tablist" aria-label={t("contactCards.pickerTitle")}>
               {(
                 [
                   ["all", t("contactCards.filterAll")],
@@ -234,13 +198,7 @@ export function ContactCardPicker({
                   ["official", t("contactCards.filterOfficial")],
                 ] as const
               ).map(([value, label]) => (
-                <button
-                  key={value}
-                  type="button"
-                  role="tab"
-                  aria-selected={filter === value}
-                  onClick={() => setFilter(value)}
-                >
+                <button key={value} type="button" role="tab" aria-selected={filter === value} onClick={() => setFilter(value)}>
                   {label}
                 </button>
               ))}
@@ -248,25 +206,12 @@ export function ContactCardPicker({
           </div>
           <div className="contact-card-list" role="listbox">
             {showSelfRow && (
-              <button
-                type="button"
-                className="contact-card-option is-self"
-                role="option"
-                aria-selected={false}
-                onClick={pickSelf}
-              >
-                <HubAvatar
-                  connection={connection}
-                  account={account}
-                  username={ownUsername ?? account}
-                  name={ownDisplayName}
-                />
+              <button type="button" className="contact-card-option is-self" role="option" aria-selected={false} onClick={pickSelf}>
+                <HubAvatar connection={connection} account={account} username={ownUsername ?? account} name={ownDisplayName} />
                 <span className="contact-card-option-copy">
                   <span className="contact-card-option-name">
                     <span>{emojiText(ownDisplayName)}</span>
-                    <span className="contact-card-you-badge">
-                      {t("contactCards.youBadge")}
-                    </span>
+                    <span className="contact-card-you-badge">{t("contactCards.youBadge")}</span>
                   </span>
                   <small>{t("contactCards.shareYourOwnCard")}</small>
                 </span>
@@ -276,45 +221,21 @@ export function ContactCardPicker({
               const official = isOfficialAccountContact(contact);
               const contactName = contact.displayName?.trim() || contact.nickname?.trim() || contact.id;
               return (
-                <button
-                  key={contact.id}
-                  type="button"
-                  className="contact-card-option"
-                  role="option"
-                  aria-selected={false}
-                  onClick={() => pickContact(contact)}
-                >
-                  <HubAvatar
-                    connection={connection}
-                    account={account}
-                    username={contact.id}
-                    name={contactName}
-                  />
+                <button key={contact.id} type="button" className="contact-card-option" role="option" aria-selected={false} onClick={() => pickContact(contact)}>
+                  <HubAvatar connection={connection} account={account} username={contact.id} name={contactName} />
                   <span className="contact-card-option-copy">
                     <span className="contact-card-option-name">
                       <span>{emojiText(contactName)}</span>
-                      {official && (
-                        <span className="summary-badge">
-                          {t("conversationFilters.official")}
-                        </span>
-                      )}
+                      {official && <span className="summary-badge">{t("conversationFilters.official")}</span>}
                     </span>
                     <small>
-                      {contact.alias?.trim() ||
-                        (contact.nickname?.trim() &&
-                        contact.nickname.trim() !== contactName
-                          ? contact.nickname.trim()
-                          : contact.id)}
+                      {contact.alias?.trim() || (contact.nickname?.trim() && contact.nickname.trim() !== contactName ? contact.nickname.trim() : contact.id)}
                     </small>
                   </span>
                 </button>
               );
             })}
-            {!showSelfRow && shareableContacts.length === 0 && (
-              <p className="contact-card-empty">
-                {t("contactCards.noMatchingContacts")}
-              </p>
-            )}
+            {!showSelfRow && shareableContacts.length === 0 && <p className="contact-card-empty">{t("contactCards.noMatchingContacts")}</p>}
           </div>
         </section>
       )}
@@ -363,11 +284,7 @@ export function ShareContactCardDialog({
     return snap.threads.filter((thread) => {
       if (!q) return true;
       const label = resolveName(thread.id).toLowerCase();
-      return (
-        label.includes(q) ||
-        thread.id.toLowerCase().includes(q) ||
-        (thread.displayName ?? "").toLowerCase().includes(q)
-      );
+      return label.includes(q) || thread.id.toLowerCase().includes(q) || (thread.displayName ?? "").toLowerCase().includes(q);
     });
   }, [snap.threads, query, resolveName]);
 
@@ -387,11 +304,7 @@ export function ShareContactCardDialog({
     let hadSendId = !!attempt.sendId;
     try {
       const intent = attempt.sendId
-        ? await connection.session.client.send(
-            account,
-            attempt.sendId,
-            abort.signal,
-          )
+        ? await connection.session.client.send(account, attempt.sendId, abort.signal)
         : await connection.session.client.sendContactCard(
             account,
             {
@@ -404,12 +317,7 @@ export function ShareContactCardDialog({
           );
       attempt.sendId = intent.id;
       hadSendId = true;
-      await waitContactCardSend(
-        connection.session.client,
-        account,
-        intent,
-        abort.signal,
-      );
+      await waitContactCardSend(connection.session.client, account, intent, abort.signal);
       if (abort.signal.aborted) return;
       sendAttempts.delete(intentKeyId);
       close();
@@ -439,22 +347,12 @@ export function ShareContactCardDialog({
     >
       <div className="contact-request-heading">
         <h2>{t("contactCards.shareDialogTitle")}</h2>
-        <button
-          type="button"
-          onClick={close}
-          disabled={busy}
-          aria-label={t("contactsUi.close")}
-        >
+        <button type="button" onClick={close} disabled={busy} aria-label={t("contactsUi.close")}>
           <Icon name="close" />
         </button>
       </div>
       <div className="share-card-preview">
-        <ContactCardSurface
-          summary={target.summary}
-          connection={connection}
-          account={account}
-          messageId={target.previewMessageId}
-        />
+        <ContactCardSurface summary={target.summary} connection={connection} account={account} messageId={target.previewMessageId} />
       </div>
       <div className="contact-card-search">
         <Search size={14} aria-hidden="true" />
@@ -467,11 +365,7 @@ export function ShareContactCardDialog({
           aria-label={t("contactCards.shareSearchPlaceholder")}
         />
       </div>
-      <div
-        className="share-card-thread-list"
-        role="listbox"
-        aria-label={t("contactCards.shareSelectChat")}
-      >
+      <div className="share-card-thread-list" role="listbox" aria-label={t("contactCards.shareSelectChat")}>
         {threads.map((thread) => {
           const label = resolveName(thread.id);
           const isSelected = selectedThread === thread.id;
@@ -485,46 +379,29 @@ export function ShareContactCardDialog({
               className={`contact-card-option${isSelected ? " is-selected" : ""}`}
               onClick={() => setSelectedThread(thread.id)}
             >
-              <ConversationAvatar
-                connection={connection}
-                account={account}
-                username={thread.id}
-                name={label}
-                members={thread.avatarMembers}
-              />
+              <ConversationAvatar connection={connection} account={account} username={thread.id} name={label} members={thread.avatarMembers} />
               <span className="contact-card-option-copy">
                 <span className="contact-card-option-name">
                   <span>{emojiText(label)}</span>
                 </span>
-                <small>
-                  {thread.id.endsWith("@chatroom")
-                    ? t("conversationRow.groupChat")
-                    : t("conversationRow.directChat")}
-                </small>
+                <small>{thread.id.endsWith("@chatroom") ? t("conversationRow.groupChat") : t("conversationRow.directChat")}</small>
               </span>
             </button>
           );
         })}
-        {threads.length === 0 && (
-          <p className="contact-card-empty">{t("contactCards.shareNoChats")}</p>
-        )}
+        {threads.length === 0 && <p className="contact-card-empty">{t("contactCards.shareNoChats")}</p>}
       </div>
-      {error && <p className="share-card-error" role="alert">{error}</p>}
+      {error && (
+        <p className="share-card-error" role="alert">
+          {error}
+        </p>
+      )}
       <div className="contact-request-actions">
         <button type="button" disabled={busy} onClick={close}>
           {t("contactsUi.cancel")}
         </button>
-        <button
-          type="button"
-          className="contact-primary-action"
-          disabled={!selectedThread || busy}
-          onClick={() => void confirmSend()}
-        >
-          {busy
-            ? t("contactCards.shareSending")
-            : selectedThread
-              ? t("contactCards.shareSendTo", { name: selectedLabel })
-              : t("main.send2")}
+        <button type="button" className="contact-primary-action" disabled={!selectedThread || busy} onClick={() => void confirmSend()}>
+          {busy ? t("contactCards.shareSending") : selectedThread ? t("contactCards.shareSendTo", { name: selectedLabel }) : t("main.send2")}
         </button>
       </div>
     </dialog>

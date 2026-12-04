@@ -28,8 +28,9 @@ function fixture(extra: Record<string, unknown> = {}, deps: Record<string, unkno
   const hostStarts = { count: 0 };
   const tools = createNativeContactTools(context, {
     ...deps,
-    host: async () =>
-      (hostStarts.count++, {
+    host: async () => (
+      hostStarts.count++,
+      {
         client: {
           contactRequests: async (...args: unknown[]) => {
             calls.push(["requests", ...args]);
@@ -42,7 +43,8 @@ function fixture(extra: Record<string, unknown> = {}, deps: Record<string, unkno
           },
           operation: async () => ({ id: "op", accountId: "other", kind: "group_mutation" }),
         },
-      } as any),
+      } as any
+    ),
   });
   return {
     tools,
@@ -57,10 +59,8 @@ function fixture(extra: Record<string, unknown> = {}, deps: Record<string, unkno
   };
 }
 test("account-wide contact tools require a live trusted private owner, and are optional", () => {
-  for (const senderIsOwner of [undefined, false, 1, "true"])
-    assert.equal(fixture({ senderIsOwner }).tools.length, 0);
-  for (const memoryAudience of [undefined, { kind: "conversation" }])
-    assert.equal(fixture({ memoryAudience }).tools.length, 0);
+  for (const senderIsOwner of [undefined, false, 1, "true"]) assert.equal(fixture({ senderIsOwner }).tools.length, 0);
+  for (const memoryAudience of [undefined, { kind: "conversation" }]) assert.equal(fixture({ memoryAudience }).tools.length, 0);
   assert.equal(fixture({ assertMemoryAudienceCurrent: undefined }).tools.length, 0);
   assert.equal(fixture({ assertInvocationCurrent: undefined }).tools.length, 0);
   assert.equal(fixture({ agentAccountId: "other" }).tools.length, 0);
@@ -87,7 +87,7 @@ function cliBridge(
     agentId: "main",
     sessionKey: `agent:main:${input.channel}:direct:${String(input.peer.id).toLowerCase()}`,
     dmScope: "per-channel-peer",
-  })
+  }),
 ) {
   const store = {
     entry: stored,
@@ -107,15 +107,18 @@ function cliBridge(
     },
   };
   const routing = { resolveAgentRoute: resolve };
-  const f = fixture({
-    memoryAudience: undefined,
-    assertMemoryAudienceCurrent: undefined,
-    agentId: "main",
-    sessionKey: "agent:main:agent-wechat:direct:wxid_owner",
-    sessionId: "s1",
-    requesterSenderId: "wxid_owner",
-    ...extra,
-  }, { sessions, routing });
+  const f = fixture(
+    {
+      memoryAudience: undefined,
+      assertMemoryAudienceCurrent: undefined,
+      agentId: "main",
+      sessionKey: "agent:main:agent-wechat:direct:wxid_owner",
+      sessionId: "s1",
+      requesterSenderId: "wxid_owner",
+      ...extra,
+    },
+    { sessions, routing },
+  );
   return Object.assign(f, { store });
 }
 const withRoute = (context: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({
@@ -126,11 +129,9 @@ const withRoute = (context: Record<string, unknown>, extra: Record<string, unkno
 test("without a host memory audience, only the owner's own stored direct chat gets the tools", async () => {
   assert.equal(cliBridge().tools.length, 2);
   assert.equal(
-    cliBridge(
-      { requesterSenderId: "+15550100", sessionKey: "agent:main:whatsapp:direct:+15550100" },
-      withRoute({ channel: "whatsapp", to: "+15550100" })
-    ).tools.length,
-    2
+    cliBridge({ requesterSenderId: "+15550100", sessionKey: "agent:main:whatsapp:direct:+15550100" }, withRoute({ channel: "whatsapp", to: "+15550100" })).tools
+      .length,
+    2,
   );
   for (const [label, stored] of [
     ["no stored session", null],
@@ -151,7 +152,12 @@ test("without a host memory audience, only the owner's own stored direct chat ge
     ["routed to another agent", routedTo({ agentId: "groups", sessionKey: "agent:main:agent-wechat:direct:wxid_owner", dmScope: "per-channel-peer" })],
     ["routed to another session", routedTo({ agentId: "main", sessionKey: "agent:main:direct:linked-owner", dmScope: "per-peer" })],
     ["no route", routedTo(undefined)],
-    ["router failure", () => { throw Error("routing"); }],
+    [
+      "router failure",
+      () => {
+        throw Error("routing");
+      },
+    ],
   ] as const)
     assert.equal(cliBridge({}, ownerChat, resolve as any).tools.length, 0, label);
   for (const extra of [
@@ -173,7 +179,17 @@ test("without a host memory audience, only the owner's own stored direct chat ge
   ])
     assert.equal(cliBridge(extra).tools.length, 0, JSON.stringify(extra));
   // Without a session reader the plugin cannot check, so it offers nothing.
-  assert.equal(fixture({ memoryAudience: undefined, assertMemoryAudienceCurrent: undefined, agentId: "main", sessionKey: "k", sessionId: "s1", requesterSenderId: "wxid_owner" }).tools.length, 0);
+  assert.equal(
+    fixture({
+      memoryAudience: undefined,
+      assertMemoryAudienceCurrent: undefined,
+      agentId: "main",
+      sessionKey: "k",
+      sessionId: "s1",
+      requesterSenderId: "wxid_owner",
+    }).tools.length,
+    0,
+  );
   const f = cliBridge();
   await f.run({ action: "list" });
   assert.equal(f.calls.length, 1);
@@ -194,24 +210,20 @@ test("the stored-session check is rerun before the effect and before release", a
     rebound.store.entry = withRoute({ channel: "agent-wechat", to: "wechat:wxid_alice" });
   });
   // A read that loses the owner chat after its call just reports the owner error...
-  await assert.rejects(rebound.run({ action: "list" }), (error: Error) =>
-    /owner session is required$/.test(error.message)
-  );
+  await assert.rejects(rebound.run({ action: "list" }), (error: Error) => /owner session is required$/.test(error.message));
   assert.equal(rebound.calls.length, 1);
   const readFails = cliBridge();
   readFails.after(() => {
     readFails.store.failReads = true;
   });
-  await assert.rejects(readFails.run({ action: "list" }), (error: Error) =>
-    /^Could not read the OpenClaw session/.test(error.message)
-  );
+  await assert.rejects(readFails.run({ action: "list" }), (error: Error) => /^Could not read the OpenClaw session/.test(error.message));
   // ...while a mutation says the change may have happened and how to check it.
   const sent = cliBridge();
   sent.store.changeAtRead = 3; // the reread before the result is released
   sent.store.laterEntry = withRoute({ channel: "agent-wechat", to: "wechat:wxid_alice" });
   await assert.rejects(
     sent.run({ action: "send", recipientRef: "opaque", message: "hello", idempotencyKey: "same-key" }),
-    /may already have been made.*same idempotency key/
+    /may already have been made.*same idempotency key/,
   );
   assert.equal(sent.calls.length, 1);
   const audience = cliBridge();
@@ -260,11 +272,5 @@ test("one send preserves the caller's original greeting, recipient reference and
     message: "hello",
     idempotencyKey: "same-key",
   });
-  assert.deepEqual(f.calls[0], [
-    "send",
-    "a",
-    { recipientRef: "opaque", message: "hello" },
-    "same-key",
-    undefined,
-  ]);
+  assert.deepEqual(f.calls[0], ["send", "a", { recipientRef: "opaque", message: "hello" }, "same-key", undefined]);
 });

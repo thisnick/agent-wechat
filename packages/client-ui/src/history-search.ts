@@ -1,8 +1,4 @@
-import {
-  isNativeTombstone,
-  type NativeMessage,
-  type NativeWeChatClient,
-} from "@agent-wechat/shared";
+import { isNativeTombstone, type NativeMessage, type NativeWeChatClient } from "@agent-wechat/shared";
 import { readableError } from "./session.ts";
 
 type SearchState = {
@@ -85,8 +81,7 @@ export class HistorySearch {
         loading: false,
       });
     } catch (error) {
-      if (!this.closed && generation === this.generation)
-        this.publish({ error: readableError(error), loading: false });
+      if (!this.closed && generation === this.generation) this.publish({ error: readableError(error), loading: false });
     }
   }
 }

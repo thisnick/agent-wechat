@@ -22,10 +22,7 @@ test("conversation and viewer share discovery, transfer and progress without req
       mediaAssets: async () => {
         reads++;
         return {
-          items: [
-            asset("standard", complete ? "available" : "pending"),
-            asset("original"),
-          ],
+          items: [asset("standard", complete ? "available" : "pending"), asset("original")],
         };
       },
       transferMedia: async (_account, input) => {
@@ -209,9 +206,7 @@ test("a failed download is not restarted automatically, but Retry requests it ag
   await tick();
   assert.equal(transfers.length, 0);
   await model.retrieve(failed);
-  assert.deepEqual(transfers, [
-    { messageId: "m", assetId: "original", quality: "original" },
-  ]);
+  assert.deepEqual(transfers, [{ messageId: "m", assetId: "original", quality: "original" }]);
 });
 
 test("Retry runs a cancelled download again when the hub returns the ended job", async (t) => {
@@ -288,9 +283,7 @@ test("a chat-history item lists and fetches its copies on the item's own routes"
   await item.load();
   assert.deepEqual(lookups, [["a", "m", "4_0"]]);
   await item.retrieve(item.snapshot().assets[0]);
-  assert.deepEqual(transfers, [
-    ["a", "4_0", { messageId: "m", assetId: "thumbnail", quality: "thumbnail" }],
-  ]);
+  assert.deepEqual(transfers, [["a", "4_0", { messageId: "m", assetId: "thumbnail", quality: "thumbnail" }]]);
   // Invalidating the message drops its items' models too.
   inbox.invalidateMessage("a", "m");
   assert.notEqual(inbox.get("a", "m", "4_0"), item);

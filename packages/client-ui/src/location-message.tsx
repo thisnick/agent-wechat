@@ -20,28 +20,57 @@ export function LocationMessage({ location }: { location: LocationCard }) {
   }
   const content = (
     <>
-      <div className="location-label"><MapPin size={14} aria-hidden="true" />{t("locationMessage.location")}</div>
+      <div className="location-label">
+        <MapPin size={14} aria-hidden="true" />
+        {t("locationMessage.location")}
+      </div>
       <div className="location-copy">
         <strong>{location.name || t("locationMessage.sharedLocation")}</strong>
         {location.address && location.address !== location.name && <span>{location.address}</span>}
       </div>
-      {target && <span className="location-open-label">{t("locationMessage.searchPlace")}<ArrowUpRight size={13} aria-hidden="true" /></span>}
+      {target && (
+        <span className="location-open-label">
+          {t("locationMessage.searchPlace")}
+          <ArrowUpRight size={13} aria-hidden="true" />
+        </span>
+      )}
     </>
   );
   return (
     <div className="bubble location-card">
-      {target ? <a className="location-open" href={target} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">{content}</a> : <div className="location-open">{content}</div>}
+      {target ? (
+        <a className="location-open" href={target} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">
+          {content}
+        </a>
+      ) : (
+        <div className="location-open">{content}</div>
+      )}
       <div className="location-coordinates">
         {pinTarget ? (
-          <a className="location-pin-target" href={pinTarget} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer" aria-label={t("locationMessage.viewPinGoogleMapsLatitude", { latitude: location.latitude, longitude: location.longitude })}>
-            <span>{coordinates}</span><span className="location-pin-label">{t("locationMessage.viewPin")}<ArrowUpRight size={12} aria-hidden="true" /></span>
+          <a
+            className="location-pin-target"
+            href={pinTarget}
+            target="_blank"
+            rel="noopener noreferrer"
+            referrerPolicy="no-referrer"
+            aria-label={t("locationMessage.viewPinGoogleMapsLatitude", { latitude: location.latitude, longitude: location.longitude })}
+          >
+            <span>{coordinates}</span>
+            <span className="location-pin-label">
+              {t("locationMessage.viewPin")}
+              <ArrowUpRight size={12} aria-hidden="true" />
+            </span>
           </a>
-        ) : <span>{coordinates}</span>}
+        ) : (
+          <span>{coordinates}</span>
+        )}
         <button type="button" onClick={copy} aria-label={t("locationMessage.copyCoordinates")} title={t("locationMessage.copyCoordinates")}>
           {copyState === t("locationMessage.copied") ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
         </button>
       </div>
-      <span className="location-footnote" role="status" title={t("locationMessage.coordinateSystemSuppliedWechatUnspecified")}>{copyState || t("locationMessage.coordinatesShared")}</span>
+      <span className="location-footnote" role="status" title={t("locationMessage.coordinateSystemSuppliedWechatUnspecified")}>
+        {copyState || t("locationMessage.coordinatesShared")}
+      </span>
     </div>
   );
 }

@@ -42,13 +42,10 @@ export type DesktopCallPacket =
   | { type: "osCallAlert"; callId: string | null }
   | { type: "disconnected"; code: string };
 
-export type DesktopPreviewPacket =
-  | { type: "frame"; jpeg: string }
-  | { type: "ended" };
+export type DesktopPreviewPacket = { type: "frame"; jpeg: string } | { type: "ended" };
 
 export function decodeBase64Bytes(base64: string): Uint8Array {
-  const fromBase64 = (Uint8Array as unknown as { fromBase64?: (input: string) => Uint8Array })
-    .fromBase64;
+  const fromBase64 = (Uint8Array as unknown as { fromBase64?: (input: string) => Uint8Array }).fromBase64;
   if (typeof fromBase64 === "function") {
     return fromBase64(base64);
   }
@@ -66,9 +63,7 @@ function normalizeRotation(degrees: number): NativeCallVideoRotationDegrees {
 }
 
 export type RawVideoPayload = ArrayBuffer | Uint8Array | number[];
-export type BinaryCallVideoFrame =
-  | { type: "remoteFrame"; frame: RemoteVideoFrame }
-  | { type: "localJpeg"; jpegBytes: Uint8Array };
+export type BinaryCallVideoFrame = { type: "remoteFrame"; frame: RemoteVideoFrame } | { type: "localJpeg"; jpegBytes: Uint8Array };
 
 const participantDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
@@ -167,11 +162,9 @@ export class DesktopCallTransport implements CallSessionTransport {
     this.client = client;
     this.invokeFn = options?.invoke ?? invoke;
     this.createCallChannel = options?.createCallChannel ?? (() => new Channel<DesktopCallPacket>());
-    this.createPreviewChannel =
-      options?.createPreviewChannel ?? (() => new Channel<DesktopPreviewPacket>());
+    this.createPreviewChannel = options?.createPreviewChannel ?? (() => new Channel<DesktopPreviewPacket>());
     this.createVideoChannel = options?.createVideoChannel ?? (() => new Channel<RawVideoPayload>());
-    this.createPreviewVideoChannel =
-      options?.createPreviewVideoChannel ?? (() => new Channel<RawVideoPayload>());
+    this.createPreviewVideoChannel = options?.createPreviewVideoChannel ?? (() => new Channel<RawVideoPayload>());
   }
 
   probe(signal?: AbortSignal): Promise<CallSnapshot> {
@@ -481,11 +474,7 @@ export class DesktopCallTransport implements CallSessionTransport {
       schedulePreviewAck();
     }
 
-    if (
-      !stopped &&
-      typeof document !== "undefined" &&
-      typeof document.addEventListener === "function"
-    ) {
+    if (!stopped && typeof document !== "undefined" && typeof document.addEventListener === "function") {
       const targetGeneration = generation;
       let previewVisibilitySeq = 0;
       const pushPreviewVisible = (visible: boolean) => {
@@ -529,12 +518,7 @@ export class DesktopCallTransport implements CallSessionTransport {
     };
   }
 
-  async dialDirect(
-    requestId: string,
-    contactId: string,
-    options: NativeCallDialOptions,
-    devices?: CallDeviceSelection,
-  ): Promise<{ callId: string }> {
+  async dialDirect(requestId: string, contactId: string, options: NativeCallDialOptions, devices?: CallDeviceSelection): Promise<{ callId: string }> {
     if (options.callType === "video" && options.cameraEnabled !== false) {
       this.videoFramesEnabled = true;
     }
@@ -664,11 +648,7 @@ export class DesktopCallTransport implements CallSessionTransport {
       // Rust emits a structured `mediaError` packet before rejecting AttachMedia; only
       // emit a fallback here for IPC/pre-actor rejections so we don't clobber the code.
       const callError = toCallError(error);
-      if (
-        callError.code !== "media_attach_failed" &&
-        callError.code !== "missing_owner_token" &&
-        callError.code !== "unsupported"
-      ) {
+      if (callError.code !== "media_attach_failed" && callError.code !== "missing_owner_token" && callError.code !== "unsupported") {
         this.callbacks?.onMediaError(callError.code);
       }
     }
@@ -730,11 +710,7 @@ export class DesktopCallTransport implements CallSessionTransport {
     }
   }
 
-  async setPreConnectCamera(
-    callId: string,
-    enabled: boolean,
-    devices: CallDeviceSelection,
-  ): Promise<void> {
+  async setPreConnectCamera(callId: string, enabled: boolean, devices: CallDeviceSelection): Promise<void> {
     if (enabled) {
       this.videoFramesEnabled = true;
     }
@@ -771,12 +747,7 @@ export class DesktopCallTransport implements CallSessionTransport {
     }
   }
 
-  async end(
-    type: "call.cancel" | "call.hangup",
-    requestId: string,
-    callId: string,
-    expectedRevision: number,
-  ): Promise<void> {
+  async end(type: "call.cancel" | "call.hangup", requestId: string, callId: string, expectedRevision: number): Promise<void> {
     try {
       await this.invokeFn("call_end", {
         connectionId: this.connectionId,

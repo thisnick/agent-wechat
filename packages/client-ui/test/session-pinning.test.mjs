@@ -73,9 +73,7 @@ function setup(t, overrides = {}, cache) {
     capabilities: async () => ({ threadPinningTargets: ["direct", "group"] }),
     async *watch(_a, _after, signal, options) {
       options.onActivity();
-      await new Promise((done) =>
-        signal.addEventListener("abort", done, { once: true }),
-      );
+      await new Promise((done) => signal.addEventListener("abort", done, { once: true }));
     },
     ...overrides,
   };
@@ -135,14 +133,8 @@ test("overlapping thread, group and contact changes share a fresh first-page inv
   await until(() => f.calls.catalog === 1);
   await Promise.all([
     f.hub.consume({ kind: "thread.updated", data: { threadId: "old" } }, "a"),
-    f.hub.consume(
-      { kind: "group.updated", data: { groupId: "room@chatroom" } },
-      "a",
-    ),
-    f.hub.consume(
-      { kind: "contacts.updated", data: { contactId: "old" } },
-      "a",
-    ),
+    f.hub.consume({ kind: "group.updated", data: { groupId: "room@chatroom" } }, "a"),
+    f.hub.consume({ kind: "contacts.updated", data: { contactId: "old" } }, "a"),
     f.hub.consume({ kind: "sync.completed", data: {} }, "a"),
   ]);
   assert.deepEqual(f.calls.lists, [undefined, undefined]);
@@ -158,9 +150,7 @@ test("new pin ordering discards old list responses and never uses an old continu
       cursors.push(options.cursor);
       count++;
       if (count === 3) return late.promise;
-      const rows = pinned
-        ? [thread("old", true), thread("active")]
-        : [thread("active"), thread("old")];
+      const rows = pinned ? [thread("old", true), thread("active")] : [thread("active"), thread("old")];
       if (options.cursor) return page([rows[1]]);
       return page([rows[0]], "20", pinned ? "pinned-page" : "initial-page");
     },
@@ -169,10 +159,7 @@ test("new pin ordering discards old list responses and never uses an old continu
   const obsolete = f.hub.refresh("a", undefined, false);
   await until(() => count === 2 + 1);
   pinned = true;
-  await f.hub.consume(
-    { kind: "thread.updated", data: { threadId: "old" } },
-    "a",
-  );
+  await f.hub.consume({ kind: "thread.updated", data: { threadId: "old" } }, "a");
   late.resolve(page([thread("active"), thread("old")]));
   await obsolete;
   assert.deepEqual(
@@ -187,12 +174,7 @@ test("a late point read cannot undo a newer pinned inventory", async (t) => {
   let slow = false,
     pinned = false;
   const f = setup(t, {
-    threads: async () =>
-      page(
-        pinned
-          ? [thread("old", true), thread("active")]
-          : [thread("active"), thread("old")],
-      ),
+    threads: async () => page(pinned ? [thread("old", true), thread("active")] : [thread("active"), thread("old")]),
     thread: async (_a, id) => (slow ? late.promise : thread(id)),
   });
   await f.hub.activate("a");
@@ -200,10 +182,7 @@ test("a late point read cannot undo a newer pinned inventory", async (t) => {
   const opening = f.hub.select("old");
   await Promise.resolve();
   pinned = true;
-  await f.hub.consume(
-    { kind: "thread.updated", data: { threadId: "old" } },
-    "a",
-  );
+  await f.hub.consume({ kind: "thread.updated", data: { threadId: "old" } }, "a");
   late.resolve(thread("old", false));
   await opening;
   assert.equal(f.hub.snapshot().threads[0].id, "old");
@@ -219,11 +198,7 @@ test("an older inventory cannot overwrite a pin after a new inventory completes"
         slow = false;
         return late.promise;
       }
-      return page(
-        pinned
-          ? [thread("old", true), thread("active")]
-          : [thread("active"), thread("old")],
-      );
+      return page(pinned ? [thread("old", true), thread("active")] : [thread("active"), thread("old")]);
     },
   });
   await f.hub.activate("a");
@@ -231,10 +206,7 @@ test("an older inventory cannot overwrite a pin after a new inventory completes"
   const old = f.hub.refresh("a", undefined, false);
   await Promise.resolve();
   pinned = true;
-  await f.hub.consume(
-    { kind: "thread.updated", data: { threadId: "old" } },
-    "a",
-  );
+  await f.hub.consume({ kind: "thread.updated", data: { threadId: "old" } }, "a");
   late.resolve(page([thread("active"), thread("old")]));
   await old;
   assert.equal(f.hub.snapshot().threads[0].pinned, true);
@@ -243,8 +215,7 @@ test("a refresh from a previous account cannot change the new account", async (t
   const late = deferred();
   let slow = false;
   const f = setup(t, {
-    threads: async (a) =>
-      slow && a === "a" ? late.promise : page([{ ...thread(a), accountId: a }]),
+    threads: async (a) => (slow && a === "a" ? late.promise : page([{ ...thread(a), accountId: a }])),
   });
   await f.hub.activate("a");
   slow = true;
@@ -290,11 +261,7 @@ test("pin state and server order survive persistence and thread-only replay", as
     {
       threads: async () => page(rows, "21"),
       thread: async (_a, id) => rows.find((row) => row.id === id),
-      events: async () =>
-        page(
-          [{ cursor: "21", kind: "thread.updated", data: { threadId: "old" } }],
-          "21",
-        ),
+      events: async () => page([{ cursor: "21", kind: "thread.updated", data: { threadId: "old" } }], "21"),
     },
     disk,
   );
@@ -305,11 +272,7 @@ test("pin state and server order survive persistence and thread-only replay", as
     ["active", "old"],
   );
   assert.equal((await disk.readAccount("a")).threads[1].pinned, false);
-  assert.equal(
-    restored.calls.points.length,
-    0,
-    "replay uses the fresh inventory rather than per-event point reads",
-  );
+  assert.equal(restored.calls.points.length, 0, "replay uses the fresh inventory rather than per-event point reads");
 });
 
 test("reconnecting refreshes server order and resumes after thread-only events", async (t) => {
@@ -317,12 +280,7 @@ test("reconnecting refreshes server order and resumes after thread-only events",
   let pinned = false,
     streams = 0;
   const f = setup(t, {
-    threads: async () =>
-      page(
-        pinned
-          ? [thread("old", true), thread("active")]
-          : [thread("active"), thread("old")],
-      ),
+    threads: async () => page(pinned ? [thread("old", true), thread("active")] : [thread("active"), thread("old")]),
     async *watch(_account, after, signal, options) {
       streams++;
       options.onActivity();
@@ -337,9 +295,7 @@ test("reconnecting refreshes server order and resumes after thread-only events",
         throw Error("disconnected");
       }
       assert.equal(after, "21");
-      await new Promise((done) =>
-        signal.addEventListener("abort", done, { once: true }),
-      );
+      await new Promise((done) => signal.addEventListener("abort", done, { once: true }));
     },
   });
   await f.hub.activate("a");
@@ -366,14 +322,8 @@ test("a selected group's overlapping contact and group events do not duplicate g
   await f.hub.activate("a");
   await until(() => groups === 1);
   await Promise.all([
-    f.hub.consume(
-      { kind: "group.updated", data: { groupId: "room@chatroom" } },
-      "a",
-    ),
-    f.hub.consume(
-      { kind: "contacts.updated", data: { contactId: "someone" } },
-      "a",
-    ),
+    f.hub.consume({ kind: "group.updated", data: { groupId: "room@chatroom" } }, "a"),
+    f.hub.consume({ kind: "contacts.updated", data: { contactId: "someone" } }, "a"),
   ]);
   assert.equal(groups, 2, "one initial read and one coalesced refresh");
 });

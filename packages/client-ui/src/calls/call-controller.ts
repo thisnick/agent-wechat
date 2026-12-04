@@ -114,14 +114,7 @@ export function normalizeCapabilities(raw: Record<string, boolean> | undefined):
 }
 
 export function hasAnyCallCapability(caps: CallCapabilities): boolean {
-  return (
-    caps.directAudio ||
-    caps.directVideo ||
-    caps.conferenceCreate ||
-    caps.conferenceJoin ||
-    caps.conferenceInvite ||
-    caps.conferenceVideo
-  );
+  return caps.directAudio || caps.directVideo || caps.conferenceCreate || caps.conferenceJoin || caps.conferenceInvite || caps.conferenceVideo;
 }
 
 export function offerKey(offer: { callId: string; revision: number } | null | undefined): string | null {
@@ -134,10 +127,7 @@ export function isTerminalCallState(state: CallView["state"] | undefined): boole
 
 /** Outgoing calls remain in admission Phase::Dialing across dialing/ringing/connecting (including conferences) and accept only `call.cancel`. */
 export function isCancellableCall(call: Pick<CallView, "direction" | "state">): boolean {
-  return (
-    call.direction === "outgoing" &&
-    (call.state === "dialing" || call.state === "ringing" || call.state === "connecting")
-  );
+  return call.direction === "outgoing" && (call.state === "dialing" || call.state === "ringing" || call.state === "connecting");
 }
 
 export function formatCallDuration(seconds: number): string {
@@ -170,23 +160,14 @@ export function canCallThread(
   };
 }
 
-export function isSelfParticipant(
-  participant: { contactId?: string | null },
-  ownUsername: string | null | undefined,
-): boolean {
+export function isSelfParticipant(participant: { contactId?: string | null }, ownUsername: string | null | undefined): boolean {
   return Boolean(ownUsername && participant.contactId === ownUsername);
 }
 
 const LEVEL_CHANGE_EPSILON = 0.01;
 
-export function levelsMeaningfullyChanged(
-  prev: CallAudioLevels,
-  next: CallAudioLevels,
-): boolean {
-  if (
-    Math.abs(prev.micLevel - next.micLevel) >= LEVEL_CHANGE_EPSILON ||
-    Math.abs(prev.speakerLevel - next.speakerLevel) >= LEVEL_CHANGE_EPSILON
-  ) {
+export function levelsMeaningfullyChanged(prev: CallAudioLevels, next: CallAudioLevels): boolean {
+  if (Math.abs(prev.micLevel - next.micLevel) >= LEVEL_CHANGE_EPSILON || Math.abs(prev.speakerLevel - next.speakerLevel) >= LEVEL_CHANGE_EPSILON) {
     return true;
   }
   const prevKeys = Object.keys(prev.trackLevels);
@@ -367,23 +348,13 @@ export class BrowserCallTransport implements CallSessionTransport {
     return this.backend.startLocalPreview(cameraId);
   }
 
-  async dialDirect(
-    requestId: string,
-    contactId: string,
-    options: NativeCallDialOptions,
-    devices?: CallDeviceSelection,
-  ): Promise<{ callId: string }> {
+  async dialDirect(requestId: string, contactId: string, options: NativeCallDialOptions, devices?: CallDeviceSelection): Promise<{ callId: string }> {
     const calls = this.requireConnected();
     const earlyGen = this.earlyPreviewSeq;
     const res = await calls.dial(requestId, contactId, options);
     const callId = res.callId;
     if (!callId) throw new NativeCallError("invalid_event");
-    if (
-      options.callType === "video" &&
-      options.cameraEnabled !== false &&
-      this.earlyPreviewSeq === earlyGen &&
-      !this.stoppedEarlyCallIds.has(callId)
-    ) {
+    if (options.callType === "video" && options.cameraEnabled !== false && this.earlyPreviewSeq === earlyGen && !this.stoppedEarlyCallIds.has(callId)) {
       this.startEarlyPreview(callId, devices?.cameraDeviceId);
     }
     return { callId };
@@ -401,12 +372,7 @@ export class BrowserCallTransport implements CallSessionTransport {
     const res = await calls.startConference(requestId, groupId, invitees, options);
     const callId = res.callId;
     if (!callId) throw new NativeCallError("invalid_event");
-    if (
-      options.callType === "video" &&
-      options.cameraEnabled !== false &&
-      this.earlyPreviewSeq === earlyGen &&
-      !this.stoppedEarlyCallIds.has(callId)
-    ) {
+    if (options.callType === "video" && options.cameraEnabled !== false && this.earlyPreviewSeq === earlyGen && !this.stoppedEarlyCallIds.has(callId)) {
       this.startEarlyPreview(callId, devices?.cameraDeviceId);
     }
     return { callId };
@@ -424,11 +390,7 @@ export class BrowserCallTransport implements CallSessionTransport {
     const res = await calls.joinConference(requestId, invitationId, invitationRevision, options);
     const callId = res.callId;
     if (!callId) throw new NativeCallError("invalid_event");
-    if (
-      options.cameraEnabled === true &&
-      this.earlyPreviewSeq === earlyGen &&
-      !this.stoppedEarlyCallIds.has(callId)
-    ) {
+    if (options.cameraEnabled === true && this.earlyPreviewSeq === earlyGen && !this.stoppedEarlyCallIds.has(callId)) {
       this.startEarlyPreview(callId, devices?.cameraDeviceId);
     }
     return { callId };
@@ -445,12 +407,7 @@ export class BrowserCallTransport implements CallSessionTransport {
     const calls = this.requireConnected();
     const earlyGen = this.earlyPreviewSeq;
     await calls.answer(requestId, callId, expectedRevision, options);
-    if (
-      callType === "video" &&
-      options.cameraEnabled !== false &&
-      this.earlyPreviewSeq === earlyGen &&
-      !this.stoppedEarlyCallIds.has(callId)
-    ) {
+    if (callType === "video" && options.cameraEnabled !== false && this.earlyPreviewSeq === earlyGen && !this.stoppedEarlyCallIds.has(callId)) {
       this.startEarlyPreview(callId, devices?.cameraDeviceId);
     }
   }
@@ -544,11 +501,7 @@ export class BrowserCallTransport implements CallSessionTransport {
     await this.mediaHandle?.setCameraEnabled(enabled);
   }
 
-  async setPreConnectCamera(
-    callId: string,
-    enabled: boolean,
-    devices: CallDeviceSelection,
-  ): Promise<void> {
+  async setPreConnectCamera(callId: string, enabled: boolean, devices: CallDeviceSelection): Promise<void> {
     if (enabled) {
       this.stoppedEarlyCallIds.delete(callId);
       this.startEarlyPreview(callId, devices.cameraDeviceId);
@@ -567,20 +520,12 @@ export class BrowserCallTransport implements CallSessionTransport {
   async switchDevices(selection: CallDeviceSelection): Promise<void> {
     if (this.mediaHandle) {
       await this.mediaHandle.switchDevices(selection);
-    } else if (
-      this.earlyPreviewCallId &&
-      selection.cameraDeviceId !== this.earlyPreviewCameraId
-    ) {
+    } else if (this.earlyPreviewCallId && selection.cameraDeviceId !== this.earlyPreviewCameraId) {
       this.startEarlyPreview(this.earlyPreviewCallId, selection.cameraDeviceId);
     }
   }
 
-  async end(
-    type: "call.cancel" | "call.hangup",
-    requestId: string,
-    callId: string,
-    expectedRevision: number,
-  ): Promise<void> {
+  async end(type: "call.cancel" | "call.hangup", requestId: string, callId: string, expectedRevision: number): Promise<void> {
     const calls = this.requireConnected();
     await calls.end(type, requestId, callId, expectedRevision);
   }
@@ -775,10 +720,7 @@ export class CallController {
     return this.remoteFrames.get(trackId) ?? null;
   }
 
-  subscribeRemoteFrame(
-    trackId: number,
-    listener: (frame: RemoteVideoFrame | null) => void,
-  ): () => void {
+  subscribeRemoteFrame(trackId: number, listener: (frame: RemoteVideoFrame | null) => void): () => void {
     let set = this.frameListeners.get(trackId);
     if (!set) {
       set = new Set();
@@ -894,10 +836,7 @@ export class CallController {
     this.update({ notice: null, lastError: null, mediaWarning: null, invitationResults: null });
   }
 
-  async dialDirect(
-    contactId: string,
-    options: NativeCallDialOptions = {},
-  ): Promise<void> {
+  async dialDirect(contactId: string, options: NativeCallDialOptions = {}): Promise<void> {
     if (!this.transport || this.state.actionPending) return;
     const callType: CallType = options.callType ?? "voice";
     const initialCamera = callType === "video" && options.cameraEnabled !== false;
@@ -928,11 +867,7 @@ export class CallController {
     }
   }
 
-  async startConference(
-    groupId: string,
-    invitees: string[],
-    options: NativeCallDialOptions = {},
-  ): Promise<void> {
+  async startConference(groupId: string, invitees: string[], options: NativeCallDialOptions = {}): Promise<void> {
     if (!this.transport || this.state.actionPending) return;
     const callType: CallType = options.callType ?? "voice";
     const initialCamera = callType === "video" && options.cameraEnabled !== false;
@@ -964,10 +899,7 @@ export class CallController {
     }
   }
 
-  async joinConference(
-    invitation: CallConferenceInvitation,
-    options: NativeCallJoinOptions = {},
-  ): Promise<void> {
+  async joinConference(invitation: CallConferenceInvitation, options: NativeCallJoinOptions = {}): Promise<void> {
     if (!this.transport || this.state.actionPending) return;
     const initialCamera = options.cameraEnabled === true;
     const initialMuted = options.muted === true;
@@ -1038,9 +970,7 @@ export class CallController {
     this.update({ actionPending: true, lastError: null });
     try {
       await this.transport.reject(crypto.randomUUID(), offer.callId, offer.revision);
-      const stillSame =
-        this.state.currentOffer?.callId === offer.callId &&
-        this.state.currentOffer.revision === offer.revision;
+      const stillSame = this.state.currentOffer?.callId === offer.callId && this.state.currentOffer.revision === offer.revision;
       this.update({
         actionPending: false,
         ...(stillSame ? { currentOffer: null } : {}),
@@ -1086,15 +1016,8 @@ export class CallController {
 
   async toggleCamera(): Promise<void> {
     const call = this.state.currentCall;
-    const isPreConnected =
-      call?.state === "dialing" || call?.state === "ringing" || call?.state === "connecting";
-    if (
-      !this.transport ||
-      !call ||
-      !call.ownedByThisClient ||
-      call.callType !== "video" ||
-      (call.state !== "connected" && !isPreConnected)
-    ) {
+    const isPreConnected = call?.state === "dialing" || call?.state === "ringing" || call?.state === "connecting";
+    if (!this.transport || !call || !call.ownedByThisClient || call.callType !== "video" || (call.state !== "connected" && !isPreConnected)) {
       return;
     }
     const next = !this.state.localCamera;
@@ -1107,11 +1030,7 @@ export class CallController {
     if (isPreConnected) {
       this.preConnectCameraDirty = true;
       try {
-        await this.transport.setPreConnectCamera?.(
-          call.callId,
-          next,
-          this.state.selectedDevices,
-        );
+        await this.transport.setPreConnectCamera?.(call.callId, next, this.state.selectedDevices);
       } catch (error) {
         this.update({ localCamera: !next });
         this.handleActionFailure(error);
@@ -1135,9 +1054,7 @@ export class CallController {
   async hangupOrCancel(): Promise<void> {
     const call = this.state.currentCall;
     if (!this.transport || !call || !call.ownedByThisClient) return;
-    const action: "call.cancel" | "call.hangup" = isCancellableCall(call)
-      ? "call.cancel"
-      : "call.hangup";
+    const action: "call.cancel" | "call.hangup" = isCancellableCall(call) ? "call.cancel" : "call.hangup";
     this.update({ actionPending: true, lastError: null });
     try {
       await this.transport.end(action, crypto.randomUUID(), call.callId, call.revision);
@@ -1239,11 +1156,7 @@ export class CallController {
       this.reconnectDelayMs = 1000;
       const caps = normalizeCapabilities(hello.capabilities);
       const nextCall = hello.currentCall;
-      const peerId =
-        nextCall?.groupId ??
-        hello.currentOffer?.callerId ??
-        hello.currentPendingOffer?.callerId ??
-        this.state.activePeerId;
+      const peerId = nextCall?.groupId ?? hello.currentOffer?.callerId ?? hello.currentPendingOffer?.callerId ?? this.state.activePeerId;
       this.update({
         status: hasAnyCallCapability(caps) ? "ready" : "disabled",
         capabilities: caps,
@@ -1276,9 +1189,7 @@ export class CallController {
     if (this.disposed) return;
     switch (event.type) {
       case "calls.availability": {
-        const lostOwnership =
-          this.state.currentCall?.ownedByThisClient &&
-          (!event.availability.busy || !event.availability.ownedByThisClient);
+        const lostOwnership = this.state.currentCall?.ownedByThisClient && (!event.availability.busy || !event.availability.ownedByThisClient);
         if (lostOwnership) {
           this.transport?.stopMedia();
           this.clearAllRemoteFrames();
@@ -1337,10 +1248,7 @@ export class CallController {
           break;
         }
         const terminal = isTerminalCallState(call.state);
-        if (
-          (terminal || !call.ownedByThisClient) &&
-          ((current && current.callId !== call.callId) || (!current && this.state.actionPending))
-        ) {
+        if ((terminal || !call.ownedByThisClient) && ((current && current.callId !== call.callId) || (!current && this.state.actionPending))) {
           // Ignore stale terminal or unowned state events for an earlier call once a newer call is active or dialing.
           break;
         }
@@ -1359,13 +1267,10 @@ export class CallController {
         }
         const nextCall = terminal ? null : call;
         const nextTracks = terminal ? [] : this.state.tracks;
-        const peerId =
-          call.groupId ??
-          (call.participants?.find((p) => p.contactId)?.contactId ?? this.state.activePeerId);
+        const peerId = call.groupId ?? call.participants?.find((p) => p.contactId)?.contactId ?? this.state.activePeerId;
         this.update({
           currentCall: nextCall,
-          currentOffer:
-            this.state.currentOffer?.callId === call.callId ? null : this.state.currentOffer,
+          currentOffer: this.state.currentOffer?.callId === call.callId ? null : this.state.currentOffer,
           tracks: nextTracks,
           activePeerId: nextCall ? peerId : null,
           ...(call.state === "ending"
@@ -1402,9 +1307,7 @@ export class CallController {
             this.state.speakerMuted,
           );
           if (syncCameraAfterConnect) {
-            void this.transport
-              ?.setCamera(crypto.randomUUID(), call.callId, desiredCamera)
-              .catch(() => {});
+            void this.transport?.setCamera(crypto.randomUUID(), call.callId, desiredCamera).catch(() => {});
           }
         }
         this.syncDurationTimer(nextCall);
@@ -1415,9 +1318,7 @@ export class CallController {
         const current = this.state.currentCall;
         if (!current || current.callId !== event.callId || event.revision < current.revision) break;
         const participants = [...(current.participants ?? [])];
-        const idx = participants.findIndex(
-          (item) => item.participantId === event.participant.participantId,
-        );
+        const idx = participants.findIndex((item) => item.participantId === event.participant.participantId);
         if (idx >= 0) participants[idx] = event.participant;
         else participants.push(event.participant);
         this.update({
@@ -1428,13 +1329,7 @@ export class CallController {
       case "call.control": {
         const current = this.state.currentCall;
         if (!current || current.callId !== event.callId) break;
-        const controls = (current.controls ?? []).filter(
-          (item) =>
-            !(
-              item.participantId === event.participantId &&
-              item.control.kind === event.control.kind
-            ),
-        );
+        const controls = (current.controls ?? []).filter((item) => !(item.participantId === event.participantId && item.control.kind === event.control.kind));
         controls.push({ participantId: event.participantId, control: event.control });
         const participants = (current.participants ?? []).map((member) => {
           if (member.participantId !== event.participantId) return member;
@@ -1485,10 +1380,7 @@ export class CallController {
     }
   }
 
-  private initialPresentationForCall(
-    call: CallView | null,
-    current: CallPresentationMode,
-  ): CallPresentationMode {
+  private initialPresentationForCall(call: CallView | null, current: CallPresentationMode): CallPresentationMode {
     if (!call) return "strip";
     if (this.state.currentCall?.callId === call.callId) return current;
     if (call.kind === "conference" || call.callType === "video") return "theater";
@@ -1532,12 +1424,7 @@ export class CallController {
   }
 
   private handleActionFailure(error: unknown): void {
-    const code =
-      error instanceof NativeCallError
-        ? error.code
-        : error instanceof NativeApiError
-          ? error.code
-          : "request_failed";
+    const code = error instanceof NativeCallError ? error.code : error instanceof NativeApiError ? error.code : "request_failed";
     const unknown = error instanceof NativeCallError && error.outcomeUnknown;
     this.update({
       actionPending: false,
@@ -1552,12 +1439,7 @@ export class CallController {
     // On Desktop, suppress the in-app Web Audio ringtone only when Rust confirms a
     // sounding OS call notification is currently active for this offer's call ID.
     const osAlertRinging = !!offer && this.osSoundingCallId === offer.callId;
-    const shouldRing =
-      this.started &&
-      !!offer &&
-      !osAlertRinging &&
-      key !== this.state.dismissedOfferKey &&
-      !this.state.currentCall?.ownedByThisClient;
+    const shouldRing = this.started && !!offer && !osAlertRinging && key !== this.state.dismissedOfferKey && !this.state.currentCall?.ownedByThisClient;
     if (shouldRing) {
       this.ringtone.start();
     } else {

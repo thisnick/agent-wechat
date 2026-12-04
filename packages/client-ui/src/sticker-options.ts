@@ -36,8 +36,7 @@ export function sourceKind(file: { type: string; name: string }): StickerSource[
   return file.type === "image/gif" || /\.gif$/i.test(file.name) ? "gif" : "image";
 }
 
-const longestEdge = (source: StickerSource) =>
-  source.width && source.height ? Math.max(source.width, source.height) : undefined;
+const longestEdge = (source: StickerSource) => (source.width && source.height ? Math.max(source.width, source.height) : undefined);
 
 /**
  * Sizes smaller than the source, then the source's own size when WeChat allows it.
@@ -45,7 +44,7 @@ const longestEdge = (source: StickerSource) =>
  */
 export function sizeStops(source: StickerSource): SizeStop[] {
   const longest = longestEdge(source);
-  const stops: SizeStop[] = SIZE_STOPS.filter(edge => longest === undefined || edge < longest).map(edge => ({ edge, px: edge, original: false }));
+  const stops: SizeStop[] = SIZE_STOPS.filter((edge) => longest === undefined || edge < longest).map((edge) => ({ edge, px: edge, original: false }));
   if (longest !== undefined && longest <= MAX_STICKER_EDGE)
     stops.push({ edge: source.kind === "video" ? Math.max(16, longest) : null, px: longest, original: true });
   return stops;
@@ -60,7 +59,7 @@ export const exceedsStickerEdge = (source: StickerSource) => (longestEdge(source
  */
 export function trimRange(source: StickerSource): { totalMs: number } | null {
   const duration = source.durationMs ?? 0;
-  const needed = source.kind === "video" || source.kind === "gif" && (duration > MAX_SEGMENT_MS || (source.frames ?? 0) > MAX_FRAMES);
+  const needed = source.kind === "video" || (source.kind === "gif" && (duration > MAX_SEGMENT_MS || (source.frames ?? 0) > MAX_FRAMES));
   const totalMs = Math.floor(duration / STEP_MS) * STEP_MS;
   return needed && totalMs >= 2 * STEP_MS ? { totalMs } : null;
 }
@@ -100,18 +99,24 @@ export function stickerRequest(source: StickerSource, options: StickerOptions): 
   const stops = sizeStops(source);
   const stop = stops[Math.min(options.size, stops.length - 1)];
   const video = source.kind === "video";
-  return { fit: false, maxEdge: stop?.edge ?? null, fps: video ? FPS_STOPS[options.fps] ?? VIDEO_FPS : null, trim: segment(source, options) };
+  return { fit: false, maxEdge: stop?.edge ?? null, fps: video ? (FPS_STOPS[options.fps] ?? VIDEO_FPS) : null, trim: segment(source, options) };
 }
 
 /** One key per distinct request, so equal requests share a prepared result. */
 export const requestKey = (request: StickerRequestOptions) =>
-  JSON.stringify({ fit: request.fit, maxEdge: request.maxEdge, fps: request.fps, trim: request.trim && { startMs: request.trim.startMs, durationMs: request.trim.durationMs } });
+  JSON.stringify({
+    fit: request.fit,
+    maxEdge: request.maxEdge,
+    fps: request.fps,
+    trim: request.trim && { startMs: request.trim.startMs, durationMs: request.trim.durationMs },
+  });
 
 /** Where `px` falls along the stops, from 0 to 1, or undefined outside them. */
 export function stopPosition(stops: SizeStop[], px: number): number | undefined {
   if (stops.length < 2 || px < stops[0].px || px > stops[stops.length - 1].px) return undefined;
   for (let index = 0; index < stops.length - 1; index++) {
-    const from = stops[index].px, to = stops[index + 1].px;
+    const from = stops[index].px,
+      to = stops[index + 1].px;
     if (px <= to) return (index + (px - from) / (to - from)) / (stops.length - 1);
   }
   return undefined;
@@ -132,7 +137,9 @@ export function gifTiming(bytes: Uint8Array): { durationMs: number; frames: numb
       at += size;
     }
   };
-  let delay = 0, durationMs = 0, frames = 0;
+  let delay = 0,
+    durationMs = 0,
+    frames = 0;
   while (at < bytes.length) {
     const block = bytes[at++];
     if (block === 0x3b) break;
@@ -153,9 +160,13 @@ export function gifTiming(bytes: Uint8Array): { durationMs: number; frames: numb
 }
 
 function imageShape(file: File): Promise<Partial<StickerSource>> {
-  return new Promise(resolve => {
-    const url = URL.createObjectURL(file), image = new Image();
-    const finish = (shape: Partial<StickerSource>) => { URL.revokeObjectURL(url); resolve(shape); };
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file),
+      image = new Image();
+    const finish = (shape: Partial<StickerSource>) => {
+      URL.revokeObjectURL(url);
+      resolve(shape);
+    };
     image.onload = () => finish(image.naturalWidth && image.naturalHeight ? { width: image.naturalWidth, height: image.naturalHeight } : {});
     image.onerror = () => finish({});
     image.src = url;
@@ -163,8 +174,9 @@ function imageShape(file: File): Promise<Partial<StickerSource>> {
 }
 
 function videoShape(file: File): Promise<Partial<StickerSource>> {
-  return new Promise(resolve => {
-    const url = URL.createObjectURL(file), video = document.createElement("video");
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file),
+      video = document.createElement("video");
     const finish = (shape: Partial<StickerSource>) => {
       clearTimeout(timer);
       video.onloadedmetadata = video.onerror = null;
@@ -176,10 +188,11 @@ function videoShape(file: File): Promise<Partial<StickerSource>> {
     const timer = setTimeout(() => finish({}), 10_000);
     video.preload = "metadata";
     video.muted = true;
-    video.onloadedmetadata = () => finish({
-      ...(video.videoWidth && video.videoHeight ? { width: video.videoWidth, height: video.videoHeight } : {}),
-      ...(Number.isFinite(video.duration) && video.duration > 0 ? { durationMs: video.duration * 1000 } : {}),
-    });
+    video.onloadedmetadata = () =>
+      finish({
+        ...(video.videoWidth && video.videoHeight ? { width: video.videoWidth, height: video.videoHeight } : {}),
+        ...(Number.isFinite(video.duration) && video.duration > 0 ? { durationMs: video.duration * 1000 } : {}),
+      });
     video.onerror = () => finish({});
     video.src = url;
   });

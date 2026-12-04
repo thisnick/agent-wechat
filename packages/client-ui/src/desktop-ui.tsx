@@ -12,20 +12,8 @@ import {
 import type { Connection } from "./connection.ts";
 import { richText, t } from "./i18n.ts";
 import { useSupportIssueUrl } from "./support-prompt.tsx";
-import {
-  Icon,
-  Notice,
-  NoticeAction,
-  NoticeDescription,
-  NoticeTitle,
-  Welcome,
-} from "./ui.tsx";
-const message = (error: unknown) =>
-  typeof error === "string"
-    ? error
-    : error instanceof Error
-    ? error.message
-    : t("desktopUi.operationCouldNotCompleted");
+import { Icon, Notice, NoticeAction, NoticeDescription, NoticeTitle, Welcome } from "./ui.tsx";
+const message = (error: unknown) => (typeof error === "string" ? error : error instanceof Error ? error.message : t("desktopUi.operationCouldNotCompleted"));
 function localHubNoticeTitle(state: LocalHubStatus["state"]): string {
   switch (state) {
     case "crashed":
@@ -86,9 +74,7 @@ function LocalHubNotice({
       {leftover && (
         <NoticeAction>
           <button type="button" disabled={busy} onClick={onStop}>
-            {busy
-              ? t("desktopUi.stoppingLeftoverHub")
-              : t("desktopUi.stopLeftoverHub")}
+            {busy ? t("desktopUi.stoppingLeftoverHub") : t("desktopUi.stopLeftoverHub")}
           </button>
         </NoticeAction>
       )}
@@ -106,9 +92,7 @@ function translateNotificationStatus(status?: string): string {
     case "Notifications off":
       return t("desktopUi.notificationsOff");
     default:
-      return (
-        status || t("desktopUi.newMessagesUnmutedChats")
-      );
+      return status || t("desktopUi.newMessagesUnmutedChats");
   }
 }
 export function DesktopWelcome({
@@ -161,9 +145,7 @@ export function DesktopWelcome({
     setBusy(true);
     setError("");
     try {
-      const session = await desktopInvoke<DesktopSession | null>(
-        "desktop_stop_leftover_hub",
-      );
+      const session = await desktopInvoke<DesktopSession | null>("desktop_stop_leftover_hub");
       if (session) onConnect(await desktopConnect(session));
       else setSettings(await desktopInvoke<DesktopSettings>("desktop_settings"));
     } catch (error) {
@@ -190,54 +172,27 @@ export function DesktopWelcome({
         <div className="welcome-heading">
           <h1>{t("desktopUi.desktopSettings")}</h1>
         </div>
-        <DesktopPreferences
-          onConnection={onConnect}
-          manageLocal
-          focusTroubleshoot={initialMode === "settings"}
-        />
+        <DesktopPreferences onConnection={onConnect} manageLocal focusTroubleshoot={initialMode === "settings"} />
       </Welcome>
     );
   return (
     <Welcome simulator={false}>
       <div className="welcome-heading">
-        <h1>
-          {mode === "remote"
-            ? t("desktopUi.connectHub")
-            : t("desktopUi.welcomeAgentwechat")}
-        </h1>
-        <p>
-          {mode === "remote"
-            ? t("desktopUi.saveConnectionSystemKeyring")
-            : t("desktopUi.useDeviceConnectExistingAgent")}
-        </p>
+        <h1>{mode === "remote" ? t("desktopUi.connectHub") : t("desktopUi.welcomeAgentwechat")}</h1>
+        <p>{mode === "remote" ? t("desktopUi.saveConnectionSystemKeyring") : t("desktopUi.useDeviceConnectExistingAgent")}</p>
       </div>
       {mode === "choose" ? (
         <div className="desktop-choices">
-          <button
-            className="continue-button"
-            disabled={busy}
-            onClick={() => void open("desktop_local")}
-          >
+          <button className="continue-button" disabled={busy} onClick={() => void open("desktop_local")}>
             {busy ? t("desktopUi.opening") : t("desktopUi.useDevice")}
           </button>
-          <button
-            className="secondary"
-            disabled={busy}
-            onClick={() => setMode("remote")}
-          >
+          <button className="secondary" disabled={busy} onClick={() => setMode("remote")}>
             {t("desktopUi.connectAnotherHub")}
           </button>
           {settings?.connections
             .filter((connection) => !connection.local)
             .map((connection) => (
-              <button
-                key={connection.id}
-                className="secondary"
-                disabled={busy}
-                onClick={() =>
-                  void open("desktop_select", { id: connection.id })
-                }
-              >
+              <button key={connection.id} className="secondary" disabled={busy} onClick={() => void open("desktop_select", { id: connection.id })}>
                 {connection.name}
                 <small>{connection.endpoint}</small>
               </button>
@@ -250,39 +205,20 @@ export function DesktopWelcome({
         <form onSubmit={remote} className="desktop-form">
           <label>
             {t("desktopUi.connectionName")}
-            <input
-              required
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              autoComplete="off"
-            />
+            <input required value={name} onChange={(event) => setName(event.target.value)} autoComplete="off" />
           </label>
           <label>
             {t("desktopUi.hubAddress")}
-            <input
-              required
-              type="url"
-              value={endpoint}
-              onChange={(event) => setEndpoint(event.target.value)}
-              autoComplete="off"
-            />
+            <input required type="url" value={endpoint} onChange={(event) => setEndpoint(event.target.value)} autoComplete="off" />
           </label>
           <label>
             {t("desktopUi.accessKey")}
-            <input
-              required
-              type="password"
-              value={key}
-              onChange={(event) => setKey(event.target.value)}
-              autoComplete="off"
-            />
+            <input required type="password" value={key} onChange={(event) => setKey(event.target.value)} autoComplete="off" />
           </label>
           {https && (
             <details className="desktop-certificate">
               <summary>{t("desktopUi.advanced")}</summary>
-              <p>
-                {t("desktopUi.mostHubsNeedNoExtra")}
-              </p>
+              <p>{t("desktopUi.mostHubsNeedNoExtra")}</p>
               <label>
                 {t("desktopUi.privateCertificateOptional")}
                 <textarea
@@ -317,14 +253,7 @@ export function DesktopWelcome({
           {error}
         </p>
       )}
-      {leftover && settings?.localHubError && (
-        <LocalHubNotice
-          error={settings.localHubError}
-          leftover
-          busy={busy}
-          onStop={() => void stopLeftover()}
-        />
-      )}
+      {leftover && settings?.localHubError && <LocalHubNotice error={settings.localHubError} leftover busy={busy} onStop={() => void stopLeftover()} />}
     </Welcome>
   );
 }
@@ -377,12 +306,7 @@ export function DesktopPreferences({
           ? {
               ...prev,
               localHubStatus: status,
-              localHubError:
-                status.state === "crashed" ||
-                status.state === "failed" ||
-                status.state === "official_conflict"
-                  ? status.reason
-                  : null,
+              localHubError: status.state === "crashed" || status.state === "failed" || status.state === "official_conflict" ? status.reason : null,
               leftoverHub: status.leftover,
             }
           : prev,
@@ -412,10 +336,7 @@ export function DesktopPreferences({
   async function save(event: FormEvent) {
     event.preventDefault();
     await action(async () => {
-      const session = await desktopInvoke<DesktopSession | null>(
-        "desktop_save_local",
-        { settings: { localPort, networkPort, networkEnabled: network } },
-      );
+      const session = await desktopInvoke<DesktopSession | null>("desktop_save_local", { settings: { localPort, networkPort, networkEnabled: network } });
       await refresh();
       setNotice(t("desktopUi.saved"));
       if (session && onConnection) onConnection(await desktopConnect(session));
@@ -423,9 +344,7 @@ export function DesktopPreferences({
   }
   async function stopLeftover() {
     await action(async () => {
-      const session = await desktopInvoke<DesktopSession | null>(
-        "desktop_stop_leftover_hub",
-      );
+      const session = await desktopInvoke<DesktopSession | null>("desktop_stop_leftover_hub");
       await refresh();
       setNotice(t("desktopUi.leftoverHubStopped"));
       if (session && onConnection) onConnection(await desktopConnect(session));
@@ -435,9 +354,7 @@ export function DesktopPreferences({
     setHubAction(mode);
     try {
       await action(async () => {
-        const session = await desktopInvoke<DesktopSession | null>(
-          "desktop_restart_local",
-        );
+        const session = await desktopInvoke<DesktopSession | null>("desktop_restart_local");
         await refresh();
         setNotice(t("desktopUi.localHubRestarted"));
         if (session && onConnection) onConnection(await desktopConnect(session));
@@ -479,23 +396,16 @@ export function DesktopPreferences({
     localStatus.state === "official_conflict" ||
     localStatus.state === "stopped" ||
     localStatus.state === "starting";
-  const showReport =
-    localStatus.state === "crashed" ||
-    (localStatus.state === "failed" && !localStatus.leftover);
-  const localSettings =
-    manageLocal || !settings?.active || settings.active === "local";
-  const credentialId = manageLocal
-    ? settings?.connections.find((connection) => connection.local)?.id
-    : settings?.active;
+  const showReport = localStatus.state === "crashed" || (localStatus.state === "failed" && !localStatus.leftover);
+  const localSettings = manageLocal || !settings?.active || settings.active === "local";
+  const credentialId = manageLocal ? settings?.connections.find((connection) => connection.local)?.id : settings?.active;
   return (
     <div className="desktop-preferences">
       <DesktopUpdates />
       <div className="setting">
         <span>
           {t("desktopUi.messageNotifications")}
-          <small>
-            {translateNotificationStatus(settings?.notificationStatus)}
-          </small>
+          <small>{translateNotificationStatus(settings?.notificationStatus)}</small>
         </span>
         <input
           type="checkbox"
@@ -537,9 +447,7 @@ export function DesktopPreferences({
           onChange={(event) => {
             const enabled = event.target.checked;
             void action(async () => {
-              await desktopInvoke(
-                `plugin:autostart|${enabled ? "enable" : "disable"}`,
-              );
+              await desktopInvoke(`plugin:autostart|${enabled ? "enable" : "disable"}`);
               setAutostart(enabled);
             });
           }}
@@ -570,50 +478,24 @@ export function DesktopPreferences({
         </div>
       )}
       {(hasLocal || showTroubleshootNotice) && (
-        <section
-          id="desktop-troubleshoot"
-          ref={troubleshootRef}
-          className="desktop-troubleshoot"
-          aria-label={t("desktopUi.troubleshoot")}
-        >
+        <section id="desktop-troubleshoot" ref={troubleshootRef} className="desktop-troubleshoot" aria-label={t("desktopUi.troubleshoot")}>
           <div className="setting">
             <span>
               <strong>{t("desktopUi.troubleshoot")}</strong>
-              <small>
-                {localHubSummary(localStatus, settings?.localPort ?? localPort)}
-              </small>
+              <small>{localHubSummary(localStatus, settings?.localPort ?? localPort)}</small>
             </span>
             <div className="troubleshoot-actions">
               {localStatus.state === "starting" ? (
-                <button
-                  type="button"
-                  className="secondary"
-                  disabled={cancelling}
-                  onClick={() => void cancelStart()}
-                >
+                <button type="button" className="secondary" disabled={cancelling} onClick={() => void cancelStart()}>
                   {t("desktopUi.cancelStart")}
                 </button>
               ) : localStatus.state === "running" ? (
                 <>
-                  <button
-                    type="button"
-                    className="secondary"
-                    disabled={busy}
-                    onClick={() => void restartLocal("restart")}
-                  >
-                    {hubAction === "restart"
-                      ? t("desktopUi.restartingHub")
-                      : t("desktopUi.restartHub")}
+                  <button type="button" className="secondary" disabled={busy} onClick={() => void restartLocal("restart")}>
+                    {hubAction === "restart" ? t("desktopUi.restartingHub") : t("desktopUi.restartHub")}
                   </button>
-                  <button
-                    type="button"
-                    className="secondary"
-                    disabled={busy}
-                    onClick={() => void stopLocal()}
-                  >
-                    {hubAction === "stop"
-                      ? t("desktopUi.stoppingHub")
-                      : t("desktopUi.stopHub")}
+                  <button type="button" className="secondary" disabled={busy} onClick={() => void stopLocal()}>
+                    {hubAction === "stop" ? t("desktopUi.stoppingHub") : t("desktopUi.stopHub")}
                   </button>
                 </>
               ) : !localStatus.leftover && hasLocal ? (
@@ -621,13 +503,7 @@ export function DesktopPreferences({
                   type="button"
                   className="secondary"
                   disabled={busy}
-                  onClick={() =>
-                    void restartLocal(
-                      localStatus.state === "crashed" || localStatus.state === "failed"
-                        ? "restart"
-                        : "start",
-                    )
-                  }
+                  onClick={() => void restartLocal(localStatus.state === "crashed" || localStatus.state === "failed" ? "restart" : "start")}
                 >
                   {hubAction === "start"
                     ? t("desktopUi.startingHub")
@@ -643,17 +519,8 @@ export function DesktopPreferences({
           {showTroubleshootNotice && (
             <LocalHubNotice
               title={localHubNoticeTitle(localStatus.state)}
-              error={
-                localStatus.reason ??
-                (localStatus.state === "starting"
-                  ? t("desktopUi.localHubStartingHelp")
-                  : t("desktopUi.troubleshootHelp"))
-              }
-              tone={
-                localStatus.state === "stopped" || localStatus.state === "starting"
-                  ? "neutral"
-                  : "error"
-              }
+              error={localStatus.reason ?? (localStatus.state === "starting" ? t("desktopUi.localHubStartingHelp") : t("desktopUi.troubleshootHelp"))}
+              tone={localStatus.state === "stopped" || localStatus.state === "starting" ? "neutral" : "error"}
               leftover={localStatus.leftover}
               busy={busy}
               onStop={() => void stopLeftover()}
@@ -666,12 +533,7 @@ export function DesktopPreferences({
                   command: <code>wx feedback</code>,
                 })}
               </p>
-              <a
-                className="secondary troubleshoot-report-link"
-                href={issueUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
+              <a className="secondary troubleshoot-report-link" href={issueUrl} target="_blank" rel="noopener noreferrer">
                 {t("desktopUi.reportIssue")}
               </a>
             </div>
@@ -683,43 +545,20 @@ export function DesktopPreferences({
           <div className="setting">
             <span>
               {t("desktopUi.allowNetworkConnections")}
-              <small>
-                {t("desktopUi.httpsAccessOtherDevicesUsing")}
-              </small>
+              <small>{t("desktopUi.httpsAccessOtherDevicesUsing")}</small>
             </span>
-            <input
-              type="checkbox"
-              checked={network}
-              disabled={busy}
-              onChange={(event) => setNetwork(event.target.checked)}
-            />
+            <input type="checkbox" checked={network} disabled={busy} onChange={(event) => setNetwork(event.target.checked)} />
           </div>
           <details>
             <summary>{t("desktopUi.connectionPorts")}</summary>
             <div className="desktop-port-fields">
               <label>
                 {t("desktopUi.local")}
-                <input
-                  type="number"
-                  min={1024}
-                  max={65535}
-                  required
-                  value={localPort}
-                  onChange={(event) => setLocalPort(Number(event.target.value))}
-                />
+                <input type="number" min={1024} max={65535} required value={localPort} onChange={(event) => setLocalPort(Number(event.target.value))} />
               </label>
               <label>
                 {t("desktopUi.network")}
-                <input
-                  type="number"
-                  min={1024}
-                  max={65535}
-                  required
-                  value={networkPort}
-                  onChange={(event) =>
-                    setNetworkPort(Number(event.target.value))
-                  }
-                />
+                <input type="number" min={1024} max={65535} required value={networkPort} onChange={(event) => setNetworkPort(Number(event.target.value))} />
               </label>
             </div>
           </details>
@@ -733,21 +572,10 @@ export function DesktopPreferences({
           {settings.networkAddresses.map((address) => (
             <code key={address}>{address}</code>
           ))}
-          <button
-            className="text-button"
-            onClick={() => setShowCertificate(!showCertificate)}
-          >
-            {showCertificate
-              ? t("desktopUi.hideCertificate")
-              : t("desktopUi.showCertificate")}
+          <button className="text-button" onClick={() => setShowCertificate(!showCertificate)}>
+            {showCertificate ? t("desktopUi.hideCertificate") : t("desktopUi.showCertificate")}
           </button>
-          {showCertificate && (
-            <textarea
-              readOnly
-              value={settings.certificate ?? ""}
-              aria-label={t("desktopUi.hubCertificate")}
-            />
-          )}
+          {showCertificate && <textarea readOnly value={settings.certificate ?? ""} aria-label={t("desktopUi.hubCertificate")} />}
         </div>
       )}
       {credentialId && (
@@ -772,12 +600,7 @@ export function DesktopPreferences({
           </button>
           {revealed && (
             <>
-              <input
-                readOnly
-                value={revealed}
-                aria-label={t("desktopUi.accessKey")}
-                autoComplete="off"
-              />
+              <input readOnly value={revealed} aria-label={t("desktopUi.accessKey")} autoComplete="off" />
               <button
                 className="secondary"
                 onClick={() =>
@@ -806,9 +629,7 @@ export function DesktopPreferences({
                   id: credentialId,
                 })
               )
-                setNotice(
-                  t("desktopUi.exportedProtectedTokenFile"),
-                );
+                setNotice(t("desktopUi.exportedProtectedTokenFile"));
             })
           }
         >
@@ -820,15 +641,7 @@ export function DesktopPreferences({
           {t("desktopUi.commandLineTool")}
           <small>{settings?.cliPath}</small>
         </span>
-        <button
-          className="secondary"
-          disabled={busy}
-          onClick={() =>
-            void action(async () =>
-              setNotice(await desktopInvoke<string>("desktop_install_cli")),
-            )
-          }
-        >
+        <button className="secondary" disabled={busy} onClick={() => void action(async () => setNotice(await desktopInvoke<string>("desktop_install_cli")))}>
           {t("desktopUi.installWx")}
         </button>
       </div>

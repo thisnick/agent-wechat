@@ -1,16 +1,11 @@
 #!/usr/bin/env node
 // npm postinstall (or explicit offline provisioning) installs a verified runtime.
 // The wx launcher only runs an already installed executable; it never downloads.
-import { access, readFile } from 'node:fs/promises';
-import { join } from 'node:path';
-import { ensureWxOnPath } from './native-path.mjs';
-import { installNative, packageRoot, resolveNative } from './native-runtime.mjs';
-import {
-  detectOutdatedDaemon,
-  formatUpgradeNotice,
-  shouldUpdateStableBinary,
-  updateStableBinary,
-} from './stable-binary.mjs';
+import { access, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { ensureWxOnPath } from "./native-path.mjs";
+import { installNative, packageRoot, resolveNative } from "./native-runtime.mjs";
+import { detectOutdatedDaemon, formatUpgradeNotice, shouldUpdateStableBinary, updateStableBinary } from "./stable-binary.mjs";
 
 const usage = `Usage: wx-native-install [options]
 
@@ -29,26 +24,29 @@ Environment:
 
 try {
   const args = process.argv.slice(2);
-  const knownFlags = new Set(['--link', '--postinstall', '--help', '-h']);
-  const unknown = args.filter(arg => !knownFlags.has(arg));
+  const knownFlags = new Set(["--link", "--postinstall", "--help", "-h"]);
+  const unknown = args.filter((arg) => !knownFlags.has(arg));
   if (unknown.length > 0) {
-    console.error(`Unknown option: ${unknown.join(', ')}\n\n${usage}`);
+    console.error(`Unknown option: ${unknown.join(", ")}\n\n${usage}`);
     process.exitCode = 1;
-  } else if (args.includes('--help') || args.includes('-h')) {
+  } else if (args.includes("--help") || args.includes("-h")) {
     console.log(usage);
-  } else if (args.includes('--link') && !args.includes('--postinstall')) {
+  } else if (args.includes("--link") && !args.includes("--postinstall")) {
     const result = await ensureWxOnPath({ postinstall: false });
-    if (result.action === 'no-bin-dir' || result.action === 'link-failed') process.exitCode = 1;
+    if (result.action === "no-bin-dir" || result.action === "link-failed") process.exitCode = 1;
   } else {
-    const isPostinstall = args.includes('--postinstall');
+    const isPostinstall = args.includes("--postinstall");
     let runtimeReady = false;
-    if (process.env.AGENT_WECHAT_SKIP_NATIVE_INSTALL === '1') {
-      console.error('Native installation skipped explicitly; provision wx before use.');
+    if (process.env.AGENT_WECHAT_SKIP_NATIVE_INSTALL === "1") {
+      console.error("Native installation skipped explicitly; provision wx before use.");
     } else {
       let workspace = false;
-      try { await access(join(packageRoot, '../../pnpm-workspace.yaml')); workspace = true; } catch {}
+      try {
+        await access(join(packageRoot, "../../pnpm-workspace.yaml"));
+        workspace = true;
+      } catch {}
       if (workspace && isPostinstall) {
-        console.error('Source workspace: native release installation deferred. Build Rust wx explicitly.');
+        console.error("Source workspace: native release installation deferred. Build Rust wx explicitly.");
       } else if (process.env.AGENT_WECHAT_NATIVE_BINARY) {
         console.error(`Verified separately provisioned native runtime: ${await resolveNative()}`);
         runtimeReady = true;
@@ -58,7 +56,7 @@ try {
         runtimeReady = true;
         let installedVersion = null;
         try {
-          installedVersion = JSON.parse(await readFile(join(packageRoot, 'package.json'), 'utf8')).version;
+          installedVersion = JSON.parse(await readFile(join(packageRoot, "package.json"), "utf8")).version;
         } catch {}
         if (shouldUpdateStableBinary({ isPostinstall })) {
           try {
@@ -76,8 +74,8 @@ try {
         }
       }
     }
-    if (runtimeReady && (args.includes('--link') || (isPostinstall && process.env.npm_config_global === 'true'))) {
-      if (isPostinstall && !args.includes('--link')) {
+    if (runtimeReady && (args.includes("--link") || (isPostinstall && process.env.npm_config_global === "true"))) {
+      if (isPostinstall && !args.includes("--link")) {
         try {
           await ensureWxOnPath({ postinstall: true });
         } catch (error) {
@@ -85,8 +83,11 @@ try {
         }
       } else {
         const result = await ensureWxOnPath({ postinstall: false });
-        if (result.action === 'no-bin-dir' || result.action === 'link-failed') process.exitCode = 1;
+        if (result.action === "no-bin-dir" || result.action === "link-failed") process.exitCode = 1;
       }
     }
   }
-} catch (error) { console.error(error.message); process.exitCode = 1; }
+} catch (error) {
+  console.error(error.message);
+  process.exitCode = 1;
+}

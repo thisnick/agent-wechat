@@ -4,10 +4,16 @@ import { waitStickerJob } from "./sticker-jobs.ts";
 let previewTransfers = 0;
 const previewQueue: Array<() => void> = [];
 async function previewTransfer<T>(action: () => Promise<T>, signal?: AbortSignal): Promise<T> {
-  if (previewTransfers >= 4) await new Promise<void>(resolve => previewQueue.push(resolve));
+  if (previewTransfers >= 4) await new Promise<void>((resolve) => previewQueue.push(resolve));
   else previewTransfers++;
-  try { signal?.throwIfAborted(); return await action(); }
-  finally { const next = previewQueue.shift(); if (next) next(); else previewTransfers--; }
+  try {
+    signal?.throwIfAborted();
+    return await action();
+  } finally {
+    const next = previewQueue.shift();
+    if (next) next();
+    else previewTransfers--;
+  }
 }
 
 type PackFallback = { waiters: number; download?: Promise<void> };
@@ -17,10 +23,10 @@ const packFallbacks = new WeakMap<NativeWeChatClient, Map<string, PackFallback>>
 async function loadPackOriginal(client: NativeWeChatClient, account: string, pack: string, id: string, signal: AbortSignal) {
   signal.throwIfAborted();
   let fallbacks = packFallbacks.get(client);
-  if (!fallbacks) packFallbacks.set(client, fallbacks = new Map());
+  if (!fallbacks) packFallbacks.set(client, (fallbacks = new Map()));
   const key = `${account}\0${pack}`;
   let fallback = fallbacks.get(key);
-  if (!fallback) fallbacks.set(key, fallback = { waiters: 0 });
+  if (!fallback) fallbacks.set(key, (fallback = { waiters: 0 }));
   fallback.waiters++;
   const readItem = () => previewTransfer(() => client.stickerPackItem(account, pack, id, "en", signal), signal);
   try {
@@ -56,7 +62,14 @@ export async function loadStickerPreview(client: NativeWeChatClient, account: st
 }
 
 /** Choose a visible tile's thumbnail first, and try the original once if the preview fails. */
-export async function loadStickerTileAsset(client: NativeWeChatClient, account: string, item: CustomSticker | StickerPackSticker, pack: string | undefined, previewFailed: boolean, signal: AbortSignal) {
+export async function loadStickerTileAsset(
+  client: NativeWeChatClient,
+  account: string,
+  item: CustomSticker | StickerPackSticker,
+  pack: string | undefined,
+  previewFailed: boolean,
+  signal: AbortSignal,
+) {
   if (pack) {
     if (item.original?.state === "available") return item.original;
     // Pack thumbnails are much smaller than the full animation archive.

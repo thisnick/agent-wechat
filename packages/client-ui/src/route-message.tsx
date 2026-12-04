@@ -28,9 +28,7 @@ export function RouteMessage({
     if (!message || !navigation) return;
     let cancelled = false;
     void (async () => {
-      const found =
-        (await messageAvailable(session.client, account, thread, message)) &&
-        (await navigation.reveal(message));
+      const found = (await messageAvailable(session.client, account, thread, message)) && (await navigation.reveal(message));
       if (!found && !cancelled) report.current();
     })();
     return () => {

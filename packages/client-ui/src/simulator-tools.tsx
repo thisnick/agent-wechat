@@ -28,11 +28,7 @@ export function SimulatorTools({
     <details className="simulator-tools">
       <summary>{t("main.simulatorControls")}</summary>
       <div className="sim-controls">
-        <input
-          aria-label={t("main.syntheticIncomingText")}
-          value={simBody}
-          onChange={(e) => setSimBody(e.target.value)}
-        />
+        <input aria-label={t("main.syntheticIncomingText")} value={simBody} onChange={(e) => setSimBody(e.target.value)} />
         <button
           onClick={() =>
             void simulate({
@@ -70,9 +66,7 @@ export function SimulatorTools({
           <button
             key={kind}
             disabled={
-              !["sticker", "chat_history"].includes(kind) &&
-              (!Array.isArray(state.capabilities.mediaKinds) ||
-                !state.capabilities.mediaKinds.includes(kind))
+              !["sticker", "chat_history"].includes(kind) && (!Array.isArray(state.capabilities.mediaKinds) || !state.capabilities.mediaKinds.includes(kind))
             }
             onClick={() =>
               void simulate({
@@ -87,13 +81,7 @@ export function SimulatorTools({
             })}
           </button>
         ))}
-        <button
-          onClick={() =>
-            void simulate({ op: "send_fault", fault: "reject" })
-          }
-        >
-          {t("main.rejectNextSend")}
-        </button>
+        <button onClick={() => void simulate({ op: "send_fault", fault: "reject" })}>{t("main.rejectNextSend")}</button>
         <button
           onClick={() =>
             void simulate({
@@ -105,10 +93,7 @@ export function SimulatorTools({
           {t("main.loseNextAcknowledgment")}
         </button>
       </div>
-      <p role="status">
-        {simStatus ||
-          t("main.syntheticUpstreamOnlyNoOfficial")}
-      </p>
+      <p role="status">{simStatus || t("main.syntheticUpstreamOnlyNoOfficial")}</p>
     </details>
   );
 }

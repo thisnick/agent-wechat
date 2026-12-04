@@ -88,10 +88,7 @@ test("accounts, qualities, source hashes and rendered previews have separate cac
 });
 
 test("idle LRU eviction respects byte limits while visible URLs stay pinned", async (t) => {
-  const cache = new MediaPreviewCache(
-    { mediaContent: async () => content("1234") },
-    8,
-  );
+  const cache = new MediaPreviewCache({ mediaContent: async () => content("1234") }, 8);
   t.after(() => cache.close());
   const pinned = cache.acquire(asset("pinned"));
   const value = await pinned.ready;
@@ -110,11 +107,7 @@ test("idle LRU eviction respects byte limits while visible URLs stay pinned", as
 });
 
 test("entry limits and oversized images release idle blob URLs", async (t) => {
-  const cache = new MediaPreviewCache(
-    { mediaContent: async () => content("large") },
-    4,
-    1,
-  );
+  const cache = new MediaPreviewCache({ mediaContent: async () => content("large") }, 4, 1);
   t.after(() => cache.close());
   const lease = cache.acquire(asset());
   const value = await lease.ready;
@@ -122,11 +115,7 @@ test("entry limits and oversized images release idle blob URLs", async (t) => {
   lease.release();
   assert.equal(cache.peek(asset()), undefined);
   await assert.rejects(fetch(value.url));
-  const limited = new MediaPreviewCache(
-    { mediaContent: async () => content("x") },
-    100,
-    1,
-  );
+  const limited = new MediaPreviewCache({ mediaContent: async () => content("x") }, 100, 1);
   t.after(() => limited.close());
   const one = limited.acquire(asset("one"));
   await one.ready;
@@ -184,13 +173,7 @@ test("failed reads are retryable and advertised media never enters the preview c
     },
   });
   t.after(() => cache.close());
-  assert.throws(
-    () =>
-      cache.acquire(
-        asset("pending", { state: "pending", actualVariant: null }),
-      ),
-    /not available/,
-  );
+  assert.throws(() => cache.acquire(asset("pending", { state: "pending", actualVariant: null })), /not available/);
   const first = cache.acquire(asset());
   await assert.rejects(first.ready, /offline/);
   first.release();

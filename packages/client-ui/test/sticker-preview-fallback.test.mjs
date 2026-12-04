@@ -3,9 +3,10 @@ import assert from "node:assert/strict";
 import { StickerJobError } from "../src/sticker-jobs.ts";
 import { loadStickerPreview, loadStickerTileAsset } from "../src/sticker-tile-media.ts";
 
-const account = "account-1", pack = "pack-1";
-const tile = id => ({ id, original: null, thumbnail: { id: `sticker_preview_${id}`, state: "pending" } });
-const original = id => ({ id: `original_${id}`, state: "available" });
+const account = "account-1",
+  pack = "pack-1";
+const tile = (id) => ({ id, original: null, thumbnail: { id: `sticker_preview_${id}`, state: "pending" } });
+const original = (id) => ({ id: `original_${id}`, state: "available" });
 const available = { id: "archive", state: "available" };
 const failed = { id: "archive", state: "failed", reason: "media_not_cached" };
 
@@ -18,8 +19,11 @@ async function afterPreviewFailure(client, item, expectedError = StickerJobError
 }
 
 test("failed pack thumbnails share an archive and each tile resolves its own original", async () => {
-  const packRequests = [], previewRequests = [], mediaReads = [];
-  const slowLookupStarted = Promise.withResolvers(), slowLookup = Promise.withResolvers();
+  const packRequests = [],
+    previewRequests = [],
+    mediaReads = [];
+  const slowLookupStarted = Promise.withResolvers(),
+    slowLookup = Promise.withResolvers();
   let archiveReady = false;
   const client = {
     async downloadSticker(owner, input, _key, signal) {
@@ -66,7 +70,8 @@ test("failed pack thumbnails share an archive and each tile resolves its own ori
 });
 
 test("a failed fallback ends for every waiting tile without starting another download", async () => {
-  let attempts = 0, itemReads = 0;
+  let attempts = 0,
+    itemReads = 0;
   const client = {
     async downloadSticker(_account, input) {
       if (!input.assetId) {
@@ -75,18 +80,23 @@ test("a failed fallback ends for every waiting tile without starting another dow
       }
       return failed;
     },
-    async stickerPackItem() { itemReads++; return { original: null }; },
+    async stickerPackItem() {
+      itemReads++;
+      return { original: null };
+    },
   };
 
-  await Promise.all(["first", "second"].map(id => assert.rejects(afterPreviewFailure(client, tile(id)), StickerJobError)));
+  await Promise.all(["first", "second"].map((id) => assert.rejects(afterPreviewFailure(client, tile(id)), StickerJobError)));
   assert.equal(attempts, 1);
   assert.equal(itemReads, 2);
 });
 
 test("unmounting one tile leaves the shared pack download running for the other tile", async () => {
-  const started = Promise.withResolvers(), archive = Promise.withResolvers();
+  const started = Promise.withResolvers(),
+    archive = Promise.withResolvers();
   const controller = new AbortController();
-  const reads = [], requests = [];
+  const reads = [],
+    requests = [];
   let archiveReady = false;
   const client = {
     async downloadSticker(owner, input, _key, signal) {

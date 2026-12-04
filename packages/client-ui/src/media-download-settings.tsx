@@ -5,13 +5,7 @@ import { readableError } from "./session.ts";
 
 const MB = 1024 * 1024;
 
-export function MediaDownloadSettings({
-  connection,
-  account,
-}: {
-  connection: Connection;
-  account: string;
-}) {
+export function MediaDownloadSettings({ connection, account }: { connection: Connection; account: string }) {
   const id = useId();
   const active = useRef(new AbortController());
   const [saved, setSaved] = useState<number>();
@@ -38,11 +32,7 @@ export function MediaDownloadSettings({
     return () => lifetime.abort();
   }, [connection, account]);
   const bytes = Number(limit) * MB;
-  const valid =
-    limit !== "" &&
-    Number.isSafeInteger(bytes) &&
-    bytes >= 0 &&
-    bytes <= 512 * MB;
+  const valid = limit !== "" && Number.isSafeInteger(bytes) && bytes >= 0 && bytes <= 512 * MB;
   return (
     <form
       onSubmit={(event) => {
@@ -52,11 +42,7 @@ export function MediaDownloadSettings({
         setNotice("");
         const lifetime = active.current;
         void connection.session.client
-          .updateAccountSettings(
-            account,
-            { autoDownloadMaxBytes: bytes },
-            lifetime.signal,
-          )
+          .updateAccountSettings(account, { autoDownloadMaxBytes: bytes }, lifetime.signal)
           .then((settings) => {
             if (lifetime.signal.aborted) return;
             setSaved(settings.autoDownloadMaxBytes);
@@ -88,16 +74,11 @@ export function MediaDownloadSettings({
           aria-describedby={`${id}-help`}
         />
         <span>MB</span>
-        <button
-          className="secondary"
-          disabled={busy || !valid || saved === undefined || bytes === saved}
-        >
+        <button className="secondary" disabled={busy || !valid || saved === undefined || bytes === saved}>
           {busy ? t("mediaDownloadSettings.saving") : t("mediaDownloadSettings.save")}
         </button>
       </div>
-      <small id={`${id}-help`}>
-        {t("mediaDownloadSettings.agentWechatHubThumbnailsVoice")}
-      </small>
+      <small id={`${id}-help`}>{t("mediaDownloadSettings.agentWechatHubThumbnailsVoice")}</small>
       {notice && <small role="status">{notice}</small>}
     </form>
   );

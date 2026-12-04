@@ -25,7 +25,10 @@ const CHAPTER_MS = 1600;
 /** The pause before and after the walkthrough, so the first and last frames can be read. */
 const HOLD_MS = 700;
 
-const selected = (process.env.JOURNEYS ?? "").split(",").map((name) => name.trim()).filter(Boolean);
+const selected = (process.env.JOURNEYS ?? "")
+  .split(",")
+  .map((name) => name.trim())
+  .filter(Boolean);
 const files = (await readdir(here)).filter((file) => file.endsWith(".journey.mjs")).sort();
 const journeys = [];
 for (const file of files) {
@@ -68,8 +71,7 @@ const test = base.extend({
   },
 });
 
-const escapeHtml = (text) =>
-  String(text).replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
+const escapeHtml = (text) => String(text).replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
 
 /**
  * What a journey's `run` receives as `video`. Chapters and captions narrate the

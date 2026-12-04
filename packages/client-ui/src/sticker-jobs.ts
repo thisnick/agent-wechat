@@ -23,7 +23,7 @@ export async function waitStickerJob(client: NativeWeChatClient, account: string
   while (!ended.has(job.state)) {
     signal?.throwIfAborted();
     if (Date.now() >= until) throw new StickerJobError(job, true);
-    await new Promise(resolve => setTimeout(resolve, 400));
+    await new Promise((resolve) => setTimeout(resolve, 400));
     job = await client.job(account, job.id, signal);
   }
   if (!["available", "accepted"].includes(job.state)) throw new StickerJobError(job);

@@ -23,7 +23,6 @@ test("journeys are named, described and open a known route", async () => {
     assert.ok(journey.viewport === undefined || journey.viewport in viewports, `${name}.viewport`);
     assert.ok(routes.has(journey.route), `${name} opens unknown route ${journey.route}`);
     for (const member of ["ready", "run"]) assert.equal(typeof journey[member], "function", `${name}.${member}`);
-    for (const member of ["setup", "target", "prepare"])
-      assert.ok(journey[member] === undefined || typeof journey[member] === "function", `${name}.${member}`);
+    for (const member of ["setup", "target", "prepare"]) assert.ok(journey[member] === undefined || typeof journey[member] === "function", `${name}.${member}`);
   }
 });

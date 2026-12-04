@@ -1,10 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
-  embeddedQuotePreview,
-  localQuote,
-  quotedText,
-} from "../src/quote-preview.ts";
+import { embeddedQuotePreview, localQuote, quotedText } from "../src/quote-preview.ts";
 const parent = {
   id: "parent",
   accountId: "a",
@@ -43,7 +39,7 @@ test("Channels quote cards use embedded metadata and notices retain their text",
       ...reply,
       quote: { ...reply.quote, state: "recalled" },
     }).content,
-    undefined
+    undefined,
   );
   for (const appMessageType of [74, 87]) {
     const notice = {
@@ -75,24 +71,11 @@ test("application text shares keep their embedded quote text and recall suppress
   };
   assert.equal(quotedText(share), share.body);
   assert.equal(embeddedQuotePreview(reply, share).text, share.body);
-  assert.equal(
-    embeddedQuotePreview(reply, { ...share, recall: {} }).text,
-    "Message recalled"
-  );
+  assert.equal(embeddedQuotePreview(reply, { ...share, recall: {} }).text, "Message recalled");
 });
 test("quote navigation uses only a unique original in the same account and conversation", () => {
-  assert.equal(
-    localQuote(parent, [
-      { ...original, threadId: "other" },
-      { ...original, accountId: "b" },
-      original,
-    ]),
-    original
-  );
-  assert.equal(
-    localQuote(parent, [original, { ...original, id: "duplicate" }]),
-    undefined
-  );
+  assert.equal(localQuote(parent, [{ ...original, threadId: "other" }, { ...original, accountId: "b" }, original]), original);
+  assert.equal(localQuote(parent, [original, { ...original, id: "duplicate" }]), undefined);
   assert.equal(localQuote(parent, [{ ...original, type: 1 }]), undefined);
 });
 test("embedded excerpts and authors never come from a stored original", () => {
@@ -123,9 +106,9 @@ test("embedded excerpts and authors never come from a stored original", () => {
         ...reply,
         quote: { ...reply.quote, embeddedText: undefined, state: "missing" },
       },
-      original
+      original,
     ).text,
-    "Quoted message unavailable"
+    "Quoted message unavailable",
   );
 });
 test("embedded image media keeps the reply identity even when an original is loaded", () => {
@@ -167,7 +150,7 @@ test("recalls suppress embedded text and images; other states keep supported sum
       type: 10000,
       recall: { observedAt: "10" },
     }).content,
-    undefined
+    undefined,
   );
   assert.equal(
     embeddedQuotePreview({
@@ -179,7 +162,7 @@ test("recalls suppress embedded text and images; other states keep supported sum
         embeddedText: undefined,
       },
     }).text,
-    "Voice message unavailable"
+    "Voice message unavailable",
   );
   assert.equal(
     embeddedQuotePreview({
@@ -192,29 +175,26 @@ test("recalls suppress embedded text and images; other states keep supported sum
         embeddedText: "report.pdf",
       },
     }).text,
-    "report.pdf"
+    "report.pdf",
   );
   assert.equal(
     embeddedQuotePreview({
       ...reply,
       quote: { ...reply.quote, state: "invalid" },
     }).content,
-    undefined
+    undefined,
   );
 });
 test("quoted replies show normalized text and recalls suppress their old content", () => {
   assert.equal(quotedText(original), "Quoted reply text");
-  assert.equal(
-    quotedText({ ...original, recall: { observedAt: "10" } }),
-    "Message recalled"
-  );
+  assert.equal(quotedText({ ...original, recall: { observedAt: "10" } }), "Message recalled");
   assert.equal(
     quotedText({
       ...original,
       appMessageType: 99,
       body: "<msg>private transport</msg>",
     }),
-    "Attachment"
+    "Attachment",
   );
 });
 
@@ -224,8 +204,11 @@ test("quoted stickers and location pins keep readable labels when media is unava
     assert.equal(quotedText({ ...message, body: raw }), "Sticker");
     assert.equal(embeddedQuotePreview({ type: 49, quote: { ...message, state: "unsupported" } }).text, "Sticker unavailable");
   }
-  for (const [location, expected] of [[{ name: "Park", address: "Main Street" }, "Park"],
-    [{ name: null, address: "Main Street" }, "Main Street"], [{ name: null, address: null }, "Location"]]) {
+  for (const [location, expected] of [
+    [{ name: "Park", address: "Main Street" }, "Park"],
+    [{ name: null, address: "Main Street" }, "Main Street"],
+    [{ name: null, address: null }, "Location"],
+  ]) {
     assert.equal(quotedText({ type: 48, body: raw, location }), expected);
   }
   assert.equal(quotedText({ type: 48, body: raw }), "Location");
@@ -272,20 +255,10 @@ test("compact link quotes use embedded structured cards and keep the parent medi
     assert.equal(preview.content.appMessageType, appMessageType);
     assert.equal(preview.content.quote, undefined);
     for (const state of ["missing", "unsupported", "recalled", "invalid"]) {
-      assert.equal(
-        embeddedQuotePreview({ ...reply, quote: { ...reply.quote, state } })
-          .content,
-        undefined
-      );
+      assert.equal(embeddedQuotePreview({ ...reply, quote: { ...reply.quote, state } }).content, undefined);
     }
-    assert.equal(
-      embeddedQuotePreview({ ...reply, recall: {} }).content,
-      undefined
-    );
-    assert.equal(
-      embeddedQuotePreview(reply, { ...original, recall: {} }).content,
-      undefined
-    );
+    assert.equal(embeddedQuotePreview({ ...reply, recall: {} }).content, undefined);
+    assert.equal(embeddedQuotePreview(reply, { ...original, recall: {} }).content, undefined);
   }
 });
 
@@ -312,22 +285,24 @@ test("ordinary and shared sticker quotes reuse sticker rendering without looking
         ...reply,
         quote: { ...reply.quote, embeddedSticker: false },
       }).content,
-      undefined
+      undefined,
     );
     assert.equal(
       embeddedQuotePreview({
         ...reply,
         quote: { ...reply.quote, state: "recalled" },
       }).content,
-      undefined
+      undefined,
     );
   }
   assert.equal(quotedText({ type: 49, appMessageType: 8 }), "Sticker");
 });
 
-
 test("quoted author labels come from the reply and disappear on recall", () => {
-  const reply = { ...parent, quote: { ...parent.quote, state: "embedded", senderId: "member@openim", senderName: " Example Member ", embeddedText: "Excerpt" } };
+  const reply = {
+    ...parent,
+    quote: { ...parent.quote, state: "embedded", senderId: "member@openim", senderName: " Example Member ", embeddedText: "Excerpt" },
+  };
   assert.equal(embeddedQuotePreview(reply).senderName, "Example Member");
   for (const senderName of [undefined, "", "  ", "Bad\nName", "x".repeat(4097)])
     assert.equal(embeddedQuotePreview({ ...reply, quote: { ...reply.quote, senderName } }).senderName, undefined);
@@ -351,10 +326,7 @@ test("embedded quote summaries render structured labels instead of English body 
       },
     },
   };
-  assert.equal(
-    embeddedQuotePreview(contactReply).text,
-    "[WeCom contact card] Chen (Acme Corp)",
-  );
+  assert.equal(embeddedQuotePreview(contactReply).text, "[WeCom contact card] Chen (Acme Corp)");
   const transferReply = {
     ...parent,
     quote: {
@@ -372,10 +344,7 @@ test("embedded quote summaries render structured labels instead of English body 
       },
     },
   };
-  assert.equal(
-    embeddedQuotePreview(transferReply).text,
-    "[Transfer] ¥0.01 · Pending confirmation",
-  );
+  assert.equal(embeddedQuotePreview(transferReply).text, "[Transfer] ¥0.01 · Pending confirmation");
   const liveReply = {
     ...parent,
     quote: {
@@ -390,10 +359,7 @@ test("embedded quote summaries render structured labels instead of English body 
       },
     },
   };
-  assert.equal(
-    embeddedQuotePreview(liveReply).text,
-    "[Channels Live] Studio Live’s Live Stream",
-  );
+  assert.equal(embeddedQuotePreview(liveReply).text, "[Channels Live] Studio Live’s Live Stream");
   assert.equal(
     quotedText({
       type: 49,

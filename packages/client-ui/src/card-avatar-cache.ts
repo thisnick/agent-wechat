@@ -36,10 +36,7 @@ export class CardAvatarCache {
   private readonly keyGenerations = new Map<string, number>();
   private globalGeneration = 0;
 
-  constructor(
-    client: CardAvatarFetcher,
-    options: { maxEntries?: number; urlOps?: CardAvatarUrlOps } = {},
-  ) {
+  constructor(client: CardAvatarFetcher, options: { maxEntries?: number; urlOps?: CardAvatarUrlOps } = {}) {
     this.client = client;
     this.maxEntries = options.maxEntries ?? DEFAULT_MAX_CARD_AVATARS;
     this.urlOps = options.urlOps ?? {
@@ -65,11 +62,7 @@ export class CardAvatarCache {
    * Immediately delivers `""` on a cache miss so stale URLs from a prior
    * message are never retained across prop changes.
    */
-  acquire(
-    account: string,
-    messageId: string,
-    onUrl: (url: string) => void,
-  ): () => void {
+  acquire(account: string, messageId: string, onUrl: (url: string) => void): () => void {
     const key = this.key(account, messageId);
     let active = true;
     let pinned: CacheEntry | null = null;
@@ -116,11 +109,7 @@ export class CardAvatarCache {
         .messageCardAvatar(account, messageId, controller.signal)
         .then(({ bytes, contentType }) => {
           if (this.pending.get(key) === created) this.pending.delete(key);
-          if (
-            controller.signal.aborted ||
-            gen !== this.generation(account, key) ||
-            created.listeners.size === 0
-          ) {
+          if (controller.signal.aborted || gen !== this.generation(account, key) || created.listeners.size === 0) {
             for (const notify of [...created.listeners]) notify(null);
             created.listeners.clear();
             return;
@@ -210,10 +199,7 @@ export class CardAvatarCache {
       this.close();
       return;
     }
-    this.accountGenerations.set(
-      account,
-      (this.accountGenerations.get(account) ?? 0) + 1,
-    );
+    this.accountGenerations.set(account, (this.accountGenerations.get(account) ?? 0) + 1);
     for (const [key, inflight] of [...this.pending]) {
       if (inflight.account !== account) continue;
       this.pending.delete(key);
@@ -256,18 +242,11 @@ export function cardAvatarCacheFor(client: NativeWeChatClient): CardAvatarCache 
   return cache;
 }
 
-export function clearCardAvatars(
-  client: NativeWeChatClient,
-  account?: string,
-): void {
+export function clearCardAvatars(client: NativeWeChatClient, account?: string): void {
   cardAvatarCaches.get(client)?.clear(account);
 }
 
-export function invalidateCardAvatar(
-  client: NativeWeChatClient,
-  account: string,
-  messageId: string,
-): void {
+export function invalidateCardAvatar(client: NativeWeChatClient, account: string, messageId: string): void {
   cardAvatarCaches.get(client)?.invalidate(account, messageId);
 }
 

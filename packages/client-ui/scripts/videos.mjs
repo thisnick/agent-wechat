@@ -64,11 +64,17 @@ const code = await playwright("journeys/playwright.config.mjs", passThrough, {
 function encodePreview(input, output, sourceWidth) {
   for (const { width, fps } of PREVIEW_STEPS) {
     tool("ffmpeg", [
-      "-v", "error", "-y", "-i", input,
+      "-v",
+      "error",
+      "-y",
+      "-i",
+      input,
       "-filter_complex",
       `fps=${fps},scale='min(${width},iw)':-2:flags=lanczos,split[a][b];` +
         "[a]palettegen=max_colors=192:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle",
-      "-loop", "0", output,
+      "-loop",
+      "0",
+      output,
     ]);
     if (statSync(output).size <= PREVIEW_LIMIT) return { width: Math.min(width, sourceWidth), fps };
   }
@@ -102,9 +108,24 @@ for (const file of recorded) {
   const preview = `${metadata.name}.gif`;
   const frames = `${metadata.name}-frames.png`;
   tool("ffmpeg", [
-    "-v", "error", "-y", "-i", input,
-    "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
-    "-c:v", "libx264", "-preset", "medium", "-crf", "23", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-an",
+    "-v",
+    "error",
+    "-y",
+    "-i",
+    input,
+    "-vf",
+    "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+    "-c:v",
+    "libx264",
+    "-preset",
+    "medium",
+    "-crf",
+    "23",
+    "-pix_fmt",
+    "yuv420p",
+    "-movflags",
+    "+faststart",
+    "-an",
     join(outDir, mp4),
   ]);
   const previewSize = encodePreview(input, join(outDir, preview), metadata.size.width);
@@ -130,7 +151,9 @@ const mb = (value) => `${(value / 1024 / 1024).toFixed(1)} MB`;
 for (const entry of manifest) {
   console.log(`\n${entry.name} (${entry.seconds}s): ${entry.description}`);
   console.log(`  video   ${join(outDir, entry.files.mp4.name)} (${mb(entry.files.mp4.bytes)})`);
-  console.log(`  preview ${join(outDir, entry.files.preview.name)} (${mb(entry.files.preview.bytes)}, ${entry.files.preview.width}px at ${entry.files.preview.fps} fps${entry.files.preview.oversized ? ", over the inline limit" : ""})`);
+  console.log(
+    `  preview ${join(outDir, entry.files.preview.name)} (${mb(entry.files.preview.bytes)}, ${entry.files.preview.width}px at ${entry.files.preview.fps} fps${entry.files.preview.oversized ? ", over the inline limit" : ""})`,
+  );
   console.log(`  frames  ${join(outDir, entry.files.frames.name)}`);
 }
 if (!manifest.length) console.log("\nNo journey finished recording.");

@@ -174,9 +174,7 @@ export async function prepareCallScene(page, options = {}) {
           }),
         );
       } else if (msg.type === "call.dial") {
-        const next = msg.target.kind === "conference"
-          ? onConferenceStart?.(msg)
-          : onDial?.(msg);
+        const next = msg.target.kind === "conference" ? onConferenceStart?.(msg) : onDial?.(msg);
         const callId = next?.callId ?? "scene-call-1";
         ws.send(
           JSON.stringify({
@@ -271,10 +269,7 @@ export async function prepareCallScene(page, options = {}) {
                 active: true,
               },
             ],
-            receiveTracks: [
-              { id: 10, generation: 1, media: "audio", direction: "receive", format: CALL_SCENE_AUDIO_FORMAT },
-              ...videoTracks,
-            ],
+            receiveTracks: [{ id: 10, generation: 1, media: "audio", direction: "receive", format: CALL_SCENE_AUDIO_FORMAT }, ...videoTracks],
           }),
         );
         for (const frame of mediaFrames) {
@@ -364,7 +359,8 @@ export const callScenes = [
   {
     name: "call-video-ringing",
     route: "chat",
-    description: "An outgoing direct video call while ringing showing full-stage mirrored self-view behind the peer status card, preview-only notice, and enabled camera toggle.",
+    description:
+      "An outgoing direct video call while ringing showing full-stage mirrored self-view behind the peer status card, preview-only notice, and enabled camera toggle.",
     viewports: ["desktop", "narrow"],
     setup: standardWorld,
     target: (world) => ({ account: ACCOUNT.id, thread: world.mei }),
@@ -394,15 +390,14 @@ export const callScenes = [
       await expect(stage.locator(".call-direct-stage.is-ringing-self-view")).toBeVisible();
       await expect(stage.getByText("Preview only · not sent until connected")).toBeVisible();
       await expect(stage.getByRole("button", { name: "Camera on" })).toBeEnabled();
-      await expect
-        .poll(() => stage.locator("video.call-local-video").evaluate((v) => v.readyState))
-        .toBeGreaterThanOrEqual(2);
+      await expect.poll(() => stage.locator("video.call-local-video").evaluate((v) => v.readyState)).toBeGreaterThanOrEqual(2);
     },
   },
   {
     name: "call-video-theater",
     route: "chat",
-    description: "An active direct video call filling the full-app stage with decoded remote video, draggable corner self-view, floating controls and Pop out action.",
+    description:
+      "An active direct video call filling the full-app stage with decoded remote video, draggable corner self-view, floating controls and Pop out action.",
     viewports: ["desktop", "narrow"],
     setup: standardWorld,
     target: (world) => ({ account: ACCOUNT.id, thread: world.mei }),
@@ -444,12 +439,8 @@ export const callScenes = [
       await expect(stage.getByRole("button", { name: "Pop out" })).toBeVisible();
       await expect(stage.getByRole("button", { name: "Chat" })).toBeVisible();
       await expect(stage.locator("canvas.call-video-canvas")).toBeVisible();
-      await expect
-        .poll(() => stage.locator("canvas.call-video-canvas").evaluate((el) => el.width))
-        .toBeGreaterThan(0);
-      await expect
-        .poll(() => stage.locator("video.call-local-video").evaluate((v) => v.readyState))
-        .toBeGreaterThanOrEqual(2);
+      await expect.poll(() => stage.locator("canvas.call-video-canvas").evaluate((el) => el.width)).toBeGreaterThan(0);
+      await expect.poll(() => stage.locator("video.call-local-video").evaluate((v) => v.readyState)).toBeGreaterThanOrEqual(2);
       const box = await stage.boundingBox();
       const vp = page.viewportSize();
       expect(box?.width).toBe(vp?.width);
@@ -497,9 +488,7 @@ export const callScenes = [
       await page.getByRole("button", { name: "Start video call" }).click();
       const stage = page.getByRole("region", { name: "Call with Mei Chen" });
       await expect(stage).toBeVisible();
-      await expect
-        .poll(() => stage.locator("canvas.call-video-canvas").evaluate((el) => el.width))
-        .toBeGreaterThan(0);
+      await expect.poll(() => stage.locator("canvas.call-video-canvas").evaluate((el) => el.width)).toBeGreaterThan(0);
       await stage.getByRole("button", { name: "Chat" }).click();
       await expect(page.getByRole("region", { name: "Conversation" })).toBeVisible();
       await expect(page.getByRole("button", { name: "Close chat" })).toBeVisible();
@@ -546,9 +535,7 @@ export const callScenes = [
       await page.getByRole("button", { name: "Start video call" }).click();
       const stage = page.getByRole("region", { name: "Call with Mei Chen" });
       await expect(stage).toBeVisible();
-      await expect
-        .poll(() => stage.locator("canvas.call-video-canvas").evaluate((el) => el.width))
-        .toBeGreaterThan(0);
+      await expect.poll(() => stage.locator("canvas.call-video-canvas").evaluate((el) => el.width)).toBeGreaterThan(0);
       await stage.getByRole("button", { name: "Pop out" }).click();
       const popout = page.getByRole("region", { name: "Active call with Mei Chen" });
       await expect(popout).toBeVisible();
@@ -560,9 +547,7 @@ export const callScenes = [
       await page.getByRole("button", { name: /Daniel Park/ }).click();
       await expect(page.getByRole("heading", { name: "Daniel Park" })).toBeVisible();
       await expect(popout).toBeVisible();
-      await expect
-        .poll(() => popout.locator("canvas.call-video-canvas").evaluate((el) => el.width))
-        .toBeGreaterThan(0);
+      await expect.poll(() => popout.locator("canvas.call-video-canvas").evaluate((el) => el.width)).toBeGreaterThan(0);
       await expect(page.getByRole("button", { name: /Mei Chen ·/ })).toBeVisible();
     },
   },
@@ -622,12 +607,8 @@ export const callScenes = [
       await expect(stage.locator(".call-self-view")).toHaveCount(0);
       await expect(stage.getByRole("button", { name: "Invite people" })).toBeVisible();
       await expect(stage.locator("canvas.call-video-canvas")).toBeVisible();
-      await expect
-        .poll(() => stage.locator("canvas.call-video-canvas").evaluate((el) => el.width))
-        .toBeGreaterThan(0);
-      await expect
-        .poll(() => stage.locator(".call-tile.is-self video.call-local-video").evaluate((v) => v.readyState))
-        .toBeGreaterThanOrEqual(2);
+      await expect.poll(() => stage.locator("canvas.call-video-canvas").evaluate((el) => el.width)).toBeGreaterThan(0);
+      await expect.poll(() => stage.locator(".call-tile.is-self video.call-local-video").evaluate((v) => v.readyState)).toBeGreaterThanOrEqual(2);
     },
   },
   {

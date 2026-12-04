@@ -15,6 +15,8 @@
     "i18n": "node scripts/i18n/index.mjs",
     "code-size": "node scripts/ci/code-size.mjs",
     "lint": "node scripts/ci/lint.mjs",
+    "format": "biome format .",
+    "format:write": "biome format --write .",
     "release": "pnpm build && node scripts/release/policy.mjs --check-registry && pnpm changeset publish",
     "version-packages": "pnpm changeset version && node scripts/release/sync-version.mjs && pnpm install --lockfile-only",
     "native:build": "cargo build --workspace --locked --manifest-path packages/native-client-rust/Cargo.toml",

@@ -68,8 +68,7 @@ test("a reopened group receipt checks its operation and never creates a group", 
       operation: operation(),
     },
   );
-  for (let i = 0; i < 20 && !reads; i++)
-    await new Promise((done) => setTimeout(done, 5));
+  for (let i = 0; i < 20 && !reads; i++) await new Promise((done) => setTimeout(done, 5));
   assert.equal(reads, 1);
   assert.equal(creation.snapshot().receipt.key, "existing");
 });
@@ -126,10 +125,7 @@ test("partial members and per-step results are retained without resubmission", a
   await creation.create(input);
   await creation.create(input);
   assert.equal(creates, 1);
-  assert.deepEqual(
-    creation.snapshot().receipt.operation.result,
-    partial.result,
-  );
+  assert.deepEqual(creation.snapshot().receipt.operation.result, partial.result);
 });
 test("a successful change can be acknowledged before a different edit", async (t) => {
   let renames = 0;
@@ -169,24 +165,9 @@ test("cancellation uses the recorded operation and keeps its result", async (t) 
 });
 
 test("stored group requests are scoped to their target and validate picker fields", () => {
-  assert.equal(
-    validGroupReceipt({ key: "k", input: { action: "create" } }, "create"),
-    false,
-  );
-  assert.equal(
-    validGroupReceipt(
-      { key: "k", input: { action: "create", members: ["mei", "daniel"] } },
-      "create",
-    ),
-    true,
-  );
-  assert.equal(
-    validGroupReceipt(
-      { key: "k", input: { action: "create", members: null } },
-      "create",
-    ),
-    false,
-  );
+  assert.equal(validGroupReceipt({ key: "k", input: { action: "create" } }, "create"), false);
+  assert.equal(validGroupReceipt({ key: "k", input: { action: "create", members: ["mei", "daniel"] } }, "create"), true);
+  assert.equal(validGroupReceipt({ key: "k", input: { action: "create", members: null } }, "create"), false);
   assert.equal(
     validGroupReceipt(
       {
@@ -234,7 +215,12 @@ test("group member picker lists only eligible saved contacts not already in the 
     { id: "filehelper", relation: "friend", classification: { category: "system", namespace: "wechat" } },
     { id: "weixin", relation: "friend", classification: { category: "system", namespace: "wechat" } },
     { id: "gh_news", relation: "friend", classification: { category: "business", namespace: "wechat" } },
-    { id: "verified_service", relation: "friend", classification: { category: "unknown", namespace: "wechat" }, privacyUnavailable: "ordinary_contact_required" },
+    {
+      id: "verified_service",
+      relation: "friend",
+      classification: { category: "unknown", namespace: "wechat" },
+      privacyUnavailable: "ordinary_contact_required",
+    },
     { id: "work@openim", relation: "friend", classification: { category: "openim", namespace: "openim" } },
     { id: "room@chatroom", relation: "friend", classification: { category: "group", namespace: "wechat" } },
     { id: "wecom@im.chatroom", relation: "friend", classification: { category: "group", namespace: "im_chatroom" } },

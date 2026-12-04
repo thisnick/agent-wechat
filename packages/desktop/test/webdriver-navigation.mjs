@@ -6,8 +6,5 @@ export async function reloadPage(script, until) {
   // outgoing window so readiness checks cannot succeed against its old DOM.
   await script(`window.__acceptanceReload = ${marker};
     window.location.reload(); return true`);
-  await until(
-    `return window.__acceptanceReload !== ${marker} && document.readyState === 'complete'`,
-    Boolean,
-  );
+  await until(`return window.__acceptanceReload !== ${marker} && document.readyState === 'complete'`, Boolean);
 }

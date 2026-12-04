@@ -31,9 +31,7 @@ export async function hubRecoveryAcceptance({ script, invoke, until }) {
         return;
       }
       res.setHeader("Content-Type", "application/json");
-      return res.end(
-        JSON.stringify({ items: [], nextCursor: null, asOfEventCursor: "0" }),
-      );
+      return res.end(JSON.stringify({ items: [], nextCursor: null, asOfEventCursor: "0" }));
     }
     res.setHeader("Content-Type", "application/json");
     if (path === "/v1/accounts") {
@@ -78,19 +76,12 @@ export async function hubRecoveryAcceptance({ script, invoke, until }) {
     await reloadPage(script, until);
     await until("return Boolean(document.querySelector('.login-account'))", Boolean);
     await script("document.querySelector('.login-account').click(); return true");
-    await until(
-      "return document.body.innerText",
-      (text) => text.includes("agent-wechat hub connected"),
-    );
+    await until("return document.body.innerText", (text) => text.includes("agent-wechat hub connected"));
     assert.equal(droppedOnce, true, "remote fixture should have dropped the first GET");
     assert.ok(threadsHits >= 2, "remote GET should have retried after the socket drop");
     assert.ok(statusHits >= 1);
     const settingsAfterBlip = await invoke("desktop_settings");
-    assert.notEqual(
-      settingsAfterBlip.localHubStatus.state,
-      "running",
-      "remote retry must never start the local hub",
-    );
+    assert.notEqual(settingsAfterBlip.localHubStatus.state, "running", "remote retry must never start the local hub");
   } finally {
     if (remoteConnection) {
       await invoke("desktop_forget", { id: remoteConnection.id }).catch(() => {});
@@ -104,9 +95,7 @@ export async function hubRecoveryAcceptance({ script, invoke, until }) {
   const localPid = Number(localSession?.status?.pid);
   assert.ok(Number.isInteger(localPid) && localPid > 0, "expected local hub PID in status");
   await reloadPage(script, until);
-  await until("return document.body.innerText", (text) =>
-    text.includes("Add WeChat account"),
-  );
+  await until("return document.body.innerText", (text) => text.includes("Add WeChat account"));
   let settings = await invoke("desktop_settings");
   assert.equal(settings.localHubStatus.state, "running");
 
@@ -118,45 +107,19 @@ export async function hubRecoveryAcceptance({ script, invoke, until }) {
       if (settings.localHubStatus.state === "crashed") break;
       await pause(150);
     }
-    assert.equal(
-      settings.localHubStatus.state,
-      "crashed",
-      "killed local hub must be detected immediately by child watcher",
-    );
-    assert.ok(
-      settings.localHubStatus.reason?.includes("signal 9"),
-      `expected signal 9 crash reason, got: ${settings.localHubStatus.reason}`,
-    );
-    await until(
-      "return document.body.innerText",
-      (text) =>
-        text.includes("This device’s hub stopped unexpectedly.") &&
-        text.includes("Troubleshoot"),
-    );
+    assert.equal(settings.localHubStatus.state, "crashed", "killed local hub must be detected immediately by child watcher");
+    assert.ok(settings.localHubStatus.reason?.includes("signal 9"), `expected signal 9 crash reason, got: ${settings.localHubStatus.reason}`);
+    await until("return document.body.innerText", (text) => text.includes("This device’s hub stopped unexpectedly.") && text.includes("Troubleshoot"));
     // Confirm it stays stopped (never silently auto-restarts).
     await pause(1500);
     settings = await invoke("desktop_settings");
     assert.equal(settings.localHubStatus.state, "crashed");
 
     // 3. Click Troubleshoot -> Desktop settings opens -> Restart hub recovers cleanly.
-    await script(
-      "[...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Troubleshoot').click(); return true",
-    );
-    await until(
-      "return document.body.innerText",
-      (text) =>
-        text.includes("Troubleshoot") &&
-        text.includes("Restart hub") &&
-        text.includes("Report issue"),
-    );
-    await script(
-      "[...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Restart hub').click(); return true",
-    );
-    await until(
-      "return document.body.innerText",
-      (text) => text.includes("Add WeChat account"),
-      40000,
-    );
+    await script("[...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Troubleshoot').click(); return true");
+    await until("return document.body.innerText", (text) => text.includes("Troubleshoot") && text.includes("Restart hub") && text.includes("Report issue"));
+    await script("[...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Restart hub').click(); return true");
+    await until("return document.body.innerText", (text) => text.includes("Add WeChat account"), 40000);
     settings = await invoke("desktop_settings");
     assert.equal(settings.localHubStatus.state, "running");
 
@@ -169,7 +132,5 @@ export async function hubRecoveryAcceptance({ script, invoke, until }) {
     assert.equal(settings.localHubStatus.state, "running");
   }
 
-  console.log(
-    "Native hub recovery: remote bodyless GET retry, child exit detection, no auto-restart, Troubleshoot restart, and intentional stop passed",
-  );
+  console.log("Native hub recovery: remote bodyless GET retry, child exit detection, no auto-restart, Troubleshoot restart, and intentional stop passed");
 }

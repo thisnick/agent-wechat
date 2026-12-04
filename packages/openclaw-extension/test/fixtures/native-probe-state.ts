@@ -16,7 +16,10 @@ export function observeTurns(state: () => NativeConsumerState) {
     if (observed.has(current)) return current;
     observed.add(current);
     const begin = current.beginDispatch.bind(current);
-    current.beginDispatch = (id, manifest, options) => { begin(id, manifest, options); turns.set(id, { ...turns.get(id), manifest }); };
+    current.beginDispatch = (id, manifest, options) => {
+      begin(id, manifest, options);
+      turns.set(id, { ...turns.get(id), manifest });
+    };
     const prepared = current.preparedCallback.bind(current);
     current.preparedCallback = (ids, policy, previous) => {
       const callback = prepared(ids, policy, previous);
@@ -36,12 +39,19 @@ export function observeTurns(state: () => NativeConsumerState) {
       const open = state().get(id);
       return { id, runId: turns.get(id)?.runId, manifest: turns.get(id)?.manifest, open: open?.state, handoffUnconfirmed: open?.handoffUnconfirmed ?? false };
     },
-    pendingReads: () => state().pendingReads().map(read => read.threadId),
+    pendingReads: () =>
+      state()
+        .pendingReads()
+        .map((read) => read.threadId),
   };
 }
 
 /** The probe's stand-in for the daemon's saved messages; the smoke harness serves this file. */
 export function savedMessages(directory: string) {
   const saved: Record<string, NativeMessage> = {};
-  return (message: NativeMessage) => { saved[message.id] = message; writeFileSync(join(directory, "daemon-messages.json"), JSON.stringify(saved)); return message; };
+  return (message: NativeMessage) => {
+    saved[message.id] = message;
+    writeFileSync(join(directory, "daemon-messages.json"), JSON.stringify(saved));
+    return message;
+  };
 }

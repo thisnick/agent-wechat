@@ -1,10 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
-  standardImage,
-  cachedVariant,
-  canRetrieve,
-} from "../src/media-variants.ts";
+import { standardImage, cachedVariant, canRetrieve } from "../src/media-variants.ts";
 
 test("images keep standard quality when a cached original is also present", () => {
   const standard = {
@@ -48,14 +44,11 @@ test("advertised originals and lower quality fallback bytes are not saved origin
     }),
     true,
   );
-  for (const state of ["available", "expired", "unsupported"])
-    assert.equal(canRetrieve({ state, retryable: true }), false);
+  for (const state of ["available", "expired", "unsupported"]) assert.equal(canRetrieve({ state, retryable: true }), false);
 });
 
 test("downloads prefer the advertised original and never substitute standard bytes", async () => {
-  const { downloadAsset, conversationMedia } = await import(
-    "../src/media-variants.ts"
-  );
+  const { downloadAsset, conversationMedia } = await import("../src/media-variants.ts");
   const standard = {
     id: "s",
     variant: "standard",
@@ -70,16 +63,7 @@ test("downloads prefer the advertised original and never substitute standard byt
   };
   assert.equal(downloadAsset([standard, original], standard), original);
   assert.equal(downloadAsset([standard], standard), standard);
-  assert.equal(
-    downloadAsset(
-      [
-        { ...original, state: "available", actualVariant: "original" },
-        standard,
-      ],
-      standard,
-    ).id,
-    "o",
-  );
+  assert.equal(downloadAsset([{ ...original, state: "available", actualVariant: "original" }, standard], standard).id, "o");
   assert.deepEqual(
     conversationMedia(
       [
@@ -107,11 +91,7 @@ test("a received Channels card plays like a video message, other cards do not", 
   assert.equal(isChannelsCard(channels), true);
   assert.equal(isVideoMessage(channels), true);
   assert.equal(isVideoMessage({ type: 43 }), true);
-  for (const other of [
-    { type: 49, appMessageType: 51 },
-    { type: 49, appMessageType: 5, link: { title: "A" } },
-    { type: 3 },
-  ]) {
+  for (const other of [{ type: 49, appMessageType: 51 }, { type: 49, appMessageType: 5, link: { title: "A" } }, { type: 3 }]) {
     assert.equal(isChannelsCard(other), false);
     assert.equal(isVideoMessage(other), false);
   }
@@ -140,19 +120,12 @@ test("carousel upgrades accept only verified cached originals", async () => {
     state: "available",
   };
   assert.equal(cachedOriginal([original]), original);
-  for (const change of [
-    { state: "pending" },
-    { state: "expired" },
-    { actualVariant: "standard" },
-    { variant: "standard" },
-  ])
+  for (const change of [{ state: "pending" }, { state: "expired" }, { actualVariant: "standard" }, { variant: "standard" }])
     assert.equal(cachedOriginal([{ ...original, ...change }]), undefined);
 });
 
 test("image previews fall back to thumbnails without bypassing the download threshold", async () => {
-  const { imagePreview, canAutoRetrieve } = await import(
-    "../src/media-variants.ts"
-  );
+  const { imagePreview, canAutoRetrieve } = await import("../src/media-variants.ts");
   const standard = {
     id: "large",
     variant: "standard",
@@ -166,17 +139,8 @@ test("image previews fall back to thumbnails without bypassing the download thre
     actualVariant: "thumbnail",
   };
   assert.equal(imagePreview([standard, thumbnail]), thumbnail);
-  assert.equal(
-    imagePreview([{ ...standard, autoDownloadAllowed: true }, thumbnail]),
-    thumbnail,
-  );
-  assert.equal(
-    imagePreview([
-      { ...standard, state: "available", actualVariant: "standard" },
-      thumbnail,
-    ]).id,
-    "large",
-  );
+  assert.equal(imagePreview([{ ...standard, autoDownloadAllowed: true }, thumbnail]), thumbnail);
+  assert.equal(imagePreview([{ ...standard, state: "available", actualVariant: "standard" }, thumbnail]).id, "large");
   assert.equal(canAutoRetrieve(standard), false);
   assert.equal(canAutoRetrieve({ variant: "standard" }), false);
   assert.equal(canAutoRetrieve({ variant: "thumbnail" }), true);

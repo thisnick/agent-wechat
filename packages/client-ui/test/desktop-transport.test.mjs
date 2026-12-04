@@ -10,13 +10,7 @@ const session = {
 };
 const chunkLimit = 256 * 1024;
 const frame = (...bytes) => Uint8Array.of(...bytes).buffer;
-const binaryPayload = () =>
-  Buffer.from(
-    Uint8Array.from(
-      { length: 300 * 1024 + 17 },
-      (_, index) => (index ^ (index >>> 9) ^ (index >>> 17)) & 0xff,
-    ),
-  );
+const binaryPayload = () => Buffer.from(Uint8Array.from({ length: 300 * 1024 + 17 }, (_, index) => (index ^ (index >>> 9) ^ (index >>> 17)) & 0xff));
 
 function mockUploadIPC(onCommand) {
   let uploadId;
@@ -68,12 +62,12 @@ test("native transport streams bytes arriving before response headers and omits 
     args.channel.onmessage(frame(1));
     return { status: 200, headers: { "content-type": "application/octet-stream" } };
   });
-  const response = await desktopFetch(session)(
-    session.endpoint + "/v1/status",
-    { headers: { Authorization: "Bearer webview-placeholder" } },
-  );
+  const response = await desktopFetch(session)(session.endpoint + "/v1/status", { headers: { Authorization: "Bearer webview-placeholder" } });
   const reader = response.body.getReader();
-  for (const [buffer, bytes] of [[first, [0, 128, 255]], [second, [2, 1, 0]]]) {
+  for (const [buffer, bytes] of [
+    [first, [0, 128, 255]],
+    [second, [2, 1, 0]],
+  ]) {
     const { value, done } = await reader.read();
     assert.equal(done, false);
     assert.equal(value.buffer, buffer);
@@ -97,10 +91,7 @@ test("native transport decodes Tauri postMessage fallback byte-array frames", as
     return { status: 200, headers: {} };
   });
   const response = await desktopFetch(session)(session.endpoint + "/v1/status");
-  assert.deepEqual(
-    new Uint8Array(await response.arrayBuffer()),
-    Uint8Array.of(0, 128, 255),
-  );
+  assert.deepEqual(new Uint8Array(await response.arrayBuffer()), Uint8Array.of(0, 128, 255));
   assert.equal(acknowledged, 1);
 });
 
@@ -140,15 +131,11 @@ test("aborting a stream cancels native work and rejects a pending reader", async
   t.after(clearMocks);
   let cancelled = 0;
   mockIPC((command) => {
-    if (command === "http_request")
-      return { status: 200, headers: { "content-type": "text/event-stream" } };
+    if (command === "http_request") return { status: 200, headers: { "content-type": "text/event-stream" } };
     if (command === "http_cancel") cancelled++;
   });
   const abort = new AbortController();
-  const response = await desktopFetch(session)(
-    session.endpoint + "/v1/accounts/fixture/events/stream",
-    { signal: abort.signal },
-  );
+  const response = await desktopFetch(session)(session.endpoint + "/v1/accounts/fixture/events/stream", { signal: abort.signal });
   const pending = response.body.getReader().read();
   abort.abort();
   await assert.rejects(pending, { name: "AbortError" });
@@ -165,12 +152,12 @@ test("binary fetch uploads use raw 256 KiB chunks with the upload ID", async (t)
       return { status: 204, headers: {} };
     }
   });
-  const response = await desktopFetch(session)(
-    session.endpoint + "/v1/accounts/fixture/uploads",
-    { method: "POST", body: payload },
-  );
+  const response = await desktopFetch(session)(session.endpoint + "/v1/accounts/fixture/uploads", { method: "POST", body: payload });
   assert.equal(response.status, 204);
-  assert.deepEqual(chunks.map((chunk) => chunk.length), [chunkLimit, payload.length - chunkLimit]);
+  assert.deepEqual(
+    chunks.map((chunk) => chunk.length),
+    [chunkLimit, payload.length - chunkLimit],
+  );
   assert.deepEqual(Buffer.concat(chunks), payload);
 });
 
@@ -180,20 +167,14 @@ test("multipart uploads retain the boundary, filename and binary file bytes", as
   const chunks = mockUploadIPC((command, args) => {
     if (command === "http_request") {
       assert.equal(args.request.body, true);
-      assert.match(
-        args.request.headers["content-type"],
-        /^multipart\/form-data; boundary=/,
-      );
+      assert.match(args.request.headers["content-type"], /^multipart\/form-data; boundary=/);
       args.channel.onmessage(frame(1));
       return { status: 204, headers: {} };
     }
   });
   const form = new FormData();
   form.set("file", new Blob([payload]), "fixture.bin");
-  const response = await desktopFetch(session)(
-    session.endpoint + "/v1/accounts/fixture/uploads",
-    { method: "POST", body: form },
-  );
+  const response = await desktopFetch(session)(session.endpoint + "/v1/accounts/fixture/uploads", { method: "POST", body: form });
   assert.equal(response.status, 204);
   const bytes = Buffer.concat(chunks);
   assert.ok(bytes.includes(payload));
@@ -220,8 +201,5 @@ test("a saved connection cannot send native requests to another origin", async (
   mockIPC(() => {
     assert.fail("No native command should run");
   });
-  await assert.rejects(
-    desktopFetch(session)("https://other.example/v1/status"),
-    /Unexpected hub origin/,
-  );
+  await assert.rejects(desktopFetch(session)("https://other.example/v1/status"), /Unexpected hub origin/);
 });

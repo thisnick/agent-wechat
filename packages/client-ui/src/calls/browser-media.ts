@@ -1,11 +1,4 @@
-import type {
-  CallAudioFormat,
-  CallTrack,
-  CallVideoCapabilities,
-  CallVideoTrack,
-  NativeCallMediaClient,
-  NativeCallVideoFrame,
-} from "@agent-wechat/shared";
+import type { CallAudioFormat, CallTrack, CallVideoCapabilities, CallVideoTrack, NativeCallMediaClient, NativeCallVideoFrame } from "@agent-wechat/shared";
 import {
   EMPTY_CALL_DEVICES,
   type CallAudioLevels,
@@ -255,12 +248,8 @@ export class BrowserCallMediaBackend implements CallMediaBackend {
   }
 
   videoCapabilities(): CallVideoCapabilities {
-    const sendCodecs: CallVideoCapabilities["sendCodecs"] = this.h264Support.encode
-      ? ["h264", "jpeg"]
-      : ["jpeg"];
-    const receiveCodecs: CallVideoCapabilities["receiveCodecs"] = this.h264Support.decode
-      ? ["h264", "jpeg"]
-      : ["jpeg"];
+    const sendCodecs: CallVideoCapabilities["sendCodecs"] = this.h264Support.encode ? ["h264", "jpeg"] : ["jpeg"];
+    const receiveCodecs: CallVideoCapabilities["receiveCodecs"] = this.h264Support.decode ? ["h264", "jpeg"] : ["jpeg"];
     return {
       sendCodecs,
       receiveCodecs,
@@ -285,20 +274,13 @@ export class BrowserCallMediaBackend implements CallMediaBackend {
           .filter((item) => item.kind === kind && item.deviceId !== "")
           .map((item, idx) => ({
             id: item.deviceId,
-            label:
-              item.label ||
-              (kind === "audioinput"
-                ? `Microphone ${idx + 1}`
-                : kind === "audiooutput"
-                  ? `Speaker ${idx + 1}`
-                  : `Camera ${idx + 1}`),
+            label: item.label || (kind === "audioinput" ? `Microphone ${idx + 1}` : kind === "audiooutput" ? `Speaker ${idx + 1}` : `Camera ${idx + 1}`),
             kind,
             isDefault: item.deviceId === "default" || idx === 0,
           }));
       const hasLabels = raw.some((item) => Boolean(item.label));
       const supportsOutputSelection =
-        typeof AudioContext !== "undefined" &&
-        typeof (AudioContext.prototype as unknown as AudioContextWithSink).setSinkId === "function";
+        typeof AudioContext !== "undefined" && typeof (AudioContext.prototype as unknown as AudioContextWithSink).setSinkId === "function";
       return {
         audioInputs: mapList("audioinput"),
         audioOutputs: mapList("audiooutput"),
@@ -410,9 +392,7 @@ class BrowserCallMediaSession implements CallMediaHandle {
   private async startAudioEngine(): Promise<void> {
     const AudioCtx =
       typeof globalThis !== "undefined"
-        ? (globalThis.AudioContext ??
-          (globalThis as unknown as { webkitAudioContext?: typeof AudioContext })
-            .webkitAudioContext)
+        ? (globalThis.AudioContext ?? (globalThis as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext)
         : undefined;
     if (!AudioCtx) return;
 
@@ -461,8 +441,7 @@ class BrowserCallMediaSession implements CallMediaHandle {
           const levels: CallAudioLevels = {
             micLevel: typeof msg.micLevel === "number" ? msg.micLevel : 0,
             speakerLevel: typeof msg.speakerLevel === "number" ? msg.speakerLevel : 0,
-            trackLevels:
-              msg.trackLevels && typeof msg.trackLevels === "object" ? msg.trackLevels : {},
+            trackLevels: msg.trackLevels && typeof msg.trackLevels === "object" ? msg.trackLevels : {},
           };
           this.options.onLevels(levels);
         }
@@ -516,10 +495,7 @@ class BrowserCallMediaSession implements CallMediaHandle {
           if (this.workletNode) {
             const copy = new Uint8Array(frame.payload.byteLength);
             copy.set(frame.payload);
-            this.workletNode.port.postMessage(
-              { type: "pcm", trackId: frame.trackId, buffer: copy.buffer },
-              [copy.buffer],
-            );
+            this.workletNode.port.postMessage({ type: "pcm", trackId: frame.trackId, buffer: copy.buffer }, [copy.buffer]);
           }
         }
       } catch {
@@ -656,13 +632,10 @@ class BrowserCallMediaSession implements CallMediaHandle {
         return;
       }
       entry = { decoder, awaitingKeyframe: true, codec: codecString };
-      (entry as { rotationRef?: { value: NativeCallVideoFrame["rotationDegrees"] } }).rotationRef =
-        rotationRef;
+      (entry as { rotationRef?: { value: NativeCallVideoFrame["rotationDegrees"] } }).rotationRef = rotationRef;
       this.decoders.set(frame.trackId, entry);
     }
-    const rotationHolder = (
-      entry as { rotationRef?: { value: NativeCallVideoFrame["rotationDegrees"] } }
-    ).rotationRef;
+    const rotationHolder = (entry as { rotationRef?: { value: NativeCallVideoFrame["rotationDegrees"] } }).rotationRef;
     if (rotationHolder) rotationHolder.value = frame.rotationDegrees;
 
     if (entry.awaitingKeyframe && !frame.keyframe) {
@@ -693,13 +666,7 @@ class BrowserCallMediaSession implements CallMediaHandle {
     } catch {}
   }
 
-  private ensureH264Encoder(
-    width: number,
-    height: number,
-    fps: number,
-    bitrateKbps: number,
-    rotated90Ccw: boolean,
-  ): void {
+  private ensureH264Encoder(width: number, height: number, fps: number, bitrateKbps: number, rotated90Ccw: boolean): void {
     if (typeof VideoEncoder !== "function" || typeof VideoFrame !== "function") return;
     if (
       this.videoEncoder &&
@@ -830,12 +797,7 @@ class BrowserCallMediaSession implements CallMediaHandle {
     const tick = () => {
       if (this.stopped || !this.cameraEnabled || gen !== this.cameraGen || !this.videoElement) return;
       const activeTrack = this.videoSendTrack;
-      if (
-        activeTrack &&
-        this.videoElement.readyState >= 2 &&
-        this.videoElement.videoWidth > 0 &&
-        !this.captureBusy
-      ) {
+      if (activeTrack && this.videoElement.readyState >= 2 && this.videoElement.videoWidth > 0 && !this.captureBusy) {
         const vw = this.videoElement.videoWidth;
         const vh = this.videoElement.videoHeight;
         const maxW = Math.min(activeTrack.format.maxWidth, 640);
@@ -849,13 +811,7 @@ class BrowserCallMediaSession implements CallMediaHandle {
           const rotated = ctx2d !== null;
           const encW = rotated ? h : w;
           const encH = rotated ? w : h;
-          this.ensureH264Encoder(
-            encW,
-            encH,
-            Math.max(5, Math.min(activeTrack.format.maxFps, 15)),
-            activeTrack.format.bitrateKbps ?? 600,
-            rotated,
-          );
+          this.ensureH264Encoder(encW, encH, Math.max(5, Math.min(activeTrack.format.maxFps, 15)), activeTrack.format.bitrateKbps ?? 600, rotated);
           if (this.videoEncoder && this.videoEncoder.state === "configured" && this.videoEncoder.encodeQueueSize <= 2) {
             let vf: VideoFrame | null = null;
             try {
@@ -881,7 +837,8 @@ class BrowserCallMediaSession implements CallMediaHandle {
               const keyFrame = this.forceNextKeyframe;
               this.forceNextKeyframe = false;
               this.videoEncoder.encode(vf, { keyFrame });
-            } catch {} finally {
+            } catch {
+            } finally {
               vf?.close();
             }
           }
@@ -990,10 +947,8 @@ class BrowserCallMediaSession implements CallMediaHandle {
     if (nextAudioSend) {
       this.audioSendGeneration = nextAudioSend.generation;
     }
-    const nextVideoSend =
-      sendTracks.find((t): t is CallVideoTrack => t.media === "video") ?? null;
-    const codecChanged =
-      nextVideoSend?.format.codec !== this.videoSendTrack?.format.codec;
+    const nextVideoSend = sendTracks.find((t): t is CallVideoTrack => t.media === "video") ?? null;
+    const codecChanged = nextVideoSend?.format.codec !== this.videoSendTrack?.format.codec;
     this.videoSendTrack = nextVideoSend;
     if (codecChanged && this.cameraEnabled && nextVideoSend) {
       void this.startCameraCapture();

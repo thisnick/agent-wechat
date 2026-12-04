@@ -31,7 +31,10 @@ import { PNG } from "pngjs";
 /** A screenshot name: scene, viewport and an optional language. */
 export const NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*@[a-z]+(?:@[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*)?$/;
 /** Changed pixels, as in pixelmatch's diff output; darker-in-after pixels use the second colour. */
-const DIFF_COLORS = [[230, 0, 0], [0, 90, 230]];
+const DIFF_COLORS = [
+  [230, 0, 0],
+  [0, 90, 230],
+];
 /** Space around the changed area in a crop, and the smallest crop. */
 const PADDING = 16;
 const MIN_CROP = { width: 240, height: 140 };
@@ -53,12 +56,18 @@ const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 /** Names of the screenshots in `dir`, or an empty list when it doesn't exist. */
 async function names(dir) {
   const files = await readdir(dir).catch((error) => (error.code === "ENOENT" ? [] : Promise.reject(error)));
-  return files.filter((file) => file.endsWith(".png")).map((file) => file.slice(0, -4)).filter((name) => NAME.test(name));
+  return files
+    .filter((file) => file.endsWith(".png"))
+    .map((file) => file.slice(0, -4))
+    .filter((name) => NAME.test(name));
 }
 
 /** The smallest box holding every changed pixel of a diff image, or null. */
 export function changedBox(diff) {
-  let minX = Infinity, minY = Infinity, maxX = -1, maxY = -1;
+  let minX = Infinity,
+    minY = Infinity,
+    maxX = -1,
+    maxY = -1;
   const { width, height, data } = diff;
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
@@ -84,8 +93,14 @@ export function cropArea(box, width, height) {
       a -= Math.floor(extra / 2);
       b += Math.ceil(extra / 2);
     }
-    if (a < 0) { b -= a; a = 0; }
-    if (b > limit) { a -= b - limit; b = limit; }
+    if (a < 0) {
+      b -= a;
+      a = 0;
+    }
+    if (b > limit) {
+      a -= b - limit;
+      b = limit;
+    }
     return [Math.max(0, a), Math.min(limit, b)];
   };
   const [x0, x1] = grow(box.x, box.width, MIN_CROP.width, width);
@@ -104,7 +119,10 @@ function fill(png, { x, y, width, height }, [r, g, b]) {
   for (let row = y; row < y + height; row++) {
     for (let col = x; col < x + width; col++) {
       const i = (row * png.width + col) * 4;
-      png.data[i] = r; png.data[i + 1] = g; png.data[i + 2] = b; png.data[i + 3] = 255;
+      png.data[i] = r;
+      png.data[i + 1] = g;
+      png.data[i + 2] = b;
+      png.data[i + 3] = 255;
     }
   }
 }
@@ -135,7 +153,11 @@ export function comparePair(before, after) {
   const { width, height } = before;
   const diff = new PNG({ width, height });
   const diffPixels = pixelmatch(before.data, after.data, diff.data, width, height, {
-    threshold: 0.1, includeAA: false, alpha: 0.25, diffColor: DIFF_COLORS[0], diffColorAlt: DIFF_COLORS[1],
+    threshold: 0.1,
+    includeAA: false,
+    alpha: 0.25,
+    diffColor: DIFF_COLORS[0],
+    diffColorAlt: DIFF_COLORS[1],
   });
   return { diffPixels, ratio: diffPixels / (width * height), box: diffPixels ? changedBox(diff) : null, diff, resized: false };
 }
@@ -144,7 +166,14 @@ export function comparePair(before, after) {
 async function sceneDescriptions() {
   try {
     const { scenes } = await import("../scenes/scenes.mjs");
-    return new Map(scenes.map((scene) => [scene.name, String(scene.description ?? "").replace(/\s+/g, " ").trim()]));
+    return new Map(
+      scenes.map((scene) => [
+        scene.name,
+        String(scene.description ?? "")
+          .replace(/\s+/g, " ")
+          .trim(),
+      ]),
+    );
   } catch {
     return new Map();
   }
@@ -176,8 +205,12 @@ export function differingShare(a, b, limit = 1) {
   const allowed = Math.floor(limit * total);
   let count = 0;
   for (let i = 0; i < a.data.length; i += 4) {
-    if (Math.abs(a.data[i] - b.data[i]) > CHANNEL_TOLERANCE || Math.abs(a.data[i + 1] - b.data[i + 1]) > CHANNEL_TOLERANCE ||
-      Math.abs(a.data[i + 2] - b.data[i + 2]) > CHANNEL_TOLERANCE || Math.abs(a.data[i + 3] - b.data[i + 3]) > CHANNEL_TOLERANCE) {
+    if (
+      Math.abs(a.data[i] - b.data[i]) > CHANNEL_TOLERANCE ||
+      Math.abs(a.data[i + 1] - b.data[i + 1]) > CHANNEL_TOLERANCE ||
+      Math.abs(a.data[i + 2] - b.data[i + 2]) > CHANNEL_TOLERANCE ||
+      Math.abs(a.data[i + 3] - b.data[i + 3]) > CHANNEL_TOLERANCE
+    ) {
       count += 1;
       if (count > allowed) return count / total;
     }
@@ -282,7 +315,8 @@ export function describeGroup(group) {
  * screenshot's name, status and resulting image. "none" when nothing changed.
  */
 export function fingerprint(entries) {
-  const changes = entries.filter((entry) => entry.status !== "unchanged")
+  const changes = entries
+    .filter((entry) => entry.status !== "unchanged")
     .map((entry) => `${entry.status} ${entry.name} ${entry.status === "removed" ? entry.before : entry.after}`)
     .sort();
   return changes.length ? sha256(changes.join("\n")) : "none";
@@ -342,12 +376,14 @@ export async function compare({ beforeDir, afterDir, outDir, baseSha = null, bas
   }
   const count = (status) => entries.filter((entry) => entry.status === status).length;
   const current = entries.filter((entry) => entry.after).map((entry) => entry.name);
-  const duplicates = groupDuplicates(await findDuplicates({
-    dir: afterDir,
-    names: current,
-    candidates: entries.filter((entry) => entry.status === "added" || entry.status === "changed").map((entry) => entry.name),
-    base: before.size ? { dir: beforeDir, names: before } : null,
-  }));
+  const duplicates = groupDuplicates(
+    await findDuplicates({
+      dir: afterDir,
+      names: current,
+      candidates: entries.filter((entry) => entry.status === "added" || entry.status === "changed").map((entry) => entry.name),
+      base: before.size ? { dir: beforeDir, names: before } : null,
+    }),
+  );
   const report = {
     version: 1,
     base: { sha: baseSha, source: baseSource },
@@ -368,7 +404,9 @@ export function summary(report) {
     "### UI screenshots",
     "",
     `${changed} changed · ${added} added · ${removed} removed · ${unchanged} unchanged` +
-      (report.base.sha ? `, compared with \`${report.base.sha.slice(0, 7)}\` (${report.base.source === "captured" ? "captured in this run" : "stored baseline"})` : ""),
+      (report.base.sha
+        ? `, compared with \`${report.base.sha.slice(0, 7)}\` (${report.base.source === "captured" ? "captured in this run" : "stored baseline"})`
+        : ""),
     "",
   ];
   for (const entry of report.entries.filter((e) => e.status !== "unchanged")) {
@@ -394,7 +432,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const headSha = option("--head-sha");
   const [beforeDir, afterDir, outDir] = args;
   if (!beforeDir || !afterDir || !outDir) {
-    console.error("Usage: node scripts/compare-screenshots.mjs <before-dir> <after-dir> <out-dir> [--base-sha SHA] [--base-source baseline|captured] [--head-sha SHA]");
+    console.error(
+      "Usage: node scripts/compare-screenshots.mjs <before-dir> <after-dir> <out-dir> [--base-sha SHA] [--base-source baseline|captured] [--head-sha SHA]",
+    );
     process.exit(2);
   }
   const report = await compare({ beforeDir, afterDir, outDir, baseSha, baseSource, headSha });

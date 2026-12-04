@@ -8,14 +8,7 @@ import type { Route } from "./routes.ts";
 import { t } from "./i18n.ts";
 export const desktop = isTauri();
 export type DesktopSession = { id: string; endpoint: string; local: boolean; status?: NativeStatus };
-export type LocalHubState =
-  | "idle"
-  | "starting"
-  | "running"
-  | "stopped"
-  | "crashed"
-  | "failed"
-  | "official_conflict";
+export type LocalHubState = "idle" | "starting" | "running" | "stopped" | "crashed" | "failed" | "official_conflict";
 export type LocalHubStatus = {
   state: LocalHubState;
   reason: string | null;
@@ -79,20 +72,10 @@ export function desktopHubStatus(onChange: (status: LocalHubStatus) => void): ()
     void listening.then((unlisten) => unlisten());
   };
 }
-export async function desktopConnect(
-  session: DesktopSession,
-): Promise<Connection> {
-  const connection = await connect(
-    session.endpoint,
-    "desktop-native-session",
-    false,
-    desktopFetch(session),
-    session.status,
-    {
-      callTransportFactory: (account, client) =>
-        new DesktopCallTransport(session.id, account, client),
-    },
-  );
+export async function desktopConnect(session: DesktopSession): Promise<Connection> {
+  const connection = await connect(session.endpoint, "desktop-native-session", false, desktopFetch(session), session.status, {
+    callTransportFactory: (account, client) => new DesktopCallTransport(session.id, account, client),
+  });
   connection.desktopId = session.id;
   return connection;
 }
@@ -107,10 +90,7 @@ export type DesktopCallAction = {
   action: "open" | "answer";
 };
 /** Calls `onAction` for each incoming-call OS notification click or Answer action on this hub. */
-export function desktopCallActions(
-  connection: Connection,
-  onAction: (action: DesktopCallAction) => void,
-): () => void {
+export function desktopCallActions(connection: Connection, onAction: (action: DesktopCallAction) => void): () => void {
   let stopped = false;
   const take = async () => {
     if (!connection.desktopId) return;
@@ -145,9 +125,7 @@ export type NotificationTarget = {
 /** Where a clicked notification leads: the message when known, else its conversation. */
 export function notificationRoute(target: NotificationTarget): Route {
   const where = { server: target.serverId, account: target.accountId, thread: target.threadId };
-  return target.messageId
-    ? { name: "message", ...where, message: target.messageId }
-    : { name: "chat", ...where };
+  return target.messageId ? { name: "message", ...where, message: target.messageId } : { name: "chat", ...where };
 }
 /** Calls `open` with the route of each notification the user clicks on this hub. */
 export function desktopNotifications(connection: Connection, open: (route: Route) => void): () => void {
@@ -159,11 +137,19 @@ export function desktopNotifications(connection: Connection, open: (route: Route
     if (!target || stopped || target.connectionId !== connection.desktopId) return;
     open(notificationRoute(target));
   };
-  const listening = listen("desktop-open-thread", () => { void take().catch(() => {}); });
-  const focus = () => { void take().catch(() => {}); };
+  const listening = listen("desktop-open-thread", () => {
+    void take().catch(() => {});
+  });
+  const focus = () => {
+    void take().catch(() => {});
+  };
   window.addEventListener("focus", focus);
   focus();
-  return () => { stopped = true; window.removeEventListener("focus", focus); void listening.then((unlisten) => unlisten()); };
+  return () => {
+    stopped = true;
+    window.removeEventListener("focus", focus);
+    void listening.then((unlisten) => unlisten());
+  };
 }
 export const desktopInvoke = invoke;
 
@@ -173,10 +159,7 @@ const FRAME_END = 1;
 const FRAME_ERROR = 2;
 
 async function sendUploadChunk(id: string, chunk: Uint8Array): Promise<void> {
-  const payload =
-    chunk.byteOffset === 0 && chunk.byteLength === chunk.buffer.byteLength
-      ? chunk
-      : chunk.slice();
+  const payload = chunk.byteOffset === 0 && chunk.byteLength === chunk.buffer.byteLength ? chunk : chunk.slice();
   await invoke("http_body_chunk", payload, {
     headers: { "x-upload-id": id },
   });
@@ -192,8 +175,7 @@ export function desktopFetch(session: DesktopSession): typeof fetch {
     }
     const request = new Request(input, init);
     const url = new URL(request.url);
-    if (url.origin !== new URL(session.endpoint).origin)
-      throw new Error("Unexpected hub origin");
+    if (url.origin !== new URL(session.endpoint).origin) throw new Error("Unexpected hub origin");
     const id = crypto.randomUUID();
     let finished = false,
       ended = false,
@@ -211,9 +193,7 @@ export function desktopFetch(session: DesktopSession): typeof fetch {
     const abort = () => {
       cancel();
       try {
-        controller?.error(
-          request.signal.reason ?? new DOMException("Aborted", "AbortError"),
-        );
+        controller?.error(request.signal.reason ?? new DOMException("Aborted", "AbortError"));
       } catch {}
     };
     const pump = () => {
@@ -241,16 +221,9 @@ export function desktopFetch(session: DesktopSession): typeof fetch {
             request.signal.throwIfAborted();
             const next = await reader.read();
             if (next.done) break;
-            for (
-              let offset = 0;
-              offset < next.value.length;
-              offset += UPLOAD_CHUNK_BYTES
-            ) {
+            for (let offset = 0; offset < next.value.length; offset += UPLOAD_CHUNK_BYTES) {
               request.signal.throwIfAborted();
-              await sendUploadChunk(
-                id,
-                next.value.subarray(offset, offset + UPLOAD_CHUNK_BYTES),
-              );
+              await sendUploadChunk(id, next.value.subarray(offset, offset + UPLOAD_CHUNK_BYTES));
             }
           }
         } finally {
@@ -280,16 +253,7 @@ export function desktopFetch(session: DesktopSession): typeof fetch {
         let view: Uint8Array;
         if (packet instanceof ArrayBuffer) {
           view = new Uint8Array(packet);
-        } else if (
-          Array.isArray(packet) &&
-          packet.every(
-            (byte) =>
-              typeof byte === "number" &&
-              Number.isInteger(byte) &&
-              byte >= 0 &&
-              byte <= 255,
-          )
-        ) {
+        } else if (Array.isArray(packet) && packet.every((byte) => typeof byte === "number" && Number.isInteger(byte) && byte >= 0 && byte <= 255)) {
           // Tauri's postMessage fallback delivers raw channel frames as byte arrays.
           view = Uint8Array.from(packet);
         } else {
@@ -314,9 +278,7 @@ export function desktopFetch(session: DesktopSession): typeof fetch {
             interrupt();
         }
       };
-      const headers = Object.fromEntries(
-        [...request.headers].filter(([name]) => name !== "authorization"),
-      );
+      const headers = Object.fromEntries([...request.headers].filter(([name]) => name !== "authorization"));
       const head = await invoke<{
         status: number;
         headers: Record<string, string>;
@@ -332,10 +294,7 @@ export function desktopFetch(session: DesktopSession): typeof fetch {
         channel,
       });
       request.signal.throwIfAborted();
-      if (
-        [101, 204, 205, 304].includes(head.status) ||
-        request.method === "HEAD"
-      ) {
+      if ([101, 204, 205, 304].includes(head.status) || request.method === "HEAD") {
         cancel();
         return new Response(null, head);
       }
@@ -349,9 +308,7 @@ export function desktopFetch(session: DesktopSession): typeof fetch {
 
 export function installDesktopLinks(): () => void {
   const click = (event: MouseEvent) => {
-    const link = (event.target as Element | null)?.closest<HTMLAnchorElement>(
-      "a[href]",
-    );
+    const link = (event.target as Element | null)?.closest<HTMLAnchorElement>("a[href]");
     if (!link || event.defaultPrevented) return;
     if (link.hasAttribute("download") && link.href.startsWith("blob:")) {
       event.preventDefault();
@@ -383,15 +340,8 @@ export async function saveDesktopFile(blob: Blob, name: string): Promise<void> {
       for (;;) {
         const next = await reader.read();
         if (next.done) break;
-        for (
-          let offset = 0;
-          offset < next.value.length;
-          offset += UPLOAD_CHUNK_BYTES
-        ) {
-          await sendUploadChunk(
-            id,
-            next.value.subarray(offset, offset + UPLOAD_CHUNK_BYTES),
-          );
+        for (let offset = 0; offset < next.value.length; offset += UPLOAD_CHUNK_BYTES) {
+          await sendUploadChunk(id, next.value.subarray(offset, offset + UPLOAD_CHUNK_BYTES));
         }
       }
     } finally {
@@ -408,12 +358,7 @@ export async function saveDesktopFile(blob: Blob, name: string): Promise<void> {
  * user-chosen file without buffering the download bytes in WebView memory.
  * Returns `true` when saved and `false` if the user cancelled the Save dialog.
  */
-export async function saveDesktopDownload(
-  connectionId: string,
-  account: string,
-  downloadId: string,
-  name: string,
-): Promise<boolean> {
+export async function saveDesktopDownload(connectionId: string, account: string, downloadId: string, name: string): Promise<boolean> {
   const path = `/v1/accounts/${encodeURIComponent(account)}/downloads/${encodeURIComponent(downloadId)}/content`;
   return invoke<boolean>("desktop_save_download", {
     connectionId,

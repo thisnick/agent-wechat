@@ -2,9 +2,12 @@ import type { NativeSuppliedAsset } from "./native-consumer-state.ts";
 
 /** One attachment in OpenClaw's inbound media contract (`ctx.media`). */
 export type NativeMediaFact = {
-  path: string; url: string; contentType: string;
+  path: string;
+  url: string;
+  contentType: string;
   kind: "image" | "audio" | "video" | "document";
-  fileName?: string; messageId?: string;
+  fileName?: string;
+  messageId?: string;
   /** The voice note was already transcribed; OpenClaw does not transcribe it again. */
   transcribed?: true;
   /** Listed and staged, but not sent to the model as native image input. */
@@ -26,12 +29,16 @@ export type NativeMediaFact = {
 export function nativeMediaFacts(assets: readonly NativeSuppliedAsset[], transcribedMessageIds: ReadonlySet<string> = new Set()): NativeMediaFact[] {
   const facts: NativeMediaFact[] = [];
   for (const asset of assets) {
-    const kind = asset.kind !== "file" ? asset.kind : asset.mime.startsWith("image/") ? "image" as const : "document" as const;
-    const shared = { kind,
-      ...(asset.fileName ? { fileName: asset.fileName } : {}), ...(asset.messageId ? { messageId: asset.messageId } : {}) };
-    facts.push({ path: asset.path, url: asset.path, contentType: asset.mime, ...shared,
+    const kind = asset.kind !== "file" ? asset.kind : asset.mime.startsWith("image/") ? ("image" as const) : ("document" as const);
+    const shared = { kind, ...(asset.fileName ? { fileName: asset.fileName } : {}), ...(asset.messageId ? { messageId: asset.messageId } : {}) };
+    facts.push({
+      path: asset.path,
+      url: asset.path,
+      contentType: asset.mime,
+      ...shared,
       ...(asset.kind === "audio" && asset.messageId && transcribedMessageIds.has(asset.messageId) ? { transcribed: true as const } : {}),
-      ...(kind === "image" && !asset.runtimeMedia ? { hydrationSuppressed: true as const } : {}) });
+      ...(kind === "image" && !asset.runtimeMedia ? { hydrationSuppressed: true as const } : {}),
+    });
     if (asset.role === "model_image" && asset.sourcePath && asset.sourcePath !== asset.path) {
       facts.push({ path: asset.sourcePath, url: asset.sourcePath, contentType: asset.sourceMime ?? asset.mime, ...shared, hydrationSuppressed: true });
     }

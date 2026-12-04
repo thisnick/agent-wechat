@@ -17,10 +17,8 @@ const backend = createServer((req, res) => {
     res.statusCode = 401;
     return res.end("{}");
   }
-  if (req.url === "/v1/status")
-    return res.end(JSON.stringify({ version: { backend: "native" } }));
-  if (req.url === "/v1/accounts")
-    return res.end(JSON.stringify({ items: [{ id: "test-account" }] }));
+  if (req.url === "/v1/status") return res.end(JSON.stringify({ version: { backend: "native" } }));
+  if (req.url === "/v1/accounts") return res.end(JSON.stringify({ items: [{ id: "test-account" }] }));
   return res.end(JSON.stringify({ ok: true }));
 });
 try {
@@ -55,24 +53,16 @@ try {
   );
   let output = "",
     diagnostics = "";
-  child.stderr.on(
-    "data",
-    (part) => (diagnostics = (diagnostics + part).slice(-2000)),
-  );
+  child.stderr.on("data", (part) => (diagnostics = (diagnostics + part).slice(-2000)));
   const ready = await new Promise((done, reject) => {
-    const timeout = setTimeout(
-      () => reject(Error(`Launcher startup timed out: ${diagnostics}`)),
-      15000,
-    );
+    const timeout = setTimeout(() => reject(Error(`Launcher startup timed out: ${diagnostics}`)), 15000);
     child.once("exit", () => {
       clearTimeout(timeout);
       reject(Error(`Launcher exited: ${diagnostics}`));
     });
     child.stdout.on("data", (part) => {
       output += part;
-      const match = output.match(
-        /(http:\/\/127\.0\.0\.1:\d+)\/#dev=([a-f0-9]{64})/,
-      );
+      const match = output.match(/(http:\/\/127\.0\.0\.1:\d+)\/#dev=([a-f0-9]{64})/);
       if (match) {
         clearTimeout(timeout);
         done({ origin: match[1], key: match[2] });
@@ -95,10 +85,7 @@ try {
   assert.match(response.headers.get("set-cookie"), /HttpOnly; SameSite=Strict/);
   assert.match(response.headers.get("set-cookie"), /Max-Age=2592000/);
   const cookie = response.headers.get("set-cookie").split(";")[0];
-  assert.equal(
-    (await fetch(session, { headers: { Cookie: cookie } })).status,
-    200,
-  );
+  assert.equal((await fetch(session, { headers: { Cookie: cookie } })).status, 200);
   const config = await response.json();
   assert.equal(config.simulator, false);
   assert.equal(config.endpoint, ready.origin);
@@ -110,10 +97,7 @@ try {
     ["/v1/accounts/other/auth/logout", "POST"],
     ["/v1/accounts/other", "DELETE"],
   ]) {
-    assert.equal(
-      (await fetch(ready.origin + path, { method, headers })).status,
-      200,
-    );
+    assert.equal((await fetch(ready.origin + path, { method, headers })).status, 200);
   }
   const beforeRejected = paths.length;
   assert.equal(
@@ -135,11 +119,7 @@ try {
     401,
   );
   assert.equal(paths.length, beforeRejected);
-  assert.equal(
-    (await fetch(ready.origin + "/__dev/control", { method: "POST", headers }))
-      .status,
-    404,
-  );
+  assert.equal((await fetch(ready.origin + "/__dev/control", { method: "POST", headers })).status, 404);
   assert.equal(
     (
       await fetch(ready.origin + "/v1/accounts/other/threads", {
@@ -157,10 +137,7 @@ try {
     ).status,
     403,
   );
-  assert.equal(
-    (await fetch(ready.origin + "/v1/accounts/test-account/threads")).status,
-    401,
-  );
+  assert.equal((await fetch(ready.origin + "/v1/accounts/test-account/threads")).status, 401);
   assert.equal(
     (
       await fetch(ready.origin + "/v1/accounts/test-account/threads", {
@@ -204,8 +181,7 @@ try {
     }),
   );
 } finally {
-  if (child?.exitCode === null && child.signalCode === null)
-    child.kill("SIGTERM");
+  if (child?.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
   backend.closeAllConnections();
   await new Promise((done) => backend.close(done));
   await rm(data, { recursive: true, force: true });

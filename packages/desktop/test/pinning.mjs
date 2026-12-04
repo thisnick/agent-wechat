@@ -7,31 +7,17 @@ import { composerAcceptance } from "./composer.mjs";
 import { mentionsAcceptance } from "./mentions.mjs";
 import { attachmentsAcceptance } from "./attachments.mjs";
 
-export async function pinningAcceptance({
-  script,
-  invoke,
-  until,
-  resize,
-  key,
-  hover,
-  capture,
-}) {
+export async function pinningAcceptance({ script, invoke, until, resize, key, hover, capture }) {
   const wait = async (ready) => {
     for (let attempt = 0; attempt < 200; attempt++) {
       if (ready()) return;
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
-    assert.ok(
-      ready(),
-      "fixture admission must finish before changing its operation",
-    );
+    assert.ok(ready(), "fixture admission must finish before changing its operation");
   };
   const account = "pin-fixture";
   const ownUsername = "fixture_self";
-  const ownAvatar = Buffer.from(
-    "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAFElEQVR4nGPUrZjGgA0wYRUdtBIA+kEBS3hZwQIAAAAASUVORK5CYII=",
-    "base64",
-  );
+  const ownAvatar = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAFElEQVR4nGPUrZjGgA0wYRUdtBIA+kEBS3hZwQIAAAAASUVORK5CYII=", "base64");
   let ownAvatarReads = 0,
     holdHistory = false,
     releaseHistory;
@@ -55,20 +41,20 @@ export async function pinningAcceptance({
       createdAt: String(100 - i),
     },
   }));
-  const order = () => [
-    ...rows.filter((x) => x.pinned === true),
-    ...rows.filter((x) => x.pinned !== true),
-  ];
+  const order = () => [...rows.filter((x) => x.pinned === true), ...rows.filter((x) => x.pinned !== true)];
   const operations = new Map(),
     sockets = new Set(),
     puts = [],
     histories = [],
     reads = [];
   const sentTexts = [];
-  const uploadedFiles = [], sentMedia = [], sendRequests = [];
+  const uploadedFiles = [],
+    sentMedia = [],
+    sendRequests = [];
   const memberQueries = [];
   const textIntents = new Map();
-  let queueNextText = false, textCancellations = 0;
+  let queueNextText = false,
+    textCancellations = 0;
   let mode = "confirm",
     cursor = 0,
     connection;
@@ -80,8 +66,7 @@ export async function pinningAcceptance({
       kind: "thread.updated",
       data: { threadId: id, source: "phone" },
     };
-    for (const socket of sockets)
-      socket.write(`id: ${cursor}\ndata: ${JSON.stringify(event)}\n\n`);
+    for (const socket of sockets) socket.write(`id: ${cursor}\ndata: ${JSON.stringify(event)}\n\n`);
   };
   const apply = (op) => {
     const target = rows.find((x) => x.id === op.result.targetId);
@@ -89,8 +74,7 @@ export async function pinningAcceptance({
     else target.muted = op.result.muted;
     op.state = "succeeded";
     op.result.remoteOutcome = "accepted";
-    op.result.profileProjection =
-      op.result.action === "mute" ? "partial" : "complete";
+    op.result.profileProjection = op.result.action === "mute" ? "partial" : "complete";
     changed(op.result.targetId);
   };
   const backend = createServer(async (req, res) => {
@@ -113,10 +97,7 @@ export async function pinningAcceptance({
         serverId: "pinning-fixture",
         version: { backend: "native" },
       });
-    if (path === "/v1/accounts")
-      return json(
-        page([{ id: account, alias: "Pin fixture", ownUsername, authenticated: true }]),
-      );
+    if (path === "/v1/accounts") return json(page([{ id: account, alias: "Pin fixture", ownUsername, authenticated: true }]));
     if (path.endsWith("/capabilities"))
       return json({
         quotedTextSend: true,
@@ -127,8 +108,7 @@ export async function pinningAcceptance({
         threadNotificationTargets: ["direct", "group"],
         threadPinningScope: "admin",
       });
-    if (path === `/v1/accounts/${account}`)
-      return json({ authenticated: true, contactSyncReady: true });
+    if (path === `/v1/accounts/${account}`) return json({ authenticated: true, contactSyncReady: true });
     if (path.endsWith("/threads")) return json(page(order()));
     if (path.endsWith("/contacts")) return json(page([]));
     if (path.endsWith("/groups/room%40chatroom/members")) {
@@ -138,7 +118,7 @@ export async function pinningAcceptance({
         { username: "wxid_mei", displayName: "Mei", roomDisplayName: "", mentionName: "Mei" },
       ];
       const query = (url.searchParams.get("query") ?? "").toLowerCase();
-      return json(page(members.filter(member => member.mentionName.toLowerCase().includes(query))));
+      return json(page(members.filter((member) => member.mentionName.toLowerCase().includes(query))));
     }
     if (path.endsWith("/events/stream")) {
       res.setHeader("Content-Type", "text/event-stream");
@@ -152,7 +132,9 @@ export async function pinningAcceptance({
       const chunks = [];
       for await (const chunk of req) chunks.push(chunk);
       const form = await new Request("http://fixture.test/uploads", {
-        method: "POST", headers: { "Content-Type": req.headers["content-type"] }, body: Buffer.concat(chunks),
+        method: "POST",
+        headers: { "Content-Type": req.headers["content-type"] },
+        body: Buffer.concat(chunks),
       }).formData();
       const file = form.get("file");
       const bytes = Buffer.from(await file.arrayBuffer());
@@ -178,9 +160,14 @@ export async function pinningAcceptance({
       if (queueNextText) {
         queueNextText = false;
         const intent = {
-          id: `text-${sentTexts.length}`, accountId: account,
-          destination: input.threadId, state: "queued", clientId: "123",
-          serverId: null, errorCode: null, createdAt: "10",
+          id: `text-${sentTexts.length}`,
+          accountId: account,
+          destination: input.threadId,
+          state: "queued",
+          clientId: "123",
+          serverId: null,
+          errorCode: null,
+          createdAt: "10",
         };
         textIntents.set(intent.id, intent);
         return json(intent);
@@ -201,11 +188,8 @@ export async function pinningAcceptance({
       res.setHeader("Content-Type", "image/png");
       return res.end(ownAvatar);
     }
-    if (path.includes("/avatars/"))
-      return json({ error: { code: "media_not_cached" } }, 404);
-    const matched = path.match(
-      /\/threads\/([^/]+)(?:\/(messages|pin|notifications|read-state))?$/,
-    );
+    if (path.includes("/avatars/")) return json({ error: { code: "media_not_cached" } }, 404);
+    const matched = path.match(/\/threads\/([^/]+)(?:\/(messages|pin|notifications|read-state))?$/);
     if (matched) {
       const id = decodeURIComponent(matched[1]),
         target = rows.find((x) => x.id === id),
@@ -214,7 +198,9 @@ export async function pinningAcceptance({
       if (action === "messages") {
         histories.push(id);
         if (id === "unknown" && holdHistory)
-          await new Promise((resolve) => { releaseHistory = resolve; });
+          await new Promise((resolve) => {
+            releaseHistory = resolve;
+          });
         return json(
           page(
             id === "open"
@@ -246,8 +232,7 @@ export async function pinningAcceptance({
         const field = action === "pin" ? "pinned" : "muted";
         assert.equal(typeof input[field], "boolean");
         assert.ok(admission);
-        if (mode === "forbidden")
-          return json({ error: { code: "forbidden" } }, 403);
+        if (mode === "forbidden") return json({ error: { code: "forbidden" } }, 403);
         if (operations.has(admission)) return json(operations.get(admission));
         puts.push({ id, key: admission, pinned: input.pinned });
         const op = {
@@ -293,9 +278,7 @@ export async function pinningAcceptance({
       return json(op ?? { error: { code: "not_found" } }, op ? 200 : 404);
     }
     if (path.includes("/operations/")) {
-      const op = [...operations.values()].find((op) =>
-        path.endsWith("/" + op.id),
-      );
+      const op = [...operations.values()].find((op) => path.endsWith("/" + op.id));
       return json(op ?? { error: { code: "not_found" } }, op ? 200 : 404);
     }
     return json({ error: { code: "not_found" } }, 404);
@@ -303,26 +286,13 @@ export async function pinningAcceptance({
   const row = (id) => `document.querySelector('[data-thread-id="${id}"]')`;
   const more = (id) => row(id) + `.querySelector('.thread-row-pin')`;
   const context = async (id) => {
-    await until(
-      `return Boolean(${row(id)}.querySelector('.pin-spinner'))`,
-      (v) => !v,
-    );
-    return script(
-      `${row(
-        id,
-      )}.querySelector('.chat-row').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));return true;`,
-    );
+    await until(`return Boolean(${row(id)}.querySelector('.pin-spinner'))`, (v) => !v);
+    return script(`${row(id)}.querySelector('.chat-row').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));return true;`);
   };
   const click = (source) => script(`${source}.click(); return true`);
-  const menu = () =>
-    until("return document.querySelector('[role=menu]')?.textContent", Boolean);
-  const pinItem = () =>
-    "[...document.querySelectorAll('[role=menuitem]')].find(x=>/^Unpin chat$|^Pin chat$/.test(x.textContent))";
-  const pinned = (id) =>
-    until(
-      `return Boolean(${row(id)}.querySelector('.thread-pin-icon'))`,
-      Boolean,
-    );
+  const menu = () => until("return document.querySelector('[role=menu]')?.textContent", Boolean);
+  const pinItem = () => "[...document.querySelectorAll('[role=menuitem]')].find(x=>/^Unpin chat$|^Pin chat$/.test(x.textContent))";
+  const pinned = (id) => until(`return Boolean(${row(id)}.querySelector('.thread-pin-icon'))`, Boolean);
   try {
     await new Promise((resolve) => backend.listen(0, "127.0.0.1", resolve));
     connection = await invoke("desktop_remote", {
@@ -332,25 +302,14 @@ export async function pinningAcceptance({
       certificate: null,
     });
     await reloadPage(script, until);
-    await until(
-      "return Boolean(document.querySelector('.login-account'))",
-      Boolean,
-    );
-    const accountAvatar = (selector) => until(
-      `const img=document.querySelector('${selector} .avatar img');return Boolean(img?.complete && img.naturalWidth);`,
-      Boolean,
-    );
+    await until("return Boolean(document.querySelector('.login-account'))", Boolean);
+    const accountAvatar = (selector) =>
+      until(`const img=document.querySelector('${selector} .avatar img');return Boolean(img?.complete && img.naturalWidth);`, Boolean);
     await accountAvatar(".login-account");
     await click("document.querySelector('.login-account')");
-    await until(
-      "return document.querySelectorAll('article[data-message-id]').length",
-      (n) => n === 60,
-    );
+    await until("return document.querySelectorAll('article[data-message-id]').length", (n) => n === 60);
     await resize(1200, 1000);
-    await until(
-      "return document.querySelector('.side-footer').textContent",
-      (text) => text.includes("connected"),
-    );
+    await until("return document.querySelector('.side-footer').textContent", (text) => text.includes("connected"));
     await accountAvatar(".account-btn");
     await click("document.querySelector('.account-btn')");
     await accountAvatar(".account-option.selected");
@@ -369,151 +328,56 @@ export async function pinningAcceptance({
     await script(
       `const text=document.querySelector('textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(text,'Keep this draft');text.dispatchEvent(new Event('input',{bubbles:true}));const view=document.querySelector('.messages');view.dispatchEvent(new WheelEvent('wheel',{deltaY:-100,bubbles:true}));view.scrollTop=100;return true;`,
     );
-    await until(
-      "return Math.round(document.querySelector('.messages').scrollTop)",
-      (n) => n === 100,
-    );
+    await until("return Math.round(document.querySelector('.messages').scrollTop)", (n) => n === 100);
     const beforeHistories = [...histories],
       beforeReads = [...reads];
     await context("unopened");
     await menu();
-    assert.equal(
-      await script(
-        "return Boolean(document.querySelector('[role=menuitem]:focus'))",
-      ),
-      true,
-    );
+    assert.equal(await script("return Boolean(document.querySelector('[role=menuitem]:focus'))"), true);
     await key("\uE007"); // Enter activates the focused menu item.
     await pinned("unopened");
-    assert.deepEqual(
-      await script(
-        "return [...document.querySelectorAll('[data-thread-id]')].map(x=>x.dataset.threadId)",
-      ),
-      ["unopened", "open", "room@chatroom", "unknown", "filehelper"],
-    );
-    assert.equal(
-      await script(
-        "return document.querySelector('.chat-row[aria-current=true]').closest('[data-thread-id]').dataset.threadId",
-      ),
+    assert.deepEqual(await script("return [...document.querySelectorAll('[data-thread-id]')].map(x=>x.dataset.threadId)"), [
+      "unopened",
       "open",
-    );
-    assert.equal(
-      await script("return document.querySelector('textarea').value"),
-      "Keep this draft",
-    );
-    assert.equal(
-      await script(
-        "return Math.round(document.querySelector('.messages').scrollTop)",
-      ),
-      100,
-    );
-    assert.equal(
-      await script(
-        `return ${row("unopened")}.querySelector('.count').textContent`,
-      ),
-      "9",
-    );
+      "room@chatroom",
+      "unknown",
+      "filehelper",
+    ]);
+    assert.equal(await script("return document.querySelector('.chat-row[aria-current=true]').closest('[data-thread-id]').dataset.threadId"), "open");
+    assert.equal(await script("return document.querySelector('textarea').value"), "Keep this draft");
+    assert.equal(await script("return Math.round(document.querySelector('.messages').scrollTop)"), 100);
+    assert.equal(await script(`return ${row("unopened")}.querySelector('.count').textContent`), "9");
     assert.deepEqual(histories, beforeHistories);
     assert.deepEqual(reads, beforeReads);
-    assert.equal(
-      await script(`return document.activeElement === ${more("unopened")}`),
-      true,
-      "focus follows the same trigger when its row moves",
-    );
-    assert.equal(
-      await script(
-        "return document.querySelectorAll('.pinned-heading').length",
-      ),
-      1,
-    );
-    assert.equal(
-      await script(
-        `return getComputedStyle(${row(
-          "unopened",
-        )}.querySelector('.count')).visibility`,
-      ),
-      "visible",
-    );
-    assert.equal(
-      await script(
-        "return document.querySelectorAll('.thread-row-more').length",
-      ),
-      0,
-    );
+    assert.equal(await script(`return document.activeElement === ${more("unopened")}`), true, "focus follows the same trigger when its row moves");
+    assert.equal(await script("return document.querySelectorAll('.pinned-heading').length"), 1);
+    assert.equal(await script(`return getComputedStyle(${row("unopened")}.querySelector('.count')).visibility`), "visible");
+    assert.equal(await script("return document.querySelectorAll('.thread-row-more').length"), 0);
     if (hover) {
       await script("document.activeElement?.blur();return true;");
       await hover(20, 20);
-      assert.equal(
-        await script(
-          `return getComputedStyle(${row(
-            "unopened",
-          )}.querySelector('.thread-row-actions')).opacity`,
-        ),
-        "0",
-      );
-      assert.equal(
-        await script(
-          `return getComputedStyle(${row(
-            "unopened",
-          )}.querySelector('.thread-row-status')).opacity`,
-        ),
-        "1",
-      );
-      const position = await script(
-        `const r=${row(
-          "unopened",
-        )}.getBoundingClientRect();return {x:Math.round(r.left+90),y:Math.round(r.top+30)};`,
-      );
+      assert.equal(await script(`return getComputedStyle(${row("unopened")}.querySelector('.thread-row-actions')).opacity`), "0");
+      assert.equal(await script(`return getComputedStyle(${row("unopened")}.querySelector('.thread-row-status')).opacity`), "1");
+      const position = await script(`const r=${row("unopened")}.getBoundingClientRect();return {x:Math.round(r.left+90),y:Math.round(r.top+30)};`);
       await hover(position.x, position.y);
-      await until(
-        `return getComputedStyle(${row(
-          "unopened",
-        )}.querySelector('.thread-row-actions')).opacity`,
-        (v) => v === "1",
-      );
-      assert.equal(
-        await script(
-          `return getComputedStyle(${row(
-            "unopened",
-          )}.querySelector('.thread-row-status')).opacity`,
-        ),
-        "0",
-      );
-      assert.equal(
-        await script(
-          `return ${row(
-            "unopened",
-          )}.querySelectorAll('.thread-row-actions button').length`,
-        ),
-        2,
-      );
+      await until(`return getComputedStyle(${row("unopened")}.querySelector('.thread-row-actions')).opacity`, (v) => v === "1");
+      assert.equal(await script(`return getComputedStyle(${row("unopened")}.querySelector('.thread-row-status')).opacity`), "0");
+      assert.equal(await script(`return ${row("unopened")}.querySelectorAll('.thread-row-actions button').length`), 2);
       const geometry = await script(
         `const row=${row(
           "unopened",
         )};const actions=row.querySelector('.thread-row-actions').getBoundingClientRect();const badge=row.querySelector('.count').getBoundingClientRect();return {separate:actions.bottom<=badge.top, badgeRight:badge.right,rowRight:row.getBoundingClientRect().right};`,
       );
-      assert.ok(
-        geometry.separate && geometry.badgeRight <= geometry.rowRight,
-        "unread badge stays visible below the action buttons",
-      );
+      assert.ok(geometry.separate && geometry.badgeRight <= geometry.rowRight, "unread badge stays visible below the action buttons");
       const sizes = await script(
         `const row=${row(
           "unopened",
         )};return {status:row.querySelector('.thread-row-status .icon').getBoundingClientRect().width, action:row.querySelector('.thread-row-pin .icon').getBoundingClientRect().width};`,
       );
+      assert.equal(sizes.status, sizes.action, "status and action glyphs have the same size");
+      await until("return document.querySelector('[role=tooltip]')?.textContent", (text) => text?.includes("9 unread") && text.includes("Saved message"));
       assert.equal(
-        sizes.status,
-        sizes.action,
-        "status and action glyphs have the same size",
-      );
-      await until(
-        "return document.querySelector('[role=tooltip]')?.textContent",
-        (text) => text?.includes("9 unread") && text.includes("Saved message"),
-      );
-      assert.equal(
-        await script(
-          `return ${row("unopened")}.querySelector('.chat-row').querySelectorAll('[title]').length`,
-        ),
+        await script(`return ${row("unopened")}.querySelector('.chat-row').querySelectorAll('[title]').length`),
         0,
         "the row uses its hover card without a duplicate browser tooltip",
       );
@@ -521,131 +385,57 @@ export async function pinningAcceptance({
       assert.deepEqual(histories, beforeHistories);
       assert.deepEqual(reads, beforeReads);
       await key("\uE00C");
-      await until(
-        "return Boolean(document.querySelector('[role=tooltip]'))",
-        (v) => !v,
-      );
+      await until("return Boolean(document.querySelector('[role=tooltip]'))", (v) => !v);
       await hover(20, 20);
     }
     // Direct mute/unmute keeps the unread badge and selected conversation intact.
     await click(row("unopened") + ".querySelector('.thread-row-mute')");
-    await until(
-      `return ${row(
-        "unopened",
-      )}.querySelector('.thread-row-mute').getAttribute('aria-pressed')`,
-      (v) => v === "true",
-    );
-    await until(
-      `return ${row(
-        "unopened",
-      )}.querySelector('.thread-row-mute').getAttribute('aria-disabled')==='true'`,
-      (v) => !v,
-    );
+    await until(`return ${row("unopened")}.querySelector('.thread-row-mute').getAttribute('aria-pressed')`, (v) => v === "true");
+    await until(`return ${row("unopened")}.querySelector('.thread-row-mute').getAttribute('aria-disabled')==='true'`, (v) => !v);
     await click(row("unopened") + ".querySelector('.thread-row-mute')");
-    await until(
-      `return ${row(
-        "unopened",
-      )}.querySelector('.thread-row-mute').getAttribute('aria-pressed')`,
-      (v) => v === "false",
-    );
-    assert.equal(
-      await script(
-        `return ${row("unopened")}.querySelector('.count').textContent`,
-      ),
-      "9",
-    );
+    await until(`return ${row("unopened")}.querySelector('.thread-row-mute').getAttribute('aria-pressed')`, (v) => v === "false");
+    assert.equal(await script(`return ${row("unopened")}.querySelector('.count').textContent`), "9");
     assert.deepEqual(histories, beforeHistories);
     assert.deepEqual(reads, beforeReads);
-    assert.equal(
-      await script("return document.querySelectorAll('button button').length"),
-      0,
-    );
-    await click(
-      "document.querySelector('button[aria-label=\"Conversation details\"]')",
-    );
-    await until(
-      "return document.querySelector('[role=switch][aria-label=\"Pin chat\"]')?.getAttribute('aria-checked')",
-      (value) => value === "false",
-    );
+    assert.equal(await script("return document.querySelectorAll('button button').length"), 0);
+    await click("document.querySelector('button[aria-label=\"Conversation details\"]')");
+    await until("return document.querySelector('[role=switch][aria-label=\"Pin chat\"]')?.getAttribute('aria-checked')", (value) => value === "false");
     if (capture) await capture();
-    await script(
-      `${row("open")}.querySelector('.chat-row').focus();return true;`,
-    );
-    await script(
-      `${row(
-        "open",
-      )}.querySelector('.chat-row').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));return true;`,
-    );
+    await script(`${row("open")}.querySelector('.chat-row').focus();return true;`);
+    await script(`${row("open")}.querySelector('.chat-row').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));return true;`);
     await menu();
     await key("\uE00C"); // Escape restores this row's trigger.
-    assert.equal(
-      await script(`return document.activeElement === ${more("open")}`),
-      true,
-    );
+    assert.equal(await script(`return document.activeElement === ${more("open")}`), true);
     await script(
       `${row(
         "open",
       )}.querySelector('.chat-row').dispatchEvent(new KeyboardEvent('keydown',{key:'F10',shiftKey:true,bubbles:true,cancelable:true}));return true;`,
     );
     await menu();
-    await until(
-      "return document.activeElement?.getAttribute('role')",
-      (role) => role === "menuitem",
-    );
+    await until("return document.activeElement?.getAttribute('role')", (role) => role === "menuitem");
     await key("\uE007");
-    await until(
-      "return document.querySelector('[role=switch][aria-label=\"Pin chat\"]')?.getAttribute('aria-checked')",
-      (v) => v === "true",
-    );
-    await until(
-      "return document.querySelector('[role=switch][aria-label=\"Pin chat\"]').disabled",
-      (v) => !v,
-    );
-    await click(
-      "document.querySelector('[role=switch][aria-label=\"Pin chat\"]')",
-    );
-    await until(
-      "return document.querySelector('[role=switch][aria-label=\"Pin chat\"]')?.getAttribute('aria-checked')",
-      (v) => v === "false",
-    );
+    await until("return document.querySelector('[role=switch][aria-label=\"Pin chat\"]')?.getAttribute('aria-checked')", (v) => v === "true");
+    await until("return document.querySelector('[role=switch][aria-label=\"Pin chat\"]').disabled", (v) => !v);
+    await click("document.querySelector('[role=switch][aria-label=\"Pin chat\"]')");
+    await until("return document.querySelector('[role=switch][aria-label=\"Pin chat\"]')?.getAttribute('aria-checked')", (v) => v === "false");
     await context("unopened");
     await menu();
     await click(pinItem());
-    await until(
-      "return document.querySelectorAll('.pinned-heading').length",
-      (n) => n === 0,
-    );
+    await until("return document.querySelectorAll('.pinned-heading').length", (n) => n === 0);
     // A phone-originated event carries only an ID; the list must refetch its state/order.
     rows.find((x) => x.id === "room@chatroom").pinned = true;
     changed("room@chatroom");
     await pinned("room@chatroom");
-    assert.equal(
-      await script(
-        "return document.querySelector('[data-thread-id]').dataset.threadId",
-      ),
-      "room@chatroom",
-    );
+    assert.equal(await script("return document.querySelector('[data-thread-id]').dataset.threadId"), "room@chatroom");
     rows.find((x) => x.id === "room@chatroom").pinned = false;
     changed("room@chatroom");
-    await until(
-      "return document.querySelectorAll('.thread-pin-icon').length",
-      (n) => n === 0,
-    );
+    await until("return document.querySelectorAll('.thread-pin-icon').length", (n) => n === 0);
     const beforeContext = histories.length;
-    await script(
-      `${row(
-        "room@chatroom",
-      )}.querySelector('.chat-row').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));return true;`,
-    );
+    await script(`${row("room@chatroom")}.querySelector('.chat-row').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}));return true;`);
     await menu();
     await key("\uE00C");
     assert.equal(histories.length, beforeContext);
-    assert.equal(
-      await script(
-        "return document.querySelector('.chat-row[aria-current=true]').closest('[data-thread-id]').dataset.threadId",
-      ),
-      "open",
-    );
+    assert.equal(await script("return document.querySelector('.chat-row[aria-current=true]').closest('[data-thread-id]').dataset.threadId"), "open");
     // Unknown does not claim to be an unchecked switch.
     holdHistory = true;
     await click(row("unknown") + ".querySelector('.chat-row')");
@@ -664,24 +454,11 @@ export async function pinningAcceptance({
       "Conversation details",
       "history hydration does not steal focus back from another control",
     );
-    await until(
-      "return Boolean(document.querySelector('[aria-label=\"Pin chat: state unavailable\"]'))",
-      Boolean,
-    );
-    assert.equal(
-      await script(
-        "return document.querySelector('[aria-label=\"Pin chat: state unavailable\"]').getAttribute('aria-checked')",
-      ),
-      null,
-    );
+    await until("return Boolean(document.querySelector('[aria-label=\"Pin chat: state unavailable\"]'))", Boolean);
+    assert.equal(await script("return document.querySelector('[aria-label=\"Pin chat: state unavailable\"]').getAttribute('aria-checked')"), null);
     rows.find((x) => x.id === "unknown").pinned = false;
-    await click(
-      "document.querySelector('button[aria-label=\"Refresh pin state\"]')",
-    );
-    await until(
-      "return document.querySelector('[role=switch][aria-label=\"Pin chat\"]')?.getAttribute('aria-checked')",
-      (v) => v === "false",
-    );
+    await click("document.querySelector('button[aria-label=\"Refresh pin state\"]')");
+    await until("return document.querySelector('[role=switch][aria-label=\"Pin chat\"]')?.getAttribute('aria-checked')", (v) => v === "false");
     await click(row("open") + ".querySelector('.chat-row')");
     // Accepted, locally pending: both controls stay busy until operation readback and inventory agree.
     mode = "pending";
@@ -689,127 +466,71 @@ export async function pinningAcceptance({
     await context("unopened");
     await menu();
     await click(pinItem());
-    await until(
-      `return Boolean(${row("unopened")}.querySelector('.pin-spinner'))`,
-      Boolean,
-    );
-    assert.equal(
-      await script(
-        `return Boolean(${row("unopened")}.querySelector('.thread-pin-icon'))`,
-      ),
-      true,
-    );
+    await until(`return Boolean(${row("unopened")}.querySelector('.pin-spinner'))`, Boolean);
+    assert.equal(await script(`return Boolean(${row("unopened")}.querySelector('.thread-pin-icon'))`), true);
     await wait(() => puts.length > beforePending);
     const pending = [...operations.values()].at(-1);
     assert.equal(pending.result.profileProjection, "pending");
     apply(pending);
     await pinned("unopened");
-    await until(
-      `return Boolean(${row("unopened")}.querySelector('.pin-spinner'))`,
-      (v) => v === false,
-    );
+    await until(`return Boolean(${row("unopened")}.querySelector('.pin-spinner'))`, (v) => v === false);
     mode = "confirm";
     await context("unopened");
     await menu();
     await click(pinItem());
-    await until(
-      "return document.querySelectorAll('.thread-pin-icon').length",
-      (n) => n === 0,
-    );
+    await until("return document.querySelectorAll('.thread-pin-icon').length", (n) => n === 0);
     // Rejection retains state and permits a deliberate new attempt.
-    await until(
-      `return Boolean(${row("unopened")}.querySelector('.pin-spinner'))`,
-      (v) => !v,
-    );
+    await until(`return Boolean(${row("unopened")}.querySelector('.pin-spinner'))`, (v) => !v);
     mode = "reject";
     await context("unopened");
     await menu();
     await click(pinItem());
-    await until(`return ${row("unopened")}?.textContent`, (text) =>
-      text.includes("wasn’t applied"),
-    );
+    await until(`return ${row("unopened")}?.textContent`, (text) => text.includes("wasn’t applied"));
     assert.equal(rows.find((x) => x.id === "unopened").pinned, false);
     mode = "lost";
     await context("unopened");
     await menu();
     await click(pinItem());
-    await until(`return ${row("unopened")}?.textContent`, (text) =>
-      text?.includes("Check status"),
-    );
+    await until(`return ${row("unopened")}?.textContent`, (text) => text?.includes("Check status"));
     const lost = [...operations.values()].at(-1),
       submissions = puts.length;
     await reloadPage(script, until);
-    await until(`return ${row("unopened")}?.textContent`, (text) =>
-      text?.includes("Check status"),
-    );
-    assert.equal(
-      puts.length,
-      submissions,
-      "reload must recover, never resubmit",
-    );
+    await until(`return ${row("unopened")}?.textContent`, (text) => text?.includes("Check status"));
+    assert.equal(puts.length, submissions, "reload must recover, never resubmit");
     apply(lost);
     await click(row("unopened") + ".querySelector('.pin-feedback button')");
     await pinned("unopened");
-    await until(
-      `return Boolean(${row("unopened")}.querySelector('.pin-spinner'))`,
-      (v) => v === false,
-    );
+    await until(`return Boolean(${row("unopened")}.querySelector('.pin-spinner'))`, (v) => v === false);
     assert.equal(puts.length, submissions);
     // Both direct actions have touch targets without requiring hover.
     await resize(420, 820);
-    await click(
-      "document.querySelector('button[aria-label=\"Back to conversations\"]')",
-    );
+    await click("document.querySelector('button[aria-label=\"Back to conversations\"]')");
     const hit = await script(
-      `const el=${more(
-        "room@chatroom",
-      )};const r=el.getBoundingClientRect();return {width:r.width,height:r.height,display:getComputedStyle(el).display};`,
+      `const el=${more("room@chatroom")};const r=el.getBoundingClientRect();return {width:r.width,height:r.height,display:getComputedStyle(el).display};`,
     );
     assert.ok(hit.width >= 44 && hit.height >= 44 && hit.display !== "none");
     await click(row("open") + ".querySelector('.chat-row')");
     assert.equal(
-      await script("return document.activeElement === document.querySelector('textarea[aria-label=Message]') && document.querySelector('.shell').classList.contains('mobile-chat')"),
+      await script(
+        "return document.activeElement === document.querySelector('textarea[aria-label=Message]') && document.querySelector('.shell').classList.contains('mobile-chat')",
+      ),
       true,
       "touch-sized conversation selection opens and focuses the composer",
     );
     await click("document.querySelector('button[aria-label=\"Back to conversations\"]')");
     // Back can be a history traversal, which finishes asynchronously.
     await until("return !document.querySelector('.shell').classList.contains('mobile-chat')", Boolean);
-    assert.equal(
-      await script(
-        `return getComputedStyle(${row(
-          "room@chatroom",
-        )}.querySelector('.thread-row-actions')).opacity`,
-      ),
-      "1",
-    );
+    assert.equal(await script(`return getComputedStyle(${row("room@chatroom")}.querySelector('.thread-row-actions')).opacity`), "1");
     const muteHit = await script(
-      `const r=${row(
-        "room@chatroom",
-      )}.querySelector('.thread-row-mute').getBoundingClientRect();return {width:r.width,height:r.height};`,
+      `const r=${row("room@chatroom")}.querySelector('.thread-row-mute').getBoundingClientRect();return {width:r.width,height:r.height};`,
     );
     assert.ok(muteHit.width >= 44 && muteHit.height >= 44);
     mode = "confirm";
     await click(row("room@chatroom") + ".querySelector('.thread-row-mute')");
-    await until(
-      `return ${row(
-        "room@chatroom",
-      )}.querySelector('.thread-row-mute').getAttribute('aria-pressed')`,
-      (v) => v === "true",
-    );
-    await until(
-      `return ${row(
-        "room@chatroom",
-      )}.querySelector('.thread-row-mute').getAttribute('aria-disabled')==='true'`,
-      (v) => !v,
-    );
+    await until(`return ${row("room@chatroom")}.querySelector('.thread-row-mute').getAttribute('aria-pressed')`, (v) => v === "true");
+    await until(`return ${row("room@chatroom")}.querySelector('.thread-row-mute').getAttribute('aria-disabled')==='true'`, (v) => !v);
     await click(row("room@chatroom") + ".querySelector('.thread-row-mute')");
-    await until(
-      `return ${row(
-        "room@chatroom",
-      )}.querySelector('.thread-row-mute').getAttribute('aria-pressed')`,
-      (v) => v === "false",
-    );
+    await until(`return ${row("room@chatroom")}.querySelector('.thread-row-mute').getAttribute('aria-pressed')`, (v) => v === "false");
     mode = "confirm";
     await context("room@chatroom");
     await menu();
@@ -822,19 +543,33 @@ export async function pinningAcceptance({
     await click(row("open") + ".querySelector('.chat-row')");
     await until("return Boolean(document.querySelector('article[data-message-id=\"open-60\"]'))", Boolean);
     await composerAcceptance({
-      script, until, sentTexts,
-      queueNextSend: () => { queueNextText = true; },
+      script,
+      until,
+      sentTexts,
+      queueNextSend: () => {
+        queueNextText = true;
+      },
       cancelledSends: () => textCancellations,
     });
     await mentionsAcceptance({ script, until, key, resize, sentTexts, memberQueries, capture });
-    await attachmentsAcceptance({ script, until, uploadedFiles, sentMedia, sentTexts, sendRequests, queueNextSend: () => { queueNextText = true; }, capture });
+    await attachmentsAcceptance({
+      script,
+      until,
+      uploadedFiles,
+      sentMedia,
+      sentTexts,
+      sendRequests,
+      queueNextSend: () => {
+        queueNextText = true;
+      },
+      capture,
+    });
     console.log(
       "Pinning interface: unread badges, hover actions/info, direct pin/mute, shared details, keyboard/context/touch access, optimistic pins, server order, unknown state, pending projection, rejection, reload recovery, phone updates, stable focus/drafts/history/unreads/scroll passed",
     );
   } finally {
     releaseHistory?.();
-    if (connection)
-      await invoke("desktop_forget", { id: connection.id }).catch(() => {});
+    if (connection) await invoke("desktop_forget", { id: connection.id }).catch(() => {});
     await invoke("desktop_select", { id: "local" });
     await reloadPage(script, until);
     backend.closeAllConnections();

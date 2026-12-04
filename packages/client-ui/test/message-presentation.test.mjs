@@ -1,10 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
-  messagePresentation,
-  recallText,
-  textMessageLink,
-} from "../src/message-presentation.ts";
+import { messagePresentation, recallText, textMessageLink } from "../src/message-presentation.ts";
 
 test("application text shares display as text and only whole safe URLs become links", () => {
   const message = {
@@ -14,15 +10,9 @@ test("application text shares display as text and only whole safe URLs become li
   };
   assert.equal(messagePresentation(message), "text");
   assert.equal(textMessageLink(message).href, message.body);
-  for (const body of [
-    "Shared text",
-    "https://example.com/ with a comment",
-    "javascript:alert(1)",
-    "https://user:password@example.com/",
-  ])
+  for (const body of ["Shared text", "https://example.com/ with a comment", "javascript:alert(1)", "https://user:password@example.com/"])
     assert.equal(textMessageLink({ ...message, body }), null);
-  for (const body of [null, "", "   "])
-    assert.equal(messagePresentation({ ...message, body }), "unsupported");
+  for (const body of [null, "", "   "]) assert.equal(messagePresentation({ ...message, body }), "unsupported");
   assert.equal(messagePresentation({ ...message, recall: {} }), "recalled");
   assert.equal(textMessageLink({ ...message, recall: {} }), null);
 });
@@ -39,10 +29,7 @@ test("Channels cards, upload notices, and announcements have bounded presentatio
     const message = { type: 49, appMessageType, body: "Notice text" };
     assert.equal(messagePresentation(message), "text");
     assert.equal(messagePresentation({ ...message, recall: {} }), "recalled");
-    assert.equal(
-      messagePresentation({ ...message, body: null }),
-      "unsupported"
-    );
+    assert.equal(messagePresentation({ ...message, body: null }), "unsupported");
   }
   assert.equal(messagePresentation({ ...channel, recall: {} }), "recalled");
 });
@@ -64,17 +51,14 @@ test("plain system notices do not use chat bubbles or clickable message text", (
 });
 
 test("quoted replies and forwarded history never enter the media download flow", () => {
-  assert.equal(
-    messagePresentation({ type: 49, appMessageType: 57, body: "A reply" }),
-    "reply"
-  );
+  assert.equal(messagePresentation({ type: 49, appMessageType: 57, body: "A reply" }), "reply");
   assert.equal(
     messagePresentation({
       type: 49,
       quote: { serverId: "12", type: 1 },
       body: "Older hub reply",
     }),
-    "reply"
+    "reply",
   );
   assert.equal(
     messagePresentation({
@@ -82,7 +66,7 @@ test("quoted replies and forwarded history never enter the media download flow",
       appMessageType: 19,
       body: "Forwarded text",
     }),
-    "forwarded"
+    "forwarded",
   );
   assert.equal(
     messagePresentation({
@@ -90,7 +74,7 @@ test("quoted replies and forwarded history never enter the media download flow",
       appMessageType: 40,
       body: "[Chat History] Chat History\n[Chat History unavailable]",
     }),
-    "forwarded"
+    "forwarded",
   );
   assert.equal(
     messagePresentation({
@@ -98,7 +82,7 @@ test("quoted replies and forwarded history never enter the media download flow",
       appMessageType: 40,
       body: null,
     }),
-    "unsupported"
+    "unsupported",
   );
   assert.equal(
     messagePresentation({
@@ -106,25 +90,18 @@ test("quoted replies and forwarded history never enter the media download flow",
       appMessageType: 5,
       link: { title: "Shared page" },
     }),
-    "link"
+    "link",
   );
   assert.equal(messagePresentation({ type: 49, appMessageType: 6 }), "media");
   assert.equal(messagePresentation({ type: 49, appMessageType: 8 }), "media");
 });
 
 test("supported media keep their renderer, unsupported cards do not request downloads", () => {
-  for (const type of [3, 34, 43, 47, 62])
-    assert.equal(messagePresentation({ type }), "media");
-  for (const type of [42, 48, 999])
-    assert.equal(messagePresentation({ type }), "unsupported");
-  for (const appMessageType of [undefined, 33, 74, 2000])
-    assert.equal(
-      messagePresentation({ type: 49, appMessageType }),
-      "unsupported"
-    );
+  for (const type of [3, 34, 43, 47, 62]) assert.equal(messagePresentation({ type }), "media");
+  for (const type of [42, 48, 999]) assert.equal(messagePresentation({ type }), "unsupported");
+  for (const appMessageType of [undefined, 33, 74, 2000]) assert.equal(messagePresentation({ type: 49, appMessageType }), "unsupported");
   assert.equal(messagePresentation({ type: 1 }), "text");
-  for (const type of [10000, 10002])
-    assert.equal(messagePresentation({ type }), "system");
+  for (const type of [10000, 10002]) assert.equal(messagePresentation({ type }), "system");
 });
 
 test("recall markers override every body and content renderer", () => {
@@ -135,7 +112,7 @@ test("recall markers override every body and content renderer", () => {
       body: "Hidden text",
       recall: { observedAt: "now" },
     }),
-    "recalled"
+    "recalled",
   );
   assert.equal(
     messagePresentation({
@@ -144,7 +121,7 @@ test("recall markers override every body and content renderer", () => {
       summary: { kind: "contact_card", cardKind: "personal", nickname: "Alice" },
       recall: { observedAt: "now" },
     }),
-    "recalled"
+    "recalled",
   );
 });
 
@@ -153,8 +130,18 @@ test("typed message summaries render via summary presentation and never linkify"
     { type: 42, body: "[Shared contact]\nhttps://example.com", summary: { kind: "contact_card", cardKind: "personal", nickname: "https://example.com" } },
     { type: 66, body: "[Shared contact]\nChen", summary: { kind: "contact_card", cardKind: "wecom", nickname: "Chen", organization: "Acme" } },
     { type: 50, body: "[Video call]\nDuration 01:02", summary: { kind: "call", media: "video", outcome: "connected", durationSeconds: 62 } },
-    { type: 49, appMessageType: 2000, body: "[Transfer]\n¥0.01 · Pending", summary: { kind: "transfer", status: "pending", amountText: "¥0.01", isGroup: false } },
-    { type: 49, appMessageType: 2001, body: "[Red Packet]\nBest wishes", summary: { kind: "red_packet", scene: "ordinary", status: "unknown", greeting: "Best wishes" } },
+    {
+      type: 49,
+      appMessageType: 2000,
+      body: "[Transfer]\n¥0.01 · Pending",
+      summary: { kind: "transfer", status: "pending", amountText: "¥0.01", isGroup: false },
+    },
+    {
+      type: 49,
+      appMessageType: 2001,
+      body: "[Red Packet]\nBest wishes",
+      summary: { kind: "red_packet", scene: "ordinary", status: "unknown", greeting: "Best wishes" },
+    },
     { type: 49, appMessageType: 33, body: "[Mini Program]\nCoffee", summary: { kind: "mini_program", title: "Coffee", isProfileCard: false } },
     { type: 49, appMessageType: 24, body: "[Note]\nChecklist", summary: { kind: "note", title: "Checklist" } },
     { type: 49, appMessageType: 63, body: "[Channels Live]\nHost", summary: { kind: "channels_live", hostName: "Host" } },
@@ -175,16 +162,13 @@ test("recall wording preserves the server notice independently of the original a
       body: "Original text must stay hidden",
       recall: { replacementText: 'Nick Bot recalled a message <&> "notice"' },
     };
-    assert.equal(
-      recallText(message),
-      'Nick Bot recalled a message <&> "notice"'
-    );
+    assert.equal(recallText(message), 'Nick Bot recalled a message <&> "notice"');
     assert.equal(
       recallText({
         ...message,
         recall: { replacementText: "你撤回了一条消息" },
       }),
-      "你撤回了一条消息"
+      "你撤回了一条消息",
     );
   }
 });
@@ -199,6 +183,6 @@ test("missing notices never infer a recall initiator from sender or direction", 
           body: "Original text must stay hidden",
           recall: { replacementText },
         }),
-        "Message recalled"
+        "Message recalled",
       );
 });

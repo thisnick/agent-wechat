@@ -10,13 +10,7 @@ const page = (items, cursor = "20", nextCursor = null) => ({
   coverage: {},
   sourceGeneration: "1",
 });
-const message = (
-  id,
-  accountId = "a",
-  threadId = "peer",
-  createdAt = "10",
-  body = id
-) => ({
+const message = (id, accountId = "a", threadId = "peer", createdAt = "10", body = id) => ({
   id,
   accountId,
   threadId,
@@ -111,14 +105,8 @@ function session(t, overrides = {}, now = Date.now) {
 }
 
 for (const [kind, data] of [
-  [
-    "account.updated",
-    { authentication: "logged_out", autoLoginSuppressed: true },
-  ],
-  [
-    "account.connection",
-    { state: "auth_required", source: "push", serviceCode: -13 },
-  ],
+  ["account.updated", { authentication: "logged_out", autoLoginSuppressed: true }],
+  ["account.connection", { state: "auth_required", source: "push", serviceCode: -13 }],
   ["account.push", { state: "reconnecting", reason: "auth_required" }],
 ]) {
   test(`${kind} signs out immediately without another account request`, async (t) => {
@@ -136,8 +124,8 @@ for (const [kind, data] of [
               aborted = true;
               done();
             },
-            { once: true }
-          )
+            { once: true },
+          ),
         );
       },
     });
@@ -179,7 +167,7 @@ test("a transient connection failure and old-account logout cannot end the activ
       kind: "account.connection",
       data: { state: "connection_unavailable" },
     },
-    "a"
+    "a",
   );
   assert.equal(hub.snapshot().account, "a");
   await hub.activate("b");
@@ -189,7 +177,7 @@ test("a transient connection failure and old-account logout cannot end the activ
       kind: "account.connection",
       data: { state: "auth_required" },
     },
-    "a"
+    "a",
   );
   assert.equal(hub.snapshot().account, "b");
   assert.equal(hub.snapshot().signInRequired, null);
@@ -241,7 +229,7 @@ test("late history cannot restore a chat after a logout event", async (t) => {
       kind: "account.updated",
       data: { authentication: "logged_out" },
     },
-    "a"
+    "a",
   );
   history.resolve(page([message("private late response")]));
   await opening;
@@ -265,7 +253,7 @@ test("a send admitted during sign-out keeps its receipt without resending", asyn
     {
       read: (account) => saved.get(account) ?? [],
       write: (account, sends) => saved.set(account, sends),
-    }
+    },
   );
   t.after(() => hub.close());
   await hub.activate("a");
@@ -277,7 +265,7 @@ test("a send admitted during sign-out keeps its receipt without resending", asyn
       kind: "account.connection",
       data: { state: "auth_required" },
     },
-    "a"
+    "a",
   );
   admission.resolve(receipt());
   await sending;
@@ -311,8 +299,7 @@ test("opening a chat clears unread status only after history loads, at its captu
   let unread = 4,
     version = "7";
   const hub = session(t, {
-    threads: async () =>
-      page([{ id: "peer", unreadCount: unread, readStateVersion: version }]),
+    threads: async () => page([{ id: "peer", unreadCount: unread, readStateVersion: version }]),
     thread: async () => ({
       id: "peer",
       unreadCount: unread,
@@ -337,26 +324,20 @@ test("opening a chat clears unread status only after history loads, at its captu
   assert.deepEqual(seen, [["a", "peer", "7"]]);
   assert.equal(hub.snapshot().threads[0].unreadCount, 0);
   await hub.select("peer");
-  assert.equal(
-    seen.length,
-    1,
-    "already-read chats do not send another request"
-  );
+  assert.equal(seen.length, 1, "already-read chats do not send another request");
 });
 
 test("failed or superseded history never clears unread status", async (t) => {
   const late = deferred(),
     seen = [];
   const hub = session(t, {
-    threads: async () =>
-      page([{ id: "peer", unreadCount: 3, readStateVersion: "1" }]),
+    threads: async () => page([{ id: "peer", unreadCount: 3, readStateVersion: "1" }]),
     thread: async (_account, id) => ({
       id,
       unreadCount: id === "peer" ? 3 : 0,
       readStateVersion: "1",
     }),
-    messages: async (_account, thread) =>
-      thread === "peer" ? late.promise : page([]),
+    messages: async (_account, thread) => (thread === "peer" ? late.promise : page([])),
     markRead: async (...args) => {
       seen.push(args);
     },
@@ -377,8 +358,7 @@ test("failed or superseded history never clears unread status", async (t) => {
 test("a repeated read conflict reloads history before retrying and leaves the newer unread count intact", async (t) => {
   let calls = 0;
   const hub = session(t, {
-    threads: async () =>
-      page([{ id: "peer", unreadCount: 2, readStateVersion: "1" }]),
+    threads: async () => page([{ id: "peer", unreadCount: 2, readStateVersion: "1" }]),
     thread: async () => ({ id: "peer", unreadCount: 2, readStateVersion: "1" }),
     messages: async () => page([message("loaded")]),
     markRead: async () => {
@@ -394,9 +374,7 @@ test("a repeated read conflict reloads history before retrying and leaves the ne
 });
 
 for (const quoted of [false, true]) {
-  test(`${
-    quoted ? "a quoted group reply" : "a text reply"
-  } clears unread arrivals in an already open chat`, async (t) => {
+  test(`${quoted ? "a quoted group reply" : "a text reply"} clears unread arrivals in an already open chat`, async (t) => {
     const threadId = quoted ? "room@chatroom" : "peer";
     let unread = 0,
       version = "1",
@@ -424,10 +402,7 @@ for (const quoted of [false, true]) {
       },
       sendText: async (...args) => {
         posts++;
-        assert.deepEqual(
-          args[4],
-          quoted ? { messageId: "1", serverId: "1" } : undefined
-        );
+        assert.deepEqual(args[4], quoted ? { messageId: "1", serverId: "1" } : undefined);
         return intent;
       },
       send: async () => intent,
@@ -436,10 +411,7 @@ for (const quoted of [false, true]) {
     await eventually(() => hub.snapshot().capabilities.quotedTextSend === true);
     unread = 3;
     version = "2";
-    await hub.consume(
-      { kind: "message.committed", data: { messageId: "2" } },
-      "a"
-    );
+    await hub.consume({ kind: "message.committed", data: { messageId: "2" } }, "a");
     assert.equal(hub.snapshot().threads[0].unreadCount, 3);
     assert.equal(await hub.send("A reply", quoted ? target : undefined), true);
     await eventually(() => hub.snapshot().threads[0].unreadCount === 0);
@@ -613,9 +585,7 @@ test("switching back restores history immediately, revalidates fresh content and
     messages: async (_account, thread, options) => {
       if (thread !== "peer") return page([]);
       if (refresh) return late.promise;
-      return options.cursor
-        ? page([message("old", "a", "peer", "1")])
-        : page([message("recent", "a", "peer", "10")], "20", "older-page");
+      return options.cursor ? page([message("old", "a", "peer", "1")]) : page([message("recent", "a", "peer", "10")], "20", "older-page");
     },
   });
   await hub.activate("a");
@@ -625,26 +595,16 @@ test("switching back restores history immediately, revalidates fresh content and
   const reopening = hub.select("peer");
   assert.deepEqual(
     hub.snapshot().messages.map((m) => m.id),
-    ["old", "recent"]
+    ["old", "recent"],
   );
-  late.resolve(
-    page(
-      [message("recent", "a", "peer", "10", "Updated from server")],
-      "21",
-      "older-page"
-    )
-  );
+  late.resolve(page([message("recent", "a", "peer", "10", "Updated from server")], "21", "older-page"));
   await reopening;
   assert.deepEqual(
     hub.snapshot().messages.map((m) => m.id),
-    ["old", "recent"]
+    ["old", "recent"],
   );
   assert.equal(hub.snapshot().messages[1].body, "Updated from server");
-  assert.equal(
-    hub.snapshot().nextMessages,
-    null,
-    "already-loaded history keeps its continuation"
-  );
+  assert.equal(hub.snapshot().nextMessages, null, "already-loaded history keeps its continuation");
 });
 
 test("cached histories are account scoped and a failed revalidation leaves cached content visible", async (t) => {
@@ -678,10 +638,7 @@ test("recall events retrieve canonical notices and authors for inactive cached c
   };
   const hub = session(t, {
     threads: async () => page([{ id: "peer", unreadCount: 0, lastMessage: { id: "recent", text: "You recalled a message", createdAt: "10", type: 10000 } }]),
-    messages: async (_account, thread) =>
-      refresh
-        ? late.promise
-        : page(thread === "peer" ? [message("recent")] : []),
+    messages: async (_account, thread) => (refresh ? late.promise : page(thread === "peer" ? [message("recent")] : [])),
     message: async () => {
       reads++;
       return recalled;
@@ -694,17 +651,13 @@ test("recall events retrieve canonical notices and authors for inactive cached c
       kind: "message.recalled",
       data: { messageId: "recent", replacementText: "Stale event notice" },
     },
-    "a"
+    "a",
   );
   refresh = true;
   const reopening = hub.select("peer");
   assert.equal(reads, 1);
   assert.deepEqual(hub.snapshot().messages[0], recalled);
-  assert.equal(
-    hub.snapshot().threads.find((thread) => thread.id === "peer").lastMessage
-      .text,
-    "You recalled a message"
-  );
+  assert.equal(hub.snapshot().threads.find((thread) => thread.id === "peer").lastMessage.text, "You recalled a message");
   late.resolve(page([recalled]));
   await reopening;
 });
@@ -713,27 +666,19 @@ test("revalidation removes missing current-page messages and retains only new in
   let refreshed = false;
   const late = deferred();
   const hub = session(t, {
-    messages: async (_account, thread) =>
-      thread !== "peer"
-        ? page([])
-        : refreshed
-        ? late.promise
-        : page([message("deleted")]),
+    messages: async (_account, thread) => (thread !== "peer" ? page([]) : refreshed ? late.promise : page([message("deleted")])),
     message: async () => message("new"),
   });
   await hub.activate("a");
   await hub.select("other");
   refreshed = true;
   const reopening = hub.select("peer");
-  await hub.consume(
-    { kind: "message.committed", data: { messageId: "new" } },
-    "a"
-  );
+  await hub.consume({ kind: "message.committed", data: { messageId: "new" } }, "a");
   late.resolve(page([]));
   await reopening;
   assert.deepEqual(
     hub.snapshot().messages.map((m) => m.id),
-    ["new"]
+    ["new"],
   );
 });
 
@@ -744,25 +689,18 @@ test("history sorts decimal timestamps numerically and continues using the opaqu
       seen.push(options.cursor);
       return options.cursor
         ? page([message("old", "a", "peer", "2")])
-        : page(
-            [
-              message("new", "a", "peer", "100"),
-              message("middle", "a", "peer", "9"),
-            ],
-            "20",
-            "opaque"
-          );
+        : page([message("new", "a", "peer", "100"), message("middle", "a", "peer", "9")], "20", "opaque");
     },
   });
   await hub.activate("a");
   assert.deepEqual(
     hub.snapshot().messages.map((m) => m.id),
-    ["middle", "new"]
+    ["middle", "new"],
   );
   await hub.older();
   assert.deepEqual(
     hub.snapshot().messages.map((m) => m.id),
-    ["old", "middle", "new"]
+    ["old", "middle", "new"],
   );
   assert.deepEqual(seen, [undefined, "opaque"]);
 });
@@ -770,15 +708,13 @@ test("history sorts decimal timestamps numerically and continues using the opaqu
 test("inventories follow every page and remove tombstones", async (t) => {
   const hub = session(t, {
     contacts: async (_a, options) =>
-      options.cursor
-        ? page([{ id: "gone", deleted: true, version: "2" }, { id: "second" }])
-        : page([{ id: "first" }, { id: "gone" }], "20", "page2"),
+      options.cursor ? page([{ id: "gone", deleted: true, version: "2" }, { id: "second" }]) : page([{ id: "first" }, { id: "gone" }], "20", "page2"),
   });
   await hub.activate("a");
   await eventually(() => hub.snapshot().contacts.length === 2);
   assert.deepEqual(
     hub.snapshot().contacts.map((c) => c.id),
-    ["first", "second"]
+    ["first", "second"],
   );
 });
 
@@ -787,10 +723,8 @@ test("late account activation and account-list responses cannot overwrite anothe
     oldAccounts = deferred();
   let accountCalls = 0;
   const hub = session(t, {
-    threads: async (a) =>
-      a === "a" ? late.promise : page([{ id: "b-peer", accountId: "b" }], "90"),
-    accounts: async () =>
-      ++accountCalls === 1 ? oldAccounts.promise : { items: [{ id: "b" }] },
+    threads: async (a) => (a === "a" ? late.promise : page([{ id: "b-peer", accountId: "b" }], "90")),
+    accounts: async () => (++accountCalls === 1 ? oldAccounts.promise : { items: [{ id: "b" }] }),
   });
   const first = hub.activate("a");
   const listing = hub.accounts();
@@ -803,11 +737,11 @@ test("late account activation and account-list responses cannot overwrite anothe
   assert.equal(hub.snapshot().account, "b");
   assert.deepEqual(
     hub.snapshot().threads.map((x) => x.id),
-    ["b-peer"]
+    ["b-peer"],
   );
   assert.deepEqual(
     hub.snapshot().accounts.map((x) => x.id),
-    ["b"]
+    ["b"],
   );
   assert.equal(hub.cursor, "90");
 });
@@ -815,10 +749,7 @@ test("late account activation and account-list responses cannot overwrite anothe
 test("late thread responses cannot replace the selected conversation", async (t) => {
   const late = deferred();
   const hub = session(t, {
-    messages: async (_a, thread) =>
-      thread === "late"
-        ? late.promise
-        : page([message("current", "a", thread)]),
+    messages: async (_a, thread) => (thread === "late" ? late.promise : page([message("current", "a", thread)])),
   });
   await hub.activate("a");
   const selecting = hub.select("late");
@@ -828,21 +759,16 @@ test("late thread responses cannot replace the selected conversation", async (t)
   assert.equal(hub.snapshot().selected, "current");
   assert.deepEqual(
     hub.snapshot().messages.map((m) => m.id),
-    ["current"]
+    ["current"],
   );
 });
 
 test("committed events fetch content regardless of origin or sync event order", async (t) => {
   const bodies = new Map(
-    [
-      "incoming/live",
-      "outgoing/live",
-      "outgoing/local_send",
-      "outgoing/catchup",
-    ].map((kind, i) => [
+    ["incoming/live", "outgoing/live", "outgoing/local_send", "outgoing/catchup"].map((kind, i) => [
       String(i),
       { ...message(String(i)), direction: kind.split("/")[0] },
-    ])
+    ]),
   );
   const fetched = [];
   const hub = session(t, {
@@ -860,7 +786,7 @@ test("committed events fetch content regardless of origin or sync event order", 
         data: { messageId: id, direction: m.direction, origin: "live" },
         createdAt: "1",
       },
-      "a"
+      "a",
     );
   await hub.consume(
     {
@@ -869,7 +795,7 @@ test("committed events fetch content regardless of origin or sync event order", 
       data: { messageId: "diagnostic" },
       createdAt: "1",
     },
-    "a"
+    "a",
   );
   assert.equal(hub.snapshot().messages.length, 4);
   assert.deepEqual(fetched, ["0", "1", "2", "3"]);
@@ -891,7 +817,7 @@ test("events received during a history snapshot survive its late response", asyn
       data: { messageId: "7" },
       createdAt: "20",
     },
-    "a"
+    "a",
   );
   late.resolve(page([message("7", "a", "peer", "20", "stale"), message("6")]));
   await selecting;
@@ -919,7 +845,7 @@ test("fast send events before the admission response reconcile without duplicate
       data: { id: "send1" },
       createdAt: "1",
     },
-    "a"
+    "a",
   );
   await hub.consume(
     {
@@ -928,7 +854,7 @@ test("fast send events before the admission response reconcile without duplicate
       data: { messageId: "8" },
       createdAt: "1",
     },
-    "a"
+    "a",
   );
   admission.resolve(receipt());
   await sending;
@@ -936,7 +862,7 @@ test("fast send events before the admission response reconcile without duplicate
   assert.equal(hub.snapshot().sends.length, 0);
   assert.deepEqual(
     hub.snapshot().messages.map((m) => m.id),
-    ["8"]
+    ["8"],
   );
 });
 
@@ -967,9 +893,15 @@ test("queued sends cancel using their existing intent without resubmission", asy
   const cancellations = [];
   let submissions = 0;
   const hub = session(t, {
-    sendText: async () => { submissions++; return receipt(); },
+    sendText: async () => {
+      submissions++;
+      return receipt();
+    },
     send: async () => receipt(),
-    cancelSend: async (...args) => { cancellations.push(args); return receipt("cancelled"); },
+    cancelSend: async (...args) => {
+      cancellations.push(args);
+      return receipt("cancelled");
+    },
   });
   await hub.activate("a");
   await hub.send("Cancel this");
@@ -991,7 +923,10 @@ test("cancellation losing a race to acceptance does not report cancellation", as
   const hub = session(t, {
     sendText: async () => receipt(),
     send: async () => receipt(),
-    cancelSend: async () => { cancellations++; return receipt("accepted"); },
+    cancelSend: async () => {
+      cancellations++;
+      return receipt("accepted");
+    },
   });
   await hub.activate("a");
   await hub.send("Already accepted");
@@ -1033,11 +968,18 @@ for (const stale of ["queued", "error"]) {
 }
 
 test("a lost cancellation response remains uncertain and recovers by reading the same intent", async (t) => {
-  let cancelled = false, submissions = 0;
+  let cancelled = false,
+    submissions = 0;
   const hub = session(t, {
-    sendText: async () => { submissions++; return receipt(); },
+    sendText: async () => {
+      submissions++;
+      return receipt();
+    },
     send: async () => receipt(cancelled ? "cancelled" : "queued"),
-    cancelSend: async () => { cancelled = true; throw new Error("lost cancel response"); },
+    cancelSend: async () => {
+      cancelled = true;
+      throw new Error("lost cancel response");
+    },
   });
   await hub.activate("a");
   await hub.send("Cancel this");
@@ -1052,12 +994,23 @@ test("a lost cancellation response remains uncertain and recovers by reading the
 });
 
 test("dismissed uncertain sends stay hidden after reload while their original receipts recover", async (t) => {
-  const saved = new Map(), lookedUp = [];
-  let submissions = 0, cancellations = 0;
+  const saved = new Map(),
+    lookedUp = [];
+  let submissions = 0,
+    cancellations = 0;
   const api = client({
-    sendText: async () => { submissions++; throw new Error("lost send response"); },
-    sendByKey: async (account, key) => { lookedUp.push([account, key]); return receipt("needs_review"); },
-    cancelSend: async () => { cancellations++; throw new Error("must not cancel unknown send"); },
+    sendText: async () => {
+      submissions++;
+      throw new Error("lost send response");
+    },
+    sendByKey: async (account, key) => {
+      lookedUp.push([account, key]);
+      return receipt("needs_review");
+    },
+    cancelSend: async () => {
+      cancellations++;
+      throw new Error("must not cancel unknown send");
+    },
   });
   const storage = {
     read: (account) => structuredClone(saved.get(account) ?? []),
@@ -1117,10 +1070,12 @@ test("quoted sends retain exact references and their preview across an uncertain
   assert.equal(await hub.send("A reply", target), true);
   const pending = hub.snapshot().sends[0];
   assert.deepEqual(calls[0].slice(0, 3), ["a", "peer", "A reply"]);
-  assert.deepEqual(calls[0][4], { quote: {
-    messageId: target.id,
-    serverId: target.serverId,
-  } });
+  assert.deepEqual(calls[0][4], {
+    quote: {
+      messageId: target.id,
+      serverId: target.serverId,
+    },
+  });
   assert.deepEqual(pending.quote, calls[0][4].quote);
   assert.equal(pending.quotePreview.text, "target");
   await hub.checkSend(pending.key);
@@ -1129,12 +1084,13 @@ test("quoted sends retain exact references and their preview across an uncertain
 });
 
 test("forwarded pending reply previews exclude nested messages from the source body", async (t) => {
-  const target = { ...message("forwarded"), serverId: "99", type: 49, appMessageType: 19,
-    body: "[Chat History] Summary\nAlice: Nested private text" };
+  const target = { ...message("forwarded"), serverId: "99", type: 49, appMessageType: 19, body: "[Chat History] Summary\nAlice: Nested private text" };
   const hub = session(t, {
     capabilities: async () => ({ quotedTextSend: true }),
     messages: async () => page([target]),
-    sendText: async () => { throw new Error("lost response"); },
+    sendText: async () => {
+      throw new Error("lost response");
+    },
   });
   await hub.activate("a");
   await eventually(() => hub.snapshot().capabilities.quotedTextSend === true);
@@ -1157,11 +1113,7 @@ test("quoted send rejects foreign, recalled and changed targets instead of silen
   await hub.activate("a");
   await eventually(() => hub.snapshot().capabilities.quotedTextSend === true);
   const target = { ...current };
-  for (const change of [
-    { accountId: "b" },
-    { threadId: "another" },
-    { serverId: "100" },
-  ])
+  for (const change of [{ accountId: "b" }, { threadId: "another" }, { serverId: "100" }])
     assert.equal(await hub.send("Reply", { ...target, ...change }), false);
   current = { ...current, recall: { observedAt: "now" } };
   await hub.select("peer");
@@ -1190,31 +1142,41 @@ test("definitive quote admission errors preserve the draft without an uncertain 
 });
 
 test("quoted inline mention receipts persist before submission and recover with the original key and identities", async (t) => {
-  const saved = new Map(), posts = [], lookups = [];
-  const text = "Hi @Jin\u2005!", tokens = [{ userId: "wxid_jin", label: "Jin", start: 3, end: 8 }];
+  const saved = new Map(),
+    posts = [],
+    lookups = [];
+  const text = "Hi @Jin\u2005!",
+    tokens = [{ userId: "wxid_jin", label: "Jin", start: 3, end: 8 }];
   const target = { ...message("target", "a", "room@chatroom"), serverId: "99" };
   const quote = { messageId: target.id, serverId: target.serverId };
   const mentions = { userIds: ["wxid_jin"], positions: [{ start: 3, end: 8, index: 0 }] };
-  const storage = { read: account => structuredClone(saved.get(account) ?? []), write: (account, sends) => saved.set(account, structuredClone(sends)) };
+  const storage = { read: (account) => structuredClone(saved.get(account) ?? []), write: (account, sends) => saved.set(account, structuredClone(sends)) };
   const api = client({
     capabilities: async () => ({ inlineTextMentions: true, quotedTextSend: true }),
     messages: async () => page([target]),
     sendText: async (...args) => {
       assert.deepEqual(saved.get("a")[0].quote, quote, "save the quote identity before POST");
       assert.deepEqual(saved.get("a")[0].mentions, mentions, "save the identity and key before POST");
-      posts.push(args); throw new Error("lost response");
+      posts.push(args);
+      throw new Error("lost response");
     },
-    sendByKey: async (account, key) => { lookups.push([account, key]); return receipt("needs_review", { destination: "room@chatroom" }); },
+    sendByKey: async (account, key) => {
+      lookups.push([account, key]);
+      return receipt("needs_review", { destination: "room@chatroom" });
+    },
   });
-  const first = new HubSession(api, storage); t.after(() => first.close());
-  await first.activate("a"); await first.select("room@chatroom");
+  const first = new HubSession(api, storage);
+  t.after(() => first.close());
+  await first.activate("a");
+  await first.select("room@chatroom");
   await eventually(() => first.snapshot().capabilities.inlineTextMentions === true);
   assert.equal(await first.send(text, target, tokens), true);
   const pending = first.snapshot().sends[0];
   assert.deepEqual(posts[0].slice(0, 3), ["a", "room@chatroom", text]);
   assert.deepEqual(posts[0][4], { quote, mentions });
   first.close();
-  const reopened = new HubSession(api, storage); t.after(() => reopened.close());
+  const reopened = new HubSession(api, storage);
+  t.after(() => reopened.close());
   await reopened.activate("a");
   await eventually(() => reopened.snapshot().sends[0]?.intent?.state === "needs_review");
   assert.deepEqual(reopened.snapshot().sends[0].quote, quote);
@@ -1224,12 +1186,23 @@ test("quoted inline mention receipts persist before submission and recover with 
 });
 
 test("mentions reject unsupported hubs, direct chats and changed text before sending", async (t) => {
-  let posts = 0, capability = false;
-  const hub = session(t, { capabilities: async () => ({ inlineTextMentions: capability, quotedTextSend: true }), sendText: async () => { posts++; return receipt(); } });
-  const text = "@Jin\u2005", tokens = [{ userId: "jin", label: "Jin", start: 0, end: 5 }];
-  await hub.activate("a"); await hub.select("room@chatroom");
+  let posts = 0,
+    capability = false;
+  const hub = session(t, {
+    capabilities: async () => ({ inlineTextMentions: capability, quotedTextSend: true }),
+    sendText: async () => {
+      posts++;
+      return receipt();
+    },
+  });
+  const text = "@Jin\u2005",
+    tokens = [{ userId: "jin", label: "Jin", start: 0, end: 5 }];
+  await hub.activate("a");
+  await hub.select("room@chatroom");
   assert.equal(await hub.send(text, undefined, tokens), false);
-  capability = true; await hub.activate("b"); await hub.activate("a");
+  capability = true;
+  await hub.activate("b");
+  await hub.activate("a");
   await eventually(() => hub.snapshot().capabilities.inlineTextMentions === true);
   assert.equal(await hub.send("changed", undefined, tokens), false);
   await hub.select("peer");
@@ -1240,8 +1213,15 @@ test("mentions reject unsupported hubs, direct chats and changed text before sen
 
 test("definitive mention admission rejection returns the draft and removes the pending receipt", async (t) => {
   let posts = 0;
-  const hub = session(t, { capabilities: async () => ({ inlineTextMentions: true }), sendText: async () => { posts++; throw new NativeApiError(409, "mention_member_unavailable", false); } });
-  await hub.activate("a"); await hub.select("room@chatroom");
+  const hub = session(t, {
+    capabilities: async () => ({ inlineTextMentions: true }),
+    sendText: async () => {
+      posts++;
+      throw new NativeApiError(409, "mention_member_unavailable", false);
+    },
+  });
+  await hub.activate("a");
+  await hub.select("room@chatroom");
   await eventually(() => hub.snapshot().capabilities.inlineTextMentions === true);
   assert.equal(await hub.send("@Jin\u2005", undefined, [{ userId: "jin", label: "Jin", start: 0, end: 5 }]), false);
   assert.equal(posts, 1);
@@ -1250,15 +1230,22 @@ test("definitive mention admission rejection returns the draft and removes the p
 });
 
 test("Everyone honors new group permissions and ordinary member mentions remain available", async (t) => {
-  let permission, posts = 0;
-  const room = "room@chatroom", text = "Hi @all\u2005!", tokens = [{ userId: null, label: "all", start: 3, end: 8 }];
+  let permission,
+    posts = 0;
+  const room = "room@chatroom",
+    text = "Hi @all\u2005!",
+    tokens = [{ userId: null, label: "all", start: 3, end: 8 }];
   const hub = session(t, {
     capabilities: async () => ({ inlineTextMentions: true }),
     group: async () => ({ id: room, roomId: room, ownerId: "me", isInGroup: true, canMentionAll: permission }),
-    sendText: async () => { posts++; return receipt("needs_review", { destination: room }); },
+    sendText: async () => {
+      posts++;
+      return receipt("needs_review", { destination: room });
+    },
     send: async () => receipt("needs_review", { destination: room }),
   });
-  await hub.activate("a"); await hub.select(room);
+  await hub.activate("a");
+  await hub.select(room);
   await eventually(() => hub.snapshot().capabilities.inlineTextMentions === true);
   for (const value of [null, false]) {
     permission = value;
@@ -1269,38 +1256,53 @@ test("Everyone honors new group permissions and ordinary member mentions remain 
   assert.equal(posts, 0, "an owner ID never substitutes for a positive permission");
   assert.equal(await hub.send("Hi @Jin\u2005!", undefined, [{ userId: "wxid_jin", label: "Jin", start: 3, end: 8 }]), true);
   assert.equal(posts, 1, "ordinary mentions do not need Everyone permission");
-  permission = true; await hub.refresh();
+  permission = true;
+  await hub.refresh();
   assert.equal(await hub.send(text, undefined, tokens), true);
   assert.equal(posts, 2);
 });
 
 test("legacy servers can still send Everyone, while explicit unknown permission fails closed across accounts", async (t) => {
-  const room = "room@chatroom", text = "@all\u2005 old server", tokens = [{ userId: null, label: "all", start: 0, end: 5 }];
+  const room = "room@chatroom",
+    text = "@all\u2005 old server",
+    tokens = [{ userId: null, label: "all", start: 0, end: 5 }];
   let posts = 0;
   const hub = session(t, {
     capabilities: async () => ({ inlineTextMentions: true }),
-    group: async account => ({ id: room, roomId: room, isInGroup: true, ...(account === "a" ? { canMentionAll: null } : {}) }),
-    sendText: async account => { posts++; return receipt("needs_review", { accountId: account, destination: room }); },
-    send: async account => receipt("needs_review", { accountId: account, destination: room }),
+    group: async (account) => ({ id: room, roomId: room, isInGroup: true, ...(account === "a" ? { canMentionAll: null } : {}) }),
+    sendText: async (account) => {
+      posts++;
+      return receipt("needs_review", { accountId: account, destination: room });
+    },
+    send: async (account) => receipt("needs_review", { accountId: account, destination: room }),
   });
-  await hub.activate("a"); await hub.select(room);
+  await hub.activate("a");
+  await hub.select(room);
   assert.equal(await hub.send(text, undefined, tokens), false);
-  await hub.activate("b"); await hub.select(room);
+  await hub.activate("b");
+  await hub.select(room);
   await eventually(() => hub.snapshot().capabilities.inlineTextMentions === true);
   assert.equal(await hub.send(text, undefined, tokens), true);
   assert.equal(posts, 1);
-  await hub.activate("a"); await hub.select(room);
+  await hub.activate("a");
+  await hub.select(room);
   assert.equal(await hub.send(text, undefined, tokens), false);
   assert.equal(posts, 1, "a legacy response from another account cannot erase an explicit unknown");
 });
 
 test("permission refresh blocks temporarily and an actual legacy response restores its existing behavior", async (t) => {
-  const updated = deferred(), room = "room@chatroom";
-  let refresh = false, reads = 0;
+  const updated = deferred(),
+    room = "room@chatroom";
+  let refresh = false,
+    reads = 0;
   const hub = session(t, {
-    group: async () => { reads++; return refresh ? updated.promise : { id: room, roomId: room, isInGroup: true, canMentionAll: true }; },
+    group: async () => {
+      reads++;
+      return refresh ? updated.promise : { id: room, roomId: room, isInGroup: true, canMentionAll: true };
+    },
   });
-  await hub.activate("a"); await hub.select(room);
+  await hub.activate("a");
+  await hub.select(room);
   refresh = true;
   const reading = hub.refresh();
   assert.equal(hub.snapshot().selectedGroup.canMentionAll, null);
@@ -1314,75 +1316,110 @@ for (const [kind, data] of [
   ["group.updated", { groupId: "room@chatroom" }],
   ["group.updated", { threadId: "room@chatroom" }],
   ["contacts.updated", { origin: "contact_sync" }],
-]) test(`${kind} immediately invalidates Everyone before refreshed group info arrives`, async (t) => {
-  const update = deferred(), room = "room@chatroom";
-  let changed = false, reads = 0, posts = 0;
-  const hub = session(t, {
-    capabilities: async () => ({ inlineTextMentions: true }),
-    group: async () => { reads++; return changed ? update.promise : { id: room, roomId: room, isInGroup: true, canMentionAll: true }; },
-    sendText: async () => { posts++; return receipt(); },
+])
+  test(`${kind} immediately invalidates Everyone before refreshed group info arrives`, async (t) => {
+    const update = deferred(),
+      room = "room@chatroom";
+    let changed = false,
+      reads = 0,
+      posts = 0;
+    const hub = session(t, {
+      capabilities: async () => ({ inlineTextMentions: true }),
+      group: async () => {
+        reads++;
+        return changed ? update.promise : { id: room, roomId: room, isInGroup: true, canMentionAll: true };
+      },
+      sendText: async () => {
+        posts++;
+        return receipt();
+      },
+    });
+    await hub.activate("a");
+    await hub.select(room);
+    assert.equal(hub.snapshot().selectedGroup.canMentionAll, true);
+    changed = true;
+    const event = hub.consume({ kind, data, cursor: "21" }, "a");
+    assert.equal(hub.snapshot().selectedGroup.canMentionAll, null, "invalidate before coalescing or HTTP reads");
+    assert.equal(await hub.send("@all\u2005 Keep this draft", undefined, [{ userId: null, label: "all", start: 0, end: 5 }]), false);
+    assert.equal(posts, 0);
+    await eventually(() => reads >= 2);
+    update.resolve({ id: room, roomId: room, isInGroup: true, canMentionAll: false });
+    await event;
+    await eventually(() => hub.snapshot().selectedGroup?.canMentionAll === false);
+    assert.equal(hub.snapshot().selectedGroup.canMentionAll, false);
+    assert.equal(hub.snapshot().selectedGroup.isInGroup, true);
   });
-  await hub.activate("a"); await hub.select(room);
-  assert.equal(hub.snapshot().selectedGroup.canMentionAll, true);
-  changed = true;
-  const event = hub.consume({ kind, data, cursor: "21" }, "a");
-  assert.equal(hub.snapshot().selectedGroup.canMentionAll, null, "invalidate before coalescing or HTTP reads");
-  assert.equal(await hub.send("@all\u2005 Keep this draft", undefined, [{ userId: null, label: "all", start: 0, end: 5 }]), false);
-  assert.equal(posts, 0);
-  await eventually(() => reads >= 2);
-  update.resolve({ id: room, roomId: room, isInGroup: true, canMentionAll: false });
-  await event;
-  await eventually(() => hub.snapshot().selectedGroup?.canMentionAll === false);
-  assert.equal(hub.snapshot().selectedGroup.canMentionAll, false);
-  assert.equal(hub.snapshot().selectedGroup.isInGroup, true);
-});
 
 test("a late group response cannot regrant Everyone after a newer role result", async (t) => {
-  const old = deferred(), fresh = deferred(), room = "room@chatroom";
+  const old = deferred(),
+    fresh = deferred(),
+    room = "room@chatroom";
   let reads = 0;
-  const group = permission => ({ id: room, roomId: room, isInGroup: true, canMentionAll: permission });
+  const group = (permission) => ({ id: room, roomId: room, isInGroup: true, canMentionAll: permission });
   const hub = session(t, {
     group: async () => (++reads === 1 ? group(true) : reads === 2 ? old.promise : fresh.promise),
   });
-  await hub.activate("a"); await hub.select(room);
-  const first = hub.refresh(); await eventually(() => reads === 2);
-  const second = hub.refresh(); await eventually(() => reads === 3);
-  fresh.resolve(group(false)); await second;
+  await hub.activate("a");
+  await hub.select(room);
+  const first = hub.refresh();
+  await eventually(() => reads === 2);
+  const second = hub.refresh();
+  await eventually(() => reads === 3);
+  fresh.resolve(group(false));
+  await second;
   assert.equal(hub.snapshot().selectedGroup.canMentionAll, false);
-  old.resolve(group(true)); await first;
+  old.resolve(group(true));
+  await first;
   assert.equal(hub.snapshot().selectedGroup.canMentionAll, false);
 });
 
 test("reopening cached group history and switching accounts never reuse an Everyone grant", async (t) => {
-  const next = deferred(), room = "room@chatroom";
-  let defer = false, posts = 0;
+  const next = deferred(),
+    room = "room@chatroom";
+  let defer = false,
+    posts = 0;
   const hub = session(t, {
     capabilities: async () => ({ inlineTextMentions: true }),
-    group: async () => defer ? next.promise : { id: room, roomId: room, isInGroup: true, canMentionAll: true },
-    sendText: async () => { posts++; return receipt(); },
+    group: async () => (defer ? next.promise : { id: room, roomId: room, isInGroup: true, canMentionAll: true }),
+    sendText: async () => {
+      posts++;
+      return receipt();
+    },
   });
-  await hub.activate("a"); await hub.select(room);
+  await hub.activate("a");
+  await hub.select(room);
   assert.equal(hub.snapshot().selectedGroup.canMentionAll, true);
-  await hub.select("peer"); defer = true;
+  await hub.select("peer");
+  defer = true;
   await hub.select(room);
   assert.equal(hub.snapshot().selectedGroup.canMentionAll, null);
   assert.equal(await hub.send("@all\u2005 draft", undefined, [{ userId: null, label: "all", start: 0, end: 5 }]), false);
-  await hub.activate("b"); await hub.select(room);
+  await hub.activate("b");
+  await hub.select(room);
   next.resolve({ id: room, roomId: room, isInGroup: true, canMentionAll: false });
   await eventually(() => hub.snapshot().selectedGroup?.canMentionAll === false);
   assert.equal(posts, 0);
 });
 
-for (const [status, code] of [[403, "mention_all_forbidden"], [409, "mention_all_permission_unavailable"]])
+for (const [status, code] of [
+  [403, "mention_all_forbidden"],
+  [409, "mention_all_permission_unavailable"],
+])
   test(`${code} is a definitive admission rejection and keeps the draft reusable without a receipt or retry`, async (t) => {
-    const room = "room@chatroom", text = "Keep @all\u2005 this", tokens = [{ userId: null, label: "all", start: 5, end: 10 }];
+    const room = "room@chatroom",
+      text = "Keep @all\u2005 this",
+      tokens = [{ userId: null, label: "all", start: 5, end: 10 }];
     let posts = 0;
     const hub = session(t, {
       capabilities: async () => ({ inlineTextMentions: true }),
       group: async () => ({ id: room, roomId: room, isInGroup: true, canMentionAll: true }),
-      sendText: async () => { posts++; throw new NativeApiError(status, code, false); },
+      sendText: async () => {
+        posts++;
+        throw new NativeApiError(status, code, false);
+      },
     });
-    await hub.activate("a"); await hub.select(room);
+    await hub.activate("a");
+    await hub.select(room);
     assert.equal(await hub.send(text, undefined, tokens), false);
     assert.equal(hub.snapshot().sends.length, 0);
     assert.equal(hub.snapshot().selectedGroup.canMentionAll, null);
@@ -1397,9 +1434,13 @@ test("a late Everyone rejection does not invalidate another conversation’s per
   const hub = session(t, {
     capabilities: async () => ({ inlineTextMentions: true }),
     group: async (_account, room) => ({ id: room, roomId: room, isInGroup: true, canMentionAll: true }),
-    sendText: async () => { await response.promise; throw new NativeApiError(403, "mention_all_forbidden", false); },
+    sendText: async () => {
+      await response.promise;
+      throw new NativeApiError(403, "mention_all_forbidden", false);
+    },
   });
-  await hub.activate("a"); await hub.select("room@chatroom");
+  await hub.activate("a");
+  await hub.select("room@chatroom");
   const sending = hub.send("@all\u2005 draft", undefined, [{ userId: null, label: "all", start: 0, end: 5 }]);
   await hub.select("other@chatroom");
   response.resolve();
@@ -1421,9 +1462,7 @@ test("switching accounts during a send retains its receipt only for the original
   await sending;
   assert.equal(hub.snapshot().sends.length, 0);
   await hub.activate("a");
-  await eventually(
-    () => hub.snapshot().sends[0]?.intent?.state === "needs_review"
-  );
+  await eventually(() => hub.snapshot().sends[0]?.intent?.state === "needs_review");
   assert.equal(hub.snapshot().sends[0].text, "for a");
 });
 
@@ -1432,9 +1471,7 @@ test("a quiet stream stays connecting until a real frame arrives", async (t) => 
   const hub = session(t, {
     async *watch(_a, _after, signal, options) {
       activity = options.onActivity;
-      await new Promise((done) =>
-        signal.addEventListener("abort", done, { once: true })
-      );
+      await new Promise((done) => signal.addEventListener("abort", done, { once: true }));
     },
   });
   await hub.activate("a");
@@ -1450,20 +1487,19 @@ test("expired event cursors rebuild the snapshot and reconnect from its boundary
     threads: async () => page([{ id: "peer" }], ++views === 1 ? "20" : "50"),
     async *watch(_a, after, signal) {
       starts.push(after);
-      if (starts.length === 1)
-        throw new NativeApiError(410, "event_cursor_expired");
-      await new Promise((done) =>
-        signal.addEventListener("abort", done, { once: true })
-      );
+      if (starts.length === 1) throw new NativeApiError(410, "event_cursor_expired");
+      await new Promise((done) => signal.addEventListener("abort", done, { once: true }));
     },
   });
-  const gaps=[];
-  hub.onEventGap(account=>gaps.push(account));
-  hub.onEventGap(()=>{throw Error("observer failure");});
+  const gaps = [];
+  hub.onEventGap((account) => gaps.push(account));
+  hub.onEventGap(() => {
+    throw Error("observer failure");
+  });
   await hub.activate("a");
   await new Promise((done) => setTimeout(done, 1700));
   assert.deepEqual(starts, ["20", "50"]);
-  assert.deepEqual(gaps,["a"]);
+  assert.deepEqual(gaps, ["a"]);
   assert.equal(hub.snapshot().selected, "peer");
 });
 
@@ -1489,7 +1525,7 @@ test("group.updated refreshes membership and a confirmed leave blocks new sends"
       data: { groupId: room },
       cursor: "21",
     },
-    "a"
+    "a",
   );
   assert.equal(hub.snapshot().selectedGroup.isInGroup, false);
   await hub.send("After leaving");
@@ -1529,8 +1565,7 @@ test("chat content does not wait for contacts or group details", async (t) => {
   const contacts = deferred(),
     group = deferred();
   const hub = session(t, {
-    threads: async () =>
-      page([{ id: "room@chatroom", unreadCount: 0, readStateVersion: "1" }]),
+    threads: async () => page([{ id: "room@chatroom", unreadCount: 0, readStateVersion: "1" }]),
     contacts: async () => contacts.promise,
     group: async () => group.promise,
     messages: async () => page([message("ready", "a", "room@chatroom")]),
@@ -1571,18 +1606,9 @@ test("SSE message activity reloads server order while read and avatar events sta
   await eventually(() => contacts === 1);
   const before = { lists, contacts };
   targets.length = 0;
-  await hub.consume(
-    { kind: "message.committed", data: { messageId: "new", threadId: "peer" } },
-    "a"
-  );
-  await hub.consume(
-    { kind: "thread.read-state", data: { threadId: "peer" } },
-    "a"
-  );
-  await hub.consume(
-    { kind: "metadata.changed", data: { kind: "avatar" } },
-    "a"
-  );
+  await hub.consume({ kind: "message.committed", data: { messageId: "new", threadId: "peer" } }, "a");
+  await hub.consume({ kind: "thread.read-state", data: { threadId: "peer" } }, "a");
+  await hub.consume({ kind: "metadata.changed", data: { kind: "avatar" } }, "a");
   assert.deepEqual({ lists, contacts }, { ...before, lists: before.lists + 1 });
   assert.deepEqual(targets, ["peer"]);
   assert.equal(hub.snapshot().threads[0].unreadCount, 0);
@@ -1600,9 +1626,7 @@ test("continuous SSE lets a read cached chat reopen without another history requ
     },
     async *watch(_a, _cursor, signal, options) {
       options.onActivity();
-      await new Promise((done) =>
-        signal.addEventListener("abort", done, { once: true })
-      );
+      await new Promise((done) => signal.addEventListener("abort", done, { once: true }));
     },
   });
   await hub.activate("a");
@@ -1614,18 +1638,29 @@ test("continuous SSE lets a read cached chat reopen without another history requ
 });
 
 test("a contact sync burst refreshes thread preferences in one catalog pass", async (t) => {
-  let lists = 0, contacts = 0, details = 0, muted = false;
+  let lists = 0,
+    contacts = 0,
+    details = 0,
+    muted = false;
   const hub = session(t, {
-    threads: async () => { lists++; return page([{ id: "peer", muted, unreadCount: 0, readStateVersion: "1" }]); },
-    thread: async () => { details++; return { id: "peer", muted, unreadCount: 0, readStateVersion: "1" }; },
-    contacts: async () => { contacts++; return page([]); },
+    threads: async () => {
+      lists++;
+      return page([{ id: "peer", muted, unreadCount: 0, readStateVersion: "1" }]);
+    },
+    thread: async () => {
+      details++;
+      return { id: "peer", muted, unreadCount: 0, readStateVersion: "1" };
+    },
+    contacts: async () => {
+      contacts++;
+      return page([]);
+    },
   });
   await hub.activate("a");
   await eventually(() => contacts === 1);
   const before = { lists, contacts, details };
   muted = true;
-  for (let index = 0; index < 50; index++)
-    await hub.consume({ kind: "contacts.updated", data: { origin: "contact_sync", contactId: "peer" } }, "a");
+  for (let index = 0; index < 50; index++) await hub.consume({ kind: "contacts.updated", data: { origin: "contact_sync", contactId: "peer" } }, "a");
   await eventually(() => hub.snapshot().threads[0].muted === true);
   assert.equal(lists, before.lists + 1);
   assert.equal(contacts, before.contacts + 1);
@@ -1637,8 +1672,7 @@ test("read conflicts fetch a fresh version and reload history before a second ad
   let version = 2,
     unread = 1;
   const hub = session(t, {
-    threads: async () =>
-      page([{ id: "peer", unreadCount: 1, readStateVersion: "stale-list" }]),
+    threads: async () => page([{ id: "peer", unreadCount: 1, readStateVersion: "stale-list" }]),
     thread: async () => {
       calls.push(`thread:${version}`);
       return {
@@ -1662,15 +1696,7 @@ test("read conflicts fetch a fresh version and reload history before a second ad
     },
   });
   await hub.activate("a");
-  assert.deepEqual(calls, [
-    "thread:2",
-    "history:2",
-    "read:2",
-    "thread:3",
-    "history:3",
-    "read:3",
-    "thread:3",
-  ]);
+  assert.deepEqual(calls, ["thread:2", "history:2", "read:2", "thread:3", "history:3", "read:3", "thread:3"]);
   assert.equal(hub.snapshot().threads[0].unreadCount, 0);
   assert.equal(hub.snapshot().messages[0].id, "loaded-3");
 });
@@ -1692,22 +1718,17 @@ test("quote navigation loads intervening history pages until its source is avail
   const hub = session(t, {
     messages: async (_a, _t, options) => {
       cursors.push(options.cursor);
-      if (!options.cursor)
-        return page([message("new", "a", "peer", "30")], "20", "p2");
-      if (options.cursor === "p2")
-        return page([message("middle", "a", "peer", "20")], "20", "p3");
+      if (!options.cursor) return page([message("new", "a", "peer", "30")], "20", "p2");
+      if (options.cursor === "p2") return page([message("middle", "a", "peer", "20")], "20", "p3");
       return page([message("source", "a", "peer", "10")]);
     },
   });
   await hub.activate("a");
-  assert.equal(
-    await hub.revealMessage("source", new AbortController().signal),
-    true
-  );
+  assert.equal(await hub.revealMessage("source", new AbortController().signal), true);
   assert.deepEqual(cursors, [undefined, "p2", "p3"]);
   assert.deepEqual(
     hub.snapshot().messages.map((m) => m.id),
-    ["source", "middle", "new"]
+    ["source", "middle", "new"],
   );
 });
 test("a quote navigation stops on account/chat change and does not follow another chat's cursor", async (t) => {
@@ -1731,7 +1752,7 @@ test("a quote navigation stops on account/chat change and does not follow anothe
   assert.equal(hub.snapshot().selected, "elsewhere");
   assert.equal(
     hub.snapshot().messages.some((m) => m.id === "source"),
-    false
+    false,
   );
 });
 
@@ -1761,39 +1782,14 @@ test("embedded quote display needs only the page; original navigation reads hist
   });
   await hub.activate("a");
   assert.deepEqual(cursors, [undefined]);
-  assert.equal(
-    hub.snapshot().messages[0].quote.embeddedText,
-    "Received excerpt"
-  );
-  assert.equal(
-    (await hub.revealQuote(reply, new AbortController().signal)).id,
-    source.id
-  );
+  assert.equal(hub.snapshot().messages[0].quote.embeddedText, "Received excerpt");
+  assert.equal((await hub.revealQuote(reply, new AbortController().signal)).id, source.id);
   assert.deepEqual(cursors, [undefined, "older"]);
-  assert.equal(
-    (await hub.revealQuote(reply, new AbortController().signal)).id,
-    source.id
-  );
+  assert.equal((await hub.revealQuote(reply, new AbortController().signal)).id, source.id);
   assert.deepEqual(cursors, [undefined, "older"]);
-  assert.equal(
-    hub.snapshot().messages.find((item) => item.id === reply.id).quote
-      .embeddedText,
-    "Received excerpt"
-  );
-  assert.equal(
-    await hub.revealQuote(
-      { ...reply, accountId: "other" },
-      new AbortController().signal
-    ),
-    undefined
-  );
-  assert.equal(
-    await hub.revealQuote(
-      { ...reply, threadId: "other" },
-      new AbortController().signal
-    ),
-    undefined
-  );
+  assert.equal(hub.snapshot().messages.find((item) => item.id === reply.id).quote.embeddedText, "Received excerpt");
+  assert.equal(await hub.revealQuote({ ...reply, accountId: "other" }, new AbortController().signal), undefined);
+  assert.equal(await hub.revealQuote({ ...reply, threadId: "other" }, new AbortController().signal), undefined);
 });
 
 test("quote navigation stops after switching chats", async (t) => {
@@ -1814,11 +1810,7 @@ test("quote navigation stops after switching chats", async (t) => {
         older++;
         return gate.promise;
       }
-      return page(
-        [{ ...reply, accountId: account, threadId: thread }],
-        "20",
-        "older"
-      );
+      return page([{ ...reply, accountId: account, threadId: thread }], "20", "older");
     },
   });
   await hub.activate("a");
@@ -1827,9 +1819,7 @@ test("quote navigation stops after switching chats", async (t) => {
   gate.resolve(page([{ ...message("source"), serverId: "42" }]));
   assert.equal(await finding, undefined);
   assert.equal(older, 1);
-  assert.ok(
-    hub.snapshot().messages.every((item) => item.threadId === "elsewhere")
-  );
+  assert.ok(hub.snapshot().messages.every((item) => item.threadId === "elsewhere"));
 });
 
 test("canonical recalls redact cached excerpts without changing the reply comment", () => {
@@ -1858,24 +1848,14 @@ test("canonical recalls redact cached excerpts without changing the reply commen
     type: 1,
     state: "recalled",
   });
-  assert.equal(
-    mergeMessage(merged, reply).find((item) => item.id === reply.id).quote
-      .state,
-    "recalled"
-  );
+  assert.equal(mergeMessage(merged, reply).find((item) => item.id === reply.id).quote.state, "recalled");
   const foreign = { ...reply, accountId: "other" };
-  assert.equal(
-    mergeMessage([foreign], recalled).find((item) => item.id === foreign.id)
-      .quote.embeddedText,
-    "Recalled excerpt"
-  );
+  assert.equal(mergeMessage([foreign], recalled).find((item) => item.id === foreign.id).quote.embeddedText, "Recalled excerpt");
 });
 
 test("deactivating a profile clears its messages and fences a late chat-open response", async () => {
   const pending = deferred();
-  const session = new HubSession(
-    client({ threads: async () => pending.promise })
-  );
+  const session = new HubSession(client({ threads: async () => pending.promise }));
   const activating = session.activate("a");
   session.deactivate("a");
   pending.resolve(
@@ -1887,7 +1867,7 @@ test("deactivating a profile clears its messages and fences a late chat-open res
         kind: "direct",
         history: {},
       },
-    ])
+    ]),
   );
   await activating;
   assert.equal(session.snapshot().account, null);
@@ -1902,13 +1882,8 @@ test("recall events invalidate preview bytes before a canonical lookup completes
   const session = new HubSession(client({ message: () => late.promise }));
   await session.activate("a");
   const invalidations = [];
-  const stop = session.onMediaInvalidated((account, messageId) =>
-    invalidations.push([account, messageId])
-  );
-  const consuming = session.consume(
-    { kind: "message.recalled", data: { messageId: "photo" } },
-    "a"
-  );
+  const stop = session.onMediaInvalidated((account, messageId) => invalidations.push([account, messageId]));
+  const consuming = session.consume({ kind: "message.recalled", data: { messageId: "photo" } }, "a");
   assert.deepEqual(invalidations, [["a", "photo"]]);
   late.resolve({
     ...message("photo"),
@@ -1917,13 +1892,8 @@ test("recall events invalidate preview bytes before a canonical lookup completes
   });
   await consuming;
   stop();
-  await session.consume(
-    { kind: "message.recalled", data: { messageId: "foreign" } },
-    "b"
-  );
-  assert.ok(
-    invalidations.every(([account, id]) => account === "a" && id === "photo")
-  );
+  await session.consume({ kind: "message.recalled", data: { messageId: "foreign" } }, "b");
+  assert.ok(invalidations.every(([account, id]) => account === "a" && id === "photo"));
   session.close();
 });
 
@@ -1961,20 +1931,26 @@ test("composer acknowledgments stay deduplicated while the updated unread badge 
 });
 
 test("cached history expires after five minutes without renewal by opens, events or older pages", async (t) => {
-  let now = 1000000, reads = 0, current = "first";
-  const hub = session(t, {
-    threads: async () => page([{ id: "peer", unreadCount: 0, lastMessage: { id: "tail" } }]),
-    thread: async (_a, id) => ({ id, unreadCount: 0, lastMessage: { id: id === "peer" ? "tail" : id } }),
-    messages: async (a, id, options) => {
-      reads++;
-      return options.cursor ? page([message("old", a, id, "1")]) : page([message("tail", a, id, "10", current)], "20", "older");
+  let now = 1000000,
+    reads = 0,
+    current = "first";
+  const hub = session(
+    t,
+    {
+      threads: async () => page([{ id: "peer", unreadCount: 0, lastMessage: { id: "tail" } }]),
+      thread: async (_a, id) => ({ id, unreadCount: 0, lastMessage: { id: id === "peer" ? "tail" : id } }),
+      messages: async (a, id, options) => {
+        reads++;
+        return options.cursor ? page([message("old", a, id, "1")]) : page([message("tail", a, id, "10", current)], "20", "older");
+      },
+      message: async () => message("tail", "a", "peer", "10", "event content"),
+      async *watch(_a, _cursor, signal, options) {
+        options.onActivity();
+        await new Promise((done) => signal.addEventListener("abort", done, { once: true }));
+      },
     },
-    message: async () => message("tail", "a", "peer", "10", "event content"),
-    async *watch(_a, _cursor, signal, options) {
-      options.onActivity();
-      await new Promise((done) => signal.addEventListener("abort", done, { once: true }));
-    },
-  }, () => now);
+    () => now,
+  );
   await hub.activate("a");
   now += 4 * 60000;
   await hub.older();
@@ -1992,11 +1968,15 @@ test("cached history expires after five minutes without renewal by opens, events
 });
 
 test("a changed last message reloads history before its TTL expires", async (t) => {
-  let latest = "one", reads = 0;
+  let latest = "one",
+    reads = 0;
   const hub = session(t, {
     threads: async () => page([{ id: "peer", unreadCount: 0, lastMessage: { id: latest } }]),
     thread: async (_a, id) => ({ id, unreadCount: 0, lastMessage: { id: latest } }),
-    messages: async (a, id) => { reads++; return page([message(latest, a, id)]); },
+    messages: async (a, id) => {
+      reads++;
+      return page([message(latest, a, id)]);
+    },
     async *watch(_a, _cursor, signal, options) {
       options.onActivity();
       await new Promise((done) => signal.addEventListener("abort", done, { once: true }));
@@ -2031,15 +2011,27 @@ test("switching chats cancels an obsolete history request without showing its er
 });
 
 test("returning to a healthy stream skips full inventories until the history TTL expires", async (t) => {
-  let now = 1000000, inventories = 0, reads = 0;
-  const hub = session(t, {
-    threads: async () => { inventories++; return page([{ id: "peer", unreadCount: 0, lastMessage: { id: "tail" } }]); },
-    messages: async () => { reads++; return page([message("tail")]); },
-    async *watch(_a, _cursor, signal, options) {
-      options.onActivity();
-      await new Promise((done) => signal.addEventListener("abort", done, { once: true }));
+  let now = 1000000,
+    inventories = 0,
+    reads = 0;
+  const hub = session(
+    t,
+    {
+      threads: async () => {
+        inventories++;
+        return page([{ id: "peer", unreadCount: 0, lastMessage: { id: "tail" } }]);
+      },
+      messages: async () => {
+        reads++;
+        return page([message("tail")]);
+      },
+      async *watch(_a, _cursor, signal, options) {
+        options.onActivity();
+        await new Promise((done) => signal.addEventListener("abort", done, { once: true }));
+      },
     },
-  }, () => now);
+    () => now,
+  );
   await hub.activate("a");
   await hub.reconcile();
   assert.equal(inventories, 1);
@@ -2090,10 +2082,8 @@ test("message.updated refreshes an expanded forwarded card in place", async (t) 
   };
   let reads = 0;
   const hub = session(t, {
-    threads: async () =>
-      page([{ id: "peer", unreadCount: 0, lastMessage: { id: "bigxml", text: "Chat history", createdAt: "10", type: 49 } }]),
-    messages: async (_account, thread) =>
-      page(thread === "peer" ? [initial] : []),
+    threads: async () => page([{ id: "peer", unreadCount: 0, lastMessage: { id: "bigxml", text: "Chat history", createdAt: "10", type: 49 } }]),
+    messages: async (_account, thread) => page(thread === "peer" ? [initial] : []),
     message: async () => {
       reads++;
       return expanded;
@@ -2101,10 +2091,7 @@ test("message.updated refreshes an expanded forwarded card in place", async (t) 
   });
   await hub.activate("a");
   assert.equal(hub.snapshot().messages[0].appMessageType, 40);
-  await hub.consume(
-    { kind: "message.updated", data: { messageId: "bigxml" } },
-    "a"
-  );
+  await hub.consume({ kind: "message.updated", data: { messageId: "bigxml" } }, "a");
   assert.equal(reads, 1);
   assert.equal(hub.snapshot().messages[0].appMessageType, 19);
   assert.equal(hub.snapshot().messages[0].body, expanded.body);
@@ -2140,17 +2127,26 @@ test("a sent message isn't settled while its conversation's history is loading",
   late.resolve(page([message("m4", "a", "peer", "40")]));
   await opening;
   await hub.loadSent("a", "sent");
-  assert.deepEqual(hub.snapshot().messages.map((item) => item.id), ["m4", "sent"]);
+  assert.deepEqual(
+    hub.snapshot().messages.map((item) => item.id),
+    ["m4", "sent"],
+  );
 });
 test("a sent message joins another conversation's cached history and never replaces a recalled copy", async (t) => {
   let found = message("sent", "a", "peer", "60");
-  const hub = session(t, { messages: async (_account, thread) => page(thread === "peer" ? [message("m4", "a", "peer", "40")] : []), message: async () => found });
+  const hub = session(t, {
+    messages: async (_account, thread) => page(thread === "peer" ? [message("m4", "a", "peer", "40")] : []),
+    message: async () => found,
+  });
   await hub.activate("a");
   await hub.select("peer");
   await hub.select("other");
   await hub.loadSent("a", "sent");
   const reopened = hub.select("peer");
-  assert.ok(hub.snapshot().messages.some((item) => item.id === "sent"), "the cached page shows it at once");
+  assert.ok(
+    hub.snapshot().messages.some((item) => item.id === "sent"),
+    "the cached page shows it at once",
+  );
   await reopened;
   found = { ...message("m4", "a", "peer", "40"), body: "stale" };
   await hub.loadSent("a", "m4");

@@ -12,12 +12,7 @@ import { nativeOutboundDelivery } from "./native-send.ts";
 const name = "wechat_send_contact_card";
 
 function text(value: unknown, label: string, max: number): string {
-  if (
-    typeof value !== "string" ||
-    !value.trim() ||
-    Buffer.byteLength(value) > max ||
-    /[\u0000-\u001f\u007f]/.test(value)
-  ) {
+  if (typeof value !== "string" || !value.trim() || Buffer.byteLength(value) > max || /[\u0000-\u001f\u007f]/.test(value)) {
     throw Error(`Invalid ${label}`);
   }
   return value;
@@ -41,13 +36,7 @@ function thread(value: unknown): string {
 
 function contactTarget(value: unknown): string {
   const raw = token(value, "contact ID", 256);
-  if (
-    raw.endsWith("@chatroom") ||
-    raw.endsWith("@im.chatroom") ||
-    raw.endsWith("@openim") ||
-    raw.endsWith("@kefu.openim") ||
-    raw.endsWith("@stranger")
-  ) {
+  if (raw.endsWith("@chatroom") || raw.endsWith("@im.chatroom") || raw.endsWith("@openim") || raw.endsWith("@kefu.openim") || raw.endsWith("@stranger")) {
     throw Error("Invalid contact ID");
   }
   return raw;
@@ -70,9 +59,7 @@ export function createNativeContactCardTools(
     !selected.native ||
     context.messageChannel !== "agent-wechat" ||
     (context.agentAccountId && context.agentAccountId !== selected.accountId) ||
-    (context.deliveryContext?.channel === "agent-wechat" &&
-      context.deliveryContext.accountId &&
-      context.deliveryContext.accountId !== selected.accountId)
+    (context.deliveryContext?.channel === "agent-wechat" && context.deliveryContext.accountId && context.deliveryContext.accountId !== selected.accountId)
   ) {
     return [];
   }
@@ -80,10 +67,7 @@ export function createNativeContactCardTools(
   let requester: string;
   try {
     const native = context.nativeChannelId ? thread(context.nativeChannelId) : undefined;
-    const delivery =
-      context.deliveryContext?.channel === "agent-wechat" && context.deliveryContext.to
-        ? thread(context.deliveryContext.to)
-        : undefined;
+    const delivery = context.deliveryContext?.channel === "agent-wechat" && context.deliveryContext.to ? thread(context.deliveryContext.to) : undefined;
     if (native && delivery && native !== delivery) return [];
     conversation = native ?? delivery!;
     if (!conversation) return [];
@@ -98,7 +82,7 @@ export function createNativeContactCardTools(
       name,
       label: "Send WeChat contact card",
       description:
-        "Send a native WeChat contact card to the current WeChat conversation. Use contactId \"self\" to share this account's own contact card in any permitted direct or group chat, or pass a WeChat contact / Official Account ID (wxid_* or gh_*) when authorized as the account owner. Use one idempotencyKey per intended send and reuse it after timeouts; never retry an uncertain send with a new key. Returns a durable send ID and state. Accepted means server acceptance; recipient rendering requires verification.",
+        'Send a native WeChat contact card to the current WeChat conversation. Use contactId "self" to share this account\'s own contact card in any permitted direct or group chat, or pass a WeChat contact / Official Account ID (wxid_* or gh_*) when authorized as the account owner. Use one idempotencyKey per intended send and reuse it after timeouts; never retry an uncertain send with a new key. Returns a durable send ID and state. Accepted means server acceptance; recipient rendering requires verification.',
       parameters: {
         type: "object",
         additionalProperties: false,
@@ -108,8 +92,7 @@ export function createNativeContactCardTools(
             type: "string",
             minLength: 1,
             maxLength: 256,
-            description:
-              "Contact ID to share: \"self\" for this account's own contact card, or a WeChat contact / Official Account ID (owner-only).",
+            description: 'Contact ID to share: "self" for this account\'s own contact card, or a WeChat contact / Official Account ID (owner-only).',
           },
           idempotencyKey: {
             type: "string",
@@ -134,10 +117,7 @@ export function createNativeContactCardTools(
         const guard = () => {
           signal?.throwIfAborted();
           if (requiresOwner) {
-            if (
-              context.senderIsOwner !== true ||
-              typeof context.assertInvocationCurrent !== "function"
-            ) {
+            if (context.senderIsOwner !== true || typeof context.assertInvocationCurrent !== "function") {
               throw Error("Sharing another contact's card requires OpenClaw owner authorization");
             }
             context.assertInvocationCurrent();
@@ -161,8 +141,7 @@ export function createNativeContactCardTools(
         const authorize = async () => {
           const { cfg, account } = guard();
           const result = await resolveWeChatIngress({
-            resolve:
-              core.channel.inbound?.ingress?.resolveStable ?? resolveStableChannelMessageIngress,
+            resolve: core.channel.inbound?.ingress?.resolveStable ?? resolveStableChannelMessageIngress,
             cfg,
             accountId: account.accountId,
             policy: resolveWeChatPolicyContext({ account, cfg, chatId: conversation }),
@@ -196,11 +175,7 @@ export function createNativeContactCardTools(
         try {
           intent = await client.sendContactCard(native.accountId, request, key, signal);
         } catch (error) {
-          if (
-            !(error instanceof NativeApiError) ||
-            error.status >= 500 ||
-            error.code === "timeout"
-          ) {
+          if (!(error instanceof NativeApiError) || error.status >= 500 || error.code === "timeout") {
             const details = {
               threadId: conversation,
               contactId,
@@ -216,24 +191,16 @@ export function createNativeContactCardTools(
           }
           throw error;
         }
-        if (
-          intent.accountId !== native.accountId ||
-          intent.destination !== conversation ||
-          !intent.id
-        ) {
-          throw Error(
-            "Contact card receipt crosses an account or conversation boundary; inspect the original idempotency key before another send",
-          );
+        if (intent.accountId !== native.accountId || intent.destination !== conversation || !intent.id) {
+          throw Error("Contact card receipt crosses an account or conversation boundary; inspect the original idempotency key before another send");
         }
         const delivery =
           intent.state === "accepted" && intent.localMessageId && intent.serverId
-            ? await nativeOutboundDelivery(
-                client,
-                native.accountId,
-                conversation,
-                [intent.localMessageId],
-                { sendId: intent.id, state: intent.state, serverIds: [intent.serverId] },
-              )
+            ? await nativeOutboundDelivery(client, native.accountId, conversation, [intent.localMessageId], {
+                sendId: intent.id,
+                state: intent.state,
+                serverIds: [intent.serverId],
+              })
             : undefined;
         const details = {
           id: intent.id,
@@ -260,8 +227,5 @@ export function createNativeContactCardTools(
 }
 
 export function registerNativeContactCardTools(api: OpenClawPluginApi): void {
-  api.registerTool(
-    { contextVersion: 2, create: (context) => createNativeContactCardTools(context) },
-    { names: [name] },
-  );
+  api.registerTool({ contextVersion: 2, create: (context) => createNativeContactCardTools(context) }, { names: [name] });
 }

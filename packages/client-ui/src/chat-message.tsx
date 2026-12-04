@@ -3,10 +3,7 @@ import type { NativeMessage, NativeThread } from "@agent-wechat/shared";
 import { HubAvatar } from "./avatars.tsx";
 import { ChatHistoryCard } from "./chat-history-viewer.tsx";
 import type { Connection } from "./connection.ts";
-import {
-  messageSenderCardTarget,
-  type ContactCardSummary,
-} from "./contact-card-helpers.ts";
+import { messageSenderCardTarget, type ContactCardSummary } from "./contact-card-helpers.ts";
 import { useConversationNavigation } from "./conversation-navigation.tsx";
 import { emojiText } from "./emoji-text.ts";
 import { HistorySearch } from "./history-search.ts";
@@ -14,11 +11,7 @@ import { formatLocale, t } from "./i18n.ts";
 import { LocationMessage } from "./location-message.tsx";
 import { MediaCard } from "./media.tsx";
 import { MessageActions } from "./message-actions.tsx";
-import {
-  messagePresentation,
-  recallText,
-  textMessageLink,
-} from "./message-presentation.ts";
+import { messagePresentation, recallText, textMessageLink } from "./message-presentation.ts";
 import { MessageSummaryCard } from "./message-summary.tsx";
 import { messageDate as date, messageTime as time } from "./message-time.ts";
 import { PendingMessage, type PendingStatus } from "./pending-send.tsx";
@@ -44,9 +37,7 @@ export function SearchResults({
   name: (id: string) => string;
   close: () => void;
 }) {
-  const [search] = useState(
-    () => new HistorySearch(connection.session.client, account, thread),
-  );
+  const [search] = useState(() => new HistorySearch(connection.session.client, account, thread));
   const state = useSyncExternalStore(search.subscribe, search.snapshot);
   useEffect(() => {
     const timer = setTimeout(() => void search.search(query), 250);
@@ -55,69 +46,32 @@ export function SearchResults({
   useEffect(() => () => search.close(), [search]);
   const current = state.query === query.trim();
   return (
-    <section
-      aria-label={t("main.conversationSearchResults")}
-      className="history-search"
-    >
+    <section aria-label={t("main.conversationSearchResults")} className="history-search">
       <div className="history-search-status">
         <span role="status">
           {!current || state.loading
             ? t("main.searchingHistoryAgentWechatHub")
-            : t(
-                state.nextCursor
-                  ? "main.matchesInConversationMore"
-                  : "main.matchesInConversation",
-                { count: state.items.length },
-              )}
+            : t(state.nextCursor ? "main.matchesInConversationMore" : "main.matchesInConversation", { count: state.items.length })}
         </span>
         <button onClick={close}>{t("main.backChat")}</button>
       </div>
       {current && state.error && (
         <ErrorNotice>
-          {state.error}{" "}
-          <button onClick={() => void search.search(query)}>
-            {t("main.retrySearch")}
-          </button>
+          {state.error} <button onClick={() => void search.search(query)}>{t("main.retrySearch")}</button>
         </ErrorNotice>
       )}
-      {current &&
-        state.items.map((message) => (
-          <Message
-            key={message.id}
-            message={message}
-            connection={connection}
-            name={name}
-          />
-        ))}
+      {current && state.items.map((message) => <Message key={message.id} message={message} connection={connection} name={name} />)}
       {current && state.nextCursor && (
-        <button
-          className="load-history"
-          disabled={state.loading}
-          onClick={() => void search.more()}
-        >
+        <button className="load-history" disabled={state.loading} onClick={() => void search.more()}>
           {t("main.loadMoreMatches")}
         </button>
       )}
-      {current && !state.loading && !state.error && !state.items.length && (
-        <p className="empty-chat">
-          {t("main.noMatchesHistoryAvailableAgent")}
-        </p>
-      )}
+      {current && !state.loading && !state.error && !state.items.length && <p className="empty-chat">{t("main.noMatchesHistoryAvailableAgent")}</p>}
     </section>
   );
 }
 
-export function Pending({
-  send,
-  check,
-  cancel,
-  dismiss,
-}: {
-  send: PendingSend;
-  check: () => Promise<void>;
-  cancel: () => Promise<void>;
-  dismiss: () => void;
-}) {
+export function Pending({ send, check, cancel, dismiss }: { send: PendingSend; check: () => Promise<void>; cancel: () => Promise<void>; dismiss: () => void }) {
   const [busy, setBusy] = useState(false);
   const run = async (action: () => Promise<void>) => {
     setBusy(true);
@@ -182,12 +136,8 @@ export function Pending({
       <div className="bubble">
         {send.quote && (
           <div className="pending-quote">
-            <strong>
-              {send.quotePreview?.senderName || t("main.quotedMessage")}
-            </strong>
-            <span>
-              {emojiText(send.quotePreview?.text || t("main.reply"))}
-            </span>
+            <strong>{send.quotePreview?.senderName || t("main.quotedMessage")}</strong>
+            <span>{emojiText(send.quotePreview?.text || t("main.reply"))}</span>
           </div>
         )}
         <p>{emojiText(send.text)}</p>
@@ -208,21 +158,11 @@ export function ReplyPreview({
   cancel: () => void;
 }) {
   const navigation = useConversationNavigation();
-  const sender =
-    message.direction === "outgoing"
-      ? t("main.you")
-      : name(message.senderId || message.threadId);
+  const sender = message.direction === "outgoing" ? t("main.you") : name(message.senderId || message.threadId);
   return (
-    <div
-      className="composer-reply"
-      role="region"
-      aria-label={t("main.replyingMessage")}
-    >
+    <div className="composer-reply" role="region" aria-label={t("main.replyingMessage")}>
       <Icon name="reply" />
-      <button
-        className="reply-source"
-        onClick={() => void navigation?.jump(message)}
-      >
+      <button className="reply-source" onClick={() => void navigation?.jump(message)}>
         <strong>{sender}</strong>
         <span>
           {invalid
@@ -232,11 +172,7 @@ export function ReplyPreview({
             : emojiText(quotedText(message).replace(/\s+/g, " ").slice(0, 240))}
         </span>
       </button>
-      <Button
-        icon="close"
-        label={t("main.cancelReply")}
-        onClick={cancel}
-      />
+      <Button icon="close" label={t("main.cancelReply")} onClick={cancel} />
     </div>
   );
 }
@@ -283,18 +219,12 @@ export function Message({
       />
     );
   }
-  if (
-    presentation === "recalled" &&
-    (!m.senderId || !["incoming", "outgoing"].includes(m.direction ?? ""))
-  )
+  if (presentation === "recalled" && (!m.senderId || !["incoming", "outgoing"].includes(m.direction ?? "")))
     return (
       <article className="message recall-notice" data-message-id={m.id}>
         <div className="message-line">
           <span className="recalled">{recallText(m)}</span>
-          <time
-            className="message-time"
-            dateTime={date(m.createdAt).toISOString()}
-          >
+          <time className="message-time" dateTime={date(m.createdAt).toISOString()}>
             {time(m.createdAt)}
           </time>
         </div>
@@ -302,22 +232,11 @@ export function Message({
     );
   const trimmedSenderId = m.senderId?.trim() || "";
   const senderName = own ? t("main.you") : name(trimmedSenderId || m.threadId);
-  const avatar = (
-    <HubAvatar
-      connection={connection}
-      account={m.accountId}
-      username={trimmedSenderId || (!own ? m.threadId : null)}
-      name={senderName}
-    />
-  );
-  const senderCardTarget = onOpenSenderCard
-    ? messageSenderCardTarget(m, ownUsername, thread)
-    : null;
+  const avatar = <HubAvatar connection={connection} account={m.accountId} username={trimmedSenderId || (!own ? m.threadId : null)} name={senderName} />;
+  const senderCardTarget = onOpenSenderCard ? messageSenderCardTarget(m, ownUsername, thread) : null;
   return (
     <article
-      className={`message ${own ? "own" : ""}${
-        navigation?.target?.id === m.id ? " quote-target" : ""
-      }`}
+      className={`message ${own ? "own" : ""}${navigation?.target?.id === m.id ? " quote-target" : ""}`}
       data-message-id={m.id}
       data-direction={m.direction}
     >
@@ -327,12 +246,7 @@ export function Message({
           className="message-avatar-btn"
           aria-label={t("contactsUi.openContactCard", { name: senderName })}
           title={t("contactsUi.openContactCard", { name: senderName })}
-          onClick={() =>
-            onOpenSenderCard!(
-              senderCardTarget.senderId,
-              senderCardTarget.groupId,
-            )
-          }
+          onClick={() => onOpenSenderCard!(senderCardTarget.senderId, senderCardTarget.groupId)}
         >
           {avatar}
         </button>
@@ -357,37 +271,24 @@ export function Message({
                     <a href={textLink.href} target="_blank" rel="noopener noreferrer">
                       {m.body}
                     </a>
-                  ) : emojiText(m.body || (m.type >= 10000 ? t("main.systemMessage") : ""))}
+                  ) : (
+                    emojiText(m.body || (m.type >= 10000 ? t("main.systemMessage") : ""))
+                  )}
                 </p>
               </div>
             ) : presentation === "forwarded" && m.chatHistory ? (
-              <ChatHistoryCard
-                message={m}
-                history={m.chatHistory}
-                connection={connection}
-              />
+              <ChatHistoryCard message={m} history={m.chatHistory} connection={connection} />
             ) : presentation === "reply" || presentation === "forwarded" ? (
               <div className={`bubble ${presentation}-message`}>
                 {presentation === "reply" ? (
-                  <QuotedReply
-                    message={m}
-                    connection={connection}
-                    name={name}
-                  />
+                  <QuotedReply message={m} connection={connection} name={name} />
                 ) : (
                   <div className="message-context">
                     <Icon name="chat" />
                     {t("main.forwardedMessages")}
                   </div>
                 )}
-                <p>
-                  {emojiText(
-                    m.body ||
-                      (presentation === "reply"
-                        ? t("main.replyTextUnavailable")
-                        : t("main.forwardedContentUnavailable")),
-                  )}
-                </p>
+                <p>{emojiText(m.body || (presentation === "reply" ? t("main.replyTextUnavailable") : t("main.forwardedContentUnavailable")))}</p>
               </div>
             ) : presentation === "link" && m.link ? (
               <SharedLink message={m} connection={connection} />
@@ -406,16 +307,11 @@ export function Message({
               <MediaCard message={m} connection={connection} />
             ) : (
               <div className="bubble unsupported-message">
-                <p>
-                  {t("main.wechatMessageTypeIsnT")}
-                </p>
+                <p>{t("main.wechatMessageTypeIsnT")}</p>
               </div>
             )}
           </div>
-          <time
-            className="message-time"
-            dateTime={date(m.createdAt).toISOString()}
-          >
+          <time className="message-time" dateTime={date(m.createdAt).toISOString()}>
             {time(m.createdAt)}
           </time>
         </div>

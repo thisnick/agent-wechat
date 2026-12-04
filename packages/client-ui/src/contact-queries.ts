@@ -44,7 +44,9 @@ export class ContactQueries {
 
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
-    return () => { this.listeners.delete(listener); };
+    return () => {
+      this.listeners.delete(listener);
+    };
   };
 
   private notify() {
@@ -113,8 +115,7 @@ export class ContactQueries {
       if (contact.privacyPending) throw new NativeApiError(409, "contact_privacy_pending");
       return snapshotFromContact(contact) ?? null;
     } catch (error) {
-      if (!signal.aborted && account === this.account && error instanceof NativeApiError
-        && [401, 403].includes(error.status) && !this.denial) {
+      if (!signal.aborted && account === this.account && error instanceof NativeApiError && [401, 403].includes(error.status) && !this.denial) {
         this.denial = error;
         this.notify();
       }

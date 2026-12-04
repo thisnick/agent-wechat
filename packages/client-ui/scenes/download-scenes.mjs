@@ -16,11 +16,7 @@ async function downloadWorld(sim) {
     ...world,
     video: mei.find((m) => m.type === WECHAT_MESSAGE_TYPE.VIDEO).id,
     voice: mei.find((m) => m.type === WECHAT_MESSAGE_TYPE.VOICE).id,
-    file: mei.find(
-      (m) =>
-        m.type === WECHAT_MESSAGE_TYPE.APP &&
-        m.appMessageType === WECHAT_APP_SUBTYPE.FILE,
-    ).id,
+    file: mei.find((m) => m.type === WECHAT_MESSAGE_TYPE.APP && m.appMessageType === WECHAT_APP_SUBTYPE.FILE).id,
   };
 }
 
@@ -37,8 +33,7 @@ export const downloadScenes = [
   {
     name: "download-preview-dialog",
     route: "chat",
-    description:
-      "Streamlined download messages preview dialog with Original files toggle, hover tooltip, file list, and compressed-only notice.",
+    description: "Streamlined download messages preview dialog with Original files toggle, hover tooltip, file list, and compressed-only notice.",
     viewports: ["desktop"],
     setup: downloadWorld,
     target: (world) => ({ account: ACCOUNT.id, thread: world.mei }),

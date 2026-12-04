@@ -12,10 +12,12 @@ export async function composerAcceptance({ script, until, sentTexts, queueNextSe
     `);
     await until(`return ${field}.value`, (value) => value === text);
   };
-  const composition = (kind) => script(`
+  const composition = (kind) =>
+    script(`
     ${field}.dispatchEvent(new CompositionEvent(${JSON.stringify(kind)},{bubbles:true,data:'候选'}));return true;
   `);
-  const key = (options) => script(`
+  const key = (options) =>
+    script(`
     const input=${field};
     const event=new KeyboardEvent('keydown',{bubbles:true,cancelable:true,...${JSON.stringify(options)}});
     input.dispatchEvent(event);
@@ -59,14 +61,15 @@ export async function composerAcceptance({ script, until, sentTexts, queueNextSe
   await composition("compositionstart");
   await script(`${field}.blur();${field}.focus();return true;`);
   assert.equal((await key({ key: "Enter", keyCode: 13 })).prevented, true);
-  for (let attempt = 0; sentTexts.length === 0 && attempt < 100; attempt++)
-    await new Promise((resolve) => setTimeout(resolve, 20));
+  for (let attempt = 0; sentTexts.length === 0 && attempt < 100; attempt++) await new Promise((resolve) => setTimeout(resolve, 20));
   assert.equal(sentTexts.length, 1, "a new ordinary Enter sends exactly once after focus changes");
   assert.equal(sentTexts[0].text, "Committed text");
   console.log("Composer: native/ref composition guards, WebKit end-before-Enter, Shift+Enter, repeat suppression, IME Escape and blur recovery passed");
 
-  const buttons = (state) => `return [...document.querySelectorAll('article[data-send-state=${state}] button')].map(button=>button.getAttribute("aria-label")||button.textContent)`;
-  const action = (state, label) => script(`
+  const buttons = (state) =>
+    `return [...document.querySelectorAll('article[data-send-state=${state}] button')].map(button=>button.getAttribute("aria-label")||button.textContent)`;
+  const action = (state, label) =>
+    script(`
     [...document.querySelectorAll('article[data-send-state=${state}] button')].find(button=>(button.getAttribute("aria-label")||button.textContent)===${JSON.stringify(label)}).click();return true;
   `);
   await until(buttons("uncertain"), (labels) => labels.includes("Dismiss"));

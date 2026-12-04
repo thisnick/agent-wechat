@@ -15,16 +15,12 @@ export type PreferenceState<K extends Field> = Record<K, boolean | null> & {
   announcement: string;
 };
 
-function confirmedPreference(
-  operation: NativeOperation | undefined,
-  field: Field,
-): boolean {
+function confirmedPreference(operation: NativeOperation | undefined, field: Field): boolean {
   const result = operation?.result as Record<string, unknown> | undefined;
   return (
     operation?.state === "succeeded" &&
     result?.remoteOutcome === "accepted" &&
-    (result.profileProjection === "complete" ||
-      (field === "muted" && result.profileProjection === "partial"))
+    (result.profileProjection === "complete" || (field === "muted" && result.profileProjection === "partial"))
   );
 }
 
@@ -45,13 +41,7 @@ export class ThreadPreference<K extends Field> {
   private mutations: GroupMutations;
   private account: string;
   private thread: string;
-  constructor(
-    session: HubSession,
-    mutations: GroupMutations,
-    account: string,
-    thread: string,
-    field: K,
-  ) {
+  constructor(session: HubSession, mutations: GroupMutations, account: string, thread: string, field: K) {
     this.field = field;
     this.action = field === "pinned" ? "pin" : "mute";
     this.session = session;
@@ -61,17 +51,9 @@ export class ThreadPreference<K extends Field> {
     // Activation already obtains a fresh ordered inventory before enabling
     // controls. Completed receipts must not add one status request per row.
     const receipt = mutations.snapshot().receipt;
-    if (
-      receipt?.input.action === this.action &&
-      confirmedPreference(receipt.operation, this.field)
-    )
-      this.synced = receipt.key;
+    if (receipt?.input.action === this.action && confirmedPreference(receipt.operation, this.field)) this.synced = receipt.key;
     this.value = this.read();
-    this.stop = [
-      session.subscribe(this.update),
-      mutations.subscribe(this.update),
-      subscribeLanguage(this.update),
-    ];
+    this.stop = [session.subscribe(this.update), mutations.subscribe(this.update), subscribeLanguage(this.update)];
     this.update();
   }
   snapshot = (): PreferenceState<K> => this.value;
@@ -86,42 +68,22 @@ export class ThreadPreference<K extends Field> {
     const operation = this.mutations.snapshot();
     const receipt = operation.receipt;
     const change = receipt?.input.action === this.action ? receipt : undefined;
-    const result = change?.operation?.result as
-      | Record<string, unknown>
-      | undefined;
+    const result = change?.operation?.result as Record<string, unknown> | undefined;
     const thread = session.threads.find((item) => item.id === this.thread);
-    const enabled =
-      typeof thread?.[this.field] === "boolean" ? thread[this.field]! : null;
-    const targets =
-      this.field === "pinned"
-        ? session.capabilities.threadPinningTargets
-        : session.capabilities.threadNotificationTargets;
-    const supported =
-      this.thread !== "filehelper" &&
-      Array.isArray(targets) &&
-      targets.includes(this.thread.endsWith("@chatroom") ? "group" : "direct");
+    const enabled = typeof thread?.[this.field] === "boolean" ? thread[this.field]! : null;
+    const targets = this.field === "pinned" ? session.capabilities.threadPinningTargets : session.capabilities.threadNotificationTargets;
+    const supported = this.thread !== "filehelper" && Array.isArray(targets) && targets.includes(this.thread.endsWith("@chatroom") ? "group" : "direct");
     const uncertain =
       !!change &&
       !change.notAdmitted &&
       ((!change.operation && !operation.busy) ||
         change.operation?.state === "needs_review" ||
-        (result?.remoteOutcome === "unknown" &&
-          ["succeeded", "failed", "rejected", "cancelled"].includes(
-            change.operation?.state ?? "",
-          )) ||
+        (result?.remoteOutcome === "unknown" && ["succeeded", "failed", "rejected", "cancelled"].includes(change.operation?.state ?? "")) ||
         (!!operation.error && !groupEnded(change.operation)));
-    const pending =
-      !!receipt &&
-      !receipt.notAdmitted &&
-      (!groupEnded(receipt.operation) ||
-        receipt.operation?.state === "needs_review");
+    const pending = !!receipt && !receipt.notAdmitted && (!groupEnded(receipt.operation) || receipt.operation?.state === "needs_review");
     const confirmed = confirmedPreference(change?.operation, this.field);
     const needsSync = confirmed && this.synced !== change!.key;
-    const busy =
-      operation.busy ||
-      this.syncing ||
-      (pending && !uncertain) ||
-      (needsSync && !this.syncError);
+    const busy = operation.busy || this.syncing || (pending && !uncertain) || (needsSync && !this.syncError);
     const saving = busy && (!!change || this.syncing);
     const isPin = this.field === "pinned";
     const noun = isPin ? "pin" : "notification";
@@ -133,43 +95,39 @@ export class ThreadPreference<K extends Field> {
             ? t("threadPinning.accessKeyCanTChange")
             : t("threadPinning.accessKeyCanTChange2")
           : change.admissionStatus === 409
-          ? isPin
-            ? t("threadPinning.pinningUnavailableRefreshChatCheck")
-            : t("threadPinning.notificationsUnavailableRefreshChatCheck")
-          : isPin
-          ? t("threadPinning.couldnTPinChatRefresh")
-          : t("threadPinning.couldnTChangeNotificationsRefresh");
-    } else if (
-      change?.operation &&
-      ["rejected", "failed", "cancelled"].includes(change.operation.state)
-    )
+            ? isPin
+              ? t("threadPinning.pinningUnavailableRefreshChatCheck")
+              : t("threadPinning.notificationsUnavailableRefreshChatCheck")
+            : isPin
+              ? t("threadPinning.couldnTPinChatRefresh")
+              : t("threadPinning.couldnTChangeNotificationsRefresh");
+    } else if (change?.operation && ["rejected", "failed", "cancelled"].includes(change.operation.state))
       error = isPin ? t("threadPinning.pinChangeNotApplied") : t("threadPinning.notificationChangeNotApplied");
-    else if (operation.error && change && !uncertain && !confirmed)
-      error = operation.error;
+    else if (operation.error && change && !uncertain && !confirmed) error = operation.error;
     const announcement = saving
-      ? isPin ? t("threadPinning.savingPin") : t("threadPinning.savingNotification")
+      ? isPin
+        ? t("threadPinning.savingPin")
+        : t("threadPinning.savingNotification")
       : uncertain
-      ? isPin ? t("threadPinning.pinChangeNeedsCheck") : t("threadPinning.notificationChangeNeedsCheck")
-      : error ||
-        (enabled === null
-          ? isPin ? t("threadPinning.pinStateUnavailable") : t("threadPinning.notificationStateUnavailable")
-          : enabled
-          ? isPin
-            ? t("threadPinning.chatPinned")
-            : t("threadPinning.notificationsMuted")
-          : isPin
-          ? t("threadPinning.chatUnpinned")
-          : t("threadPinning.notificationsUnmuted"));
+        ? isPin
+          ? t("threadPinning.pinChangeNeedsCheck")
+          : t("threadPinning.notificationChangeNeedsCheck")
+        : error ||
+          (enabled === null
+            ? isPin
+              ? t("threadPinning.pinStateUnavailable")
+              : t("threadPinning.notificationStateUnavailable")
+            : enabled
+              ? isPin
+                ? t("threadPinning.chatPinned")
+                : t("threadPinning.notificationsMuted")
+              : isPin
+                ? t("threadPinning.chatUnpinned")
+                : t("threadPinning.notificationsUnmuted"));
     return {
       [this.field]: enabled,
       preview:
-        isPin &&
-        change?.input.action === "pin" &&
-        saving &&
-        (this.submitting || !!change.operation) &&
-        !uncertain &&
-        !error &&
-        !change.notAdmitted
+        isPin && change?.input.action === "pin" && saving && (this.submitting || !!change.operation) && !uncertain && !error && !change.notAdmitted
           ? change.input.pinned
           : undefined,
       supported,
@@ -194,11 +152,7 @@ export class ThreadPreference<K extends Field> {
   private update = (): void => {
     if (this.stopped) return;
     const next = this.read();
-    if (
-      (Object.keys(next) as (keyof PreferenceState<K>)[]).some(
-        (key) => next[key] !== this.value[key],
-      )
-    ) {
+    if ((Object.keys(next) as (keyof PreferenceState<K>)[]).some((key) => next[key] !== this.value[key])) {
       this.value = next;
       for (const listener of this.listeners) listener();
     }
@@ -219,16 +173,12 @@ export class ThreadPreference<K extends Field> {
     // Assign the flight before publishing: both controls can subscribe at once.
     const work = Promise.resolve().then(async () => {
       try {
-        await this.session.refreshConversations(
-          this.account,
-          false,
-          this.field === "muted" && this.thread.endsWith("@chatroom")
-            ? this.thread
-            : undefined,
-        );
+        await this.session.refreshConversations(this.account, false, this.field === "muted" && this.thread.endsWith("@chatroom") ? this.thread : undefined);
         if (key) this.synced = key;
       } catch (error) {
-        this.syncError = t(this.field === "pinned" ? "threadPinning.couldntRefreshPins" : "threadPinning.couldntRefreshNotifications", { error: readableError(error) });
+        this.syncError = t(this.field === "pinned" ? "threadPinning.couldntRefreshPins" : "threadPinning.couldntRefreshNotifications", {
+          error: readableError(error),
+        });
       } finally {
         this.syncing = false;
         this.reconciling = undefined;
@@ -247,9 +197,7 @@ export class ThreadPreference<K extends Field> {
     this.submitting = true;
     try {
       await this.mutations.run(
-        this.field === "pinned"
-          ? { action: "pin", groupId: this.thread, pinned: enabled }
-          : { action: "mute", groupId: this.thread, muted: enabled },
+        this.field === "pinned" ? { action: "pin", groupId: this.thread, pinned: enabled } : { action: "mute", groupId: this.thread, muted: enabled },
       );
     } finally {
       this.submitting = false;
@@ -261,18 +209,10 @@ export class ThreadPreference<K extends Field> {
     if (this.stopped) return;
     this.syncError = "";
     const receipt = this.mutations.snapshot().receipt;
-    if (receipt?.input.action === this.action && receipt.notAdmitted)
-      this.mutations.clear();
-    else if (receipt?.input.action === this.action)
-      await this.mutations.check();
+    if (receipt?.input.action === this.action && receipt.notAdmitted) this.mutations.clear();
+    else if (receipt?.input.action === this.action) await this.mutations.check();
     await this.reconcile(
-      receipt?.input.action === this.action &&
-        confirmedPreference(
-          this.mutations.snapshot().receipt?.operation,
-          this.field,
-        )
-        ? receipt.key
-        : undefined,
+      receipt?.input.action === this.action && confirmedPreference(this.mutations.snapshot().receipt?.operation, this.field) ? receipt.key : undefined,
     );
   }
   close(): void {
@@ -282,12 +222,7 @@ export class ThreadPreference<K extends Field> {
   }
 }
 
-type PreferenceArgs = [
-  session: HubSession,
-  mutations: GroupMutations,
-  account: string,
-  thread: string,
-];
+type PreferenceArgs = [session: HubSession, mutations: GroupMutations, account: string, thread: string];
 export class ThreadPinning extends ThreadPreference<"pinned"> {
   constructor(...args: PreferenceArgs) {
     super(...args, "pinned");

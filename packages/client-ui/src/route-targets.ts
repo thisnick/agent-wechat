@@ -10,12 +10,7 @@ const missing = (error: unknown) => error instanceof NativeApiError && error.sta
  * failed lookup other than "not found" does not disprove the link, so it counts
  * as available and opening it reports the real error.
  */
-export async function conversationAvailable(
-  client: Lookup,
-  account: string,
-  thread: string,
-  listed: readonly { id: string }[],
-): Promise<boolean> {
+export async function conversationAvailable(client: Lookup, account: string, thread: string, listed: readonly { id: string }[]): Promise<boolean> {
   if (thread === "filehelper" || listed.some((item) => item.id === thread)) return true;
   const lookups: (() => Promise<unknown>)[] = [
     () => client.thread(account, thread),
@@ -34,12 +29,7 @@ export async function conversationAvailable(
 }
 
 /** Whether a message named by a link belongs to the conversation named with it. */
-export async function messageAvailable(
-  client: Lookup,
-  account: string,
-  thread: string,
-  message: string,
-): Promise<boolean> {
+export async function messageAvailable(client: Lookup, account: string, thread: string, message: string): Promise<boolean> {
   try {
     const found = await client.message(account, message);
     return found.accountId === account && found.threadId === thread;

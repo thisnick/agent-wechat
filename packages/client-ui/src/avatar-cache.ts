@@ -47,8 +47,7 @@ export class AvatarCache {
     this.refreshAllowed = refreshAllowed;
     this.timer = setInterval(() => {
       const now = this.now();
-      for (const [key, at] of this.refreshedAt)
-        if (now - at >= AVATAR_TTL) this.refreshedAt.delete(key);
+      for (const [key, at] of this.refreshedAt) if (now - at >= AVATAR_TTL) this.refreshedAt.delete(key);
       for (const key of this.visible.keys()) {
         const [account, username] = JSON.parse(key) as [string, string];
         void this.ensure(account, username, true);
@@ -82,27 +81,21 @@ export class AvatarCache {
       this.listeners.delete(listener);
     };
   };
-  subscribeKey = (
-    account: string,
-    username: string,
-    listener: () => void,
-  ): (() => void) => {
+  subscribeKey = (account: string, username: string, listener: () => void): (() => void) => {
     const key = this.key(account, username);
     const listeners = this.keyListeners.get(key) ?? new Set<() => void>();
     this.keyListeners.set(key, listeners);
     listeners.add(listener);
     return () => {
       listeners.delete(listener);
-      if (!listeners.size && this.keyListeners.get(key) === listeners)
-        this.keyListeners.delete(key);
+      if (!listeners.size && this.keyListeners.get(key) === listeners) this.keyListeners.delete(key);
     };
   };
   private notifyKey(key: string): void {
     this.keyListeners.get(key)?.forEach((listener) => listener());
     this.listeners.forEach((listener) => listener());
   }
-  get = (account: string, username: string): string =>
-    this.values.get(this.key(account, username))?.url ?? "";
+  get = (account: string, username: string): string => this.values.get(this.key(account, username))?.url ?? "";
   private discard(key: string): void {
     const old = this.values.get(key);
     if (!old) return;
@@ -120,12 +113,7 @@ export class AvatarCache {
       this.notifyKey(key);
     }
   }
-  async load(
-    account: string,
-    username: string,
-    force = false,
-    visibleOnly = false,
-  ): Promise<void> {
+  async load(account: string, username: string, force = false, visibleOnly = false): Promise<void> {
     const key = this.key(account, username);
     if (
       !username ||
@@ -138,26 +126,14 @@ export class AvatarCache {
     this.generations.set(key, generation);
     const request = (async () => {
       try {
-        const saved =
-          !force && this.persistent
-            ? await this.persistent.blob("avatars", account, username)
-            : undefined;
+        const saved = !force && this.persistent ? await this.persistent.blob("avatars", account, username) : undefined;
         const content = saved
           ? undefined
           : await this.read(() => {
-              if (visibleOnly && !this.visible.has(key))
-                throw new Error("Avatar is offscreen");
-              return this.client.avatar(
-                account,
-                username,
-                this.controller.signal,
-              );
+              if (visibleOnly && !this.visible.has(key)) throw new Error("Avatar is offscreen");
+              return this.client.avatar(account, username, this.controller.signal);
             });
-        if (
-          this.controller.signal.aborted ||
-          this.generations.get(key) !== generation
-        )
-          return;
+        if (this.controller.signal.aborted || this.generations.get(key) !== generation) return;
         const blob =
           saved?.blob ??
           new Blob([new Uint8Array(content!.bytes).buffer], {
@@ -169,11 +145,7 @@ export class AvatarCache {
         this.bytes += blob.size;
         this.checkedAt.set(key, saved?.checkedAt ?? this.now());
         const savedRefresh = saved?.refreshedAt;
-        if (
-          savedRefresh !== undefined &&
-          savedRefresh > (this.refreshedAt.get(key) ?? -Infinity)
-        )
-          this.refreshedAt.set(key, savedRefresh);
+        if (savedRefresh !== undefined && savedRefresh > (this.refreshedAt.get(key) ?? -Infinity)) this.refreshedAt.set(key, savedRefresh);
         if (!saved)
           this.persistent?.saveBlob("avatars", account, username, {
             blob,
@@ -185,24 +157,13 @@ export class AvatarCache {
         this.trim();
         this.notifyKey(key);
       } catch (error) {
-        if (
-          this.controller.signal.aborted ||
-          this.generations.get(key) !== generation
-        )
-          return;
-        if (
-          error instanceof NativeApiError &&
-          error.code === "media_not_cached"
-        ) {
+        if (this.controller.signal.aborted || this.generations.get(key) !== generation) return;
+        if (error instanceof NativeApiError && error.code === "media_not_cached") {
           this.missing.add(key);
           this.checkedAt.set(key, this.now());
         } else if (!visibleOnly || this.visible.has(key)) {
-          const temporary =
-            !(error instanceof NativeApiError) || error.status >= 500;
-          this.checkedAt.set(
-            key,
-            temporary ? this.now() - AVATAR_TTL + RETRY_DELAY : this.now(),
-          );
+          const temporary = !(error instanceof NativeApiError) || error.status >= 500;
+          this.checkedAt.set(key, temporary ? this.now() - AVATAR_TTL + RETRY_DELAY : this.now());
         }
       }
     })();
@@ -210,18 +171,11 @@ export class AvatarCache {
     await request;
     if (this.pending.get(key) === request) this.pending.delete(key);
   }
-  async ensure(
-    account: string,
-    username: string,
-    visibleOnly = false,
-  ): Promise<void> {
+  async ensure(account: string, username: string, visibleOnly = false): Promise<void> {
     const key = this.key(account, username);
     if (visibleOnly && !this.visible.has(key)) return;
-    if (!this.values.has(key))
-      await this.load(account, username, false, visibleOnly);
-    const stale =
-      this.values.has(key) &&
-      this.now() - (this.checkedAt.get(key) ?? -Infinity) >= AVATAR_TTL;
+    if (!this.values.has(key)) await this.load(account, username, false, visibleOnly);
+    const stale = this.values.has(key) && this.now() - (this.checkedAt.get(key) ?? -Infinity) >= AVATAR_TTL;
     if (
       (!this.missing.has(key) && (!this.values.has(key) || !stale)) ||
       this.now() - (this.refreshedAt.get(key) ?? -Infinity) < AVATAR_TTL ||
@@ -234,11 +188,7 @@ export class AvatarCache {
     // Lazy requests are best effort. An unavailable avatar keeps its initials.
     await this.refresh(account, username, visibleOnly).catch(() => {});
   }
-  async refresh(
-    account: string,
-    username: string,
-    visibleOnly = false,
-  ): Promise<void> {
+  async refresh(account: string, username: string, visibleOnly = false): Promise<void> {
     const key = this.key(account, username);
     const pending = this.refreshing.get(key);
     if (pending) return pending;
@@ -284,52 +234,30 @@ export class AvatarCache {
       else this.reads.push(start);
     });
     try {
-      if (this.controller.signal.aborted)
-        throw new Error("Avatar cache closed");
+      if (this.controller.signal.aborted) throw new Error("Avatar cache closed");
       return await fetch();
     } finally {
       this.reading--;
       this.reads.shift()?.();
     }
   }
-  private async download(
-    account: string,
-    username: string,
-    clearGeneration: number,
-  ): Promise<void> {
+  private async download(account: string, username: string, clearGeneration: number): Promise<void> {
     const operation = await this.client.refreshAvatar(account, username);
     const deadline = Date.now() + 125000;
     while (!this.controller.signal.aborted && Date.now() < deadline) {
-      const current = await this.client.operation(
-        account,
-        operation.id,
-        this.controller.signal,
-      );
+      const current = await this.client.operation(account, operation.id, this.controller.signal);
       if (current.state === "succeeded") {
-        if ((this.accountGenerations.get(account) ?? 0) === clearGeneration)
-          await this.load(account, username, true);
+        if ((this.accountGenerations.get(account) ?? 0) === clearGeneration) await this.load(account, username, true);
         return;
       }
-      if (
-        ["failed", "cancelled", "expired", "rejected"].includes(current.state)
-      )
-        throw new Error("Avatar refresh could not finish.");
+      if (["failed", "cancelled", "expired", "rejected"].includes(current.state)) throw new Error("Avatar refresh could not finish.");
       await pause(700, this.controller.signal);
     }
-    if (!this.controller.signal.aborted)
-      throw new Error("Avatar refresh is taking longer than expected.");
+    if (!this.controller.signal.aborted) throw new Error("Avatar refresh is taking longer than expected.");
   }
   clear(account: string): void {
-    this.accountGenerations.set(
-      account,
-      (this.accountGenerations.get(account) ?? 0) + 1,
-    );
-    for (const key of new Set([
-      ...this.values.keys(),
-      ...this.pending.keys(),
-      ...this.refreshing.keys(),
-      ...this.generations.keys(),
-    ]))
+    this.accountGenerations.set(account, (this.accountGenerations.get(account) ?? 0) + 1);
+    for (const key of new Set([...this.values.keys(), ...this.pending.keys(), ...this.refreshing.keys(), ...this.generations.keys()]))
       if ((JSON.parse(key) as string[])[0] === account) {
         this.discard(key);
         this.missing.delete(key);
@@ -337,9 +265,7 @@ export class AvatarCache {
         this.refreshedAt.delete(key);
         this.generations.set(key, (this.generations.get(key) ?? 0) + 1);
       }
-    for (const [key, listeners] of this.keyListeners)
-      if ((JSON.parse(key) as string[])[0] === account)
-        listeners.forEach((listener) => listener());
+    for (const [key, listeners] of this.keyListeners) if ((JSON.parse(key) as string[])[0] === account) listeners.forEach((listener) => listener());
     for (const listener of this.listeners) listener();
   }
   close(): void {

@@ -1,9 +1,4 @@
-import {
-  NativeApiError,
-  type NativeMessage,
-  type NativeOperation,
-  type NativeWeChatClient,
-} from "@agent-wechat/shared";
+import { NativeApiError, type NativeMessage, type NativeOperation, type NativeWeChatClient } from "@agent-wechat/shared";
 import { t } from "./i18n.ts";
 import { pause, readableError } from "./session.ts";
 
@@ -26,15 +21,7 @@ type State = {
   error: string;
   uncertain: boolean;
 };
-const ended = (operation: NativeOperation) =>
-  [
-    "succeeded",
-    "failed",
-    "cancelled",
-    "rejected",
-    "needs_review",
-    "expired",
-  ].includes(operation.state);
+const ended = (operation: NativeOperation) => ["succeeded", "failed", "cancelled", "rejected", "needs_review", "expired"].includes(operation.state);
 
 export class MessageRecall {
   private value: State = {
@@ -50,12 +37,7 @@ export class MessageRecall {
   private receipt: Receipt | null = null;
   private storage: Storage;
   private interval: number;
-  constructor(
-    client: NativeWeChatClient,
-    message: NativeMessage,
-    storage: Storage,
-    interval = 700,
-  ) {
+  constructor(client: NativeWeChatClient, message: NativeMessage, storage: Storage, interval = 700) {
     this.client = client;
     this.message = message;
     this.storage = storage;
@@ -89,13 +71,7 @@ export class MessageRecall {
     for (const listener of this.listeners) listener();
   }
   async recall(): Promise<void> {
-    if (
-      !canRecall(this.message) ||
-      this.value.busy ||
-      this.value.operation ||
-      this.controller.signal.aborted
-    )
-      return;
+    if (!canRecall(this.message) || this.value.busy || this.value.operation || this.controller.signal.aborted) return;
     if (this.receipt?.operationId) {
       await this.check();
       return;
@@ -120,12 +96,7 @@ export class MessageRecall {
     } catch (error) {
       this.publish({
         error:
-          error instanceof NativeApiError &&
-          [
-            "recall_target_changed",
-            "recall_target_unavailable",
-            "recall_identity_mismatch",
-          ].includes(error.code)
+          error instanceof NativeApiError && ["recall_target_changed", "recall_target_unavailable", "recall_identity_mismatch"].includes(error.code)
             ? t("messageRecall.messageCanTRecalled")
             : readableError(error),
         uncertain: !(error instanceof NativeApiError && error.status < 500),
@@ -135,21 +106,10 @@ export class MessageRecall {
     }
   }
   async check(): Promise<void> {
-    if (
-      !this.receipt?.operationId ||
-      this.value.busy ||
-      this.controller.signal.aborted
-    )
-      return;
+    if (!this.receipt?.operationId || this.value.busy || this.controller.signal.aborted) return;
     this.publish({ busy: true, error: "" });
     try {
-      await this.watch(
-        await this.client.operation(
-          this.message.accountId,
-          this.receipt.operationId,
-          this.controller.signal,
-        ),
-      );
+      await this.watch(await this.client.operation(this.message.accountId, this.receipt.operationId, this.controller.signal));
     } catch (error) {
       this.publish({ error: readableError(error), uncertain: true });
     } finally {
@@ -178,20 +138,13 @@ export class MessageRecall {
       if (ended(operation)) {
         if (operation.state !== "succeeded")
           this.publish({
-            error:
-              operation.state === "needs_review"
-                ? t("messageRecall.recallCouldnTConfirmedCheck")
-                : t("messageRecall.messageCouldnTRecalled"),
+            error: operation.state === "needs_review" ? t("messageRecall.recallCouldnTConfirmedCheck") : t("messageRecall.messageCouldnTRecalled"),
           });
         return;
       }
       await pause(this.interval, this.controller.signal);
       if (this.controller.signal.aborted) return;
-      operation = await this.client.operation(
-        this.message.accountId,
-        operation.id,
-        this.controller.signal,
-      );
+      operation = await this.client.operation(this.message.accountId, operation.id, this.controller.signal);
     }
   }
   close() {

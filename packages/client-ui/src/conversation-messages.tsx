@@ -43,9 +43,7 @@ export function ConversationMessages({
 }) {
   return (
     <ConversationScroll
-      key={`${state.account}:${state.selected}:${!!(
-        find && inChat.trim()
-      )}`}
+      key={`${state.account}:${state.selected}:${!!(find && inChat.trim())}`}
       searching={!!(find && inChat.trim())}
       position={
         state.account && state.selected && view.name !== "message"
@@ -61,16 +59,9 @@ export function ConversationMessages({
         loading: state.loading,
         load: () => session.older(),
       }}
-      leading={
-        state.messages[0] ? (
-          <MessageDate value={state.messages[0].createdAt} />
-        ) : null
-      }
+      leading={state.messages[0] ? <MessageDate value={state.messages[0].createdAt} /> : null}
     >
-      {find &&
-      inChat.trim() &&
-      state.account &&
-      state.selected ? (
+      {find && inChat.trim() && state.account && state.selected ? (
         <SearchResults
           key={`${state.account}:${state.selected}`}
           connection={connection}
@@ -88,19 +79,11 @@ export function ConversationMessages({
             const messageNode = (
               <Message
                 message={m}
-                thread={
-                  selectedThread?.id === m.threadId
-                    ? selectedThread
-                    : undefined
-                }
+                thread={selectedThread?.id === m.threadId ? selectedThread : undefined}
                 connection={connection}
                 name={name}
                 ownUsername={account?.ownUsername}
-                onOpenSenderCard={
-                  msgSelection.selectingForThread
-                    ? undefined
-                    : openMessageSenderCard
-                }
+                onOpenSenderCard={msgSelection.selectingForThread ? undefined : openMessageSenderCard}
                 onOpenContactCard={
                   msgSelection.selectingForThread
                     ? undefined
@@ -119,13 +102,7 @@ export function ConversationMessages({
                     onClick={(event) => {
                       // Clicks in a dialog a message opened (a portal) reach
                       // here through React but are not inside the row.
-                      if (
-                        !canSelect ||
-                        !event.currentTarget.contains(event.target as Node) ||
-                        (event.target as HTMLElement).closest(
-                          "button, a, input",
-                        )
-                      )
+                      if (!canSelect || !event.currentTarget.contains(event.target as Node) || (event.target as HTMLElement).closest("button, a, input"))
                         return;
                       msgSelection.toggleSelect(m);
                     }}
@@ -146,55 +123,24 @@ export function ConversationMessages({
                 ) : (
                   messageNode
                 )}
-                {state.messages[index + 1] &&
-                  date(m.createdAt).toDateString() !==
-                    date(
-                      state.messages[index + 1].createdAt,
-                    ).toDateString() && (
-                    <MessageDate
-                      value={state.messages[index + 1].createdAt}
-                    />
-                  )}
+                {state.messages[index + 1] && date(m.createdAt).toDateString() !== date(state.messages[index + 1].createdAt).toDateString() && (
+                  <MessageDate value={state.messages[index + 1].createdAt} />
+                )}
               </ConversationItem>
             );
           })}
           {state.sends
-            .filter(
-              (s) =>
-                s.threadId === state.selected &&
-                !s.dismissed &&
-                s.intent?.state !== "cancelled",
-            )
+            .filter((s) => s.threadId === state.selected && !s.dismissed && s.intent?.state !== "cancelled")
             .map((s) => (
-              <ConversationItem
-                key={s.key}
-                messageId={`pending:${s.key}`}
-              >
-                <Pending
-                  send={s}
-                  check={() => session.checkSend(s.key)}
-                  cancel={() => session.cancelSend(s.key)}
-                  dismiss={() => session.dismissSend(s.key)}
-                />
+              <ConversationItem key={s.key} messageId={`pending:${s.key}`}>
+                <Pending send={s} check={() => session.checkSend(s.key)} cancel={() => session.cancelSend(s.key)} dismiss={() => session.dismissSend(s.key)} />
               </ConversationItem>
             ))}
           <ConversationItem messageId="pending-media">
             {state.account && (
-              <PendingAttachments
-                key={state.account}
-                connection={connection}
-                account={state.account}
-                threadId={state.selected}
-                messages={state.messages}
-              />
+              <PendingAttachments key={state.account} connection={connection} account={state.account} threadId={state.selected} messages={state.messages} />
             )}
-            {!state.loading &&
-              state.selected &&
-              state.messages.length === 0 && (
-                <p className="empty-chat">
-                  {t("main.startConversation")}
-                </p>
-              )}
+            {!state.loading && state.selected && state.messages.length === 0 && <p className="empty-chat">{t("main.startConversation")}</p>}
           </ConversationItem>
         </>
       )}

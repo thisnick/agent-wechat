@@ -16,9 +16,7 @@ export const repositoryDir = resolve(packageDir, "../..");
 /** The wx-dev binary: WX_DEV_BINARY, else the `--profile test` build of the simulator. */
 export function simulatorBinary() {
   if (process.env.WX_DEV_BINARY) return resolve(process.env.WX_DEV_BINARY);
-  const target = process.env.CARGO_TARGET_DIR
-    ? resolve(process.env.CARGO_TARGET_DIR)
-    : join(repositoryDir, "packages/native-client-rust/target");
+  const target = process.env.CARGO_TARGET_DIR ? resolve(process.env.CARGO_TARGET_DIR) : join(repositoryDir, "packages/native-client-rust/target");
   return join(target, "debug", process.platform === "win32" ? "wx-dev.exe" : "wx-dev");
 }
 
@@ -97,8 +95,7 @@ export async function startStack(binary = simulatorBinary()) {
           /* The owned child is stopped below. */
         }
       }
-      if (upstream && controlToken)
-        await post(`http://${upstream.upstream}/shutdown`, controlToken, {}, 3000).catch(() => {});
+      if (upstream && controlToken) await post(`http://${upstream.upstream}/shutdown`, controlToken, {}, 3000).catch(() => {});
       for (const child of children) await exited(child, 5000);
     } finally {
       await rm(dataDir, { recursive: true, force: true });
@@ -114,9 +111,7 @@ export async function startStack(binary = simulatorBinary()) {
     hub = await second.ready;
     const upstreamUrl = `http://${upstream.upstream}`;
     hubToken = (await readFile(hub.tokenFile, "utf8")).trim();
-    const status = await (
-      await fetch(`${hub.endpoint}/v1/status`, { headers: { Authorization: `Bearer ${hubToken}` } })
-    ).json();
+    const status = await (await fetch(`${hub.endpoint}/v1/status`, { headers: { Authorization: `Bearer ${hubToken}` } })).json();
     if (status.version?.backend !== "simulator") throw new Error("Scenes need a simulator hub");
     return {
       dataDir,

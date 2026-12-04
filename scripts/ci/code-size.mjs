@@ -21,18 +21,18 @@
 //   pnpm code-size            check the working tree
 //   pnpm code-size --update   rewrite the baseline from the working tree
 
-import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { execFileSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
 /** The most lines a file outside the baseline may have, tests included. */
 export const MAX_LINES = 1500;
 /** The widest a line may be once its string literals and comments are removed. */
 export const MAX_COLUMNS = 200;
 
-const ROOT = resolve(import.meta.dirname, '../..');
-const BASELINE = resolve(import.meta.dirname, 'code-size.baseline.json');
+const ROOT = resolve(import.meta.dirname, "../..");
+const BASELINE = resolve(import.meta.dirname, "code-size.baseline.json");
 const SOURCE = /\.(rs|ts|tsx|mjs|js)$/;
 /** Generated or vendored files, which nobody edits by hand. */
 const SKIPPED = [/^interfaces\//, /\.generated\.ts$/, /\.d\.ts$/, /(^|\/)node_modules\//, /(^|\/)dist\//, /^docs\/demo\//];
@@ -58,28 +58,28 @@ export function covered(path) {
  *   lines too: a 250-column line of SQL is no easier to review than one of code.
  */
 export function withoutLiterals(line, singleQuotes = false) {
-  let out = '';
+  let out = "";
   let quote = null;
   for (let i = 0; i < line.length; i += 1) {
     const char = line[i];
     if (quote) {
-      if (char === '\\') i += 1;
+      if (char === "\\") i += 1;
       else if (char === quote) {
         quote = null;
         out += char;
       }
     } else if (!singleQuotes && char === "'" && (line.startsWith(`'"'`, i) || line.startsWith(`'\\"'`, i))) {
-      const length = line[i + 1] === '\\' ? 4 : 3;
+      const length = line[i + 1] === "\\" ? 4 : 3;
       out += line.slice(i, i + length);
       i += length - 1;
-    } else if (char === '\\') {
+    } else if (char === "\\") {
       // An escaped character outside a string, as in the regex /\/\//.
       out += line.slice(i, i + 2);
       i += 1;
-    } else if (char === '"' || char === '`' || (singleQuotes && char === "'")) {
+    } else if (char === '"' || char === "`" || (singleQuotes && char === "'")) {
       quote = char;
       out += char;
-    } else if (char === '/' && line[i + 1] === '/') {
+    } else if (char === "/" && line[i + 1] === "/") {
       break;
     } else {
       out += char;
@@ -89,10 +89,10 @@ export function withoutLiterals(line, singleQuotes = false) {
 }
 
 /** A file's numbers: `{ lines, longLines }`. `path` selects the quoting rules. */
-export function measure(text, path = '') {
-  const singleQuotes = !path.endsWith('.rs');
-  const lines = text.split('\n');
-  if (lines.at(-1) === '') lines.pop();
+export function measure(text, path = "") {
+  const singleQuotes = !path.endsWith(".rs");
+  const lines = text.split("\n");
+  if (lines.at(-1) === "") lines.pop();
   let longLines = 0;
   for (const line of lines) {
     if (line.length > MAX_COLUMNS && withoutLiterals(line, singleQuotes).trimEnd().length > MAX_COLUMNS) longLines += 1;
@@ -142,16 +142,20 @@ export function baselineFor(measured) {
 
 /** Measures tracked files, and untracked ones that Git does not ignore when asked. */
 function measureTree(untracked) {
-  const tracked = execFileSync('git', ['ls-files', '-z', '--cached', ...(untracked ? ['--others', '--exclude-standard'] : [])], { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const tracked = execFileSync("git", ["ls-files", "-z", "--cached", ...(untracked ? ["--others", "--exclude-standard"] : [])], {
+    cwd: ROOT,
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+  });
   const measured = {};
-  for (const path of tracked.split('\0')) {
+  for (const path of tracked.split("\0")) {
     if (!path || !covered(path)) continue;
     let text;
     try {
-      text = readFileSync(resolve(ROOT, path), 'utf8');
+      text = readFileSync(resolve(ROOT, path), "utf8");
     } catch (error) {
       // A file deleted in the working tree but still in the index.
-      if (error.code === 'ENOENT') continue;
+      if (error.code === "ENOENT") continue;
       throw error;
     }
     measured[path] = measure(text, path);
@@ -160,7 +164,7 @@ function measureTree(untracked) {
 }
 
 function main(args) {
-  const update = args.includes('--update');
+  const update = args.includes("--update");
   // A check also covers files not yet staged; the committed baseline never lists them.
   const measured = measureTree(!update);
   if (update) {
@@ -169,15 +173,15 @@ function main(args) {
     console.log(`Wrote ${Object.keys(baseline).length} file(s) to scripts/ci/code-size.baseline.json.`);
     return 0;
   }
-  const baseline = JSON.parse(readFileSync(BASELINE, 'utf8'));
+  const baseline = JSON.parse(readFileSync(BASELINE, "utf8"));
   const problems = compare(measured, baseline);
   if (problems.length === 0) {
     console.log(`Code size check passed for ${Object.keys(measured).length} file(s).`);
     return 0;
   }
-  console.error(problems.join('\n'));
+  console.error(problems.join("\n"));
   console.error('\nSplit the file or wrap the line. See "Code health" in AGENTS.md.');
-  console.error('If the increase is agreed, run `pnpm code-size --update` and commit the baseline.');
+  console.error("If the increase is agreed, run `pnpm code-size --update` and commit the baseline.");
   return 1;
 }
 

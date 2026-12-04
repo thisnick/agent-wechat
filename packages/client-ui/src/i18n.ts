@@ -116,9 +116,7 @@ function applyDocument(language: Language) {
 /** Tell the desktop app which language to use for its tray and notifications. */
 function syncDesktop(language: Language) {
   if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
-  void import("@tauri-apps/api/core")
-    .then(({ invoke }) => invoke("desktop_language", { language }))
-    .catch(() => {});
+  void import("@tauri-apps/api/core").then(({ invoke }) => invoke("desktop_language", { language })).catch(() => {});
 }
 
 export function setLanguagePreference(next: LanguagePreference): void {

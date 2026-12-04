@@ -76,10 +76,7 @@ test("keeps usage and dismissal in separate keys and never re-prompts once dismi
   const day1 = new Date(2026, 10, 1);
   const day2 = new Date(2026, 10, 2);
   const day3 = new Date(2026, 10, 3);
-  storage.setItem(
-    USAGE_KEY,
-    JSON.stringify({ days: [localDateKey(day1), localDateKey(day2)], sends: SENDS_BEFORE_ASKING }),
-  );
+  storage.setItem(USAGE_KEY, JSON.stringify({ days: [localDateKey(day1), localDateKey(day2)], sends: SENDS_BEFORE_ASKING }));
   assert.equal(isSupportPromptDismissed(storage), false);
 
   dismissSupportPrompt(storage);
@@ -261,19 +258,10 @@ test("hasBlockingOverlay and simulator preview hook respect boundaries", () => {
   }
 });
 
-function createControllerFixture({
-  simulator = false,
-  eligible = true,
-  session = { shown: false },
-  idleMs = 15,
-  thanksCloseMs = 25,
-} = {}) {
+function createControllerFixture({ simulator = false, eligible = true, session = { shown: false }, idleMs = 15, thanksCloseMs = 25 } = {}) {
   const storage = memoryStorage();
   if (eligible) {
-    storage.setItem(
-      USAGE_KEY,
-      JSON.stringify({ days: ["2026-11-01", "2026-11-02"], sends: SENDS_BEFORE_ASKING - 1 }),
-    );
+    storage.setItem(USAGE_KEY, JSON.stringify({ days: ["2026-11-01", "2026-11-02"], sends: SENDS_BEFORE_ASKING - 1 }));
   }
   const events = new EventTarget();
   const win = {
@@ -394,4 +382,3 @@ test("SupportPromptController handles cross-tab dismissal, unmount cleanup, and 
     else globalThis.__agentWechatSupportPromptPreview = prev;
   }
 });
-

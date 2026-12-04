@@ -38,10 +38,7 @@ test("isShareableContactId allows ordinary personal and official account IDs onl
 });
 
 test("isShareableContact filters out non-friends, groups, system, and OpenIM rows", () => {
-  assert.equal(
-    isShareableContact({ id: "wxid_alice", relation: "friend" }),
-    true,
-  );
+  assert.equal(isShareableContact({ id: "wxid_alice", relation: "friend" }), true);
   assert.equal(
     isShareableContact({
       id: "gh_news",
@@ -57,10 +54,7 @@ test("isShareableContact filters out non-friends, groups, system, and OpenIM row
     }),
     true,
   );
-  assert.equal(
-    isShareableContact({ id: "wxid_stranger", relation: "non_contact" }),
-    false,
-  );
+  assert.equal(isShareableContact({ id: "wxid_stranger", relation: "non_contact" }), false);
   assert.equal(
     isShareableContact({
       id: "worker@openim",
@@ -199,16 +193,11 @@ test("waitContactCardSend polls queued -> submitting -> accepted", async () => {
 test("waitContactCardSend marks failed and cancelled retryable and needs_review/timeout non-retryable", async () => {
   await assert.rejects(
     () =>
-      waitContactCardSend(
-        { send: async () => makeIntent("failed", "contact_not_found") },
-        "acc_1",
-        makeIntent("submitting"),
-        {
-          pause: async () => {},
-          formatErrorCode: (code) => `mapped:${code}`,
-          fallbackMessage: "fallback",
-        },
-      ),
+      waitContactCardSend({ send: async () => makeIntent("failed", "contact_not_found") }, "acc_1", makeIntent("submitting"), {
+        pause: async () => {},
+        formatErrorCode: (code) => `mapped:${code}`,
+        fallbackMessage: "fallback",
+      }),
     (err) => {
       assert.ok(err instanceof ContactCardSendError);
       assert.equal(err.retryable, true);
@@ -220,82 +209,34 @@ test("waitContactCardSend marks failed and cancelled retryable and needs_review/
 
   await assert.rejects(
     () =>
-      waitContactCardSend(
-        { send: async () => makeIntent("cancelled") },
-        "acc_1",
-        makeIntent("queued"),
-        { pause: async () => {}, fallbackMessage: "fallback" },
-      ),
+      waitContactCardSend({ send: async () => makeIntent("cancelled") }, "acc_1", makeIntent("queued"), { pause: async () => {}, fallbackMessage: "fallback" }),
     (err) => err instanceof ContactCardSendError && err.retryable === true,
   );
 
   await assert.rejects(
     () =>
-      waitContactCardSend(
-        { send: async () => makeIntent("needs_review", "timeout") },
-        "acc_1",
-        makeIntent("submitting"),
-        {
-          pause: async () => {},
-          formatErrorCode: (code) => `mapped:${code}`,
-          fallbackMessage: "fallback",
-        },
-      ),
-    (err) =>
-      err instanceof ContactCardSendError &&
-      err.retryable === false &&
-      err.message === "fallback",
+      waitContactCardSend({ send: async () => makeIntent("needs_review", "timeout") }, "acc_1", makeIntent("submitting"), {
+        pause: async () => {},
+        formatErrorCode: (code) => `mapped:${code}`,
+        fallbackMessage: "fallback",
+      }),
+    (err) => err instanceof ContactCardSendError && err.retryable === false && err.message === "fallback",
   );
 
   await assert.rejects(
     () =>
-      waitContactCardSend(
-        { send: async () => makeIntent("submitting") },
-        "acc_1",
-        makeIntent("submitting"),
-        { timeoutMs: -1, fallbackMessage: "fallback" },
-      ),
+      waitContactCardSend({ send: async () => makeIntent("submitting") }, "acc_1", makeIntent("submitting"), { timeoutMs: -1, fallbackMessage: "fallback" }),
     (err) => err instanceof ContactCardSendError && err.retryable === false,
   );
 });
 
 test("shouldResetContactCardSendKey distinguishes definitive failures from uncertain sends", () => {
-  assert.equal(
-    shouldResetContactCardSendKey(new ContactCardSendError("nope", true), true),
-    true,
-  );
-  assert.equal(
-    shouldResetContactCardSendKey(new ContactCardSendError("wait", false), true),
-    false,
-  );
-  assert.equal(
-    shouldResetContactCardSendKey(
-      new NativeApiError(409, "unsupported_contact_card_target"),
-      false,
-    ),
-    true,
-  );
-  assert.equal(
-    shouldResetContactCardSendKey(
-      new NativeApiError(409, "unsupported_contact_card_target"),
-      true,
-    ),
-    false,
-  );
-  assert.equal(
-    shouldResetContactCardSendKey(
-      new NativeApiError(409, "idempotency_conflict"),
-      false,
-    ),
-    false,
-  );
-  assert.equal(
-    shouldResetContactCardSendKey(
-      new NativeApiError(503, "unavailable"),
-      false,
-    ),
-    false,
-  );
+  assert.equal(shouldResetContactCardSendKey(new ContactCardSendError("nope", true), true), true);
+  assert.equal(shouldResetContactCardSendKey(new ContactCardSendError("wait", false), true), false);
+  assert.equal(shouldResetContactCardSendKey(new NativeApiError(409, "unsupported_contact_card_target"), false), true);
+  assert.equal(shouldResetContactCardSendKey(new NativeApiError(409, "unsupported_contact_card_target"), true), false);
+  assert.equal(shouldResetContactCardSendKey(new NativeApiError(409, "idempotency_conflict"), false), false);
+  assert.equal(shouldResetContactCardSendKey(new NativeApiError(503, "unavailable"), false), false);
   assert.equal(shouldResetContactCardSendKey(new Error("network"), false), false);
 });
 
@@ -389,69 +330,33 @@ test("CardAvatarCache clears stale URLs, ref-counts LRU eviction, aborts infligh
 });
 
 test("messageSenderCardTarget supports incoming non-self avatars in both DM and group chats", () => {
-  assert.deepEqual(
-    messageSenderCardTarget(
-      { threadId: "room@chatroom", senderId: "wxid_alice", direction: "incoming" },
-      "wxid_self",
-    ),
-    { senderId: "wxid_alice", groupId: "room@chatroom" },
-  );
-  assert.deepEqual(
-    messageSenderCardTarget(
-      { threadId: "room@im.chatroom", senderId: "member@openim", direction: "incoming" },
-      "wxid_self",
-    ),
-    { senderId: "member@openim", groupId: "room@im.chatroom" },
-  );
-  assert.deepEqual(
-    messageSenderCardTarget(
-      { threadId: "team@qy_g", senderId: "member@qy_u", direction: "incoming" },
-      "wxid_self",
-    ),
-    { senderId: "member@qy_u", groupId: "team@qy_g" },
-  );
-  assert.deepEqual(
-    messageSenderCardTarget(
-      { threadId: "custom_group", senderId: "wxid_alice", direction: "incoming" },
-      "wxid_self",
-      { kind: "group" },
-    ),
-    { senderId: "wxid_alice", groupId: "custom_group" },
-  );
+  assert.deepEqual(messageSenderCardTarget({ threadId: "room@chatroom", senderId: "wxid_alice", direction: "incoming" }, "wxid_self"), {
+    senderId: "wxid_alice",
+    groupId: "room@chatroom",
+  });
+  assert.deepEqual(messageSenderCardTarget({ threadId: "room@im.chatroom", senderId: "member@openim", direction: "incoming" }, "wxid_self"), {
+    senderId: "member@openim",
+    groupId: "room@im.chatroom",
+  });
+  assert.deepEqual(messageSenderCardTarget({ threadId: "team@qy_g", senderId: "member@qy_u", direction: "incoming" }, "wxid_self"), {
+    senderId: "member@qy_u",
+    groupId: "team@qy_g",
+  });
+  assert.deepEqual(messageSenderCardTarget({ threadId: "custom_group", senderId: "wxid_alice", direction: "incoming" }, "wxid_self", { kind: "group" }), {
+    senderId: "wxid_alice",
+    groupId: "custom_group",
+  });
   // Direct chat incoming message resolves senderId without a groupId.
-  assert.deepEqual(
-    messageSenderCardTarget(
-      { threadId: "wxid_alice", senderId: "wxid_alice", direction: "incoming" },
-      "wxid_self",
-      { kind: "direct" },
-    ),
-    { senderId: "wxid_alice" },
-  );
+  assert.deepEqual(messageSenderCardTarget({ threadId: "wxid_alice", senderId: "wxid_alice", direction: "incoming" }, "wxid_self", { kind: "direct" }), {
+    senderId: "wxid_alice",
+  });
   // Direct chat incoming message with omitted senderId falls back to threadId.
-  assert.deepEqual(
-    messageSenderCardTarget(
-      { threadId: "wxid_alice", senderId: null, direction: "incoming" },
-      "wxid_self",
-      { kind: "direct" },
-    ),
-    { senderId: "wxid_alice" },
-  );
-  assert.deepEqual(
-    messageSenderCardTarget(
-      { threadId: "wxid_alice", senderId: "   ", direction: "incoming" },
-      "wxid_self",
-    ),
-    { senderId: "wxid_alice" },
-  );
+  assert.deepEqual(messageSenderCardTarget({ threadId: "wxid_alice", senderId: null, direction: "incoming" }, "wxid_self", { kind: "direct" }), {
+    senderId: "wxid_alice",
+  });
+  assert.deepEqual(messageSenderCardTarget({ threadId: "wxid_alice", senderId: "   ", direction: "incoming" }, "wxid_self"), { senderId: "wxid_alice" });
   // Whitespace around ownUsername is still treated as self.
-  assert.equal(
-    messageSenderCardTarget(
-      { threadId: "wxid_alice", senderId: "wxid_self", direction: "incoming" },
-      "  wxid_self  ",
-      { kind: "direct" },
-    ),
-    null,
-  );
+  assert.equal(messageSenderCardTarget({ threadId: "wxid_alice", senderId: "wxid_self", direction: "incoming" }, "  wxid_self  ", { kind: "direct" }), null);
   for (const [denied, thread] of [
     [{ threadId: "wxid_alice", senderId: "wxid_self", direction: "outgoing" }, { kind: "direct" }],
     [{ threadId: "wxid_alice", senderId: "wxid_alice", direction: null }, { kind: "direct" }],
@@ -484,10 +389,6 @@ test("messageSenderCardTarget supports incoming non-self avatars in both DM and 
     [{ threadId: "room@chatroom", senderId: null, direction: "incoming" }, undefined],
     [{ threadId: "room@chatroom", senderId: "   ", direction: "incoming" }, undefined],
   ]) {
-    assert.equal(
-      messageSenderCardTarget(denied, "wxid_self", thread),
-      null,
-      JSON.stringify({ denied, thread }),
-    );
+    assert.equal(messageSenderCardTarget(denied, "wxid_self", thread), null, JSON.stringify({ denied, thread }));
   }
 });

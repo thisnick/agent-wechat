@@ -10,9 +10,7 @@ export function formatCallDuration(seconds: number): string {
   return hrs > 0 ? `${pad(hrs)}:${pad(mins)}:${pad(secs)}` : `${pad(mins)}:${pad(secs)}`;
 }
 
-export function contactCardLabel(
-  cardKind: Extract<MessageSummary, { kind: "contact_card" }>["cardKind"],
-): string {
+export function contactCardLabel(cardKind: Extract<MessageSummary, { kind: "contact_card" }>["cardKind"]): string {
   switch (cardKind) {
     case "official_account":
       return t("messageSummary.officialAccountCard");
@@ -27,19 +25,12 @@ export function contactCardLabel(
   }
 }
 
-export function callOutcomeText(
-  summary: Extract<MessageSummary, { kind: "call" }>,
-): string {
+export function callOutcomeText(summary: Extract<MessageSummary, { kind: "call" }>): string {
   if (summary.displayText?.trim()) return summary.displayText.trim();
-  const duration =
-    summary.durationSeconds && summary.durationSeconds > 0
-      ? formatCallDuration(summary.durationSeconds)
-      : null;
+  const duration = summary.durationSeconds && summary.durationSeconds > 0 ? formatCallDuration(summary.durationSeconds) : null;
   switch (summary.outcome) {
     case "connected":
-      return duration
-        ? t("messageSummary.callDuration", { duration })
-        : t("messageSummary.callEnded");
+      return duration ? t("messageSummary.callDuration", { duration }) : t("messageSummary.callEnded");
     case "not_connected":
       return t("messageSummary.callNotConnected");
     case "canceled":
@@ -61,38 +52,25 @@ export function callOutcomeText(
     case "declined_elsewhere":
       return t("messageSummary.callDeclinedElsewhere");
     case "ended":
-      return duration
-        ? t("messageSummary.callEndedWithDuration", { duration })
-        : t("messageSummary.callEnded");
+      return duration ? t("messageSummary.callEndedWithDuration", { duration }) : t("messageSummary.callEnded");
     case "unsupported_by_peer":
       return t("messageSummary.callUnsupportedByPeer");
     default:
       if (duration) return t("messageSummary.callDuration", { duration });
-      return summary.media === "video"
-        ? t("messageSummary.videoCall")
-        : summary.media === "voice"
-        ? t("messageSummary.voiceCall")
-        : t("messageSummary.call");
+      return summary.media === "video" ? t("messageSummary.videoCall") : summary.media === "voice" ? t("messageSummary.voiceCall") : t("messageSummary.call");
   }
 }
 
-export function transferStatusText(
-  status: Extract<MessageSummary, { kind: "transfer" }>["status"],
-  direction?: string | null,
-): string {
+export function transferStatusText(status: Extract<MessageSummary, { kind: "transfer" }>["status"], direction?: string | null): string {
   const outgoing = direction === "outgoing";
   switch (status) {
     case "pending":
     case "pending_delayed":
-      return outgoing
-        ? t("messageSummary.transferWaitingForPeer")
-        : t("messageSummary.transferPendingConfirmation");
+      return outgoing ? t("messageSummary.transferWaitingForPeer") : t("messageSummary.transferPendingConfirmation");
     case "accepted":
       return t("messageSummary.transferAccepted");
     case "accepted_delayed":
-      return outgoing
-        ? t("messageSummary.transferAccepted")
-        : t("messageSummary.transferAcceptedAwaitingDeposit");
+      return outgoing ? t("messageSummary.transferAccepted") : t("messageSummary.transferAcceptedAwaitingDeposit");
     case "rejected":
       return t("messageSummary.transferRefunded");
     case "expired":
@@ -102,9 +80,7 @@ export function transferStatusText(
   }
 }
 
-export function transferStatusBadge(
-  status: Extract<MessageSummary, { kind: "transfer" }>["status"],
-): string {
+export function transferStatusBadge(status: Extract<MessageSummary, { kind: "transfer" }>["status"]): string {
   switch (status) {
     case "pending":
     case "pending_delayed":
@@ -121,9 +97,7 @@ export function transferStatusBadge(
   }
 }
 
-export function redPacketStatusText(
-  status: Extract<MessageSummary, { kind: "red_packet" }>["status"],
-): string {
+export function redPacketStatusText(status: Extract<MessageSummary, { kind: "red_packet" }>["status"]): string {
   switch (status) {
     case "opened":
       return t("messageSummary.redPacketOpened");
@@ -137,9 +111,7 @@ export function redPacketStatusText(
   }
 }
 
-export function splitBillInvolvementText(
-  involvement: Extract<MessageSummary, { kind: "split_bill" }>["involvement"],
-): string {
+export function splitBillInvolvementText(involvement: Extract<MessageSummary, { kind: "split_bill" }>["involvement"]): string {
   switch (involvement) {
     case "creator":
       return t("messageSummary.splitBillCreated");
@@ -176,43 +148,22 @@ export function isKnownSummaryKind(summary: MessageSummary | null | undefined): 
 }
 
 /** Localized one-line summary used in conversation list previews. */
-export function formatSummaryPreview(
-  summary: MessageSummary,
-  direction?: string | null,
-): string {
+export function formatSummaryPreview(summary: MessageSummary, direction?: string | null): string {
   switch (summary.kind) {
     case "contact_card":
-      return bracket(
-        contactCardLabel(summary.cardKind),
-        summary.nickname || summary.username,
-      );
+      return bracket(contactCardLabel(summary.cardKind), summary.nickname || summary.username);
     case "call":
       return bracket(
-        summary.media === "video"
-          ? t("messageSummary.videoCall")
-          : summary.media === "voice"
-          ? t("messageSummary.voiceCall")
-          : t("messageSummary.call"),
+        summary.media === "video" ? t("messageSummary.videoCall") : summary.media === "voice" ? t("messageSummary.voiceCall") : t("messageSummary.call"),
       );
     case "note":
       return bracket(t("messageSummary.note"), summary.title || summary.excerpt);
     case "mini_program":
-      return bracket(
-        t("messageSummary.miniProgram"),
-        summary.title || summary.appName,
-      );
+      return bracket(t("messageSummary.miniProgram"), summary.title || summary.appName);
     case "channels_live":
-      return bracket(
-        t("messageSummary.channelsLive"),
-        [summary.hostName, summary.title].filter(Boolean).join(": "),
-      );
+      return bracket(t("messageSummary.channelsLive"), [summary.hostName, summary.title].filter(Boolean).join(": "));
     case "transfer": {
-      const detail = [
-        summary.amountText?.trim(),
-        summary.status !== "unknown"
-          ? transferStatusText(summary.status, direction)
-          : summary.memo?.trim(),
-      ]
+      const detail = [summary.amountText?.trim(), summary.status !== "unknown" ? transferStatusText(summary.status, direction) : summary.memo?.trim()]
         .filter(Boolean)
         .join(" · ");
       return bracket(t("messageSummary.transfer"), detail);
@@ -233,17 +184,11 @@ export function formatSummaryPreview(
 }
 
 /** Localized one-line summary used inside quoted-reply excerpts. */
-export function formatSummaryQuote(
-  summary: MessageSummary,
-  direction?: string | null,
-): string {
+export function formatSummaryQuote(summary: MessageSummary, direction?: string | null): string {
   switch (summary.kind) {
     case "contact_card": {
       const name = summary.nickname || summary.username || "";
-      const detail =
-        name && summary.organization
-          ? `${name} (${summary.organization})`
-          : name || summary.organization;
+      const detail = name && summary.organization ? `${name} (${summary.organization})` : name || summary.organization;
       return bracket(contactCardLabel(summary.cardKind), detail);
     }
     case "channels_live":

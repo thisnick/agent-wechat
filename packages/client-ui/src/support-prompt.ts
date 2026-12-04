@@ -15,16 +15,9 @@ export const THANKS_CLOSE_MS = 4_000;
 
 export const ACTIVITY_EVENTS = ["pointerdown", "keydown", "wheel", "focus"] as const;
 
-export const BLOCKING_OVERLAY_SELECTOR =
-  '[role="dialog"][aria-modal="true"], dialog[open], .overlay-backdrop, .desktop-update-notice, .call-preview-popover';
+export const BLOCKING_OVERLAY_SELECTOR = '[role="dialog"][aria-modal="true"], dialog[open], .overlay-backdrop, .desktop-update-notice, .call-preview-popover';
 
-export type SupportPromptStep =
-  | "ask"
-  | "star"
-  | "issue"
-  | "thanks-star"
-  | "thanks-already"
-  | "thanks-issue";
+export type SupportPromptStep = "ask" | "star" | "issue" | "thanks-star" | "thanks-already" | "thanks-issue";
 
 export type UsageRecord = {
   days: string[];
@@ -51,16 +44,8 @@ type NavigatorLike = {
 };
 
 type WindowLike = {
-  addEventListener: (
-    type: string,
-    listener: EventListener,
-    options?: AddEventListenerOptions | boolean,
-  ) => void;
-  removeEventListener: (
-    type: string,
-    listener: EventListener,
-    options?: EventListenerOptions | boolean,
-  ) => void;
+  addEventListener: (type: string, listener: EventListener, options?: AddEventListenerOptions | boolean) => void;
+  removeEventListener: (type: string, listener: EventListener, options?: EventListenerOptions | boolean) => void;
 };
 
 type DocumentLike = {
@@ -69,14 +54,7 @@ type DocumentLike = {
   querySelector?: (selector: string) => Element | null;
 };
 
-const VALID_PREVIEW_STEPS = new Set<SupportPromptStep>([
-  "ask",
-  "star",
-  "issue",
-  "thanks-star",
-  "thanks-already",
-  "thanks-issue",
-]);
+const VALID_PREVIEW_STEPS = new Set<SupportPromptStep>(["ask", "star", "issue", "thanks-star", "thanks-already", "thanks-issue"]);
 
 // Module-scoped so switching accounts or visiting /accounts never resets the per-session cap.
 const defaultSession: SupportPromptSession = { shown: false };
@@ -104,13 +82,9 @@ function parseUsage(raw: string | null): UsageRecord {
     if (!parsed || typeof parsed !== "object") return { days: [], sends: 0 };
     const record = parsed as Record<string, unknown>;
     const days = Array.isArray(record.days)
-      ? [...new Set(record.days.filter((day): day is string => typeof day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(day)))]
-          .slice(-DAYS_BEFORE_ASKING)
+      ? [...new Set(record.days.filter((day): day is string => typeof day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(day)))].slice(-DAYS_BEFORE_ASKING)
       : [];
-    const sends =
-      typeof record.sends === "number" && Number.isFinite(record.sends) && record.sends > 0
-        ? Math.floor(record.sends)
-        : 0;
+    const sends = typeof record.sends === "number" && Number.isFinite(record.sends) && record.sends > 0 ? Math.floor(record.sends) : 0;
     return { days, sends };
   } catch {
     return { days: [], sends: 0 };
@@ -142,10 +116,7 @@ export function dismissSupportPrompt(storage: StorageLike | null = defaultStorag
  * engagement threshold is met. Fails closed when storage cannot be read or written
  * so a prompt is never shown if dismissal could not be persisted.
  */
-export function recordSupportMessageSent(options?: {
-  storage?: StorageLike | null;
-  now?: Date;
-}): { eligible: boolean; writable: boolean } {
+export function recordSupportMessageSent(options?: { storage?: StorageLike | null; now?: Date }): { eligible: boolean; writable: boolean } {
   const storage = options?.storage === undefined ? defaultStorage() : options.storage;
   if (!storage) return { eligible: false, writable: false };
   try {
@@ -154,9 +125,7 @@ export function recordSupportMessageSent(options?: {
     }
     const current = parseUsage(storage.getItem(USAGE_KEY));
     const today = localDateKey(options?.now);
-    const days = current.days.includes(today)
-      ? current.days
-      : [...current.days, today].slice(-DAYS_BEFORE_ASKING);
+    const days = current.days.includes(today) ? current.days : [...current.days, today].slice(-DAYS_BEFORE_ASKING);
     const sends = current.sends + 1;
     storage.setItem(USAGE_KEY, JSON.stringify({ days, sends }));
     return {
@@ -172,12 +141,7 @@ export function recordSupportMessageSent(options?: {
  * Resolves to `true` once the focused window has had no user input for `idleMs`.
  * Resolves to `false` if cancelled through `signal`.
  */
-export function waitForIdle(options?: {
-  idleMs?: number;
-  window?: WindowLike;
-  document?: DocumentLike;
-  signal?: AbortSignal;
-}): Promise<boolean> {
+export function waitForIdle(options?: { idleMs?: number; window?: WindowLike; document?: DocumentLike; signal?: AbortSignal }): Promise<boolean> {
   const idleMs = options?.idleMs ?? IDLE_MS;
   const win: WindowLike | undefined = options?.window ?? globalThis.window;
   const doc: DocumentLike | undefined = options?.document ?? globalThis.document;
@@ -225,9 +189,7 @@ export function waitForIdle(options?: {
 }
 
 /** Detects a short, non-sensitive OS label from the browser or desktop webview navigator. */
-export function detectClientPlatform(
-  nav: NavigatorLike | undefined = typeof navigator !== "undefined" ? (navigator as NavigatorLike) : undefined,
-): string {
+export function detectClientPlatform(nav: NavigatorLike | undefined = typeof navigator !== "undefined" ? (navigator as NavigatorLike) : undefined): string {
   const hint = nav?.userAgentData?.platform?.trim();
   const source = `${hint ?? ""} ${nav?.platform ?? ""} ${nav?.userAgent ?? ""}`;
   if (/iPhone|iPad|iPod|iOS/i.test(source)) return "iOS";
@@ -269,9 +231,7 @@ export function buildIssueUrl(env: SupportEnvironment): string {
 
   let platformLine = "";
   if (clientPlatform && hubTarget) {
-    platformLine = targetMatchesPlatform(clientPlatform, hubTarget)
-      ? `${clientPlatform} (${hubTarget})`
-      : `${clientPlatform} (hub: ${hubTarget})`;
+    platformLine = targetMatchesPlatform(clientPlatform, hubTarget) ? `${clientPlatform} (${hubTarget})` : `${clientPlatform} (hub: ${hubTarget})`;
   } else {
     platformLine = clientPlatform || hubTarget;
   }
@@ -370,11 +330,7 @@ export class SupportPromptController {
     this.step = next;
     clearTimeout(this.thanksTimer);
     this.thanksTimer = undefined;
-    if (
-      this.previewStep === null &&
-      this.active &&
-      (next === "thanks-star" || next === "thanks-already" || next === "thanks-issue")
-    ) {
+    if (this.previewStep === null && this.active && (next === "thanks-star" || next === "thanks-already" || next === "thanks-issue")) {
       this.thanksTimer = setTimeout(() => {
         this.thanksTimer = undefined;
         this.setStep(null);

@@ -31,10 +31,7 @@ test("sign-in tries saved credentials with QR fallback through the auto strategy
     },
     operation: async () => operation("awaiting_approval"),
   };
-  assert.equal(
-    (await new LoginAttempt(client, "a", saved).open()).state,
-    "awaiting_approval"
-  );
+  assert.equal((await new LoginAttempt(client, "a", saved).open()).state, "awaiting_approval");
   await new LoginAttempt(client, "a", saved).open();
   assert.equal(submissions, 1);
 });
@@ -147,16 +144,10 @@ test("an ended challenge gets a fresh key, while completed phone approval is res
       return operation("awaiting_scan", "login-2");
     },
   };
-  assert.equal(
-    (await new LoginAttempt(client, "a", saved).open()).id,
-    "login-2"
-  );
+  assert.equal((await new LoginAttempt(client, "a", saved).open()).id, "login-2");
   client.operation = async () => operation("succeeded", "login-2");
   client.login = () => assert.fail("completed approval must not restart login");
-  assert.equal(
-    (await new LoginAttempt(client, "a", saved).open()).state,
-    "succeeded"
-  );
+  assert.equal((await new LoginAttempt(client, "a", saved).open()).state, "succeeded");
 });
 
 test("missing operations can restart, but a temporary lookup failure keeps the attempt", async () => {
@@ -173,10 +164,7 @@ test("missing operations can restart, but a temporary lookup failure keeps the a
     throw new NativeApiError(404, "not_found");
   };
   client.login = async () => operation("awaiting_scan", "replacement");
-  assert.equal(
-    (await new LoginAttempt(client, "a", saved).open()).id,
-    "replacement"
-  );
+  assert.equal((await new LoginAttempt(client, "a", saved).open()).id, "replacement");
 });
 
 test("finishing an older attempt cannot erase the newer saved operation", () => {

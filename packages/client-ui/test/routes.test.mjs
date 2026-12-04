@@ -1,14 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
-  formatRoute,
-  isAccountRoute,
-  isChatsRoute,
-  isViewRoute,
-  parseRoute,
-  routeParams,
-  routeTable,
-} from "../src/routes.ts";
+import { formatRoute, isAccountRoute, isChatsRoute, isViewRoute, parseRoute, routeParams, routeTable } from "../src/routes.ts";
 
 const samples = {
   servers: {},
@@ -133,7 +125,6 @@ test("route kinds separate account routes, signed-in routes and full views", () 
   assert.deepEqual(kinds("login"), [true, false, false]);
   assert.deepEqual(kinds("settings"), [true, true, false]);
   assert.deepEqual(kinds("new-chat"), [true, true, false]);
-  for (const name of ["chats", "chat", "message", "media", "info", "contacts"])
-    assert.deepEqual(kinds(name), [true, true, true], name);
+  for (const name of ["chats", "chat", "message", "media", "info", "contacts"]) assert.deepEqual(kinds(name), [true, true, true], name);
   assert.equal(isAccountRoute(null), false);
 });

@@ -46,10 +46,7 @@ export function AccountSettings({
       if (!lifetime.current.signal.aborted) removed();
     } catch (error) {
       if (!lifetime.current.signal.aborted) {
-        if (
-          error instanceof NativeApiError &&
-          error.code === "account_sign_out_required"
-        ) {
+        if (error instanceof NativeApiError && error.code === "account_sign_out_required") {
           // Saved credentials can exist even when this daemon has not validated
           // a connection yet. Offer sign-out before retrying removal.
           setSignOutRequired(true);
@@ -70,8 +67,7 @@ export function AccountSettings({
         alias: alias.trim(),
       });
       await connection.session.accounts();
-      if (!lifetime.current.signal.aborted)
-        setNotice(t("accountSettings.accountNameSaved"));
+      if (!lifetime.current.signal.aborted) setNotice(t("accountSettings.accountNameSaved"));
     } catch (error) {
       if (!lifetime.current.signal.aborted) setNotice(readableError(error));
     } finally {
@@ -85,11 +81,7 @@ export function AccountSettings({
       const operation = await connection.logout(account.id);
       const deadline = Date.now() + 90000;
       while (!lifetime.current.signal.aborted && Date.now() < deadline) {
-        const current = await connection.session.client.operation(
-          account.id,
-          operation.id,
-          lifetime.current.signal,
-        );
+        const current = await connection.session.client.operation(account.id, operation.id, lifetime.current.signal);
         if (current.state === "succeeded") {
           connection.incomingMedia.clear(account.id);
           connection.avatars.clear(account.id);
@@ -97,24 +89,16 @@ export function AccountSettings({
           if (!lifetime.current.signal.aborted) signedOut();
           return;
         }
-        if (
-          ["failed", "cancelled", "rejected", "needs_review"].includes(
-            current.state,
-          )
-        ) {
+        if (["failed", "cancelled", "rejected", "needs_review"].includes(current.state)) {
           setUncertain(true);
-          setNotice(
-            t("accountSettings.signOutCouldNotFully"),
-          );
+          setNotice(t("accountSettings.signOutCouldNotFully"));
           return;
         }
         await pause(700, lifetime.current.signal);
       }
       if (!lifetime.current.signal.aborted) {
         setUncertain(true);
-        setNotice(
-          t("accountSettings.signOutStillPendingCheck"),
-        );
+        setNotice(t("accountSettings.signOutStillPendingCheck"));
       }
     } catch (error) {
       if (!lifetime.current.signal.aborted) {
@@ -126,10 +110,7 @@ export function AccountSettings({
     }
   }
   return (
-    <section
-      className="account-settings"
-      aria-label={t("accountSettings.accountSettings")}
-    >
+    <section className="account-settings" aria-label={t("accountSettings.accountSettings")}>
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -147,19 +128,18 @@ export function AccountSettings({
             required
             disabled={busy}
           />
-          <button
-            className="secondary"
-            disabled={busy || alias.trim() === (account.alias || account.id)}
-          >
+          <button className="secondary" disabled={busy || alias.trim() === (account.alias || account.id)}>
             {t("accountSettings.save")}
           </button>
         </div>
-        <small>
-          {t("accountSettings.lettersNumbersHyphensUnderscores")}
-        </small>
+        <small>{t("accountSettings.lettersNumbersHyphensUnderscores")}</small>
       </form>
       <MediaDownloadSettings connection={connection} account={account.id} />
-      <AccountNotifications key={JSON.stringify([connection.desktopId, connection.cache.namespace[1], account.id])} connection={connection} account={account.id} />
+      <AccountNotifications
+        key={JSON.stringify([connection.desktopId, connection.cache.namespace[1], account.id])}
+        connection={connection}
+        account={account.id}
+      />
       {(account.authenticated || signOutRequired) &&
         (confirm ? (
           <div className="signout-confirm">
@@ -169,32 +149,16 @@ export function AccountSettings({
               })}
             </p>
             <div className="attachment-actions">
-              <button
-                className="secondary"
-                disabled={busy}
-                onClick={() => setConfirm(false)}
-              >
+              <button className="secondary" disabled={busy} onClick={() => setConfirm(false)}>
                 {t("accountSettings.keepSigned")}
               </button>
-              <button
-                className="primary"
-                disabled={busy}
-                onClick={() => void logout()}
-              >
-                {busy
-                  ? t("accountSettings.signingOut")
-                  : uncertain
-                  ? t("accountSettings.checkSignOutStatus")
-                  : t("accountSettings.signOut2")}
+              <button className="primary" disabled={busy} onClick={() => void logout()}>
+                {busy ? t("accountSettings.signingOut") : uncertain ? t("accountSettings.checkSignOutStatus") : t("accountSettings.signOut2")}
               </button>
             </div>
           </div>
         ) : (
-          <button
-            className="secondary signout-button"
-            disabled={busy}
-            onClick={() => setConfirm(true)}
-          >
+          <button className="secondary signout-button" disabled={busy} onClick={() => setConfirm(true)}>
             {t("accountSettings.signOutWechat")}
           </button>
         ))}
@@ -211,12 +175,8 @@ export function AccountSettings({
               void remove();
             }}
           >
-            <h3>
-              {t("accountSettings.remove", { name: profileRemovalName(account) })}
-            </h3>
-            <p>
-              {t("accountSettings.removesProfileAgentWechatHub")}
-            </p>
+            <h3>{t("accountSettings.remove", { name: profileRemovalName(account) })}</h3>
+            <p>{t("accountSettings.removesProfileAgentWechatHub")}</p>
             <label htmlFor="remove-profile-confirm">
               {richText("accountSettings.typeToConfirm", {
                 name: <strong>{profileRemovalName(account)}</strong>,
@@ -243,13 +203,8 @@ export function AccountSettings({
               >
                 {t("accountSettings.cancel")}
               </button>
-              <button
-                className="danger"
-                disabled={busy || !canRemoveProfile(account, confirmation)}
-              >
-                {busy
-                  ? t("accountSettings.removing")
-                  : t("accountSettings.removeProfile")}
+              <button className="danger" disabled={busy || !canRemoveProfile(account, confirmation)}>
+                {busy ? t("accountSettings.removing") : t("accountSettings.removeProfile")}
               </button>
             </div>
           </form>
@@ -266,11 +221,7 @@ export function AccountSettings({
             >
               {t("accountSettings.removeProfile")}
             </button>
-            {(account.authenticated || signOutRequired) && (
-              <small>
-                {t("accountSettings.signOutBeforeRemovingProfile")}
-              </small>
-            )}
+            {(account.authenticated || signOutRequired) && <small>{t("accountSettings.signOutBeforeRemovingProfile")}</small>}
           </>
         )}
       </div>
@@ -322,28 +273,13 @@ export function ProfileDialog({
       <header>
         <div>
           <h2 id={title}>{profileRemovalName(account)}</h2>
-          <p>
-            {account.authenticated
-              ? t("accountSettings.signed")
-              : t("accountSettings.signedOut")}
-          </p>
+          <p>{account.authenticated ? t("accountSettings.signed") : t("accountSettings.signedOut")}</p>
         </div>
-        <button
-          autoFocus
-          className="profile-close"
-          aria-label={t("accountSettings.closeProfileSettings")}
-          onClick={close}
-        >
+        <button autoFocus className="profile-close" aria-label={t("accountSettings.closeProfileSettings")} onClick={close}>
           <Icon name="close" />
         </button>
       </header>
-      <AccountSettings
-        connection={connection}
-        account={account}
-        signedOut={signedOut}
-        removed={removed}
-        signedIn={signedIn}
-      />
+      <AccountSettings connection={connection} account={account} signedOut={signedOut} removed={removed} signedIn={signedIn} />
     </dialog>,
     document.body,
   );

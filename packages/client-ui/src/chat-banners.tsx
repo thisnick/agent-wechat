@@ -62,11 +62,7 @@ export function ChatBanners({
           <button onClick={dismissNotice}>{t("main.dismiss")}</button>
         </div>
       )}
-      {leftGroup && (
-        <div className="banner">
-          {t("main.noLongerGroupCachedHistory")}
-        </div>
-      )}
+      {leftGroup && <div className="banner">{t("main.noLongerGroupCachedHistory")}</div>}
       {account?.authenticated === false && (
         <div className="banner">
           {t("main.signWechatAgainSendMessages")}

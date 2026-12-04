@@ -26,7 +26,8 @@ import { promisify } from "node:util";
 import { NativeWeChatClient } from "../../packages/shared/src/native-client.ts";
 
 const repository = resolve(import.meta.dirname, "../..");
-const binary = process.env.WX_DEV_BINARY ?? join(repository, "packages/native-client-rust/target/debug", process.platform === "win32" ? "wx-dev.exe" : "wx-dev");
+const binary =
+  process.env.WX_DEV_BINARY ?? join(repository, "packages/native-client-rust/target/debug", process.platform === "win32" ? "wx-dev.exe" : "wx-dev");
 const rounds = setting("SOAK_ROUNDS", 6);
 const checkpointEvery = setting("SOAK_CHECKPOINT_EVERY", 2);
 const idleSeconds = setting("SOAK_IDLE_SECONDS", 12);
@@ -69,9 +70,13 @@ async function waitFor(label, condition, timeout = 30000) {
   const deadline = Date.now() + timeout;
   let lastError;
   while (Date.now() < deadline) {
-    try { const value = await condition(); if (value) return value; }
-    catch (error) { lastError = error; }
-    await new Promise(resolve => setTimeout(resolve, 100));
+    try {
+      const value = await condition();
+      if (value) return value;
+    } catch (error) {
+      lastError = error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
   }
   throw new Error(`Timed out: ${label}`, { cause: lastError });
 }
@@ -80,17 +85,29 @@ async function start(command, args = []) {
   processes.add(child);
   child.once("exit", () => processes.delete(child));
   let diagnostics = "";
-  child.stderr.on("data", chunk => { diagnostics = (diagnostics + chunk).slice(-4000); });
+  child.stderr.on("data", (chunk) => {
+    diagnostics = (diagnostics + chunk).slice(-4000);
+  });
   const ready = await new Promise((resolve, reject) => {
     let output = "";
     const timer = setTimeout(() => reject(new Error(`Startup timeout: ${command}`)), 60000);
-    child.once("error", error => { clearTimeout(timer); reject(error); });
-    child.once("exit", code => { clearTimeout(timer); reject(new Error(`${command} exited ${code}: ${diagnostics}`)); });
-    child.stdout.on("data", chunk => {
+    child.once("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.once("exit", (code) => {
+      clearTimeout(timer);
+      reject(new Error(`${command} exited ${code}: ${diagnostics}`));
+    });
+    child.stdout.on("data", (chunk) => {
       output += chunk;
       if (output.includes("\n")) {
         clearTimeout(timer);
-        try { resolve(JSON.parse(output.slice(0, output.indexOf("\n")))); } catch (error) { reject(error); }
+        try {
+          resolve(JSON.parse(output.slice(0, output.indexOf("\n"))));
+        } catch (error) {
+          reject(error);
+        }
       }
     });
   });
@@ -99,8 +116,10 @@ async function start(command, args = []) {
 }
 async function control(input) {
   const response = await fetch(`http://${remote.ready.upstream}/control`, {
-    method: "POST", headers: { Authorization: `Bearer ${controlToken}`, "Content-Type": "application/json" },
-    body: JSON.stringify(input), signal: AbortSignal.timeout(5000),
+    method: "POST",
+    headers: { Authorization: `Bearer ${controlToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+    signal: AbortSignal.timeout(5000),
   });
   assert.equal(response.status, 200, `Control ${input.op}: ${await response.clone().text()}`);
   return response.json();
@@ -114,7 +133,9 @@ async function requests() {
   return (await state()).requests ?? {};
 }
 function active(counts) {
-  return Object.entries(counts).filter(([op]) => !IDLE_REQUESTS.has(op)).reduce((sum, [, n]) => sum + n, 0);
+  return Object.entries(counts)
+    .filter(([op]) => !IDLE_REQUESTS.has(op))
+    .reduce((sum, [, n]) => sum + n, 0);
 }
 async function startHub() {
   hub = await start("hub", ["--upstream", remote.ready.upstream]);
@@ -126,7 +147,10 @@ async function waitConnected() {
 }
 async function stopHub() {
   const status = await a.status();
-  await a.request("v1/daemon/shutdown", { method: "POST", body: JSON.stringify({ pid: status.pid, serverId: status.serverId, ownershipGeneration: status.ownershipGeneration }) });
+  await a.request("v1/daemon/shutdown", {
+    method: "POST",
+    body: JSON.stringify({ pid: status.pid, serverId: status.serverId, ownershipGeneration: status.ownershipGeneration }),
+  });
   await waitFor("hub shutdown", () => hub.child.exitCode !== null || hub.child.signalCode !== null);
 }
 async function crashHub() {
@@ -157,11 +181,15 @@ async function login() {
   const operation = await a.login(account, { strategy: "qr", qrRefresh: { mode: "manual", maxRefreshes: 0 } }, `login-${account}`);
   await waitFor("QR ready", async () => (await a.operation(account, operation.id)).state === "awaiting_scan");
   await control({ op: "login", account, status: "approved" });
-  await waitFor("signed in", async () => {
-    const current = await a.operation(account, operation.id);
-    if (["failed", "expired", "rejected"].includes(current.state)) throw new Error(JSON.stringify(current));
-    return current.state === "succeeded";
-  }, 120000);
+  await waitFor(
+    "signed in",
+    async () => {
+      const current = await a.operation(account, operation.id);
+      if (["failed", "expired", "rejected"].includes(current.state)) throw new Error(JSON.stringify(current));
+      return current.state === "succeeded";
+    },
+    120000,
+  );
   await waitConnected();
 }
 async function announcement(text) {
@@ -172,7 +200,7 @@ async function announcement(text) {
 async function racedGroupChange(index) {
   await control({ op: "metadata_fault", account, kind: "room", count: 1 });
   await control({ op: "group_change", account, room, announcement: `Soak race ${index} first` });
-  await waitFor("failed roster lookup", async () => (await state()).accounts.find(item => item.id === account)?.metadataFaults?.room === 0, 60000);
+  await waitFor("failed roster lookup", async () => (await state()).accounts.find((item) => item.id === account)?.metadataFaults?.room === 0, 60000);
   const last = `Soak race ${index} second`;
   await control({ op: "group_change", account, room, announcement: last });
   totals.groupChanges += 2;
@@ -187,12 +215,21 @@ async function round(index) {
   const direct = fixed ? 4 : between(1, 6);
   for (let i = 0; i < direct; i++) steps.push(() => control({ op: "inbound", account, peer: peers[i % 2], body: `Soak ${seed}.${index}.${i}` }));
   const group = fixed ? 2 : between(0, 4);
-  for (let i = 0; i < group; i++) steps.push(() => control({ op: "inbound", account, peer: room, sender: peers[i % 2], body: `Soak group ${seed}.${index}.${i}` }));
+  for (let i = 0; i < group; i++)
+    steps.push(() => control({ op: "inbound", account, peer: room, sender: peers[i % 2], body: `Soak group ${seed}.${index}.${i}` }));
   const sends = fixed ? 2 : between(0, 3);
-  for (let i = 0; i < sends; i++) steps.push(async () => settleSend(await a.sendText(account, peers[(index + i) % 2], `Soak reply ${seed}.${index}.${i}`, `soak-send-${seed}-${index}-${i}`)));
+  for (let i = 0; i < sends; i++)
+    steps.push(async () =>
+      settleSend(await a.sendText(account, peers[(index + i) % 2], `Soak reply ${seed}.${index}.${i}`, `soak-send-${seed}-${index}-${i}`)),
+    );
   if (fixed || random() < 0.5) steps.push(() => control({ op: "receive_media", account, peer: peers[index % 2], kind: "file" }));
-  if (fixed || random() < 0.5) steps.push(async () => finishOperation("pin", await a.setThreadPinned(account, peers[0], index % 2 === 0, `soak-pin-${seed}-${index}`)));
-  if (!fixed) for (let i = steps.length - 1; i > 0; i--) { const j = Math.floor(random() * (i + 1)); [steps[i], steps[j]] = [steps[j], steps[i]]; }
+  if (fixed || random() < 0.5)
+    steps.push(async () => finishOperation("pin", await a.setThreadPinned(account, peers[0], index % 2 === 0, `soak-pin-${seed}-${index}`)));
+  if (!fixed)
+    for (let i = steps.length - 1; i > 0; i--) {
+      const j = Math.floor(random() * (i + 1));
+      [steps[i], steps[j]] = [steps[j], steps[i]];
+    }
   for (const step of steps) await step();
   totals.operations += steps.length;
   let last;
@@ -264,16 +301,26 @@ async function openIdleEventStream() {
 }
 // Waits for the hub to stop working, then requires it to stay quiet.
 async function idle() {
-  const busy = (before, after) => Object.keys(after).filter(op => !IDLE_REQUESTS.has(op) && after[op] !== (before[op] ?? 0)).map(op => `${op} +${after[op] - (before[op] ?? 0)}`);
+  const busy = (before, after) =>
+    Object.keys(after)
+      .filter((op) => !IDLE_REQUESTS.has(op) && after[op] !== (before[op] ?? 0))
+      .map((op) => `${op} +${after[op] - (before[op] ?? 0)}`);
   const start = await requests();
   let previous = active(start);
   let stableSince = Date.now();
   try {
-    await waitFor("hub activity to settle", async () => {
-      const current = active(await requests());
-      if (current !== previous) { previous = current; stableSince = Date.now(); }
-      return Date.now() - stableSince >= 6000;
-    }, 120000);
+    await waitFor(
+      "hub activity to settle",
+      async () => {
+        const current = active(await requests());
+        if (current !== previous) {
+          previous = current;
+          stableSince = Date.now();
+        }
+        return Date.now() - stableSince >= 6000;
+      },
+      120000,
+    );
   } catch (error) {
     throw new Error(`hub kept sending requests for 120s after activity stopped: ${busy(start, await requests()).join(", ")}`, { cause: error });
   }
@@ -287,27 +334,31 @@ async function idle() {
     const deadline = Date.now() + idleSeconds * 1000;
     let samples = 0;
     while (Date.now() < deadline) {
-      await new Promise(resolve => setTimeout(resolve, Math.min(500, Math.max(50, deadline - Date.now()))));
+      await new Promise((resolve) => setTimeout(resolve, Math.min(500, Math.max(50, deadline - Date.now()))));
       const currentShm = await statOrNull(controlShm);
       assert.ok(currentShm && currentShm.size >= 32768, `control.sqlite-shm disappeared during idle SSE polling (sample ${samples})`);
       if (process.platform !== "win32") {
-        assert.equal(currentShm.ino, initialShm.ino, `control.sqlite-shm inode changed during idle SSE polling (${initialShm.ino} -> ${currentShm.ino}, sample ${samples})`);
+        assert.equal(
+          currentShm.ino,
+          initialShm.ino,
+          `control.sqlite-shm inode changed during idle SSE polling (${initialShm.ino} -> ${currentShm.ino}, sample ${samples})`,
+        );
       }
       samples += 1;
     }
     const writeBytesAfter = await linuxProcWriteBytes(hub.child.pid);
     const after = await requests();
-    const idleWriteBytes =
-      writeBytesBefore !== null && writeBytesAfter !== null
-        ? Math.max(0, writeBytesAfter - writeBytesBefore)
-        : null;
+    const idleWriteBytes = writeBytesBefore !== null && writeBytesAfter !== null ? Math.max(0, writeBytesAfter - writeBytesBefore) : null;
     const idleHeartbeats = (after.heartbeat ?? 0) - (before.heartbeat ?? 0);
     // When no push heartbeat fired during the idle window (avoiding a 30s
     // heartbeat WAL write or 1000-page auto-checkpoint), physical writes must
     // stay well below uncached WAL -shm churn (~32 KiB per 500ms SSE poll).
     if (idleWriteBytes !== null && idleHeartbeats === 0) {
       const budget = Math.max(262144, idleSeconds * 8192);
-      assert.ok(idleWriteBytes <= budget, `hub wrote ${idleWriteBytes} physical bytes while idle for ${idleSeconds}s with SSE stream open and 0 heartbeats (budget ${budget})`);
+      assert.ok(
+        idleWriteBytes <= budget,
+        `hub wrote ${idleWriteBytes} physical bytes while idle for ${idleSeconds}s with SSE stream open and 0 heartbeats (budget ${budget})`,
+      );
     }
     assert.deepEqual(busy(before, after), [], `hub sent requests while idle for ${idleSeconds}s`);
     return { idleWriteBytes, idleHeartbeats, idleSamples: samples };
@@ -316,7 +367,9 @@ async function idle() {
   }
 }
 function traffic(families) {
-  return Object.values(families).filter(f => f.growth === "perTraffic" || f.growth === "archive").reduce((sum, f) => ({ rows: sum.rows + f.rows, bytes: sum.bytes + f.bytes }), { rows: 0, bytes: 0 });
+  return Object.values(families)
+    .filter((f) => f.growth === "perTraffic" || f.growth === "archive")
+    .reduce((sum, f) => ({ rows: sum.rows + f.rows, bytes: sum.bytes + f.bytes }), { rows: 0, bytes: 0 });
 }
 async function checkpoint(afterRound) {
   const idleMetrics = await idle();
@@ -339,17 +392,23 @@ async function checkpoint(afterRound) {
   const point = { afterRound, operations: totals.operations, requests: await requests(), idle: idleMetrics, store, leftovers: report.leftovers };
   checkpoints.push(point);
   const index = checkpoints.length - 1;
-  console.error(`checkpoint ${index} after round ${afterRound}: ${store.rows} notes, ${store.bytes} bytes, longest key ${store.maxKey}, file ${store.fileBytes} bytes (WAL ${store.walBytes}, journal ${store.journalBytes}), ${totals.operations} operations`);
+  console.error(
+    `checkpoint ${index} after round ${afterRound}: ${store.rows} notes, ${store.bytes} bytes, longest key ${store.maxKey}, file ${store.fileBytes} bytes (WAL ${store.walBytes}, journal ${store.journalBytes}), ${totals.operations} operations`,
+  );
   assert.equal(store.unknownRows, 0, `notes of no registered kind: ${JSON.stringify(store.unknownSamples)}`);
   assert.equal(store.oversizedRows, 0, "notes with oversized keys");
   assert.equal(store.malformedRows, 0, `notes whose key doesn't match its kind: ${JSON.stringify(store.malformedSamples)}`);
-  const pending = Object.entries(store.families).filter(([, f]) => f.growth === "perJob" && f.rows > 0).map(([kind, f]) => `${kind}: ${f.rows}`);
+  const pending = Object.entries(store.families)
+    .filter(([, f]) => f.growth === "perJob" && f.rows > 0)
+    .map(([kind, f]) => `${kind}: ${f.rows}`);
   assert.deepEqual(pending, [], "work left queued after activity stopped");
   assert.deepEqual(report.leftovers.admission, [], "admission copies left behind");
   assert.ok(report.leftovers.recovery.length <= totals.crashes, `recovery copies ${report.leftovers.recovery.length} exceed crashes ${totals.crashes}`);
   // A singleton is one note, or a few for kinds with a variable tail; flags
   // come and go.
-  const crowded = Object.entries(store.families).filter(([, f]) => f.growth === "singleton" && f.rows > 4).map(([kind, f]) => `${kind}: ${f.rows}`);
+  const crowded = Object.entries(store.families)
+    .filter(([, f]) => f.growth === "singleton" && f.rows > 4)
+    .map(([kind, f]) => `${kind}: ${f.rows}`);
   assert.deepEqual(crowded, [], "singleton notes multiplied");
   if (index >= 1) {
     // Every kind of operation ran before the first checkpoint, so notes kept per
@@ -393,18 +452,33 @@ try {
   const counts = await requests();
   // Each change fetches the roster once, plus once per injected failure, and a
   // restart can interrupt a refresh after its roster lookup.
-  assert.ok((counts.room ?? 0) <= totals.groupChanges + totals.races + totals.restarts + totals.crashes + 2, `roster lookups ${counts.room} for ${totals.groupChanges} group changes`);
+  assert.ok(
+    (counts.room ?? 0) <= totals.groupChanges + totals.races + totals.restarts + totals.crashes + 2,
+    `roster lookups ${counts.room} for ${totals.groupChanges} group changes`,
+  );
   console.log(JSON.stringify({ ok: true, rounds, seed, totals, checkpoints: checkpoints.length }));
 } finally {
   if (process.env.SOAK_REPORT) await writeFile(process.env.SOAK_REPORT, JSON.stringify({ rounds, seed, totals, checkpoints }, null, 2));
   if (remote && controlToken) {
-    await fetch(`http://${remote.ready.upstream}/shutdown`, { method: "POST", headers: { Authorization: `Bearer ${controlToken}` }, signal: AbortSignal.timeout(1000) }).catch(() => {});
+    await fetch(`http://${remote.ready.upstream}/shutdown`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${controlToken}` },
+      signal: AbortSignal.timeout(1000),
+    }).catch(() => {});
   }
   for (const child of processes) child.kill();
-  await Promise.all([...processes].map(child => new Promise(resolve => {
-    if (child.exitCode !== null || child.signalCode !== null) return resolve();
-    child.once("exit", resolve);
-    setTimeout(() => { child.kill("SIGKILL"); resolve(); }, 3000).unref();
-  })));
+  await Promise.all(
+    [...processes].map(
+      (child) =>
+        new Promise((resolve) => {
+          if (child.exitCode !== null || child.signalCode !== null) return resolve();
+          child.once("exit", resolve);
+          setTimeout(() => {
+            child.kill("SIGKILL");
+            resolve();
+          }, 3000).unref();
+        }),
+    ),
+  );
   if (temporary) await rm(temporary, { recursive: true, force: true });
 }

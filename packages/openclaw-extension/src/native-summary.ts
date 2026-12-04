@@ -61,29 +61,46 @@ export function sameNativeSummary(a: MessageSummary | null | undefined, b: Messa
 
 export function summaryQuoteLabel(summary: MessageSummary): string {
   switch (summary.kind) {
-    case "contact_card": return "contact card";
-    case "call": return summary.media === "video" ? "video call" : summary.media === "voice" ? "voice call" : "call";
-    case "note": return "note";
-    case "mini_program": return "Mini Program";
-    case "channels_live": return "Channels Live";
-    case "transfer": return "transfer";
-    case "red_packet": return "red packet";
-    case "split_bill": return "split bill";
-    case "location_sharing": return "location sharing notice";
-    case "file_upload": return "file upload notice";
-    case "group_announcement": return "group announcement";
-    default: return "message";
+    case "contact_card":
+      return "contact card";
+    case "call":
+      return summary.media === "video" ? "video call" : summary.media === "voice" ? "voice call" : "call";
+    case "note":
+      return "note";
+    case "mini_program":
+      return "Mini Program";
+    case "channels_live":
+      return "Channels Live";
+    case "transfer":
+      return "transfer";
+    case "red_packet":
+      return "red packet";
+    case "split_bill":
+      return "split bill";
+    case "location_sharing":
+      return "location sharing notice";
+    case "file_upload":
+      return "file upload notice";
+    case "group_announcement":
+      return "group announcement";
+    default:
+      return "message";
   }
 }
 
 export function formatNativeSummary(summary: MessageSummary, fallback?: string | null): string {
   switch (summary.kind) {
     case "contact_card": {
-      const kindLabel = summary.cardKind === "official_account" ? "Official Account"
-        : summary.cardKind === "wecom" ? "WeCom"
-        : summary.cardKind === "customer_support" ? "Customer Support"
-        : summary.cardKind === "photo_account" ? "Photo Account"
-        : "Personal";
+      const kindLabel =
+        summary.cardKind === "official_account"
+          ? "Official Account"
+          : summary.cardKind === "wecom"
+            ? "WeCom"
+            : summary.cardKind === "customer_support"
+              ? "Customer Support"
+              : summary.cardKind === "photo_account"
+                ? "Photo Account"
+                : "Personal";
       const nickname = summary.nickname?.trim();
       const rawUsername = summary.username?.trim();
       const username = rawUsername && !rawUsername.endsWith("@stranger") ? rawUsername : undefined;
@@ -97,7 +114,9 @@ export function formatNativeSummary(summary: MessageSummary, fallback?: string |
         alias ? `WeChat ID: ${alias}` : undefined,
         username && username !== name ? `Username: ${username}` : undefined,
         region ? `Region: ${region}` : undefined,
-      ].filter(Boolean).join(" · ");
+      ]
+        .filter(Boolean)
+        .join(" · ");
       return `[Contact card (${kindLabel})] ${name}${extra ? ` (${extra})` : ""}`;
     }
     case "call": {

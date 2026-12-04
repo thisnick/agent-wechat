@@ -8,19 +8,8 @@ import { SharedLink } from "./shared-link.tsx";
 import { useConversationNavigation } from "./conversation-navigation.tsx";
 import { emojiText } from "./emoji-text.ts";
 
-export function QuotedReply({
-  message,
-  connection,
-  name,
-}: {
-  message: NativeMessage;
-  connection: Connection;
-  name: (id: string) => string;
-}) {
-  const state = useSyncExternalStore(
-    connection.session.subscribe,
-    connection.session.snapshot,
-  );
+export function QuotedReply({ message, connection, name }: { message: NativeMessage; connection: Connection; name: (id: string) => string }) {
+  const state = useSyncExternalStore(connection.session.subscribe, connection.session.snapshot);
   const local = localQuote(message, state.messages);
   const quote = embeddedQuotePreview(message, local);
   const navigation = useConversationNavigation();
@@ -52,32 +41,16 @@ export function QuotedReply({
       }}
     >
       <strong>
-        {quote.own
-          ? t("quotedReply.you")
-          : quote.senderName
-          ? quote.senderName
-          : quote.senderId
-          ? name(quote.senderId)
-          : t("quotedReply.quotedMessage")}
+        {quote.own ? t("quotedReply.you") : quote.senderName ? quote.senderName : quote.senderId ? name(quote.senderId) : t("quotedReply.quotedMessage")}
       </strong>
       {quote.content?.link ? (
         <SharedLink message={quote.content} connection={connection} compact />
       ) : quote.content ? (
-        <MediaCard
-          message={quote.content}
-          connection={connection}
-          previewOnly
-        />
+        <MediaCard message={quote.content} connection={connection} previewOnly />
       ) : (
         <p>{emojiText(quote.text)}</p>
       )}
-      {(jumping || jumpFailed) && (
-        <small role="status">
-          {jumping
-            ? t("quotedReply.findingMessage")
-            : t("quotedReply.messageIsnTChatS")}
-        </small>
-      )}
+      {(jumping || jumpFailed) && <small role="status">{jumping ? t("quotedReply.findingMessage") : t("quotedReply.messageIsnTChatS")}</small>}
     </blockquote>
   );
 }

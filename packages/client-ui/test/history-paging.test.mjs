@@ -20,11 +20,7 @@ test("wheel bursts and button clicks share one in-flight history page", async ()
   release();
   await first;
   await paging.request(page, true);
-  assert.equal(
-    calls,
-    1,
-    "remaining at the same edge cannot automatically drain more history"
-  );
+  assert.equal(calls, 1, "remaining at the same edge cannot automatically drain more history");
 });
 
 test("leaving the edge permits another page and loading/exhaustion never fetch", async () => {

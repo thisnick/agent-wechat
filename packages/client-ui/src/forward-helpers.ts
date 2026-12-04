@@ -1,17 +1,8 @@
-import {
-  NativeApiError,
-  type MessageForwardMode,
-  type NativeMessage,
-  type NativeOperation,
-  type NativeWeChatClient,
-} from "@agent-wechat/shared";
+import { NativeApiError, type MessageForwardMode, type NativeMessage, type NativeOperation, type NativeWeChatClient } from "@agent-wechat/shared";
 import { t } from "./i18n.ts";
 import { messageSummary } from "./thread-preview.ts";
 
-const FORWARDABLE_APP_SUBTYPES = new Set([
-  1, 3, 4, 5, 6, 8, 19, 24, 33, 36, 50, 51, 53, 57, 63, 68, 82, 87, 92, 93, 101,
-  105, 111, 130, 132, 135, 139,
-]);
+const FORWARDABLE_APP_SUBTYPES = new Set([1, 3, 4, 5, 6, 8, 19, 24, 33, 36, 50, 51, 53, 57, 63, 68, 82, 87, 92, 93, 101, 105, 111, 130, 132, 135, 139]);
 
 /** Whether a single stored message can be forwarded. */
 export function canForwardMessage(message: Pick<NativeMessage, "type" | "appMessageType" | "recall" | "summary">): boolean {
@@ -30,10 +21,7 @@ export function canForwardMessage(message: Pick<NativeMessage, "type" | "appMess
     return true;
   }
   if (message.type === 49) {
-    return (
-      typeof message.appMessageType === "number" &&
-      FORWARDABLE_APP_SUBTYPES.has(message.appMessageType)
-    );
+    return typeof message.appMessageType === "number" && FORWARDABLE_APP_SUBTYPES.has(message.appMessageType);
   }
   return false;
 }
@@ -75,29 +63,16 @@ export function forwardAttemptKey(
   title?: string,
   note?: string,
 ): string {
-  return JSON.stringify([
-    account,
-    destination,
-    mode,
-    messageIds,
-    title?.trim() || "",
-    note || "",
-  ]);
+  return JSON.stringify([account, destination, mode, messageIds, title?.trim() || "", note || ""]);
 }
 
 /**
  * Whether retrying should mint a fresh idempotency key instead of inspecting or
  * replaying the previous forward operation.
  */
-export function shouldResetForwardKey(
-  error: unknown,
-  hadOperationId: boolean,
-): boolean {
+export function shouldResetForwardKey(error: unknown, hadOperationId: boolean): boolean {
   if (error instanceof ForwardError) return error.retryable;
-  if (
-    error instanceof NativeApiError &&
-    (error.status === 404 || error.status === 410)
-  ) {
+  if (error instanceof NativeApiError && (error.status === 404 || error.status === 410)) {
     return true;
   }
   if (
@@ -164,33 +139,20 @@ export async function waitForwardOperation(
   let current = initial;
   const deadline = Date.now() + timeoutMs;
   const waitSignal = signal ?? new AbortController().signal;
-  while (
-    (current.state === "queued" ||
-      current.state === "running" ||
-      current.state === "submitting") &&
-    Date.now() < deadline
-  ) {
+  while ((current.state === "queued" || current.state === "running" || current.state === "submitting") && Date.now() < deadline) {
     await pause(pollMs, waitSignal);
     waitSignal.throwIfAborted();
     current = await client.operation(account, current.id, signal);
   }
   if (current.state === "succeeded") return current;
-  const res =
-    current.result && typeof current.result === "object" && !Array.isArray(current.result)
-      ? (current.result as Record<string, unknown>)
-      : {};
+  const res = current.result && typeof current.result === "object" && !Array.isArray(current.result) ? (current.result as Record<string, unknown>) : {};
   const partial = res.partial === true;
   const code = typeof res.code === "string" && res.code.trim() ? res.code.trim() : undefined;
   const formatted = code && formatErrorCode ? formatErrorCode(code) : undefined;
   if ((current.state === "failed" || current.state === "cancelled") && !partial) {
     throw new ForwardError(formatted ?? fallbackMessage, true, code, false);
   }
-  throw new ForwardError(
-    partial ? (formatted ?? uncertainMessage) : uncertainMessage,
-    false,
-    code,
-    partial,
-  );
+  throw new ForwardError(partial ? (formatted ?? uncertainMessage) : uncertainMessage, false, code, partial);
 }
 
 /** Short single-line localized label describing a message inside the forward preview list. */

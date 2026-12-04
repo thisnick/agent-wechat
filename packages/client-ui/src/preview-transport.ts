@@ -15,12 +15,23 @@ export function previewFetch(endpoint: string, origin: string, proxyPath: string
     if (!(input instanceof Request)) return transport(new Request(target, init));
     const request = new Request(input, init);
     if (["GET", "HEAD"].includes(request.method)) return transport(new Request(target, request));
-    return request.arrayBuffer().then(body => transport(new Request(target, {
-      method: request.method, headers: request.headers, body, signal: request.signal,
-      cache: request.cache, credentials: request.credentials, redirect: request.redirect,
-      mode: request.mode, integrity: request.integrity, referrer: request.referrer,
-      referrerPolicy: request.referrerPolicy,
-    })));
+    return request.arrayBuffer().then((body) =>
+      transport(
+        new Request(target, {
+          method: request.method,
+          headers: request.headers,
+          body,
+          signal: request.signal,
+          cache: request.cache,
+          credentials: request.credentials,
+          redirect: request.redirect,
+          mode: request.mode,
+          integrity: request.integrity,
+          referrer: request.referrer,
+          referrerPolicy: request.referrerPolicy,
+        }),
+      ),
+    );
   };
 }
 

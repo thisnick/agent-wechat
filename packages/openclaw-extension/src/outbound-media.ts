@@ -36,10 +36,16 @@ export async function sendWeChatMedia(
     if (original?.recall) throw Error("The WeChat reply target has been recalled; choose another message");
     await beforeSend?.();
     const send = await submitNativeText(client, account.native.accountId, to, text, key, { mentions: options.mentions, quote });
-    return nativeOutboundDelivery(client, account.native.accountId, to, send.localMessageId ? [send.localMessageId] : [],
-      { sendId: send.id, state: send.state, serverIds: send.serverId ? [send.serverId] : undefined });
+    return nativeOutboundDelivery(client, account.native.accountId, to, send.localMessageId ? [send.localMessageId] : [], {
+      sendId: send.id,
+      state: send.state,
+      serverIds: send.serverId ? [send.serverId] : undefined,
+    });
   }
   const result = await sendNativeAttachment(client, account, to, mediaUrl, audioAsVoice, key, beforeSend, options, mediaAccess);
-  if (text) { await beforeSend?.(); await submitNativeText(client, account.native.accountId, to, text, createHash("sha256").update(`${key}\0caption`).digest("hex")); }
+  if (text) {
+    await beforeSend?.();
+    await submitNativeText(client, account.native.accountId, to, text, createHash("sha256").update(`${key}\0caption`).digest("hex"));
+  }
   return result;
 }

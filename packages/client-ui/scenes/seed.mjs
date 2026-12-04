@@ -37,11 +37,7 @@ export function seeder(stack) {
     },
     /** Signs an account in the way a person does: scan the QR code, then approve on the phone. */
     async signIn(account = ACCOUNT) {
-      const operation = await client.login(
-        account.id,
-        { strategy: "auto", timeoutSeconds: 900, qrRefresh: { mode: "auto", maxRefreshes: 3 } },
-        key("login"),
-      );
+      const operation = await client.login(account.id, { strategy: "auto", timeoutSeconds: 900, qrRefresh: { mode: "auto", maxRefreshes: 3 } }, key("login"));
       await until(
         "the sign-in QR code",
         () => client.operation(account.id, operation.id),
@@ -130,8 +126,7 @@ export function seeder(stack) {
      * Makes the simulator refuse the account's saved sign-ins with a synthetic
      * service `code`; `null` clears it. QR sign-ins still work.
      */
-    refuseSavedLogin: (account, code) =>
-      stack.control({ op: "saved_login_fault", account: account.id, code }),
+    refuseSavedLogin: (account, code) => stack.control({ op: "saved_login_fault", account: account.id, code }),
     /**
      * A message from a contact; `self` makes it a message from the account itself. In a
      * group, `sender` names the contact who speaks.
@@ -142,8 +137,7 @@ export function seeder(stack) {
      * An image, file, video, voice note, sticker or forwarded chat history (`chat_history`) from
      * a contact, or from `sender` in a group.
      */
-    media: (peer, kind, { sender } = {}) =>
-      stack.control({ op: "receive_media", account: ACCOUNT.id, peer, kind, sender }),
+    media: (peer, kind, { sender } = {}) => stack.control({ op: "receive_media", account: ACCOUNT.id, peer, kind, sender }),
     /** Creates a group and returns its conversation ID. */
     async createGroup(name, members) {
       const operation = await client.createGroup(ACCOUNT.id, { name, members }, key("group"));

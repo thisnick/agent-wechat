@@ -1,40 +1,15 @@
-import type {
-  NativeContact,
-  NativeMessage,
-  NativeThread,
-} from "@agent-wechat/shared";
+import type { NativeContact, NativeMessage, NativeThread } from "@agent-wechat/shared";
 import type { CachedHistory } from "./history-cache.ts";
 import type { ConversationCategory } from "./conversation-filters.ts";
 
-const stores = [
-  "threads",
-  "contacts",
-  "messages",
-  "chatState",
-  "syncState",
-  "avatars",
-  "avatarMeta",
-  "media",
-  "mediaMeta",
-  "drafts",
-  "receipts",
-] as const;
+const stores = ["threads", "contacts", "messages", "chatState", "syncState", "avatars", "avatarMeta", "media", "mediaMeta", "drafts", "receipts"] as const;
 type Store = (typeof stores)[number];
 type BlobStore = "avatars" | "media";
 type BlobMetaStore = "avatarMeta" | "mediaMeta";
 const blobStores: readonly BlobStore[] = ["avatars", "media"];
-const metaStore = (kind: BlobStore): BlobMetaStore =>
-  kind === "media" ? "mediaMeta" : "avatarMeta";
+const metaStore = (kind: BlobStore): BlobMetaStore => (kind === "media" ? "mediaMeta" : "avatarMeta");
 // Blob size and recency are available without loading cached payloads.
-const fetchedStats: Store[] = [
-  "threads",
-  "contacts",
-  "messages",
-  "chatState",
-  "syncState",
-  "avatarMeta",
-  "mediaMeta",
-];
+const fetchedStats: Store[] = ["threads", "contacts", "messages", "chatState", "syncState", "avatarMeta", "mediaMeta"];
 const fetched: Store[] = [...fetchedStats, "avatars", "media"];
 export type AccountSnapshot = {
   threads: NativeThread[];
@@ -72,34 +47,18 @@ type BlobRow = Pick<Row, "key" | "scope" | "data" | "messageId">;
 type BlobMetadata = Omit<Row, "data">;
 const blobBytes = (data: StoredBlob | SavedBlob | undefined): number => {
   if (!data || typeof data !== "object") return 0;
-  if ("content" in data && typeof data.content?.byteLength === "number")
-    return data.content.byteLength;
-  if ("blob" in data && typeof data.blob?.size === "number")
-    return data.blob.size;
+  if ("content" in data && typeof data.content?.byteLength === "number") return data.content.byteLength;
+  if ("blob" in data && typeof data.blob?.size === "number") return data.blob.size;
   return 0;
 };
-const metadataFromRow = (
-  row: Partial<Row>,
-  fallbackLastUsed = 0,
-): BlobMetadata | null => {
+const metadataFromRow = (row: Partial<Row>, fallbackLastUsed = 0): BlobMetadata | null => {
   if (!Array.isArray(row.key)) return null;
   const payload = row.data as StoredBlob | SavedBlob | undefined;
   return {
     key: row.key,
-    scope:
-      typeof row.scope === "string"
-        ? row.scope
-        : JSON.stringify(row.key.slice(0, -1)),
-    lastUsed:
-      typeof row.lastUsed === "number" && Number.isFinite(row.lastUsed)
-        ? row.lastUsed
-        : fallbackLastUsed,
-    bytes:
-      typeof row.bytes === "number" &&
-      Number.isFinite(row.bytes) &&
-      row.bytes >= 0
-        ? row.bytes
-        : blobBytes(payload),
+    scope: typeof row.scope === "string" ? row.scope : JSON.stringify(row.key.slice(0, -1)),
+    lastUsed: typeof row.lastUsed === "number" && Number.isFinite(row.lastUsed) ? row.lastUsed : fallbackLastUsed,
+    bytes: typeof row.bytes === "number" && Number.isFinite(row.bytes) && row.bytes >= 0 ? row.bytes : blobBytes(payload),
     messageId: row.messageId,
   };
 };
@@ -109,8 +68,7 @@ const request = <T>(value: IDBRequest<T>): Promise<T> =>
     value.onerror = () => reject(value.error);
   });
 const decimal = (value: string) => /^\d+$/.test(value);
-const older = (a: string, b: string) =>
-  decimal(a) && decimal(b) && BigInt(a) < BigInt(b);
+const older = (a: string, b: string) => decimal(a) && decimal(b) && BigInt(a) < BigInt(b);
 
 /** Optional browser replica. Credentials never enter this database. */
 export class BrowserCache {
@@ -259,21 +217,11 @@ export class BrowserCache {
         settle(db);
       };
     });
-    if (
-      options.broadcast !== false &&
-      typeof window !== "undefined" &&
-      typeof BroadcastChannel !== "undefined"
-    ) {
-      this.channel = new BroadcastChannel(
-        `agentwechat-cache:${JSON.stringify(this.namespace)}`,
-      );
+    if (options.broadcast !== false && typeof window !== "undefined" && typeof BroadcastChannel !== "undefined") {
+      this.channel = new BroadcastChannel(`agentwechat-cache:${JSON.stringify(this.namespace)}`);
       this.channel.onmessage = (event) => {
-        if (
-          event.data?.kind === "invalidate" &&
-          typeof event.data.account === "string"
-        )
-          for (const listener of this.invalidations)
-            listener(event.data.account);
+        if (event.data?.kind === "invalidate" && typeof event.data.account === "string")
+          for (const listener of this.invalidations) listener(event.data.account);
       };
     }
   }
@@ -295,19 +243,14 @@ export class BrowserCache {
       bytes: new TextEncoder().encode(JSON.stringify(data) ?? "").byteLength,
     };
   }
-  private async transaction<T>(
-    names: Store[],
-    mode: IDBTransactionMode,
-    work: (tx: IDBTransaction) => Promise<T> | T,
-  ): Promise<T | undefined> {
+  private async transaction<T>(names: Store[], mode: IDBTransactionMode, work: (tx: IDBTransaction) => Promise<T> | T): Promise<T | undefined> {
     const db = await this.database;
     if (!db || this.closed) return;
     try {
       const tx = db.transaction(names, mode);
       const done = new Promise<void>((resolve, reject) => {
         tx.oncomplete = () => resolve();
-        tx.onabort = () =>
-          reject(tx.error ?? new Error("Cache transaction aborted"));
+        tx.onabort = () => reject(tx.error ?? new Error("Cache transaction aborted"));
         tx.onerror = () => {}; // The abort handler owns the failure.
       });
       // Observe aborts even if a request rejects before we reach `await done`.
@@ -336,149 +279,88 @@ export class BrowserCache {
   async flush() {
     await this.tail;
   }
-  private async rows<T = Row>(
-    tx: IDBTransaction,
-    name: Store,
-    account: string,
-  ): Promise<T[]> {
-    return request(
-      tx.objectStore(name).index("scope").getAll(this.scope(account)),
-    );
+  private async rows<T = Row>(tx: IDBTransaction, name: Store, account: string): Promise<T[]> {
+    return request(tx.objectStore(name).index("scope").getAll(this.scope(account)));
   }
   private async removeScope(tx: IDBTransaction, name: Store, account: string) {
-    const keys = await request(
-      tx.objectStore(name).index("scope").getAllKeys(this.scope(account)),
-    );
+    const keys = await request(tx.objectStore(name).index("scope").getAllKeys(this.scope(account)));
     for (const key of keys) tx.objectStore(name).delete(key);
   }
   async readAccount(account: string): Promise<AccountSnapshot | undefined> {
     await this.flush();
-    return this.transaction(
-      ["threads", "contacts", "messages", "chatState", "syncState"],
-      "readonly",
-      async (tx) => {
-        const sync = await request<Row | undefined>(
-          tx.objectStore("syncState").get(this.key(account, "state")),
-        );
-        if (!sync) return undefined;
-        const state = sync.data as {
-          cursor: string;
-          threadIds: string[];
-          contactIds: string[];
-          ownUsername?: string;
-          signedOut?: boolean;
+    return this.transaction(["threads", "contacts", "messages", "chatState", "syncState"], "readonly", async (tx) => {
+      const sync = await request<Row | undefined>(tx.objectStore("syncState").get(this.key(account, "state")));
+      if (!sync) return undefined;
+      const state = sync.data as {
+        cursor: string;
+        threadIds: string[];
+        contactIds: string[];
+        ownUsername?: string;
+        signedOut?: boolean;
+      };
+      if (!decimal(state.cursor)) return undefined;
+      const threads = new Map((await this.rows(tx, "threads", account)).map((row) => [(row.data as NativeThread).id, row.data as NativeThread]));
+      const contacts = new Map((await this.rows(tx, "contacts", account)).map((row) => [(row.data as NativeContact).id, row.data as NativeContact]));
+      const messages = new Map((await this.rows(tx, "messages", account)).map((row) => [(row.data as NativeMessage).id, row.data as NativeMessage]));
+      const histories: [string, CachedHistory][] = [];
+      for (const row of await this.rows(tx, "chatState", account)) {
+        const chat = row.data as Omit<CachedHistory, "messages"> & {
+          ids: string[];
         };
-        if (!decimal(state.cursor)) return undefined;
-        const threads = new Map(
-          (await this.rows(tx, "threads", account)).map((row) => [
-            (row.data as NativeThread).id,
-            row.data as NativeThread,
-          ]),
-        );
-        const contacts = new Map(
-          (await this.rows(tx, "contacts", account)).map((row) => [
-            (row.data as NativeContact).id,
-            row.data as NativeContact,
-          ]),
-        );
-        const messages = new Map(
-          (await this.rows(tx, "messages", account)).map((row) => [
-            (row.data as NativeMessage).id,
-            row.data as NativeMessage,
-          ]),
-        );
-        const histories: [string, CachedHistory][] = [];
-        for (const row of await this.rows(tx, "chatState", account)) {
-          const chat = row.data as Omit<CachedHistory, "messages"> & {
-            ids: string[];
-          };
-          const items = chat.ids.map((id) => messages.get(id));
-          if (
-            items.some(
-              (item) =>
-                !item ||
-                item.accountId !== account ||
-                item.threadId !== row.key[3],
-            )
-          )
-            continue;
-          const { ids: _, ...metadata } = chat;
-          histories.push([
-            row.key[3],
-            { ...metadata, messages: items as NativeMessage[] },
-          ]);
-        }
-        return {
-          threads: state.threadIds.flatMap((id) => threads.get(id) ?? []),
-          contacts: state.contactIds.flatMap((id) => contacts.get(id) ?? []),
-          histories,
-          cursor: state.cursor,
-          ...(state.ownUsername ? { ownUsername: state.ownUsername } : {}),
-          ...(state.signedOut ? { signedOut: true } : {}),
-        };
-      },
-    );
+        const items = chat.ids.map((id) => messages.get(id));
+        if (items.some((item) => !item || item.accountId !== account || item.threadId !== row.key[3])) continue;
+        const { ids: _, ...metadata } = chat;
+        histories.push([row.key[3], { ...metadata, messages: items as NativeMessage[] }]);
+      }
+      return {
+        threads: state.threadIds.flatMap((id) => threads.get(id) ?? []),
+        contacts: state.contactIds.flatMap((id) => contacts.get(id) ?? []),
+        histories,
+        cursor: state.cursor,
+        ...(state.ownUsername ? { ownUsername: state.ownUsername } : {}),
+        ...(state.signedOut ? { signedOut: true } : {}),
+      };
+    });
   }
   writeAccount(account: string, snapshot: AccountSnapshot): Promise<unknown> {
     // Capture at admission, not when an earlier queued transaction finishes.
     const value = structuredClone(snapshot);
     return this.enqueue(() =>
-      this.transaction(
-        ["threads", "contacts", "messages", "chatState", "syncState"],
-        "readwrite",
-        async (tx) => {
-          const previous = await request<Row | undefined>(
-            tx.objectStore("syncState").get(this.key(account, "state")),
-          );
-          const cursor = (previous?.data as { cursor?: string } | undefined)
-            ?.cursor;
-          // A slower tab must not replace a replica that has already applied newer events.
-          if (cursor && older(value.cursor, cursor)) return;
-          for (const name of [
-            "threads",
-            "contacts",
-            "messages",
-            "chatState",
-          ] as Store[])
-            await this.removeScope(tx, name, account);
-          for (const item of value.threads)
-            if (item.accountId === account)
-              tx.objectStore("threads").put(this.row(account, item.id, item));
-          for (const item of value.contacts)
-            tx.objectStore("contacts").put(this.row(account, item.id, item));
-          for (const [thread, chat] of value.histories) {
-            const items = chat.messages.filter(
-              (item) => item.accountId === account && item.threadId === thread,
-            );
-            for (const item of items)
-              tx.objectStore("messages").put(this.row(account, item.id, item));
-            const { messages: _, ...metadata } = chat;
-            tx.objectStore("chatState").put(
-              this.row(account, thread, {
-                ...metadata,
-                ids: items.map((item) => item.id),
-              }),
-            );
-          }
-          tx.objectStore("syncState").put(
-            this.row(account, "state", {
-              cursor: value.cursor,
-              threadIds: value.threads.map((item) => item.id),
-              contactIds: value.contacts.map((item) => item.id),
-              ownUsername: value.ownUsername,
-              signedOut: value.signedOut ?? false,
+      this.transaction(["threads", "contacts", "messages", "chatState", "syncState"], "readwrite", async (tx) => {
+        const previous = await request<Row | undefined>(tx.objectStore("syncState").get(this.key(account, "state")));
+        const cursor = (previous?.data as { cursor?: string } | undefined)?.cursor;
+        // A slower tab must not replace a replica that has already applied newer events.
+        if (cursor && older(value.cursor, cursor)) return;
+        for (const name of ["threads", "contacts", "messages", "chatState"] as Store[]) await this.removeScope(tx, name, account);
+        for (const item of value.threads) if (item.accountId === account) tx.objectStore("threads").put(this.row(account, item.id, item));
+        for (const item of value.contacts) tx.objectStore("contacts").put(this.row(account, item.id, item));
+        for (const [thread, chat] of value.histories) {
+          const items = chat.messages.filter((item) => item.accountId === account && item.threadId === thread);
+          for (const item of items) tx.objectStore("messages").put(this.row(account, item.id, item));
+          const { messages: _, ...metadata } = chat;
+          tx.objectStore("chatState").put(
+            this.row(account, thread, {
+              ...metadata,
+              ids: items.map((item) => item.id),
             }),
           );
-        },
-      ),
+        }
+        tx.objectStore("syncState").put(
+          this.row(account, "state", {
+            cursor: value.cursor,
+            threadIds: value.threads.map((item) => item.id),
+            contactIds: value.contacts.map((item) => item.id),
+            ownUsername: value.ownUsername,
+            signedOut: value.signedOut ?? false,
+          }),
+        );
+      }),
     );
   }
   checkpoint(account: string, cursor: string) {
     return this.enqueue(() =>
       this.transaction(["syncState"], "readwrite", async (tx) => {
-        const row = await request<Row | undefined>(
-          tx.objectStore("syncState").get(this.key(account, "state")),
-        );
+        const row = await request<Row | undefined>(tx.objectStore("syncState").get(this.key(account, "state")));
         if (!row) return;
         const state = row.data as { cursor: string };
         if (older(cursor, state.cursor)) return;
@@ -490,14 +372,11 @@ export class BrowserCache {
   signedOut(account: string, cursor?: string) {
     return this.enqueue(() =>
       this.transaction(["syncState"], "readwrite", async (tx) => {
-        const row = await request<Row | undefined>(
-          tx.objectStore("syncState").get(this.key(account, "state")),
-        );
+        const row = await request<Row | undefined>(tx.objectStore("syncState").get(this.key(account, "state")));
         if (!row) return;
         const state = row.data as { cursor: string; signedOut?: boolean };
         state.signedOut = true;
-        if (cursor && decimal(cursor) && !older(cursor, state.cursor))
-          state.cursor = cursor;
+        if (cursor && decimal(cursor) && !older(cursor, state.cursor)) state.cursor = cursor;
         tx.objectStore("syncState").put(row);
       }),
     );
@@ -507,45 +386,21 @@ export class BrowserCache {
     await this.transaction(["receipts", "drafts"], "readonly", async (tx) => {
       for (const account of accounts)
         for (const name of ["receipts", "drafts"] as const)
-          for (const row of await this.rows(tx, name, account))
-            this.recovery.set(JSON.stringify([name, ...row.key]), row.data);
+          for (const row of await this.rows(tx, name, account)) this.recovery.set(JSON.stringify([name, ...row.key]), row.data);
     });
   }
-  readState<T>(
-    account: string,
-    id: string,
-    kind: "receipts" | "drafts" = "receipts",
-  ): T | undefined {
-    return this.recovery.get(
-      JSON.stringify([kind, ...this.key(account, id)]),
-    ) as T | undefined;
+  readState<T>(account: string, id: string, kind: "receipts" | "drafts" = "receipts"): T | undefined {
+    return this.recovery.get(JSON.stringify([kind, ...this.key(account, id)])) as T | undefined;
   }
   states<T>(account: string, prefix: string): T[] {
-    const root =
-      JSON.stringify(["receipts", ...this.namespace, account]).slice(0, -1) +
-      ",";
-    return [...this.recovery]
-      .filter(
-        ([key]) =>
-          key.startsWith(root) &&
-          (JSON.parse(key) as string[])[4].startsWith(prefix),
-      )
-      .map(([, value]) => value as T);
+    const root = `${JSON.stringify(["receipts", ...this.namespace, account]).slice(0, -1)},`;
+    return [...this.recovery].filter(([key]) => key.startsWith(root) && (JSON.parse(key) as string[])[4].startsWith(prefix)).map(([, value]) => value as T);
   }
-  writeState(
-    account: string,
-    id: string,
-    data: unknown,
-    kind: "receipts" | "drafts" = "receipts",
-  ) {
+  writeState(account: string, id: string, data: unknown, kind: "receipts" | "drafts" = "receipts") {
     const key = JSON.stringify([kind, ...this.key(account, id)]);
     if (data == null) this.recovery.delete(key);
     else this.recovery.set(key, structuredClone(data));
-    const row = this.row(
-      account,
-      id,
-      data == null ? null : this.recovery.get(key),
-    );
+    const row = this.row(account, id, data == null ? null : this.recovery.get(key));
     void this.enqueue(() =>
       this.transaction([kind], "readwrite", (tx) => {
         if (data == null) tx.objectStore(kind).delete(row.key);
@@ -553,11 +408,7 @@ export class BrowserCache {
       }),
     );
   }
-  async blob(
-    kind: BlobStore,
-    account: string,
-    id: string,
-  ): Promise<SavedBlob | undefined> {
+  async blob(kind: BlobStore, account: string, id: string): Promise<SavedBlob | undefined> {
     await this.flush();
     const key = this.key(account, id);
     const metaName = metaStore(kind);
@@ -565,10 +416,7 @@ export class BrowserCache {
     const data = await this.transaction(names, "readwrite", async (tx) => {
       const store = tx.objectStore(kind);
       const meta = tx.objectStore(metaName);
-      const [row, entry] = await Promise.all([
-        request<Row | BlobRow | undefined>(store.get(key)),
-        request<BlobMetadata | undefined>(meta.get(key)),
-      ]);
+      const [row, entry] = await Promise.all([request<Row | BlobRow | undefined>(store.get(key)), request<BlobMetadata | undefined>(meta.get(key))]);
       if (!row) return;
       const lastUsed = this.now();
       // Updating recency must not serialize the cached ArrayBuffer again.
@@ -584,10 +432,8 @@ export class BrowserCache {
     try {
       // WebKit can lose an IndexedDB Blob's backing file after a reload. Store
       // bytes instead, and recover old Blob entries without trusting their URL.
-      const content =
-        "content" in data ? data.content : await data.blob.arrayBuffer();
-      const contentType =
-        "contentType" in data ? data.contentType : data.blob.type;
+      const content = "content" in data ? data.content : await data.blob.arrayBuffer();
+      const contentType = "contentType" in data ? data.contentType : data.blob.type;
       return {
         blob: new Blob([content], { type: contentType }),
         checkedAt: data.checkedAt,
@@ -605,13 +451,7 @@ export class BrowserCache {
       return;
     }
   }
-  saveBlob(
-    kind: BlobStore,
-    account: string,
-    id: string,
-    data: SavedBlob,
-    messageId?: string,
-  ) {
+  saveBlob(kind: BlobStore, account: string, id: string, data: SavedBlob, messageId?: string) {
     if (data.blob.size > this.mediaBudget) return;
     void this.enqueue(async () => {
       const stored: StoredBlob = {
@@ -628,43 +468,32 @@ export class BrowserCache {
         bytes: data.blob.size,
         messageId,
       };
-      return this.transaction(
-        ["avatars", "avatarMeta", "media", "mediaMeta"],
-        "readwrite",
-        async (tx) => {
-          const payloadStore = tx.objectStore(kind);
-          const payloadMeta = tx.objectStore(metaStore(kind));
-          payloadStore.put({
-            key: row.key,
-            scope: row.scope,
-            data: stored,
-            ...(messageId !== undefined ? { messageId } : {}),
-          } satisfies BlobRow);
-          payloadMeta.put(row);
-          const entries = (
-            await Promise.all(
-              blobStores.map(async (blobKind) => {
-                const meta = tx.objectStore(metaStore(blobKind));
-                return (await request<BlobMetadata[]>(meta.getAll())).map(
-                  (entry) => ({ kind: blobKind, row: entry }),
-                );
-              }),
-            )
-          ).flat();
-          let bytes = entries.reduce(
-            (sum, item) => sum + (item.row.bytes ?? 0),
-            0,
-          );
-          for (const { kind: entryKind, row: entry } of entries.sort(
-            (a, b) => a.row.lastUsed - b.row.lastUsed,
-          )) {
-            if (bytes <= this.mediaBudget) break;
-            tx.objectStore(entryKind).delete(entry.key);
-            tx.objectStore(metaStore(entryKind)).delete(entry.key);
-            bytes -= entry.bytes ?? 0;
-          }
-        },
-      );
+      return this.transaction(["avatars", "avatarMeta", "media", "mediaMeta"], "readwrite", async (tx) => {
+        const payloadStore = tx.objectStore(kind);
+        const payloadMeta = tx.objectStore(metaStore(kind));
+        payloadStore.put({
+          key: row.key,
+          scope: row.scope,
+          data: stored,
+          ...(messageId !== undefined ? { messageId } : {}),
+        } satisfies BlobRow);
+        payloadMeta.put(row);
+        const entries = (
+          await Promise.all(
+            blobStores.map(async (blobKind) => {
+              const meta = tx.objectStore(metaStore(blobKind));
+              return (await request<BlobMetadata[]>(meta.getAll())).map((entry) => ({ kind: blobKind, row: entry }));
+            }),
+          )
+        ).flat();
+        let bytes = entries.reduce((sum, item) => sum + (item.row.bytes ?? 0), 0);
+        for (const { kind: entryKind, row: entry } of entries.sort((a, b) => a.row.lastUsed - b.row.lastUsed)) {
+          if (bytes <= this.mediaBudget) break;
+          tx.objectStore(entryKind).delete(entry.key);
+          tx.objectStore(metaStore(entryKind)).delete(entry.key);
+          bytes -= entry.bytes ?? 0;
+        }
+      });
     });
   }
   invalidateMessage(account: string, message: string) {
@@ -695,13 +524,7 @@ export class BrowserCache {
     if (notify) this.channel?.postMessage({ kind: "invalidate", account });
   }
   async clearHistory(account: string) {
-    const history: Store[] = [
-      "threads",
-      "contacts",
-      "messages",
-      "chatState",
-      "syncState",
-    ];
+    const history: Store[] = ["threads", "contacts", "messages", "chatState", "syncState"];
     await this.enqueue(() =>
       this.transaction(history, "readwrite", async (tx) => {
         for (const name of history) await this.removeScope(tx, name, account);
@@ -716,27 +539,15 @@ export class BrowserCache {
     available: boolean;
   }> {
     await this.flush();
-    const result = await this.transaction(
-      fetchedStats,
-      "readonly",
-      async (tx) => {
-        const rows = await Promise.all(
-          fetchedStats.map((name) =>
-            this.rows<Pick<Row, "bytes">>(tx, name, account),
-          ),
-        );
-        return {
-          bytes: rows.reduce(
-            (sum, list) =>
-              sum + list.reduce((count, row) => count + (row.bytes ?? 0), 0),
-            0,
-          ),
-          messages: rows[2].length,
-          chats: rows[3].length,
-          available: true,
-        };
-      },
-    );
+    const result = await this.transaction(fetchedStats, "readonly", async (tx) => {
+      const rows = await Promise.all(fetchedStats.map((name) => this.rows<Pick<Row, "bytes">>(tx, name, account)));
+      return {
+        bytes: rows.reduce((sum, list) => sum + list.reduce((count, row) => count + (row.bytes ?? 0), 0), 0),
+        messages: rows[2].length,
+        chats: rows[3].length,
+        available: true,
+      };
+    });
     return result ?? { bytes: 0, messages: 0, chats: 0, available: false };
   }
   private preferenceKey(id: string) {
@@ -744,10 +555,7 @@ export class BrowserCache {
   }
   preference<T>(id: string): T | undefined {
     try {
-      return (
-        JSON.parse(this.storage?.getItem(this.preferenceKey(id)) ?? "null") ??
-        undefined
-      );
+      return JSON.parse(this.storage?.getItem(this.preferenceKey(id)) ?? "null") ?? undefined;
     } catch {
       return;
     }
