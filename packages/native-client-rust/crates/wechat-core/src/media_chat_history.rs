@@ -19,6 +19,11 @@ impl Core {
         self.ensure_message_not_recalled_with_reader(account, message_id, &reader)?;
         let own = self.profile_username(account)?;
         let msg = reader.message(&source_message_id(message_id)?, own.as_deref())?;
+        // Only a history the message's `chatHistory` shows: the stored subtype must agree too.
+        ensure!(
+            crate::quotes::forwarded_message(&msg).is_some_and(|f| f.history.is_some()),
+            codes::CHAT_HISTORY_ITEM_NOT_FOUND
+        );
         let content =
             crate::quotes::forwarded_content(&msg).context(codes::CHAT_HISTORY_ITEM_NOT_FOUND)?;
         let (item, media) = crate::chat_history::item_media(content, item_id)

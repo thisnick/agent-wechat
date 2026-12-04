@@ -34,7 +34,8 @@ pub(super) fn discover(
     // A chat history's attachments belong to its items, each listed on its own route.
     ensure!(
         msg.message_type != 49
-            || crate::chat_history::read(xml).is_none_or(|history| history.history.is_none()),
+            || crate::quotes::forwarded_message(msg)
+                .is_none_or(|history| history.history.is_none()),
         codes::CHAT_HISTORY_ITEM_REQUIRED
     );
     ensure!(
@@ -631,50 +632,68 @@ pub(super) fn chat_history_item_media(
         ),
         _ => return Ok(vec![]),
     };
+    // Each copy is planned on its own: a bad key on one copy leaves the other listed. Only when
+    // no copy can be planned is the first problem returned.
     let mut out = vec![];
+    let mut problem = None;
     if let Some(file_id) = media.data_url.as_deref() {
-        out.push((
-            kind,
-            variant,
-            DownloadPlan::ChatHistoryCdn {
-                descriptor: MediaDescriptor {
-                    file_id: file_id.into(),
-                    aes_key: item_key(media.data_key.as_deref())?,
-                    quality,
-                    expected_bytes: media.data_size.filter(|size| *size > 0),
-                    expected_md5: None,
-                    strict_size: kind == MediaKind::File,
-                    expires_at: None,
+        match item_key(media.data_key.as_deref()) {
+            Ok(aes_key) => out.push((
+                kind,
+                variant,
+                DownloadPlan::ChatHistoryCdn {
+                    descriptor: MediaDescriptor {
+                        file_id: file_id.into(),
+                        aes_key,
+                        quality,
+                        expected_bytes: media.data_size.filter(|size| *size > 0),
+                        expected_md5: None,
+                        strict_size: kind == MediaKind::File,
+                        expires_at: None,
+                    },
+                    retry,
                 },
-                retry,
-            },
-            filename,
-        ));
+                filename,
+            )),
+            Err(error) => problem = Some(error),
+        }
     }
-    if let (Some(file_id), MediaKind::Image | MediaKind::Video) = (media.thumb_url.as_deref(), kind)
+    // The thumbnail asks for its `thumbfiletype` when it is one an image copy uses (1-3), else
+    // 1, then 3 when the CDN refuses. A thumbnail stored as another type is not offered.
+    let thumb_quality = match media.thumb_file_type {
+        None | Some(1) => Some(MediaQuality::Original),
+        Some(2) => Some(MediaQuality::Standard),
+        Some(3) => Some(MediaQuality::Thumbnail),
+        Some(_) => None,
+    };
+    if let (Some(file_id), MediaKind::Image | MediaKind::Video, Some(quality)) =
+        (media.thumb_url.as_deref(), kind, thumb_quality)
     {
-        let quality = match media.thumb_file_type {
-            Some(2) => MediaQuality::Standard,
-            Some(3) => MediaQuality::Thumbnail,
-            _ => MediaQuality::Original,
-        };
-        out.push((
-            kind,
-            MediaVariant::Thumbnail,
-            DownloadPlan::ChatHistoryCdn {
-                descriptor: MediaDescriptor {
-                    file_id: file_id.into(),
-                    aes_key: item_key(media.thumb_key.as_deref().or(media.data_key.as_deref()))?,
-                    quality,
-                    expected_bytes: media.thumb_size.filter(|size| *size > 0),
-                    expected_md5: None,
-                    strict_size: false,
-                    expires_at: None,
+        match item_key(media.thumb_key.as_deref().or(media.data_key.as_deref())) {
+            Ok(aes_key) => out.push((
+                kind,
+                MediaVariant::Thumbnail,
+                DownloadPlan::ChatHistoryCdn {
+                    descriptor: MediaDescriptor {
+                        file_id: file_id.into(),
+                        aes_key,
+                        quality,
+                        expected_bytes: media.thumb_size.filter(|size| *size > 0),
+                        expected_md5: None,
+                        strict_size: false,
+                        expires_at: None,
+                    },
+                    retry: (quality != MediaQuality::Thumbnail).then_some(MediaQuality::Thumbnail),
                 },
-                retry: (quality != MediaQuality::Thumbnail).then_some(MediaQuality::Thumbnail),
-            },
-            (kind == MediaKind::Video).then(|| "video-thumbnail.jpg".to_owned()),
-        ));
+                (kind == MediaKind::Video).then(|| "video-thumbnail.jpg".to_owned()),
+            )),
+            Err(error) => {
+                problem.get_or_insert(error);
+            }
+        }
     }
-    Ok(out)
+    match problem {
+        Some(error) if out.is_empty() => Err(error),
+        _ => Ok(out),
+    }
 }

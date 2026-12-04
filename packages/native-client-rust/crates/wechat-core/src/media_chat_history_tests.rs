@@ -266,6 +266,16 @@ fn item_plans_follow_the_official_file_types() {
         panic!("expected a chat-history CDN plan");
     };
     assert_eq!(descriptor.aes_key, KEY.as_bytes()[..16]);
+    // A bad key on one copy leaves the other listed; with no usable copy the problem is returned.
     long.data_key = Some("abc".into());
+    long.thumb_key = Some(KEY.into());
+    let found = discovery::chat_history_item_media(&item(Kind::Image, None), &long).unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].1, MediaVariant::Thumbnail);
+    long.thumb_key = Some("abc".into());
     assert!(discovery::chat_history_item_media(&item(Kind::Image, None), &long).is_err());
+
+    // A thumbnail stored as a type an image copy does not use is not offered.
+    assert_eq!(plans(Kind::Image, None, 10, Some(4)).len(), 1);
+    assert_eq!(plans(Kind::Image, None, 10, Some(1))[1].2, Original);
 }

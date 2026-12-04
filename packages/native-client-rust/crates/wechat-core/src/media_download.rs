@@ -46,7 +46,6 @@ struct VoiceFetch {
 }
 
 impl Core {
-    /// A CDN download: an image, file or video, or a link thumbnail kept on the CDN.
     /// A chat-history item's copy: the planned CDN file type first and, only when the CDN
     /// refuses it with -5103017, the item's `retry` file type once, as the official client does.
     pub(super) fn download_chat_history_item(
@@ -61,6 +60,12 @@ impl Core {
             next.quality = quality;
             next
         });
+        // The retry is a second CDN request for the same job: it starts only while the job is
+        // still active and, when the transfer runs unlocked, the account's authorization and
+        // logout epoch are the ones the first request started with.
+        let fence = (permit.is_some() && fallback.is_some())
+            .then(|| self.media_authorization_fence(job.account))
+            .transpose()?;
         match self.download_cdn_media(job, permit.as_deref_mut(), descriptor, false) {
             Err(error)
                 if fallback.is_some()
@@ -68,6 +73,14 @@ impl Core {
                         rejected.code == discovery::CHAT_HISTORY_RETRY_CODE
                     }) =>
             {
+                match &fence {
+                    Some(fence) => {
+                        self.resume_media_state(job.account, job.id, fence)?;
+                    }
+                    None => {
+                        self.active_media_job(job.account, job.id)?;
+                    }
+                }
                 let mut next = fallback.take().context(codes::MEDIA_METADATA_INVALID)?;
                 // An image's fallback is its standard copy, not the original: it is checked and
                 // reported as `standard`, and the original's advertised size does not apply.
@@ -87,6 +100,7 @@ impl Core {
         }
     }
 
+    /// A CDN download: an image, file or video, or a link thumbnail kept on the CDN.
     pub(super) fn download_cdn_media(
         &self,
         job: DownloadJob<'_>,
