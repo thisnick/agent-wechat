@@ -66,11 +66,11 @@ export function SimulatorTools({
         >
           {t("main.unavailableImage")}
         </button>
-        {["image", "file", "video", "voice", "sticker"].map((kind) => (
+        {["image", "file", "video", "voice", "sticker", "chat_history"].map((kind) => (
           <button
             key={kind}
             disabled={
-              kind !== "sticker" &&
+              !["sticker", "chat_history"].includes(kind) &&
               (!Array.isArray(state.capabilities.mediaKinds) ||
                 !state.capabilities.mediaKinds.includes(kind))
             }

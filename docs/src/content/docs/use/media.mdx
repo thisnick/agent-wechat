@@ -133,6 +133,11 @@ A WeChat Channels post card has two attachments: a cover image and the post's vi
 The images, videos and files inside a forwarded chat history belong to its items, not to the message. Each item has an ID, its position at each level such as `1` or `3_0`. `wx messages get` lists them. Pass the ID to download that item's copy:
 
 <Tabs syncKey="client">
+<TabItem label="App">
+
+Click the chat history's card to open it. Each forwarded message shows with its sender and time. Click an image or video to see it full size, a nested chat history to open it (**Back** returns), and **Get original** beside a file to fetch it, then **Download** to save it.
+
+</TabItem>
 <TabItem label="CLI">
 
 ```bash

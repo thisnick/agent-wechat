@@ -117,8 +117,11 @@ export function ConversationMessages({
                   <div
                     className={`message-select-row${canSelect ? " is-selectable" : ""}${isChecked ? " is-selected" : ""}`}
                     onClick={(event) => {
+                      // Clicks in a dialog a message opened (a portal) reach
+                      // here through React but are not inside the row.
                       if (
                         !canSelect ||
+                        !event.currentTarget.contains(event.target as Node) ||
                         (event.target as HTMLElement).closest(
                           "button, a, input",
                         )

@@ -3,6 +3,8 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use wechat_protocol::media::{
     MediaDescriptor, MediaQuality, PreparedUpload, UploadedImage, UploadedMedia, UploadedVideo,
 };
+#[path = "chat_history_fixture.rs"]
+mod chat_history;
 
 pub(super) fn request(
     db: &mut Connection,
@@ -230,13 +232,15 @@ pub(super) fn receive(
     validate_destination(db, account, peer)?;
     let envelope = group_envelope(db, account, peer, sender)?;
     ensure!(
-        ["image", "file", "video", "voice", "sticker"].contains(&kind),
+        ["image", "file", "video", "voice", "sticker", "chat_history"].contains(&kind),
         "unsupported_simulator_media"
     );
     seed(db, account)?;
     let tx = db.transaction()?;
     let image = image_bytes()?;
-    let (message_type, xml, voice) = if kind == "sticker" {
+    let (message_type, xml, voice) = if kind == "chat_history" {
+        (49, chat_history::message_xml(&tx, account, peer)?, None)
+    } else if kind == "sticker" {
         let bytes = include_bytes!("../fixtures/sticker.gif");
         (
             47,
@@ -477,6 +481,65 @@ mod tests {
         let mut metadata: UploadedMedia = serde_json::from_str(&raw).unwrap();
         metadata.sha256 = "invalid".into();
         assert!(save_object(&db, "first", &metadata, &[0; 16]).is_err());
+    }
+    #[test]
+    fn chat_history_items_reference_objects_the_simulator_serves() {
+        let temp = wechat_platform::private_tempdir("sim-history-test-").unwrap();
+        let engine = Engine::open(&temp.path().join("state.sqlite")).unwrap();
+        let session = login(&engine, "first");
+        engine
+            .control(Control::ReceiveMedia {
+                account: "first".into(),
+                peer: "sim_mei".into(),
+                kind: "chat_history".into(),
+                sender: None,
+            })
+            .unwrap();
+        let (xml, objects) = {
+            let db = engine.db.lock().unwrap();
+            let raw: String = db
+                .query_row(
+                    "SELECT command FROM messages WHERE account='first' ORDER BY sequence DESC LIMIT 1",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let payload = serde_json::from_str::<SyncCommand>(&raw).unwrap().payload;
+            let objects: Vec<String> = db
+                .prepare("SELECT metadata FROM media_objects WHERE account='first'")
+                .unwrap()
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect();
+            (String::from_utf8_lossy(&payload).into_owned(), objects)
+        };
+        // An escaped record whose nested history is an element inside it, as clients send.
+        assert!(xml.contains("<type>19</type><showtype>0</showtype>"));
+        assert!(xml.contains("<recorditem>&lt;recordinfo&gt;"));
+        assert!(xml.contains("&lt;recordxml&gt;&lt;recordinfo&gt;"));
+        // The image and its thumbnail, the video and its thumbnail, and the file.
+        assert_eq!(objects.len(), 5);
+        for raw in objects {
+            let descriptor = serde_json::from_str::<UploadedMedia>(&raw)
+                .unwrap()
+                .descriptor;
+            let (id, key) = (&descriptor.file_id, hex(&descriptor.aes_key));
+            assert!(
+                xml.contains(&format!(
+                    "&gt;{id}&lt;/cdndataurl&gt;&lt;cdndatakey&gt;{key}&lt;"
+                )) || xml.contains(&format!(
+                    "&gt;{id}&lt;/cdnthumburl&gt;&lt;cdnthumbkey&gt;{key}&lt;"
+                )),
+                "{id} is not referenced with its key"
+            );
+            engine
+                .request(Request::Media {
+                    session: session.clone(),
+                    request: MediaRequest::Download { descriptor },
+                })
+                .unwrap();
+        }
     }
     #[test]
     fn animated_sticker_fixture_is_checked_and_never_fetches_a_url() {

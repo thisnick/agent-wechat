@@ -99,6 +99,26 @@ export function seeder(stack) {
         }
       }
     },
+    /**
+     * Has the hub download the thumbnails of a forwarded chat history's images and videos, as
+     * the viewer would on opening it, so the viewer finds them cached.
+     */
+    async warmChatHistory(messageId) {
+      const message = await client.message(ACCOUNT.id, messageId);
+      for (const item of message.chatHistory?.items ?? []) {
+        if (!["image", "video"].includes(item.kind)) continue;
+        const { items } = await client.chatHistoryItemMedia(ACCOUNT.id, messageId, item.id);
+        for (const asset of items.filter((each) => each.variant === "thumbnail" && each.state === "pending")) {
+          const job = await client.transferChatHistoryItemMedia(ACCOUNT.id, item.id, { messageId, assetId: asset.id, quality: asset.variant });
+          const done = await until(
+            "the thumbnail to download",
+            () => client.job(ACCOUNT.id, job.id),
+            (current) => ["available", "accepted", "failed", "cancelled", "needs_review", "partial", "expired", "unsupported"].includes(current.state),
+          );
+          if (done.state !== "available") throw new Error(`Thumbnail download ${done.state}`);
+        }
+      }
+    },
     /** Moves the simulator clock, which stamps every message created afterwards. */
     advance: (seconds) => stack.control({ op: "advance", seconds }),
     /**
@@ -118,7 +138,10 @@ export function seeder(stack) {
      */
     inbound: (peer, body, { self = false, notify = true, sender } = {}) =>
       stack.control({ op: "inbound", account: ACCOUNT.id, peer, body, self_sent: self, notify, sender }),
-    /** An image, file, video, voice note or sticker from a contact, or from `sender` in a group. */
+    /**
+     * An image, file, video, voice note, sticker or forwarded chat history (`chat_history`) from
+     * a contact, or from `sender` in a group.
+     */
     media: (peer, kind, { sender } = {}) =>
       stack.control({ op: "receive_media", account: ACCOUNT.id, peer, kind, sender }),
     /** Creates a group and returns its conversation ID. */
