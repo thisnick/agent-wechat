@@ -3421,7 +3421,6 @@ dependencies = [
  "hmac",
  "image",
  "md-5",
- "openssl",
  "p224",
  "p256",
  "pkcs8",

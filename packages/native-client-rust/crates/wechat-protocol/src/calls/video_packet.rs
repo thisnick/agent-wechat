@@ -809,17 +809,6 @@ pub fn frame_annexb_access_unit(codec: VideoWireCodec, annexb: &[u8]) -> Result<
     })
 }
 
-/// Strip WeChat's 4-byte framing prefix from a reassembled MP/iLink payload,
-/// returning standard Annex-B bytes plus keyframe/codec-config flags.
-pub fn unframe_annexb_access_unit(
-    codec: VideoWireCodec,
-    framed: &[u8],
-    xps_len_hi: u8,
-    slice_len_hi: u8,
-) -> Result<(Vec<u8>, bool, bool)> {
-    unframe_annexb_access_unit_with_count(codec, framed, 0, xps_len_hi, slice_len_hi)
-}
-
 fn unframe_annexb_access_unit_with_count(
     codec: VideoWireCodec,
     framed: &[u8],

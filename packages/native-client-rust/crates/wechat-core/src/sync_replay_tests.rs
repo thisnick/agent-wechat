@@ -888,3 +888,28 @@ async fn completing_sticker_controls_yields_between_pending_message_chunks() {
     assert_eq!(committed_events(&core), SYNC_REPLAY_CHUNK_SIZE + 1);
     assert_eq!(core.store.pending_sync_count("one").unwrap(), 0);
 }
+
+/// The replay names the held batch and command. A second replay names them
+/// again, though `projection.blocked` is written only once.
+#[test]
+fn each_replay_reports_the_batch_it_left_held() {
+    let (_directory, core) = fixture();
+    let location = b"<msg><location x='NaN' y='1'/></msg>";
+    let commands = vec![add(48, "peer", "synthetic_self", location, 47, 105)];
+    stage(&core, "held", &batch(1, commands));
+    for _ in 0..2 {
+        let result = core.recover_projection("one").unwrap();
+        assert_eq!(result["pendingCommands"], 1, "{result}");
+        let held = result["heldBatches"].as_array().unwrap();
+        assert_eq!(held.len(), 1, "{result}");
+        assert_eq!(held[0]["batchId"], "held");
+        assert_eq!(held[0]["stream"], "message");
+        assert_eq!(held[0]["blockedCommandCount"], 1);
+        assert_eq!(held[0]["truncated"], false);
+        assert_eq!(held[0]["commands"].as_array().unwrap().len(), 1);
+        assert_eq!(held[0]["commands"][0]["commandId"], 5);
+    }
+    let events = core.store.events("one", 0, 100).unwrap();
+    let blocked = events.iter().filter(|e| e.kind == "projection.blocked");
+    assert_eq!(blocked.count(), 1);
+}

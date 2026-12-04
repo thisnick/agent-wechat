@@ -1,7 +1,5 @@
 //! Official pack metadata reads and membership requests. Media acquisition and
 //! profile installation are separate operations; these records contain private URLs.
-#[cfg(not(target_arch = "wasm32"))]
-use crate::NativeClient;
 use crate::{protobuf as p, AccountState};
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
@@ -326,18 +324,6 @@ pub(crate) fn sticker_pack_rpc_path(cgi: u16) -> Result<&'static str> {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-impl NativeClient {
-    pub(crate) fn sticker_pack_rpc_snapshot(
-        &self,
-        state: &mut AccountState,
-        cgi: u16,
-        request: &[u8],
-    ) -> Result<Vec<u8>> {
-        let path = sticker_pack_rpc_path(cgi)?;
-        self.authenticated_rpc(state, cgi, path, request)
-    }
-}
 #[cfg(test)]
 mod tests {
     use super::*;

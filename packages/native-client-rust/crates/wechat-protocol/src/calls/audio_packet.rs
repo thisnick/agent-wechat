@@ -55,16 +55,6 @@ pub struct MediaContext {
     pub connection_id: u16,
 }
 
-/// An untrusted routing hint for selecting a roster-bound receiver. The chosen
-/// receiver must still authenticate the packet and check its protected member.
-pub fn unverified_live96_member(packet: &[u8]) -> Result<u16> {
-    ensure!(
-        (38..=MAX_PACKET).contains(&packet.len()) && packet[..2] == [0x96, 19],
-        "Unsupported Live96 packet shape"
-    );
-    Ok(u16::from_le_bytes(packet[10..12].try_into()?))
-}
-
 /// An untrusted routing hint for selecting a roster-bound receiver from either a
 /// `Live96` (`0x96`, 19-byte header) or `Live98` (`0x98`, 21-byte header) datagram.
 /// Returns `(magic, member_id)`. Authentication and protected-member checks remain required.

@@ -34,17 +34,6 @@ pub struct InstalledStickerPack {
     pub download_status: Option<i64>,
 }
 
-/// One official pack item and its localized captions.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct InstalledPackSticker {
-    /// Official content identity.
-    pub id: String,
-    /// Official sort key within this pack.
-    pub sort_order: i64,
-    /// Caption language and text pairs, sorted by language.
-    pub captions: Vec<(String, String)>,
-}
-
 fn identity(value: String) -> Result<String> {
     if value.len() != 32 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(ProfileError::InvalidMetadata);
@@ -134,51 +123,6 @@ impl ProfileReader {
             return Err(ProfileError::ResourceLimit);
         }
         Ok(items)
-    }
-
-    /// Read ordered file identities and captions from an installed pack. No
-    /// network acquisition is initiated by this read.
-    pub fn installed_pack_stickers(&self, pack_id: &str) -> Result<Vec<InstalledPackSticker>> {
-        if pack_id.is_empty() || pack_id.len() > 1024 {
-            return Err(ProfileError::InvalidQuery);
-        }
-        let db = self.snapshot.open(self.emoticon_database()?)?;
-        let mut query = db.prepare(
-            "SELECT md5_,sort_order_ FROM kStoreEmoticonFilesTable \
-             WHERE package_id_=?1 ORDER BY sort_order_,rowid LIMIT 10001",
-        )?;
-        let rows = query
-            .query_map([pack_id], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
-            })?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        if rows.len() > MAX_ITEMS {
-            return Err(ProfileError::ResourceLimit);
-        }
-        let mut captions = db.prepare(
-            "SELECT language_,caption_ FROM kStoreEmoticonCaptionsTable \
-             WHERE package_id_=?1 AND md5_=?2 AND caption_<>'' ORDER BY language_ LIMIT 101",
-        )?;
-        let mut seen = std::collections::BTreeSet::new();
-        rows.into_iter()
-            .map(|(id, sort_order)| {
-                let id = identity(id)?;
-                if !seen.insert(id.clone()) {
-                    return Err(ProfileError::InvalidMetadata);
-                }
-                let captions = captions
-                    .query_map([pack_id, &id], |row| Ok((row.get(0)?, row.get(1)?)))?
-                    .collect::<std::result::Result<Vec<_>, _>>()?;
-                if captions.len() > 100 {
-                    return Err(ProfileError::ResourceLimit);
-                }
-                Ok(InstalledPackSticker {
-                    id,
-                    sort_order,
-                    captions,
-                })
-            })
-            .collect()
     }
 }
 

@@ -1,7 +1,5 @@
 //! Direct custom-sticker upload chunks. This operation does not send a chat message.
 use crate::protobuf as p;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::NativeClient;
 use anyhow::{ensure, Result};
 
 /// Maximum plaintext bytes carried by one direct sticker upload request.
@@ -80,25 +78,6 @@ pub fn decode_sticker_upload(
         total_bytes: total,
         raw: raw.into(),
     })
-}
-#[cfg(not(target_arch = "wasm32"))]
-impl NativeClient {
-    pub(crate) fn upload_sticker_chunk_snapshot(
-        &self,
-        state: &mut crate::AccountState,
-        source: &[u8],
-        offset: u32,
-    ) -> Result<StickerUploadAcknowledgement> {
-        let request = sticker_upload_request(source, offset)?;
-        let reply =
-            self.authenticated_rpc(state, 703, "/cgi-bin/micromsg-bin/mmemojiupload", &request)?;
-        decode_sticker_upload(
-            &reply,
-            offset,
-            u32::try_from(source.len())?,
-            &hex::encode(crate::crypto::md5(source)),
-        )
-    }
 }
 
 #[cfg(test)]

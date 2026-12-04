@@ -2,8 +2,6 @@
 use crate::transport::{Clock, HttpMethod, HttpRequest, HttpTransport};
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
-#[cfg(not(target_arch = "wasm32"))]
-use std::{io::Read, net::ToSocketAddrs};
 use std::{net::IpAddr, time::Duration};
 pub use wechat_media::{inspect_image, ImageInspection};
 #[derive(Clone, Serialize, Deserialize)]
@@ -93,48 +91,6 @@ pub fn validate_sticker_url(value: &str) -> Result<url::Url> {
     );
     Ok(url)
 }
-// Legacy blocking sticker downloaders kept for 3.x native compatibility (#701).
-// Prefer `fetch_sticker_async` and `fetch_sticker_original_async` for new code.
-/// Download and verify one sticker image from a validated sticker CDN host.
-#[deprecated(
-    since = "3.2.0",
-    note = "use `fetch_sticker_async` with `NativeHttpTransport::new(DestinationPolicy::PublicOnly)`; blocking APIs are removed in 4.0 (#701)"
-)]
-#[cfg(not(target_arch = "wasm32"))]
-pub fn fetch_sticker(
-    descriptor: &StickerDescriptor,
-    mut progress: impl FnMut(u64, Option<u64>) -> Result<()>,
-) -> Result<(Vec<u8>, ImageInspection)> {
-    ensure!(
-        descriptor.expected_bytes > 0 && descriptor.expected_bytes <= 16 * 1024 * 1024,
-        "sticker_metadata_invalid"
-    );
-    if let Some(expiry) = descriptor.expires_at {
-        ensure!(expiry > crate::wire::unix_time()? as u64, "media_expired");
-    }
-    fetch_sticker_source(
-        &descriptor.url,
-        &descriptor.expected_md5,
-        Some(descriptor.expected_bytes),
-        &mut progress,
-    )
-}
-
-/// Fetch an original whose metadata has no advertised length. Enforces the same
-/// host, DNS, stream-size, MD5 and image checks without inventing a source length.
-#[deprecated(
-    since = "3.2.0",
-    note = "use `fetch_sticker_original_async` with `NativeHttpTransport::new(DestinationPolicy::PublicOnly)`; blocking APIs are removed in 4.0 (#701)"
-)]
-#[cfg(not(target_arch = "wasm32"))]
-pub fn fetch_sticker_original(
-    url: &str,
-    expected_md5: &str,
-    progress: impl FnMut(u64, Option<u64>) -> Result<()>,
-) -> Result<(Vec<u8>, ImageInspection)> {
-    fetch_sticker_source(url, expected_md5, None, progress)
-}
-
 /// Asynchronously download and verify one sticker image from a validated
 /// sticker CDN host using a pluggable [`HttpTransport`] and [`Clock`].
 ///
@@ -246,89 +202,6 @@ async fn fetch_sticker_source_async(
     );
     let inspection = inspect_image(&response.body)?;
     Ok((response.body, inspection))
-}
-#[cfg(not(target_arch = "wasm32"))]
-fn fetch_sticker_source(
-    url: &str,
-    expected_md5: &str,
-    expected_bytes: Option<u64>,
-    mut progress: impl FnMut(u64, Option<u64>) -> Result<()>,
-) -> Result<(Vec<u8>, ImageInspection)> {
-    let url = validate_sticker_url(url)?;
-    ensure!(
-        expected_md5.len() == 32 && expected_md5.bytes().all(|b| b.is_ascii_hexdigit()),
-        "sticker_metadata_invalid"
-    );
-    progress(0, expected_bytes)?;
-    let host = url
-        .host_str()
-        .ok_or_else(|| anyhow::anyhow!("sticker_source_not_allowed"))?;
-    let port = if url.scheme() == "https" { 443 } else { 80 };
-    let addresses = (host, port)
-        .to_socket_addrs()
-        .map_err(|_| anyhow::anyhow!("sticker_dns_failed"))?
-        .collect::<Vec<_>>();
-    ensure!(
-        !addresses.is_empty()
-            && addresses.len() <= 64
-            && addresses.iter().all(|a| public_ip(a.ip())),
-        "sticker_source_dns_not_public"
-    );
-    let address = addresses
-        .iter()
-        .find(|a| a.is_ipv4())
-        .or_else(|| addresses.first())
-        .unwrap();
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(20))
-        .connect_timeout(Duration::from_secs(5))
-        .redirect(reqwest::redirect::Policy::none())
-        .no_proxy()
-        .resolve(host, *address)
-        .build()?;
-    let mut response = client
-        .get(url)
-        .header("Accept-Encoding", "identity")
-        .send()
-        .map_err(|_| anyhow::anyhow!("sticker_fetch_failed"))?;
-    ensure!(
-        response.status() == 200,
-        "sticker_http_status_{}",
-        response.status().as_u16()
-    );
-    ensure!(
-        response
-            .headers()
-            .get("content-encoding")
-            .is_none_or(|v| v.as_bytes().eq_ignore_ascii_case(b"identity")),
-        "sticker_content_encoding_refused"
-    );
-    if let Some(length) = response.content_length() {
-        ensure!(length <= 16 * 1024 * 1024, "sticker_response_too_large");
-    }
-    let mut bytes = vec![];
-    let mut chunk = [0u8; 65536];
-    loop {
-        progress(bytes.len() as u64, expected_bytes)?;
-        let n = response
-            .read(&mut chunk)
-            .map_err(|_| anyhow::anyhow!("sticker_fetch_failed"))?;
-        if n == 0 {
-            break;
-        }
-        bytes.extend_from_slice(&chunk[..n]);
-        ensure!(
-            bytes.len() <= 16 * 1024 * 1024,
-            "sticker_response_too_large"
-        );
-    }
-    ensure!(
-        expected_bytes.is_none_or(|length| bytes.len() as u64 == length)
-            && hex::encode(crate::crypto::md5(&bytes)).eq_ignore_ascii_case(expected_md5),
-        "media_integrity_failed"
-    );
-    let inspection = inspect_image(&bytes)?;
-    Ok((bytes, inspection))
 }
 #[cfg(test)]
 mod tests {

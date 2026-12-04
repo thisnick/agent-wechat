@@ -119,13 +119,17 @@ impl Core {
         )?;
         Ok(())
     }
-    pub(super) fn project_contact_pending(&self, account: &str) -> Result<()> {
+    /// Returns the batches left held, up to the report limit, with the
+    /// commands holding each one.
+    pub(super) fn project_contact_pending(&self, account: &str) -> Result<Vec<Value>> {
+        let mut held = Vec::new();
         for (id, sealed) in self.store.pending_contact_sync(account)? {
             let raw = self
                 .vault
                 .open_record(account, &format!("apply:{id}"), &sealed)?;
             let batch: ContactSyncBatch = serde_json::from_slice(&raw)?;
             let mut blockers = Vec::new();
+            let mut blocked_count = 0usize;
             for (index, command) in batch.commands.iter().enumerate() {
                 let receipt = format!("projected:{id}:{index}");
                 if self.store.runtime(account, &receipt)?.is_some() {
@@ -138,8 +142,9 @@ impl Core {
                     self.apply_sync_command(account, command, &receipt, "contact_sync")
                 };
                 if let Err(error) = result {
+                    blocked_count += 1;
                     if blockers.len() < 50 {
-                        blockers.push(sync_projection::projection_blocker(&error).unwrap_or_else(||json!({"commandId":command.id,"reason":"unsupported_or_unavailable_profile"})));
+                        blockers.push(held_batches::held_command(command.id, &error));
                     }
                 }
             }
@@ -153,9 +158,12 @@ impl Core {
                     "projection.blocked",
                     &json!({"batchId":id,"stream":"contact","commands":blockers}),
                 )?;
+                if held.len() < held_batches::HELD_BATCH_REPORT_LIMIT {
+                    held.push(json!({"batchId":id,"stream":"contact","commands":blockers,"blockedCommandCount":blocked_count,"truncated":blocked_count>50}));
+                }
             }
         }
-        Ok(())
+        Ok(held)
     }
     fn publish_contact_checkpoint(&self, account: &str, fence: &SessionFence) -> Result<()> {
         if self.store.pending_contact_sync_count(account)? != 0 {
@@ -327,6 +335,29 @@ mod tests {
             .unwrap()
             .thread_muted(&["peer".into()])
             .unwrap()["peer"]
+    }
+    /// Each replay names a contact batch it left held, with its error code.
+    #[test]
+    fn a_held_contact_batch_is_reported_with_its_error_code() {
+        let (_dir, store, core, _fence) = fixture();
+        let mut held = batch(1, true, false);
+        held.commands.push(SyncCommand {
+            id: 5,
+            payload: vec![],
+        });
+        core.commit_contact_batch("one", held).unwrap();
+        store.retry_blocked("one").unwrap();
+        let reported = core.project_contact_pending("one").unwrap();
+        assert_eq!(reported.len(), 1);
+        assert_eq!(reported[0]["stream"], "contact");
+        assert_eq!(reported[0]["blockedCommandCount"], 1);
+        assert_eq!(reported[0]["truncated"], false);
+        let expected = json!([{"commandId":5,"reason":"unsupported_or_unavailable_profile","errorCode":"unexpected_contact_message_command"}]);
+        assert_eq!(reported[0]["commands"], expected);
+        let events = store.events("one", 0, 100).unwrap();
+        let mut blocked = events.iter().filter(|e| e.kind == "projection.blocked");
+        assert_eq!(blocked.next().unwrap().data["commands"], expected);
+        assert!(blocked.next().is_none());
     }
     #[test]
     fn independent_stream_updates_mute_skips_unknown_and_does_not_replay_stale_fields() {

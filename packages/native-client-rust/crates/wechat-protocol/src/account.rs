@@ -1,14 +1,9 @@
 //! Account data owned by NativeClient. Network workers take temporary snapshots;
 //! they never hold the state lock while waiting for transport.
-// This module defines or still uses the blocking APIs deprecated in 3.2;
-// 4.0 removes them (#701).
-#![allow(deprecated)]
 use super::{AccountState, NativeClient, NativeOptions};
 use crate::errors::AccountInterrupted;
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
-#[cfg(not(target_arch = "wasm32"))]
-use std::sync::Condvar;
 use std::{
     borrow::Cow,
     future::Future,
@@ -129,12 +124,12 @@ pub struct PendingLogout {
     exchange: Arc<Exchange>,
     state: AccountState,
     options: NativeOptions,
-    transport: Option<crate::transport::ProtocolTransport>,
+    transport: crate::transport::ProtocolTransport,
 }
 
 impl PendingLogout {
     /// Wait for requests admitted before the reservation, then submit the logout
-    /// once on the configured async transport or Tokio's blocking pool.
+    /// once on the configured transport.
     pub async fn submit(self) -> Result<super::LogoutReply> {
         self.submit_guarded(|| Ok(())).await
     }
@@ -148,14 +143,7 @@ impl PendingLogout {
         F: FnOnce() -> Result<()> + Send + 'static,
     {
         self.exchange.account.drain_to(1).await?;
-        if self.transport.is_some() {
-            return self.submit_async(before_submit).await;
-        }
-        let cancellation = Arc::new(AtomicBool::new(false));
-        let _cancel_on_drop = CancelOnDrop(cancellation.clone());
-        tokio::task::spawn_blocking(move || self.submit_on_worker(cancellation, before_submit))
-            .await
-            .context("Account logout worker failed")?
+        self.submit_async(before_submit).await
     }
 
     /// Recheck the embedding application's committed logout operation immediately
@@ -180,7 +168,6 @@ impl PendingLogout {
             options,
             transport,
         } = self;
-        let transport = transport.context("Native client has no async transport configured")?;
         run_detached_exchange(&transport.clone(), move |cancellation| async move {
             let request = super::logout::request(&state)?;
             let session = crate::mmtls::AsyncSession::connect(
@@ -198,16 +185,7 @@ impl PendingLogout {
                 super::logout::CGI,
                 &request,
             )?;
-            if cancellation.load(Ordering::Acquire) {
-                return Err(
-                    anyhow::anyhow!("Account logout cancelled before submission")
-                        .context(NativeRequestNotSubmitted),
-                );
-            }
-            exchange
-                .check_logout()
-                .map_err(|error| error.context(NativeRequestNotSubmitted))?;
-            before_submit().map_err(|error| error.context(NativeRequestNotSubmitted))?;
+            check_logout_submission(&cancellation, &exchange, before_submit)?;
             let reply = crate::mmtls::short_exchange_async(
                 &short,
                 &state.short_host,
@@ -223,106 +201,34 @@ impl PendingLogout {
         })
         .await
     }
-
-    /// As [`Self::submit`], on the caller's blocking worker. No Tokio runtime is
-    /// needed. Do not call it on an async executor thread or from inside an
-    /// account request: it waits for every earlier request to finish.
-    ///
-    /// Clients built with a [`crate::transport::ProtocolTransport`] must use
-    /// [`Self::submit`] instead; calling this method refuses with
-    /// [`NativeRequestNotSubmitted`].
-    #[deprecated(
-        since = "3.2.0",
-        note = "use `PendingLogout::submit`; blocking APIs are removed in 4.0 (#701)"
-    )]
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn submit_blocking(self) -> Result<super::LogoutReply> {
-        self.submit_guarded_blocking(|| Ok(()))
-    }
-
-    /// As [`Self::submit_guarded`], on the caller's blocking worker. The token
-    /// is consumed even on failure, and an uncertain response never permits
-    /// automatic resubmission.
-    ///
-    /// Clients built with a [`crate::transport::ProtocolTransport`] must use
-    /// [`Self::submit_guarded`] instead; calling this method refuses with
-    /// [`NativeRequestNotSubmitted`].
-    #[deprecated(
-        since = "3.2.0",
-        note = "use `PendingLogout::submit_guarded`; blocking APIs are removed in 4.0 (#701)"
-    )]
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn submit_guarded_blocking<F>(self, before_submit: F) -> Result<super::LogoutReply>
-    where
-        F: FnOnce() -> Result<()> + Send + 'static,
-    {
-        if self.transport.is_some() {
-            return Err(anyhow::anyhow!(
-                "Blocking logout cannot bypass a configured async transport"
-            )
-            .context(NativeRequestNotSubmitted));
-        }
-        self.exchange.account.drain_to_blocking(1)?;
-        self.submit_on_worker(Arc::new(AtomicBool::new(false)), before_submit)
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn submit_on_worker<F>(
-        self,
-        cancellation: Arc<AtomicBool>,
-        before_submit: F,
-    ) -> Result<super::LogoutReply>
-    where
-        F: FnOnce() -> Result<()> + Send + 'static,
-    {
-        let Self {
-            exchange,
-            mut state,
-            options,
-            transport: _,
-        } = self;
-        let mut transport = NativeClient::new(options)?;
-        transport.submission_guard = Some(logout_guard(exchange, cancellation, before_submit));
-        transport.logout_snapshot(&mut state)
-    }
 }
 
-/// Final check before the logout bytes are handed to transport. It passes at
-/// most once; every refusal is marked as not submitted.
-#[cfg(not(target_arch = "wasm32"))]
-fn logout_guard<F>(
-    exchange: Arc<Exchange>,
-    cancellation: Arc<AtomicBool>,
+/// Final check before the logout bytes are handed to transport. Every refusal
+/// is marked as not submitted: a cancelled waiter, another request still in
+/// flight, or the embedding application's own guard.
+fn check_logout_submission<F>(
+    cancellation: &AtomicBool,
+    exchange: &Exchange,
     before_submit: F,
-) -> Arc<dyn Fn() -> Result<()> + Send + Sync>
+) -> Result<()>
 where
-    F: FnOnce() -> Result<()> + Send + 'static,
+    F: FnOnce() -> Result<()>,
 {
-    let before_submit = Mutex::new(Some(before_submit));
-    Arc::new(move || {
-        let check = (|| {
-            ensure!(
-                !cancellation.load(Ordering::Acquire),
-                "Account logout cancelled before submission"
-            );
-            exchange.check_logout()
-        })();
-        check.map_err(|error| error.context(NativeRequestNotSubmitted))?;
-        let guard = before_submit
-            .lock()
-            .map_err(|_| anyhow::anyhow!("Logout guard unavailable"))?
-            .take()
-            .context("Logout already submitted")?;
-        guard().map_err(|error| error.context(NativeRequestNotSubmitted))
-    })
+    if cancellation.load(Ordering::Acquire) {
+        return Err(
+            anyhow::anyhow!("Account logout cancelled before submission")
+                .context(NativeRequestNotSubmitted),
+        );
+    }
+    exchange
+        .check_logout()
+        .map_err(|error| error.context(NativeRequestNotSubmitted))?;
+    before_submit().map_err(|error| error.context(NativeRequestNotSubmitted))
 }
 
 pub(super) struct OwnedAccount {
     data: Mutex<AccountData>,
     changed: Notify,
-    // Wakes blocking waiters for the same changes as `changed`.
-    #[cfg(not(target_arch = "wasm32"))]
-    changed_blocking: Condvar,
     authority: Arc<Authority>,
     #[cfg(not(target_arch = "wasm32"))]
     components: components::AccountComponents,
@@ -470,8 +376,6 @@ impl OwnedAccount {
                 persistence,
             }),
             changed: Notify::new(),
-            #[cfg(not(target_arch = "wasm32"))]
-            changed_blocking: Condvar::new(),
             authority: Arc::new(Authority {
                 active: AtomicBool::new(true),
                 credential_generation: AtomicU64::new(0),
@@ -491,8 +395,6 @@ impl OwnedAccount {
     /// Call after releasing the data lock, once lifecycle or `in_flight` changed.
     fn notify_changed(&self) {
         self.changed.notify_waiters();
-        #[cfg(not(target_arch = "wasm32"))]
-        self.changed_blocking.notify_all();
     }
 
     fn begin(self: &Arc<Self>) -> Result<(Exchange, AccountState)> {
@@ -571,27 +473,6 @@ impl OwnedAccount {
             }
             notified.await;
         }
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl OwnedAccount {
-    /// Blocking form of `drain_to`. Counts only change under the data lock, so
-    /// a waiter cannot miss the wakeup that follows a change.
-    fn drain_to_blocking(&self, remaining: usize) -> Result<()> {
-        let mut data = self.lock()?;
-        while data.in_flight != remaining {
-            data = self
-                .changed_blocking
-                .wait(data)
-                .map_err(|_| anyhow::anyhow!("Account state lock poisoned"))?;
-        }
-        Ok(())
-    }
-
-    fn stop_and_drain_blocking(&self) -> Result<()> {
-        self.stop()?;
-        self.drain_to_blocking(0)
     }
 }
 
@@ -729,59 +610,6 @@ fn non_cookie_digest(state: &AccountState) -> Result<[u8; 32]> {
 }
 
 impl NativeClient {
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn check_snapshot_transport(&self) -> Result<()> {
-        ensure!(
-            self.account.is_none(),
-            "Explicit-state transport cannot use a bound account client"
-        );
-        ensure!(
-            self.transport.is_none(),
-            "Blocking transport methods cannot bypass a configured async transport"
-        );
-        Ok(())
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn check_submission(&self) -> Result<()> {
-        if let Some(check) = &self.submission_guard {
-            check()?;
-        }
-        Ok(())
-    }
-
-    /// Bind an accepted account to this client. Clones share the same owner;
-    /// construction performs no network operation or credential persistence.
-    #[deprecated(
-        since = "3.2.0",
-        note = "use `NativeClient::from_account_with_transport` with `ProtocolTransport::native()`; a client without a transport runs on the blocking backend; blocking APIs are removed in 4.0 (#701)"
-    )]
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn from_account(state: AccountState, options: NativeOptions) -> Result<Self> {
-        state.validate()?;
-        let mut client = Self::new(options)?;
-        client.account = Some(OwnedAccount::new(state, None)?);
-        Ok(client)
-    }
-
-    /// Use a data-only storage callback for accepted updates. The supplied state
-    /// must already be loaded from accepted storage; construction does not write
-    /// it back or treat importing bytes as a new authentication acceptance.
-    #[deprecated(
-        since = "3.2.0",
-        note = "use `NativeClient::from_account_with_transport_and_persistence` with `ProtocolTransport::native()`; a client without a transport runs on the blocking backend; blocking APIs are removed in 4.0 (#701)"
-    )]
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn from_account_with_persistence(
-        state: AccountState,
-        options: NativeOptions,
-        persistence: Arc<dyn AccountPersistence>,
-    ) -> Result<Self> {
-        let client = Self::from_account(state, options)?;
-        client.owned_account()?.lock()?.persistence = Some(persistence);
-        Ok(client)
-    }
-
     /// Bind an accepted account to a client backed by a pluggable
     /// [`crate::transport::ProtocolTransport`].
     ///
@@ -817,7 +645,7 @@ impl NativeClient {
     /// account owner, configured transport, and admission rules. This never
     /// imports credential state.
     pub fn with_request_options(&self, options: NativeOptions) -> Result<Self> {
-        let mut handle = Self::from_validated_options(options, self.transport.clone())?;
+        let mut handle = Self::with_transport(options, self.transport.clone())?;
         handle.account = Some(self.owned_account()?.clone());
         Ok(handle)
     }
@@ -1050,166 +878,33 @@ impl NativeClient {
         Decode: FnOnce(&AccountState, Vec<u8>) -> Result<T> + crate::transport::MaybeSend + 'static,
         Guard: FnOnce() -> Result<()> + crate::transport::MaybeSend + 'static,
     {
-        if let Some(transport) = self.transport.clone() {
-            let options = self.options.clone();
-            let runner = transport.clone();
-            return self
-                .run_account_exchange(&runner, move |mut parts| async move {
-                    let result = async {
-                        let (cgi, path, request) = build(&parts.state)?;
-                        let request = Zeroizing::new(request);
-                        let reply = Self::async_authenticated_rpc_step(
-                            &options,
-                            &transport,
-                            &parts.owner.short_link,
-                            &parts.exchange,
-                            &parts.cancellation,
-                            &mut parts.state,
-                            &mut parts.prior_admission,
-                            cgi,
-                            path.as_ref(),
-                            &request,
-                            before_submit,
-                        )
-                        .await?;
-                        decode(&parts.state, reply)
-                    }
-                    .await;
-                    (parts, result)
-                })
-                .await;
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.account_request(move |transport, state, _| {
-                let (cgi, path, request) = build(state)?;
+        let transport = self.transport.clone();
+        let options = self.options.clone();
+        let runner = transport.clone();
+        self.run_account_exchange(&runner, move |mut parts| async move {
+            let result = async {
+                let (cgi, path, request) = build(&parts.state)?;
                 let request = Zeroizing::new(request);
-                let reply = transport.authenticated_rpc_guarded(
-                    state,
+                let reply = Self::async_authenticated_rpc_step(
+                    &options,
+                    &transport,
+                    &parts.owner.short_link,
+                    &parts.exchange,
+                    &parts.cancellation,
+                    &mut parts.state,
+                    &mut parts.prior_admission,
                     cgi,
                     path.as_ref(),
                     &request,
                     before_submit,
-                )?;
-                decode(state, reply)
-            })
-            .await
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            let _ = (build, decode, before_submit);
-            anyhow::bail!("Native client has no async transport configured")
-        }
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    async fn account_request<T, F>(&self, operation: F) -> Result<T>
-    where
-        T: Send + 'static,
-        F: FnOnce(&NativeClient, &mut AccountState, &dyn Fn() -> Result<()>) -> Result<T>
-            + Send
-            + 'static,
-    {
-        let owner = self.owned_account()?;
-        let (exchange, state) = owner
-            .begin()
-            .map_err(|error| error.context(NativeRequestNotSubmitted))?;
-        let short_link = owner.short_link.clone();
-        let options = self.options.clone();
-        let cancellation = Arc::new(AtomicBool::new(false));
-        let _cancel_on_drop = CancelOnDrop(cancellation.clone());
-        tokio::task::spawn_blocking(move || {
-            Self::execute_account_request(
-                options,
-                exchange,
-                state,
-                short_link,
-                cancellation,
-                operation,
-            )
+                )
+                .await?;
+                decode(&parts.state, reply)
+            }
+            .await;
+            (parts, result)
         })
         .await
-        .context("Account request worker failed")?
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn account_request_blocking<T, F>(&self, operation: F) -> Result<T>
-    where
-        F: FnOnce(&NativeClient, &mut AccountState, &dyn Fn() -> Result<()>) -> Result<T>,
-    {
-        if self.transport.is_some() {
-            return Err(anyhow::anyhow!(
-                "Blocking account operations cannot bypass a configured async transport"
-            )
-            .context(NativeRequestNotSubmitted));
-        }
-        let owner = self.owned_account()?;
-        let (exchange, state) = owner
-            .begin()
-            .map_err(|error| error.context(NativeRequestNotSubmitted))?;
-        Self::execute_account_request(
-            self.options.clone(),
-            exchange,
-            state,
-            owner.short_link.clone(),
-            Arc::new(AtomicBool::new(false)),
-            operation,
-        )
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn execute_account_request<T, F>(
-        options: NativeOptions,
-        exchange: Exchange,
-        mut state: AccountState,
-        short_link: Arc<crate::mmtls::ShortLinkCache>,
-        cancellation: Arc<AtomicBool>,
-        operation: F,
-    ) -> Result<T>
-    where
-        F: FnOnce(&NativeClient, &mut AccountState, &dyn Fn() -> Result<()>) -> Result<T>,
-    {
-        let exchange = Arc::new(exchange);
-        // This transport gets a temporary request snapshot, not another owner.
-        let mut transport = NativeClient::new(options)?;
-        transport.short_link = Some(short_link);
-        let submission_exchange = exchange.clone();
-        let prior_admission = AtomicBool::new(false);
-        transport.submission_guard = Some(Arc::new(move || {
-            let check = (|| {
-                ensure!(
-                    !cancellation.load(Ordering::Acquire),
-                    "Account request cancelled before submission"
-                );
-                submission_exchange.check()
-            })();
-            match check {
-                Ok(()) => {
-                    prior_admission.store(true, Ordering::Release);
-                    Ok(())
-                }
-                Err(error) if !prior_admission.load(Ordering::Acquire) => {
-                    Err(error.context(NativeRequestNotSubmitted))
-                }
-                // A logical operation can contain several chunks. Stopping a
-                // later chunk never proves the entire operation was unsent.
-                Err(error) => Err(error),
-            }
-        }));
-        let result = operation(&transport, &mut state, &|| transport.check_submission());
-        // Cookie adoption still follows verified transport when a decoded
-        // application result rejects the operation. Preserve original uncertainty.
-        let accepted = exchange.accept_cookie(&state);
-        match result {
-            Ok(value) => {
-                accepted?;
-                Ok(value)
-            }
-            Err(error) => match accepted {
-                Ok(()) => Err(error),
-                Err(account_error) => Err(error.context(account_error)),
-            },
-        }
     }
 }
 
@@ -1238,16 +933,8 @@ mod scoped;
 pub use scoped::AsyncAccountRequest;
 pub(crate) use scoped::RequestScope;
 
-#[cfg(not(target_arch = "wasm32"))]
-#[path = "account_request.rs"]
-mod request;
-#[cfg(not(target_arch = "wasm32"))]
-pub use request::AccountRequest;
-
 #[path = "account_push.rs"]
 mod push;
-#[cfg(not(target_arch = "wasm32"))]
-pub use push::AccountPushConnection;
 pub use push::AsyncPushConnection;
 
 #[path = "account_operations.rs"]
@@ -1270,3 +957,11 @@ where
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "account_tests.rs"]
 mod tests;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "account_cancellation_tests.rs"]
+mod cancellation_tests;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "account_logout_tests.rs"]
+mod logout_tests;

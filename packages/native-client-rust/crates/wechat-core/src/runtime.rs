@@ -19,6 +19,8 @@ pub use forwards::{
 };
 #[path = "groups.rs"]
 mod groups;
+#[path = "held_batches.rs"]
+mod held_batches;
 #[path = "incoming_groups.rs"]
 mod incoming_groups;
 #[path = "logout.rs"]
@@ -2313,7 +2315,9 @@ impl Core {
         let mut projected = 0;
         let mut unsupported = 0;
         let state = self.account_state(account)?;
-        self.project_contact_pending(account)?;
+        // The `projection.blocked` event is written once per batch and the
+        // event log is trimmed, so each replay also returns what it left held.
+        let mut held = self.project_contact_pending(account)?;
         self.reconcile_recall_markers(account)?;
         let sent = self.recover_text_projections(account)?;
         let pending = self.store.pending_sync(account)?;
@@ -2357,16 +2361,7 @@ impl Core {
                         unsupported += 1;
                         blocked_count += 1;
                         if blockers.len() < 50 {
-                            blockers.push(sync_projection::projection_blocker(&error).unwrap_or_else(|| {
-                                // Only an identifier-shaped error code is
-                                // reported; free text could carry account data.
-                                let message = error.to_string();
-                                let code = (!message.is_empty()
-                                    && message.len() <= 64
-                                    && message.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'))
-                                .then_some(message);
-                                json!({"commandId":command.id,"reason":"unsupported_or_unavailable_profile","errorCode":code})
-                            }));
+                            blockers.push(held_batches::held_command(command.id, &error));
                         }
                     }
                 }
@@ -2376,13 +2371,16 @@ impl Core {
             } else {
                 self.store.block_sync(account, &batch_id)?;
                 self.store.append_event_once(account,&format!("blocked-v2:{batch_id}"),"projection.blocked",&json!({"batchId":batch_id,"reason":"unsupported_or_unavailable_profile","retryableAfterRepair":true,"commands":blockers,"blockedCommandCount":blocked_count,"truncated":blocked_count>50}))?;
+                if held.len() < held_batches::HELD_BATCH_REPORT_LIMIT {
+                    held.push(json!({"batchId":batch_id,"stream":"message","commands":blockers,"blockedCommandCount":blocked_count,"truncated":blocked_count>50}));
+                }
             }
         }
         if self.store.pending_sync_count(account)? == 0 {
             let _ = self.publish_profile_checkpoint(account);
         }
         Ok(
-            json!({"projectedCommands":projected,"projectedSends":sent,"pendingCommands":unsupported,"pendingBatches":self.store.pending_sync_count(account)?}),
+            json!({"projectedCommands":projected,"projectedSends":sent,"pendingCommands":unsupported,"pendingBatches":self.store.pending_sync_count(account)?,"heldBatches":held}),
         )
     }
 

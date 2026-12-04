@@ -1,7 +1,4 @@
 //! Fresh pinned MMTLS handshake and authenticated shortlink exchange.
-// This module defines or still uses the blocking APIs deprecated in 3.2;
-// 4.0 removes them (#701).
-#![allow(deprecated)]
 use crate::crypto::*;
 use crate::transport::{
     AsyncByteStream, Clock, HttpMethod, HttpRequest, HttpTransport, ReadOutcome, StreamTransport,
@@ -9,12 +6,6 @@ use crate::transport::{
 };
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
-#[cfg(not(target_arch = "wasm32"))]
-use std::{
-    io::{Read, Write},
-    net::TcpStream,
-    time::Instant,
-};
 use std::{sync::Arc, time::Duration};
 use zeroize::Zeroize;
 
@@ -222,10 +213,6 @@ pub(crate) struct ShortLinkCache {
 }
 impl ShortLinkCache {
     /// A clone of the cached ticket for `host` while it is still reusable.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn get(&self, host: &str) -> Option<ShortSession> {
-        self.get_at_ms(host, crate::transport::native_monotonic_ms())
-    }
     pub(crate) fn get_at_ms(&self, host: &str, now_ms: u64) -> Option<ShortSession> {
         let entry = self.entry.lock().ok()?;
         let cached = entry.as_ref()?;
@@ -252,13 +239,8 @@ impl ShortLinkCache {
             clock.unix_time_ms().ok(),
         );
     }
-    /// Remember a ticket a blocking handshake just issued. Blocking call
-    /// requests don't reuse tickets, so its wall age is left unknown.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn put(&self, host: &str, session: ShortSession) {
-        self.put_at_ms(host, session, crate::transport::native_monotonic_ms());
-    }
-    #[cfg(not(target_arch = "wasm32"))]
+    /// Remember a ticket whose wall-clock issue time is unknown.
+    #[cfg(test)]
     pub(crate) fn put_at_ms(&self, host: &str, session: ShortSession, issued_ms: u64) {
         self.put_entry(host, session, issued_ms, None);
     }
@@ -287,10 +269,8 @@ impl ShortLinkCache {
 }
 
 /// Sans-I/O cryptographic and framing state for an established MMTLS long-link
-/// session, shared between the blocking [`Session`] and async [`AsyncSession`].
+/// session, driven by [`AsyncSession`].
 struct SessionCore {
-    #[cfg(not(target_arch = "wasm32"))]
-    receive_budget: usize,
     short: ShortSession,
     certificate_region: u32,
     certificate_version: u32,
@@ -315,22 +295,6 @@ impl SessionCore {
             .checked_add(1)
             .ok_or_else(|| anyhow::anyhow!("Sequence exhausted"))?;
         Ok(bytes)
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn open_application_record(&mut self, record: &Record) -> Result<Longlink> {
-        ensure!(record.header[0] == 0x17, "Expected application record");
-        let plain = open(
-            record,
-            &self.traffic.server_key,
-            &self.traffic.server_iv,
-            self.incoming,
-        )?;
-        self.incoming = self
-            .incoming
-            .checked_add(1)
-            .ok_or_else(|| anyhow::anyhow!("Sequence exhausted"))?;
-        unpack_longlink(&plain)
     }
 
     fn drain_pending_packet(&mut self) -> Result<Option<Longlink>> {
@@ -620,8 +584,6 @@ impl HandshakeEstablished {
             "Unexpected NOOP reply"
         );
         Ok(SessionCore {
-            #[cfg(not(target_arch = "wasm32"))]
-            receive_budget,
             short: self.short,
             certificate_region: self.server.region,
             certificate_version: self.server.version,
@@ -635,24 +597,6 @@ impl HandshakeEstablished {
             },
         })
     }
-}
-
-// Legacy blocking MMTLS session kept for 3.x native compatibility (#701).
-// Prefer `AsyncSession` over `StreamTransport` for new code.
-/// Blocking MMTLS long-link session backed by `std::net::TcpStream`.
-#[deprecated(
-    since = "3.2.0",
-    note = "use `mmtls::AsyncSession` over a `transport::StreamTransport`; blocking APIs are removed in 4.0 (#701)"
-)]
-#[cfg(not(target_arch = "wasm32"))]
-pub struct Session {
-    socket: TcpStream,
-    deadline: Instant,
-    received: usize,
-    pub short: ShortSession,
-    pub certificate_region: u32,
-    pub certificate_version: u32,
-    core: SessionCore,
 }
 
 /// Asynchronous MMTLS long-link session backed by a pluggable [`AsyncByteStream`].
@@ -687,49 +631,6 @@ pub fn validate_host(name: &str) -> Result<()> {
     ensure!(host_valid(name), "Unsupported native server host");
     Ok(())
 }
-#[cfg(not(target_arch = "wasm32"))]
-fn read_exact_deadline(
-    socket: &mut TcpStream,
-    mut bytes: &mut [u8],
-    deadline: Instant,
-) -> Result<()> {
-    while !bytes.is_empty() {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        ensure!(!remaining.is_zero(), "MMTLS deadline exceeded");
-        socket.set_read_timeout(Some(remaining))?;
-        match socket.read(bytes) {
-            Ok(0) => anyhow::bail!("MMTLS connection closed"),
-            Ok(n) => bytes = &mut bytes[n..],
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(e) => return Err(e.into()),
-        }
-    }
-    Ok(())
-}
-#[cfg(not(target_arch = "wasm32"))]
-fn read_record(
-    socket: &mut TcpStream,
-    deadline: Instant,
-    received: &mut usize,
-    budget: usize,
-) -> Result<Record> {
-    let mut h = [0; 5];
-    read_exact_deadline(socket, &mut h, deadline)?;
-    ensure!(
-        (0x15..=0x19).contains(&h[0]) && u16::from_be_bytes([h[1], h[2]]) == VERSION,
-        "Unexpected MMTLS header"
-    );
-    let n = u16::from_be_bytes([h[3], h[4]]) as usize;
-    *received = received
-        .checked_add(n + 5)
-        .ok_or_else(|| anyhow::anyhow!("Receive overflow"))?;
-    ensure!(*received <= budget, "MMTLS receive budget exceeded");
-    let mut body = vec![0; n];
-    read_exact_deadline(socket, &mut body, deadline)?;
-    ensure!(h[0] != 0x15, "Server returned MMTLS alert");
-    Ok(Record { header: h, body })
-}
-
 async fn read_exact_async_deadline(
     stream: &mut dyn AsyncByteStream,
     mut bytes: &mut [u8],
@@ -795,120 +696,6 @@ fn validate_connect_params(host: &str, timeout: Duration, receive_budget: usize)
         "Invalid MMTLS timeout"
     );
     Ok(())
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl Session {
-    pub fn connect(host: &str, timeout: Duration, receive_budget: usize) -> Result<Self> {
-        validate_connect_params(host, timeout, receive_budget)?;
-        let deadline = Instant::now() + timeout;
-        // Resolver and connect are constrained by the caller's blocking worker. Socket
-        // read/write deadlines bound every subsequent protocol operation.
-        use std::net::ToSocketAddrs;
-        let addresses = (host, 80).to_socket_addrs()?;
-        let mut socket = None;
-        for addr in addresses {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                break;
-            }
-            if let Ok(s) = TcpStream::connect_timeout(&addr, remaining) {
-                socket = Some(s);
-                break;
-            }
-        }
-        let mut socket = socket.ok_or_else(|| anyhow::anyhow!("Native connection failed"))?;
-        socket.set_write_timeout(Some(timeout))?;
-        let (client, hello_wire) = HandshakeClient::start(crate::wire::unix_time()?)?;
-        socket.write_all(&hello_wire)?;
-        let mut received = 0;
-        let server_record = read_record(&mut socket, deadline, &mut received, receive_budget)?;
-        let mut verify = client.process_server_hello(server_record)?;
-        verify.verify_signature(read_record(
-            &mut socket,
-            deadline,
-            &mut received,
-            receive_budget,
-        )?)?;
-        verify.process_tickets(read_record(
-            &mut socket,
-            deadline,
-            &mut received,
-            receive_budget,
-        )?)?;
-        let (established, client_finish_wire, noop_wire) = verify.finish(read_record(
-            &mut socket,
-            deadline,
-            &mut received,
-            receive_budget,
-        )?)?;
-        socket.write_all(&client_finish_wire)?;
-        socket.write_all(&noop_wire)?;
-        let noop_reply = read_record(&mut socket, deadline, &mut received, receive_budget)?;
-        let core = established.verify_noop(noop_reply, receive_budget)?;
-        let short = core.short.clone();
-        let certificate_region = core.certificate_region;
-        let certificate_version = core.certificate_version;
-        Ok(Self {
-            socket,
-            deadline,
-            received,
-            short,
-            certificate_region,
-            certificate_version,
-            core,
-        })
-    }
-    pub fn send_application(&mut self, command: u32, sequence: u32, payload: &[u8]) -> Result<()> {
-        let bytes = self.core.seal_application(command, sequence, payload)?;
-        self.socket.write_all(&bytes)?;
-        Ok(())
-    }
-    pub fn receive_application(&mut self) -> Result<Longlink> {
-        let r = read_record(
-            &mut self.socket,
-            self.deadline,
-            &mut self.received,
-            self.core.receive_budget,
-        )?;
-        self.core.open_application_record(&r)
-    }
-
-    /// A bounded idle wait on an established connection. Partial encrypted
-    /// records and application packets survive a timeout; MMTLS record
-    /// boundaries need not coincide with longlink packet boundaries.
-    pub fn poll_application(&mut self, timeout: Duration) -> Result<Option<Longlink>> {
-        ensure!(
-            !timeout.is_zero() && timeout <= Duration::from_secs(120),
-            "Invalid longlink poll timeout"
-        );
-        let deadline = Instant::now() + timeout;
-        loop {
-            if let Some(packet) = self.core.drain_pending_packet()? {
-                return Ok(Some(packet));
-            }
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Ok(None);
-            }
-            self.socket.set_read_timeout(Some(remaining))?;
-            let mut bytes = [0u8; 65540];
-            match self.socket.read(&mut bytes) {
-                Ok(0) => anyhow::bail!("MMTLS connection closed"),
-                Ok(n) => self.core.push_pending_bytes(&bytes[..n])?,
-                Err(e)
-                    if matches!(
-                        e.kind(),
-                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                    ) =>
-                {
-                    return Ok(None)
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(e) => return Err(e.into()),
-            }
-        }
-    }
 }
 
 impl AsyncSession {
@@ -1254,59 +1041,6 @@ pub(crate) fn validate_short_route(path: &str) -> Result<()> {
     }
 }
 
-// Legacy blocking short-link helper kept for 3.x native compatibility (#701).
-// Prefer `short_exchange_async` over `HttpTransport` for new code.
-/// Blocking MMTLS short-link exchange using `reqwest::blocking`.
-#[deprecated(
-    since = "3.2.0",
-    note = "use `mmtls::short_exchange_async`; blocking APIs are removed in 4.0 (#701)"
-)]
-#[cfg(not(target_arch = "wasm32"))]
-pub fn short_exchange(
-    session: &ShortSession,
-    host: &str,
-    path: &str,
-    payload: &[u8],
-    timeout: Duration,
-) -> Result<Vec<u8>> {
-    let (hello, extensions, wire) =
-        prepare_short_exchange_at(session, host, path, payload, crate::wire::unix_time()?)?;
-    let client = reqwest::blocking::Client::builder()
-        .timeout(timeout)
-        .connect_timeout(timeout.min(Duration::from_secs(10)))
-        .redirect(reqwest::redirect::Policy::none())
-        .no_proxy()
-        .build()?;
-    let mut response = client
-        .post(format!(
-            "http://{host}/mmtls/{}",
-            hex::encode(random::<4>()?)
-        ))
-        .header("Content-Type", "application/octet-stream")
-        .header("User-Agent", "MicroMessenger Client")
-        .header("Upgrade", "mmtls")
-        .header("Accept", "*/*")
-        .header("Cache-Control", "no-cache")
-        .header("Connection", "close")
-        .body(wire)
-        .send()?;
-    ensure!(
-        response.status() == 200,
-        "Native shortlink HTTP status {}",
-        response.status().as_u16()
-    );
-    let mut bytes = Vec::new();
-    response
-        .by_ref()
-        .take((crate::MAX_MESSAGE_BYTES + 1) as u64)
-        .read_to_end(&mut bytes)?;
-    ensure!(
-        bytes.len() <= crate::MAX_MESSAGE_BYTES,
-        "Shortlink receive budget exceeded"
-    );
-    decode_short_reply(&bytes, session, &hello, &extensions)
-}
-
 /// Asynchronous MMTLS short-link exchange using a pluggable [`HttpTransport`]
 /// and [`Clock`].
 pub async fn short_exchange_async(
@@ -1402,52 +1136,6 @@ fn prepare_short_exchange_at(
     Ok((hello, extensions, wire))
 }
 
-/// The pre-answer poll can stop waiting without applying a late reply.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) async fn short_exchange_interruptible(
-    session: &ShortSession,
-    host: &str,
-    path: &str,
-    payload: &[u8],
-    timeout: Duration,
-) -> Result<Vec<u8>> {
-    let (hello, extensions, wire) =
-        prepare_short_exchange_at(session, host, path, payload, crate::wire::unix_time()?)?;
-    let client = reqwest::Client::builder()
-        .timeout(timeout)
-        .connect_timeout(timeout.min(Duration::from_secs(10)))
-        .redirect(reqwest::redirect::Policy::none())
-        .no_proxy()
-        .build()?;
-    let mut response = client
-        .post(format!(
-            "http://{host}/mmtls/{}",
-            hex::encode(random::<4>()?)
-        ))
-        .header("Content-Type", "application/octet-stream")
-        .header("User-Agent", "MicroMessenger Client")
-        .header("Upgrade", "mmtls")
-        .header("Accept", "*/*")
-        .header("Cache-Control", "no-cache")
-        .header("Connection", "close")
-        .body(wire)
-        .send()
-        .await?;
-    ensure!(
-        response.status() == 200,
-        "Native shortlink HTTP status {}",
-        response.status().as_u16()
-    );
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await? {
-        ensure!(
-            chunk.len() <= crate::MAX_MESSAGE_BYTES - bytes.len(),
-            "Shortlink receive budget exceeded"
-        );
-        bytes.extend_from_slice(&chunk);
-    }
-    decode_short_reply(&bytes, session, &hello, &extensions)
-}
 fn early_hello_at(ticket: &Ticket, now: u32) -> Result<(Vec<u8>, Vec<u8>)> {
     ensure!(
         ticket.nonce.len() == 12 && !ticket.opaque.is_empty(),
@@ -1841,92 +1529,6 @@ pub(crate) mod tests {
         }
         assert_eq!(decoder.next_packet().unwrap().unwrap().payload, payload);
     }
-    #[cfg(not(target_arch = "wasm32"))]
-    #[test]
-    fn encrypted_idle_timeout_keeps_partial_record_and_packet_bytes() {
-        use std::{net::TcpListener, sync::mpsc, thread};
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let socket = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-        let (mut peer, _) = listener.accept().unwrap();
-        let first = pack_longlink(24, 0, &6u32.to_be_bytes()).unwrap();
-        let second = pack_longlink(1000000006, u32::MAX, &[]).unwrap();
-        let key = vec![1; 16];
-        let iv = vec![2; 12];
-        let r1 = seal(0x17, &first[..10], &key, &iv, 5).unwrap();
-        let r2 = seal(0x17, &[first[10..].to_vec(), second].concat(), &key, &iv, 6).unwrap();
-        let mut corrupt = seal(0x17, &first, &key, &iv, 7).unwrap();
-        *corrupt.last_mut().unwrap() ^= 1;
-        let (sent, observed) = mpsc::channel();
-        let (resume, waiting) = mpsc::channel();
-        let writer = thread::spawn(move || {
-            peer.write_all(&r1[..3]).unwrap();
-            sent.send(()).unwrap();
-            waiting.recv().unwrap();
-            peer.write_all(&r1[3..]).unwrap();
-            peer.write_all(&r2).unwrap();
-            peer.write_all(&corrupt).unwrap();
-        });
-        let short = ShortSession {
-            access_psk: vec![],
-            ticket: Ticket {
-                kind: 1,
-                lifetime: 0,
-                reserved: 0,
-                nonce: vec![],
-                opaque: vec![],
-            },
-        };
-        let mut session = Session {
-            socket,
-            deadline: Instant::now(),
-            received: 0,
-            short: short.clone(),
-            certificate_region: 0,
-            certificate_version: 0,
-            core: SessionCore {
-                receive_budget: 1024,
-                short,
-                certificate_region: 0,
-                certificate_version: 0,
-                traffic: Traffic {
-                    client_key: key.clone(),
-                    server_key: key,
-                    client_iv: iv.clone(),
-                    server_iv: iv,
-                },
-                outgoing: 3,
-                incoming: 5,
-                record_pending: Vec::new(),
-                application_pending: LonglinkDecoder::default(),
-            },
-        };
-        observed.recv().unwrap();
-        assert!(session
-            .poll_application(Duration::from_millis(10))
-            .unwrap()
-            .is_none());
-        assert_eq!(session.core.record_pending.len(), 3);
-        resume.send(()).unwrap();
-        assert_eq!(
-            session
-                .poll_application(Duration::from_secs(1))
-                .unwrap()
-                .unwrap()
-                .command,
-            24
-        );
-        assert_eq!(
-            session
-                .poll_application(Duration::from_secs(1))
-                .unwrap()
-                .unwrap()
-                .sequence,
-            u32::MAX
-        );
-        assert!(session.poll_application(Duration::from_secs(1)).is_err());
-        assert_eq!(session.core.incoming, 7);
-        writer.join().unwrap();
-    }
     #[test]
     fn published_mmtls_vector() {
         let key = hex::decode("29b37affd98238fb0370c564d8fa992e").unwrap();
@@ -2101,8 +1703,6 @@ pub(crate) mod tests {
             certificate_region: 1,
             certificate_version: 5,
             core: SessionCore {
-                #[cfg(not(target_arch = "wasm32"))]
-                receive_budget: 65536,
                 short,
                 certificate_region: 1,
                 certificate_version: 5,
