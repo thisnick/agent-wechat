@@ -1,7 +1,8 @@
-//! Shorter forms of the service's entry points, for this crate's tests only.
-//! Clients reach each operation through its one full form:
-//! `connect_with_protocol`, `offer_with_type`, `attach_media_with_options`,
-//! `start_media_track` and `submit_pcm_at`.
+//! Shorter forms of the service's entry points, and one inspector
+//! (`video_send_track`), for this crate's tests only. Clients reach each
+//! operation through its one full form: `connect_with_protocol`,
+//! `offer_with_type`, `attach_media_with_options`, `start_media_track` and
+//! `submit_pcm_at`.
 use super::*;
 
 impl CallService {
@@ -15,8 +16,8 @@ impl CallService {
         self.connect_with_protocol(account, principal, can_control, CALL_PROTOCOL_VERSION)
             .await
     }
-    /// [`Self::offer_with_type`] for a voice call. Trusted account actors only;
-    /// incoming offers never auto-answer.
+    /// [`Self::offer_with_type`] for a voice call. Incoming offers never
+    /// auto-answer.
     pub(crate) async fn offer(
         self: &Arc<Self>,
         authority: AccountAuthority,

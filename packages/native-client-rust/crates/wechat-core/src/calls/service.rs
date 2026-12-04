@@ -1418,7 +1418,7 @@ impl CallService {
             self.drop_client(s, &id);
         }
     }
-    /// Trusted account actors only; incoming voice or video offers never auto-answer.
+    /// Raise an offer directly, not through a notification; it never auto-answers.
     pub async fn offer_with_type(
         self: &Arc<Self>,
         authority: AccountAuthority,

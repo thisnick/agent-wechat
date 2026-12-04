@@ -43,7 +43,9 @@ impl CallService {
     }
 
     /// Accept a whole variable-size PCM chunk tagged with its sender-clock
-    /// `timestamp_micros` (used when `mediaSync: "shared_clock"` is enabled).
+    /// `timestamp_micros` (used when `mediaSync: "shared_clock"` is enabled),
+    /// or return backpressure without accepting any samples. Framing and
+    /// scheduling belong to this runtime.
     pub async fn submit_pcm_at(
         &self,
         id: &str,

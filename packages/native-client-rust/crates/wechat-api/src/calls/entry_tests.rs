@@ -1,8 +1,6 @@
-//! The call routes reach calls only through `Core::call_service`, the account's
-//! one `CallService`. These tests pin each route's responses to the checks that
-//! run before a call operation: token, scope, daemon shutdown, origin, an unknown
-//! account and an unknown call. They also pass on the code from before the
-//! service's other entry points became crate-private.
+//! These tests pin each call route's responses to the checks that run before a
+//! call operation: token, scope, daemon shutdown, origin, an unknown account and
+//! an unknown call.
 use super::*;
 use crate::router;
 use axum::{body::Body, http::Request};
@@ -422,6 +420,8 @@ async fn media_attach_to_an_unknown_call_or_client_reports_a_call_error() {
     }
     for (client, code) in [
         ("no-such-client", "forbidden"),
+        // Account two's client lives in another account's service, so account
+        // one's service does not know it: this pins that services are separate.
         (clients[1].as_str(), "forbidden"),
         (clients[0].as_str(), "stale"),
     ] {

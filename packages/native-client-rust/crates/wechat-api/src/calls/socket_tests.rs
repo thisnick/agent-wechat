@@ -217,8 +217,8 @@ impl Fixture {
             )
             .unwrap()
     }
-    /// Raise a 30-second incoming voice offer on `account`, as its account
-    /// actor does.
+    /// Raise a 30-second incoming voice offer on `account` directly, without a
+    /// notification, as the simulator's calls fixture does.
     async fn offer(&self, account: &str, call_id: &str, caller: &str) {
         self.core
             .call_service(account)
