@@ -1,7 +1,7 @@
 ---
 title: API 令牌
 description: 为每个客户端创建只包含其所需权限范围的令牌，并在不再需要时撤销。
-sourceHash: "0fd2e50ac0cc"
+sourceHash: "6f021f03f385"
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -27,7 +27,7 @@ Daemon 首次启动时，会在 `dataDir/api-token` 中创建一个所有者令�
    wx tokens revoke TOKEN_ID
    ```
 
-同样的操作也可以通过 HTTP 完成。所有者令牌使用 `POST /v1/access-tokens` 创建令牌，并使用 `DELETE /v1/access-tokens/{id}` 撤销令牌。参见[令牌参考](/reference/http/tokens/)。
+同样的操作也可以通过 HTTP 完成。所有者令牌使用 `POST /v1/tokens` 创建令牌，并使用 `DELETE /v1/tokens/{id}` 撤销令牌。参见[令牌参考](/reference/http/tokens/)。
 
 ## 权限范围 \{#scopes}
 
