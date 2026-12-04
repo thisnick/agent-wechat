@@ -428,7 +428,9 @@ function MediaPlaceholder({
   video: boolean;
 }) {
   const working = !!asset && model.working(asset);
-  const problem = working ? null : itemMediaProblem(asset, loaded);
+  // A video without a thumbnail still opens and plays: show the plain video placeholder.
+  const problem =
+    working || (video && !asset && loaded) ? null : itemMediaProblem(asset, loaded);
   const loading = !loaded || working;
   return (
     <span

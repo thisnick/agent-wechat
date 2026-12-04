@@ -12,13 +12,6 @@ import { canRetrieve } from "./media-variants.ts";
 /** How many items the card lists under its title, as the official clients' card does. */
 export const CARD_LINES = 4;
 
-/** Kinds whose items list attachments on their own route. */
-export const MEDIA_KINDS: ReadonlySet<ChatHistoryItemKind> = new Set([
-  "image",
-  "video",
-  "file",
-]);
-
 /** The name of an item's kind, such as `Image` or `Contact card`. */
 export function itemKindName(kind: ChatHistoryItemKind): string {
   switch (kind) {
