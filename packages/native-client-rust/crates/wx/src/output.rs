@@ -53,7 +53,11 @@ impl Output {
     /// One message. A chat history's items print as a tree with their item IDs instead of as
     /// nested fields.
     pub(crate) fn message(self, value: &Value) -> Result<()> {
-        let Some(history) = value.get("chatHistory").filter(|_| !self.json) else {
+        let Some(tree) = value
+            .get("chatHistory")
+            .filter(|_| !self.json)
+            .and_then(chat_history_tree)
+        else {
             return self.print(value);
         };
         super::outcome::record(value);
@@ -63,7 +67,7 @@ impl Output {
             fields.remove("chatHistory");
             fields.remove("body");
         }
-        print!("{}{}", details(&rest), chat_history_tree(history));
+        print!("{}{tree}", details(&rest));
         Ok(())
     }
 
@@ -167,73 +171,67 @@ fn message_row(message: &Value) -> [String; 4] {
     ]
 }
 
-/// A chat history as indented lines: `[id] sender: summary`, nested items one level deeper.
-pub(crate) fn chat_history_tree(history: &Value) -> String {
+/// A chat history as indented lines: `[id] sender: summary`, nested items one level deeper. None
+/// when the value is not a chat history this build can read, such as one with a newer item kind.
+pub(crate) fn chat_history_tree(history: &Value) -> Option<String> {
+    let history: wechat_core::ChatHistory = serde_json::from_value(history.clone()).ok()?;
     let mut out = String::from("Chat history:");
-    if let Some(title) = history["title"].as_str() {
+    if let Some(title) = &history.title {
         out.push(' ');
         out.push_str(&one_line(title));
     }
     out.push('\n');
-    chat_history_items(&mut out, &history["items"], 1);
-    if history["truncated"] == true {
+    chat_history_items(&mut out, &history.items, 1);
+    if history.truncated {
         out.push_str("  Some items were left out because the history is too large.\n");
     }
-    out
+    Some(out)
 }
 
-fn chat_history_items(out: &mut String, items: &Value, depth: usize) {
-    for item in items.as_array().into_iter().flatten() {
+fn chat_history_items(out: &mut String, items: &[wechat_core::ChatHistoryItem], depth: usize) {
+    use wechat_core::ChatHistoryUnavailable;
+    for item in items {
         let indent = "  ".repeat(depth);
-        let id = one_line(item["id"].as_str().unwrap_or("?"));
-        let sender = item["senderName"]
-            .as_str()
+        let sender = item
+            .sender_name
+            .as_deref()
             .map(|name| format!("{}: ", one_line(name)))
             .unwrap_or_default();
         out.push_str(&format!(
-            "{indent}[{id}] {sender}{}\n",
+            "{indent}[{}] {sender}{}\n",
+            one_line(&item.id),
             chat_history_summary(item)
         ));
-        match item["unavailable"].as_str() {
-            Some("depth_limit") => {
-                out.push_str(&format!("{indent}  (nested too deeply to show)\n"))
+        match (item.unavailable, &item.items) {
+            (Some(ChatHistoryUnavailable::DepthLimit), _) => {
+                out.push_str(&format!("{indent}  (nested too deeply to show)\n"));
             }
-            Some(_) => out.push_str(&format!("{indent}  (nested history unavailable)\n")),
-            None => chat_history_items(out, &item["items"], depth + 1),
+            (Some(ChatHistoryUnavailable::Unreadable), _) => {
+                out.push_str(&format!("{indent}  (nested history unavailable)\n"));
+            }
+            (None, Some(children)) => chat_history_items(out, children, depth + 1),
+            (None, None) => {}
         }
     }
 }
 
-fn chat_history_summary(item: &Value) -> String {
-    let kind = item["kind"].as_str().unwrap_or("other");
-    let label = match kind {
-        "text" | "other" => None,
-        "chat_history" => Some("Chat History"),
-        "contact_card" => Some("Contact Card"),
-        "mini_program" => Some("Mini Program"),
-        "channels_live" => Some("Channels Live"),
-        other => Some(other),
-    }
-    .map(|label| {
-        let mut chars = label.chars();
-        let first = chars.next().map(|c| c.to_uppercase().collect::<String>());
-        format!("[{}{}]", first.unwrap_or_default(), chars.as_str())
-    });
-    let mut parts: Vec<String> = label.iter().cloned().collect();
-    if let Some(value) = item["title"].as_str().or_else(|| item["text"].as_str()) {
+fn chat_history_summary(item: &wechat_core::ChatHistoryItem) -> String {
+    let label = item.kind.label();
+    let mut parts: Vec<String> = label.iter().map(|label| (*label).to_owned()).collect();
+    if let Some(value) = item.title.as_deref().or(item.text.as_deref()) {
         // Senders often write a placeholder such as `[Sticker]` as the text; the label says it.
         let placeholder = value.starts_with('[') && value.ends_with(']');
         if label.is_none() || !placeholder {
             parts.push(one_line(value));
         }
     }
-    if let Some(bytes) = item["advertisedByteLength"].as_u64() {
+    if let Some(bytes) = item.advertised_byte_length {
         parts.push(format_size(bytes));
     }
-    if let Some(seconds) = item["durationSeconds"].as_u64() {
+    if let Some(seconds) = item.duration_seconds {
         parts.push(format!("{seconds} s"));
     }
-    if let Some(url) = item["url"].as_str() {
+    if let Some(url) = &item.url {
         parts.push(one_line(url));
     }
     if parts.is_empty() {
@@ -420,8 +418,11 @@ mod tests {
             {"id":"6","kind":"sticker","text":"[Sticker]"},
             {"id":"7","kind":"contact_card"}]});
         assert_eq!(
-            chat_history_tree(&history),
+            chat_history_tree(&history).unwrap(),
             "Chat history: Team chat\n  [0] Alice: see\\nthese\n  [1] Alice: [Image] 2.0 KiB\n  [2] [File] q3.pdf 30.0 MiB\n  [3] Bob: [Chat History] Inner\n    [3_0] Carol: [Video] 12 s\n  [4] [Chat History]\n    (nested too deeply to show)\n  [5] [File] 1.0 MiB\n  [6] [Sticker]\n  [7] [Contact Card]\n  Some items were left out because the history is too large.\n"
         );
+        // A kind this build does not know falls back to the generic printout.
+        let newer = serde_json::json!({"truncated":false,"items":[{"id":"0","kind":"hologram"}]});
+        assert!(chat_history_tree(&newer).is_none());
     }
 }

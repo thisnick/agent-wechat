@@ -86,28 +86,13 @@ impl Lines {
 
 /// One line of text for an item: its title or text, or a label for its kind.
 fn item_body(item: &ChatHistoryItem) -> String {
-    let label = match item.kind {
-        ChatHistoryItemKind::ChatHistory => {
-            return match item.title.as_ref().or(item.text.as_ref()) {
-                Some(title) => format!("[Chat History] {title}"),
-                None => "[Chat History]".into(),
-            };
-        }
-        ChatHistoryItemKind::Image => "[Image]",
-        ChatHistoryItemKind::Voice => "[Voice]",
-        ChatHistoryItemKind::Video => "[Video]",
-        ChatHistoryItemKind::Link => "[Link]",
-        ChatHistoryItemKind::Location => "[Location]",
-        ChatHistoryItemKind::Music => "[Music]",
-        ChatHistoryItemKind::File => "[File]",
-        ChatHistoryItemKind::ContactCard => "[Contact Card]",
-        ChatHistoryItemKind::MiniProgram => "[Mini Program]",
-        ChatHistoryItemKind::Note => "[Note]",
-        ChatHistoryItemKind::Channels => "[Channels]",
-        ChatHistoryItemKind::ChannelsLive => "[Channels Live]",
-        ChatHistoryItemKind::Sticker => "[Sticker]",
-        ChatHistoryItemKind::Text | ChatHistoryItemKind::Other => "[media]",
-    };
+    if item.kind == ChatHistoryItemKind::ChatHistory {
+        return match item.title.as_ref().or(item.text.as_ref()) {
+            Some(title) => format!("[Chat History] {title}"),
+            None => "[Chat History]".into(),
+        };
+    }
+    let label = item.kind.label().unwrap_or("[media]");
     match (item.kind, &item.title, &item.text) {
         // A file's title is its name; without the label an agent cannot tell it is a file.
         (ChatHistoryItemKind::File, Some(name), _) => format!("{label} {name}"),

@@ -147,6 +147,28 @@ pub enum ChatHistoryItemKind {
 }
 
 impl ChatHistoryItemKind {
+    /// The bracketed label for an item of this kind, such as `[Image]`. None for text and other
+    /// items, which have no label of their own.
+    pub fn label(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Text | Self::Other => return None,
+            Self::Image => "[Image]",
+            Self::Voice => "[Voice]",
+            Self::Video => "[Video]",
+            Self::Link => "[Link]",
+            Self::Location => "[Location]",
+            Self::Music => "[Music]",
+            Self::File => "[File]",
+            Self::ContactCard => "[Contact Card]",
+            Self::ChatHistory => "[Chat History]",
+            Self::MiniProgram => "[Mini Program]",
+            Self::Note => "[Note]",
+            Self::Channels => "[Channels]",
+            Self::ChannelsLive => "[Channels Live]",
+            Self::Sticker => "[Sticker]",
+        })
+    }
+
     fn from_data_type(data_type: Option<u32>) -> Self {
         match data_type {
             Some(1) => Self::Text,
