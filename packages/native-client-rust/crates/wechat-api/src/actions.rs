@@ -289,30 +289,20 @@ async fn cancel_send(
     };
     Ok(Json(result.map_err(anyhow::Error::from)?))
 }
-async fn exact(
-    app: App,
-    c: Claims,
-    a: String,
-    id: String,
-    kind: &'static str,
-) -> ApiResult<Json<Value>> {
-    c.require(Some(&a), "read")?;
-    let value = app
-        .core
-        .read(&a.clone(), move |core| core.catalog_item(&a, kind, &id))
-        .await
-        .map_err(ApiError::from)?;
-    match kind {
-        "threads" => checked::<contracts::NativeThread>(value),
-        _ => Err(ApiError(StatusCode::BAD_REQUEST, "invalid_request")),
-    }
-}
 async fn thread(
     State(app): State<App>,
     Extension(c): Extension<Claims>,
     Path((a, id)): Path<(String, String)>,
 ) -> ApiResult<Json<Value>> {
-    exact(app, c, a, id, "threads").await
+    c.require(Some(&a), "read")?;
+    let value = app
+        .core
+        .read(&a.clone(), move |core| {
+            core.catalog_item(&a, "threads", &id)
+        })
+        .await
+        .map_err(ApiError::from)?;
+    checked::<contracts::NativeThread>(value)
 }
 async fn contact(
     State(app): State<App>,
