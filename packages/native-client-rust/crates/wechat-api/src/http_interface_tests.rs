@@ -64,7 +64,7 @@ payloads! {
     "PageQuery" => crate::PageQuery,
     "QrQuery" => crate::QrQuery,
     "MediaQuery" => crate::MediaQuery,
-    "RoomQuery" => crate::RoomQuery,
+    "RoomQuery" => crate::groups::RoomQuery,
     "EventQuery" => crate::EventQuery,
     "SendKeyQuery" => crate::actions::SendKeyQuery,
     "ForwardKeyQuery" => crate::forwards::ForwardKeyQuery,

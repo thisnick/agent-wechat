@@ -22,22 +22,15 @@ pub(super) fn routes() -> Router<App> {
         .api_route("/v1/accounts/{a}/sends/{id}/cancel", post(cancel_send))
         .api_route("/v1/accounts/{a}/threads/{id}", get(thread))
         .api_route("/v1/accounts/{a}/contacts/{id}", get(contact))
-        .api_route("/v1/accounts/{a}/groups/{id}", get(group))
         .api_route(
             "/v1/accounts/{a}/contacts/{id}/refresh",
             post(refresh_contact),
-        )
-        .api_route("/v1/accounts/{a}/groups/{id}/refresh", post(refresh_group))
-        .api_route(
-            "/v1/accounts/{a}/groups/{id}/members/refresh",
-            post(refresh_members),
         )
         .api_route(
             "/v1/accounts/{a}/avatars/{id}/refresh",
             post(refresh_avatar),
         )
         .api_route("/v1/accounts/{a}/contact-sync", post(sync_contacts))
-        .api_route("/v1/accounts/{a}/group-sync", post(sync_groups))
         .merge(downloads::routes())
 }
 async fn recall_message(
@@ -306,19 +299,12 @@ async fn exact(
     c.require(Some(&a), "read")?;
     let value = app
         .core
-        .read(&a.clone(), move |core| {
-            if kind == "groups" {
-                core.group_info(&a, &id)
-            } else {
-                core.catalog_item(&a, kind, &id)
-            }
-        })
+        .read(&a.clone(), move |core| core.catalog_item(&a, kind, &id))
         .await
         .map_err(ApiError::from)?;
     match kind {
         "threads" => checked::<contracts::NativeThread>(value),
         "contacts" => checked::<contracts::NativeContact>(value),
-        "groups" => checked::<contracts::NativeGroup>(value),
         _ => Err(ApiError(StatusCode::BAD_REQUEST, "invalid_request")),
     }
 }
@@ -336,13 +322,6 @@ async fn contact(
 ) -> ApiResult<Json<Value>> {
     exact(app, c, a, id, "contacts").await
 }
-async fn group(
-    State(app): State<App>,
-    Extension(c): Extension<Claims>,
-    Path((a, id)): Path<(String, String)>,
-) -> ApiResult<Json<Value>> {
-    exact(app, c, a, id, "groups").await
-}
 fn metadata(
     app: App,
     c: Claims,
@@ -350,12 +329,13 @@ fn metadata(
     action: wechat_core::MetadataAction,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     c.require(Some(&a), "read")?;
+    started(app.core.start_metadata(&a, action)?)
+}
+/// The 202 response of a started metadata operation.
+pub(crate) fn started(op: wechat_store::Operation) -> ApiResult<(StatusCode, Json<Value>)> {
     Ok((
         StatusCode::ACCEPTED,
-        Json(
-            serde_json::to_value(app.core.start_metadata(&a, action)?)
-                .map_err(anyhow::Error::from)?,
-        ),
+        Json(serde_json::to_value(op).map_err(anyhow::Error::from)?),
     ))
 }
 async fn refresh_contact(
@@ -368,33 +348,6 @@ async fn refresh_contact(
         c,
         a,
         wechat_core::MetadataAction::Contact { contact_id: id },
-    )
-}
-async fn refresh_group(
-    State(app): State<App>,
-    Extension(c): Extension<Claims>,
-    Path((a, id)): Path<(String, String)>,
-) -> ApiResult<(StatusCode, Json<Value>)> {
-    metadata(
-        app,
-        c,
-        a,
-        wechat_core::MetadataAction::Group { group_id: id },
-    )
-}
-async fn refresh_members(
-    State(app): State<App>,
-    Extension(c): Extension<Claims>,
-    Path((a, id)): Path<(String, String)>,
-) -> ApiResult<(StatusCode, Json<Value>)> {
-    metadata(
-        app,
-        c,
-        a,
-        wechat_core::MetadataAction::Members {
-            group_id: id,
-            version: 0,
-        },
     )
 }
 /// Optional group context for an OpenIM member's avatar lookup.
@@ -469,18 +422,6 @@ async fn sync_contacts(
         c,
         a,
         wechat_core::MetadataAction::ContactSync { max_pages: 10 },
-    )
-}
-async fn sync_groups(
-    State(app): State<App>,
-    Extension(c): Extension<Claims>,
-    Path(a): Path<String>,
-) -> ApiResult<(StatusCode, Json<Value>)> {
-    metadata(
-        app,
-        c,
-        a,
-        wechat_core::MetadataAction::GroupSync { max_pages: 10 },
     )
 }
 

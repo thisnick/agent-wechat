@@ -211,7 +211,8 @@ impl Core {
             json!({"items":items,"nextCursor":page.next_cursor,"sourceGeneration":page.source_generation,"coverage":page.coverage}),
         )
     }
-    pub fn groups(&self, account: &str, q: &ListQuery) -> Result<Value> {
+    #[cfg(test)]
+    pub(crate) fn profile_groups(&self, account: &str, q: &ListQuery) -> Result<Value> {
         let reader = self.profile_reader_owned(account)?;
         let page = reader.groups(q)?;
         let mut items:Vec<_>=page.items.into_iter().map(|g|json!({"id":g.username,"roomId":g.username,"displayName":g.label,"ownerId":g.owner,"announcement":g.announcement})).collect();
@@ -220,7 +221,8 @@ impl Core {
             json!({"items":items,"nextCursor":page.next_cursor,"sourceGeneration":page.source_generation,"coverage":page.coverage}),
         )
     }
-    pub fn group_members(&self, account: &str, room: &str, q: &ListQuery) -> Result<Value> {
+    #[cfg(test)]
+    pub(crate) fn group_members(&self, account: &str, room: &str, q: &ListQuery) -> Result<Value> {
         let reader = self.profile_reader_owned(account)?;
         let page = reader.group_members(room, q)?;
         let mut items:Vec<_>=page.items.into_iter().map(|m|json!({"id":m.username,"username":m.username,"displayName":m.label,"roomDisplayName":m.room_display_name,"nickname":m.contact.nickname,"alias":m.contact.alias,"mentionName":crate::mention_send::mention_name(&m)})).collect();

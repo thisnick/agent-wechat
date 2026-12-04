@@ -135,7 +135,7 @@ fn encrypted_catalog_and_library_reads_expose_the_same_classification_without_wr
     );
     assert_eq!(
         groups,
-        classifications(&core.groups("one", &list_query).unwrap())
+        classifications(&core.profile_groups("one", &list_query).unwrap())
     );
     assert_eq!(
         members,
