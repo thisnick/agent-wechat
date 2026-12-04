@@ -30,6 +30,8 @@ on:
       - 'scripts/revyl/**'
       - 'scripts/release/**'
       - 'scripts/smoke/media-assertions*.mjs'
+      # The code-size job measures every script.
+      - 'scripts/**'
       - '.github/workflows/rust-crates.yml'
       - '.changeset/**'
 
@@ -175,6 +177,18 @@ jobs:
           node --test scripts/i18n/*.test.mjs
           pnpm i18n check
 
+  # Runs on every change this workflow sees: any source file can break a limit.
+  code-size:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - name: Check file sizes and long lines
+        run: node scripts/ci/code-size.mjs
+
   helpers:
     needs: changes
     if: needs.changes.outputs.helpers == 'true'
@@ -193,7 +207,7 @@ jobs:
           python3 scripts/ci/apt-reuse.test.py
           python3 scripts/ci/build.test.py
           python3 scripts/release/build.test.py
-          node --test scripts/ci/artifact.test.mjs scripts/ci/wait-artifact.test.mjs scripts/ci/claude-review-comment.test.mjs scripts/ci/ui-videos-comment.test.mjs scripts/ci/prune-refs.test.mjs scripts/ci/ui-baseline.test.mjs scripts/ci/visual-review.test.mjs scripts/ci/visual-approval.test.mjs scripts/boat/run.test.mjs scripts/revyl/run.test.mjs scripts/smoke/media-assertions.test.mjs scripts/release/preflight.test.mjs scripts/release/merge.test.mjs
+          node --test scripts/ci/artifact.test.mjs scripts/ci/wait-artifact.test.mjs scripts/ci/claude-review-comment.test.mjs scripts/ci/ui-videos-comment.test.mjs scripts/ci/prune-refs.test.mjs scripts/ci/ui-baseline.test.mjs scripts/ci/visual-review.test.mjs scripts/ci/visual-approval.test.mjs scripts/ci/code-size.test.mjs scripts/boat/run.test.mjs scripts/revyl/run.test.mjs scripts/smoke/media-assertions.test.mjs scripts/release/preflight.test.mjs scripts/release/merge.test.mjs
           node --test scripts/release/image.test.mjs
 
   docs:

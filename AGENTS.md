@@ -37,7 +37,7 @@ Native routes/contracts live in `packages/native-client-rust/crates/wechat-api/`
 
 These rules apply to new and changed code. Existing code that breaks them is being reduced; don't add more.
 
-- **Size.** Don't add new behavior to a function that is already over about 150 lines, a UI component over about 400, or a file over about 800 lines of non-test code. Extract a handler, hook or module first, then add to that. A narrow bug fix may change such code in place. Put a test module over about 500 lines in its own file (`foo/tests.rs` or `foo_tests.rs`, whichever the crate already uses).
+- **Size.** Don't add new behavior to a function that is already over about 150 lines, a UI component over about 400, or a file over about 800 lines of non-test code. Extract a handler, hook or module first, then add to that. A narrow bug fix may change such code in place. `pnpm code-size` enforces part of this in CI: a file may not pass 1,500 lines, and a file already over that may not grow. After splitting a file, run `pnpm code-size --update` and commit `scripts/ci/code-size.baseline.json`. Put a test module over about 500 lines in its own file (`foo/tests.rs` or `foo_tests.rs`, whichever the crate already uses).
 - **Errors.** Don't branch on an error's text (`to_string() ==`, `.contains(...)`), and don't add substring rules to the HTTP error mapping in `wechat-api`. Give the error a type and match on that.
 - **States and kinds.** A state, status, job kind or command name that code compares is an enum with a serde name, not a string literal. Don't compare bare WeChat message type or app subtype numbers such as `type === 49`: import a named constant or predicate, and if none exists yet, add it to `packages/shared` (TypeScript) or beside the type's Rust definition.
 - **Payloads.** Read daemon and host payloads through the contract types (`wechat-api` structs, `packages/shared/src/native.generated.ts`, the OpenClaw SDK types), not by indexing `serde_json::Value` or casting to `any`. Type test fakes against the same types, so a contract change fails the test build.
@@ -48,7 +48,7 @@ These rules apply to new and changed code. Existing code that breaks them is bei
 - **Parser tests.** A test for code that parses network or profile bytes needs at least one expected byte string that our own encoder did not produce. Say where it comes from without including private evidence.
 - **Moving tests.** `native-portable.yml` skips some tests by module path (`--skip retention::tests::` and others). When you move or rename a test module, update those filters in the same change.
 - **Data tables.** Generate large lookup tables or store them as binary data, with a test for any invariant the lookup relies on, such as sort order.
-- **Formatting.** Keep Rust lines within what `rustfmt` can format: don't write a statement, SQL string or closure chain as one line of several hundred characters. Name the columns in every `INSERT`.
+- **Formatting.** Keep Rust lines within what `rustfmt` can format: don't write a statement, SQL string or closure chain as one line of several hundred characters. `pnpm code-size` fails on a new line over 200 columns, not counting single-line string literals and trailing `//` comments. Lines inside a multi-line literal or a block comment count as code. The check cannot see a long single-line SQL string, so wrap those yourself. Name the columns in every `INSERT`.
 - **Blocking work.** In new or changed `wechat-api` handlers, run blocking store calls through the `work()` wrapper in `lib.rs`. Read an environment variable once at start-up, not inside a per-packet or per-message loop.
 - **Scratch files.** Keep local captures, exports and experiments under `work/` at the repository root, which Git ignores. Don't leave them elsewhere in the checkout.
 
@@ -186,6 +186,7 @@ cargo +1.93.1 clippy --workspace --all-targets --locked --manifest-path packages
 cargo +1.93.1 test --workspace --locked --manifest-path packages/native-client-rust/Cargo.toml
 bash scripts/generate-types.sh --check
 pnpm interfaces --check
+pnpm code-size
 ```
 
 Use `pnpm generate-types` after changing exported Rust types. CI runs tests and builds independently on native x64/ARM64 Linux workers. Prefer CI or an already configured remote builder for release/image builds; do not require local cross-compilers. Build images with `pnpm build:image:amd64` or `pnpm build:image:arm64` on a suitable worker. Builds never authorize deployment. For end-to-end changes, test the built image and CLI against an isolated container in addition to unit tests. The public CLI entry point is `wx`; `pnpm cli` runs the local build. To offload builds or tests to a Boat sandbox, see `scripts/boat/boat.md`. To check something on a real macOS desktop without a Mac, see `scripts/revyl/revyl.md`.
