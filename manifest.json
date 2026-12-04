@@ -1,0 +1,30 @@
+[
+  {
+    "name": "download-messages",
+    "description": "Select mixed messages (text, photo, video and voice note), inspect the download preview with Original files enabled and automatic fallback, and download the ZIP bundle.",
+    "viewport": "desktop",
+    "seconds": 21.2,
+    "chapters": [
+      {
+        "title": "Select messages",
+        "at": 0.718
+      },
+      {
+        "title": "Preview download",
+        "at": 9.27
+      },
+      {
+        "title": "Download ZIP",
+        "at": 16.532
+      }
+    ],
+    "width": 720,
+    "files": {
+      "preview": "download-messages.gif",
+      "mp4": "download-messages.mp4",
+      "frames": "download-messages-frames.png"
+    },
+    "commit": "e0d86ca4d3e35c2bc7df8e91501c639160cf6ae0",
+    "run": "https://github.com/thisnick/agent-wechat/actions/runs/47299903958"
+  }
+]
