@@ -24,7 +24,7 @@ fn validate_download_content_path(path: &str) -> Result<(), &'static str> {
     }
     let parts: Vec<&str> = path.split('/').collect();
     if parts.len() != 7
-        || parts[0] != ""
+        || !parts[0].is_empty()
         || parts[1] != "v1"
         || parts[2] != "accounts"
         || parts[3].is_empty()
