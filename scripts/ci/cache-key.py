@@ -8,6 +8,28 @@ from pathlib import Path
 import tomllib
 
 
+def _strip_path_dependency_versions(manifest: dict) -> None:
+    tables = [
+        manifest.get("dependencies"),
+        manifest.get("dev-dependencies"),
+        manifest.get("build-dependencies"),
+        manifest.get("workspace", {}).get("dependencies"),
+    ]
+    for target in manifest.get("target", {}).values():
+        if isinstance(target, dict):
+            tables.extend([
+                target.get("dependencies"),
+                target.get("dev-dependencies"),
+                target.get("build-dependencies"),
+            ])
+    for table in tables:
+        if not isinstance(table, dict):
+            continue
+        for dep in table.values():
+            if isinstance(dep, dict) and "path" in dep:
+                dep.pop("version", None)
+
+
 def cache_digest(root: Path, scope: str) -> str:
     inputs = {"schema": 1, "scope": scope}
 
@@ -22,6 +44,7 @@ def cache_digest(root: Path, scope: str) -> str:
             # Package releases do not change compiled third-party dependencies.
             manifest.get("package", {}).pop("version", None)
             manifest.get("workspace", {}).get("package", {}).pop("version", None)
+            _strip_path_dependency_versions(manifest)
             include(path, manifest)
         lock = tomllib.loads((workspace / "Cargo.lock").read_text(encoding="utf-8"))
         lock["package"] = [package for package in lock["package"]

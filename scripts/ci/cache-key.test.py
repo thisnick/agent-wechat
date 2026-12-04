@@ -55,6 +55,29 @@ serde.workspace = true
             path.write_text(path.read_text().replace("1.0.0-beta.8", "1.0.0-beta.9"))
         self.assertEqual(before, cache_digest(self.root, "rust"))
 
+    def test_path_dependency_release_version_bump_reuses_rust_dependencies(self):
+        self.manifest.write_text(
+            self.manifest.read_text()
+            + 'shared = { path = "crates/shared", version = "=1.0.0-beta.8" }\n'
+        )
+        member = self.write("packages/native-client-rust/crates/wx/Cargo.toml", '''
+[package]
+name = "wx"
+version = "1.0.0-beta.8"
+[dependencies]
+serde.workspace = true
+wechat-media = { path = "../wechat-media", version = "=1.0.0-beta.8" }
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+wechat-platform = { path = "../wechat-platform", version = "=1.0.0-beta.8" }
+''')
+        before = cache_digest(self.root, "rust")
+        for path in [self.manifest, self.lock, member]:
+            path.write_text(path.read_text().replace("1.0.0-beta.8", "1.0.0-beta.9"))
+        self.assertEqual(before, cache_digest(self.root, "rust"))
+        # External (non-path) dependency version changes still invalidate the cache.
+        self.manifest.write_text(self.manifest.read_text().replace('serde = "1"', 'serde = "2"'))
+        self.assertNotEqual(before, cache_digest(self.root, "rust"))
+
     def test_locked_dependency_upgrade_invalidates_rust_cache(self):
         before = cache_digest(self.root, "rust")
         self.lock.write_text(self.lock.read_text().replace('version = "1.0.0"', 'version = "1.0.1"'))

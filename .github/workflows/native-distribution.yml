@@ -48,12 +48,6 @@ on:
       - '.github/actions/apt-install/**'
       - '.github/actions/rust-cache/**'
       - 'scripts/ci/apt-reuse.py'
-      - 'package.json'
-      - 'packages/*/package.json'
-      - 'pnpm-lock.yaml'
-      - 'pnpm-workspace.yaml'
-      - '.npmrc'
-      - '.node-version'
   schedule:
     - cron: '41 10 * * 0'
 permissions:
