@@ -36,6 +36,8 @@ pub const MAX_VIDEO_DOWNLOAD_BYTES: usize = wechat_media::MAX_FILE_BYTES;
 /// A video advertised at or below the ordinary transfer threshold is fetched
 /// before its length is compared, so its reply keeps the earlier 50 MiB bound.
 const MAX_SMALL_VIDEO_REPLY_BYTES: usize = 50 * 1024 * 1024;
+#[path = "download_routes.rs"]
+mod download_routes;
 #[path = "large_cdn_config.rs"]
 mod large_cdn_config;
 #[path = "large_file.rs"]
@@ -1262,36 +1264,6 @@ impl CdnClient {
             sink,
         )
         .await
-    }
-    /// Asynchronously download a storage object, as the official client does
-    /// for sticker pack archives: `POST /downloadstorage` with the storage
-    /// request fields
-    /// (`apptype` 10, `isstorevideo` 0, `nocheckaeskey` 1, `enablehit` 1,
-    /// `existancecheck` 0 and `filekey`). `file_key` is the caller's task ID
-    /// for the object; it correlates requests and is not a credential. Only
-    /// whole-file descriptors are accepted; the downloaded bytes get the same
-    /// size and integrity checks as an ordinary file download.
-    pub async fn download_storage_with_progress_async(
-        &self,
-        descriptor: &MediaDescriptor,
-        file_key: &str,
-        http: &dyn HttpTransport,
-        clock: &dyn Clock,
-        progress: impl FnMut(u64, Option<u64>) -> Result<()>,
-    ) -> Result<DownloadedMedia> {
-        let mut session = self.async_session(http, clock);
-        let mut bytes = vec![];
-        let receipt = self
-            .download_on_route_async(
-                descriptor,
-                DownloadRoute::Storage(file_key),
-                clock,
-                progress,
-                &mut session,
-                &mut bytes,
-            )
-            .await?;
-        Ok(DownloadedMedia::from_receipt(receipt, bytes))
     }
     /// Asynchronously download an incoming voice note over CDN (`POST /download`
     /// with `filetype = 15`), bounded to [`MAX_VOICE_CDN_BYTES`] (16 MiB) and
@@ -3031,7 +3003,7 @@ fn video_upload_chunk_fields(
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn client() -> CdnClient {
+    pub(super) fn client() -> CdnClient {
         CdnClient::new(
             CdnConfig {
                 version: 1,
@@ -3168,7 +3140,7 @@ mod tests {
         };
         (descriptor, raw, ciphertext)
     }
-    fn download_reply(
+    pub(super) fn download_reply(
         fields: &CdnFields,
         descriptor: &MediaDescriptor,
         ciphertext: &[u8],

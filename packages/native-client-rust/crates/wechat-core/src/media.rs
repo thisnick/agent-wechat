@@ -23,7 +23,10 @@ use wechat_store::{MediaAssetRecord, MediaJobRecord, OwnedMediaSource};
 mod automatic;
 #[path = "media_plain.rs"]
 mod plain;
+#[path = "media_readback.rs"]
+mod readback;
 use plain::{OwnedPayload, Payload, PlainFile};
+use readback::{read_back_uploaded_file, Readback};
 #[path = "media_content.rs"]
 mod content;
 pub(crate) use content::VerifiedContent;
@@ -4123,7 +4126,6 @@ impl Core {
             // This protected mode branches before every material, reservation
             // and upload path. Authenticate the source before any network I/O.
             let source_md5 = source_file.md5.clone();
-            drop(source_file);
             return self.perform_reused_file_send(
                 account,
                 id,
@@ -4142,17 +4144,13 @@ impl Core {
                     self.save_state(account, state)?;
                     let cdn = self.native_media_transport(conf)?;
                     let fence = self.media_authorization_fence(account)?;
-                    // Readback only needs the digest, so nothing is kept.
-                    let downloaded = cdn_transfer(permit, self, account, || {
-                        crate::upstream::media::MediaTransport::download_to(
-                            &cdn,
-                            &uploaded.descriptor,
-                            &|n, t| self.progress_media(account, id, n, t),
-                            &mut std::io::sink(),
-                        )
+                    let readback = cdn_transfer(permit, self, account, || {
+                        read_back_uploaded_file(&cdn, uploaded, &source_file, &|n, t| {
+                            self.progress_media(account, id, n, t)
+                        })
                     })?;
                     *state = self.resume_media_state(account, id, &fence)?;
-                    Ok(downloaded.sha256)
+                    Ok(readback)
                 },
                 |plan, state| {
                     self.native_request(account, state, async |request| {
@@ -4529,7 +4527,6 @@ impl Core {
             }
             _ => bail!("unsupported_media_send"),
         }
-        drop(source_file);
         self.phase_media(account, id, "readback")?;
         if modern_file {
             let uploaded = plan
@@ -4544,21 +4541,24 @@ impl Core {
             self.save_state(account, &state)?;
         }
         let mut verified = vec![];
+        let mut first_range_only = false;
         if let Some(u) = &plan.uploaded_file {
             let fence = permit
                 .is_some()
                 .then(|| self.media_authorization_fence(account))
                 .transpose()?;
-            // Readback only needs the digest, so nothing is kept.
-            let downloaded = cdn_transfer(permit.as_deref_mut(), self, account, || {
-                cdn.download_to(&u.descriptor, &callback, &mut std::io::sink())
+            let readback = cdn_transfer(permit.as_deref_mut(), self, account, || {
+                read_back_uploaded_file(&*cdn, u, &source_file, &callback)
             })?;
             if let Some(fence) = fence {
                 state = self.resume_media_state(account, id, &fence)?;
             }
-            ensure!(downloaded.sha256 == u.sha256, "media_integrity_failed");
-            verified.push(downloaded.sha256);
+            match readback {
+                Readback::Whole(sha256) => verified.push(sha256),
+                Readback::FirstRange => first_range_only = true,
+            }
         }
+        drop(source_file);
         if let Some(receipt) = &plan.uploaded_image {
             for variant in receipt.variants_for_verification() {
                 let downloaded = cdn.download(&variant.descriptor, &callback)?;
@@ -4600,6 +4600,9 @@ impl Core {
         let mut row = self.store.media_job(account, id)?;
         row.data["result"]["uploadReadbackVerified"] = true.into();
         row.data["result"]["verifiedSha256"] = verified.into();
+        if first_range_only {
+            row.data["result"]["uploadReadbackScope"] = "first_range".into();
+        }
         self.store.save_media_job(account, &row)?;
         self.phase_media(account, id, "submitting")?;
         let body = match plan.request.kind {
@@ -4628,57 +4631,6 @@ impl Core {
             },
         );
         match result {
-            Ok(receipt) => {
-                self.finish_media_send(account, id, receipt)?;
-                self.save_state(account, &state)
-            }
-            Err(error) => {
-                let _ = self.save_state(account, &state);
-                Err(error)
-            }
-        }
-    }
-    /// A completed upload can only pass through readback and its first final
-    /// submission. This path has no reservation or upload transport callbacks.
-    fn perform_reused_file_send(
-        &self,
-        account: &str,
-        id: &str,
-        plan: &SendPlan,
-        source: (&OwnedMediaSource, &str),
-        readback: impl FnOnce(&UploadedMedia, &mut wechat_protocol::AccountState) -> Result<String>,
-        submit: impl FnOnce(
-            &SendPlan,
-            &mut wechat_protocol::AccountState,
-        ) -> Result<wechat_protocol::media_send::MediaSendResult>,
-    ) -> Result<()> {
-        let row = self.active_media_job(account, id)?;
-        ensure!(
-            row.kind == "send"
-                && row.state == "running"
-                && row.phase == "readback"
-                && row.attempts <= 3
-                && no_final_media_submission(&row),
-            "completed_upload_retry_not_admitted"
-        );
-        validate_completed_upload_plan(plan, source.0, Some(source.1))?;
-        let mode = plan
-            .reuse_completed_upload
-            .as_ref()
-            .context("completed_upload_retry_not_admitted")?;
-        let mut state = self.resume_media_state(account, id, &mode.authorization)?;
-        let uploaded = plan.uploaded_file.as_ref().unwrap();
-        let verified = readback(uploaded, &mut state)?;
-        ensure!(verified == uploaded.sha256, "media_integrity_failed");
-        // Re-read current accepted cookies and check cancellation/logout before
-        // crossing the journalled first business-submission boundary.
-        state = self.resume_media_state(account, id, &mode.authorization)?;
-        let mut row = self.store.media_job(account, id)?;
-        row.data["result"]["uploadReadbackVerified"] = true.into();
-        row.data["result"]["verifiedSha256"] = json!([verified]);
-        self.store.save_media_job(account, &row)?;
-        self.phase_media(account, id, "submitting")?;
-        match submit(plan, &mut state) {
             Ok(receipt) => {
                 self.finish_media_send(account, id, receipt)?;
                 self.save_state(account, &state)
@@ -6181,7 +6133,7 @@ mod tests {
                 (&source, &md5),
                 |_, _| {
                     readbacks.set(readbacks.get() + 1);
-                    Ok(source.sha256.clone())
+                    Ok(Readback::Whole(source.sha256.clone()))
                 },
                 |_, _| {
                     submissions.set(submissions.get() + 1);
@@ -6201,7 +6153,7 @@ mod tests {
     fn completed_upload_worker_requires_full_strict_readback_before_first_submission() {
         use std::cell::Cell;
         for case in [
-            "verified", "cookie", "unknown", "checksum", "cancel", "keys",
+            "verified", "range", "cookie", "unknown", "checksum", "cancel", "keys",
         ] {
             let (_dir, core) = test_core();
             let (_plan, source) = completed_retry_fixture(&core, "retry");
@@ -6224,7 +6176,7 @@ mod tests {
                         ));
                     }
                     if case == "checksum" {
-                        return Ok("f".repeat(64));
+                        return Ok(Readback::Whole("f".repeat(64)));
                     }
                     if case == "cookie" {
                         let mut state = core.account_state("one").unwrap();
@@ -6239,7 +6191,10 @@ mod tests {
                         state.request_key[0] ^= 1;
                         core.save_state("one", &state).unwrap();
                     }
-                    Ok(uploaded.sha256.clone())
+                    if case == "range" {
+                        return Ok(Readback::FirstRange);
+                    }
+                    Ok(Readback::Whole(uploaded.sha256.clone()))
                 },
                 |submitted, state| {
                     if case == "cookie" {
@@ -6250,6 +6205,17 @@ mod tests {
                     let row = core.store.media_job("one", "retry").unwrap();
                     assert_eq!(row.phase, "submitting");
                     assert_eq!(row.data["result"]["uploadReadbackVerified"], true);
+                    // A first-range check claims no whole-object digest.
+                    let (digests, scope) = if case == "range" {
+                        (json!([]), json!("first_range"))
+                    } else {
+                        (
+                            json!([submitted.uploaded_file.as_ref().unwrap().sha256]),
+                            json!(null),
+                        )
+                    };
+                    assert_eq!(row.data["result"]["verifiedSha256"], digests);
+                    assert_eq!(row.data["result"]["uploadReadbackScope"], scope);
                     Ok(wechat_protocol::media_send::MediaSendResult {
                         status: wechat_protocol::media_send::SendStatus::Rejected,
                         service_code: -1,
@@ -6261,12 +6227,12 @@ mod tests {
             assert_eq!(readbacks.get(), 1, "{case}");
             assert_eq!(
                 submissions.get(),
-                u32::from(matches!(case, "verified" | "cookie")),
+                u32::from(matches!(case, "verified" | "range" | "cookie")),
                 "{case}"
             );
             assert_eq!(
                 outcome.is_ok(),
-                matches!(case, "verified" | "cookie"),
+                matches!(case, "verified" | "range" | "cookie"),
                 "{case}"
             );
             let saved = saved_plan(&core, "retry");
@@ -6316,7 +6282,7 @@ mod tests {
             short_host: "short.weixin.qq.com".into(),
         }
     }
-    fn completed_test_upload() -> UploadedMedia {
+    pub(super) fn completed_test_upload() -> UploadedMedia {
         UploadedMedia {
             descriptor: MediaDescriptor {
                 file_id: "owned-complete-object".into(),
