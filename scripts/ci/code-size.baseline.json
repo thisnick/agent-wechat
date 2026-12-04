@@ -32,7 +32,7 @@
     "longLines": 1
   },
   "packages/native-client-rust/crates/wechat-api/src/lib.rs": {
-    "lines": 2960,
+    "lines": 2903,
     "longLines": 1
   },
   "packages/native-client-rust/crates/wechat-call-client/src/inspect.rs": {
@@ -84,11 +84,11 @@
     "longLines": 0
   },
   "packages/native-client-rust/crates/wechat-core/src/contact_requests.rs": {
-    "lines": 1623,
+    "lines": 1588,
     "longLines": 5
   },
   "packages/native-client-rust/crates/wechat-core/src/forwards.rs": {
-    "lines": 3109,
+    "lines": 3081,
     "longLines": 0
   },
   "packages/native-client-rust/crates/wechat-core/src/incoming_recall_tests.rs": {

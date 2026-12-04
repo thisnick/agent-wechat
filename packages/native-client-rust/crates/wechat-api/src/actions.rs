@@ -289,47 +289,28 @@ async fn cancel_send(
     };
     Ok(Json(result.map_err(anyhow::Error::from)?))
 }
-async fn exact(
-    app: App,
-    c: Claims,
-    a: String,
-    id: String,
-    kind: &'static str,
-) -> ApiResult<Json<Value>> {
-    c.require(Some(&a), "read")?;
-    let value = app
-        .core
-        .read(&a.clone(), move |core| core.catalog_item(&a, kind, &id))
-        .await
-        .map_err(ApiError::from)?;
-    match kind {
-        "threads" => checked::<contracts::NativeThread>(value),
-        "contacts" => checked::<contracts::NativeContact>(value),
-        _ => Err(ApiError(StatusCode::BAD_REQUEST, "invalid_request")),
-    }
-}
 async fn thread(
     State(app): State<App>,
     Extension(c): Extension<Claims>,
     Path((a, id)): Path<(String, String)>,
 ) -> ApiResult<Json<Value>> {
-    exact(app, c, a, id, "threads").await
+    c.require(Some(&a), "read")?;
+    let value = app
+        .core
+        .read(&a.clone(), move |core| {
+            core.catalog_item(&a, "threads", &id)
+        })
+        .await
+        .map_err(ApiError::from)?;
+    checked::<contracts::NativeThread>(value)
 }
 async fn contact(
     State(app): State<App>,
     Extension(c): Extension<Claims>,
     Path((a, id)): Path<(String, String)>,
 ) -> ApiResult<Json<Value>> {
-    exact(app, c, a, id, "contacts").await
-}
-fn metadata(
-    app: App,
-    c: Claims,
-    a: String,
-    action: wechat_core::MetadataAction,
-) -> ApiResult<(StatusCode, Json<Value>)> {
     c.require(Some(&a), "read")?;
-    started(app.core.start_metadata(&a, action)?)
+    checked::<contracts::NativeContact>(app.core.contact_account(&a).get(&id).await?)
 }
 /// The 202 response of a started metadata operation.
 pub(crate) fn started(op: wechat_store::Operation) -> ApiResult<(StatusCode, Json<Value>)> {
@@ -343,12 +324,8 @@ async fn refresh_contact(
     Extension(c): Extension<Claims>,
     Path((a, id)): Path<(String, String)>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
-    metadata(
-        app,
-        c,
-        a,
-        wechat_core::MetadataAction::Contact { contact_id: id },
-    )
+    c.require(Some(&a), "read")?;
+    started(app.core.contact_account(&a).refresh(id)?)
 }
 /// Optional group context for an OpenIM member's avatar lookup.
 #[derive(Default, Deserialize, schemars::JsonSchema)]
@@ -402,14 +379,12 @@ async fn refresh_avatar(
     c.require(Some(&a), "media")?;
     let input = RefreshAvatarRequest::from_body(&body)
         .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "invalid_avatar_request"))?;
-    metadata(
-        app,
-        c,
-        a,
-        wechat_core::MetadataAction::Avatar {
-            contact_id: id,
-            room_id: input.room_id,
-        },
+    // Starting a metadata operation needs the read scope as well.
+    c.require(Some(&a), "read")?;
+    started(
+        app.core
+            .contact_account(&a)
+            .refresh_avatar(id, input.room_id)?,
     )
 }
 async fn sync_contacts(
@@ -417,12 +392,8 @@ async fn sync_contacts(
     Extension(c): Extension<Claims>,
     Path(a): Path<String>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
-    metadata(
-        app,
-        c,
-        a,
-        wechat_core::MetadataAction::ContactSync { max_pages: 10 },
-    )
+    c.require(Some(&a), "read")?;
+    started(app.core.contact_account(&a).sync(10)?)
 }
 
 #[cfg(test)]

@@ -4,7 +4,7 @@ mod contact_classification;
 mod contact_privacy_state;
 #[path = "contact_requests.rs"]
 pub(crate) mod contact_requests;
-pub use contact_requests::{ContactMutation, ContactRequestQuery, ContactUpdate};
+pub use contact_requests::{ContactRequestQuery, ContactUpdate};
 pub use wechat_protocol::{ContactPrivacySettings, MAX_CONTACT_REMARK_BYTES};
 #[path = "checkpoint.rs"]
 mod checkpoint;
@@ -32,7 +32,7 @@ mod outgoing_recall;
 pub use wechat_protocol::GroupMutation;
 #[path = "sync_projection.rs"]
 mod sync_projection;
-pub use metadata::MetadataAction;
+pub(crate) use metadata::MetadataAction;
 #[path = "actions.rs"]
 mod actions;
 #[path = "big_xml.rs"]
@@ -1458,7 +1458,7 @@ impl Core {
         self.session_state(account, fence)?;
         Ok(())
     }
-    pub async fn lookup_contacts(
+    pub(crate) async fn lookup_contacts(
         self: &Arc<Self>,
         account: &str,
         ids: Vec<String>,

@@ -4,6 +4,7 @@ mod calls;
 #[cfg(test)]
 mod calls_interface_tests;
 mod contact_requests;
+mod contacts;
 pub mod contracts;
 mod downloads;
 mod error_map;
@@ -584,37 +585,24 @@ impl PageQuery {
         })
     }
 }
-macro_rules! listing {
-    ($name:ident,$method:ident) => {
-        async fn $name(
-            State(app): State<App>,
-            Extension(c): Extension<Claims>,
-            Path(a): Path<String>,
-            Query(q): Query<PageQuery>,
-        ) -> ApiResult<Response> {
-            c.require(Some(&a), "read")?;
-            let q = q.catalog()?;
-            let (value, timing) = app
-                .core
-                .read_timed(&a.clone(), move |core| {
-                    core.catalog_page(&a, stringify!($method), None, &q)
-                })
-                .await
-                .map_err(ApiError::from)?;
-            let value = match stringify!($method) {
-                "threads" => checked::<contracts::NativePage<contracts::NativeThread>>(value),
-                "contacts" => checked::<contracts::NativePage<contracts::NativeContact>>(value),
-                _ => Err(ApiError(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "invalid_server_response",
-                )),
-            }?;
-            Ok(timed_response(value, timing))
-        }
-    };
+async fn threads(
+    State(app): State<App>,
+    Extension(c): Extension<Claims>,
+    Path(a): Path<String>,
+    Query(q): Query<PageQuery>,
+) -> ApiResult<Response> {
+    c.require(Some(&a), "read")?;
+    let q = q.catalog()?;
+    let (value, timing) = app
+        .core
+        .read_timed(&a.clone(), move |core| {
+            core.catalog_page(&a, "threads", None, &q)
+        })
+        .await
+        .map_err(ApiError::from)?;
+    let value = checked::<contracts::NativePage<contracts::NativeThread>>(value)?;
+    Ok(timed_response(value, timing))
 }
-listing!(threads, threads);
-listing!(contacts, contacts);
 async fn schema(
     State(app): State<App>,
     Extension(c): Extension<Claims>,
@@ -678,26 +666,6 @@ async fn message(
             .map_err(ApiError::from)?,
     )
 }
-async fn avatar(
-    State(app): State<App>,
-    Extension(c): Extension<Claims>,
-    Path((a, id)): Path<(String, String)>,
-) -> ApiResult<Response> {
-    c.require(Some(&a), "media")?;
-    let media = app
-        .core
-        .read(&a.clone(), move |core| core.avatar(&a, &id))
-        .await
-        .map_err(ApiError::from)?;
-    Ok((
-        [
-            ("content-type", media.media_type),
-            ("cache-control", "private, no-store".into()),
-        ],
-        media.bytes,
-    )
-        .into_response())
-}
 /// Options for fetching a saved image.
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -740,42 +708,6 @@ async fn image(
         media.media.bytes,
     )
         .into_response())
-}
-async fn card_avatar(
-    State(app): State<App>,
-    Extension(c): Extension<Claims>,
-    Path((a, id)): Path<(String, String)>,
-) -> ApiResult<Response> {
-    c.require(Some(&a), "media")?;
-    let media = app
-        .core
-        .message_card_avatar(&a, &id)
-        .await
-        .map_err(ApiError::from)?;
-    Ok((
-        [
-            ("content-type", media.media_type),
-            ("cache-control", "private, no-store".into()),
-        ],
-        media.bytes,
-    )
-        .into_response())
-}
-/// Request to look up one or two contacts live on WeChat.
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct ContactLookupRequest {
-    /// One or two distinct contact IDs to look up.
-    ids: Vec<String>,
-}
-async fn lookup_contacts(
-    State(app): State<App>,
-    Extension(c): Extension<Claims>,
-    Path(a): Path<String>,
-    Json(input): Json<ContactLookupRequest>,
-) -> ApiResult<Json<Value>> {
-    c.require(Some(&a), "read")?;
-    Ok(Json(app.core.lookup_contacts(&a, input.ids).await?))
 }
 async fn recover_projection(
     State(app): State<App>,
@@ -1062,7 +994,7 @@ pub fn router(core: Arc<Core>, token: &str) -> Router {
             "/v1/accounts/{a}/projection/recover",
             post(recover_projection),
         )
-        .api_route("/v1/accounts/{a}/contacts/lookup", post(lookup_contacts))
+        .api_route("/v1/accounts/{a}/contacts/lookup", post(contacts::lookup))
         .api_route("/v1/accounts/{a}/auth/login", post(login))
         .api_route("/v1/accounts/{a}/auth/disconnect", post(disconnect))
         .api_route("/v1/accounts/{a}/auth/logout-local", post(local_logout))
@@ -1073,15 +1005,15 @@ pub fn router(core: Arc<Core>, token: &str) -> Router {
         .api_route("/v1/accounts/{a}/operations/{id}/qr", get(qr))
         .api_route("/v1/accounts/{a}/sync", post(sync))
         .api_route("/v1/accounts/{a}/threads", get(threads))
-        .api_route("/v1/accounts/{a}/contacts", get(contacts))
+        .api_route("/v1/accounts/{a}/contacts", get(contacts::list))
         .api_route("/v1/accounts/{a}/threads/{thread}/messages", get(messages))
         .api_route("/v1/accounts/{a}/messages", get(archive_messages))
         .api_route("/v1/accounts/{a}/messages/{id}", get(message))
-        .api_route("/v1/accounts/{a}/avatars/{id}", get(avatar))
+        .api_route("/v1/accounts/{a}/avatars/{id}", get(contacts::avatar))
         .api_route("/v1/accounts/{a}/messages/{id}/image", get(image))
         .api_route(
             "/v1/accounts/{a}/messages/{id}/card-avatar",
-            get(card_avatar),
+            get(contacts::card_avatar),
         )
         .api_route("/v1/accounts/{a}/sends", post(media::send))
         .api_route("/v1/accounts/{a}/sends/{id}", get(send_status))

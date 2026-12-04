@@ -249,45 +249,6 @@ impl Core {
         Ok(())
     }
 
-    /// Update an existing contact once, retaining its original intent and reply.
-    pub async fn update_contact(
-        self: &Arc<Self>,
-        account: &str,
-        username: &str,
-        update: ContactUpdate,
-        key: &str,
-    ) -> Result<Operation> {
-        if let Some(Some(text)) = &update.remark {
-            let text = text.trim();
-            ensure!(
-                text.len() <= wechat_protocol::MAX_CONTACT_REMARK_BYTES
-                    && !text.chars().any(char::is_control),
-                codes::INVALID_CONTACT_INPUT
-            );
-        }
-        // Privacy and remark use different WeChat requests, and one keyed
-        // mutation submits exactly one request.
-        let action = match (update.privacy, update.remark) {
-            (Some(privacy), None) => ContactMutation::UpdatePrivacy {
-                username: username.into(),
-                privacy,
-                expected_version: update.expected_version,
-            },
-            (None, Some(remark)) => ContactMutation::UpdateRemark {
-                username: username.into(),
-                // Like the official editor, outer whitespace is not part of a
-                // remark, and an empty remark clears it.
-                remark: remark
-                    .map(|text| text.trim().to_owned())
-                    .filter(|text| !text.is_empty()),
-                expected_version: update.expected_version,
-            },
-            (Some(_), Some(_)) => bail!(codes::ONE_CONTACT_CHANGE_PER_REQUEST),
-            (None, None) => bail!(codes::NO_CONTACT_CHANGE),
-        };
-        self.mutate_contact(account, action, key).await
-    }
-
     fn current_contact_privacy(
         &self,
         account: &str,
@@ -466,7 +427,7 @@ impl Core {
         )
     }
     /// Read canonical per-peer request conversations with account-bound cursor validation.
-    pub fn contact_requests(&self, account: &str, q: &ContactRequestQuery) -> Result<Value> {
+    pub(crate) fn contact_requests(&self, account: &str, q: &ContactRequestQuery) -> Result<Value> {
         ensure!(
             q.direction
                 .as_ref()
@@ -533,14 +494,18 @@ impl Core {
     }
 
     /// Read one exact canonical conversation and its current mutation version.
-    pub fn contact_request(&self, account: &str, id: &str) -> Result<Value> {
+    pub(crate) fn contact_request(&self, account: &str, id: &str) -> Result<Value> {
         let row = self
             .profile_reader_owned(account)?
             .contact_request(&request_username(id)?)?;
         self.request_view(account, &row)
     }
     /// Search remote discovery once; return an account/session-bound opaque recipient handle.
-    pub async fn search_contacts(self: &Arc<Self>, account: &str, query: &str) -> Result<Value> {
+    pub(crate) async fn search_contacts(
+        self: &Arc<Self>,
+        account: &str,
+        query: &str,
+    ) -> Result<Value> {
         let query = query.to_owned();
         self.session_request(account,"contact_search",|fence|async move{
             let guard=self.lock_account(account).await?;let core=self.clone();let account=account.to_owned();blocking(move||{
@@ -672,7 +637,7 @@ impl Core {
         Ok(())
     }
     /// Admit one contact mutation using existing account and idempotency fences.
-    pub async fn mutate_contact(
+    pub(crate) async fn mutate_contact(
         self: &Arc<Self>,
         account: &str,
         action: ContactMutation,

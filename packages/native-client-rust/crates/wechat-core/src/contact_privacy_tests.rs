@@ -1312,7 +1312,8 @@ async fn contact_updates_take_privacy_or_a_remark_and_validate_the_remark() {
     ];
     for (update, code) in cases {
         assert_eq!(
-            core.update_contact("one", "peer", update, "k")
+            core.contact_account("one")
+                .update("k", "peer", update)
                 .await
                 .unwrap_err()
                 .to_string(),
