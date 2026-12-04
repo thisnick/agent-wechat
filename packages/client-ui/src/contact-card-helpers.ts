@@ -169,6 +169,16 @@ export function isOfficialAccountContact(contact: Pick<NativeContact, "id" | "cl
   );
 }
 
+/** Card kind for an Official / Business account, or null for non-business contacts. */
+export function officialAccountCardKind(
+  contact: Pick<NativeContact, "id" | "classification">,
+): "official_account" | "photo_account" | null {
+  if (!isOfficialAccountContact(contact)) return null;
+  return contact.classification?.businessKind === "photo_account"
+    ? "photo_account"
+    : "official_account";
+}
+
 /** Whether a saved contact row should appear in the composer Share Contact picker. */
 export function isShareableContact(contact: Pick<NativeContact, "id" | "classification" | "relation">): boolean {
   if (!isShareableContactId(contact.id)) return false;
@@ -260,15 +270,11 @@ export function contactToCardSummary(
   },
   options: { isSelf?: boolean } = {},
 ): ContactCardSummary {
-  const isOfficial = isOfficialAccountContact({
-    id: contact.id,
-    classification: contact.classification,
-  });
-  const cardKind: ContactCardSummary["cardKind"] = isOfficial
-    ? contact.classification?.businessKind === "photo_account"
-      ? "photo_account"
-      : "official_account"
-    : "personal";
+  const cardKind: ContactCardSummary["cardKind"] =
+    officialAccountCardKind({
+      id: contact.id,
+      classification: contact.classification,
+    }) ?? "personal";
   // Never leak a private remark on a shared card; prefer public nickname when available.
   const nickname = contact.nickname?.trim() || contact.displayName?.trim() || contact.id;
   return {

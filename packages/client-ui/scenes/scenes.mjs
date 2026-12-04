@@ -915,15 +915,149 @@ export const scenes = [
     coveredBy: "group-member-card",
     setup: standardWorld,
     target: (world) => ({ account: ACCOUNT.id, thread: world.mei }),
+    prepare: async ({ page }) => {
+      const syntheticThreads = new Map([
+        [
+          "gh_scene_library",
+          {
+            id: "gh_scene_library",
+            peerId: "gh_scene_library",
+            accountId: ACCOUNT.id,
+            displayName: "City Library",
+            unreadCount: 0,
+            kind: "direct",
+            readStateVersion: "0",
+            history: null,
+            classification: {
+              category: "business",
+              namespace: "wechat",
+              businessKind: "official_account",
+              businessType: 0,
+              openIm: null,
+            },
+            lastMessage: {
+              id: "gh_scene_library-1",
+              type: 1,
+              text: "New events this weekend",
+              senderId: "gh_scene_library",
+              senderName: "City Library",
+              direction: "incoming",
+              createdAt: "2023-11-14T12:05:00Z",
+            },
+          },
+        ],
+        [
+          "biz_scene_photo",
+          {
+            id: "biz_scene_photo",
+            peerId: "biz_scene_photo",
+            accountId: ACCOUNT.id,
+            displayName: "Street Frames",
+            unreadCount: 0,
+            kind: "direct",
+            readStateVersion: "0",
+            history: null,
+            classification: {
+              category: "business",
+              namespace: "wechat",
+              businessKind: "photo_account",
+              businessType: 1,
+              openIm: null,
+            },
+            lastMessage: {
+              id: "biz_scene_photo-1",
+              type: 1,
+              text: "Autumn gallery is live",
+              senderId: "biz_scene_photo",
+              senderName: "Street Frames",
+              direction: "incoming",
+              createdAt: "2023-11-14T12:04:00Z",
+            },
+          },
+        ],
+      ]);
+      await page.route(/\/threads(?:\?.*)?$/, async (route) => {
+        const response = await route.fetch();
+        if (!response.ok()) return route.fulfill({ response });
+        const payload = await response.json();
+        payload.items = [...(payload.items ?? []), ...syntheticThreads.values()];
+        await route.fulfill({ response, json: payload });
+      });
+      await page.route(/\/threads\/([^/?]+)(?:\?.*)?$/, async (route) => {
+        const id = decodeURIComponent(
+          new URL(route.request().url()).pathname.split("/").at(-1) ?? "",
+        );
+        const synthetic = syntheticThreads.get(id);
+        if (!synthetic) return route.fallback();
+        await route.fulfill({ json: synthetic });
+      });
+      await page.route(/\/threads\/([^/?]+)\/messages(?:\?.*)?$/, async (route) => {
+        const id = decodeURIComponent(
+          new URL(route.request().url()).pathname.split("/").at(-2) ?? "",
+        );
+        const synthetic = syntheticThreads.get(id);
+        if (!synthetic) return route.fallback();
+        await route.fulfill({
+          json: {
+            items: [
+              {
+                id: synthetic.lastMessage.id,
+                accountId: ACCOUNT.id,
+                threadId: id,
+                peerId: id,
+                serverId: `${id}-srv-1`,
+                senderId: id,
+                direction: "incoming",
+                type: 1,
+                body: synthetic.lastMessage.text,
+                createdAt: synthetic.lastMessage.createdAt,
+                version: "scene",
+                media: [],
+                projection: "official-profile",
+              },
+            ],
+            nextCursor: null,
+          },
+        });
+      });
+    },
     ready: async ({ page, expect }) => {
       await expect(page.getByText("Are we still on for lunch tomorrow?")).toBeVisible();
       await expect(page.getByRole("complementary", { name: "Conversation details" })).toHaveCount(0);
     },
     actions: async ({ page, expect }) => {
       const conversation = page.getByRole("region", { name: "Conversation" });
+      const card = page.getByRole("dialog", { name: "Contact details" });
+
+      // Clicking an unfollowed Official Account's avatar shows the follow note and hides Add contact.
+      await row(page, "City Library").click();
+      await expect(conversation.getByText("New events this weekend")).toBeVisible();
+      await conversation.getByRole("button", { name: "Open contact card for City Library", exact: true }).click();
+      await expect(card).toBeVisible();
+      await expect(card.getByRole("heading", { name: "City Library", exact: true })).toBeVisible();
+      await expect(card.getByText("Official Account card", { exact: true })).toBeVisible();
+      await expect(card.getByText("Follow Official Accounts from WeChat on your phone.", { exact: true })).toBeVisible();
+      await expect(card.getByRole("button", { name: "Add contact", exact: true })).toHaveCount(0);
+      await card.getByRole("button", { name: "Close", exact: true }).click();
+      await expect(card).toHaveCount(0);
+
+      // Clicking an unfollowed Photo Account's avatar resolves its businessKind from thread metadata.
+      await row(page, "Street Frames").click();
+      await expect(conversation.getByText("Autumn gallery is live")).toBeVisible();
+      await conversation.getByRole("button", { name: "Open contact card for Street Frames", exact: true }).click();
+      await expect(card).toBeVisible();
+      await expect(card.getByRole("heading", { name: "Street Frames", exact: true })).toBeVisible();
+      await expect(card.getByText("Photo Account card", { exact: true })).toBeVisible();
+      await expect(card.getByText("Follow Official Accounts from WeChat on your phone.", { exact: true })).toHaveCount(0);
+      await expect(card.getByRole("button", { name: "Add contact", exact: true })).toHaveCount(0);
+      await card.getByRole("button", { name: "Close", exact: true }).click();
+      await expect(card).toHaveCount(0);
+
+      // Return to Mei Chen's DM: outgoing avatar stays non-clickable; incoming avatar opens her friend card.
+      await row(page, "Mei Chen").click();
+      await expect(conversation.getByText("Are we still on for lunch tomorrow?")).toBeVisible();
       await expect(conversation.getByRole("button", { name: "Open contact card for You", exact: true })).toHaveCount(0);
       await conversation.getByRole("button", { name: "Open contact card for Mei Chen", exact: true }).first().click();
-      const card = page.getByRole("dialog", { name: "Contact details" });
       await expect(card).toBeVisible();
       await expect(card.getByRole("heading", { name: "Mei Chen", exact: true })).toBeVisible();
       await expect(card.getByRole("textbox", { name: "Remark" })).toBeVisible();

@@ -22,6 +22,7 @@ import {
   contactToCardSummary,
   isOfficialAccountContact,
   isShareableContactId,
+  officialAccountCardKind,
   type ContactCardSummary,
   type ShareCardTarget,
 } from "./contact-card-helpers.ts";
@@ -812,13 +813,12 @@ export function ContactDetailDialog({
     (contact
       ? snap.threads.find((row) => row.id === contact.id)?.classification
       : undefined);
-  const contactIsOfficial = Boolean(
-    contact &&
-      isOfficialAccountContact({
+  const contactOfficialKind = contact
+    ? officialAccountCardKind({
         id: contact.id,
         classification: contactClassification,
-      }),
-  );
+      })
+    : null;
   const relationshipLabel = friendId || removal
     ? t("contactsUi.saved")
     : cardIsSelf
@@ -829,8 +829,8 @@ export function ContactDetailDialog({
           : contactCardLabel(cardSummary.cardKind)
         : request
           ? requestLabel(request)
-          : contactIsOfficial
-            ? contactCardLabel("official_account")
+          : contactOfficialKind
+            ? contactCardLabel(contactOfficialKind)
             : savedContact?.relation === "non_contact"
               ? t("contactsUi.notFriendsYet")
               : null;
@@ -1299,7 +1299,7 @@ export function ContactDetailDialog({
       )}
       {!friendId &&
         ((card && !cardIsSelf && cardSummary?.cardKind === "official_account") ||
-          contactIsOfficial) && (
+          contactOfficialKind === "official_account") && (
           <p>{t("contactsUi.officialAccountFollowNote")}</p>
         )}
       {card && !cardIsSelf && !friendId && (cardSummary?.cardKind === "wecom" || cardSummary?.cardKind === "customer_support") && (
@@ -1457,7 +1457,7 @@ export function ContactDetailDialog({
             {t("contactsUi.addContact")}
           </button>
         )}
-        {contact && !friendId && !contactIsOfficial && !receipt && (
+        {contact && !friendId && !contactOfficialKind && !receipt && (
           <button className="contact-primary-action" disabled={busy || loadingMemberDetail} onClick={() => void findForRequest()}>
             <Icon name="user-plus" />
             {t("contactsUi.addContact")}

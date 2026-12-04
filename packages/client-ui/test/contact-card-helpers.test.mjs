@@ -9,6 +9,7 @@ import {
   isShareableContact,
   isShareableContactId,
   messageSenderCardTarget,
+  officialAccountCardKind,
   shareCardAttemptKey,
   shouldResetContactCardSendKey,
   waitContactCardSend,
@@ -75,6 +76,39 @@ test("isShareableContact filters out non-friends, groups, system, and OpenIM row
       classification: { category: "system", namespace: "wechat" },
     }),
     false,
+  );
+});
+
+test("officialAccountCardKind distinguishes official accounts, photo accounts, and personal contacts", () => {
+  assert.equal(officialAccountCardKind({ id: "gh_news" }), "official_account");
+  assert.equal(
+    officialAccountCardKind({
+      id: "biz_news",
+      classification: { category: "business", namespace: "wechat", businessKind: "official_account" },
+    }),
+    "official_account",
+  );
+  assert.equal(
+    officialAccountCardKind({
+      id: "gh_photo",
+      classification: { category: "business", namespace: "wechat", businessKind: "photo_account" },
+    }),
+    "photo_account",
+  );
+  assert.equal(
+    officialAccountCardKind({
+      id: "biz_photo",
+      classification: { category: "business", namespace: "wechat", businessKind: "photo_account" },
+    }),
+    "photo_account",
+  );
+  assert.equal(officialAccountCardKind({ id: "weixin" }), "official_account");
+  assert.equal(
+    officialAccountCardKind({
+      id: "wxid_alice",
+      classification: { category: "personal", namespace: "wechat" },
+    }),
+    null,
   );
 });
 
