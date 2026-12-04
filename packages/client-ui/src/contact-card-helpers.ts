@@ -3,6 +3,7 @@ import {
   type MessageSummary,
   type NativeContact,
   type NativeSendIntent,
+  type NativeThread,
   type NativeWeChatClient,
 } from "@agent-wechat/shared";
 
@@ -168,6 +169,16 @@ export function isOfficialAccountContact(contact: Pick<NativeContact, "id" | "cl
   );
 }
 
+/** Card kind for an Official / Business account, or null for non-business contacts. */
+export function officialAccountCardKind(
+  contact: Pick<NativeContact, "id" | "classification">,
+): "official_account" | "photo_account" | null {
+  if (!isOfficialAccountContact(contact)) return null;
+  return contact.classification?.businessKind === "photo_account"
+    ? "photo_account"
+    : "official_account";
+}
+
 /** Whether a saved contact row should appear in the composer Share Contact picker. */
 export function isShareableContact(contact: Pick<NativeContact, "id" | "classification" | "relation">): boolean {
   if (!isShareableContactId(contact.id)) return false;
@@ -199,33 +210,53 @@ export function contactCardSubline(summary: ContactCardSummary): string | undefi
   return undefined;
 }
 
-/** Whether clicking a message's sender avatar in a group chat should open their contact card. */
-export function canOpenMessageSenderCard(
+export type MessageSenderCardTarget = {
+  senderId: string;
+  groupId?: string;
+};
+
+/** Resolve the contact-card target for clicking a message's sender avatar, or null if unavailable. */
+export function messageSenderCardTarget(
   message: {
     threadId: string;
     senderId?: string | null;
     direction?: string | null;
   },
   ownUsername?: string | null,
-): boolean {
-  if (message.direction !== "incoming") return false;
+  thread?: Pick<NativeThread, "kind" | "classification"> | null,
+): MessageSenderCardTarget | null {
+  if (message.direction !== "incoming") return null;
+  const threadId = message.threadId.trim();
+  if (!threadId) return null;
+  const isGroup =
+    thread?.kind === "group" ||
+    thread?.classification?.category === "group" ||
+    threadId.endsWith("@chatroom") ||
+    threadId.endsWith("@im.chatroom") ||
+    threadId.endsWith("@qy_g");
   if (
-    !message.threadId.endsWith("@chatroom") &&
-    !message.threadId.endsWith("@im.chatroom")
+    !isGroup &&
+    (thread?.kind === "system" ||
+      thread?.classification?.category === "system")
   ) {
-    return false;
+    return null;
   }
-  const senderId = message.senderId?.trim();
-  if (!senderId) return false;
+  const senderId = isGroup
+    ? (message.senderId?.trim() ?? "")
+    : message.senderId?.trim() || threadId;
+  if (!senderId) return null;
+  const own = ownUsername?.trim() || "";
   if (
     senderId === "filehelper" ||
-    (ownUsername && senderId === ownUsername) ||
+    senderId === "weixin" ||
+    (own && senderId === own) ||
     senderId.endsWith("@chatroom") ||
-    senderId.endsWith("@im.chatroom")
+    senderId.endsWith("@im.chatroom") ||
+    senderId.endsWith("@qy_g")
   ) {
-    return false;
+    return null;
   }
-  return true;
+  return isGroup ? { senderId, groupId: threadId } : { senderId };
 }
 
 /** Build a uniform ContactCardSummary from a saved contact row (or fallback display info). */
@@ -239,15 +270,11 @@ export function contactToCardSummary(
   },
   options: { isSelf?: boolean } = {},
 ): ContactCardSummary {
-  const isOfficial = isOfficialAccountContact({
-    id: contact.id,
-    classification: contact.classification,
-  });
-  const cardKind: ContactCardSummary["cardKind"] = isOfficial
-    ? contact.classification?.businessKind === "photo_account"
-      ? "photo_account"
-      : "official_account"
-    : "personal";
+  const cardKind: ContactCardSummary["cardKind"] =
+    officialAccountCardKind({
+      id: contact.id,
+      classification: contact.classification,
+    }) ?? "personal";
   // Never leak a private remark on a shared card; prefer public nickname when available.
   const nickname = contact.nickname?.trim() || contact.displayName?.trim() || contact.id;
   return {

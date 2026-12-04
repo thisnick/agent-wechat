@@ -46,6 +46,7 @@ import {
   NativeApiError,
   type NativeMessage,
   type NativeOperation,
+  type NativeThread,
   isNativeTombstone,
 } from "@agent-wechat/shared";
 import {
@@ -78,7 +79,7 @@ import {
   waitContactCardSend,
 } from "./contact-cards.tsx";
 import {
-  canOpenMessageSenderCard,
+  messageSenderCardTarget,
   shouldResetContactCardSendKey,
   type ContactCardDraft,
   type ContactCardSummary,
@@ -1796,16 +1797,19 @@ function Chats({
     }
     setRequestSelection({ contact });
   }
-  function openGroupSenderCard(senderId: string, groupId: string) {
+  function openMessageSenderCard(senderId: string, groupId?: string) {
     const saved = state.contacts.find((row) => row.id === senderId);
     openContactCard({
       id: senderId,
       displayName: saved?.nickname || saved?.displayName || name(senderId),
       nickname: saved?.nickname,
       alias: saved?.alias,
-      groupId,
+      ...(groupId ? { groupId } : {}),
     });
   }
+  const selectedThread = state.selected
+    ? state.threads.find((thread) => thread.id === state.selected)
+    : undefined;
   const unreadCounts = useMemo(() => conversationUnreadCounts(state.threads), [state.threads]);
   const search = query.toLowerCase();
   const threads = orderThreads(useThreadPinPreview(connection, state.account!, state.threads)).filter((thread) => {
@@ -2445,13 +2449,18 @@ function Chats({
                           const messageNode = (
                             <Message
                               message={m}
+                              thread={
+                                selectedThread?.id === m.threadId
+                                  ? selectedThread
+                                  : undefined
+                              }
                               connection={connection}
                               name={name}
                               ownUsername={account?.ownUsername}
                               onOpenSenderCard={
                                 selectingForThread
                                   ? undefined
-                                  : openGroupSenderCard
+                                  : openMessageSenderCard
                               }
                               onOpenContactCard={
                                 selectingForThread
@@ -3159,6 +3168,7 @@ function MessageDate({ value }: { value: string | null }) {
 }
 function Message({
   message: m,
+  thread,
   connection,
   name,
   ownUsername,
@@ -3166,10 +3176,11 @@ function Message({
   onOpenContactCard,
 }: {
   message: NativeMessage;
+  thread?: NativeThread;
   connection: Connection;
   name: (id: string) => string;
   ownUsername?: string | null;
-  onOpenSenderCard?: (senderId: string, groupId: string) => void;
+  onOpenSenderCard?: (senderId: string, groupId?: string) => void;
   onOpenContactCard?: (messageId: string, summary: ContactCardSummary) => void;
 }) {
   const navigation = useConversationNavigation();
@@ -3197,17 +3208,19 @@ function Message({
         </div>
       </article>
     );
-  const senderName = own ? t("main.you") : name(m.senderId || m.threadId);
+  const trimmedSenderId = m.senderId?.trim() || "";
+  const senderName = own ? t("main.you") : name(trimmedSenderId || m.threadId);
   const avatar = (
     <HubAvatar
       connection={connection}
       account={m.accountId}
-      username={m.senderId || (!own ? m.threadId : null)}
+      username={trimmedSenderId || (!own ? m.threadId : null)}
       name={senderName}
     />
   );
-  const canOpenSender =
-    !!onOpenSenderCard && canOpenMessageSenderCard(m, ownUsername);
+  const senderCardTarget = onOpenSenderCard
+    ? messageSenderCardTarget(m, ownUsername, thread)
+    : null;
   return (
     <article
       className={`message ${own ? "own" : ""}${
@@ -3216,13 +3229,18 @@ function Message({
       data-message-id={m.id}
       data-direction={m.direction}
     >
-      {canOpenSender ? (
+      {senderCardTarget ? (
         <button
           type="button"
           className="message-avatar-btn"
           aria-label={t("contactsUi.openContactCard", { name: senderName })}
           title={t("contactsUi.openContactCard", { name: senderName })}
-          onClick={() => onOpenSenderCard(m.senderId!.trim(), m.threadId)}
+          onClick={() =>
+            onOpenSenderCard!(
+              senderCardTarget.senderId,
+              senderCardTarget.groupId,
+            )
+          }
         >
           {avatar}
         </button>
@@ -3232,7 +3250,7 @@ function Message({
       <div className="message-body">
         {!own && (
           <div className="message-meta">
-            <b>{name(m.senderId || m.threadId)}</b>
+            <b>{name(trimmedSenderId || m.threadId)}</b>
           </div>
         )}
         <div className="message-line">
