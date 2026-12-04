@@ -46,3 +46,9 @@ body:
     attributes:
       label: Where the time goes (optional)
       description: Per-step timings, profiler samples, or timestamps from the daemon log.
+
+  - type: textarea
+    id: use-case
+    attributes:
+      label: What do you use agent-wechat for? (optional)
+      description: For example customer service for a shop, a personal assistant or a group bot. It helps us decide what to work on. 例如：店铺客服、个人助手、群机器人。

@@ -216,6 +216,11 @@ Upgrading an older installation? Follow the [migration guide](https://thisnick.g
 
 ## Explore and contribute
 
+Using Agent WeChat? [Tell us what for](https://github.com/thisnick/agent-wechat/discussions/954)
+and vote in the [use-case](https://github.com/thisnick/agent-wechat/discussions/955)
+and [setup](https://github.com/thisnick/agent-wechat/discussions/956) polls. Nothing in
+Agent WeChat reports usage, so this is how we learn what to work on.
+
 Try the client with synthetic accounts and media, without connecting to WeChat:
 
 ```bash
