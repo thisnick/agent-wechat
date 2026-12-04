@@ -239,7 +239,11 @@ pub(super) fn receive(
     let tx = db.transaction()?;
     let image = image_bytes()?;
     let (message_type, xml, voice) = if kind == "chat_history" {
-        (49, chat_history::message_xml(&tx, account, peer)?, None)
+        (
+            49,
+            chat_history::message_xml(&tx, account, peer, sender.unwrap_or(peer))?,
+            None,
+        )
     } else if kind == "sticker" {
         let bytes = include_bytes!("../fixtures/sticker.gif");
         (

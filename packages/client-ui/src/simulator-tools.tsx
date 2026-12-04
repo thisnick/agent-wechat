@@ -82,7 +82,9 @@ export function SimulatorTools({
               })
             }
           >
-            {t("main.receive", { kind })}
+            {t("main.receive", {
+              kind: kind === "chat_history" ? t("chatHistory.kindChatHistory") : kind,
+            })}
           </button>
         ))}
         <button

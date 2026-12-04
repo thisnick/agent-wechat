@@ -60,7 +60,13 @@ fn objects(tx: &Connection, account: &str, peer: &str) -> Result<Objects> {
 }
 
 /// The `<msg>` XML of a forwarded history, after storing its items' objects for download.
-pub(super) fn message_xml(tx: &Connection, account: &str, peer: &str) -> Result<String> {
+/// `sender` is who forwarded the history: the contact, or the member who sent it in a group.
+pub(super) fn message_xml(
+    tx: &Connection,
+    account: &str,
+    peer: &str,
+    sender: &str,
+) -> Result<String> {
     let now = i64::from(clock(tx)?);
     let Objects { photo, video, file } = objects(tx, account, peer)?;
     let nested = record(
@@ -115,7 +121,7 @@ pub(super) fn message_xml(tx: &Connection, account: &str, peer: &str) -> Result<
         "<msg><appmsg appid=\"\" sdkver=\"0\"><title>{}</title><des>{}</des><action>view</action>\
          <type>19</type><showtype>0</showtype><url>https://support.weixin.qq.com/cgi-bin/mmsupport-bin/readtemplate?t=page/favorite_record__w_unsupport</url>\
          <recorditem>{}</recorditem><appattach><cdnthumbaeskey/><aeskey/></appattach></appmsg>\
-         <fromusername>{peer}</fromusername><scene>0</scene><appinfo><version>1</version><appname/></appinfo></msg>",
+         <fromusername>{sender}</fromusername><scene>0</scene><appinfo><version>1</version><appname/></appinfo></msg>",
         escape(&title),
         escape(&description),
         escape(&record(&title, &items)),

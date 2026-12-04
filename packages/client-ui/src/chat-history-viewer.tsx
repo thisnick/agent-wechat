@@ -199,6 +199,16 @@ export function ChatHistoryViewer({
         if (levels.length > 1) back();
         else close();
       }}
+      // A browser may close the dialog even after a prevented cancel; keep React in step.
+      onClose={close}
+      // The dialog is a portal inside the conversation's scroller: scrolling and keys here
+      // must not page or scroll the conversation behind it.
+      onWheel={(event) => event.stopPropagation()}
+      onKeyDown={(event) => event.stopPropagation()}
+      onPointerDown={(event) => event.stopPropagation()}
+      onTouchStart={(event) => event.stopPropagation()}
+      onTouchMove={(event) => event.stopPropagation()}
+      onTouchEnd={(event) => event.stopPropagation()}
     >
       <div className="contact-request-heading chat-history-heading">
         {levels.length > 1 && (
@@ -224,7 +234,6 @@ export function ChatHistoryViewer({
           media={media}
           connection={connection}
           open={push}
-          truncatedRoot={history.truncated}
         />
       ) : (
         <LargeMedia
@@ -246,16 +255,15 @@ function HistoryItems({
   media,
   connection,
   open,
-  truncatedRoot,
 }: {
   list: RefObject<HTMLOListElement | null>;
   items: ChatHistoryItem[];
+  /** Limits left items out of the message. Only the top level says so: the message gives no
+   * evidence for which nested level lost items. */
   truncated: boolean;
   media: (item: ChatHistoryItem) => IncomingMedia;
   connection: Connection;
   open: (level: Level) => void;
-  /** Limits left items out somewhere in the message, perhaps at this level. */
-  truncatedRoot: boolean;
 }) {
   const dates = historyDates(items);
   const withDate = spansDays(items);
@@ -283,16 +291,15 @@ function HistoryItems({
                 media={media}
                 connection={connection}
                 open={open}
-                truncated={truncatedRoot}
               />
             </div>
           </li>
         ))}
       </ol>
-      {!items.length && !truncated && !truncatedRoot && (
+      {!items.length && !truncated && (
         <p className="chat-history-note">{t("chatHistory.noItems")}</p>
       )}
-      {(truncated || truncatedRoot) && (
+      {truncated && (
         <p className="chat-history-note" role="note">
           {t("chatHistory.truncated")}
         </p>
@@ -306,13 +313,11 @@ function ItemContent({
   media,
   connection,
   open,
-  truncated,
 }: {
   item: ChatHistoryItem;
   media: (item: ChatHistoryItem) => IncomingMedia;
   connection: Connection;
   open: (level: Level) => void;
-  truncated: boolean;
 }) {
   switch (item.kind) {
     case "text":
@@ -342,7 +347,7 @@ function ItemContent({
     case "file":
       return <ItemFile item={item} model={media(item)} connection={connection} />;
     case "chat_history":
-      return <NestedHistory item={item} open={open} truncated={truncated} />;
+      return <NestedHistory item={item} open={open} />;
     case "link":
       return <ItemLink item={item} />;
     default:
@@ -456,14 +461,17 @@ function MediaAction({
   model,
   asset,
   load = true,
+  automatic = true,
 }: {
   model: IncomingMedia;
   asset: MediaAsset | undefined;
   load?: boolean;
+  /** False where nothing fetches a pending copy on its own, so Load is always offered. */
+  automatic?: boolean;
 }) {
   useSyncExternalStore(model.subscribe, model.snapshot);
   if (!asset || model.working(asset) || !canRetrieve(asset)) return null;
-  if (asset.state === "pending" && (!load || canAutoRetrieve(asset))) return null;
+  if (asset.state === "pending" && (!load || (automatic && canAutoRetrieve(asset)))) return null;
   return (
     <button
       type="button"
@@ -488,10 +496,14 @@ function LargeMedia({
   const state = useItemMedia(model, true);
   const full = itemFullAsset(state.assets);
   const thumbnail = state.assets.find((asset) => asset.variant === "thumbnail");
-  // Opening the screen asks for the full copy; a failed one waits for Retry.
+  // Opening the screen asks for the full copy once. A cancelled or failed copy then waits for
+  // Load or Retry instead of being requested again.
+  const [asked, setAsked] = useState(false);
   useEffect(() => {
-    if (full?.state === "pending" && canRetrieve(full)) void model.retrieve(full);
-  }, [model, full]);
+    if (asked || full?.state !== "pending" || !canRetrieve(full)) return;
+    setAsked(true);
+    void model.retrieve(full);
+  }, [model, full, asked]);
   const shown =
     full?.state === "available"
       ? full
@@ -514,7 +526,7 @@ function LargeMedia({
             video={item.kind === "video"}
           />
         )}
-        <MediaAction model={model} asset={full} load={false} />
+        <MediaAction model={model} asset={full} load={asked} automatic={false} />
         {shown && shown !== full && (working || !state.loaded) && (
           <span className="chat-history-large-status" role="status">
             <span className="media-spinner" aria-hidden="true" />
@@ -588,11 +600,9 @@ function ItemFile({
 function NestedHistory({
   item,
   open,
-  truncated,
 }: {
   item: ChatHistoryItem;
   open: (level: Level) => void;
-  truncated: boolean;
 }) {
   const title = item.title?.trim() || itemKindName("chat_history");
   const lines = (item.items ?? []).slice(0, 2);
@@ -628,7 +638,7 @@ function NestedHistory({
           kind: "history",
           title,
           items: item.items ?? [],
-          truncated,
+          truncated: false,
         })
       }
     >
