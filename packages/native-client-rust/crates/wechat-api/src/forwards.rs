@@ -1,4 +1,5 @@
 //! Unified single-message and batch forwarding routes (`NativeOperation`, `kind: "message_forward"`).
+//! Every handler reaches the account through `ForwardAccount`.
 use super::*;
 
 pub(super) fn routes() -> Router<App> {
@@ -31,7 +32,8 @@ async fn forward_messages(
     let key = idempotency_key(&headers)?;
     let operation = app
         .core
-        .forward_messages_with_scope(&a, key, input, allow_media)
+        .forwards(&a)
+        .forward(key, input, allow_media)
         .await?;
     Ok((
         StatusCode::ACCEPTED,
@@ -52,8 +54,12 @@ async fn forward_by_key(
     if q.key.is_empty() || q.key.len() > 200 || q.key.chars().any(char::is_control) {
         return Err(ApiError(StatusCode::BAD_REQUEST, "invalid_idempotency_key"));
     }
-    let operation = app.core.forward_by_key(&a, &q.key)?;
+    let operation = app.core.forwards(&a).by_key(&q.key).await?;
     checked::<contracts::NativeOperation>(
         serde_json::to_value(operation).map_err(anyhow::Error::from)?,
     )
 }
+
+#[cfg(test)]
+#[path = "forwards_tests.rs"]
+mod tests;
