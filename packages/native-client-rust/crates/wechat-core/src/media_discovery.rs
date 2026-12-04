@@ -1,9 +1,83 @@
 //! Reading the attachments a message's XML describes into download plans.
 //!
-//! `discover` in `media.rs` checks and parses the XML and picks the step for
-//! the message type; each step here lists the variants that type carries.
+//! `discover` checks and parses the XML and picks the step for the message
+//! type; each step lists the variants that type carries.
 use super::*;
 use wechat_error::codes;
+
+/// The attachments a message's XML describes: checks and parses the XML, then picks the step
+/// for the message type.
+pub(super) fn discover(
+    msg: &wechat_profile::Message,
+    content: &str,
+) -> Result<Vec<DiscoveredMedia>> {
+    ensure!(content.len() <= 1024 * 1024, codes::MEDIA_METADATA_LIMIT);
+    let mut xml = content.trim_start();
+    if !xml.starts_with('<')
+        && msg
+            .peer
+            .as_ref()
+            .is_some_and(|p| p.ends_with("@chatroom") || p.ends_with("@im.chatroom"))
+    {
+        if let Some((prefix, rest)) = xml.split_once(":\n") {
+            ensure!(
+                !prefix.is_empty()
+                    && prefix.len() <= 128
+                    && prefix
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"_.@-".contains(&b)),
+                codes::MEDIA_METADATA_INVALID
+            );
+            xml = rest;
+        }
+    }
+    // A chat history's attachments belong to its items, each listed on its own route.
+    ensure!(
+        msg.message_type != 49
+            || crate::chat_history::read(xml).is_none_or(|history| history.history.is_none()),
+        codes::CHAT_HISTORY_ITEM_REQUIRED
+    );
+    ensure!(
+        !xml.to_ascii_uppercase().contains("<!DOCTYPE")
+            && !xml.to_ascii_uppercase().contains("<!ENTITY"),
+        codes::MEDIA_METADATA_INVALID
+    );
+    let doc = roxmltree::Document::parse(xml)
+        .map_err(|_| anyhow::anyhow!(codes::MEDIA_METADATA_INVALID))?;
+    ensure!(
+        doc.descendants().count() <= 4096,
+        codes::MEDIA_METADATA_LIMIT
+    );
+    let root = doc.root_element();
+    let out = match msg.message_type {
+        3 => image_media(root)?,
+        43 => video_media(root)?,
+        49 => {
+            if let Some(sticker) = crate::quotes::app_message(xml).and_then(|app| app.sticker) {
+                return app_sticker_media(msg, sticker);
+            }
+            file_media(root)?
+        }
+        34 => {
+            let n = element(root, "voicemsg")?;
+            if number(n.attribute("cancelflag")) == Some(1) {
+                // Cancelled recordings have no downloadable audio.
+                return Ok(vec![]);
+            }
+            if number(n.attribute("endflag")) == Some(0)
+                && number(n.attribute("length")).unwrap_or(0) == 0
+            {
+                // A zero-length streaming stub has no downloadable bytes yet.
+                return Ok(vec![]);
+            }
+            voice_media(msg, n)?
+        }
+        47 => sticker_media(root)?,
+        _ => bail!(codes::UNSUPPORTED_MEDIA),
+    };
+    ensure!(!out.is_empty(), codes::UNSUPPORTED_MEDIA_TRANSPORT);
+    Ok(out)
+}
 
 /// The one element called `name`, outside any namespace, under `root`.
 pub(super) fn element<'a, 'input>(
@@ -492,6 +566,115 @@ pub(super) fn sticker_media(root: roxmltree::Node<'_, '_>) -> Result<Vec<Discove
         ));
     } else {
         bail!(codes::UNSUPPORTED_STICKER_SOURCE);
+    }
+    Ok(out)
+}
+
+/// The CDN code that tells a chat-history item's download to try its `retry` file type.
+pub(super) const CHAT_HISTORY_RETRY_CODE: i32 = -5_103_017;
+
+/// A chat-history item key: 32 hex digits, or a 64-digit form. The official client hex-decodes
+/// a key once and decrypts with the first 16 bytes of the result, for both forms.
+fn item_key(v: Option<&str>) -> Result<Vec<u8>> {
+    let text = v.context(codes::MEDIA_KEY_MISSING)?;
+    ensure!(
+        matches!(text.len(), 32 | 64) && text.bytes().all(|b| b.is_ascii_hexdigit()),
+        codes::MEDIA_METADATA_INVALID
+    );
+    (0..32)
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).map_err(Into::into))
+        .collect()
+}
+
+/// What one item inside a chat history (Combine and Forward, 49/19) offers for download: an
+/// image's original, a video or a file, plus an image's or video's thumbnail. CDN file types
+/// follow the official client: image 1 (then 2 when the CDN answers -5103017), video 4, file 5
+/// up to 25 MiB and 7 above, and a thumbnail its `thumbfiletype` or 1 (then 3). The official
+/// client checks no digest after these downloads; sizes and content are still checked here.
+/// Other items, such as text, list nothing.
+pub(super) fn chat_history_item_media(
+    item: &crate::ChatHistoryItem,
+    media: &crate::chat_history::ItemMedia,
+) -> Result<Vec<DiscoveredMedia>> {
+    use crate::ChatHistoryItemKind as Item;
+    let (kind, variant, quality, retry, filename) = match item.kind {
+        Item::Image => (
+            MediaKind::Image,
+            MediaVariant::Original,
+            MediaQuality::Original,
+            Some(MediaQuality::Standard),
+            None,
+        ),
+        Item::Video => (
+            MediaKind::Video,
+            MediaVariant::Normal,
+            MediaQuality::Video,
+            None,
+            Some("video.mp4".to_owned()),
+        ),
+        Item::File => (
+            MediaKind::File,
+            MediaVariant::Original,
+            file_upload_quality(
+                media
+                    .data_size
+                    .and_then(|size| usize::try_from(size).ok())
+                    .unwrap_or(0),
+            ),
+            None,
+            item.title.clone().filter(|name| {
+                name.len() <= 255
+                    && !name.contains(['/', '\\'])
+                    && !name.chars().any(char::is_control)
+            }),
+        ),
+        _ => return Ok(vec![]),
+    };
+    let mut out = vec![];
+    if let Some(file_id) = media.data_url.as_deref() {
+        out.push((
+            kind,
+            variant,
+            DownloadPlan::ChatHistoryCdn {
+                descriptor: MediaDescriptor {
+                    file_id: file_id.into(),
+                    aes_key: item_key(media.data_key.as_deref())?,
+                    quality,
+                    expected_bytes: media.data_size.filter(|size| *size > 0),
+                    expected_md5: None,
+                    strict_size: kind == MediaKind::File,
+                    expires_at: None,
+                },
+                retry,
+            },
+            filename,
+        ));
+    }
+    if let (Some(file_id), MediaKind::Image | MediaKind::Video) = (media.thumb_url.as_deref(), kind)
+    {
+        let quality = match media.thumb_file_type {
+            Some(2) => MediaQuality::Standard,
+            Some(3) => MediaQuality::Thumbnail,
+            _ => MediaQuality::Original,
+        };
+        out.push((
+            kind,
+            MediaVariant::Thumbnail,
+            DownloadPlan::ChatHistoryCdn {
+                descriptor: MediaDescriptor {
+                    file_id: file_id.into(),
+                    aes_key: item_key(media.thumb_key.as_deref().or(media.data_key.as_deref()))?,
+                    quality,
+                    expected_bytes: media.thumb_size.filter(|size| *size > 0),
+                    expected_md5: None,
+                    strict_size: false,
+                    expires_at: None,
+                },
+                retry: (quality != MediaQuality::Thumbnail).then_some(MediaQuality::Thumbnail),
+            },
+            (kind == MediaKind::Video).then(|| "video-thumbnail.jpg".to_owned()),
+        ));
     }
     Ok(out)
 }

@@ -16,6 +16,10 @@ pub(super) struct PausedDownloads {
     /// Replies for type-47 sticker fetches, last first. An empty list returns
     /// a valid one-frame GIF.
     sticker_replies: Mutex<Vec<std::result::Result<(), String>>>,
+    /// CDN file types requested, in order.
+    pub(super) qualities: Mutex<Vec<MediaQuality>>,
+    /// File types the CDN refuses once with -5103017, as for a chat-history item's first try.
+    pub(super) refusals: Mutex<Vec<MediaQuality>>,
 }
 impl PausedDownloads {
     /// Keep the next Channels fetch running until `release_channels`, so a
@@ -110,6 +114,17 @@ impl MediaTransport for PausedCdn {
             })
             .unwrap();
         ensure!(*released, "synthetic transfer timed out");
+        self.0.qualities.lock().unwrap().push(descriptor.quality);
+        let mut refusals = self.0.refusals.lock().unwrap();
+        if let Some(at) = refusals.iter().position(|q| *q == descriptor.quality) {
+            refusals.remove(at);
+            return Err(wechat_protocol::ServiceRejected::new(
+                wechat_protocol::Service::CdnDownload,
+                -5_103_017,
+            )
+            .into());
+        }
+        drop(refusals);
         if let Some(bytes) = self.0.video_reply.lock().unwrap().clone() {
             assert_eq!(
                 descriptor.strict_size,
@@ -181,6 +196,8 @@ pub(super) fn fixture() -> (
         channels_open: (Mutex::new(true), Condvar::new()),
         sticker_count: AtomicUsize::new(0),
         sticker_replies: Mutex::new(Vec::new()),
+        qualities: Mutex::new(Vec::new()),
+        refusals: Mutex::new(Vec::new()),
     });
     Arc::get_mut(&mut Arc::get_mut(&mut core).unwrap().shared)
         .unwrap()
@@ -296,7 +313,7 @@ fn queue_download(
         .unwrap();
     job
 }
-fn release(upstream: &PausedDownloads) {
+pub(super) fn release(upstream: &PausedDownloads) {
     let (lock, signal) = &*upstream.release;
     *lock.lock().unwrap() = true;
     signal.notify_all();
@@ -519,7 +536,7 @@ fn insert_channels_card(tmp: &tempfile::TempDir) -> String {
     })
     .unwrap()
 }
-async fn wait_for_job(core: &Core, job: &str) -> String {
+pub(super) async fn wait_for_job(core: &Core, job: &str) -> String {
     for _ in 0..200 {
         let state = core.store.media_job("one", job).unwrap().state;
         if !matches!(state.as_str(), "queued" | "running") {

@@ -3056,6 +3056,11 @@ accountId: string,
  */
 messageId: string | null,
 /**
+ * ID of the chat-history item the attachment belongs to, when the message is a forwarded chat
+ * history (see `chatHistory` on the message). Omitted for other attachments.
+ */
+itemId?: string,
+/**
  * What kind of attachment this is.
  */
 kind: MediaKind,

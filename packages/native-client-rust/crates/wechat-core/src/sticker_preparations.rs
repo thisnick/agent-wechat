@@ -225,6 +225,7 @@ impl Core {
             id: id.clone(),
             account_id: account.into(),
             message_id: None,
+            item_id: None,
             kind: MediaKind::Sticker,
             variant,
             actual_variant: Some(variant),

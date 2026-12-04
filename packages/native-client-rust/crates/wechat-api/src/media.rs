@@ -64,6 +64,14 @@ pub(super) fn routes() -> Router<App> {
             "/v1/accounts/{a}/messages/{id}/media-transfers",
             post(transfer),
         )
+        .api_route(
+            "/v1/accounts/{a}/messages/{id}/items/{item}/media",
+            get(item_assets),
+        )
+        .api_route(
+            "/v1/accounts/{a}/messages/{id}/items/{item}/media-transfers",
+            post(item_transfer),
+        )
         .api_route("/v1/accounts/{a}/media/{id}", get(asset))
         .api_route("/v1/accounts/{a}/media/{id}/content", get(content))
         .api_route("/v1/accounts/{a}/jobs/{id}", get(job))
@@ -267,6 +275,43 @@ async fn transfer(
     let job = work(move || {
         let _guard = guard;
         app.core.start_media_transfer(&a, input)
+    })
+    .await?;
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(serde_json::to_value(job).map_err(anyhow::Error::from)?),
+    ))
+}
+/// The attachments of one item inside a forwarded chat history.
+async fn item_assets(
+    State(app): State<App>,
+    Extension(c): Extension<Claims>,
+    Path((a, id, item)): Path<(String, String, String)>,
+) -> ApiResult<Json<Value>> {
+    c.require(Some(&a), "media")?;
+    let assets = app
+        .core
+        .chat_history_item_assets_locked(&a, &id, &item)
+        .await?;
+    Ok(Json(json!({"items": assets})))
+}
+async fn item_transfer(
+    State(app): State<App>,
+    Extension(c): Extension<Claims>,
+    Path((a, id, item)): Path<(String, String, String)>,
+    Json(input): Json<MediaTransferRequest>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    c.require(Some(&a), "media")?;
+    if id != input.message_id {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "message_identity_mismatch",
+        ));
+    }
+    let guard = app.core.lock_account(&a).await?;
+    let job = work(move || {
+        let _guard = guard;
+        app.core.start_chat_history_item_transfer(&a, &item, input)
     })
     .await?;
     Ok((

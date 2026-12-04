@@ -103,6 +103,7 @@ impl Core {
             id: asset_id.clone(),
             account_id: account.into(),
             message_id: None,
+            item_id: None,
             kind: MediaKind::Sticker,
             variant: MediaVariant::Original,
             actual_variant: None,

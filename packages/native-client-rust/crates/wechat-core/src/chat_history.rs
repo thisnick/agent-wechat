@@ -344,6 +344,90 @@ fn read_with(content: &str, exact: bool) -> Option<Forwarded> {
     })
 }
 
+/// The download fields of one chat-history item, read from its `<dataitem>`. Never serialized:
+/// CDN addresses and keys stay inside the daemon.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ItemMedia {
+    /// `cdndataurl` and `cdndatakey`: the full copy.
+    pub data_url: Option<String>,
+    pub data_key: Option<String>,
+    /// `cdnthumburl` and `cdnthumbkey`: the thumbnail.
+    pub thumb_url: Option<String>,
+    pub thumb_key: Option<String>,
+    /// `thumbfiletype`: the CDN file type the thumbnail was stored with, when the item says.
+    pub thumb_file_type: Option<u32>,
+    /// `datasize` and `thumbsize`.
+    pub data_size: Option<u64>,
+    pub thumb_size: Option<u64>,
+}
+
+/// One listed item and its download fields. None when `id` names no item `read` lists, so an
+/// item ID can only reach a `<dataitem>` the history shows.
+pub(crate) fn item_media(content: &str, id: &str) -> Option<(ChatHistoryItem, ItemMedia)> {
+    let item = find(&read(content)?.history?.items, id)?.clone();
+    let path = id
+        .split('_')
+        .map(|part| part.parse::<usize>().ok())
+        .collect::<Option<Vec<_>>>()?;
+    let document = parse(content)?;
+    // `read` has checked the outer `<msg><appmsg>` shape.
+    let app = child(document.root_element(), "appmsg")?;
+    let mut budget = content.len();
+    let media = locate(child(app, "recorditem")?, &path, &mut budget)?;
+    Some((item, media))
+}
+
+fn find<'a>(items: &'a [ChatHistoryItem], id: &str) -> Option<&'a ChatHistoryItem> {
+    items.iter().find_map(|item| {
+        if item.id == id {
+            Some(item)
+        } else {
+            find(item.items.as_deref()?, id)
+        }
+    })
+}
+
+/// Follows `path` from a `<recorditem>` or `<recordxml>` container, under the same parse limits
+/// as the walker.
+fn locate(container: Node<'_, '_>, path: &[usize], budget: &mut usize) -> Option<ItemMedia> {
+    if let Some(record) = child(container, "recordinfo") {
+        return locate_in(record, path, budget);
+    }
+    let xml = text(container)?;
+    *budget += xml.len();
+    if xml.len() > MAX_XML_BYTES || *budget > MAX_PARSED_BYTES {
+        return None;
+    }
+    let document = parse(&xml)?;
+    locate_in(document.root_element(), path, budget)
+}
+
+fn locate_in(record: Node<'_, '_>, path: &[usize], budget: &mut usize) -> Option<ItemMedia> {
+    let (index, rest) = path.split_first()?;
+    if !is(record, "recordinfo") {
+        return None;
+    }
+    let node = child(record, "datalist")?
+        .children()
+        .filter(|n| is(*n, "dataitem"))
+        .nth(*index)?;
+    if !rest.is_empty() {
+        return locate(child(node, "recordxml")?, rest, budget);
+    }
+    let size = |name: &str| field(node, name).and_then(|v| v.parse::<u64>().ok());
+    Some(ItemMedia {
+        data_url: field(node, "cdndataurl"),
+        data_key: field(node, "cdndatakey"),
+        thumb_url: field(node, "cdnthumburl"),
+        thumb_key: field(node, "cdnthumbkey"),
+        thumb_file_type: field(node, "thumbfiletype")
+            .and_then(|v| v.parse::<u32>().ok())
+            .filter(|v| *v != 0),
+        data_size: size("datasize"),
+        thumb_size: size("thumbsize"),
+    })
+}
+
 fn clip(value: &str) -> String {
     utf8_prefix(value, MAX_FIELD_BYTES).to_owned()
 }

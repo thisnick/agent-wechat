@@ -610,6 +610,7 @@ wx messages list <THREAD> | position 1, required | Chat ID from wx chats list
 wx messages media | - | Retrieve a message attachment or report its availability
 wx messages media --cached-only | switch | Use only a copy the daemon has already saved; never start a download
 wx messages media --detach | switch | Return as soon as the work is queued instead of waiting for it
+wx messages media --item | takes <ITEM> | Item ID inside a forwarded chat history, from wx messages get (such as 3 or 3_0). A chat history's attachments belong to its items
 wx messages media --output | takes <OUTPUT> | Save the attachment to this new file; an existing file is not overwritten
 wx messages media --quality | takes <QUALITY>, default best, values best|thumbnail|standard|original|full|normal|encoded | Copy to retrieve: images have thumbnail, standard and original; videos normal and original; voice encoded. best picks the best available and full means original
 wx messages media --wait | takes <WAIT>, default 20 | Seconds to wait for the download; it keeps running after the wait ends

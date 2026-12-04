@@ -43,6 +43,8 @@ codes! {
     CALL_NOT_FOUND = "call_not_found",
     CANCELLED = "cancelled",
     CDN_404_ORIGINAL_UNAVAILABLE = "cdn_404_original_unavailable",
+    CHAT_HISTORY_ITEM_NOT_FOUND = "chat_history_item_not_found",
+    CHAT_HISTORY_ITEM_REQUIRED = "chat_history_item_required",
     COMPLETED_UPLOAD_RETRY_NOT_ADMITTED = "completed_upload_retry_not_admitted",
     CONTACT_CARD_AVATAR_UNAVAILABLE = "contact_card_avatar_unavailable",
     CONTACT_DISCOVERY_REJECTED = "contact_discovery_rejected",

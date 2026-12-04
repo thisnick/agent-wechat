@@ -378,25 +378,32 @@ pub(crate) fn message_app_for(
 pub(crate) fn forwarded_message(
     msg: &wechat_profile::Message,
 ) -> Option<crate::chat_history::Forwarded> {
+    let content = forwarded_content(msg)?;
+    let stored = msg.local_type.parse::<u64>().ok()? >> 32;
+    let forwarded = crate::chat_history::read(content)?;
+    (stored == 0 || stored == u64::try_from(forwarded.subtype).ok()?).then_some(forwarded)
+}
+
+/// An application message's XML without a group sender prefix, for reading a chat history.
+pub(crate) fn forwarded_content(msg: &wechat_profile::Message) -> Option<&str> {
     if msg.message_type != 49 {
         return None;
     }
     let content = msg.content.text.as_deref()?;
-    let content = if msg
-        .peer
-        .as_deref()
-        .is_some_and(|s| s.ends_with("@chatroom") || s.ends_with("@im.chatroom"))
-    {
-        msg.sender
-            .as_ref()
-            .and_then(|sender| content.strip_prefix(&format!("{sender}:\n")))
-            .unwrap_or(content)
-    } else {
-        content
-    };
-    let stored = msg.local_type.parse::<u64>().ok()? >> 32;
-    let forwarded = crate::chat_history::read(content)?;
-    (stored == 0 || stored == u64::try_from(forwarded.subtype).ok()?).then_some(forwarded)
+    Some(
+        if msg
+            .peer
+            .as_deref()
+            .is_some_and(|s| s.ends_with("@chatroom") || s.ends_with("@im.chatroom"))
+        {
+            msg.sender
+                .as_ref()
+                .and_then(|sender| content.strip_prefix(&format!("{sender}:\n")))
+                .unwrap_or(content)
+        } else {
+            content
+        },
+    )
 }
 
 #[cfg(test)]

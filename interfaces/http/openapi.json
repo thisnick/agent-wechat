@@ -2202,6 +2202,13 @@
             "description": "Attachment ID, used to fetch or request this copy.",
             "type": "string"
           },
+          "itemId": {
+            "description": "ID of the chat-history item the attachment belongs to, when the message is a forwarded chat\nhistory (see `chatHistory` on the message). Omitted for other attachments.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "jobId": {
             "description": "ID of the job downloading or sending this attachment. Null when there is none.",
             "type": [
@@ -11769,6 +11776,155 @@
         ]
       }
     },
+    "/v1/accounts/{a}/messages/{id}/items/{item}/media": {
+      "get": {
+        "operationId": "listChatHistoryItemMedia",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Message ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Item ID inside the message's forwarded chat history, from `chatHistory`, such as `3_0`.",
+            "in": "path",
+            "name": "item",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {},
+                "x-agent-wechat-untyped": true
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "media"
+            ]
+          }
+        ],
+        "summary": "List the copies of one forwarded chat-history item's image, video or file, using an item ID from the message's `chatHistory`, and whether each file is available. Other items list nothing.",
+        "tags": [
+          "media"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/MediaAsset"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/messages/{id}/items/{item}/media-transfers": {
+      "post": {
+        "operationId": "startChatHistoryItemMediaTransfer",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Message ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Item ID inside the message's forwarded chat history, from `chatHistory`, such as `3_0`.",
+            "in": "path",
+            "name": "item",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MediaTransferRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {},
+                "x-agent-wechat-untyped": true
+              }
+            },
+            "description": "Accepted. The work continues in the background."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "media"
+            ]
+          }
+        ],
+        "summary": "Start downloading one copy of a forwarded chat-history item's image, video or file. Poll the returned job.",
+        "tags": [
+          "media"
+        ],
+        "x-agent-wechat-sdk-request": [
+          {
+            "$ref": "#/components/schemas/MediaTransferRequest"
+          }
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/MediaJob"
+          }
+        ]
+      }
+    },
     "/v1/accounts/{a}/messages/{id}/media": {
       "get": {
         "operationId": "listMessageMedia",
@@ -11816,7 +11972,7 @@
             ]
           }
         ],
-        "summary": "List the media attached to a message and whether each file is available.",
+        "summary": "List the copies of a message's attachment and whether each file is available. A forwarded chat history answers 409 `chat_history_item_required`: its attachments belong to its items.",
         "tags": [
           "media"
         ],
