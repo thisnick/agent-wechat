@@ -15,7 +15,7 @@ pub(super) fn sticker_extension(content_type: &str) -> Option<&'static str> {
 impl Core {
     /// Acquire an advertised pack preview through the ordinary download worker.
     /// This accepts only daemon-issued preview assets and never adds membership.
-    pub fn download_sticker_preview(
+    pub(crate) fn download_sticker_preview(
         self: &Arc<Self>,
         account: &str,
         key: &str,
@@ -85,7 +85,7 @@ impl Core {
     }
     /// Read one Saved item and available original/preview references. This may
     /// index owned cache bytes; it never downloads or changes Saved membership.
-    pub fn custom_sticker(&self, account: &str, id: &str) -> Result<crate::CustomSticker> {
+    pub(crate) fn custom_sticker(&self, account: &str, id: &str) -> Result<crate::CustomSticker> {
         let mut item = self
             .saved_stickers(account)?
             .items
@@ -220,7 +220,7 @@ impl Core {
     }
     /// Explicitly acquire one Saved original with an idempotent download job.
     /// Cached originals complete locally without initiating a remote request.
-    pub fn download_custom_sticker(
+    pub(crate) fn download_custom_sticker(
         self: &Arc<Self>,
         account: &str,
         key: &str,

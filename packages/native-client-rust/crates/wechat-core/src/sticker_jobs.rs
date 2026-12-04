@@ -67,12 +67,16 @@ fn placement_satisfied(
 }
 impl Core {
     /// Request fresh Saved reconciliation. GET views never start this operation.
-    pub fn sync_custom_stickers(self: &Arc<Self>, account: &str, key: &str) -> Result<MediaJob> {
+    pub(super) fn sync_custom_stickers(
+        self: &Arc<Self>,
+        account: &str,
+        key: &str,
+    ) -> Result<MediaJob> {
         self.queue_saved_job(account, key, SavedIntent::Sync)
     }
     /// Save validated prepared media or a verified received original. The caller
     /// holds the account mutation gate during admission.
-    pub fn add_custom_sticker(
+    pub(crate) fn add_custom_sticker(
         self: &Arc<Self>,
         account: &str,
         key: &str,
@@ -81,7 +85,7 @@ impl Core {
         self.queue_saved_job(account, key, SavedIntent::Add { request })
     }
     /// Place one Saved item relative to another using an ordered-list revision.
-    pub fn move_custom_sticker(
+    pub(crate) fn move_custom_sticker(
         self: &Arc<Self>,
         account: &str,
         key: &str,
@@ -108,7 +112,7 @@ impl Core {
         )
     }
     /// Remove Saved membership asynchronously, preserving messages and unrelated media.
-    pub fn remove_custom_sticker(
+    pub(crate) fn remove_custom_sticker(
         self: &Arc<Self>,
         account: &str,
         key: &str,

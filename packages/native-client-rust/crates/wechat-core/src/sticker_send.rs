@@ -27,7 +27,7 @@ struct StickerSendPlan {
 impl Core {
     /// Send verified GIF, PNG, JPEG or WXGF sticker bytes in their original format.
     /// Acquire the canonical Saved original when no supported cached bytes exist.
-    pub fn send_sticker(
+    pub(crate) fn send_sticker(
         self: &Arc<Self>,
         account: &str,
         key: &str,
