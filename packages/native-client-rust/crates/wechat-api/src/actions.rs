@@ -273,7 +273,7 @@ async fn send_by_key(
     }
     let result = match app.core.store.send_by_key(&a, &q.key) {
         Ok(send) => serde_json::to_value(send),
-        Err(_) => serde_json::to_value(app.core.media_job_by_key(&a, &q.key)?),
+        Err(_) => serde_json::to_value(app.core.media(&a).job_by_key(&q.key)?),
     };
     Ok(Json(result.map_err(anyhow::Error::from)?))
 }

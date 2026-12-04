@@ -184,6 +184,11 @@ impl MediaAccount {
     pub fn job(&self, id: &str) -> Result<MediaJob> {
         self.core.media_job(&self.account, id)
     }
+    /// Read the send job recorded under an idempotency key, on the caller's
+    /// thread without the account guard.
+    pub fn job_by_key(&self, key: &str) -> Result<MediaJob> {
+        self.core.media_job_by_key(&self.account, key)
+    }
     /// Ask a media or send job to stop, on the caller's thread without the
     /// account guard.
     pub fn cancel_job(&self, id: &str) -> Result<MediaJob> {

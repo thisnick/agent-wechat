@@ -774,7 +774,7 @@ impl Core {
     pub(crate) fn media_job(&self, account: &str, id: &str) -> Result<MediaJob> {
         Ok(public_job(account, &self.store.media_job(account, id)?))
     }
-    pub fn media_job_by_key(&self, account: &str, key: &str) -> Result<MediaJob> {
+    pub(crate) fn media_job_by_key(&self, account: &str, key: &str) -> Result<MediaJob> {
         Ok(public_job(
             account,
             &self

@@ -510,6 +510,7 @@ async fn a_token_without_the_route_scope_is_refused_first() {
     let (_temp, core, app) = setup();
     let mut cases = cases();
     let repair = Some(json!({"limit": 1}));
+    // Only the 403 is checked here, so the expected responses are unused.
     cases.push(case(
         ("POST", "media-writeback/repair"),
         repair,
@@ -869,4 +870,23 @@ async fn an_available_asset_keeps_its_content_responses() {
             r#"release again => 200 {"released":false}"#.to_owned(),
         ]
     );
+}
+
+/// A job's own kind decides the second scope check: a sticker preparation job
+/// needs the media scope even through the job routes.
+#[tokio::test]
+async fn a_job_route_checks_the_scope_its_kind_needs() {
+    let (_temp, core, app) = setup();
+    let (_source, job) = prepared_sticker(&app).await;
+    let id = job["id"].as_str().unwrap().to_owned();
+    let send = token(&core, "send");
+    for (method, tail) in [
+        ("GET", format!("jobs/{id}")),
+        ("POST", format!("jobs/{id}/cancel")),
+        ("POST", format!("jobs/{id}/retry")),
+    ] {
+        let uri = format!("/v1/accounts/one/{tail}");
+        let reply = request(&app, &send, (method, &uri), &[], None).await;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN, "{method} {tail}");
+    }
 }
