@@ -19,6 +19,8 @@ pub use forwards::{
 };
 #[path = "groups.rs"]
 mod groups;
+#[path = "held_batches.rs"]
+mod held_batches;
 #[path = "incoming_groups.rs"]
 mod incoming_groups;
 #[path = "logout.rs"]
@@ -2362,7 +2364,7 @@ impl Core {
                         unsupported += 1;
                         blocked_count += 1;
                         if blockers.len() < 50 {
-                            blockers.push(sync_projection::held_command(command.id, &error));
+                            blockers.push(held_batches::held_command(command.id, &error));
                         }
                     }
                 }
@@ -2372,7 +2374,7 @@ impl Core {
             } else {
                 self.store.block_sync(account, &batch_id)?;
                 self.store.append_event_once(account,&format!("blocked-v2:{batch_id}"),"projection.blocked",&json!({"batchId":batch_id,"reason":"unsupported_or_unavailable_profile","retryableAfterRepair":true,"commands":blockers,"blockedCommandCount":blocked_count,"truncated":blocked_count>50}))?;
-                if held.len() < sync_projection::HELD_BATCH_REPORT_LIMIT {
+                if held.len() < held_batches::HELD_BATCH_REPORT_LIMIT {
                     held.push(json!({"batchId":batch_id,"stream":"message","commands":blockers,"blockedCommandCount":blocked_count,"truncated":blocked_count>50}));
                 }
             }

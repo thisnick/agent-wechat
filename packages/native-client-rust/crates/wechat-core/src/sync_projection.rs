@@ -96,24 +96,6 @@ pub(crate) fn projection_blocker(error: &anyhow::Error) -> Option<Value> {
         .downcast_ref::<ProjectionBlocked>()
         .and_then(|value| serde_json::to_value(value).ok())
 }
-/// Batches a replay reports with their held commands. Only batches this
-/// replay tried are listed; `pendingBatches` counts every unfinished batch.
-pub(crate) const HELD_BATCH_REPORT_LIMIT: usize = 20;
-/// Describe why a command is held, for `projection.blocked` and the replay
-/// result. A plain error is reported only when it is an identifier-shaped
-/// code; free text could carry account data.
-pub(crate) fn held_command(command_id: i32, error: &anyhow::Error) -> Value {
-    projection_blocker(error).unwrap_or_else(|| {
-        let message = error.to_string();
-        let code = (!message.is_empty()
-            && message.len() <= 64
-            && message
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'))
-        .then_some(message);
-        json!({"commandId":command_id,"reason":"unsupported_or_unavailable_profile","errorCode":code})
-    })
-}
 fn command_blocker(command: &SyncCommand) -> ProjectionBlocked {
     // Linux 4.1.13.26 dispatch at 0x6226f90 (table 0x1f201bc) calls:
     // 1 -> 0x6227930 -> ModUserInfo constructor 0x7ca80a0;
@@ -1985,23 +1967,6 @@ mod encrypted_roundtrip {
             .unwrap(),
         }
     }
-    /// The replay names the held batch and command. A second replay names them
-    /// again, though `projection.blocked` is written only once.
-    fn assert_location_batch_reported_held(core: &Core, store: &Store, first: &Value) {
-        for result in [first.clone(), core.recover_projection("one").unwrap()] {
-            let held = result["heldBatches"].as_array().unwrap();
-            assert_eq!(held.len(), 1, "{result}");
-            assert_eq!(held[0]["batchId"], "location-upgrade");
-            assert_eq!(held[0]["stream"], "message");
-            assert_eq!(held[0]["blockedCommandCount"], 1);
-            assert_eq!(held[0]["truncated"], false);
-            assert_eq!(held[0]["commands"].as_array().unwrap().len(), 1);
-            assert_eq!(held[0]["commands"][0]["commandId"], 5);
-        }
-        let blocked = store.events("one", 0, 100).unwrap();
-        let blocked = blocked.iter().filter(|e| e.kind == "projection.blocked");
-        assert_eq!(blocked.count(), 1);
-    }
     #[test]
     fn retained_locations_recover_into_encrypted_history_and_skip_tracking_controls() {
         let temporary = tempfile::tempdir().unwrap();
@@ -2081,7 +2046,6 @@ mod encrypted_roundtrip {
         // can't be written and still holds the batch.
         assert_eq!(result["projectedCommands"], 5);
         assert_eq!(result["pendingCommands"], 1);
-        assert_location_batch_reported_held(&core, &store, &result);
         assert!(store
             .runtime("one", "skipped-control:projected:location-upgrade:3")
             .unwrap()
