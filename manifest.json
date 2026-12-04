@@ -1,0 +1,38 @@
+[
+  {
+    "name": "chat-history-viewer",
+    "description": "A forwarded chat history arrives as a card; opening it shows each message, an image full size, a nested history and a file to save.",
+    "viewport": "desktop",
+    "seconds": 27.3,
+    "chapters": [
+      {
+        "title": "A chat history arrives",
+        "at": 0.712
+      },
+      {
+        "title": "Open it",
+        "at": 4.763
+      },
+      {
+        "title": "View an image",
+        "at": 9.807
+      },
+      {
+        "title": "Open the nested history",
+        "at": 15.592
+      },
+      {
+        "title": "Save a file",
+        "at": 20.541
+      }
+    ],
+    "width": 720,
+    "files": {
+      "preview": "chat-history-viewer.gif",
+      "mp4": "chat-history-viewer.mp4",
+      "frames": "chat-history-viewer-frames.png"
+    },
+    "commit": "13b12685c55a17cf795070b7c6c4f4f377d23f26",
+    "run": "https://github.com/thisnick/agent-wechat/actions/runs/47412234518"
+  }
+]
