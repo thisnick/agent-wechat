@@ -1004,26 +1004,6 @@ impl Core {
         let reader = self.profile_reader_owned(account)?;
         self.media_assets_with_reader(account, message_id, &reader)
     }
-    pub fn media_assets_batch(
-        &self,
-        account: &str,
-        ids: &[String],
-    ) -> Result<Vec<(String, Result<Vec<MediaAsset>>)>> {
-        if ids.is_empty() || ids.len() > 40 || ids.iter().any(|id| id.is_empty() || id.len() > 8192)
-        {
-            bail!("invalid_request");
-        }
-        let reader = self.profile_reader_owned(account)?;
-        Ok(ids
-            .iter()
-            .map(|id| {
-                (
-                    id.clone(),
-                    self.media_assets_with_reader(account, id, &reader),
-                )
-            })
-            .collect())
-    }
     #[expect(clippy::too_many_lines)]
     fn media_assets_with_reader(
         &self,

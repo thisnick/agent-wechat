@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import fs from "node:fs/promises";
 
 export class AttachmentTooLargeError extends Error {}
 
@@ -79,13 +78,4 @@ export async function saveVerifiedManagedAttachmentStream(params: { stream: Asyn
     { assertCommitAllowed: params.assertCurrent, durable: true });
   if (!finished || saved.size != null && saved.size !== size) throw new Error("Native attachment stream was not fully saved");
   return { path: saved.path, size, sha256: params.expectedSha256, filename: params.filename };
-}
-
-export async function attachmentPathExists(filePath: string | undefined): Promise<boolean> {
-  if (!filePath) return false;
-  try {
-    return (await fs.stat(filePath)).isFile();
-  } catch {
-    return false;
-  }
 }

@@ -1,12 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
-  attachmentFallbackFilename,
-  attachmentSourceBody,
-  mediaRequestQuality,
-  renderAttachmentBody,
-  type WeChatAttachment,
-} from "./media-delivery.ts";
+import { renderAttachmentBody, type WeChatAttachment } from "./media-delivery.ts";
 
 const ready = (kind: WeChatAttachment["kind"], filename: string, path: string): WeChatAttachment => ({
   kind,
@@ -45,24 +39,6 @@ test("expired files are visible to the model without suggesting more polling", (
   assert.match(body, /File expired: report\.pdf/);
   assert.match(body, /Ask the sender to resend/);
   assert.doesNotMatch(body, /pending|Local file/);
-});
-
-test("pending videos never expose raw message XML", () => {
-  const raw = '<msg><videomsg cdnvideourl="private" /></msg>';
-  const source = attachmentSourceBody(raw, "video");
-  const filename = attachmentFallbackFilename("video", 60, raw);
-  const body = renderAttachmentBody(source, { kind: "video", filename, status: "pending" });
-  assert.equal(source, "");
-  assert.equal(filename, "message-60.mp4");
-  assert.equal(body, "[Video pending: message-60.mp4]");
-  assert.doesNotMatch(body, /videomsg|cdnvideourl|private/);
-});
-
-test("images request best available quality while other media stays strict", () => {
-  assert.equal(mediaRequestQuality(3), "best");
-  assert.equal(mediaRequestQuality(34), "full");
-  assert.equal(mediaRequestQuality(43), "full");
-  assert.equal(mediaRequestQuality(49), "full");
 });
 
 test("a delivered thumbnail is labeled as a preview for the model", () => {

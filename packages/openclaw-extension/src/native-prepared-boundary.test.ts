@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { NativeMessage } from "@agent-wechat/shared";
 import { NativeConsumerState, type NativeSuppliedAsset } from "./native-consumer-state.ts";
-import { invalidateNativePreparedInputs, nativeDispatchManifest, observeNativeModelCall, observeNativePreparedInput, registerNativePreparedBoundary, trackNativePreparedText } from "./native-prepared-boundary.ts";
+import { invalidateNativePreparedInputs, nativeDispatchManifest, observeNativeModelCall, observeNativePreparedInput, registerNativePreparedBoundary, trackNativePreparedInput } from "./native-prepared-boundary.ts";
 
 test("location metadata binds prepared input without changing older message hashes", () => {
   const message = { id: "m", accountId: "a", threadId: "peer", type: 1, body: "existing input" } as NativeMessage;
@@ -38,7 +38,7 @@ function fixture(t: any, options: { access?: boolean; policy?: "never" | "on_mod
   state.accept("1", message, "live");
   const manifest = nativeDispatchManifest({ message, inputBody: message.body!, sessionKey: "session", agentId: "agent", channelAccountId: "default" });
   state.update("m", { state: "dispatching", dispatchManifest: manifest });
-  trackNativePreparedText(manifest, state.preparedCallback(["m"], options.policy ?? "on_model_dispatch"));
+  trackNativePreparedInput(manifest, state.preparedCallback(["m"], options.policy ?? "on_model_dispatch"));
   const input: any = { runId: manifest.runId, sessionId: "transcript", provider: "fixture", model: "local", prompt: "[Tue 2026-10-20 12:00 UTC] exact input", historyMessages: [{ role: "custom", customType: "openclaw.runtime-context", details: { source: "openclaw-runtime-context", runtimeContextCarrier: true, fragments: [{ kind: "conversation-data", text: `Conversation info: ⟦openclaw:ctx⟧\n\`\`\`json\n${JSON.stringify({ message_id: manifest.messageSid, chat_id: "wechat:peer" })}\n\`\`\`` }] } }] };
   const context: any = { runId: manifest.runId, sessionId: "transcript", sessionKey: "session", agentId: "agent", accountId: "default", channel: "agent-wechat", chatId: "wechat:peer" };
   const model: any = { runId: manifest.runId, callId: "call", sessionId: "transcript", sessionKey: "session", provider: "fixture", model: "local" };
@@ -66,7 +66,7 @@ test("released host needs both exact prepared input and correlated model start",
 test("text that looks like an attachment note is ordinary input when nothing is attached", t => {
   const f = fixture(t); const text = "[media attached: not a file]";
   const manifest = nativeDispatchManifest({ message: { id: "m", accountId: "a", threadId: "peer", type: 1, body: text } as NativeMessage, inputBody: text, sessionKey: "session", agentId: "agent", channelAccountId: "default" });
-  f.state.update("m", { dispatchManifest: manifest }); trackNativePreparedText(manifest, f.state.preparedCallback(["m"], "on_model_dispatch"));
+  f.state.update("m", { dispatchManifest: manifest }); trackNativePreparedInput(manifest, f.state.preparedCallback(["m"], "on_model_dispatch"));
   const context = { ...f.context, runId: manifest.runId }, fact = f.input.historyMessages[0].details.fragments[0];
   const historyMessages = [{ ...f.input.historyMessages[0], details: { ...f.input.historyMessages[0].details, fragments: [{ ...fact, text: fact.text.replace(f.manifest.messageSid, manifest.messageSid) }] } }];
   observeNativePreparedInput({ ...f.input, runId: manifest.runId, prompt: text, historyMessages }, context); observeNativeModelCall({ ...f.model, runId: manifest.runId }, context);

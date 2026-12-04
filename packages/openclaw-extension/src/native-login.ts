@@ -5,7 +5,6 @@ import type { OpenClawPluginApi, OpenClawPluginToolContext } from "openclaw/plug
 import type { NativeOperation, NativeWeChatClient } from "@agent-wechat/shared";
 import { ensureNativeHost } from "./native-host.ts";
 import { nativeConfigurationKey } from "./native-secrets.ts";
-import { nativeOutboundDelivery, submitNativeText, type NativeOutboundDelivery } from "./native-send.ts";
 import { resolveWeChatAccount, type ResolvedWeChatAccount } from "./types.ts";
 type LoginAccess = { host?: typeof ensureNativeHost; signal?: AbortSignal; assertCurrent?: () => void };
 type LoginResult = { connected: boolean; state: string; operationId?: string; qrDataUrl?: string; message: string };
@@ -61,12 +60,6 @@ export async function nativeLoginWait(account: ResolvedWeChatAccount, timeoutMs 
   }
   guard(access);
   return { connected: false, state: active.operation.state, operationId: active.operation.id, message: "Native login remains pending; wait on the same operation rather than starting a replacement" };
-}
-export async function sendNativeText(account: ResolvedWeChatAccount, threadId: string, text: string, key = randomUUID()): Promise<NativeOutboundDelivery> {
-  const native = account.native!; const { client } = await ensureNativeHost(native);
-  const send = await submitNativeText(client, native.accountId, threadId, text, key);
-  return nativeOutboundDelivery(client, native.accountId, threadId, send.localMessageId ? [send.localMessageId] : [],
-    { sendId: send.id, state: send.state, serverIds: send.serverId ? [send.serverId] : undefined });
 }
 
 export function createNativeLoginTool(account: ResolvedWeChatAccount, dependencies: { host?: typeof ensureNativeHost; context?: OpenClawPluginToolContext } = {}): ChannelAgentTool & { catalogMode: "direct-only" } {
