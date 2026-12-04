@@ -373,7 +373,11 @@ pub(crate) fn message_app_for(
     (stored == 0 || stored == parsed.subtype as u64).then_some(parsed)
 }
 
-pub(crate) fn forwarded_body(msg: &wechat_profile::Message) -> Option<(u64, String)> {
+/// The chat history a Combine and Forward message (49/19), or a subtype-40 stub for one, carries.
+/// The stored subtype, when known, must agree with the XML.
+pub(crate) fn forwarded_message(
+    msg: &wechat_profile::Message,
+) -> Option<crate::chat_history::Forwarded> {
     if msg.message_type != 49 {
         return None;
     }
@@ -391,14 +395,8 @@ pub(crate) fn forwarded_body(msg: &wechat_profile::Message) -> Option<(u64, Stri
         content
     };
     let stored = msg.local_type.parse::<u64>().ok()? >> 32;
-    match stored {
-        19 => crate::forwarded::render(content).map(|body| (19, body)),
-        40 => crate::forwarded::render_big_xml(content).map(|body| (40, body)),
-        0 => crate::forwarded::render(content)
-            .map(|body| (19, body))
-            .or_else(|| crate::forwarded::render_big_xml(content).map(|body| (40, body))),
-        _ => None,
-    }
+    let forwarded = crate::chat_history::read(content)?;
+    (stored == 0 || stored == u64::try_from(forwarded.subtype).ok()?).then_some(forwarded)
 }
 
 #[cfg(test)]

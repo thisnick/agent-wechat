@@ -648,7 +648,7 @@ pub(crate) fn normalized_message(
     if let Some(location) = &location {
         text = Some(location.body());
     }
-    let forwarded = crate::quotes::forwarded_body(&msg);
+    let forwarded = crate::quotes::forwarded_message(&msg);
     let app_type = (msg.message_type == 49)
         .then(|| {
             let stored = msg.local_type.parse::<u64>().unwrap_or(0) >> 32;
@@ -656,8 +656,8 @@ pub(crate) fn normalized_message(
                 Some(stored)
             } else if let Some(app) = app.as_ref() {
                 Some(app.subtype as u64)
-            } else if let Some((subtype, _)) = forwarded.as_ref() {
-                Some(*subtype)
+            } else if let Some(forwarded) = forwarded.as_ref() {
+                u64::try_from(forwarded.subtype).ok()
             } else {
                 None
             }
@@ -678,9 +678,10 @@ pub(crate) fn normalized_message(
     if let Some(body) = app.as_ref().and_then(|a| a.text.as_ref()) {
         text = Some(body.clone());
     }
-    if let Some((_, body)) = forwarded {
-        text = Some(body);
-    }
+    let chat_history = forwarded.map(|forwarded| {
+        text = Some(crate::forwarded::body(&forwarded));
+        forwarded.history
+    });
     // System notices may carry a transport peer in the official row. That
     // peer is not the author of the notice. Recall normalization separately
     // restores an original author only when its own evidence establishes one.
@@ -697,6 +698,9 @@ pub(crate) fn normalized_message(
     }
     if let Some(summary) = summary {
         value["summary"] = serde_json::to_value(summary)?;
+    }
+    if let Some(history) = chat_history.flatten() {
+        value["chatHistory"] = serde_json::to_value(history)?;
     }
     Ok(value)
 }

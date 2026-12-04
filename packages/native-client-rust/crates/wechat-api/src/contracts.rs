@@ -67,6 +67,12 @@ pub struct NativeMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub summary: Option<wechat_core::MessageSummary>,
+    /// The forwarded messages, when this is a Combine and Forward chat history (`49/19`, or a
+    /// `49/40` stub that carries one). Omitted for other messages and when the history cannot be
+    /// read; `body` then shows its title or an unavailable marker.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub chat_history: Option<wechat_core::ChatHistory>,
     /// Recall details. Present only when the message was recalled, in which case `body` is
     /// `[Message recalled]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -803,6 +809,10 @@ pub fn typescript() -> String {
         wechat_core::LinkCard::decl(),
         wechat_core::LocationCoordinateSystem::decl(),
         wechat_core::LocationCard::decl(),
+        wechat_core::ChatHistoryItemKind::decl(),
+        wechat_core::ChatHistoryUnavailable::decl(),
+        wechat_core::ChatHistoryItem::decl(),
+        wechat_core::ChatHistory::decl(),
         wechat_core::ContactCardKind::decl(),
         wechat_core::CallMedia::decl(),
         wechat_core::CallOutcome::decl(),
@@ -1132,6 +1142,25 @@ mod read_contract_tests {
             value["location"]
         );
         value["location"]["coordinateSystem"] = serde_json::json!("wgs84");
+        assert!(serde_json::from_value::<NativeMessage>(value).is_err());
+    }
+    #[test]
+    fn chat_history_is_additive_and_round_trips_nested_items() {
+        let mut value = serde_json::json!({"id":"fwd","accountId":"a","threadId":"t","serverId":"42",
+            "senderId":"u","type":49,"appMessageType":19,"direction":"incoming","body":"[Chat History] Team",
+            "createdAt":null,"mentions":{"state":"unknown","userIds":[],"self":null,"all":null,"source":null},"version":"v","media":[]});
+        let old: NativeMessage = serde_json::from_value(value.clone()).unwrap();
+        assert!(old.chat_history.is_none());
+        value["chatHistory"] = serde_json::json!({"title":"Team","truncated":false,"items":[
+            {"id":"0","kind":"image","dataType":2,"senderName":"Alice","advertisedByteLength":2048},
+            {"id":"1","kind":"chat_history","dataType":17,"title":"Inner","items":[{"id":"1_0","kind":"text","dataType":1,"text":"hi"}]},
+            {"id":"2","kind":"chat_history","dataType":17,"unavailable":"depth_limit"}]});
+        let parsed: NativeMessage = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(
+            serde_json::to_value(parsed).unwrap()["chatHistory"],
+            value["chatHistory"]
+        );
+        value["chatHistory"]["items"][0]["kind"] = serde_json::json!("hologram");
         assert!(serde_json::from_value::<NativeMessage>(value).is_err());
     }
     #[test]

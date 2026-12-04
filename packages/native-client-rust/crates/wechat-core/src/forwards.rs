@@ -597,9 +597,9 @@ pub(crate) fn app_msg_echo_matches(
     }
     match subtype {
         19 => {
-            let a_render = crate::forwarded::render(stored_xml);
-            let b_render = crate::forwarded::render(incoming_xml);
-            a_render.is_some() && a_render == b_render
+            // Exact item text: display text hides item XML and cuts long text, so two
+            // different histories could look the same.
+            crate::chat_history::same_history(stored_xml, incoming_xml)
         }
         3..=5 => xml_field(a, "url") == xml_field(b, "url"),
         33 | 36 => {

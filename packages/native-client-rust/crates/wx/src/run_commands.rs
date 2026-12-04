@@ -488,7 +488,8 @@ async fn messages(
             if id.is_some() && message["threadId"] != thread_or_id {
                 bail!("message does not belong to selected thread");
             }
-            message
+            output.message(&message)?;
+            return Ok(None);
         }
         MessageCommand::Send(args) => {
             let (value, replayed) = send(r, settings, *args).await?;
