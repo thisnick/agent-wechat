@@ -1308,6 +1308,94 @@ poiId: string | null,
  * as sent.
  */
 coordinateSystem: LocationCoordinateSystem, };
+export type ChatHistoryItemKind = "text" | "image" | "voice" | "video" | "link" | "location" | "music" | "file" | "contact_card" | "chat_history" | "mini_program" | "note" | "channels" | "channels_live" | "sticker" | "other";
+export type ChatHistoryUnavailable = "depth_limit" | "unreadable";
+export type ChatHistoryItem = {
+/**
+ * Item ID within this message: the item's position at each level, counted from 0 and joined
+ * with underscores, so `3_0` is the first item of the history nested as item `3`. The official
+ * client numbers items the same way. It stays the same for the message. Pass it back
+ * unchanged to routes that take an item ID.
+ */
+id: string,
+/**
+ * What the item is, read from `dataType`.
+ */
+kind: ChatHistoryItemKind,
+/**
+ * WeChat's numeric item type, such as 1 text, 2 image, 4 video, 8 file and 17 chat history.
+ * Omitted when the item has none.
+ */
+dataType?: number,
+/**
+ * Display name of the original sender, as saved in the history. Omitted when there is none.
+ */
+senderName?: string,
+/**
+ * ID of the original sender, when the history saved one. Omitted otherwise.
+ */
+senderId?: string,
+/**
+ * When the original message was sent, as an RFC 3339 time. Omitted when the history did not
+ * save it.
+ */
+sentAt?: string,
+/**
+ * The send time as the sender's client wrote it, such as `2026-01-01 12:00`, in that
+ * client's time zone. Omitted when there is none.
+ */
+sentAtText?: string,
+/**
+ * Item title, such as a file's name or a link's or nested history's title. Omitted when there
+ * is none. Text over 64 KiB is cut.
+ */
+title?: string,
+/**
+ * Item text: a text message's content, or a description for other items. Omitted when there
+ * is none. Text over 64 KiB is cut.
+ */
+text?: string,
+/**
+ * File extension the sender gave, such as `pdf` or `mp4`. Omitted when there is none.
+ */
+fileExtension?: string,
+/**
+ * Size in bytes the sender advertised for the item's file. Omitted when there is none, which
+ * does not mean the file is empty.
+ */
+advertisedByteLength?: bigint,
+/**
+ * Length of a video item in seconds. Omitted for other items and when there is none.
+ */
+durationSeconds?: number,
+/**
+ * Address a link item opens, when it is an http or https address. Omitted otherwise.
+ */
+url?: string,
+/**
+ * Items of a nested chat history, in order. Omitted for other items and when the nested
+ * history could not be read; `unavailable` then says why.
+ */
+items?: Array<ChatHistoryItem>,
+/**
+ * Why a nested history has no `items`. Omitted otherwise.
+ */
+unavailable?: ChatHistoryUnavailable, };
+export type ChatHistory = {
+/**
+ * Title the sender's client gave the history, such as `Chat history of Alice and Bob`. Null
+ * when it has none.
+ */
+title: string | null,
+/**
+ * The forwarded messages in order. A nested history's messages are inside its item.
+ */
+items: Array<ChatHistoryItem>,
+/**
+ * True when limits left items out: at most 500 items are read across all levels, at most
+ * 256 KiB of item text, and at most 1 MiB of XML per level and 2 MiB in all.
+ */
+truncated: boolean, };
 export type ContactCardKind = "personal" | "official_account" | "wecom" | "customer_support" | "photo_account";
 export type CallMedia = "video" | "voice" | "unknown";
 export type CallOutcome = "connected" | "not_connected" | "canceled" | "canceled_by_peer" | "declined" | "declined_by_peer" | "busy" | "busy_peer" | "not_answered" | "not_answered_by_peer" | "answered_elsewhere" | "declined_elsewhere" | "ended" | "unsupported_by_peer" | "unknown";
@@ -1546,6 +1634,12 @@ location?: LocationCard,
  * in `MessageSummary` are reserved for follow-up parsers. Omitted for other messages.
  */
 summary?: MessageSummary,
+/**
+ * The forwarded messages, when this is a Combine and Forward chat history (`49/19`, or a
+ * `49/40` stub that carries one). Omitted for other messages and when the history cannot be
+ * read; `body` then shows its title or an unavailable marker.
+ */
+chatHistory?: ChatHistory,
 /**
  * Recall details. Present only when the message was recalled, in which case `body` is
  * `[Message recalled]`.
@@ -2962,6 +3056,11 @@ accountId: string,
  */
 messageId: string | null,
 /**
+ * ID of the chat-history item the attachment belongs to, when the message is a forwarded chat
+ * history (see `chatHistory` on the message). Omitted for other attachments.
+ */
+itemId?: string,
+/**
  * What kind of attachment this is.
  */
 kind: MediaKind,
@@ -3054,6 +3153,11 @@ assets: Array<MediaAsset>,
  * Error code when this message's attachments could not be listed, otherwise null.
  */
 error: string | null, };
+export type NativeMediaAssets = {
+/**
+ * Each copy, with whether its bytes are available. Empty when there is no attachment.
+ */
+items: Array<MediaAsset>, };
 export type NativeMediaBatch = {
 /**
  * One entry for each requested message.

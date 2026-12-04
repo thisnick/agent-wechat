@@ -11,6 +11,7 @@ import type {
   ContactCardSendRequest,
   LoginRequest,
   MediaAsset,
+  NativeMediaAssets,
   MediaJob,
   MediaSendRequest,
   MediaTransferRequest,
@@ -636,6 +637,15 @@ export class NativeWeChatClient {
     })) };
   }
   transferMedia(accountId: string, input: MediaTransferRequest): Promise<MediaJob> { return this.request(`v1/accounts/${id(accountId)}/messages/${id(input.messageId)}/media-transfers`, { method: "POST", body: JSON.stringify(input) }); }
+  /** The copies of one forwarded chat-history item's image, video or file (item IDs come from the message's `chatHistory`). */
+  chatHistoryItemMedia(accountId: string, messageId: string, itemId: string, signal?: AbortSignal): Promise<NativeMediaAssets> {
+    return this.request(`v1/accounts/${id(accountId)}/messages/${id(messageId)}/items/${id(itemId)}/media`, { signal });
+  }
+  /** Start downloading one copy of a forwarded chat-history item's attachment. */
+  transferChatHistoryItemMedia(accountId: string, itemId: string, input: MediaTransferRequest): Promise<MediaJob> {
+    const path = `v1/accounts/${id(accountId)}/messages/${id(input.messageId)}/items/${id(itemId)}/media-transfers`;
+    return this.request(path, { method: "POST", body: JSON.stringify(input) });
+  }
   mediaAsset(accountId: string, assetId: string): Promise<MediaAsset> { return this.request(`v1/accounts/${id(accountId)}/media/${id(assetId)}`); }
   job(accountId: string, jobId: string, signal?: AbortSignal): Promise<MediaJob> { return this.request(`v1/accounts/${id(accountId)}/jobs/${id(jobId)}`, { signal }); }
   cancelJob(accountId: string, jobId: string): Promise<MediaJob> { return this.request(`v1/accounts/${id(accountId)}/jobs/${id(jobId)}/cancel`, { method: "POST", body: "{}" }); }

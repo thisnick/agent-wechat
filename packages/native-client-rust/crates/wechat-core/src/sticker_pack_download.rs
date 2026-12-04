@@ -286,6 +286,7 @@ impl Core {
             id: id.into(),
             account_id: account.into(),
             message_id: None,
+            item_id: None,
             kind: if mime == "application/zip" {
                 MediaKind::File
             } else {

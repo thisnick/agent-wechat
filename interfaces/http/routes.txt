@@ -299,6 +299,7 @@ response CustomSticker.original.contentUrl | string, required, nullable | Path o
 response CustomSticker.original.expiresAt | integer, required, nullable, min 0, format uint64 | When WeChat's copy expires, as Unix time in seconds. Null when WeChat gave no expiry.
 response CustomSticker.original.filename | string, required, nullable | File name of the attachment, when it has one. Null otherwise.
 response CustomSticker.original.id | string, required | Attachment ID, used to fetch or request this copy.
+response CustomSticker.original.itemId | string, nullable | ID of the chat-history item the attachment belongs to, when the message is a forwarded chat history (see `chatHistory` on the message). Omitted for other attachments.
 response CustomSticker.original.jobId | string, required, nullable | ID of the job downloading or sending this attachment. Null when there is none.
 response CustomSticker.original.kind | string, required, values image|file|video|voice|sticker | What kind of attachment this is.
 response CustomSticker.original.messageId | string, required, nullable | ID of the message the attachment belongs to. Null when it is not tied to a message.
@@ -333,6 +334,7 @@ response CustomStickerList.items[].original.contentUrl | string, required, nulla
 response CustomStickerList.items[].original.expiresAt | integer, required, nullable, min 0, format uint64 | When WeChat's copy expires, as Unix time in seconds. Null when WeChat gave no expiry.
 response CustomStickerList.items[].original.filename | string, required, nullable | File name of the attachment, when it has one. Null otherwise.
 response CustomStickerList.items[].original.id | string, required | Attachment ID, used to fetch or request this copy.
+response CustomStickerList.items[].original.itemId | string, nullable | ID of the chat-history item the attachment belongs to, when the message is a forwarded chat history (see `chatHistory` on the message). Omitted for other attachments.
 response CustomStickerList.items[].original.jobId | string, required, nullable | ID of the job downloading or sending this attachment. Null when there is none.
 response CustomStickerList.items[].original.kind | string, required, values image|file|video|voice|sticker | What kind of attachment this is.
 response CustomStickerList.items[].original.messageId | string, required, nullable | ID of the message the attachment belongs to. Null when it is not tied to a message.
@@ -362,6 +364,7 @@ response MediaAsset.contentUrl | string, required, nullable | Path on the daemon
 response MediaAsset.expiresAt | integer, required, nullable, min 0, format uint64 | When WeChat's copy expires, as Unix time in seconds. Null when WeChat gave no expiry.
 response MediaAsset.filename | string, required, nullable | File name of the attachment, when it has one. Null otherwise.
 response MediaAsset.id | string, required | Attachment ID, used to fetch or request this copy.
+response MediaAsset.itemId | string, nullable | ID of the chat-history item the attachment belongs to, when the message is a forwarded chat history (see `chatHistory` on the message). Omitted for other attachments.
 response MediaAsset.jobId | string, required, nullable | ID of the job downloading or sending this attachment. Null when there is none.
 response MediaAsset.kind | string, required, values image|file|video|voice|sticker | What kind of attachment this is.
 response MediaAsset.messageId | string, required, nullable | ID of the message the attachment belongs to. Null when it is not tied to a message.
@@ -770,6 +773,37 @@ response NativeGroupPage.items[]<NativeTombstone>.id | string, required | ID of 
 response NativeGroupPage.items[]<NativeTombstone>.version | string, required | Fingerprint of the saved profile data in which the resource is missing, the same value as `sourceGeneration` on the page.
 response NativeGroupPage.nextCursor | string, required, nullable | Pass it as `cursor` with the same query to get the next page. Null on the last page.
 response NativeGroupPage.sourceGeneration | string, required | Fingerprint of the saved profile data the page was read from. It changes when the profile files change.
+response NativeMediaAssets | object | The copies of one attachment, such as a forwarded chat-history item's image.
+response NativeMediaAssets.items | array of object, required | Each copy, with whether its bytes are available. Empty when there is no attachment.
+response NativeMediaAssets.items[] | object | One copy of a message's attachment, and whether its bytes have been downloaded and checked.
+response NativeMediaAssets.items[].accountId | string, required | ID of the account the attachment belongs to.
+response NativeMediaAssets.items[].actualVariant | string, required, nullable, values best|thumbnail|standard|original|normal|encoded | Which copy the cached bytes really are, once checked. Null until bytes are cached.
+response NativeMediaAssets.items[].advertisedByteLength | integer, nullable, min 0, format uint64 | Size in bytes the sender advertised, which can differ from the checked size. Omitted when the sender gave none, which does not mean the file is empty.
+response NativeMediaAssets.items[].animationFrames | integer, required, nullable, min 0, format uint32 | Number of frames when the attachment is an animated image. Null otherwise.
+response NativeMediaAssets.items[].autoDownloadAllowed | boolean, nullable | True when the account's current download setting allows this copy to be downloaded automatically.
+response NativeMediaAssets.items[].byteLength | integer, required, nullable, min 0, format uint64 | Size in bytes of the cached bytes that were checked. Null until they are cached.
+response NativeMediaAssets.items[].contentType | string, required, nullable | MIME type of the cached bytes. Null until they are cached.
+response NativeMediaAssets.items[].contentUrl | string, required, nullable | Path on the daemon to fetch the cached bytes from. Null until the attachment is available.
+response NativeMediaAssets.items[].expiresAt | integer, required, nullable, min 0, format uint64 | When WeChat's copy expires, as Unix time in seconds. Null when WeChat gave no expiry.
+response NativeMediaAssets.items[].filename | string, required, nullable | File name of the attachment, when it has one. Null otherwise.
+response NativeMediaAssets.items[].id | string, required | Attachment ID, used to fetch or request this copy.
+response NativeMediaAssets.items[].itemId | string, nullable | ID of the chat-history item the attachment belongs to, when the message is a forwarded chat history (see `chatHistory` on the message). Omitted for other attachments.
+response NativeMediaAssets.items[].jobId | string, required, nullable | ID of the job downloading or sending this attachment. Null when there is none.
+response NativeMediaAssets.items[].kind | string, required, values image|file|video|voice|sticker | What kind of attachment this is.
+response NativeMediaAssets.items[].messageId | string, required, nullable | ID of the message the attachment belongs to. Null when it is not tied to a message.
+response NativeMediaAssets.items[].officialWriteback | string, required | Whether the downloaded copy was also saved into the official profile's own media folders: `complete`, `pending`, `blocked`, or `unsupported` for media that is never saved there.
+response NativeMediaAssets.items[].preview | object, nullable | A separately hashed still image. Its bytes never replace the source asset.
+response NativeMediaAssets.items[].preview.byteLength | integer, required, min 0, format uint64 | Size of the preview in bytes.
+response NativeMediaAssets.items[].preview.contentType | string, required | MIME type of the preview.
+response NativeMediaAssets.items[].preview.contentUrl | string, required | Path on the daemon to fetch the preview from.
+response NativeMediaAssets.items[].preview.filename | string, required | File name of the preview.
+response NativeMediaAssets.items[].preview.sha256 | string, required | SHA-256 of the preview bytes, as lowercase hex.
+response NativeMediaAssets.items[].preview.sourceSha256 | string, required | SHA-256 of the original image bytes this preview was made from.
+response NativeMediaAssets.items[].reason | string, required, nullable | Machine-readable code explaining the state, such as `media_expired`. Null when there is nothing to explain.
+response NativeMediaAssets.items[].retryable | boolean, required | True when asking for the download again can still succeed. A failed image, voice note or sticker is retryable: a new transfer request starts a fresh download.
+response NativeMediaAssets.items[].sha256 | string, required, nullable | SHA-256 of the cached bytes, as lowercase hex. Null until they are cached.
+response NativeMediaAssets.items[].state | string, required | `pending` (not downloaded yet, or its download is queued or running), `available` (downloaded and checked), `failed` or `cancelled` (its last download ended without bytes), `expired` (WeChat no longer has it) or `unsupported`.
+response NativeMediaAssets.items[].variant | string, required, values best|thumbnail|standard|original|normal|encoded | Which copy this is, as advertised by the message.
 response NativeMediaBatch | object | Attachments of several messages.
 response NativeMediaBatch.items | array of object, required | One entry for each requested message.
 response NativeMediaBatch.items[] | object | The attachments found for one message.
@@ -786,6 +820,7 @@ response NativeMediaBatch.items[].assets[].contentUrl | string, required, nullab
 response NativeMediaBatch.items[].assets[].expiresAt | integer, required, nullable, min 0, format uint64 | When WeChat's copy expires, as Unix time in seconds. Null when WeChat gave no expiry.
 response NativeMediaBatch.items[].assets[].filename | string, required, nullable | File name of the attachment, when it has one. Null otherwise.
 response NativeMediaBatch.items[].assets[].id | string, required | Attachment ID, used to fetch or request this copy.
+response NativeMediaBatch.items[].assets[].itemId | string, nullable | ID of the chat-history item the attachment belongs to, when the message is a forwarded chat history (see `chatHistory` on the message). Omitted for other attachments.
 response NativeMediaBatch.items[].assets[].jobId | string, required, nullable | ID of the job downloading or sending this attachment. Null when there is none.
 response NativeMediaBatch.items[].assets[].kind | string, required, values image|file|video|voice|sticker | What kind of attachment this is.
 response NativeMediaBatch.items[].assets[].messageId | string, required, nullable | ID of the message the attachment belongs to. Null when it is not tied to a message.
@@ -808,6 +843,26 @@ response NativeMessage | object | A saved message as read from the account's pro
 response NativeMessage.accountId | string, required | ID of the account the message belongs to.
 response NativeMessage.appMessageType | integer, required, nullable, format int32 | For app messages (type 49), the app subtype, such as 5 link, 6 file, 8 shared sticker, 19 forwarded chat and 57 quote reply. Null for other messages.
 response NativeMessage.body | string, required, nullable | Readable text of the message, such as the text itself or a summary of a link, location or forwarded chat. Null when there is nothing readable, for example for a photo.
+response NativeMessage.chatHistory | object, nullable | The forwarded messages, when this is a Combine and Forward chat history (`49/19`, or a `49/40` stub that carries one). Omitted for other messages and when the history cannot be read; `body` then shows its title or an unavailable marker.
+response NativeMessage.chatHistory.items | array of object, required | The forwarded messages in order. A nested history's messages are inside its item.
+response NativeMessage.chatHistory.items[] | object | One forwarded message inside a chat history.
+response NativeMessage.chatHistory.items[].advertisedByteLength | integer, nullable, min 0, format uint64 | Size in bytes the sender advertised for the item's file. Omitted when there is none, which does not mean the file is empty.
+response NativeMessage.chatHistory.items[].dataType | integer, nullable, min 0, format uint32 | WeChat's numeric item type, such as 1 text, 2 image, 4 video, 8 file and 17 chat history. Omitted when the item has none.
+response NativeMessage.chatHistory.items[].durationSeconds | integer, nullable, min 0, format uint32 | Length of a video item in seconds. Omitted for other items and when there is none.
+response NativeMessage.chatHistory.items[].fileExtension | string, nullable | File extension the sender gave, such as `pdf` or `mp4`. Omitted when there is none.
+response NativeMessage.chatHistory.items[].id | string, required | Item ID within this message: the item's position at each level, counted from 0 and joined with underscores, so `3_0` is the first item of the history nested as item `3`. The official client numbers items the same way. It stays the same for the message. Pass it back unchanged to routes that take an item ID.
+response NativeMessage.chatHistory.items[].items | array of any, nullable | Items of a nested chat history, in order. Omitted for other items and when the nested history could not be read; `unavailable` then says why.
+response NativeMessage.chatHistory.items[].kind | string, required, values text|image|voice|video|link|location|music|file|contact_card|chat_history|mini_program|note|channels|channels_live|sticker|other | What the item is, read from `dataType`.
+response NativeMessage.chatHistory.items[].senderId | string, nullable | ID of the original sender, when the history saved one. Omitted otherwise.
+response NativeMessage.chatHistory.items[].senderName | string, nullable | Display name of the original sender, as saved in the history. Omitted when there is none.
+response NativeMessage.chatHistory.items[].sentAt | string, nullable | When the original message was sent, as an RFC 3339 time. Omitted when the history did not save it.
+response NativeMessage.chatHistory.items[].sentAtText | string, nullable | The send time as the sender's client wrote it, such as `2026-01-01 12:00`, in that client's time zone. Omitted when there is none.
+response NativeMessage.chatHistory.items[].text | string, nullable | Item text: a text message's content, or a description for other items. Omitted when there is none. Text over 64 KiB is cut.
+response NativeMessage.chatHistory.items[].title | string, nullable | Item title, such as a file's name or a link's or nested history's title. Omitted when there is none. Text over 64 KiB is cut.
+response NativeMessage.chatHistory.items[].unavailable | string, nullable, values depth_limit|unreadable | Why a nested history has no `items`. Omitted otherwise.
+response NativeMessage.chatHistory.items[].url | string, nullable | Address a link item opens, when it is an http or https address. Omitted otherwise.
+response NativeMessage.chatHistory.title | string, required, nullable | Title the sender's client gave the history, such as `Chat history of Alice and Bob`. Null when it has none.
+response NativeMessage.chatHistory.truncated | boolean, required | True when limits left items out: at most 500 items are read across all levels, at most 256 KiB of item text, and at most 1 MiB of XML per level and 2 MiB in all.
 response NativeMessage.createdAt | string, required, nullable | When the message was created, as an RFC 3339 time. Null when the saved time is missing.
 response NativeMessage.direction | string, required, nullable | `outgoing` when this account sent the message and `incoming` when someone else did. Null for system notices and when it cannot be determined.
 response NativeMessage.id | string, required | Message ID. Pass it back unchanged to routes that take a message ID.
@@ -954,6 +1009,26 @@ response NativeMessagePage.items[]<NativeMessage> | object | A saved message as 
 response NativeMessagePage.items[]<NativeMessage>.accountId | string, required | ID of the account the message belongs to.
 response NativeMessagePage.items[]<NativeMessage>.appMessageType | integer, required, nullable, format int32 | For app messages (type 49), the app subtype, such as 5 link, 6 file, 8 shared sticker, 19 forwarded chat and 57 quote reply. Null for other messages.
 response NativeMessagePage.items[]<NativeMessage>.body | string, required, nullable | Readable text of the message, such as the text itself or a summary of a link, location or forwarded chat. Null when there is nothing readable, for example for a photo.
+response NativeMessagePage.items[]<NativeMessage>.chatHistory | object, nullable | The forwarded messages, when this is a Combine and Forward chat history (`49/19`, or a `49/40` stub that carries one). Omitted for other messages and when the history cannot be read; `body` then shows its title or an unavailable marker.
+response NativeMessagePage.items[]<NativeMessage>.chatHistory.items | array of object, required | The forwarded messages in order. A nested history's messages are inside its item.
+response NativeMessagePage.items[]<NativeMessage>.chatHistory.items[] | object | One forwarded message inside a chat history.
+response NativeMessagePage.items[]<NativeMessage>.chatHistory.items[].advertisedByteLength | integer, nullable, min 0, format uint64 | Size in bytes the sender advertised for the item's file. Omitted when there is none, which does not mean the file is empty.
+response NativeMessagePage.items[]<NativeMessage>.chatHistory.items[].dataType | integer, nullable, min 0, format uint32 | WeChat's numeric item type, such as 1 text, 2 image, 4 video, 8 file and 17 chat history. Omitted when the item has none.
+response NativeMessagePage.items[]<NativeMessage>.chatHistory.items[].durationSeconds | integer, nullable, min 0, format uint32 | Length of a video item in seconds. Omitted for other items and when there is none.
+response NativeMessagePage.items[]<NativeMessage>.chatHistory.items[].fileExtension | string, nullable | File extension the sender gave, such as `pdf` or `mp4`. Omitted when there is none.
+response NativeMessagePage.items[]<NativeMessage>.chatHistory.items[].id | string, required | Item ID within this message: the item's position at each level, counted from 0 and joined with underscores, so `3_0` is the first item of the history nested as item `3`. The official client numbers items the same way. It stays the same for the message. Pass it back unchanged to routes that take an item ID.
+response NativeMessagePage.items[]<NativeMessage>.chatHistory.items[].items | array of any, nullable | Items of a nested chat history, in order. Omitted for other items and when the nested history could not be read; `unavailable` then says why.
+response NativeMessagePage.items[]<NativeMessage>.chatHistory.items[].kind | string, required, values text|image|voice|video|link|location|music|file|contact_card|chat_history|mini_program|note|channels|channels_live|sticker|other | What the item is, read from `dataType`.
+response NativeMessagePage.items[]<NativeMessage>.chatHistory.items[].senderId | string, nullable | ID of the original sender, when the history saved one. Omitted otherwise.
+response NativeMessagePage.items[]<NativeMessage>.chatHistory.items[].senderName | string, nullable | Display name of the original sender, as saved in the history. Omitted when there is none.
+response NativeMessagePage.items[]<NativeMessage>.chatHistory.items[].sentAt | string, nullable | When the original message was sent, as an RFC 3339 time. Omitted when the history did not save it.
+response NativeMessagePage.items[]<NativeMessage>.chatHistory.items[].sentAtText | string, nullable | The send time as the sender's client wrote it, such as `2026-01-01 12:00`, in that client's time zone. Omitted when there is none.
+response NativeMessagePage.items[]<NativeMessage>.chatHistory.items[].text | string, nullable | Item text: a text message's content, or a description for other items. Omitted when there is none. Text over 64 KiB is cut.
+response NativeMessagePage.items[]<NativeMessage>.chatHistory.items[].title | string, nullable | Item title, such as a file's name or a link's or nested history's title. Omitted when there is none. Text over 64 KiB is cut.
+response NativeMessagePage.items[]<NativeMessage>.chatHistory.items[].unavailable | string, nullable, values depth_limit|unreadable | Why a nested history has no `items`. Omitted otherwise.
+response NativeMessagePage.items[]<NativeMessage>.chatHistory.items[].url | string, nullable | Address a link item opens, when it is an http or https address. Omitted otherwise.
+response NativeMessagePage.items[]<NativeMessage>.chatHistory.title | string, required, nullable | Title the sender's client gave the history, such as `Chat history of Alice and Bob`. Null when it has none.
+response NativeMessagePage.items[]<NativeMessage>.chatHistory.truncated | boolean, required | True when limits left items out: at most 500 items are read across all levels, at most 256 KiB of item text, and at most 1 MiB of XML per level and 2 MiB in all.
 response NativeMessagePage.items[]<NativeMessage>.createdAt | string, required, nullable | When the message was created, as an RFC 3339 time. Null when the saved time is missing.
 response NativeMessagePage.items[]<NativeMessage>.direction | string, required, nullable | `outgoing` when this account sent the message and `incoming` when someone else did. Null for system notices and when it cannot be determined.
 response NativeMessagePage.items[]<NativeMessage>.id | string, required | Message ID. Pass it back unchanged to routes that take a message ID.
@@ -1340,6 +1415,7 @@ response StickerPack.cover.contentUrl | string, required, nullable | Path on the
 response StickerPack.cover.expiresAt | integer, required, nullable, min 0, format uint64 | When WeChat's copy expires, as Unix time in seconds. Null when WeChat gave no expiry.
 response StickerPack.cover.filename | string, required, nullable | File name of the attachment, when it has one. Null otherwise.
 response StickerPack.cover.id | string, required | Attachment ID, used to fetch or request this copy.
+response StickerPack.cover.itemId | string, nullable | ID of the chat-history item the attachment belongs to, when the message is a forwarded chat history (see `chatHistory` on the message). Omitted for other attachments.
 response StickerPack.cover.jobId | string, required, nullable | ID of the job downloading or sending this attachment. Null when there is none.
 response StickerPack.cover.kind | string, required, values image|file|video|voice|sticker | What kind of attachment this is.
 response StickerPack.cover.messageId | string, required, nullable | ID of the message the attachment belongs to. Null when it is not tied to a message.
@@ -1370,6 +1446,7 @@ response StickerPack.icon.contentUrl | string, required, nullable | Path on the 
 response StickerPack.icon.expiresAt | integer, required, nullable, min 0, format uint64 | When WeChat's copy expires, as Unix time in seconds. Null when WeChat gave no expiry.
 response StickerPack.icon.filename | string, required, nullable | File name of the attachment, when it has one. Null otherwise.
 response StickerPack.icon.id | string, required | Attachment ID, used to fetch or request this copy.
+response StickerPack.icon.itemId | string, nullable | ID of the chat-history item the attachment belongs to, when the message is a forwarded chat history (see `chatHistory` on the message). Omitted for other attachments.
 response StickerPack.icon.jobId | string, required, nullable | ID of the job downloading or sending this attachment. Null when there is none.
 response StickerPack.icon.kind | string, required, values image|file|video|voice|sticker | What kind of attachment this is.
 response StickerPack.icon.messageId | string, required, nullable | ID of the message the attachment belongs to. Null when it is not tied to a message.
@@ -1407,6 +1484,7 @@ response StickerPackList.items[].cover.contentUrl | string, required, nullable |
 response StickerPackList.items[].cover.expiresAt | integer, required, nullable, min 0, format uint64 | When WeChat's copy expires, as Unix time in seconds. Null when WeChat gave no expiry.
 response StickerPackList.items[].cover.filename | string, required, nullable | File name of the attachment, when it has one. Null otherwise.
 response StickerPackList.items[].cover.id | string, required | Attachment ID, used to fetch or request this copy.
+response StickerPackList.items[].cover.itemId | string, nullable | ID of the chat-history item the attachment belongs to, when the message is a forwarded chat history (see `chatHistory` on the message). Omitted for other attachments.
 response StickerPackList.items[].cover.jobId | string, required, nullable | ID of the job downloading or sending this attachment. Null when there is none.
 response StickerPackList.items[].cover.kind | string, required, values image|file|video|voice|sticker | What kind of attachment this is.
 response StickerPackList.items[].cover.messageId | string, required, nullable | ID of the message the attachment belongs to. Null when it is not tied to a message.
@@ -1437,6 +1515,7 @@ response StickerPackList.items[].icon.contentUrl | string, required, nullable | 
 response StickerPackList.items[].icon.expiresAt | integer, required, nullable, min 0, format uint64 | When WeChat's copy expires, as Unix time in seconds. Null when WeChat gave no expiry.
 response StickerPackList.items[].icon.filename | string, required, nullable | File name of the attachment, when it has one. Null otherwise.
 response StickerPackList.items[].icon.id | string, required | Attachment ID, used to fetch or request this copy.
+response StickerPackList.items[].icon.itemId | string, nullable | ID of the chat-history item the attachment belongs to, when the message is a forwarded chat history (see `chatHistory` on the message). Omitted for other attachments.
 response StickerPackList.items[].icon.jobId | string, required, nullable | ID of the job downloading or sending this attachment. Null when there is none.
 response StickerPackList.items[].icon.kind | string, required, values image|file|video|voice|sticker | What kind of attachment this is.
 response StickerPackList.items[].icon.messageId | string, required, nullable | ID of the message the attachment belongs to. Null when it is not tied to a message.
@@ -1475,6 +1554,7 @@ response StickerPackSticker.original.contentUrl | string, required, nullable | P
 response StickerPackSticker.original.expiresAt | integer, required, nullable, min 0, format uint64 | When WeChat's copy expires, as Unix time in seconds. Null when WeChat gave no expiry.
 response StickerPackSticker.original.filename | string, required, nullable | File name of the attachment, when it has one. Null otherwise.
 response StickerPackSticker.original.id | string, required | Attachment ID, used to fetch or request this copy.
+response StickerPackSticker.original.itemId | string, nullable | ID of the chat-history item the attachment belongs to, when the message is a forwarded chat history (see `chatHistory` on the message). Omitted for other attachments.
 response StickerPackSticker.original.jobId | string, required, nullable | ID of the job downloading or sending this attachment. Null when there is none.
 response StickerPackSticker.original.kind | string, required, values image|file|video|voice|sticker | What kind of attachment this is.
 response StickerPackSticker.original.messageId | string, required, nullable | ID of the message the attachment belongs to. Null when it is not tied to a message.
@@ -1504,6 +1584,7 @@ response StickerPackSticker.thumbnail.contentUrl | string, required, nullable | 
 response StickerPackSticker.thumbnail.expiresAt | integer, required, nullable, min 0, format uint64 | When WeChat's copy expires, as Unix time in seconds. Null when WeChat gave no expiry.
 response StickerPackSticker.thumbnail.filename | string, required, nullable | File name of the attachment, when it has one. Null otherwise.
 response StickerPackSticker.thumbnail.id | string, required | Attachment ID, used to fetch or request this copy.
+response StickerPackSticker.thumbnail.itemId | string, nullable | ID of the chat-history item the attachment belongs to, when the message is a forwarded chat history (see `chatHistory` on the message). Omitted for other attachments.
 response StickerPackSticker.thumbnail.jobId | string, required, nullable | ID of the job downloading or sending this attachment. Null when there is none.
 response StickerPackSticker.thumbnail.kind | string, required, values image|file|video|voice|sticker | What kind of attachment this is.
 response StickerPackSticker.thumbnail.messageId | string, required, nullable | ID of the message the attachment belongs to. Null when it is not tied to a message.
@@ -1539,6 +1620,7 @@ response StickerPackStickers.items[].original.contentUrl | string, required, nul
 response StickerPackStickers.items[].original.expiresAt | integer, required, nullable, min 0, format uint64 | When WeChat's copy expires, as Unix time in seconds. Null when WeChat gave no expiry.
 response StickerPackStickers.items[].original.filename | string, required, nullable | File name of the attachment, when it has one. Null otherwise.
 response StickerPackStickers.items[].original.id | string, required | Attachment ID, used to fetch or request this copy.
+response StickerPackStickers.items[].original.itemId | string, nullable | ID of the chat-history item the attachment belongs to, when the message is a forwarded chat history (see `chatHistory` on the message). Omitted for other attachments.
 response StickerPackStickers.items[].original.jobId | string, required, nullable | ID of the job downloading or sending this attachment. Null when there is none.
 response StickerPackStickers.items[].original.kind | string, required, values image|file|video|voice|sticker | What kind of attachment this is.
 response StickerPackStickers.items[].original.messageId | string, required, nullable | ID of the message the attachment belongs to. Null when it is not tied to a message.
@@ -1568,6 +1650,7 @@ response StickerPackStickers.items[].thumbnail.contentUrl | string, required, nu
 response StickerPackStickers.items[].thumbnail.expiresAt | integer, required, nullable, min 0, format uint64 | When WeChat's copy expires, as Unix time in seconds. Null when WeChat gave no expiry.
 response StickerPackStickers.items[].thumbnail.filename | string, required, nullable | File name of the attachment, when it has one. Null otherwise.
 response StickerPackStickers.items[].thumbnail.id | string, required | Attachment ID, used to fetch or request this copy.
+response StickerPackStickers.items[].thumbnail.itemId | string, nullable | ID of the chat-history item the attachment belongs to, when the message is a forwarded chat history (see `chatHistory` on the message). Omitted for other attachments.
 response StickerPackStickers.items[].thumbnail.jobId | string, required, nullable | ID of the job downloading or sending this attachment. Null when there is none.
 response StickerPackStickers.items[].thumbnail.kind | string, required, values image|file|video|voice|sticker | What kind of attachment this is.
 response StickerPackStickers.items[].thumbnail.messageId | string, required, nullable | ID of the message the attachment belongs to. Null when it is not tied to a message.
@@ -1664,7 +1747,8 @@ route GET /v1/accounts/{a}/messages | scope read, query PageQuery, response Nati
 route GET /v1/accounts/{a}/messages/{id} | scope read, response NativeMessage, sdk response NativeMessage | Show one saved message.
 route GET /v1/accounts/{a}/messages/{id}/card-avatar | scope media, response image/* | Get the avatar picture for a saved contact-card message, proxying and caching the advertised avatar URL when not stored locally.
 route GET /v1/accounts/{a}/messages/{id}/image | scope media, query MediaQuery, response image/* | Get a saved image message at the requested quality.
-route GET /v1/accounts/{a}/messages/{id}/media | scope media, response untyped, sdk response MediaAsset | List the media attached to a message and whether each file is available.
+route GET /v1/accounts/{a}/messages/{id}/items/{item}/media | scope media, response NativeMediaAssets, sdk response NativeMediaAssets | List the copies of one forwarded chat-history item's image, video or file, using an item ID from the message's `chatHistory`, and whether each file is available. Other items list nothing.
+route GET /v1/accounts/{a}/messages/{id}/media | scope media, response untyped, sdk response MediaAsset | List the copies of a message's attachment and whether each file is available. A forwarded chat history answers 409 `chat_history_item_required`: its attachments belong to its items.
 route GET /v1/accounts/{a}/operations/{id} | scope varies, response NativeOperation, sdk response NativeOperation | Show the state and result of a background operation. Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall needs send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.
 route GET /v1/accounts/{a}/operations/{id}/qr | scope login, query QrQuery, response image/png | Get the current QR code of a login operation as a PNG image.
 route GET /v1/accounts/{a}/schema | scope read, response untyped | Describe the layout of the account's saved WeChat profile.
@@ -1719,6 +1803,7 @@ route POST /v1/accounts/{a}/jobs/{id}/retry-completed-upload | scope send, reque
 route POST /v1/accounts/{a}/logout | scope login, idempotency key required, response untyped, status 202, sdk response NativeOperation | Sign the account out of WeChat. Poll the returned operation.
 route POST /v1/accounts/{a}/media-writeback/repair | scope media, request NativeMediaWritebackRequest, response untyped, status 202, sdk response NativeOperation | Start repairing saved media records from bytes the daemon already holds. It never resends or downloads.
 route POST /v1/accounts/{a}/media/lookup | scope media, request NativeMediaBatchRequest, response untyped, sdk response NativeMediaBatch | List the media of up to 40 messages in one request, without downloading anything.
+route POST /v1/accounts/{a}/messages/{id}/items/{item}/media-transfers | scope media, request MediaTransferRequest, response MediaJob, status 202, sdk request MediaTransferRequest, sdk response MediaJob | Start downloading one copy of a forwarded chat-history item's image, video or file. Poll the returned job.
 route POST /v1/accounts/{a}/messages/{id}/media-transfers | scope media, request MediaTransferRequest, response untyped, status 202, sdk request MediaTransferRequest, sdk response MediaJob | Start downloading one media file of a message. Poll the returned job.
 route POST /v1/accounts/{a}/messages/{id}/recall | scope send, idempotency key required, request NativeRecallRequest, response NativeOperation, status 202, sdk response NativeOperation | Recall a message you sent, identified by its exact server ID. Poll the returned operation.
 route POST /v1/accounts/{a}/projection/recover | scope admin, response untyped | Repair the account profile from records the daemon already holds. It never resends messages or starts transfers.

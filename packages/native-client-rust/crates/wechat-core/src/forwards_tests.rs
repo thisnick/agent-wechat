@@ -227,6 +227,7 @@ fn pick_forward_assets_skips_thumbnails_and_expired_variants() {
         id: id.into(),
         account_id: "one".into(),
         message_id: Some("m1".into()),
+        item_id: None,
         kind: MediaKind::Image,
         variant,
         actual_variant: (state == "available").then_some(variant),

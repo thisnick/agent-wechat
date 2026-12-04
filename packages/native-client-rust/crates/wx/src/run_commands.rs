@@ -453,14 +453,19 @@ async fn messages(
         MessageCommand::Media {
             thread,
             id,
+            item,
             quality,
             output,
             cached_only,
             detach,
             wait,
         } => {
-            client_actions::media(r, &thread, &id, &quality, output, cached_only, detach, wait)
-                .await?
+            let target = media_cli::MediaTarget {
+                thread: &thread,
+                message: &id,
+                item: item.as_deref(),
+            };
+            media_cli::media(r, target, &quality, output, cached_only, detach, wait).await?
         }
         MessageCommand::Voice { command } => client_actions::resource(r, "jobs", command).await?,
         MessageCommand::Sends { command } => sends(r, command).await?,
@@ -488,7 +493,8 @@ async fn messages(
             if id.is_some() && message["threadId"] != thread_or_id {
                 bail!("message does not belong to selected thread");
             }
-            message
+            output.message(&message)?;
+            return Ok(None);
         }
         MessageCommand::Send(args) => {
             let (value, replayed) = send(r, settings, *args).await?;

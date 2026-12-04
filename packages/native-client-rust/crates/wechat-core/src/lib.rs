@@ -15,6 +15,8 @@ pub use downloads::{
     DownloadPackaging, DownloadQuality, DownloadVariant, MessageDownload, MessageDownloadContent,
     MessageDownloadItem, MessageDownloadPreview, MessageDownloadRequest, MessageDownloadSummary,
 };
+mod chat_history;
+pub use chat_history::{ChatHistory, ChatHistoryItem, ChatHistoryItemKind, ChatHistoryUnavailable};
 mod format;
 mod forwarded;
 mod links;

@@ -27,6 +27,7 @@ import {
 } from "./desktop.mjs";
 import { readFile } from "node:fs/promises";
 import { callScenes, encodeWxcmJpeg, prepareCallScene } from "./call-scenes.mjs";
+import { chatHistoryScenes } from "./chat-history-scenes.mjs";
 import { contactScenes } from "./contact-scenes.mjs";
 import { downloadScenes } from "./download-scenes.mjs";
 import { FIXED_TIME, row, standardWorld, viewports } from "./shared.mjs";
@@ -1223,4 +1224,5 @@ export const scenes = [
     },
   },
   ...downloadScenes,
+  ...chatHistoryScenes,
 ];

@@ -155,6 +155,11 @@ pub struct MediaAsset {
     pub account_id: String,
     /// ID of the message the attachment belongs to. Null when it is not tied to a message.
     pub message_id: Option<String>,
+    /// ID of the chat-history item the attachment belongs to, when the message is a forwarded chat
+    /// history (see `chatHistory` on the message). Omitted for other attachments.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub item_id: Option<String>,
     /// What kind of attachment this is.
     pub kind: MediaKind,
     /// Which copy this is, as advertised by the message.

@@ -264,3 +264,34 @@ test("an automatic request never reruns a job the hub reports as cancelled", asy
   await tick();
   assert.deepEqual(calls, ["transfer"]);
 });
+
+test("a chat-history item lists and fetches its copies on the item's own routes", async (t) => {
+  const lookups = [];
+  const transfers = [];
+  const inbox = new MediaInbox({
+    mediaAssets: async () => assert.fail("item copies are not a message's attachments"),
+    transferMedia: async () => assert.fail("item copies are not a message's attachments"),
+    chatHistoryItemMedia: async (account, message, item) => {
+      lookups.push([account, message, item]);
+      return { items: [{ ...asset("thumbnail"), itemId: item }] };
+    },
+    transferChatHistoryItemMedia: async (account, item, input) => {
+      transfers.push([account, item, input]);
+      return { id: "job", state: "available" };
+    },
+  });
+  t.after(() => inbox.close());
+  const item = inbox.get("a", "m", "4_0");
+  assert.equal(inbox.get("a", "m", "4_0"), item);
+  assert.notEqual(inbox.get("a", "m", "4_1"), item);
+  assert.notEqual(inbox.get("a", "m"), item);
+  await item.load();
+  assert.deepEqual(lookups, [["a", "m", "4_0"]]);
+  await item.retrieve(item.snapshot().assets[0]);
+  assert.deepEqual(transfers, [
+    ["a", "4_0", { messageId: "m", assetId: "thumbnail", quality: "thumbnail" }],
+  ]);
+  // Invalidating the message drops its items' models too.
+  inbox.invalidateMessage("a", "m");
+  assert.notEqual(inbox.get("a", "m", "4_0"), item);
+});

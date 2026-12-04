@@ -50,6 +50,27 @@ impl Output {
         Ok(())
     }
 
+    /// One message. A chat history's items print as a tree with their item IDs instead of as
+    /// nested fields.
+    pub(crate) fn message(self, value: &Value) -> Result<()> {
+        let Some(tree) = value
+            .get("chatHistory")
+            .filter(|_| !self.json)
+            .and_then(chat_history_tree)
+        else {
+            return self.print(value);
+        };
+        super::outcome::record(value);
+        // The tree replaces `body`, which renders the same history as text.
+        let mut rest = value.clone();
+        if let Some(fields) = rest.as_object_mut() {
+            fields.remove("chatHistory");
+            fields.remove("body");
+        }
+        print!("{}{tree}", details(&rest));
+        Ok(())
+    }
+
     pub(crate) fn messages(self, value: &Value) -> Result<()> {
         if self.json {
             return self.print(value);
@@ -148,6 +169,91 @@ fn message_row(message: &Value) -> [String; 4] {
         one_line(timestamp.as_deref().unwrap_or("—")),
         id,
     ]
+}
+
+/// A chat history as indented lines: `[id] sender: summary`, nested items one level deeper. None
+/// when the value is not a chat history this build can read, such as one with a newer item kind.
+pub(crate) fn chat_history_tree(history: &Value) -> Option<String> {
+    let history: wechat_core::ChatHistory = serde_json::from_value(history.clone()).ok()?;
+    let mut out = String::from("Chat history:");
+    if let Some(title) = &history.title {
+        out.push(' ');
+        out.push_str(&one_line(title));
+    }
+    out.push('\n');
+    chat_history_items(&mut out, &history.items, 1);
+    if history.truncated {
+        out.push_str("  Some items were left out because the history is too large.\n");
+    }
+    Some(out)
+}
+
+fn chat_history_items(out: &mut String, items: &[wechat_core::ChatHistoryItem], depth: usize) {
+    use wechat_core::ChatHistoryUnavailable;
+    for item in items {
+        let indent = "  ".repeat(depth);
+        let sender = item
+            .sender_name
+            .as_deref()
+            .map(|name| format!("{}: ", one_line(name)))
+            .unwrap_or_default();
+        out.push_str(&format!(
+            "{indent}[{}] {sender}{}\n",
+            one_line(&item.id),
+            chat_history_summary(item)
+        ));
+        match (item.unavailable, &item.items) {
+            (Some(ChatHistoryUnavailable::DepthLimit), _) => {
+                out.push_str(&format!("{indent}  (nested too deeply to show)\n"));
+            }
+            (Some(ChatHistoryUnavailable::Unreadable), _) => {
+                out.push_str(&format!("{indent}  (nested history unavailable)\n"));
+            }
+            (None, Some(children)) => chat_history_items(out, children, depth + 1),
+            (None, None) => {}
+        }
+    }
+}
+
+fn chat_history_summary(item: &wechat_core::ChatHistoryItem) -> String {
+    let label = item.kind.label();
+    let mut parts: Vec<String> = label.iter().map(|label| (*label).to_owned()).collect();
+    if let Some(value) = item.title.as_deref().or(item.text.as_deref()) {
+        // Senders often write a placeholder such as `[Sticker]` as the text; the label says it.
+        let placeholder = value.starts_with('[') && value.ends_with(']');
+        if label.is_none() || !placeholder {
+            parts.push(one_line(value));
+        }
+    }
+    if let Some(bytes) = item.advertised_byte_length {
+        parts.push(format_size(bytes));
+    }
+    if let Some(seconds) = item.duration_seconds {
+        parts.push(format!("{seconds} s"));
+    }
+    if let Some(url) = &item.url {
+        parts.push(one_line(url));
+    }
+    if parts.is_empty() {
+        "[Item]".into()
+    } else {
+        parts.join(" ")
+    }
+}
+
+fn format_size(bytes: u64) -> String {
+    const UNITS: [&str; 3] = ["KiB", "MiB", "GiB"];
+    if bytes < 1024 {
+        return format!("{bytes} B");
+    }
+    let mut value = bytes as f64 / 1024.0;
+    let mut unit = 0;
+    // Compare after rounding to one decimal, so 1048575 bytes reads 1.0 MiB, not 1024.0 KiB.
+    while value >= 1023.95 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    format!("{value:.1} {}", UNITS[unit])
 }
 
 fn chat_row(chat: &Value) -> [String; 5] {
@@ -293,4 +399,30 @@ fn label(key: &str) -> String {
         word => word,
     });
     one_line(&words.collect::<Vec<_>>().join(" "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chat_history_prints_as_a_tree_with_item_ids() {
+        let history = serde_json::json!({"title":"Team chat","truncated":true,"items":[
+            {"id":"0","kind":"text","senderName":"Alice","text":"see\nthese"},
+            {"id":"1","kind":"image","senderName":"Alice","advertisedByteLength":2048},
+            {"id":"2","kind":"file","title":"q3.pdf","advertisedByteLength":31_457_280},
+            {"id":"3","kind":"chat_history","senderName":"Bob","title":"Inner","items":[
+                {"id":"3_0","kind":"video","senderName":"Carol","durationSeconds":12}]},
+            {"id":"4","kind":"chat_history","unavailable":"depth_limit"},
+            {"id":"5","kind":"file","advertisedByteLength":1_048_575},
+            {"id":"6","kind":"sticker","text":"[Sticker]"},
+            {"id":"7","kind":"contact_card"}]});
+        assert_eq!(
+            chat_history_tree(&history).unwrap(),
+            "Chat history: Team chat\n  [0] Alice: see\\nthese\n  [1] Alice: [Image] 2.0 KiB\n  [2] [File] q3.pdf 30.0 MiB\n  [3] Bob: [Chat History] Inner\n    [3_0] Carol: [Video] 12 s\n  [4] [Chat History]\n    (nested too deeply to show)\n  [5] [File] 1.0 MiB\n  [6] [Sticker]\n  [7] [Contact Card]\n  Some items were left out because the history is too large.\n"
+        );
+        // A kind this build does not know falls back to the generic printout.
+        let newer = serde_json::json!({"truncated":false,"items":[{"id":"0","kind":"hologram"}]});
+        assert!(chat_history_tree(&newer).is_none());
+    }
 }

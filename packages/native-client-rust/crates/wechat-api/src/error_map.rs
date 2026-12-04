@@ -20,6 +20,7 @@ mod recorded;
 
 /// The error's own message is exactly this code.
 const BY_MESSAGE: &[(&str, StatusCode)] = &[
+    ("chat_history_item_not_found", StatusCode::NOT_FOUND),
     ("contact_card_avatar_unavailable", StatusCode::NOT_FOUND),
     ("contact_discovery_rejected", StatusCode::BAD_GATEWAY),
     ("contact_flags_unresolved", StatusCode::CONFLICT),
@@ -112,6 +113,7 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
 /// failures are media errors: never diagnose them as a local profile or schema
 /// mismatch through the broad fallback.
 const BY_ANY_CAUSE: &[&str] = &[
+    "chat_history_item_required",
     "unsupported_application_media",
     "unsupported_attachment_encryption",
     "unsupported_attachment_transport",

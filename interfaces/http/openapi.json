@@ -1055,6 +1055,257 @@
           }
         ]
       },
+      "ChatHistory": {
+        "description": "A forwarded chat history, the messages a Combine and Forward message carries.",
+        "properties": {
+          "items": {
+            "description": "The forwarded messages in order. A nested history's messages are inside its item.",
+            "items": {
+              "$ref": "#/components/schemas/ChatHistoryItem"
+            },
+            "type": "array"
+          },
+          "title": {
+            "description": "Title the sender's client gave the history, such as `Chat history of Alice and Bob`. Null\nwhen it has none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "truncated": {
+            "description": "True when limits left items out: at most 500 items are read across all levels, at most\n256 KiB of item text, and at most 1 MiB of XML per level and 2 MiB in all.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "title",
+          "items",
+          "truncated"
+        ],
+        "type": "object"
+      },
+      "ChatHistoryItem": {
+        "description": "One forwarded message inside a chat history.",
+        "properties": {
+          "advertisedByteLength": {
+            "description": "Size in bytes the sender advertised for the item's file. Omitted when there is none, which\ndoes not mean the file is empty.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "dataType": {
+            "description": "WeChat's numeric item type, such as 1 text, 2 image, 4 video, 8 file and 17 chat history.\nOmitted when the item has none.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "durationSeconds": {
+            "description": "Length of a video item in seconds. Omitted for other items and when there is none.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "fileExtension": {
+            "description": "File extension the sender gave, such as `pdf` or `mp4`. Omitted when there is none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "Item ID within this message: the item's position at each level, counted from 0 and joined\nwith underscores, so `3_0` is the first item of the history nested as item `3`. The official\nclient numbers items the same way. It stays the same for the message. Pass it back\nunchanged to routes that take an item ID.",
+            "type": "string"
+          },
+          "items": {
+            "description": "Items of a nested chat history, in order. Omitted for other items and when the nested\nhistory could not be read; `unavailable` then says why.",
+            "items": {
+              "$ref": "#/components/schemas/ChatHistoryItem"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ChatHistoryItemKind",
+            "description": "What the item is, read from `dataType`."
+          },
+          "senderId": {
+            "description": "ID of the original sender, when the history saved one. Omitted otherwise.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "senderName": {
+            "description": "Display name of the original sender, as saved in the history. Omitted when there is none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sentAt": {
+            "description": "When the original message was sent, as an RFC 3339 time. Omitted when the history did not\nsave it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sentAtText": {
+            "description": "The send time as the sender's client wrote it, such as `2026-01-01 12:00`, in that\nclient's time zone. Omitted when there is none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "description": "Item text: a text message's content, or a description for other items. Omitted when there\nis none. Text over 64 KiB is cut.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "description": "Item title, such as a file's name or a link's or nested history's title. Omitted when there\nis none. Text over 64 KiB is cut.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "unavailable": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatHistoryUnavailable"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why a nested history has no `items`. Omitted otherwise."
+          },
+          "url": {
+            "description": "Address a link item opens, when it is an http or https address. Omitted otherwise.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "kind"
+        ],
+        "type": "object"
+      },
+      "ChatHistoryItemKind": {
+        "description": "What a chat-history item is.",
+        "oneOf": [
+          {
+            "const": "text",
+            "description": "Text message (`dataType` 1).",
+            "type": "string"
+          },
+          {
+            "const": "image",
+            "description": "Image (2).",
+            "type": "string"
+          },
+          {
+            "const": "voice",
+            "description": "Voice message (3).",
+            "type": "string"
+          },
+          {
+            "const": "video",
+            "description": "Video (4).",
+            "type": "string"
+          },
+          {
+            "const": "link",
+            "description": "Link or article (5).",
+            "type": "string"
+          },
+          {
+            "const": "location",
+            "description": "Location (6).",
+            "type": "string"
+          },
+          {
+            "const": "music",
+            "description": "Music card (7).",
+            "type": "string"
+          },
+          {
+            "const": "file",
+            "description": "File (8).",
+            "type": "string"
+          },
+          {
+            "const": "contact_card",
+            "description": "Contact or Official Account card (16). Its card XML is never returned as text.",
+            "type": "string"
+          },
+          {
+            "const": "chat_history",
+            "description": "Nested chat history (17).",
+            "type": "string"
+          },
+          {
+            "const": "mini_program",
+            "description": "Mini Program card (19).",
+            "type": "string"
+          },
+          {
+            "const": "note",
+            "description": "WeChat Favorites note (21).",
+            "type": "string"
+          },
+          {
+            "const": "channels",
+            "description": "Channels post (22).",
+            "type": "string"
+          },
+          {
+            "const": "channels_live",
+            "description": "Channels live stream (23).",
+            "type": "string"
+          },
+          {
+            "const": "sticker",
+            "description": "Sticker (37).",
+            "type": "string"
+          },
+          {
+            "const": "other",
+            "description": "Any other or missing `dataType`.",
+            "type": "string"
+          }
+        ]
+      },
+      "ChatHistoryUnavailable": {
+        "description": "Why a nested chat history's items could not be read.",
+        "oneOf": [
+          {
+            "const": "depth_limit",
+            "description": "It is nested more than four levels deep.",
+            "type": "string"
+          },
+          {
+            "const": "unreadable",
+            "description": "Its content is missing or is not a valid history.",
+            "type": "string"
+          }
+        ]
+      },
       "ContactCardKind": {
         "description": "Category of a shared WeChat contact card.",
         "oneOf": [
@@ -1950,6 +2201,13 @@
           "id": {
             "description": "Attachment ID, used to fetch or request this copy.",
             "type": "string"
+          },
+          "itemId": {
+            "description": "ID of the chat-history item the attachment belongs to, when the message is a forwarded chat\nhistory (see `chatHistory` on the message). Omitted for other attachments.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "jobId": {
             "description": "ID of the job downloading or sending this attachment. Null when there is none.",
@@ -4314,6 +4572,22 @@
         ],
         "type": "object"
       },
+      "NativeMediaAssets": {
+        "description": "The copies of one attachment, such as a forwarded chat-history item's image.",
+        "properties": {
+          "items": {
+            "description": "Each copy, with whether its bytes are available. Empty when there is no attachment.",
+            "items": {
+              "$ref": "#/components/schemas/MediaAsset"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "NativeMediaBatch": {
         "description": "Attachments of several messages.",
         "properties": {
@@ -4473,6 +4747,17 @@
               "string",
               "null"
             ]
+          },
+          "chatHistory": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatHistory"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The forwarded messages, when this is a Combine and Forward chat history (`49/19`, or a\n`49/40` stub that carries one). Omitted for other messages and when the history cannot be\nread; `body` then shows its title or an unavailable marker."
           },
           "createdAt": {
             "description": "When the message was created, as an RFC 3339 time. Null when the saved time is missing.",
@@ -11507,6 +11792,157 @@
         ]
       }
     },
+    "/v1/accounts/{a}/messages/{id}/items/{item}/media": {
+      "get": {
+        "operationId": "listChatHistoryItemMedia",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Message ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Item ID inside the message's forwarded chat history, from `chatHistory`, such as `3_0`.",
+            "in": "path",
+            "name": "item",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeMediaAssets"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "media"
+            ]
+          }
+        ],
+        "summary": "List the copies of one forwarded chat-history item's image, video or file, using an item ID from the message's `chatHistory`, and whether each file is available. Other items list nothing.",
+        "tags": [
+          "media"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/NativeMediaAssets"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/messages/{id}/items/{item}/media-transfers": {
+      "post": {
+        "operationId": "startChatHistoryItemMediaTransfer",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Message ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Item ID inside the message's forwarded chat history, from `chatHistory`, such as `3_0`.",
+            "in": "path",
+            "name": "item",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MediaTransferRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaJob"
+                }
+              }
+            },
+            "description": "Accepted. The work continues in the background."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "media"
+            ]
+          }
+        ],
+        "summary": "Start downloading one copy of a forwarded chat-history item's image, video or file. Poll the returned job.",
+        "tags": [
+          "media"
+        ],
+        "x-agent-wechat-sdk-request": [
+          {
+            "$ref": "#/components/schemas/MediaTransferRequest"
+          }
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/MediaJob"
+          }
+        ]
+      }
+    },
     "/v1/accounts/{a}/messages/{id}/media": {
       "get": {
         "operationId": "listMessageMedia",
@@ -11554,7 +11990,7 @@
             ]
           }
         ],
-        "summary": "List the media attached to a message and whether each file is available.",
+        "summary": "List the copies of a message's attachment and whether each file is available. A forwarded chat history answers 409 `chat_history_item_required`: its attachments belong to its items.",
         "tags": [
           "media"
         ],

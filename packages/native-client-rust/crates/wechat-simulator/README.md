@@ -80,6 +80,7 @@ Representative JSON control bodies:
 {"op":"advertise_image","account":"personal","peer":"sim_mei"}
 {"op":"receive_media","account":"personal","peer":"sim_mei","kind":"sticker"}
 {"op":"receive_media","account":"personal","peer":"<group room ID>","sender":"sim_daniel","kind":"image"}
+{"op":"receive_media","account":"personal","peer":"sim_mei","kind":"chat_history"}
 {"op":"seed_groups","account":"personal","count":100}
 ```
 
@@ -160,7 +161,9 @@ read-state synchronization for these controls is not implemented here.
   implement WeChat wire encryption or establish protocol compatibility.
 - Supported operations are synthetic QR/saved-session login, heartbeat, sync,
   text/media sends, group creation/settings/member changes and rosters, push hints, read notifications, contact/avatar refresh and
-  logout. Incoming fixture kinds are image, file, video, voice and animated sticker.
+  logout. Incoming fixture kinds are image, file, video, voice, animated sticker and
+  `chat_history`, a Combine and Forward message whose image, file and video items
+  (and a nested history) carry CDN references the simulator serves.
   Outgoing kinds are image, file, video and voice. Sources, preparation, jobs,
   readback and history still use the production hub pipeline. Media objects and
   send acceptance are account-scoped in the separate simulator database.

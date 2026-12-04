@@ -93,6 +93,16 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     (codes::CANCELLED, 500, "operation_failed"),
     (codes::CDN_404_ORIGINAL_UNAVAILABLE, 500, "operation_failed"),
     (
+        codes::CHAT_HISTORY_ITEM_NOT_FOUND,
+        404,
+        "chat_history_item_not_found",
+    ),
+    (
+        codes::CHAT_HISTORY_ITEM_REQUIRED,
+        409,
+        "chat_history_item_required",
+    ),
+    (
         codes::COMPLETED_UPLOAD_RETRY_NOT_ADMITTED,
         500,
         "operation_failed",

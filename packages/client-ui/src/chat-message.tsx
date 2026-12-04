@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { NativeMessage, NativeThread } from "@agent-wechat/shared";
 import { HubAvatar } from "./avatars.tsx";
+import { ChatHistoryCard } from "./chat-history-viewer.tsx";
 import type { Connection } from "./connection.ts";
 import {
   messageSenderCardTarget,
@@ -359,6 +360,12 @@ export function Message({
                   ) : emojiText(m.body || (m.type >= 10000 ? t("main.systemMessage") : ""))}
                 </p>
               </div>
+            ) : presentation === "forwarded" && m.chatHistory ? (
+              <ChatHistoryCard
+                message={m}
+                history={m.chatHistory}
+                connection={connection}
+              />
             ) : presentation === "reply" || presentation === "forwarded" ? (
               <div className={`bubble ${presentation}-message`}>
                 {presentation === "reply" ? (

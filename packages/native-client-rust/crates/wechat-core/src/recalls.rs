@@ -870,6 +870,7 @@ impl Core {
             if let Some(object) = value.as_object_mut() {
                 object.remove("location");
                 object.remove("summary");
+                object.remove("chatHistory");
             }
             value["appMessageType"] = Value::Null;
             value["mentions"] =

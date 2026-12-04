@@ -98,6 +98,7 @@ payloads! {
     "NativeOperation" => crate::contracts::NativeOperation,
     "NativeReadRequest" => crate::contracts::NativeReadRequest,
     "NativeMediaBatchRequest" => crate::contracts::NativeMediaBatchRequest,
+    "NativeMediaAssets" => crate::contracts::NativeMediaAssets,
     "NativeMediaBatch" => crate::contracts::NativeMediaBatch,
     "NativeMediaJobRetryRequest" => crate::contracts::NativeMediaJobRetryRequest,
     "NativeMediaWritebackRequest" => crate::contracts::NativeMediaWritebackRequest,
@@ -281,6 +282,7 @@ fn param_doc(path: &str, name: &str) -> String {
         "username" => "Contact ID of the group member.",
         "call" => "Call ID.",
         "stickerId" => "Stable content identity of an item in the selected pack.",
+        "item" => "Item ID inside the message's forwarded chat history, from `chatHistory`, such as `3_0`.",
         "id" => {
             let before = path.split("/{id}").next().unwrap_or("");
             match before.rsplit('/').next().unwrap_or("") {

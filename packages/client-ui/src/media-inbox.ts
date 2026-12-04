@@ -29,11 +29,16 @@ type MediaState = {
   error: string;
 };
 
-/** Shared by the conversation and photo viewer; a request survives closing either view. */
+/**
+ * Shared by the conversation and photo viewer; a request survives closing either view.
+ * With `itemId`, the attachments of one item of a forwarded chat history, which have
+ * their own routes.
+ */
 export class IncomingMedia {
   private client: NativeWeChatClient;
   readonly account: string;
   readonly messageId: string;
+  readonly itemId: string | undefined;
   private interval: number;
   private controller = new AbortController();
   private listeners = new Set<() => void>();
@@ -55,14 +60,19 @@ export class IncomingMedia {
     messageId: string,
     interval = 700,
     lookup?: MediaMetadata["lookup"],
+    itemId?: string,
   ) {
     this.client = client;
     this.account = account;
     this.messageId = messageId;
+    this.itemId = itemId;
     this.interval = interval;
     this.lookup =
       lookup ??
-      ((account, message) => this.client.mediaAssets(account, message));
+      (itemId
+        ? (account, message, signal) =>
+            this.client.chatHistoryItemMedia(account, message, itemId, signal)
+        : (account, message) => this.client.mediaAssets(account, message));
   }
   private lookup: MediaMetadata["lookup"];
   snapshot = (): MediaState => this.value;
@@ -146,14 +156,17 @@ export class IncomingMedia {
     this.publish({ starting: [...this.value.starting, asset.id], error: "" });
     try {
       const previous = this.value.jobs[asset.id];
+      const request = {
+        messageId: this.messageId,
+        assetId: asset.id,
+        quality: asset.variant,
+      };
       let job =
         previous?.retryable && mediaJobEnded(previous)
           ? await this.client.retryJob(this.account, previous.id)
-          : await this.client.transferMedia(this.account, {
-              messageId: this.messageId,
-              assetId: asset.id,
-              quality: asset.variant,
-            });
+          : this.itemId
+            ? await this.client.transferChatHistoryItemMedia(this.account, this.itemId, request)
+            : await this.client.transferMedia(this.account, request);
       // A cancelled download, or one that failed for a passing reason, comes
       // back as the same ended job; run it again instead of showing it again.
       if (
@@ -224,8 +237,9 @@ export class MediaInbox {
       persistent,
     );
   }
-  get(account: string, messageId: string): IncomingMedia {
-    const key = JSON.stringify([account, messageId]);
+  /** A message's attachments, or with `itemId` those of one item of its chat history. */
+  get(account: string, messageId: string, itemId?: string): IncomingMedia {
+    const key = JSON.stringify([account, messageId, itemId ?? null]);
     let entry = this.entries.get(key);
     if (!entry)
       entry = new IncomingMedia(
@@ -233,7 +247,8 @@ export class MediaInbox {
         account,
         messageId,
         undefined,
-        this.metadata.lookup,
+        itemId === undefined ? this.metadata.lookup : undefined,
+        itemId,
       );
     this.entries.delete(key);
     this.entries.set(key, entry);
@@ -257,9 +272,11 @@ export class MediaInbox {
   }
   invalidateMessage(account: string, messageId: string): void {
     this.previews.invalidateMessage(account, messageId);
-    const key = JSON.stringify([account, messageId]);
-    this.entries.get(key)?.close();
-    this.entries.delete(key);
+    for (const [key, entry] of this.entries)
+      if (entry.account === account && entry.messageId === messageId) {
+        entry.close();
+        this.entries.delete(key);
+      }
   }
   clear(account: string): void {
     for (const [key, entry] of this.entries)

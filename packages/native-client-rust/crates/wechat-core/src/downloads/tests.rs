@@ -27,6 +27,7 @@ fn fake_asset(
         id: id.into(),
         account_id: "acct".into(),
         message_id: Some("msg_1".into()),
+        item_id: None,
         kind,
         variant,
         actual_variant: (state == "available").then_some(variant),

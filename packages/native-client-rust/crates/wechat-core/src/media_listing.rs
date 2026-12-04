@@ -11,6 +11,8 @@ pub(super) struct AssetListing<'a> {
     pub(super) msg: &'a wechat_profile::Message,
     pub(super) binding: &'a identity::MessageIdentity,
     pub(super) content: &'a str,
+    /// The chat-history item being listed, when the message is a forwarded chat history.
+    pub(super) item: Option<&'a str>,
     /// The media lives only in an account-owned file, never in the profile.
     pub(super) sidecar_only: bool,
     /// The account's automatic download limit in bytes.
@@ -93,20 +95,29 @@ impl Core {
             message_id,
             binding,
             content,
+            item,
             sidecar_only,
             limit,
             ..
         } = listing;
-        let identity = digest(&serde_json::to_vec(&(
-            "bound-source-v1",
-            account,
-            binding,
-            variant,
-            content,
-        ))?);
+        // An item's position joins the identity only for item assets, so every other asset keeps
+        // the ID it always had.
+        let identity = digest(&match item {
+            None => serde_json::to_vec(&("bound-source-v1", account, binding, variant, content))?,
+            Some(item) => serde_json::to_vec(&(
+                "chat-history-item-v1",
+                account,
+                binding,
+                item,
+                variant,
+                content,
+            ))?,
+        });
         let id = format!("asset_{}", &identity[..40]);
         let expires = match &plan {
-            DownloadPlan::Cdn { descriptor } => descriptor.expires_at,
+            DownloadPlan::Cdn { descriptor } | DownloadPlan::ChatHistoryCdn { descriptor, .. } => {
+                descriptor.expires_at
+            }
             DownloadPlan::TpHttp { descriptor } => descriptor.expires_at,
             DownloadPlan::Sticker { descriptor } => descriptor.expires_at,
             _ => None,
@@ -125,6 +136,7 @@ impl Core {
                 id: id.clone(),
                 account_id: account.into(),
                 message_id: Some(message_id.into()),
+                item_id: item.map(str::to_owned),
                 kind,
                 variant,
                 actual_variant: None,

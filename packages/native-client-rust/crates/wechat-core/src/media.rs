@@ -28,11 +28,14 @@ mod plain;
 mod readback;
 use plain::{OwnedPayload, Payload, PlainFile};
 use readback::{read_back_uploaded_file, Readback};
+#[path = "media_chat_history.rs"]
+mod chat_history_items;
 #[path = "media_content.rs"]
 mod content;
 pub(crate) use content::VerifiedContent;
 #[path = "media_discovery.rs"]
 mod discovery;
+use discovery::discover;
 #[path = "media_download.rs"]
 mod download;
 #[path = "media_identity.rs"]
@@ -141,6 +144,13 @@ enum DownloadPlan {
     },
     Cdn {
         descriptor: MediaDescriptor,
+    },
+    /// A copy of one item inside a chat history (Combine and Forward). When the CDN refuses the
+    /// first file type with -5103017, the download asks once more with `retry`, as the official
+    /// client does.
+    ChatHistoryCdn {
+        descriptor: MediaDescriptor,
+        retry: Option<MediaQuality>,
     },
     /// Enterprise WeChat (WeCom) encrypted HTTP media (`tpurl`/`tphdurl`/`tpthumburl`/`tpvideourl`).
     TpHttp {
@@ -1059,6 +1069,7 @@ impl Core {
             msg: &msg,
             binding: &binding,
             content,
+            item: None,
             sidecar_only,
             limit,
         };
@@ -1133,14 +1144,19 @@ impl Core {
         account: &str,
         request: MediaTransferRequest,
     ) -> Result<(MediaJob, bool)> {
+        let mut item = None;
         if let Some(id) = &request.asset_id {
             let captured = self.media_asset(account, id)?;
             ensure!(
                 captured.message_id.as_deref() == Some(request.message_id.as_str()),
                 codes::MEDIA_SOURCE_CHANGED
             );
+            item = captured.item_id;
         }
-        let assets = self.media_assets(account, &request.message_id)?;
+        let assets = match &item {
+            Some(item) => self.chat_history_item_assets(account, &request.message_id, item)?,
+            None => self.media_assets(account, &request.message_id)?,
+        };
         let asset = if let Some(id) = &request.asset_id {
             assets
                 .into_iter()
@@ -1782,6 +1798,9 @@ impl Core {
             | DownloadPlan::LinkThumbnail {
                 source: crate::links::LinkThumbnail::Cdn(descriptor),
             } => self.download_cdn_media(job, permit, descriptor, link_thumbnail)?,
+            DownloadPlan::ChatHistoryCdn { descriptor, retry } => {
+                self.download_chat_history_item(job, permit, descriptor, retry)?
+            }
             DownloadPlan::TpHttp { descriptor } => {
                 self.download_tp_http_media(job, permit, descriptor)?
             }
@@ -2477,68 +2496,6 @@ fn validate_media_bytes(kind: MediaKind, bytes: &[u8]) -> Result<(String, Option
 }
 
 type DiscoveredMedia = (MediaKind, MediaVariant, DownloadPlan, Option<String>);
-fn discover(msg: &wechat_profile::Message, content: &str) -> Result<Vec<DiscoveredMedia>> {
-    ensure!(content.len() <= 1024 * 1024, codes::MEDIA_METADATA_LIMIT);
-    let mut xml = content.trim_start();
-    if !xml.starts_with('<')
-        && msg
-            .peer
-            .as_ref()
-            .is_some_and(|p| p.ends_with("@chatroom") || p.ends_with("@im.chatroom"))
-    {
-        if let Some((prefix, rest)) = xml.split_once(":\n") {
-            ensure!(
-                !prefix.is_empty()
-                    && prefix.len() <= 128
-                    && prefix
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b"_.@-".contains(&b)),
-                codes::MEDIA_METADATA_INVALID
-            );
-            xml = rest;
-        }
-    }
-    ensure!(
-        !xml.to_ascii_uppercase().contains("<!DOCTYPE")
-            && !xml.to_ascii_uppercase().contains("<!ENTITY"),
-        codes::MEDIA_METADATA_INVALID
-    );
-    let doc = roxmltree::Document::parse(xml)
-        .map_err(|_| anyhow::anyhow!(codes::MEDIA_METADATA_INVALID))?;
-    ensure!(
-        doc.descendants().count() <= 4096,
-        codes::MEDIA_METADATA_LIMIT
-    );
-    let root = doc.root_element();
-    let out = match msg.message_type {
-        3 => discovery::image_media(root)?,
-        43 => discovery::video_media(root)?,
-        49 => {
-            if let Some(sticker) = crate::quotes::app_message(xml).and_then(|app| app.sticker) {
-                return discovery::app_sticker_media(msg, sticker);
-            }
-            discovery::file_media(root)?
-        }
-        34 => {
-            let n = discovery::element(root, "voicemsg")?;
-            if discovery::number(n.attribute("cancelflag")) == Some(1) {
-                // Cancelled recordings have no downloadable audio.
-                return Ok(vec![]);
-            }
-            if discovery::number(n.attribute("endflag")) == Some(0)
-                && discovery::number(n.attribute("length")).unwrap_or(0) == 0
-            {
-                // A zero-length streaming stub has no downloadable bytes yet.
-                return Ok(vec![]);
-            }
-            discovery::voice_media(msg, n)?
-        }
-        47 => discovery::sticker_media(root)?,
-        _ => bail!(codes::UNSUPPORTED_MEDIA),
-    };
-    ensure!(!out.is_empty(), codes::UNSUPPORTED_MEDIA_TRANSPORT);
-    Ok(out)
-}
 fn hex_decode(s: &str) -> Result<Vec<u8>> {
     ensure!(
         s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit()),
@@ -5014,6 +4971,7 @@ mod tests {
             id: "asset_synthetic".into(),
             account_id: "one".into(),
             message_id: None,
+            item_id: None,
             kind: MediaKind::File,
             variant: MediaVariant::Original,
             actual_variant: None,

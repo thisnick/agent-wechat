@@ -8,7 +8,9 @@ const MEDIA_PREFIX: &str = "received-media:";
 
 pub(super) fn advertised_length(plan: &DownloadPlan) -> Option<u64> {
     match plan {
-        DownloadPlan::Cdn { descriptor } => descriptor.expected_bytes,
+        DownloadPlan::Cdn { descriptor } | DownloadPlan::ChatHistoryCdn { descriptor, .. } => {
+            descriptor.expected_bytes
+        }
         DownloadPlan::TpHttp { descriptor } => descriptor.expected_bytes,
         DownloadPlan::Voice { length, .. } => Some(u64::from(*length)),
         DownloadPlan::Sticker { descriptor } => Some(descriptor.expected_bytes),
@@ -53,7 +55,11 @@ impl Core {
         let assets = match self.media_assets(account, message) {
             Ok(assets) => assets,
             Err(error) => {
-                if !codes::UNSUPPORTED_APPLICATION_MEDIA.is(&error) {
+                // Neither has a message-level attachment: application messages without media,
+                // and chat histories, whose items are not downloaded automatically.
+                if !codes::UNSUPPORTED_APPLICATION_MEDIA.is(&error)
+                    && !codes::CHAT_HISTORY_ITEM_REQUIRED.is(&error)
+                {
                     self.store.append_event_once(
                         account,
                         &format!("auto-media-unavailable:{message}"),

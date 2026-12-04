@@ -1,5 +1,13 @@
 use super::*;
 
+/// Render an unexpanded subtype-40 ("BigXml") forwarded chat-history stub: its entries when an
+/// inline `<recorditem>` is valid, otherwise an explicit unavailable marker.
+fn render_big_xml(content: &str) -> Option<String> {
+    chat_history::read(content)
+        .filter(|forwarded| forwarded.subtype == 40)
+        .map(|forwarded| body(&forwarded))
+}
+
 fn escape(value: &str) -> String {
     value
         .replace('&', "&amp;")
@@ -106,7 +114,7 @@ fn nested_structural_and_escaped_records_preserve_following_sibling() {
 #[test]
 fn item_metadata_is_scoped_and_media_remains_display_only() {
     let items = "<dataitem datatype='2'><datatitle/><datadesc>[Photo]</datadesc><sourcename>Outer</sourcename><cdnurl>https://example.invalid/private</cdnurl><aeskey>private-key</aeskey></dataitem><dataitem datatype='34'><displayname>Voice sender</displayname></dataitem><dataitem datatype='8'><datatitle>report.pdf</datatitle><datadesc>description</datadesc></dataitem><dataitem datatype='37'><dataitemsource><displayname>Sticker sender</displayname></dataitemsource></dataitem>";
-    assert_eq!(render(&outer(&record(items))).unwrap(), "[Chat History] Fixture\nOuter: [Photo]\nVoice sender: [media]\nreport.pdf\nSticker sender: [media]");
+    assert_eq!(render(&outer(&record(items))).unwrap(), "[Chat History] Fixture\nOuter: [Photo]\nVoice sender: [media]\n[File] report.pdf\nSticker sender: [Sticker]");
 }
 
 #[test]
@@ -246,23 +254,6 @@ fn utf8_output_and_fallback_title_limits_have_explicit_markers() {
 }
 
 #[test]
-fn total_xml_parse_budget_is_bounded() {
-    let xml = format!(
-        "<recorditem>{}</recorditem>",
-        escape(&record(&item("Alice", "text")))
-    );
-    let document = parse(&xml).unwrap();
-    let mut renderer = Renderer {
-        parsed_bytes: MAX_PARSED_BYTES,
-        ..Default::default()
-    };
-    assert!(renderer.embedded_record(document.root_element(), 0));
-    assert!(renderer.truncated);
-    assert!(renderer.output.ends_with(TRUNCATED));
-    assert!(parse(&" ".repeat(MAX_XML_BYTES + 1)).is_none());
-}
-
-#[test]
 fn big_xml_stub_with_realinnertype_19_renders_explicit_unavailable_body() {
     let stub = "<msg><appmsg><title>Chat History for Team</title><des>Alice: first line excerpt</des><url>https://example.invalid/upgrade</url><type>40</type><xmlfulllen>62934</xmlfulllen><realinnertype>19</realinnertype></appmsg></msg>";
     assert_eq!(
@@ -305,4 +296,15 @@ fn big_xml_inline_record_renders_entries_and_non_19_inner_type_is_ignored() {
 
     let unknown = "<msg><appmsg><title>Opaque</title><type>40</type></appmsg></msg>";
     assert!(render_big_xml(unknown).is_none());
+}
+
+#[test]
+fn a_card_item_is_labeled_and_its_xml_is_not_shown() {
+    let card =
+        escape("<?xml version=\"1.0\"?>\n<msg username=\"gh_example\" nickname=\"Example\" />");
+    let items = format!("<dataitem datatype='16'><datadesc>{card}</datadesc><sourcename>Alice</sourcename></dataitem>");
+    assert_eq!(
+        render(&outer(&record(&items))).unwrap(),
+        "[Chat History] Fixture\nAlice: [Contact Card]"
+    );
 }
