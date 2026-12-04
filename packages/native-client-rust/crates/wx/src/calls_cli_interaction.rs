@@ -34,7 +34,6 @@ impl Interaction {
             task: None,
         }
     }
-    #[expect(clippy::too_many_lines)]
     pub(super) fn line(
         &mut self,
         line: &str,
@@ -67,37 +66,7 @@ impl Interaction {
             return Ok(UiAction::None);
         }
         if let Some(selection) = line.strip_prefix("d ") {
-            let mut next = options.clone();
-            if selection == "default" {
-                return Ok(UiAction::Devices(AudioOptions::default()));
-            }
-            let mut parts = selection.split_whitespace();
-            let kind = parts
-                .next()
-                .context("use d input NUMBER or d output NUMBER")?;
-            let index: usize = parts.next().context("device number required")?.parse()?;
-            anyhow::ensure!(
-                parts.next().is_none(),
-                "use d input NUMBER or d output NUMBER"
-            );
-            let device = self
-                .devices
-                .get(
-                    index
-                        .checked_sub(1)
-                        .context("device number starts at one")?,
-                )
-                .context("select a device shown by d first")?;
-            anyhow::ensure!(
-                (kind == "input" && device.input) || (kind == "output" && !device.input),
-                "device kind does not match"
-            );
-            if device.input {
-                next.input_device = device.id.clone();
-            } else {
-                next.output_device = device.id.clone();
-            }
-            return Ok(UiAction::Devices(next));
+            return self.choose_device(selection, options);
         }
         if line == "i"
             || line == "invite"
@@ -106,106 +75,148 @@ impl Interaction {
             || self.searching
             || !self.choosing.is_empty()
         {
-            anyhow::ensure!(
-                call.is_some_and(|call| call.kind == CallKind::Conference),
-                "inviting is conference-only; direct-call promotion is unavailable"
-            );
-            if let Some(ids) = line.strip_prefix("invite ") {
-                let ids = ids
-                    .split_whitespace()
-                    .map(str::to_owned)
-                    .collect::<BTreeSet<_>>()
-                    .into_iter()
-                    .collect::<Vec<_>>();
-                anyhow::ensure!(
-                    !ids.is_empty() && ids.len() <= 32,
-                    "choose between one and 32 contact IDs"
-                );
-                self.searching = false;
-                self.choosing.clear();
-                return Ok(UiAction::Invite(ids));
-            }
-            if !self.choosing.is_empty()
-                && line != "i"
-                && line != "invite"
-                && !line.starts_with("i ")
-            {
-                let mut chosen = BTreeSet::new();
-                for number in line.split([',', ' ']).filter(|s| !s.is_empty()) {
-                    let index: usize = number
-                        .parse()
-                        .context("choose contact numbers, or cancel")?;
-                    chosen.insert(
-                        self.choosing
-                            .get(
-                                index
-                                    .checked_sub(1)
-                                    .context("contact number starts at one")?,
-                            )
-                            .context("contact number is not in this result")?
-                            .id
-                            .clone(),
-                    );
-                }
-                anyhow::ensure!(!chosen.is_empty(), "choose contact numbers, or cancel");
-                self.choosing.clear();
-                return Ok(UiAction::Invite(chosen.into_iter().collect()));
-            }
-            if line == "i" || line == "invite" {
-                self.searching = true;
-                self.choosing.clear();
-                levels.notice("Search contacts by name, or enter invite CONTACT_ID [...]. Type cancel to return.");
-                return Ok(UiAction::None);
-            }
-            if self.task.is_some() {
-                levels.notice("Contact search is still running; media continues.");
-                return Ok(UiAction::None);
-            }
-            let query = line.strip_prefix("i ").unwrap_or(line).to_owned();
-            let remote = Remote::from_parts(
-                remote.http.clone(),
-                remote.base.clone(),
-                remote.bearer_token(),
-                remote.account.clone(),
-            );
-            let existing = call
-                .into_iter()
-                .flat_map(|call| call.participants.iter())
-                .filter(|p| p.membership == wechat_core::call_types::CallMembership::Joined)
-                .map(|p| p.contact_id.clone())
-                .collect::<BTreeSet<_>>();
-            self.searching = false;
-            self.task = Some(tokio::spawn(async move {
-                let path = super::super::query(remote.path("contacts")?, &[("query", Some(query))]);
-                let value = timeout(Duration::from_secs(5), remote.get(&path))
-                    .await
-                    .context("contact search timed out")??;
-                let items = value["items"]
-                    .as_array()
-                    .context("contact search response has no items")?;
-                let mut candidates = vec![];
-                for item in items.iter().take(20) {
-                    let Some(id) = item["username"].as_str().or_else(|| item["id"].as_str()) else {
-                        continue;
-                    };
-                    if existing.contains(id) || id.ends_with("@chatroom") {
-                        continue;
-                    }
-                    let label = ["remark", "displayName", "nickname"]
-                        .into_iter()
-                        .find_map(|key| item[key].as_str())
-                        .unwrap_or(id);
-                    candidates.push(Candidate {
-                        id: id.into(),
-                        label: levels::clean_label(label, 64),
-                    });
-                }
-                Ok(SearchResult::Contacts(candidates))
-            }));
-            levels.notice("Searching saved contacts; media continues.");
-            return Ok(UiAction::None);
+            return self.invite(line, remote, call, levels);
         }
         levels.notice("Unknown key. Type ? then Enter for controls.");
+        Ok(UiAction::None)
+    }
+    /// `d input N`, `d output N` or `d default`: the devices to switch to.
+    fn choose_device(&self, selection: &str, options: &AudioOptions) -> Result<UiAction> {
+        let mut next = options.clone();
+        if selection == "default" {
+            return Ok(UiAction::Devices(AudioOptions::default()));
+        }
+        let mut parts = selection.split_whitespace();
+        let kind = parts
+            .next()
+            .context("use d input NUMBER or d output NUMBER")?;
+        let index: usize = parts.next().context("device number required")?.parse()?;
+        anyhow::ensure!(
+            parts.next().is_none(),
+            "use d input NUMBER or d output NUMBER"
+        );
+        let device = self
+            .devices
+            .get(
+                index
+                    .checked_sub(1)
+                    .context("device number starts at one")?,
+            )
+            .context("select a device shown by d first")?;
+        anyhow::ensure!(
+            (kind == "input" && device.input) || (kind == "output" && !device.input),
+            "device kind does not match"
+        );
+        if device.input {
+            next.input_device = device.id.clone();
+        } else {
+            next.output_device = device.id.clone();
+        }
+        Ok(UiAction::Devices(next))
+    }
+    /// Invitation input: explicit IDs, numbers chosen from a search, or a new search.
+    fn invite(
+        &mut self,
+        line: &str,
+        remote: &Remote,
+        call: Option<&CallView>,
+        levels: &mut levels::CallLevels,
+    ) -> Result<UiAction> {
+        anyhow::ensure!(
+            call.is_some_and(|call| call.kind == CallKind::Conference),
+            "inviting is conference-only; direct-call promotion is unavailable"
+        );
+        if let Some(ids) = line.strip_prefix("invite ") {
+            let ids = ids
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect::<Vec<_>>();
+            anyhow::ensure!(
+                !ids.is_empty() && ids.len() <= 32,
+                "choose between one and 32 contact IDs"
+            );
+            self.searching = false;
+            self.choosing.clear();
+            return Ok(UiAction::Invite(ids));
+        }
+        if !self.choosing.is_empty() && line != "i" && line != "invite" && !line.starts_with("i ") {
+            let mut chosen = BTreeSet::new();
+            for number in line.split([',', ' ']).filter(|s| !s.is_empty()) {
+                let index: usize = number
+                    .parse()
+                    .context("choose contact numbers, or cancel")?;
+                chosen.insert(
+                    self.choosing
+                        .get(
+                            index
+                                .checked_sub(1)
+                                .context("contact number starts at one")?,
+                        )
+                        .context("contact number is not in this result")?
+                        .id
+                        .clone(),
+                );
+            }
+            anyhow::ensure!(!chosen.is_empty(), "choose contact numbers, or cancel");
+            self.choosing.clear();
+            return Ok(UiAction::Invite(chosen.into_iter().collect()));
+        }
+        if line == "i" || line == "invite" {
+            self.searching = true;
+            self.choosing.clear();
+            levels.notice(
+                "Search contacts by name, or enter invite CONTACT_ID [...]. Type cancel to return.",
+            );
+            return Ok(UiAction::None);
+        }
+        if self.task.is_some() {
+            levels.notice("Contact search is still running; media continues.");
+            return Ok(UiAction::None);
+        }
+        let query = line.strip_prefix("i ").unwrap_or(line).to_owned();
+        let remote = Remote::from_parts(
+            remote.http.clone(),
+            remote.base.clone(),
+            remote.bearer_token(),
+            remote.account.clone(),
+        );
+        let existing = call
+            .into_iter()
+            .flat_map(|call| call.participants.iter())
+            .filter(|p| p.membership == wechat_core::call_types::CallMembership::Joined)
+            .map(|p| p.contact_id.clone())
+            .collect::<BTreeSet<_>>();
+        self.searching = false;
+        self.task = Some(tokio::spawn(async move {
+            let path = super::super::query(remote.path("contacts")?, &[("query", Some(query))]);
+            let value = timeout(Duration::from_secs(5), remote.get(&path))
+                .await
+                .context("contact search timed out")??;
+            let items = value["items"]
+                .as_array()
+                .context("contact search response has no items")?;
+            let mut candidates = vec![];
+            for item in items.iter().take(20) {
+                let Some(id) = item["username"].as_str().or_else(|| item["id"].as_str()) else {
+                    continue;
+                };
+                if existing.contains(id) || id.ends_with("@chatroom") {
+                    continue;
+                }
+                let label = ["remark", "displayName", "nickname"]
+                    .into_iter()
+                    .find_map(|key| item[key].as_str())
+                    .unwrap_or(id);
+                candidates.push(Candidate {
+                    id: id.into(),
+                    label: levels::clean_label(label, 64),
+                });
+            }
+            Ok(SearchResult::Contacts(candidates))
+        }));
+        levels.notice("Searching saved contacts; media continues.");
         Ok(UiAction::None)
     }
     pub(super) async fn completed(&mut self, levels: &mut levels::CallLevels) {
