@@ -442,8 +442,9 @@ Group details load all roster pages.
 
 ## Translations
 
-UI text lives in `locales/en.json`, keyed by file (keys used in `main.tsx` start with
-`main.`). Other languages are `locales/<tag>.json` with the same keys; a key a
+UI text lives in `locales/en.json`, keyed by the file the text first appeared in
+(keys first used in `main.tsx` start with `main.`). A key keeps its name when its code
+moves to another file, so translations stay valid. Other languages are `locales/<tag>.json` with the same keys; a key a
 translation lacks shows the English text.
 
 - Show text with `t("area.key", { name })` from `src/i18n.ts`, with `{{name}}` in

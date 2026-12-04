@@ -11,14 +11,6 @@
     "lines": 1659,
     "longLines": 0
   },
-  "packages/client-ui/src/calls/call-stage.tsx": {
-    "lines": 2267,
-    "longLines": 0
-  },
-  "packages/client-ui/src/main.tsx": {
-    "lines": 2532,
-    "longLines": 0
-  },
   "packages/client-ui/src/mention-editor.tsx": {
     "lines": 270,
     "longLines": 7
