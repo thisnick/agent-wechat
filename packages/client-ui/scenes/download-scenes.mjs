@@ -35,36 +35,10 @@ async function openMessageSelection(page, messageId) {
 
 export const downloadScenes = [
   {
-    name: "download-multiselect-voice",
-    route: "chat",
-    description:
-      "Multi-select mode with a voice note selected so Download is enabled while Forward is disabled with a hint.",
-    viewports: ["desktop"],
-    setup: downloadWorld,
-    target: (world) => ({ account: ACCOUNT.id, thread: world.mei }),
-    ready: async ({ page, expect, world }) => {
-      await expect(page.locator(`article[data-message-id="${world.voice}"]`)).toBeVisible();
-    },
-    actions: async ({ page, expect, world }) => {
-      await openMessageSelection(page, world.voice);
-      const textRow = page.locator(".message-select-row", {
-        hasText: "I booked the place near the station",
-      });
-      await textRow.getByRole("checkbox").click();
-      const bar = page.getByRole("region", { name: "Message selection actions" });
-      await expect(bar).toBeVisible();
-      await expect(bar.getByRole("button", { name: "Download" })).toBeEnabled();
-      await expect(bar.getByRole("button", { name: "Forward one by one" })).toBeDisabled();
-      await expect(
-        bar.getByText("Voice notes and WeCom cards cannot be forwarded, but can be downloaded."),
-      ).toBeVisible();
-    },
-  },
-  {
     name: "download-preview-dialog",
     route: "chat",
     description:
-      "Download messages preview dialog showing ZIP summary, Original files toggle ON by default, automatic fallback notice, and per-item file list.",
+      "Streamlined download messages preview dialog with Original files toggle, hover tooltip, file list, and compressed-only notice.",
     viewports: ["desktop"],
     setup: downloadWorld,
     target: (world) => ({ account: ACCOUNT.id, thread: world.mei }),
@@ -83,9 +57,15 @@ export const downloadScenes = [
       await bar.getByRole("button", { name: "Download" }).click();
       const dialog = page.getByRole("dialog", { name: "Download messages" });
       await expect(dialog).toBeVisible();
-      await expect(dialog.getByText("ZIP archive")).toBeVisible();
-      await expect(dialog.getByText("Includes messages.txt and manifest.json")).toBeVisible();
       await expect(dialog.getByText("Original files when available")).toBeVisible();
+      await dialog.getByRole("button", { name: "About original files" }).hover();
+      await expect(
+        dialog.getByRole("tooltip", {
+          name: "Automatically falls back to the best available copy if an original is missing or expired.",
+        }),
+      ).toBeVisible();
+      await page.mouse.move(0, 0);
+      await expect(dialog.getByText("1 item is compressed only")).toBeVisible();
       await expect(dialog.getByRole("button", { name: "Download ZIP" })).toBeEnabled();
     },
   },

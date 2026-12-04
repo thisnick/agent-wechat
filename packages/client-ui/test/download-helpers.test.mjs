@@ -104,7 +104,7 @@ test("formatBytes and formatDownloadSizeEstimate explicitly show Unknown sizes",
       additionalBytes: 3 * 1024 * 1024,
       unknownSizeCount: 0,
     }),
-    "+3.00 MB for 2 originals",
+    "+3.00 MB",
   );
   assert.equal(
     formatOriginalUpgradeNote({
@@ -112,7 +112,15 @@ test("formatBytes and formatDownloadSizeEstimate explicitly show Unknown sizes",
       additionalBytes: 0,
       unknownSizeCount: 0,
     }),
-    "1 original included at no extra size",
+    "",
+  );
+  assert.equal(
+    formatOriginalUpgradeNote({
+      upgradableCount: 0,
+      additionalBytes: 0,
+      unknownSizeCount: 0,
+    }),
+    "",
   );
   assert.equal(
     formatOriginalUpgradeNote({
@@ -120,7 +128,15 @@ test("formatBytes and formatDownloadSizeEstimate explicitly show Unknown sizes",
       additionalBytes: 0,
       unknownSizeCount: 1,
     }),
-    "Additional size unknown for 1 original",
+    "Extra size unknown",
+  );
+  assert.equal(
+    formatOriginalUpgradeNote({
+      upgradableCount: 2,
+      additionalBytes: 2 * 1024 * 1024,
+      unknownSizeCount: 1,
+    }),
+    "+2.00 MB + unknown",
   );
   assert.equal(formatDownloadKind("voice"), "Voice note");
   assert.equal(formatDownloadKind("image"), "Image");

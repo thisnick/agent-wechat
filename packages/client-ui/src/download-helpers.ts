@@ -69,30 +69,24 @@ export function formatDownloadSizeEstimate(summary: MessageDownloadSummary): str
   return formatBytes(knownBytes);
 }
 
-/** Formats the precomputed upgrade size delta shown beside the Original files toggle. */
+/** Formats the extra size delta shown beside the Original files toggle, or empty when none. */
 export function formatOriginalUpgradeNote(upgrade: DownloadOriginalUpgrade): string {
   if (upgrade.upgradableCount === 0) {
-    return t("download.originalsNoneOffered");
+    return "";
   }
   if (upgrade.unknownSizeCount > 0 && upgrade.additionalBytes > 0) {
     return t("download.originalsUpgradeMixed", {
       size: formatBytes(upgrade.additionalBytes),
-      count: upgrade.upgradableCount,
     });
   }
   if (upgrade.unknownSizeCount > 0) {
-    return t("download.originalsUpgradeUnknown", {
-      count: upgrade.upgradableCount,
-    });
+    return t("download.originalsUpgradeUnknown");
   }
   if (upgrade.additionalBytes === 0) {
-    return t("download.originalsUpgradeIncluded", {
-      count: upgrade.upgradableCount,
-    });
+    return "";
   }
   return t("download.originalsUpgradeBytes", {
     size: formatBytes(upgrade.additionalBytes),
-    count: upgrade.upgradableCount,
   });
 }
 

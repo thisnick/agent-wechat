@@ -44,18 +44,11 @@ export function ForwardSelectionBar({
   const count = selectedMessages.length;
   const forwardable =
     forwardEnabled && count > 0 && selectedMessages.every(canForwardMessage);
-  const hasNonForwardable =
-    forwardEnabled && count > 0 && !selectedMessages.every(canForwardMessage);
   const combinable =
     forwardable && selectedMessages.every(canCombineMessage);
   const hasNonCombinable = forwardable && !combinable;
   const downloadable =
     downloadEnabled && count > 0 && selectedMessages.every(canDownloadMessage);
-  const hint = hasNonForwardable
-    ? t("download.forwardDisabledHint")
-    : hasNonCombinable
-      ? t("forward.combineDisabledHint")
-      : "";
 
   return (
     <section
@@ -64,31 +57,18 @@ export function ForwardSelectionBar({
     >
       <div className="forward-selection-meta">
         <strong>{t("forward.selectedCount", { count })}</strong>
-        {hint && <small>{hint}</small>}
+        {hasNonCombinable && (
+          <small>{t("forward.combineDisabledHint")}</small>
+        )}
       </div>
       <div className="forward-selection-actions">
-        {downloadEnabled && onDownload && (
-          <button
-            key="download"
-            type="button"
-            className={!forwardable && downloadable ? "forward-primary-btn" : undefined}
-            disabled={!downloadable}
-            onClick={onDownload}
-          >
-            <Icon name="download" />
-            {t("download.download")}
-          </button>
-        )}
         {forwardEnabled && (
           <>
             <button
               key="separate"
               type="button"
-              className={forwardable || !downloadEnabled ? "forward-primary-btn" : undefined}
+              className="forward-primary-btn"
               disabled={!forwardable}
-              title={
-                hasNonForwardable ? t("download.forwardDisabledHint") : undefined
-              }
               onClick={onForwardSeparate}
             >
               <Icon name="forward" />
@@ -98,12 +78,26 @@ export function ForwardSelectionBar({
               key="combine"
               type="button"
               disabled={!combinable}
-              title={hint || undefined}
+              title={
+                hasNonCombinable ? t("forward.combineDisabledHint") : undefined
+              }
               onClick={onForwardCombine}
             >
               {t("forward.combineAndForward")}
             </button>
           </>
+        )}
+        {downloadEnabled && onDownload && (
+          <button
+            key="download"
+            type="button"
+            className={!forwardEnabled ? "forward-primary-btn" : undefined}
+            disabled={!downloadable}
+            onClick={onDownload}
+          >
+            <Icon name="download" />
+            {t("download.download")}
+          </button>
         )}
         <button key="cancel" type="button" onClick={onCancel}>
           {t("contactsUi.cancel")}
