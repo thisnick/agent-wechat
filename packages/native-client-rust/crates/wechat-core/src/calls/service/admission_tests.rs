@@ -136,6 +136,20 @@ fn states(connection: &mut ControlConnection) -> Vec<CallState> {
     states
 }
 
+/// Admit a start whose actor is already ending it, then let the actor finish.
+async fn admit_and_end(
+    service: &Arc<CallService>,
+    attempt: Attempt,
+    owner: &mut ControlConnection,
+) {
+    let sink = attempt.sink.clone();
+    admit(service, attempt).await;
+    sink.ended().await.unwrap();
+    let seen = states(owner);
+    assert!(!seen.contains(&CallState::Uncertain), "{seen:?}");
+    assert_eq!(seen.last(), Some(&CallState::Ended));
+}
+
 // A peer that refuses at once lets the actor start ending the call before the
 // service has handled its `Admitted` result. A cancel in that gap changes
 // nothing.
@@ -146,17 +160,69 @@ async fn admission_handled_after_the_actor_began_ending_is_not_uncertain() {
         let service = Arc::new(CallService::new(backend));
         let mut owner = ready(&service, "a", "owner").await;
         let (call_id, attempt) = pending_dial(&service, &mut attempts, &mut owner).await;
-        let sink = attempt.sink.clone();
-        sink.ending().await.unwrap();
+        attempt.sink.ending().await.unwrap();
         let view = state(&mut owner, CallState::Ending).await;
         if owner_also_cancels {
             cancel(&service, &mut owner, call_id, view.revision).await;
         }
-        admit(&service, attempt).await;
-        sink.ended().await.unwrap();
-        let seen = states(&mut owner);
-        assert!(!seen.contains(&CallState::Uncertain), "{seen:?}");
-        assert_eq!(seen.last(), Some(&CallState::Ended));
+        admit_and_end(&service, attempt, &mut owner).await;
+    }
+}
+
+// The same gap on an answered call, where the owner's way out is Hangup.
+#[tokio::test]
+async fn answer_admission_handled_after_the_actor_began_ending_is_not_uncertain() {
+    for owner_also_hangs_up in [false, true] {
+        let (backend, mut attempts) = FakeBackend::new();
+        let service = Arc::new(CallService::new(backend));
+        let mut owner = ready(&service, "a", "owner").await;
+        service
+            .offer(
+                auth("a", "generation1"),
+                "offered".into(),
+                "synthetic-contact".into(),
+                Duration::from_secs(30),
+            )
+            .await
+            .unwrap();
+        service
+            .command(
+                &owner.client_id,
+                CallCommand::Answer {
+                    request_id: "answer".into(),
+                    call_id: "offered".into(),
+                    expected_revision: 1,
+                    camera_enabled: None,
+                    muted: None,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            result(&mut owner, "answer").await.0,
+            CallCommandStatus::Accepted
+        );
+        let attempt = next_attempt(&mut attempts).await;
+        attempt.sink.ending().await.unwrap();
+        let view = state(&mut owner, CallState::Ending).await;
+        if owner_also_hangs_up {
+            service
+                .command(
+                    &owner.client_id,
+                    CallCommand::Hangup {
+                        request_id: "hangup".into(),
+                        call_id: "offered".into(),
+                        expected_revision: view.revision,
+                    },
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                result(&mut owner, "hangup").await.0,
+                CallCommandStatus::Accepted
+            );
+        }
+        admit_and_end(&service, attempt, &mut owner).await;
     }
 }
 
