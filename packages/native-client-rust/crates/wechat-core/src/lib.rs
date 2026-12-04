@@ -8,6 +8,13 @@ pub mod calls;
 mod contact_cards;
 pub use contact_cards::ContactCardSendRequest;
 mod contact_sort;
+pub mod downloads;
+pub use downloads::{
+    DownloadBundleState, DownloadError, DownloadFallbackReason, DownloadItemKind,
+    DownloadItemState, DownloadOriginalUpgrade, DownloadPackaging, DownloadQuality,
+    DownloadVariant, MessageDownload, MessageDownloadContent, MessageDownloadItem,
+    MessageDownloadPreview, MessageDownloadRequest, MessageDownloadSummary,
+};
 mod format;
 mod forwarded;
 mod links;

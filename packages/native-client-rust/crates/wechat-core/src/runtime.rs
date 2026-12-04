@@ -179,7 +179,6 @@ pub struct CoreShared {
     native_accounts: Mutex<BTreeMap<String, Option<wechat_protocol::NativeClient>>>,
     /// Mailboxes of connected native push sessions, for long-link sticker pieces.
     pub(crate) long_links: Mutex<BTreeMap<String, Arc<crate::long_link::LongLinkMailbox>>>,
-
     pub(crate) call_epochs: Mutex<BTreeMap<String, crate::calls::authority::Entry>>,
     pub(crate) upstream: Arc<dyn crate::upstream::Upstream>,
     pub ownership_generation: String,
@@ -219,6 +218,7 @@ pub struct CoreShared {
     pub(crate) verified_content: Mutex<crate::media::VerifiedContent>,
     /// Bounded in-memory cache of proxied contact-card avatar images keyed by `(account, url)`.
     pub(crate) card_avatars: Mutex<crate::profile::CardAvatarCache>,
+    pub(crate) message_downloads: Mutex<crate::downloads::DownloadRegistry>,
 }
 pub(crate) struct DownloadPermit {
     _account: tokio::sync::OwnedSemaphorePermit,
@@ -430,7 +430,6 @@ impl Core {
                 native_accounts: Mutex::new(BTreeMap::new()),
                 long_links: Mutex::new(BTreeMap::new()),
                 account_wakers: Mutex::new(BTreeMap::new()),
-
                 call_epochs: Mutex::new(BTreeMap::new()),
                 upstream,
                 leases: Mutex::new(leases),
@@ -464,6 +463,7 @@ impl Core {
                 read_pools: Mutex::new(BTreeMap::new()),
                 verified_content: Mutex::new(Default::default()),
                 card_avatars: Mutex::new(Default::default()),
+                message_downloads: Mutex::new(Default::default()),
             }),
         });
         for account in core.store.accounts()? {
@@ -591,9 +591,8 @@ impl Core {
             .lock()
             .map_err(|_| anyhow::anyhow!("recall cache unavailable"))?
             .remove(account);
-        if let Ok(mut cache) = self.card_avatars.lock() {
-            cache.clear_account(account);
-        }
+        if let Ok(mut cache) = self.card_avatars.lock() { cache.clear_account(account); }
+        self.clear_message_downloads(account);
         Ok(())
     }
     pub(crate) fn owns_profile(&self, account: &str) -> Result<bool> {
@@ -880,9 +879,8 @@ impl Core {
     }
     pub fn logout_local(&self, account: &str) -> Result<()> {
         self.sticker_metadata.invalidate_account(account);
-        if let Ok(mut cache) = self.card_avatars.lock() {
-            cache.clear_account(account);
-        }
+        if let Ok(mut cache) = self.card_avatars.lock() { cache.clear_account(account); }
+        self.clear_message_downloads(account);
         self.disconnect(account)?;
         let stamp = now();
         let mut op = Operation {

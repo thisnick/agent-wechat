@@ -1,0 +1,196 @@
+//! Ephemeral multi-select message downloads with automatic variant fallback and streaming ZIP output.
+//!
+//! No download bundle state or ZIP archive is stored in `control.sqlite`. Metadata lives
+//! in a bounded, TTL-evicted in-memory registry on [`CoreShared`], invalidated on logout
+//! or credential changes, and `/content` streams verified media bytes directly in 64 KiB
+//! chunks.
+mod plan;
+pub mod types;
+mod worker;
+pub mod zip_stream;
+
+#[cfg(test)]
+mod integration_tests;
+#[cfg(test)]
+mod tests;
+
+pub use types::*;
+pub(crate) use worker::DownloadRegistry;
+pub use zip_stream::extract_zip_file_to_new_dir;
+
+use crate::Core;
+use plan::{build_download_plan, plan_to_preview};
+use std::{
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    time::Instant,
+};
+use worker::{
+    build_initial_bundle, current_logout_epoch, finalize_ready_bundle, open_finalized_content,
+    spawn_bundle_worker, BundleRecord,
+};
+
+impl Core {
+    /// Side-effect-free preview of a multi-select message download.
+    pub fn preview_message_download_with_scope(
+        &self,
+        account: &str,
+        request: &MessageDownloadRequest,
+        allow_media: bool,
+    ) -> std::result::Result<MessageDownloadPreview, DownloadError> {
+        let plan = build_download_plan(self, account, request, allow_media)?;
+        Ok(plan_to_preview(&plan))
+    }
+
+    /// Creates an ephemeral download bundle and begins retrieving any missing attachments.
+    pub async fn create_message_download_with_scope(
+        self: &Arc<Self>,
+        account: &str,
+        request: MessageDownloadRequest,
+        allow_media: bool,
+    ) -> std::result::Result<MessageDownload, DownloadError> {
+        let core = self.clone();
+        let acc = account.to_owned();
+        let (plan, logout_epoch, public, mut runtime, finalized) =
+            tokio::task::spawn_blocking(move || {
+                let logout_epoch = current_logout_epoch(&core, &acc)?;
+                let plan = build_download_plan(&core, &acc, &request, allow_media)?;
+                let id = format!("dl_{}", uuid::Uuid::new_v4().simple());
+                let (mut public, mut runtime) = build_initial_bundle(&acc, &id, &plan);
+                let needs_worker = public.state == DownloadBundleState::Preparing;
+                let finalized = if !needs_worker && public.state == DownloadBundleState::Ready {
+                    finalize_ready_bundle(&core, &acc, &plan, &mut runtime, &mut public)?
+                } else {
+                    None
+                };
+                Ok::<_, DownloadError>((plan, logout_epoch, public, runtime, finalized))
+            })
+            .await
+            .map_err(|_| DownloadError::Internal("download_worker_join_failed".into()))??;
+
+        let id = public.id.clone();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let needs_worker = public.state == DownloadBundleState::Preparing;
+        let record = BundleRecord {
+            public: public.clone(),
+            plan: plan.clone(),
+            logout_epoch: logout_epoch.clone(),
+            cancel: cancel.clone(),
+            started_jobs: Vec::new(),
+            last_touched: Instant::now(),
+            finalized,
+        };
+        {
+            let mut reg = self.message_downloads.lock().unwrap();
+            reg.insert(account, id.clone(), record);
+        }
+        if needs_worker {
+            spawn_bundle_worker(
+                self.clone(),
+                account.to_owned(),
+                id,
+                plan,
+                runtime.drain(..).collect(),
+                logout_epoch,
+                cancel,
+            );
+        }
+        Ok(public)
+    }
+
+    /// Reads the live status and progress of an ephemeral download bundle.
+    pub fn message_download_with_scope(
+        &self,
+        account: &str,
+        id: &str,
+        allow_media: bool,
+    ) -> std::result::Result<MessageDownload, DownloadError> {
+        let epoch = current_logout_epoch(self, account)?;
+        let mut reg = self.message_downloads.lock().unwrap();
+        let rec = reg.get_mut(account, id).ok_or(DownloadError::NotFound)?;
+        if rec.logout_epoch != epoch {
+            let _ = reg.remove(account, id);
+            return Err(DownloadError::NotFound);
+        }
+        if rec.plan.has_media && !allow_media {
+            return Err(DownloadError::MediaScopeRequired);
+        }
+        Ok(rec.public.clone())
+    }
+
+    /// Opens the streaming single-file or ZIP body of a `ready` download bundle.
+    pub fn open_message_download_content_with_scope(
+        self: &Arc<Self>,
+        account: &str,
+        id: &str,
+        allow_media: bool,
+    ) -> std::result::Result<MessageDownloadContent, DownloadError> {
+        let epoch = current_logout_epoch(self, account)?;
+        let finalized = {
+            let mut reg = self.message_downloads.lock().unwrap();
+            let rec = reg.get_mut(account, id).ok_or(DownloadError::NotFound)?;
+            if rec.logout_epoch != epoch {
+                let _ = reg.remove(account, id);
+                return Err(DownloadError::NotFound);
+            }
+            if rec.plan.has_media && !allow_media {
+                return Err(DownloadError::MediaScopeRequired);
+            }
+            if rec.public.state != DownloadBundleState::Ready {
+                return Err(DownloadError::NotReady);
+            }
+            rec.finalized.clone().ok_or(DownloadError::NotReady)?
+        };
+        open_finalized_content(self, account, &finalized)
+    }
+
+    /// Cancels an in-progress download bundle and removes its ephemeral record.
+    pub fn cancel_message_download_with_scope(
+        &self,
+        account: &str,
+        id: &str,
+        allow_media: bool,
+    ) -> std::result::Result<MessageDownload, DownloadError> {
+        let epoch = current_logout_epoch(self, account)?;
+        let removed = {
+            let mut reg = self.message_downloads.lock().unwrap();
+            let rec = reg.get_mut(account, id).ok_or(DownloadError::NotFound)?;
+            if rec.logout_epoch != epoch {
+                let _ = reg.remove(account, id);
+                return Err(DownloadError::NotFound);
+            }
+            if rec.plan.has_media && !allow_media {
+                return Err(DownloadError::MediaScopeRequired);
+            }
+            reg.remove(account, id).ok_or(DownloadError::NotFound)?
+        };
+        removed.cancel.store(true, Ordering::Release);
+        for job_id in &removed.started_jobs {
+            let _ = self.cancel_media_job(account, job_id);
+        }
+        let mut public = removed.public;
+        public.state = DownloadBundleState::Cancelled;
+        for item in &mut public.items {
+            if matches!(
+                item.state,
+                DownloadItemState::Queued
+                    | DownloadItemState::Downloading
+                    | DownloadItemState::NeedsFetch
+            ) {
+                item.state = DownloadItemState::Cancelled;
+            }
+        }
+        public.summary = plan::summarize_items(&public.items);
+        public.updated_at = chrono::Utc::now().to_rfc3339();
+        Ok(public)
+    }
+
+    /// Drops all ephemeral download bundles for an account (e.g. on logout or reset).
+    pub(crate) fn clear_message_downloads(&self, account: &str) {
+        if let Ok(mut reg) = self.message_downloads.lock() {
+            reg.clear_account(account);
+        }
+    }
+}

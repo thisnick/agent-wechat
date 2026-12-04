@@ -3318,6 +3318,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "crc32fast",
+ "flate2",
  "image",
  "jpeg-decoder",
  "libc",

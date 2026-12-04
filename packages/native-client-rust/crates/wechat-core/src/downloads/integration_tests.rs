@@ -1,0 +1,510 @@
+use super::*;
+use crate::upstream::{media::MediaTransport, Upstream, UpstreamKind};
+use anyhow::{bail, Result};
+use sha2::{Digest, Sha256};
+use std::{
+    io::Read,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use wechat_protocol::{
+    media::{
+        DownloadedMedia, LargeCdnRoute, MediaDescriptor, MediaQuality, PreparedImageUpload,
+        PreparedUpload, PreparedVideoUpload, UploadedImage, UploadedMedia, UploadedVideo,
+    },
+    protobuf as p, AccountState,
+};
+use wechat_store::Store;
+
+fn png_bytes(rgb: [u8; 3]) -> Vec<u8> {
+    let mut img = image::RgbImage::new(2, 2);
+    for px in img.pixels_mut() {
+        *px = image::Rgb(rgb);
+    }
+    let mut buf = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgb8(img)
+        .write_to(&mut buf, image::ImageFormat::Png)
+        .unwrap();
+    buf.into_inner()
+}
+
+fn hex_string(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+struct MockDownloadUpstream {
+    fail_original: bool,
+    original_bytes: Vec<u8>,
+    standard_bytes: Vec<u8>,
+    requested_qualities: Mutex<Vec<MediaQuality>>,
+}
+
+struct MockCdn(Arc<MockDownloadUpstream>);
+
+impl Upstream for Arc<MockDownloadUpstream> {
+    fn kind(&self) -> UpstreamKind {
+        UpstreamKind::Native
+    }
+
+    fn media_transport_route(
+        &self,
+        _: &mut AccountState,
+        _: Option<LargeCdnRoute>,
+    ) -> Result<Box<dyn MediaTransport>> {
+        Ok(Box::new(MockCdn(self.clone())))
+    }
+}
+
+impl MediaTransport for MockCdn {
+    fn download(
+        &self,
+        descriptor: &MediaDescriptor,
+        progress: crate::upstream::media::Progress<'_>,
+    ) -> Result<DownloadedMedia> {
+        self.0
+            .requested_qualities
+            .lock()
+            .unwrap()
+            .push(descriptor.quality);
+        if descriptor.quality == MediaQuality::Original && self.0.fail_original {
+            bail!("cdn_404_original_unavailable");
+        }
+        let bytes = match descriptor.quality {
+            MediaQuality::Original => self.0.original_bytes.clone(),
+            _ => self.0.standard_bytes.clone(),
+        };
+        progress(bytes.len() as u64, Some(bytes.len() as u64))?;
+        Ok(DownloadedMedia {
+            md5: hex_string(&wechat_protocol::crypto::md5(&bytes)),
+            sha256: sha256_hex(&bytes),
+            bytes,
+            requested_quality: descriptor.quality,
+            substituted_filetype: None,
+            picture_format: None,
+            advertised_size_matches: Some(true),
+        })
+    }
+
+    fn upload(
+        &self,
+        _: &PreparedUpload,
+        _: crate::upstream::media::Progress<'_>,
+    ) -> Result<UploadedMedia> {
+        bail!("unexpected upload")
+    }
+
+    fn upload_image(
+        &self,
+        _: &PreparedImageUpload,
+        _: crate::upstream::media::Progress<'_>,
+    ) -> Result<UploadedImage> {
+        bail!("unexpected upload_image")
+    }
+
+    fn upload_video(
+        &self,
+        _: &PreparedVideoUpload,
+        _: crate::upstream::media::Progress<'_>,
+    ) -> Result<UploadedVideo> {
+        bail!("unexpected upload_video")
+    }
+}
+
+fn test_core(
+    fail_original: bool,
+) -> (
+    tempfile::TempDir,
+    Arc<Core>,
+    Arc<MockDownloadUpstream>,
+    Vec<u8>,
+    Vec<u8>,
+) {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open(&tmp.path().join("data")).unwrap());
+    let orig = png_bytes([220, 40, 40]);
+    let std_img = png_bytes([40, 120, 220]);
+    let upstream = Arc::new(MockDownloadUpstream {
+        fail_original,
+        original_bytes: orig.clone(),
+        standard_bytes: std_img.clone(),
+        requested_qualities: Mutex::new(Vec::new()),
+    });
+    let core = Core::with_upstream(store.clone(), None, Arc::new(upstream.clone())).unwrap();
+    core.create_account("one").unwrap();
+    let state = AccountState {
+        schema: 1,
+        device: wechat_protocol::DeviceProfile {
+            device_id: [b"A".as_slice(), &[1u8; 15]].concat(),
+            device_type: "UnifiedPCLinux x86_64".into(),
+            client_version: -227271398,
+        },
+        uin: 1,
+        own_username: "wxid_self".into(),
+        cookie: vec![],
+        session_key: vec![1; 16],
+        request_key: vec![2; 24],
+        response_key: vec![3; 24],
+        auto_auth_key: p::message(&[
+            p::bytes(1, &p::buffer(&[1; 16])),
+            p::bytes(2, &p::buffer(&[2; 16])),
+        ])
+        .unwrap(),
+        key_info: vec![8; 32],
+        database_password: vec![7; 32],
+        auth_snapshot: Default::default(),
+        long_host: "long.weixin.qq.com".into(),
+        short_host: "short.weixin.qq.com".into(),
+    };
+    core.test_managed_profile("one", &state).unwrap();
+    store.put_runtime("one", "desired", b"connected").unwrap();
+    store
+        .mark_validated_if_active("one", &core.ownership_generation)
+        .unwrap();
+    (tmp, core, upstream, orig, std_img)
+}
+
+fn seed_image_message(core: &Core, peer: &str, orig_len: usize, std_len: usize, sid: &str) -> String {
+    let aes = "00112233445566778899aabbccddeeff";
+    let xml = format!(
+        r#"<msg><img aeskey="{aes}" cdnbigimgurl="file_orig_{sid}" cdnmidimgurl="file_std_{sid}" hdlength="{orig_len}" length="{std_len}" /></msg>"#
+    );
+    let projected = core
+        .project_accepted_media(
+            "one",
+            peer,
+            3,
+            &xml,
+            "[Photo]",
+            1_700_000_100,
+            sid,
+            &format!("dl-img-{sid}"),
+        )
+        .unwrap();
+    crate::message_id(&projected).unwrap()
+}
+
+async fn wait_ready(core: &Core, id: &str) -> MessageDownload {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let dl = core.message_download_with_scope("one", id, true).unwrap();
+        if dl.state != DownloadBundleState::Preparing {
+            return dl;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "download bundle did not settle in time: {dl:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test]
+async fn preview_and_single_file_raw_text_and_image_download() {
+    let (_tmp, core, _up, orig_bytes, std_bytes) = test_core(false);
+    let text_id = crate::message_id(
+        &core
+            .project_accepted_text(
+                "one",
+                "peer_a",
+                "Hello download world",
+                1_700_000_010,
+                "91001",
+                "dl-text-1",
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    let img_id = seed_image_message(&core, "peer_a", orig_bytes.len(), std_bytes.len(), "91002");
+
+    // Preview single image reports original upgrade delta and SingleFile packaging.
+    let preview = core
+        .preview_message_download_with_scope(
+            "one",
+            &MessageDownloadRequest {
+                message_ids: vec![img_id.clone()],
+                source_thread_id: Some("peer_a".into()),
+                quality: None,
+                cached_only: None,
+            },
+            true,
+        )
+        .unwrap();
+    assert_eq!(preview.packaging, DownloadPackaging::SingleFile);
+    assert_eq!(preview.quality, DownloadQuality::Original);
+    assert!(!preview.includes_text_file);
+    assert_eq!(preview.original_upgrade.upgradable_count, 1);
+
+    // Single text download streams raw UTF-8 text (no ZIP wrapper).
+    let text_dl = core
+        .create_message_download_with_scope(
+            "one",
+            MessageDownloadRequest {
+                message_ids: vec![text_id],
+                source_thread_id: None,
+                quality: None,
+                cached_only: None,
+            },
+            false,
+        )
+        .await
+        .unwrap();
+    assert_eq!(text_dl.state, DownloadBundleState::Ready);
+    assert_eq!(text_dl.packaging, DownloadPackaging::SingleFile);
+    let mut text_content = core
+        .open_message_download_content_with_scope("one", &text_dl.id, false)
+        .unwrap();
+    assert_eq!(text_content.content_type, "text/plain; charset=utf-8");
+    let mut raw_text = String::new();
+    text_content.body.read_to_string(&mut raw_text).unwrap();
+    assert!(raw_text.contains("Hello download world"));
+
+    // Single image download fetches original and streams raw PNG bytes (no ZIP wrapper).
+    let img_dl = core
+        .create_message_download_with_scope(
+            "one",
+            MessageDownloadRequest {
+                message_ids: vec![img_id],
+                source_thread_id: None,
+                quality: Some(DownloadQuality::Original),
+                cached_only: None,
+            },
+            true,
+        )
+        .await
+        .unwrap();
+    let ready = wait_ready(&core, &img_dl.id).await;
+    assert_eq!(ready.state, DownloadBundleState::Ready);
+    assert_eq!(ready.packaging, DownloadPackaging::SingleFile);
+    let mut img_content = core
+        .open_message_download_content_with_scope("one", &ready.id, true)
+        .unwrap();
+    assert_eq!(img_content.content_type, "image/png");
+    let mut raw_img = Vec::new();
+    img_content.body.read_to_end(&mut raw_img).unwrap();
+    assert_eq!(raw_img.len() as u64, img_content.byte_length);
+    assert_eq!(raw_img, orig_bytes);
+}
+
+#[tokio::test]
+async fn multi_item_zip_streams_messages_manifest_and_auto_fallbacks_on_original_failure() {
+    let (_tmp, core, _up, orig_bytes, std_bytes) = test_core(true);
+    let text_id = crate::message_id(
+        &core
+            .project_accepted_text(
+                "one",
+                "peer_b",
+                "First note",
+                1_700_000_010,
+                "92001",
+                "dl-zip-1",
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    let card_xml =
+        r#"<msg username="v3_contact@stranger" nickname="Grace Hopper" city="New York" />"#;
+    let card_id = crate::message_id(
+        &core
+            .project_accepted_media(
+                "one",
+                "peer_b",
+                42,
+                card_xml,
+                "[Contact card] Grace Hopper",
+                1_700_000_020,
+                "92002",
+                "dl-zip-2",
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    let img_id = seed_image_message(&core, "peer_b", orig_bytes.len(), std_bytes.len(), "92003");
+
+    // Request out of chronological order; planner sorts chronologically.
+    let created = core
+        .create_message_download_with_scope(
+            "one",
+            MessageDownloadRequest {
+                message_ids: vec![img_id.clone(), card_id.clone(), text_id.clone()],
+                source_thread_id: Some("peer_b".into()),
+                quality: Some(DownloadQuality::Original),
+                cached_only: None,
+            },
+            true,
+        )
+        .await
+        .unwrap();
+    let ready = wait_ready(&core, &created.id).await;
+    assert_eq!(ready.state, DownloadBundleState::Ready);
+    assert_eq!(ready.packaging, DownloadPackaging::Zip);
+    assert_eq!(ready.summary.included_items, 3);
+    assert_eq!(ready.summary.fallback_items, 1);
+
+    let img_item = ready
+        .items
+        .iter()
+        .find(|i| i.message_id == img_id)
+        .unwrap();
+    assert_eq!(img_item.state, DownloadItemState::FallbackReady);
+    assert_eq!(img_item.requested_variant, DownloadVariant::Original);
+    assert_eq!(img_item.resolved_variant, Some(DownloadVariant::Standard));
+    assert_eq!(
+        img_item.fallback_reason,
+        Some(DownloadFallbackReason::OriginalFailed)
+    );
+    let img_archive_path = img_item.archive_path.clone().unwrap();
+
+    // Stream ZIP to a file and verify exact Content-Length + safe extraction.
+    let mut stream = core
+        .open_message_download_content_with_scope("one", &ready.id, true)
+        .unwrap();
+    assert_eq!(stream.content_type, "application/zip");
+    let mut zip_bytes = Vec::new();
+    stream.body.read_to_end(&mut zip_bytes).unwrap();
+    assert_eq!(zip_bytes.len() as u64, stream.byte_length);
+    assert_eq!(Some(stream.byte_length), ready.content_bytes);
+
+    let extract_tmp = tempfile::tempdir().unwrap();
+    let zip_path = extract_tmp.path().join("bundle.zip");
+    std::fs::write(&zip_path, &zip_bytes).unwrap();
+    let out_dir = extract_tmp.path().join("extracted");
+    extract_zip_file_to_new_dir(&zip_path, &out_dir).unwrap();
+
+    let messages_txt = std::fs::read_to_string(out_dir.join("messages.txt")).unwrap();
+    assert!(messages_txt.contains("First note"));
+    assert!(messages_txt.contains("Grace Hopper"));
+    assert!(messages_txt.contains(&img_archive_path));
+
+    let manifest_raw = std::fs::read_to_string(out_dir.join("manifest.json")).unwrap();
+    let manifest: serde_json::Value = serde_json::from_str(&manifest_raw).unwrap();
+    assert_eq!(manifest["version"], 1);
+    assert_eq!(manifest["summary"]["fallbackItems"], 1);
+    assert_eq!(std::fs::read(out_dir.join(&img_archive_path)).unwrap(), std_bytes);
+}
+
+#[tokio::test]
+async fn scope_validation_cancel_and_logout_invalidate_ephemeral_bundles() {
+    let (_tmp, core, _up, orig_bytes, std_bytes) = test_core(false);
+    let text_id = crate::message_id(
+        &core
+            .project_accepted_text(
+                "one",
+                "peer_c",
+                "Text only",
+                1_700_000_010,
+                "93001",
+                "dl-guard-1",
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    let img_id = seed_image_message(&core, "peer_c", orig_bytes.len(), std_bytes.len(), "93002");
+
+    // Empty, duplicate, and source_thread mismatch validation.
+    assert_eq!(
+        core.preview_message_download_with_scope(
+            "one",
+            &MessageDownloadRequest {
+                message_ids: vec![],
+                source_thread_id: None,
+                quality: None,
+                cached_only: None,
+            },
+            true
+        )
+        .unwrap_err(),
+        DownloadError::InvalidRequest
+    );
+    assert_eq!(
+        core.preview_message_download_with_scope(
+            "one",
+            &MessageDownloadRequest {
+                message_ids: vec![text_id.clone(), text_id.clone()],
+                source_thread_id: None,
+                quality: None,
+                cached_only: None,
+            },
+            true
+        )
+        .unwrap_err(),
+        DownloadError::InvalidRequest
+    );
+    assert_eq!(
+        core.preview_message_download_with_scope(
+            "one",
+            &MessageDownloadRequest {
+                message_ids: vec![text_id.clone()],
+                source_thread_id: Some("wrong_peer".into()),
+                quality: None,
+                cached_only: None,
+            },
+            true
+        )
+        .unwrap_err(),
+        DownloadError::SourceThreadMismatch
+    );
+    // Read-only scope blocks media selection.
+    assert_eq!(
+        core.preview_message_download_with_scope(
+            "one",
+            &MessageDownloadRequest {
+                message_ids: vec![img_id],
+                source_thread_id: None,
+                quality: None,
+                cached_only: None,
+            },
+            false
+        )
+        .unwrap_err(),
+        DownloadError::MediaScopeRequired
+    );
+
+    // Cancel removes ephemeral bundle.
+    let bundle = core
+        .create_message_download_with_scope(
+            "one",
+            MessageDownloadRequest {
+                message_ids: vec![text_id.clone()],
+                source_thread_id: None,
+                quality: None,
+                cached_only: None,
+            },
+            false,
+        )
+        .await
+        .unwrap();
+    let cancelled = core
+        .cancel_message_download_with_scope("one", &bundle.id, false)
+        .unwrap();
+    assert_eq!(cancelled.state, DownloadBundleState::Cancelled);
+    assert_eq!(
+        core.message_download_with_scope("one", &bundle.id, false)
+            .unwrap_err(),
+        DownloadError::NotFound
+    );
+
+    // Logout invalidates any live ephemeral bundles for the account.
+    let bundle2 = core
+        .create_message_download_with_scope(
+            "one",
+            MessageDownloadRequest {
+                message_ids: vec![text_id],
+                source_thread_id: None,
+                quality: None,
+                cached_only: None,
+            },
+            false,
+        )
+        .await
+        .unwrap();
+    core.logout_local("one").unwrap();
+    assert_eq!(
+        core.message_download_with_scope("one", &bundle2.id, false)
+            .unwrap_err(),
+        DownloadError::NotFound
+    );
+}

@@ -1,11 +1,11 @@
 //! Authenticated, account-scoped native daemon API.
 mod actions;
-
 mod calls;
 #[cfg(test)]
 mod calls_interface_tests;
 mod contact_requests;
 pub mod contracts;
+mod downloads;
 mod forwards;
 mod groups;
 #[cfg(test)]
@@ -1498,6 +1498,7 @@ pub fn router(core: Arc<Core>, token: &str) -> Router {
         .merge(media::routes())
         .merge(stickers::routes())
         .merge(actions::routes())
+        .merge(downloads::routes())
         .merge(forwards::routes())
         .merge(groups::routes())
         .merge(contact_requests::routes())
