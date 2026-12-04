@@ -11,6 +11,8 @@ use quick_xml::{
 };
 use rusqlite::params;
 
+// Related XML serializers live in `wechat-protocol/src/xml.rs` and `wechat-core/src/xml_writer.rs`;
+// this helper additionally encodes `\r` as `&#13;` so XML 1.0 normalization preserves CRLF notices.
 fn build_recall_xml(notice: &str, revoked_at: i64) -> String {
     let mut writer = Writer::new(Vec::new());
     let mut sysmsg = BytesStart::new("sysmsg");

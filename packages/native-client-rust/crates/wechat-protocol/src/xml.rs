@@ -1,4 +1,8 @@
 //! Structured XML serializer backed by `quick-xml::Writer`.
+//!
+//! Kept `pub(crate)` to avoid adding internal helpers to the published `wechat-protocol` API.
+//! Sibling escaping/sanitization rules live in `wechat-core/src/xml_writer.rs` and
+//! `wechat-profile/src/recalls.rs`; keep control-character and attribute handling in sync.
 use anyhow::{ensure, Result};
 use quick_xml::{
     events::{attributes::Attribute, BytesDecl, BytesEnd, BytesStart, BytesText, Event},

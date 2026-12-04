@@ -1,4 +1,8 @@
 //! Structured XML serializer backed by `quick-xml::Writer`.
+//!
+//! Mirrors the private `wechat-protocol/src/xml.rs` helper (which stays `pub(crate)` to avoid
+//! expanding a published crate's API) and relates to `wechat-profile/src/recalls.rs`; keep
+//! control-character and attribute escaping rules in sync across all three.
 use quick_xml::{
     events::{
         attributes::Attribute, BytesCData, BytesDecl, BytesEnd, BytesStart, BytesText, Event,
