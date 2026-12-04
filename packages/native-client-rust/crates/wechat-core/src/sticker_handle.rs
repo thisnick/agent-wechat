@@ -2,6 +2,7 @@
 use crate::*;
 use anyhow::{ensure, Result};
 use std::sync::Arc;
+use wechat_error::codes;
 pub use wechat_protocol::{StickerId, StickerPackId};
 
 /// Opaque identity of a local preparation, distinct from a Saved content ID.
@@ -13,7 +14,7 @@ impl StickerPreparationId {
         let value = value.as_ref();
         ensure!(
             !value.is_empty() && value.len() <= 100 && !value.chars().any(char::is_control),
-            "invalid_sticker_preparation_id"
+            codes::INVALID_STICKER_PREPARATION_ID
         );
         Ok(Self(value.into()))
     }

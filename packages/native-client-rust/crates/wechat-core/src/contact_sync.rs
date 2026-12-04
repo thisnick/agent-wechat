@@ -1,6 +1,7 @@
 //! Independent contact drain. Received cursors commit with sealed command bytes;
 //! official cursor publication waits for every contact command to be applied.
 use super::*;
+use wechat_error::codes;
 use wechat_protocol::contact_sync::{self, ContactSyncBatch};
 
 #[derive(Serialize, Deserialize)]
@@ -30,7 +31,7 @@ impl Core {
     )> {
         let binding = self
             .identity_binding(account)?
-            .context("contact_identity_unavailable")?;
+            .context(codes::CONTACT_IDENTITY_UNAVAILABLE)?;
         let identity = self.read_bound_identity(account, &binding)?;
         let (location, _) = self.profile_location_keys(account)?;
         self.ensure_contact_sync_store(account, &identity, &location)?;
@@ -77,7 +78,7 @@ impl Core {
                 let mut state = core.push_state(&owned, &active)?;
                 core.project_contact_pending(&owned)?;
                 core.publish_contact_checkpoint(&owned, &active)?;
-                let expected = core.store.runtime(&owned, "account-state")?.context("auth_required")?;
+                let expected = core.store.runtime(&owned, "account-state")?.context(codes::AUTH_REQUIRED)?;
                 let cursor = core.contact_cursor(&owned)?;
                 let sync_cursor = core.cursor(&owned)?;
                 let batch = permit.transfer(&core, &owned, || core.account_upstream(&owned)?.contact_sync(&mut state, &cursor, &sync_cursor, page != 0))?;
@@ -86,7 +87,7 @@ impl Core {
                 let stalled = more && batch.cursor == cursor;
                 core.commit_contact_batch(&owned, batch)?;
                 core.publish_contact_checkpoint(&owned, &active)?;
-                if stalled { bail!("contact_sync_cursor_did_not_progress"); }
+                if stalled { bail!(codes::CONTACT_SYNC_CURSOR_DID_NOT_PROGRESS); }
                 if !more {
                     core.store.put_runtime(&owned, "contact-sync-ready", core.ownership_generation.as_bytes())?;
                     core.store.append_event(&owned, "contacts.sync", &json!({"state":"caught_up","pendingProjectionBatches":core.store.pending_contact_sync_count(&owned)?}))?;
@@ -97,7 +98,7 @@ impl Core {
                 return Ok(());
             }
         }
-        bail!("contact_sync_page_limit")
+        bail!(codes::CONTACT_SYNC_PAGE_LIMIT)
     }
     fn commit_contact_batch(&self, account: &str, batch: ContactSyncBatch) -> Result<()> {
         let raw = zeroize::Zeroizing::new(serde_json::to_vec(&batch)?);
@@ -137,7 +138,7 @@ impl Core {
                 }
                 // Contact stream commands are metadata, never message content.
                 let result = if command.id == 5 {
-                    Err(anyhow::anyhow!("unexpected_contact_message_command"))
+                    Err(anyhow::anyhow!(codes::UNEXPECTED_CONTACT_MESSAGE_COMMAND))
                 } else {
                     self.apply_sync_command(account, command, &receipt, "contact_sync")
                 };
@@ -194,7 +195,7 @@ impl Core {
                         self.vault
                             .open_record(account, "contact-projected-cursor", &projected)?;
                     if self.profile_contact_cursor(account)? != prior.as_slice() {
-                        bail!("contact_profile_generation_changed");
+                        bail!(codes::CONTACT_PROFILE_GENERATION_CHANGED);
                     }
                     if prior.as_slice() == cursor {
                         return self
@@ -224,7 +225,7 @@ impl Core {
                         .vault
                         .open_record(account, "contact-received-cursor", &received)?
                         .as_slice(),
-            "contact_publication_identity_or_generation_mismatch"
+            codes::CONTACT_PUBLICATION_IDENTITY_OR_GENERATION_MISMATCH
         );
         contact_sync::validate_cursor(&journal.cursor)?;
         let staged = wechat_profile::stage_account_contact_sync_key(

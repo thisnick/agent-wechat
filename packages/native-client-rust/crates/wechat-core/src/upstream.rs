@@ -7,6 +7,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+use wechat_error::codes;
 use wechat_protocol::{
     media_send::MediaSendResult,
     push::Notification,
@@ -63,7 +64,7 @@ pub trait PushConnection: Send {
         &mut self,
         _chunk: &wechat_protocol::sticker_send::StickerSendChunk<'_>,
     ) -> Result<Vec<u8>> {
-        bail!("unsupported_simulator_operation")
+        bail!(codes::UNSUPPORTED_SIMULATOR_OPERATION)
     }
 }
 
@@ -154,7 +155,7 @@ pub trait Upstream: Send + Sync {
         state.validate()
     }
     fn native(&self, _options: NativeOptions) -> Result<NativeClient> {
-        bail!("unsupported_simulator_operation")
+        bail!(codes::UNSUPPORTED_SIMULATOR_OPERATION)
     }
     /// The async transport native account owners and login clients use.
     /// Simulators have none.
@@ -489,7 +490,7 @@ pub trait Upstream: Send + Sync {
         _room: Option<&str>,
         _ticket: Option<&str>,
     ) -> Result<Vec<u8>> {
-        bail!("unsupported_openim_contact_lookup")
+        bail!(codes::UNSUPPORTED_OPENIM_CONTACT_LOOKUP)
     }
     fn download_avatar(&self, _state: &mut AccountState, source: &str) -> Result<Vec<u8>> {
         require_native(self.kind())?;
@@ -675,7 +676,7 @@ pub(crate) fn validate_store(store: &wechat_store::Store, kind: UpstreamKind) ->
     match kind {
         UpstreamKind::Native => ensure!(
             !marker.try_exists()?,
-            "simulator_store_requires_dev_runtime"
+            codes::SIMULATOR_STORE_REQUIRES_DEV_RUNTIME
         ),
         UpstreamKind::Simulator => {
             let metadata = std::fs::symlink_metadata(&marker)?;
@@ -684,17 +685,17 @@ pub(crate) fn validate_store(store: &wechat_store::Store, kind: UpstreamKind) ->
                     && !wechat_platform::is_link(&metadata)
                     && metadata.len() == SIMULATOR_MARKER_CONTENT.len() as u64
                     && std::fs::read_to_string(marker)? == SIMULATOR_MARKER_CONTENT,
-                "simulator_requires_isolated_store"
+                codes::SIMULATOR_REQUIRES_ISOLATED_STORE
             );
             let root = std::fs::canonicalize(&store.root)?;
             for account in store.accounts()? {
                 ensure!(
                     account.storage_mode == "managed",
-                    "simulator_requires_managed_profiles"
+                    codes::SIMULATOR_REQUIRES_MANAGED_PROFILES
                 );
                 ensure!(
                     std::fs::canonicalize(&account.profile_path)?.starts_with(&root),
-                    "simulator_requires_isolated_profiles"
+                    codes::SIMULATOR_REQUIRES_ISOLATED_PROFILES
                 );
             }
         }
@@ -705,7 +706,7 @@ pub(crate) fn validate_store(store: &wechat_store::Store, kind: UpstreamKind) ->
 pub(crate) fn require_native(kind: UpstreamKind) -> Result<()> {
     ensure!(
         kind == UpstreamKind::Native,
-        "unsupported_simulator_operation"
+        codes::UNSUPPORTED_SIMULATOR_OPERATION
     );
     Ok(())
 }
@@ -713,7 +714,7 @@ pub(crate) fn require_native(kind: UpstreamKind) -> Result<()> {
 pub(crate) fn validate_profile_path(root: &Path, profile: &Path) -> Result<()> {
     ensure!(
         std::fs::canonicalize(profile)?.starts_with(std::fs::canonicalize(root)?),
-        "simulator_requires_isolated_profiles"
+        codes::SIMULATOR_REQUIRES_ISOLATED_PROFILES
     );
     Ok(())
 }

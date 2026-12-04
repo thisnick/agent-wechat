@@ -2,6 +2,7 @@
 //! and structured non-secret failure diagnostics.
 use super::*;
 use std::fmt;
+use wechat_error::codes;
 
 /// Parsed attributes from a type-34 `<msg><voicemsg .../></msg>` payload.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -297,34 +298,34 @@ pub(crate) fn validate_encoded_voice(
     early_eof: bool,
     from_profile: bool,
 ) -> Result<()> {
-    ensure!(!bytes.is_empty(), "empty_voice_payload");
+    ensure!(!bytes.is_empty(), codes::EMPTY_VOICE_PAYLOAD);
     match detect_voice_format(bytes, voice_format_hint) {
         VoiceFormatKind::Silk => {
             wechat_protocol::silk::validate_framing(bytes)
-                .map_err(|_| anyhow::anyhow!("media_integrity_failed"))?;
+                .map_err(|_| anyhow::anyhow!(codes::MEDIA_INTEGRITY_FAILED))?;
         }
         VoiceFormatKind::OpusRawV1 => {
-            ensure!(validate_raw_opus_v1(bytes), "media_integrity_failed");
+            ensure!(validate_raw_opus_v1(bytes), codes::MEDIA_INTEGRITY_FAILED);
         }
         VoiceFormatKind::Amr => {
             ensure!(
                 validate_amr_framing(bytes, from_profile),
-                "media_integrity_failed"
+                codes::MEDIA_INTEGRITY_FAILED
             );
         }
         VoiceFormatKind::Wav => {
             ensure!(
                 bytes.len() >= 44 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WAVE",
-                "media_integrity_failed"
+                codes::MEDIA_INTEGRITY_FAILED
             );
             let riff_len = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]) as usize;
             ensure!(
                 riff_len >= 36 && riff_len.saturating_add(8) <= bytes.len(),
-                "media_integrity_failed"
+                codes::MEDIA_INTEGRITY_FAILED
             );
         }
         VoiceFormatKind::Mp3 | VoiceFormatKind::Speex | VoiceFormatKind::Unknown => {
-            ensure!(!early_eof, "media_integrity_failed");
+            ensure!(!early_eof, codes::MEDIA_INTEGRITY_FAILED);
         }
     }
     Ok(())
@@ -337,13 +338,13 @@ pub(crate) fn pcm_to_wav(samples: &[i16], sample_rate: u32, channels: u16) -> Re
             && sample_rate > 0
             && matches!(channels, 1 | 2)
             && samples.len() <= (sample_rate as usize) * usize::from(channels) * 300,
-        "voice_duration_limit"
+        codes::VOICE_DURATION_LIMIT
     );
     let data_bytes = u32::try_from(samples.len().saturating_mul(2))?;
     let byte_rate = sample_rate
         .checked_mul(u32::from(channels))
         .and_then(|v| v.checked_mul(2))
-        .context("invalid_wav_format")?;
+        .context(codes::INVALID_WAV_FORMAT)?;
     let block_align = channels * 2;
     let mut out = Vec::with_capacity(44 + data_bytes as usize);
     out.extend(b"RIFF");
@@ -380,7 +381,7 @@ fn decode_via_ffmpeg_to_wav(
     )?;
     ensure!(
         !raw.is_empty() && raw.len() % 2 == 0 && raw.len() <= 300 * 16000 * 2,
-        "voice_duration_limit"
+        codes::VOICE_DURATION_LIMIT
     );
     let pcm: Vec<i16> = raw
         .chunks_exact(2)
@@ -396,7 +397,7 @@ pub(crate) fn decode_voice_to_wav(
     voice_format_hint: Option<u32>,
     cancelled: impl FnMut() -> Result<()>,
 ) -> Result<Vec<u8>> {
-    ensure!(!bytes.is_empty(), "empty_voice_payload");
+    ensure!(!bytes.is_empty(), codes::EMPTY_VOICE_PAYLOAD);
     match detect_voice_format(bytes, voice_format_hint) {
         VoiceFormatKind::Silk => {
             let pcm = wechat_protocol::silk::decode(bytes)?;
@@ -404,7 +405,7 @@ pub(crate) fn decode_voice_to_wav(
         }
         VoiceFormatKind::OpusRawV1 => {
             let decoded = wechat_calls::opus::decode_raw_opus_v1(bytes)
-                .map_err(|_| anyhow::anyhow!("opus_decode_failed"))?;
+                .map_err(|_| anyhow::anyhow!(codes::OPUS_DECODE_FAILED))?;
             pcm_to_wav(&decoded.samples, decoded.sample_rate, decoded.channels)
         }
         VoiceFormatKind::Wav => {
@@ -419,7 +420,7 @@ pub(crate) fn decode_voice_to_wav(
             decode_via_ffmpeg_to_wav(&normalized, "amr", cancelled)
         }
         VoiceFormatKind::Mp3 => decode_via_ffmpeg_to_wav(bytes, "mp3", cancelled),
-        VoiceFormatKind::Speex => bail!("unsupported_voice_codec"),
+        VoiceFormatKind::Speex => bail!(codes::UNSUPPORTED_VOICE_CODEC),
         VoiceFormatKind::Unknown => decode_via_ffmpeg_to_wav(
             bytes,
             "wav,mp3,flac,ogg,aac,mov,matroska,webm,caf,amr",
@@ -438,7 +439,7 @@ pub(crate) fn decode_voice_to_wav(
             ) {
                 error
             } else {
-                anyhow::anyhow!("voice_decode_failed")
+                anyhow::anyhow!(codes::VOICE_DECODE_FAILED)
             }
         }),
     }
@@ -899,7 +900,7 @@ mod tests {
         // CGI 128 CancelFlag=1 maps to terminal non-retryable `voice_cancelled`.
         let xml = "<msg><voicemsg voiceformat='4' length='200' endflag='1'/></msg>";
         let upstream_cancel = Arc::new(VoiceTestUpstream::new(vec![Err(anyhow::anyhow!(
-            "voice_cancelled"
+            codes::VOICE_CANCELLED
         ))]));
         let (_dir_k, core_k, _msg_k, assets_k) = voice_fixture(upstream_cancel, xml, "9001006");
         let normal_k = assets_k

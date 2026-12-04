@@ -10,6 +10,7 @@ use std::{
     io::{self, Read, Seek, SeekFrom, Write},
     path::{Component, Path, PathBuf},
 };
+use wechat_error::codes;
 
 const SIG_LOCAL_HEADER: u32 = 0x0403_4b50;
 const SIG_CENTRAL_HEADER: u32 = 0x0201_4b50;
@@ -57,11 +58,11 @@ pub fn compute_stream_crc32(mut reader: impl Read, expected_len: u64) -> Result<
         }
         total = total
             .checked_add(n as u64)
-            .context("media_integrity_failed")?;
-        ensure!(total <= expected_len, "media_integrity_failed");
+            .context(codes::MEDIA_INTEGRITY_FAILED)?;
+        ensure!(total <= expected_len, codes::MEDIA_INTEGRITY_FAILED);
         hasher.update(&buf[..n]);
     }
-    ensure!(total == expected_len, "media_integrity_failed");
+    ensure!(total == expected_len, codes::MEDIA_INTEGRITY_FAILED);
     Ok(hasher.finalize())
 }
 
@@ -263,7 +264,7 @@ impl ZipArchiveStream {
             let name = spec.name.into_bytes();
             ensure!(
                 !name.is_empty() && name.len() <= u16::MAX as usize,
-                "invalid_zip_entry_name"
+                codes::INVALID_ZIP_ENTRY_NAME
             );
             let (method, crc32, comp_size, uncomp_size, data) = match spec.data {
                 ZipEntryData::Memory(raw) => {
@@ -319,12 +320,12 @@ impl ZipArchiveStream {
             });
             offset = offset
                 .checked_add(entry_len)
-                .context("zip_archive_too_large")?;
+                .context(codes::ZIP_ARCHIVE_TOO_LARGE)?;
         }
         let trailer = build_central_directory_and_eocd(&entries, offset);
         let total_bytes = offset
             .checked_add(trailer.len() as u64)
-            .context("zip_archive_too_large")?;
+            .context(codes::ZIP_ARCHIVE_TOO_LARGE)?;
         let phase = if entries.is_empty() {
             StreamPhase::Trailer { offset: 0 }
         } else {
@@ -514,7 +515,7 @@ fn read_u64(b: &[u8], off: usize) -> u64 {
 }
 
 fn parse_central_directory(file: &mut fs::File, file_len: u64) -> Result<Vec<CentralEntry>> {
-    ensure!(file_len >= 22, "invalid_zip_archive");
+    ensure!(file_len >= 22, codes::INVALID_ZIP_ARCHIVE);
     let search_len = file_len.min(65_557) as usize;
     let search_start = file_len - search_len as u64;
     file.seek(SeekFrom::Start(search_start))?;
@@ -523,38 +524,41 @@ fn parse_central_directory(file: &mut fs::File, file_len: u64) -> Result<Vec<Cen
     let eocd_rel = (0..=tail.len() - 22)
         .rev()
         .find(|&i| read_u32(&tail, i) == SIG_EOCD)
-        .context("invalid_zip_archive")?;
+        .context(codes::INVALID_ZIP_ARCHIVE)?;
     let eocd_abs = search_start + eocd_rel as u64;
     let mut count = read_u16(&tail, eocd_rel + 10) as u64;
     let mut cd_size = read_u32(&tail, eocd_rel + 12) as u64;
     let mut cd_offset = read_u32(&tail, eocd_rel + 16) as u64;
     if count == u16::MAX as u64 || cd_size == U32_MAX_U64 || cd_offset == U32_MAX_U64 {
-        ensure!(eocd_abs >= 20, "invalid_zip_archive");
+        ensure!(eocd_abs >= 20, codes::INVALID_ZIP_ARCHIVE);
         file.seek(SeekFrom::Start(eocd_abs - 20))?;
         let mut loc = [0u8; 20];
         file.read_exact(&mut loc)?;
         ensure!(
             read_u32(&loc, 0) == SIG_ZIP64_LOCATOR,
-            "invalid_zip_archive"
+            codes::INVALID_ZIP_ARCHIVE
         );
         let z64_off = read_u64(&loc, 8);
         file.seek(SeekFrom::Start(z64_off))?;
         let mut z64 = [0u8; 56];
         file.read_exact(&mut z64)?;
-        ensure!(read_u32(&z64, 0) == SIG_ZIP64_EOCD, "invalid_zip_archive");
+        ensure!(
+            read_u32(&z64, 0) == SIG_ZIP64_EOCD,
+            codes::INVALID_ZIP_ARCHIVE
+        );
         count = read_u64(&z64, 32);
         cd_size = read_u64(&z64, 40);
         cd_offset = read_u64(&z64, 48);
     }
     ensure!(
         count <= 1024 && cd_size <= 8 * 1024 * 1024,
-        "invalid_zip_archive"
+        codes::INVALID_ZIP_ARCHIVE
     );
     ensure!(
         cd_offset
             .checked_add(cd_size)
             .is_some_and(|end| end <= file_len),
-        "invalid_zip_archive"
+        codes::INVALID_ZIP_ARCHIVE
     );
     file.seek(SeekFrom::Start(cd_offset))?;
     let mut cd = vec![0u8; cd_size as usize];
@@ -562,10 +566,10 @@ fn parse_central_directory(file: &mut fs::File, file_len: u64) -> Result<Vec<Cen
     let mut pos = 0usize;
     let mut entries = Vec::with_capacity(count as usize);
     for _ in 0..count {
-        ensure!(pos + 46 <= cd.len(), "invalid_zip_archive");
+        ensure!(pos + 46 <= cd.len(), codes::INVALID_ZIP_ARCHIVE);
         ensure!(
             read_u32(&cd, pos) == SIG_CENTRAL_HEADER,
-            "invalid_zip_archive"
+            codes::INVALID_ZIP_ARCHIVE
         );
         let method = read_u16(&cd, pos + 10);
         let crc32 = read_u32(&cd, pos + 16);
@@ -576,9 +580,9 @@ fn parse_central_directory(file: &mut fs::File, file_len: u64) -> Result<Vec<Cen
         let comment_len = read_u16(&cd, pos + 32) as usize;
         let mut local_off = read_u32(&cd, pos + 42) as u64;
         let end = pos + 46 + name_len + extra_len + comment_len;
-        ensure!(end <= cd.len(), "invalid_zip_archive");
+        ensure!(end <= cd.len(), codes::INVALID_ZIP_ARCHIVE);
         let name = String::from_utf8(cd[pos + 46..pos + 46 + name_len].to_vec())
-            .context("invalid_zip_entry_name")?;
+            .context(codes::INVALID_ZIP_ENTRY_NAME)?;
         let extra = &cd[pos + 46 + name_len..pos + 46 + name_len + extra_len];
         apply_zip64_extra(extra, &mut uncomp, &mut comp, &mut local_off)?;
         entries.push(CentralEntry {
@@ -604,22 +608,22 @@ fn apply_zip64_extra(
     while pos + 4 <= extra.len() {
         let id = read_u16(extra, pos);
         let len = read_u16(extra, pos + 2) as usize;
-        ensure!(pos + 4 + len <= extra.len(), "invalid_zip_archive");
+        ensure!(pos + 4 + len <= extra.len(), codes::INVALID_ZIP_ARCHIVE);
         if id == ZIP64_EXTRA_ID {
             let field = &extra[pos + 4..pos + 4 + len];
             let mut fpos = 0usize;
             if *uncomp == U32_MAX_U64 {
-                ensure!(fpos + 8 <= field.len(), "invalid_zip_archive");
+                ensure!(fpos + 8 <= field.len(), codes::INVALID_ZIP_ARCHIVE);
                 *uncomp = read_u64(field, fpos);
                 fpos += 8;
             }
             if *comp == U32_MAX_U64 {
-                ensure!(fpos + 8 <= field.len(), "invalid_zip_archive");
+                ensure!(fpos + 8 <= field.len(), codes::INVALID_ZIP_ARCHIVE);
                 *comp = read_u64(field, fpos);
                 fpos += 8;
             }
             if *local_off == U32_MAX_U64 {
-                ensure!(fpos + 8 <= field.len(), "invalid_zip_archive");
+                ensure!(fpos + 8 <= field.len(), codes::INVALID_ZIP_ARCHIVE);
                 *local_off = read_u64(field, fpos);
             }
             break;
@@ -632,16 +636,16 @@ fn apply_zip64_extra(
 fn validate_archive_relpath(name: &str) -> Result<PathBuf> {
     ensure!(
         !name.is_empty() && !name.ends_with('/') && !name.contains('\\') && !name.contains('\0'),
-        "invalid_zip_entry_name"
+        codes::INVALID_ZIP_ENTRY_NAME
     );
     let mut out = PathBuf::new();
     for comp in Path::new(name).components() {
         match comp {
             Component::Normal(part) => out.push(part),
-            _ => bail!("invalid_zip_entry_name"),
+            _ => bail!(codes::INVALID_ZIP_ENTRY_NAME),
         }
     }
-    ensure!(!out.as_os_str().is_empty(), "invalid_zip_entry_name");
+    ensure!(!out.as_os_str().is_empty(), codes::INVALID_ZIP_ENTRY_NAME);
     Ok(out)
 }
 
@@ -649,7 +653,10 @@ fn extract_one_entry(file: &mut fs::File, entry: &CentralEntry, target: &Path) -
     file.seek(SeekFrom::Start(entry.local_header_offset))?;
     let mut lfh = [0u8; 30];
     file.read_exact(&mut lfh)?;
-    ensure!(read_u32(&lfh, 0) == SIG_LOCAL_HEADER, "invalid_zip_archive");
+    ensure!(
+        read_u32(&lfh, 0) == SIG_LOCAL_HEADER,
+        codes::INVALID_ZIP_ARCHIVE
+    );
     let skip = read_u16(&lfh, 26) as i64 + read_u16(&lfh, 28) as i64;
     file.seek(SeekFrom::Current(skip))?;
     let mut out = fs::OpenOptions::new()
@@ -660,7 +667,7 @@ fn extract_one_entry(file: &mut fs::File, entry: &CentralEntry, target: &Path) -
     let mut reader: Box<dyn Read> = match entry.method {
         METHOD_STORED => Box::new(limited),
         METHOD_DEFLATED => Box::new(DeflateDecoder::new(limited)),
-        _ => bail!("unsupported_zip_compression_method"),
+        _ => bail!(codes::UNSUPPORTED_ZIP_COMPRESSION_METHOD),
     };
     let mut hasher = crc32fast::Hasher::new();
     let mut buf = vec![0u8; STREAM_BUF_BYTES];
@@ -672,14 +679,17 @@ fn extract_one_entry(file: &mut fs::File, entry: &CentralEntry, target: &Path) -
         }
         written = written
             .checked_add(n as u64)
-            .context("invalid_zip_archive")?;
-        ensure!(written <= entry.uncompressed_size, "invalid_zip_archive");
+            .context(codes::INVALID_ZIP_ARCHIVE)?;
+        ensure!(
+            written <= entry.uncompressed_size,
+            codes::INVALID_ZIP_ARCHIVE
+        );
         hasher.update(&buf[..n]);
         out.write_all(&buf[..n])?;
     }
     ensure!(
         written == entry.uncompressed_size && hasher.finalize() == entry.crc32,
-        "zip_crc_mismatch"
+        codes::ZIP_CRC_MISMATCH
     );
     out.flush()?;
     Ok(())

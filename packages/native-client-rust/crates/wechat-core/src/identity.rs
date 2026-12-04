@@ -1,6 +1,7 @@
 //! An existing operating profile determines the permitted native account.
 use super::*;
 use std::{io::Read, path::Path};
+use wechat_error::codes;
 
 // Keep the typed cause: only a failed key proof is a password mismatch. A
 // snapshot, filesystem, engine or schema error must not be reported as one.
@@ -27,7 +28,7 @@ impl Core {
     ) -> Result<wechat_profile::ProfileIdentity> {
         let binding = self
             .identity_binding(account)?
-            .context("profile_identity_unavailable")?;
+            .context(codes::PROFILE_IDENTITY_UNAVAILABLE)?;
         self.read_bound_identity(account, &binding)
     }
     pub(crate) fn profile_username(&self, account: &str) -> Result<Option<String>> {
@@ -103,7 +104,7 @@ impl Core {
             let expected =
                 wechat_profile::official_account_directory(&identity.username, identity.uin)?;
             if keys.account_binding != expected && keys.account_binding != identity.username {
-                bail!("account_identity_mismatch");
+                bail!(codes::ACCOUNT_IDENTITY_MISMATCH);
             }
         }
         Ok(identity)
@@ -131,7 +132,7 @@ impl Core {
         let identity = self.read_bound_identity(account, &binding)?;
         if let Ok(state) = self.state_unfenced(account) {
             if identity.username != state.own_username || identity.uin != state.uin {
-                bail!("account_identity_mismatch");
+                bail!(codes::ACCOUNT_IDENTITY_MISMATCH);
             }
         }
         self.store.put_runtime(
@@ -186,22 +187,22 @@ impl Core {
                 Ok(())
             }
             None if !self.populated_profile(account)? => Ok(()),
-            None => bail!("profile_identity_unavailable"),
+            None => bail!(codes::PROFILE_IDENTITY_UNAVAILABLE),
         }
     }
     pub(super) fn check_state_profile(&self, account: &str, state: &AccountState) -> Result<()> {
         let Some(binding) = self.identity_binding(account)? else {
             if self.populated_profile(account)? {
-                bail!("profile_identity_unavailable");
+                bail!(codes::PROFILE_IDENTITY_UNAVAILABLE);
             }
             return Ok(());
         };
         let identity = self.read_bound_identity(account, &binding)?;
         if identity.username != state.own_username || identity.uin != state.uin {
-            bail!("account_identity_mismatch");
+            bail!(codes::ACCOUNT_IDENTITY_MISMATCH);
         }
         if identity.request_device_id()? != state.device.device_id {
-            bail!("account_device_mismatch");
+            bail!(codes::ACCOUNT_DEVICE_MISMATCH);
         }
         if !state.database_password.is_empty() {
             // A stock-client handoff may add empty subsystem/ordinal databases.
@@ -231,7 +232,7 @@ impl Core {
             let key_path = self
                 .store
                 .keys_file(account)?
-                .context("profile_keys_missing")?;
+                .context(codes::PROFILE_KEYS_MISSING)?;
             let mut key_file = std::fs::File::open(key_path)?;
             let mut encoded = Vec::new();
             key_file

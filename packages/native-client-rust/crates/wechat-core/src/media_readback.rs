@@ -1,6 +1,7 @@
 //! The check of an uploaded file before the message that points at it is
 //! submitted, and the retry that reuses a completed upload.
 use super::*;
+use wechat_error::codes;
 
 /// How much of an uploaded file was read back before its message is sent.
 pub(super) enum Readback {
@@ -34,18 +35,18 @@ pub(super) fn read_back_uploaded_file(
         let downloaded = cdn.download_to(&uploaded.descriptor, progress, &mut std::io::sink())?;
         ensure!(
             downloaded.sha256 == uploaded.sha256,
-            "media_integrity_failed"
+            codes::MEDIA_INTEGRITY_FAILED
         );
         return Ok(Readback::Whole(downloaded.sha256));
     }
     let start = cdn.download_first_range(&uploaded.descriptor, progress)?;
     ensure!(
         !start.is_empty() && start.len() as u64 <= source.byte_length,
-        "media_integrity_failed"
+        codes::MEDIA_INTEGRITY_FAILED
     );
     let mut expected = vec![0; start.len()];
     std::io::Read::read_exact(&mut source.open()?, &mut expected)?;
-    ensure!(start == expected, "media_integrity_failed");
+    ensure!(start == expected, codes::MEDIA_INTEGRITY_FAILED);
     // The check is finished, so the job should not sit at one range of many.
     let total = (source.byte_length / 16 + 1) * 16;
     progress(total, Some(total))?;
@@ -74,18 +75,18 @@ impl Core {
                 && row.phase == "readback"
                 && row.attempts <= 3
                 && no_final_media_submission(&row),
-            "completed_upload_retry_not_admitted"
+            codes::COMPLETED_UPLOAD_RETRY_NOT_ADMITTED
         );
         validate_completed_upload_plan(plan, source.0, Some(source.1))?;
         let mode = plan
             .reuse_completed_upload
             .as_ref()
-            .context("completed_upload_retry_not_admitted")?;
+            .context(codes::COMPLETED_UPLOAD_RETRY_NOT_ADMITTED)?;
         let mut state = self.resume_media_state(account, id, &mode.authorization)?;
         let uploaded = plan.uploaded_file.as_ref().unwrap();
         let verified = readback(uploaded, &mut state)?;
         if let Readback::Whole(sha256) = &verified {
-            ensure!(*sha256 == uploaded.sha256, "media_integrity_failed");
+            ensure!(*sha256 == uploaded.sha256, codes::MEDIA_INTEGRITY_FAILED);
         }
         // Re-read current accepted cookies and check cancellation/logout before
         // crossing the journalled first business-submission boundary.

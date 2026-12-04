@@ -1,4 +1,5 @@
 use super::*;
+use wechat_error::codes;
 impl Core {
     pub(super) async fn recover_read_projections(self: &Arc<Self>, account: &str) -> Result<usize> {
         let mut completed = 0;
@@ -115,7 +116,7 @@ impl Core {
         limit: usize,
     ) -> Result<Operation> {
         if !(1..=100).contains(&limit) {
-            bail!("invalid_media_repair_limit");
+            bail!(codes::INVALID_MEDIA_REPAIR_LIMIT);
         }
         self.start_operation(
             account,

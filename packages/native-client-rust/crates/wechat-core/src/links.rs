@@ -2,6 +2,7 @@
 use crate::quotes::{child, leaf};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+use wechat_error::codes;
 use wechat_protocol::media::{MediaDescriptor, MediaQuality};
 
 /// A share card to send: a link with a title, an optional description and an optional thumbnail
@@ -43,7 +44,7 @@ impl ShareSendRequest {
                 && !destination
                     .chars()
                     .any(|c| c.is_control() || c.is_whitespace()),
-            "invalid_share_request"
+            codes::INVALID_SHARE_REQUEST
         );
         self.xml("validation-only")?;
         Ok(())

@@ -5,6 +5,7 @@ use crate::{
     StickerPackStickers,
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use wechat_error::codes;
 use wechat_protocol::sticker_packs as wire;
 const FEED_QUERY: &str = "sticker-pack-feed-v1";
 const BUILTIN_PACK: &str = "com.tencent.xin.emoticon.tusiji";
@@ -106,24 +107,24 @@ impl Core {
         permit: Option<&mut MediaAccountPermit>,
     ) -> Result<StickerPackList> {
         let mut continuation = if let Some(encoded) = cursor {
-            ensure!(encoded.len() <= 8192, "invalid_cursor");
+            ensure!(encoded.len() <= 8192, codes::INVALID_CURSOR);
             let payload = URL_SAFE_NO_PAD
                 .decode(encoded)
-                .map_err(|_| anyhow::anyhow!("invalid_cursor"))?;
+                .map_err(|_| anyhow::anyhow!(codes::INVALID_CURSOR))?;
             let plain = self
                 .cursor_vault
                 .open_record(account, "sticker-pack-cursor", &payload)
-                .map_err(|_| anyhow::anyhow!("invalid_cursor"))?;
-            let cursor: PackCursor =
-                serde_json::from_slice(&plain).map_err(|_| anyhow::anyhow!("invalid_cursor"))?;
+                .map_err(|_| anyhow::anyhow!(codes::INVALID_CURSOR))?;
+            let cursor: PackCursor = serde_json::from_slice(&plain)
+                .map_err(|_| anyhow::anyhow!(codes::INVALID_CURSOR))?;
             ensure!(
                 cursor.expires > chrono::Utc::now().timestamp(),
-                "pagination_cursor_expired"
+                codes::PAGINATION_CURSOR_EXPIRED
             );
             let view = self.store.pagination_view(account, &cursor.view)?;
             ensure!(
                 view.query_hash == FEED_QUERY && view.expires_at == cursor.expires,
-                "invalid_cursor"
+                codes::INVALID_CURSOR
             );
             serde_json::from_slice::<PackContinuation>(&self.vault.open_record(
                 account,
@@ -142,11 +143,11 @@ impl Core {
                 .sticker_pack_page_raw(wire::StickerPackFeed::Catalog, &continuation.cursor)
                 .await?;
             let page = wire::decode_sticker_pack_page(&raw)?;
-            ensure!(!page.restart, "pagination_cursor_expired");
+            ensure!(!page.restart, codes::PAGINATION_CURSOR_EXPIRED);
             Ok(raw)
         })?;
         let page = wire::decode_sticker_pack_page(&raw)?;
-        ensure!(!page.restart, "pagination_cursor_expired");
+        ensure!(!page.restart, codes::PAGINATION_CURSOR_EXPIRED);
         let added: std::collections::BTreeSet<_> = self
             .profile_reader_owned(account)?
             .installed_sticker_packs()?
@@ -157,7 +158,7 @@ impl Core {
         for summary in page.items {
             ensure!(
                 !continuation.seen.contains(&summary.id) && continuation.seen.len() < 10000,
-                "sticker_catalog_not_advancing"
+                codes::STICKER_CATALOG_NOT_ADVANCING
             );
             continuation.seen.push(summary.id.clone());
             if summary.id != BUILTIN_PACK {
@@ -172,7 +173,7 @@ impl Core {
         } else {
             ensure!(
                 !page.next_cursor.is_empty() && page.next_cursor != continuation.cursor,
-                "sticker_cursor_not_advancing"
+                codes::STICKER_CURSOR_NOT_ADVANCING
             );
             continuation.cursor = page.next_cursor;
             let view = uuid::Uuid::new_v4().to_string();
@@ -245,7 +246,7 @@ impl Core {
     ) -> Result<StickerPackStickers> {
         ensure!(
             !language.is_empty() && language.len() <= 64 && !language.chars().any(char::is_control),
-            "invalid_language"
+            codes::INVALID_LANGUAGE
         );
         let raw = self.cached_sticker_metadata(
             account,

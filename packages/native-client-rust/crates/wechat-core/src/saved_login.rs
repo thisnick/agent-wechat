@@ -2,6 +2,7 @@
 //! Publication uses an encrypted, replayable journal under the caller's account
 //! gate; the official client must remain stopped until the generation completes.
 use super::*;
+use wechat_error::codes;
 #[derive(Serialize, Deserialize)]
 struct SavedLoginJournal {
     username: String,
@@ -76,7 +77,7 @@ pub(super) fn read_saved_file(
 }
 fn require_saved_login_store(binding: &IdentityBinding) -> Result<()> {
     if binding.relative != "xwechat_files/all_users/config/global_config" {
-        bail!("saved_login_store_unsupported");
+        bail!(codes::SAVED_LOGIN_STORE_UNSUPPORTED);
     }
     Ok(())
 }
@@ -125,12 +126,12 @@ impl Core {
         if self.store.runtime(account, "logged-out")?.is_some()
             || self.store.runtime(account, "logout-epoch")?.as_deref() != epoch
         {
-            bail!("authorization_generation_changed");
+            bail!(codes::AUTHORIZATION_GENERATION_CHANGED);
         }
         let cipher = self
             .store
             .runtime(account, "account-state")?
-            .context("auth_required")?;
+            .context(codes::AUTH_REQUIRED)?;
         let accepted = format!("{:x}", Sha256::digest(&cipher));
         if self
             .store
@@ -138,13 +139,13 @@ impl Core {
             .as_deref()
             != Some(accepted.as_bytes())
         {
-            bail!("saved_login_acceptance_unproven");
+            bail!(codes::SAVED_LOGIN_ACCEPTANCE_UNPROVEN);
         }
         let state: AccountState =
             serde_json::from_slice(&self.vault.open_record(account, "account-state", &cipher)?)?;
         state.validate()?;
         if credential_generation(&state, epoch)? != generation {
-            bail!("saved_login_generation_changed");
+            bail!(codes::SAVED_LOGIN_GENERATION_CHANGED);
         }
         self.check_state_profile(account, &state)?;
         // Password validation can be slow on a newly opened profile. Recheck
@@ -154,7 +155,7 @@ impl Core {
             .store
             .saved_login_authorization_current(account, &cipher, epoch)?
         {
-            bail!("authorization_generation_changed");
+            bail!(codes::AUTHORIZATION_GENERATION_CHANGED);
         }
         Ok(cipher)
     }
@@ -195,12 +196,12 @@ impl Core {
         sealed: &[u8],
     ) -> Result<Value> {
         let Some(binding) = self.identity_binding(account)? else {
-            bail!("profile_identity_unavailable");
+            bail!(codes::PROFILE_IDENTITY_UNAVAILABLE);
         };
         require_saved_login_store(&binding)?;
         let identity = self.read_bound_identity(account, &binding)?;
         if identity.username != journal.username || identity.uin != journal.uin {
-            bail!("account_identity_mismatch");
+            bail!(codes::ACCOUNT_IDENTITY_MISMATCH);
         }
         self.saved_login_guard(account, &journal.generation, journal.epoch.as_deref())?;
         let home = self.store.account(account)?.profile_path;
@@ -263,7 +264,7 @@ impl Core {
             journal
                 .routing
                 .as_ref()
-                .context("saved_login_routing_plan_missing")?,
+                .context(codes::SAVED_LOGIN_ROUTING_PLAN_MISSING)?,
             &options,
             || {
                 self.saved_login_guard(account, &journal.generation, journal.epoch.as_deref())
@@ -275,7 +276,7 @@ impl Core {
         let state: AccountState =
             serde_json::from_slice(&self.vault.open_record(account, "account-state", &cipher)?)?;
         if !self.saved_login_matches(account, &state, &binding.format_key)? {
-            bail!("saved_login_readback_mismatch");
+            bail!(codes::SAVED_LOGIN_READBACK_MISMATCH);
         }
         self.store.finish_saved_login_publication(
             account,
@@ -311,7 +312,7 @@ impl Core {
             || identity.uin != accepted.uin
             || identity.request_device_id()? != accepted.device.device_id
         {
-            bail!("account_identity_mismatch");
+            bail!(codes::ACCOUNT_IDENTITY_MISMATCH);
         }
         let old = self.store.runtime(account, "saved-login-publication")?;
         if let Some(sealed) = old.as_ref() {
@@ -341,7 +342,7 @@ impl Core {
                     "saved-login-projection-needed",
                     b"profile_generation_changed",
                 )?;
-                bail!("saved_login_profile_changed");
+                bail!(codes::SAVED_LOGIN_PROFILE_CHANGED);
             }
             if self.saved_login_matches(account, accepted, &binding.format_key)? {
                 self.store.finish_saved_login_publication(
@@ -413,12 +414,12 @@ impl Core {
             return Ok(json!({"state":"unchanged"}));
         }
         if self.store.runtime(account, "logged-out")?.is_some() {
-            bail!("authorization_generation_changed");
+            bail!(codes::AUTHORIZATION_GENERATION_CHANGED);
         }
         let cipher = self
             .store
             .runtime(account, "account-state")?
-            .context("auth_required")?;
+            .context(codes::AUTH_REQUIRED)?;
         let hash = format!("{:x}", Sha256::digest(&cipher));
         if self
             .store
@@ -426,7 +427,7 @@ impl Core {
             .as_deref()
             != Some(hash.as_bytes())
         {
-            bail!("saved_login_acceptance_unproven");
+            bail!(codes::SAVED_LOGIN_ACCEPTANCE_UNPROVEN);
         }
         let state: AccountState =
             serde_json::from_slice(&self.vault.open_record(account, "account-state", &cipher)?)?;
@@ -444,7 +445,7 @@ impl Core {
                 return self.publish_saved_login_journal(account, &journal, &sealed);
             }
             if !needed {
-                bail!("saved_login_generation_changed");
+                bail!(codes::SAVED_LOGIN_GENERATION_CHANGED);
             }
             // Only the durable exact accepted-state proof above can authorize
             // replacing a stale intent; a generic restored state cannot do so.

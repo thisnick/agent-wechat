@@ -3,6 +3,7 @@ use crate::Core;
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+use wechat_error::codes;
 use wechat_protocol::wire::AddMessage;
 const PREFIX: &str = "sticker-refresh:";
 #[derive(Clone, Serialize, Deserialize)]
@@ -14,146 +15,147 @@ pub(crate) struct StickerRefresh {
 /// Recognize only recorded self-addressed service envelopes. Unknown extensions
 /// remain unprojected even if a separate startup refresh obtains current lists.
 pub(crate) fn supported_sticker_control(message: &AddMessage, own: &str) -> bool {
-    let parse =
-        || -> Result<()> {
-            ensure!(
-                message.message_type == 10002
-                    && message.from == "weixin"
-                    && message.to == own
-                    && message.created_at > 0,
-                "unsupported_sticker_control"
-            );
-            let xml = std::str::from_utf8(&message.content)?;
-            ensure!(
-                xml.len() <= 65536
-                    && !xml.to_ascii_uppercase().contains("<!DOCTYPE")
-                    && !xml.to_ascii_uppercase().contains("<!ENTITY"),
-                "unsupported_sticker_control"
-            );
-            let doc = roxmltree::Document::parse_with_options(
-                xml,
-                roxmltree::ParsingOptions {
-                    allow_dtd: false,
-                    nodes_limit: 128,
-                    ..Default::default()
-                },
-            )?;
-            ensure!(
-                !doc.descendants().any(|n| n.is_comment() || n.is_pi()),
-                "unsupported_sticker_control"
-            );
-            let root = doc.root_element();
-            ensure!(
-                root.namespaces().len() == 0
-                    && root.children().all(|n| n.is_element()
-                        || n.is_text() && n.text().is_some_and(|s| s.trim().is_empty())),
-                "unsupported_sticker_control"
-            );
-            let family = root.attribute("type").unwrap_or_default();
-            ensure!(
-                root.tag_name().name() == "sysmsg"
-                    && root.tag_name().namespace().is_none()
-                    && root.attributes().len() == 1
-                    && matches!(family, "EmojiBackup" | "EmotionBackup"),
-                "unsupported_sticker_control"
-            );
-            let children = root
-                .children()
-                .filter(|n| n.is_element())
-                .collect::<Vec<_>>();
-            ensure!(
-                children.len() == 1
-                    && children[0].tag_name().name() == family
-                    && children[0].tag_name().namespace().is_none()
-                    && children[0].attributes().len() == 0,
-                "unsupported_sticker_control"
-            );
-            let fields = children[0]
-                .children()
-                .filter(|n| n.is_element())
-                .collect::<Vec<_>>();
-            ensure!(
-                children[0].children().all(|n| n.is_element()
+    let parse = || -> Result<()> {
+        ensure!(
+            message.message_type == 10002
+                && message.from == "weixin"
+                && message.to == own
+                && message.created_at > 0,
+            codes::UNSUPPORTED_STICKER_CONTROL
+        );
+        let xml = std::str::from_utf8(&message.content)?;
+        ensure!(
+            xml.len() <= 65536
+                && !xml.to_ascii_uppercase().contains("<!DOCTYPE")
+                && !xml.to_ascii_uppercase().contains("<!ENTITY"),
+            codes::UNSUPPORTED_STICKER_CONTROL
+        );
+        let doc = roxmltree::Document::parse_with_options(
+            xml,
+            roxmltree::ParsingOptions {
+                allow_dtd: false,
+                nodes_limit: 128,
+                ..Default::default()
+            },
+        )?;
+        ensure!(
+            !doc.descendants().any(|n| n.is_comment() || n.is_pi()),
+            codes::UNSUPPORTED_STICKER_CONTROL
+        );
+        let root = doc.root_element();
+        ensure!(
+            root.namespaces().len() == 0
+                && root.children().all(|n| n.is_element()
                     || n.is_text() && n.text().is_some_and(|s| s.trim().is_empty())),
-                "unsupported_sticker_control"
-            );
-            let get = |name: &str| -> Result<roxmltree::Node<'_, '_>> {
-                let found = fields
-                    .iter()
-                    .filter(|n| n.tag_name().name() == name && n.tag_name().namespace().is_none())
-                    .collect::<Vec<_>>();
-                ensure!(found.len() == 1, "unsupported_sticker_control");
-                Ok(*found[0])
-            };
-            let opcode = get("OpCode")?;
-            let device = get("DeviceID")?;
-            ensure!(
-                opcode.attributes().len() == 0
-                    && device.attributes().len() == 0
-                    && !opcode.children().any(|n| n.is_element())
-                    && !device.children().any(|n| n.is_element()),
-                "unsupported_sticker_control"
-            );
-            let device = device.text().unwrap_or_default();
-            ensure!(
-                device.len() == 32
-                    && device
-                        .bytes()
-                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
-                "unsupported_sticker_control"
-            );
-            match (family, opcode.text().unwrap_or_default()) {
-                ("EmojiBackup", "3") => ensure!(fields.len() == 2, "unsupported_sticker_control"),
-                ("EmojiBackup", "2") => {
-                    ensure!(fields.len() == 3, "unsupported_sticker_control");
-                    let id = get("EmojiMd5")?;
-                    let text = id.text().unwrap_or_default();
-                    ensure!(
-                        !id.children().any(|n| n.is_element())
-                            && text.len() == 32
-                            && text
-                                .bytes()
-                                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
-                        "unsupported_sticker_control"
-                    );
-                    let allowed = [
-                        "aeskey",
-                        "attachedtext",
-                        "attachedtextcolor",
-                        "cdnurl",
-                        "designerid",
-                        "encrypturl",
-                        "externmd5",
-                        "externurl",
-                        "lensid",
-                        "productid",
-                        "thumburl",
-                    ];
-                    ensure!(
-                        id.attributes().len() == allowed.len()
-                            && id.attributes().all(|a| a.namespace().is_none()
-                                && allowed.contains(&a.name())
-                                && a.value().is_empty()),
-                        "unsupported_sticker_control"
-                    );
-                }
-                ("EmotionBackup", "1" | "2") => {
-                    ensure!(fields.len() == 3, "unsupported_sticker_control");
-                    let product = get("ProductID")?;
-                    let id = product.text().unwrap_or_default();
-                    ensure!(
-                        product.attributes().len() == 0
-                            && !product.children().any(|n| n.is_element())
-                            && !id.is_empty()
-                            && id.len() <= 1024
-                            && !id.chars().any(char::is_control),
-                        "unsupported_sticker_control"
-                    );
-                }
-                _ => anyhow::bail!("unsupported_sticker_control"),
-            }
-            Ok(())
+            codes::UNSUPPORTED_STICKER_CONTROL
+        );
+        let family = root.attribute("type").unwrap_or_default();
+        ensure!(
+            root.tag_name().name() == "sysmsg"
+                && root.tag_name().namespace().is_none()
+                && root.attributes().len() == 1
+                && matches!(family, "EmojiBackup" | "EmotionBackup"),
+            codes::UNSUPPORTED_STICKER_CONTROL
+        );
+        let children = root
+            .children()
+            .filter(|n| n.is_element())
+            .collect::<Vec<_>>();
+        ensure!(
+            children.len() == 1
+                && children[0].tag_name().name() == family
+                && children[0].tag_name().namespace().is_none()
+                && children[0].attributes().len() == 0,
+            codes::UNSUPPORTED_STICKER_CONTROL
+        );
+        let fields = children[0]
+            .children()
+            .filter(|n| n.is_element())
+            .collect::<Vec<_>>();
+        ensure!(
+            children[0]
+                .children()
+                .all(|n| n.is_element()
+                    || n.is_text() && n.text().is_some_and(|s| s.trim().is_empty())),
+            codes::UNSUPPORTED_STICKER_CONTROL
+        );
+        let get = |name: &str| -> Result<roxmltree::Node<'_, '_>> {
+            let found = fields
+                .iter()
+                .filter(|n| n.tag_name().name() == name && n.tag_name().namespace().is_none())
+                .collect::<Vec<_>>();
+            ensure!(found.len() == 1, codes::UNSUPPORTED_STICKER_CONTROL);
+            Ok(*found[0])
         };
+        let opcode = get("OpCode")?;
+        let device = get("DeviceID")?;
+        ensure!(
+            opcode.attributes().len() == 0
+                && device.attributes().len() == 0
+                && !opcode.children().any(|n| n.is_element())
+                && !device.children().any(|n| n.is_element()),
+            codes::UNSUPPORTED_STICKER_CONTROL
+        );
+        let device = device.text().unwrap_or_default();
+        ensure!(
+            device.len() == 32
+                && device
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+            codes::UNSUPPORTED_STICKER_CONTROL
+        );
+        match (family, opcode.text().unwrap_or_default()) {
+            ("EmojiBackup", "3") => ensure!(fields.len() == 2, codes::UNSUPPORTED_STICKER_CONTROL),
+            ("EmojiBackup", "2") => {
+                ensure!(fields.len() == 3, codes::UNSUPPORTED_STICKER_CONTROL);
+                let id = get("EmojiMd5")?;
+                let text = id.text().unwrap_or_default();
+                ensure!(
+                    !id.children().any(|n| n.is_element())
+                        && text.len() == 32
+                        && text
+                            .bytes()
+                            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+                    codes::UNSUPPORTED_STICKER_CONTROL
+                );
+                let allowed = [
+                    "aeskey",
+                    "attachedtext",
+                    "attachedtextcolor",
+                    "cdnurl",
+                    "designerid",
+                    "encrypturl",
+                    "externmd5",
+                    "externurl",
+                    "lensid",
+                    "productid",
+                    "thumburl",
+                ];
+                ensure!(
+                    id.attributes().len() == allowed.len()
+                        && id.attributes().all(|a| a.namespace().is_none()
+                            && allowed.contains(&a.name())
+                            && a.value().is_empty()),
+                    codes::UNSUPPORTED_STICKER_CONTROL
+                );
+            }
+            ("EmotionBackup", "1" | "2") => {
+                ensure!(fields.len() == 3, codes::UNSUPPORTED_STICKER_CONTROL);
+                let product = get("ProductID")?;
+                let id = product.text().unwrap_or_default();
+                ensure!(
+                    product.attributes().len() == 0
+                        && !product.children().any(|n| n.is_element())
+                        && !id.is_empty()
+                        && id.len() <= 1024
+                        && !id.chars().any(char::is_control),
+                    codes::UNSUPPORTED_STICKER_CONTROL
+                );
+            }
+            _ => anyhow::bail!(codes::UNSUPPORTED_STICKER_CONTROL),
+        }
+        Ok(())
+    };
     parse().is_ok()
 }
 impl Core {

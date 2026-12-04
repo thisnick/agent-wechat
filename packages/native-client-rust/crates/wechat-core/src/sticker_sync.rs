@@ -1,5 +1,6 @@
 //! Shared complete Saved reads and receipt-derived reconciliation.
 use super::*;
+use wechat_error::codes;
 use wechat_protocol::{custom_stickers as wire, protobuf as pb};
 impl Core {
     fn saved_read_with(
@@ -18,7 +19,7 @@ impl Core {
                 ctx.custom_stickers_raw(request).await
             })
         })?;
-        ensure!(raw.len() <= 2 * 1024 * 1024, "sticker_receipt_limit");
+        ensure!(raw.len() <= 2 * 1024 * 1024, codes::STICKER_RECEIPT_LIMIT);
         retain(&raw)?;
         self.resume_media_state(account, id, fence)?;
         let fields = pb::decode(&raw)?;
@@ -28,7 +29,7 @@ impl Core {
                 stage: "custom_stickers",
                 code,
             })
-            .context("custom_stickers_rejected"));
+            .context(codes::CUSTOM_STICKERS_REJECTED));
         }
         wire::decode_custom_stickers(&raw)
     }
@@ -75,7 +76,10 @@ impl Core {
                 &wire::custom_sticker_metadata_request(batch)?,
             )?;
             for item in page.metadata {
-                ensure!(batch.contains(&item.id), "unrequested_sticker_metadata");
+                ensure!(
+                    batch.contains(&item.id),
+                    codes::UNREQUESTED_STICKER_METADATA
+                );
                 let fields = pb::decode(&item.raw)?;
                 let string = |n| -> Result<String> {
                     Ok(
@@ -98,7 +102,7 @@ impl Core {
         }
         ensure!(
             records.len() == missing.len(),
-            "sticker_metadata_incomplete"
+            codes::STICKER_METADATA_INCOMPLETE
         );
         let removed_metadata = before
             .items
@@ -130,7 +134,7 @@ fn read_saved_order_pages(
         for item in &page.ids {
             ensure!(
                 order.len() < 10000 && !order.contains(item),
-                "sticker_list_invalid"
+                codes::STICKER_LIST_INVALID
             );
             order.push(item.clone());
         }
@@ -143,13 +147,13 @@ fn read_saved_order_pages(
         let next_index = match page.next_index {
             Some(index) => index,
             None if !page.next_data.is_empty() => 0,
-            None => bail!("sticker_cursor_missing"),
+            None => bail!(codes::STICKER_CURSOR_MISSING),
         };
         let next = (next_index, page.next_data);
-        ensure!(next != cursor, "sticker_cursor_not_advancing");
+        ensure!(next != cursor, codes::STICKER_CURSOR_NOT_ADVANCING);
         cursor = next;
     }
-    bail!("sticker_page_limit")
+    bail!(codes::STICKER_PAGE_LIMIT)
 }
 
 #[cfg(test)]

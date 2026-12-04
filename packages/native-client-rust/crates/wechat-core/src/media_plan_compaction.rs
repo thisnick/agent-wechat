@@ -19,6 +19,7 @@
 //! official profile; it never sends a request or starts a transfer. Running it
 //! again finds nothing more to do.
 use super::*;
+use wechat_error::codes;
 
 /// Sealed voice plans smaller than this hold no audio.
 const VOICE_PLAN_MIN: usize = 1024;
@@ -222,8 +223,11 @@ impl Core {
         if voice::is_usable_inline_voice(audio, *length, *voice_format) {
             // The asset must still name the message it was captured from.
             self.authorize_media_record(account, row)?;
-            let source =
-                source_message_id(row.message_id.as_deref().context("media_message_missing")?)?;
+            let source = source_message_id(
+                row.message_id
+                    .as_deref()
+                    .context(codes::MEDIA_MESSAGE_MISSING)?,
+            )?;
             let message = reader.message(&source, own)?;
             let stored = profile_voice(reader, &message);
             let normalized = voice::normalize_encoded_voice(audio.to_vec(), *voice_format);

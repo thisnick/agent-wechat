@@ -2,6 +2,7 @@
 use crate::async_bridge::block_on;
 use anyhow::{bail, Result};
 use std::sync::Arc;
+use wechat_error::codes;
 use wechat_protocol::{
     media::{
         AsyncDownloadSink, CdnClient, CdnConfig, DownloadReceipt, DownloadedMedia, MediaDescriptor,
@@ -30,7 +31,7 @@ pub trait MediaTransport {
         _descriptor: &wechat_protocol::media::VoiceCdnDescriptor,
         _progress: Progress<'_>,
     ) -> Result<Vec<u8>> {
-        bail!("unsupported_simulator_operation")
+        bail!(codes::UNSUPPORTED_SIMULATOR_OPERATION)
     }
     /// Download into `sink` with the same checks as [`Self::download`]. The
     /// bytes in `sink` are unverified until this returns `Ok`. A transport that
@@ -75,7 +76,7 @@ pub trait MediaTransport {
         _task_id: u64,
         _progress: Progress<'_>,
     ) -> Result<UploadedMedia> {
-        bail!("unsupported_simulator_operation")
+        bail!(codes::UNSUPPORTED_SIMULATOR_OPERATION)
     }
     fn upload_image(
         &self,
@@ -93,7 +94,7 @@ pub trait MediaTransport {
         _task_id: u64,
         _progress: Progress<'_>,
     ) -> Result<UploadedMedia> {
-        bail!("unsupported_simulator_operation")
+        bail!(codes::UNSUPPORTED_SIMULATOR_OPERATION)
     }
     /// [`Self::upload_video_original`] for an original read from a file.
     fn upload_video_original_file(

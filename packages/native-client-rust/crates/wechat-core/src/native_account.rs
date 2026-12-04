@@ -1,6 +1,7 @@
 //! Core keeps persistence and policy; NativeClient is the sole live account owner.
 use super::*;
 use crate::async_bridge::block_on;
+use wechat_error::codes;
 use wechat_protocol::{AccountPersistence, AsyncAccountRequest, NativeClient};
 
 pub(super) struct BoundUpstream {
@@ -34,14 +35,14 @@ impl AccountPersistence for PersistAccount {
         let expected = self
             .store
             .runtime(&self.account, "account-state")?
-            .context("auth_required")?;
+            .context(codes::AUTH_REQUIRED)?;
         let stored = core
             .vault
             .open_record(&self.account, "account-state", &expected)?;
         let previous = zeroize::Zeroizing::new(serde_json::to_vec(previous)?);
         anyhow::ensure!(
             stored.as_slice() == previous.as_slice(),
-            "session_superseded"
+            codes::SESSION_SUPERSEDED
         );
         core.check_state_profile(&self.account, accepted)?;
         core.prepare_call_authorization(&self.account, accepted)?;
@@ -70,7 +71,7 @@ impl Core {
     ) -> Result<NativeClient> {
         anyhow::ensure!(
             self.upstream.uses_account_owner(),
-            "unsupported_simulator_operation"
+            codes::UNSUPPORTED_SIMULATOR_OPERATION
         );
         let mut owners = self
             .native_accounts
@@ -88,7 +89,7 @@ impl Core {
         }
         anyhow::ensure!(
             self.store.runtime(account, "logged-out")?.is_none(),
-            "auth_required"
+            codes::AUTH_REQUIRED
         );
         let state = self.state_unfenced(account)?;
         self.check_state_profile(account, &state)?;
@@ -210,7 +211,7 @@ impl Core {
             if let Some(Some(client)) = owners.get(account) {
                 anyhow::ensure!(
                     client.account_status()?.lifecycle == wechat_protocol::AccountLifecycle::Active,
-                    "session_superseded"
+                    codes::SESSION_SUPERSEDED
                 );
             }
         }
@@ -222,7 +223,7 @@ impl Core {
         let stored_bytes = zeroize::Zeroizing::new(serde_json::to_vec(&stored)?);
         anyhow::ensure!(
             current_bytes.as_slice() == stored_bytes.as_slice(),
-            "session_superseded"
+            codes::SESSION_SUPERSEDED
         );
         let mut current_without_cookie = current.clone();
         let mut returned = returned.clone();
@@ -234,7 +235,7 @@ impl Core {
         let returned_bytes = zeroize::Zeroizing::new(serde_json::to_vec(&returned)?);
         anyhow::ensure!(
             current_bytes.as_slice() == returned_bytes.as_slice(),
-            "session_superseded"
+            codes::SESSION_SUPERSEDED
         );
         Ok(Some(current))
     }
@@ -247,7 +248,7 @@ impl Core {
         let transport = self
             .upstream
             .protocol_transport()
-            .context("unsupported_simulator_operation")?;
+            .context(codes::UNSUPPORTED_SIMULATOR_OPERATION)?;
         crate::upstream::media::NativeMediaTransport::new(config, &transport)
     }
 

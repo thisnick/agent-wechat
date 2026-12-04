@@ -8,6 +8,7 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
     Arc, Mutex,
 };
+use wechat_error::codes;
 use wechat_protocol::AccountState;
 
 fn call_authorization(state: &AccountState) -> Result<[u8; 32]> {
@@ -102,7 +103,7 @@ impl Core {
                 .as_deref()
                 != Some(self.ownership_generation.as_bytes())
         {
-            bail!("auth_required");
+            bail!(codes::AUTH_REQUIRED);
         }
         let state = self.account_state(account)?;
         let mut lease = self.lease_for_call_state(account, &state)?;
@@ -118,9 +119,9 @@ impl Core {
         // rotate the accepted cache back to the older state it happened to read.
         let lease = self
             .cached_call_authority(account)
-            .context("auth_required")?;
+            .context(codes::AUTH_REQUIRED)?;
         if lease.digest != call_authorization(state)? || !lease.current() {
-            bail!("auth_required");
+            bail!(codes::AUTH_REQUIRED);
         }
         Ok(lease)
     }

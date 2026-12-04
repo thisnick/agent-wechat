@@ -7,6 +7,7 @@ use std::{
     sync::{Arc, Condvar, Mutex},
     time::Duration,
 };
+use wechat_error::codes;
 use wechat_protocol::{
     media::{
         DownloadedMedia, LargeCdnRoute, MediaDescriptor, MediaQuality, PreparedImageUpload,
@@ -85,7 +86,7 @@ impl MediaTransport for MockCdn {
             }
         }
         if descriptor.quality == MediaQuality::Original && self.0.fail_original {
-            bail!("cdn_404_original_unavailable");
+            bail!(codes::CDN_404_ORIGINAL_UNAVAILABLE);
         }
         let bytes = match descriptor.quality {
             MediaQuality::Original => self.0.original_bytes.clone(),

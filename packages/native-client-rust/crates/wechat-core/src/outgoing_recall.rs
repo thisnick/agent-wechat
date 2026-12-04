@@ -1,5 +1,6 @@
 //! A recall has one durable target claim and at most one native submission.
 use super::*;
+use wechat_error::codes;
 use wechat_protocol::{MessageRecall, MessageRecallReply};
 use wechat_store::StoredMessageRecall;
 
@@ -44,7 +45,7 @@ impl Core {
             || op.result["threadId"] != attempt.request.peer_username
             || op.result["serverId"] != attempt.request.server_id
         {
-            bail!("recall_operation_identity_conflict");
+            bail!(codes::RECALL_OPERATION_IDENTITY_CONFLICT);
         }
         attempt.request.validate()?;
         Ok(attempt)
@@ -60,10 +61,10 @@ impl Core {
         key: &str,
     ) -> Result<Operation> {
         if self.stopping.load(Ordering::Acquire) {
-            bail!("service_stopping");
+            bail!(codes::SERVICE_STOPPING);
         }
         if !exact_server(expected_server_id) || key.is_empty() || key.len() > 200 {
-            bail!("invalid_recall_request");
+            bail!(codes::INVALID_RECALL_REQUEST);
         }
         crate::source_message_id(message)?;
         let core = self.clone();
@@ -121,7 +122,7 @@ impl Core {
         key: &str,
     ) -> Result<(Operation, bool)> {
         if !exact_server(server) || key.is_empty() || key.len() > 200 {
-            bail!("invalid_recall_request");
+            bail!(codes::INVALID_RECALL_REQUEST);
         }
         crate::source_message_id(message)?;
         let request_hash = hash(&(account, message, server))?;
@@ -149,7 +150,7 @@ impl Core {
             Some(&state.own_username),
         )?;
         if target.server_message_id.as_deref() != Some(server.as_str()) {
-            bail!("recall_target_changed");
+            bail!(codes::RECALL_TARGET_CHANGED);
         }
         let peer = target
             .peer
@@ -159,22 +160,22 @@ impl Core {
                     && p.len() <= 512
                     && !p.chars().any(|c| c.is_whitespace() || c.is_control())
             })
-            .context("recall_target_unavailable")?;
+            .context(codes::RECALL_TARGET_UNAVAILABLE)?;
         let source_local = target
             .id
             .local_id
             .parse::<u32>()
             .ok()
             .filter(|n| *n > 0)
-            .context("recall_target_unavailable")?;
+            .context(codes::RECALL_TARGET_UNAVAILABLE)?;
         let created_at = u32::try_from(target.create_time)
             .ok()
             .filter(|n| *n > 0)
-            .context("recall_target_unavailable")?;
+            .context(codes::RECALL_TARGET_UNAVAILABLE)?;
         let cipher = self
             .store
             .runtime(&account, "account-state")?
-            .context("auth_required")?;
+            .context(codes::AUTH_REQUIRED)?;
         let attempt = RecallAttempt {
             message_id: message.clone(),
             own_username: state.own_username.clone(),
@@ -213,7 +214,7 @@ impl Core {
         {
             // Unauthenticated requests do not permanently claim a target.
             // The worker still performs the atomic generation check.
-            bail!("auth_required");
+            bail!(codes::AUTH_REQUIRED);
         }
         let stamp = now();
         let op = Operation {
@@ -258,7 +259,7 @@ impl Core {
         state: &AccountState,
     ) -> Result<bool> {
         if state.own_username != attempt.own_username || state.uin != attempt.own_uin {
-            bail!("account_identity_mismatch");
+            bail!(codes::ACCOUNT_IDENTITY_MISMATCH);
         }
         let target = self.profile_reader(account)?.message(
             &crate::source_message_id(&attempt.message_id)?,
@@ -269,7 +270,7 @@ impl Core {
             || target.id.local_id != attempt.request.local_id.to_string()
             || target.create_time != i64::from(attempt.request.create_time)
         {
-            bail!("recall_target_changed");
+            bail!(codes::RECALL_TARGET_CHANGED);
         }
         if self.observe_profile_recall(account, &target)?.is_some() {
             return Ok(true);
@@ -279,7 +280,7 @@ impl Core {
             || target.sender.as_deref() != Some(attempt.own_username.as_str())
             || matches!(target.raw_fields.get("status"),Some(wechat_profile::SqlValue::Integer(n)) if n=="7")
         {
-            bail!("recall_target_changed");
+            bail!(codes::RECALL_TARGET_CHANGED);
         }
         Ok(false)
     }
@@ -296,7 +297,7 @@ impl Core {
         let mut op = record.operation;
         let preflight = (|| -> Result<(AccountState, Vec<u8>)> {
             if self.stopping.load(Ordering::Acquire) {
-                bail!("service_stopping");
+                bail!(codes::SERVICE_STOPPING);
             }
             let state = self.account_state(account)?;
             if self.current_recall_target(account, &attempt, &state)? {
@@ -305,11 +306,11 @@ impl Core {
             let cipher = self
                 .store
                 .runtime(account, "account-state")?
-                .context("auth_required")?;
+                .context(codes::AUTH_REQUIRED)?;
             if attempt.ownership_generation != self.ownership_generation
                 || format!("{:x}", Sha256::digest(&cipher)) != attempt.authorization_generation
             {
-                bail!("authorization_generation_changed");
+                bail!(codes::AUTHORIZATION_GENERATION_CHANGED);
             }
             attempt.request.validate()?;
             Ok((state, cipher))

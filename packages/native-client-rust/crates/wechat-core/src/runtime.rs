@@ -76,6 +76,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::sync::Mutex as AsyncMutex;
+use wechat_error::codes;
 use wechat_protocol::{AccountState, DeviceProfile, LoginStatus, NativeOptions};
 use wechat_store::{vault::Vault, Operation, SendIntent, Store};
 
@@ -519,11 +520,11 @@ impl Core {
         let gate = self.gate(account)?;
         let _guard = gate
             .try_lock()
-            .map_err(|_| anyhow::anyhow!("operation_in_progress"))?;
+            .map_err(|_| anyhow::anyhow!(codes::OPERATION_IN_PROGRESS))?;
         let text_send_gate = self.text_send_gate(account)?;
         let _text_send = text_send_gate
             .try_lock()
-            .map_err(|_| anyhow::anyhow!("operation_in_progress"))?;
+            .map_err(|_| anyhow::anyhow!(codes::OPERATION_IN_PROGRESS))?;
         let media_gate = self
             .media_gates
             .lock()
@@ -533,7 +534,7 @@ impl Core {
             .clone();
         let _media = media_gate
             .try_lock()
-            .map_err(|_| anyhow::anyhow!("operation_in_progress"))?;
+            .map_err(|_| anyhow::anyhow!(codes::OPERATION_IN_PROGRESS))?;
         let downloads = self
             .media_downloads
             .lock()
@@ -544,7 +545,7 @@ impl Core {
             .as_ref()
             .is_some_and(|limit| limit.available_permits() != 2)
         {
-            bail!("operation_in_progress");
+            bail!(codes::OPERATION_IN_PROGRESS);
         }
         if self
             .read_pools
@@ -553,7 +554,7 @@ impl Core {
             .get(account)
             .is_some_and(|pool| pool.active())
         {
-            bail!("operation_in_progress");
+            bail!(codes::OPERATION_IN_PROGRESS);
         }
         // Login/logout admission shares this lock, including before its worker owns
         // the account gate. Sidecar admission is serialized by the registry lock.
@@ -564,7 +565,7 @@ impl Core {
         if cancels.contains_key(&format!("login-active:{account}"))
             || cancels.contains_key(&format!("logout-active:{account}"))
         {
-            bail!("operation_in_progress");
+            bail!(codes::OPERATION_IN_PROGRESS);
         }
         self.profile_readers
             .lock()
@@ -684,7 +685,7 @@ impl Core {
         let encrypted = self
             .store
             .runtime(account, "account-state")?
-            .context("auth_required")?;
+            .context(codes::AUTH_REQUIRED)?;
         let plain = self
             .vault
             .open_record(account, "account-state", &encrypted)?;
@@ -695,7 +696,7 @@ impl Core {
     }
     pub fn account_state(&self, account: &str) -> Result<AccountState> {
         if self.store.runtime(account, "logged-out")?.is_some() {
-            bail!("auth_required");
+            bail!(codes::AUTH_REQUIRED);
         }
         let state = match self.native_account_snapshot(account)? {
             Some(state) => state,
@@ -721,7 +722,7 @@ impl Core {
         }
         if let Ok(prior) = self.state_unfenced(account) {
             if prior.uin != state.uin || prior.own_username != state.own_username {
-                bail!("account_identity_mismatch");
+                bail!(codes::ACCOUNT_IDENTITY_MISMATCH);
             }
         }
 
@@ -776,7 +777,7 @@ impl Core {
         self.check_state_profile(account, state)?;
         if let Ok(prior) = self.state_unfenced(account) {
             if prior.uin != state.uin || prior.own_username != state.own_username {
-                bail!("account_identity_mismatch");
+                bail!(codes::ACCOUNT_IDENTITY_MISMATCH);
             }
         }
 
@@ -901,7 +902,7 @@ impl Core {
     pub fn cancel_operation(&self, account: &str, id: &str) -> Result<Operation> {
         let mut op = self.store.operation(account, id)?;
         if op.kind == "message_recall" {
-            bail!("operation_cannot_cancel");
+            bail!(codes::OPERATION_CANNOT_CANCEL);
         }
         if op.kind == "contact_mutation" {
             return self.store.cancel_contact_mutation(account, id);
@@ -939,13 +940,13 @@ impl Core {
     pub fn qr(&self, account: &str, id: &str) -> Result<Vec<u8>> {
         let op = self.store.operation(account, id)?;
         if !matches!(op.state.as_str(), "awaiting_scan" | "awaiting_approval") {
-            bail!("login_challenge_unavailable");
+            bail!(codes::LOGIN_CHALLENGE_UNAVAILABLE);
         }
         let key = format!("qr:{id}");
         let encrypted = self
             .store
             .runtime(account, &key)?
-            .context("login_challenge_unavailable")?;
+            .context(codes::LOGIN_CHALLENGE_UNAVAILABLE)?;
         Ok(self.vault.open_record(account, &key, &encrypted)?.to_vec())
     }
     pub async fn login(
@@ -988,7 +989,7 @@ impl Core {
         }
         let gate = self.gate(account)?;
         if gate.try_lock().is_err() {
-            bail!("operation_in_progress");
+            bail!(codes::OPERATION_IN_PROGRESS);
         }
         let active_key = format!("login-active:{account}");
         let logout_epoch = self.store.runtime(account, "logout-epoch")?;
@@ -997,10 +998,10 @@ impl Core {
             .lock()
             .map_err(|_| anyhow::anyhow!("operation manager unavailable"))?;
         if cancels.contains_key(&format!("logout-active:{account}")) {
-            bail!("operation_in_progress");
+            bail!(codes::OPERATION_IN_PROGRESS);
         }
         if cancels.contains_key(&active_key) {
-            bail!("operation_in_progress");
+            bail!(codes::OPERATION_IN_PROGRESS);
         }
         let cancel = Arc::new(AtomicBool::new(false));
         let timestamp = now();
@@ -1214,7 +1215,7 @@ impl Core {
             if let Some(binding) = self.identity_binding(&account)? {
                 let identity = self.read_bound_identity(&account, &binding)?;
                 if identity.request_device_id()? != device.device_id {
-                    bail!("account_device_mismatch");
+                    bail!(codes::ACCOUNT_DEVICE_MISMATCH);
                 }
             }
             let name = request.computer_name.clone();
@@ -1385,7 +1386,7 @@ impl Core {
             let expected = core
                 .store
                 .runtime(&account, "account-state")?
-                .context("auth_required")?;
+                .context(codes::AUTH_REQUIRED)?;
             let desired = core.store.runtime(&account, "desired")?;
             let mut state = core.session_state(&account, &fence)?;
             let cursor = core.cursor(&account)?;
@@ -1452,7 +1453,7 @@ impl Core {
         anyhow::ensure!(
             !self.stopping.load(Ordering::SeqCst)
                 && self.store.runtime(account, "desired")?.as_deref() == desired,
-            "session_superseded"
+            codes::SESSION_SUPERSEDED
         );
         self.session_state(account, fence)?;
         Ok(())
@@ -1475,7 +1476,7 @@ impl Core {
                 let expected = core
                     .store
                     .runtime(&account, "account-state")?
-                    .context("auth_required")?;
+                    .context(codes::AUTH_REQUIRED)?;
                 let desired = core.store.runtime(&account, "desired")?;
                 let contacts = permit.transfer(&core, &account, || {
                     core.native_request(&account, &mut state, async |request| {
@@ -1502,7 +1503,7 @@ impl Core {
             blocking(move || {
                 let mut permit = crate::account_network::AccountNetworkPermit { guard: Some(guard), runtime: tokio::runtime::Handle::current() };
                 let mut state = core.session_state(&account, &fence)?;
-                let expected = core.store.runtime(&account, "account-state")?.context("auth_required")?;
+                let expected = core.store.runtime(&account, "account-state")?.context(codes::AUTH_REQUIRED)?;
                 let desired = core.store.runtime(&account, "desired")?;
                 let roster = permit.transfer(&core, &account, || core.native_request(&account, &mut state, async |request| request.lookup_room(&room, version).await))?;
                 core.save_network_state(&account, &state, &expected, &fence, desired.as_deref())?;
@@ -1588,15 +1589,15 @@ impl Core {
                 || old.mentions.is_some()
                 || old.contact_card.as_ref().map(|c| &c.request) != Some(&request)
             {
-                bail!("idempotency_conflict");
+                bail!(codes::IDEMPOTENCY_CONFLICT);
             }
             return Ok(prior);
         }
         if self.media_job_by_key(account, key).is_ok() {
-            bail!("idempotency_conflict");
+            bail!(codes::IDEMPOTENCY_CONFLICT);
         }
         if self.account_status(account)?["authenticated"] != true {
-            bail!("auth_required");
+            bail!(codes::AUTH_REQUIRED);
         }
         let resolved = self.resolve_contact_card(account, &request).await?;
         let destination = request.destination().to_owned();
@@ -1629,7 +1630,7 @@ impl Core {
                 && !target_username.ends_with("@openim")
                 && !target_username.ends_with("@kefu.openim")
                 && !target_username.ends_with("@stranger"),
-            "unsupported_contact_card_target"
+            codes::UNSUPPORTED_CONTACT_CARD_TARGET
         );
 
         let profile = self
@@ -1648,7 +1649,7 @@ impl Core {
                         let expected = core
                             .store
                             .runtime(&account, "account-state")?
-                            .context("auth_required")?;
+                            .context(codes::AUTH_REQUIRED)?;
                         let desired = core.store.runtime(&account, "desired")?;
                         let ids = vec![target_username.clone()];
                         let native = core.account_upstream(&account)?;
@@ -1665,13 +1666,13 @@ impl Core {
                         let lookup = wechat_protocol::wire::decode_contacts(&raw, &ids)?;
                         anyhow::ensure!(
                             lookup.results.iter().all(|code| *code == 0),
-                            "contact_not_found"
+                            codes::CONTACT_NOT_FOUND
                         );
                         let record = lookup
                             .contacts
                             .into_iter()
                             .find(|c| c.username == target_username)
-                            .context("contact_not_found")?;
+                            .context(codes::CONTACT_NOT_FOUND)?;
                         let mut profile =
                             wechat_protocol::contact_card::decode_contact_card_profile(
                                 &record.raw,
@@ -1781,17 +1782,17 @@ impl Core {
                     || old.contact_card.as_ref().map(|c| &c.request)
                         != contact_card.as_ref().map(|c| &c.request)
                 {
-                    bail!("idempotency_conflict");
+                    bail!(codes::IDEMPOTENCY_CONFLICT);
                 }
                 return Ok(prior);
             }
         }
         let state = self.account_state(account)?;
         if self.media_job_by_key(account, key).is_ok() {
-            bail!("idempotency_conflict");
+            bail!(codes::IDEMPOTENCY_CONFLICT);
         }
         if self.account_status(account)?["authenticated"] != true {
-            bail!("auth_required");
+            bail!(codes::AUTH_REQUIRED);
         }
         if (share.is_none() && contact_card.is_none() && text.is_empty())
             || text.len() > 64 * 1024
@@ -1974,7 +1975,7 @@ impl Core {
                     zeroize::Zeroizing::new(
                         core.store
                             .runtime(&account, "account-state")?
-                            .context("auth_required")?,
+                            .context(codes::AUTH_REQUIRED)?,
                     ),
                     SessionFence {
                         authorization: authorization(&state)?,
@@ -2074,7 +2075,7 @@ impl Core {
                                 let current = core
                                     .store
                                     .runtime(account, "account-state")?
-                                    .context("auth_required")?;
+                                    .context(codes::AUTH_REQUIRED)?;
                                 core.session_state(account, fence)?;
                                 anyhow::ensure!(
                                     !core.stopping.load(Ordering::Acquire)
@@ -2085,7 +2086,7 @@ impl Core {
                                             &current,
                                             fence.logout_epoch.as_deref(),
                                         )?,
-                                    "text_send_admission_revoked",
+                                    codes::TEXT_SEND_ADMISSION_REVOKED,
                                 );
                                 Ok(())
                             });
@@ -2444,7 +2445,7 @@ impl Core {
         self.bind_profile_identity(account, mmkv_store, format_key)?;
         let state = self.account_state(account)?;
         if own_username != state.own_username {
-            bail!("account_identity_mismatch");
+            bail!(codes::ACCOUNT_IDENTITY_MISMATCH);
         }
         let root = self.store.account(account)?.profile_path;
         let path = std::fs::canonicalize(mmkv_store)?;
@@ -2473,7 +2474,7 @@ impl Core {
         let identity = self.read_bound_identity(account, binding)?;
         if let Ok(state) = self.state_unfenced(account) {
             if identity.username != state.own_username || identity.uin != state.uin {
-                bail!("account_identity_mismatch");
+                bail!(codes::ACCOUNT_IDENTITY_MISMATCH);
             }
             self.check_state_profile(account, &state)?;
         }
@@ -2487,7 +2488,7 @@ impl Core {
         let encrypted = self
             .store
             .runtime(account, "profile-write-binding")?
-            .context("profile_writes_not_enabled")?;
+            .context(codes::PROFILE_WRITES_NOT_ENABLED)?;
         let binding: IdentityBinding = serde_json::from_slice(&self.vault.open_record(
             account,
             "profile-write-binding",
@@ -2516,7 +2517,7 @@ impl Core {
             let reader = core.profile_reader(&account_owned)?;
             let own = core
                 .profile_username(&account_owned)?
-                .context("profile_identity_unavailable")?;
+                .context(codes::PROFILE_IDENTITY_UNAVAILABLE)?;
             let target = crate::source_message_id(&through)?;
             let mut cursor = None;
             let mut found = false;
@@ -2533,7 +2534,7 @@ impl Core {
                 for message in page.items {
                     examined += 1;
                     if examined > 100_000 {
-                        bail!("read_boundary_capacity_exceeded");
+                        bail!(codes::READ_BOUNDARY_CAPACITY_EXCEEDED);
                     }
                     if message.id == target {
                         found = true;
@@ -2575,10 +2576,10 @@ impl Core {
         let thread = thread.to_string();
         let expected = expected.to_string();
         blocking(move||{
-            let reader=core.profile_reader_owned(&account)?;let own=core.profile_username(&account)?.context("profile_identity_unavailable")?;
+            let reader=core.profile_reader_owned(&account)?;let own=core.profile_username(&account)?.context(codes::PROFILE_IDENTITY_UNAVAILABLE)?;
             let counter=core.store.read_version(&account,&thread)?;
             let intent=json!({"messageIds":ids,"expectedVersion":expected});
-            if core.read_state_version(&account,&thread,reader.generation())?!=expected&&core.store.runtime(&account,&format!("read-pending:{thread}"))?.as_deref()!=Some(serde_json::to_vec(&intent)?.as_slice()){bail!("read_state_conflict");}
+            if core.read_state_version(&account,&thread,reader.generation())?!=expected&&core.store.runtime(&account,&format!("read-pending:{thread}"))?.as_deref()!=Some(serde_json::to_vec(&intent)?.as_slice()){bail!(codes::READ_STATE_CONFLICT);}
             let mut sources=std::collections::BTreeSet::new();
             for id in &ids {let source=crate::source_message_id(id)?;let msg=reader.message(&source,Some(&own))?;
                 if msg.peer.as_deref()!=Some(thread.as_str())||msg.outgoing!=Some(false) {bail!("invalid read message identity");}sources.insert(source);
@@ -2806,7 +2807,7 @@ impl Core {
                 let expected = core
                     .store
                     .runtime(&owned, "account-state")?
-                    .context("auth_required")?;
+                    .context(codes::AUTH_REQUIRED)?;
                 let mut state = core.session_state(&owned, &fence)?;
                 let cursor = core.cursor(&owned)?;
                 let native = core.account_upstream(&owned)?;
