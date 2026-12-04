@@ -8,7 +8,7 @@
     "longLines": 2
   },
   "packages/client-ui/scenes/scenes.mjs": {
-    "lines": 3487,
+    "lines": 3324,
     "longLines": 17
   },
   "packages/client-ui/src/calls/call-controller.ts": {
@@ -20,11 +20,11 @@
     "longLines": 0
   },
   "packages/client-ui/src/contact-requests.tsx": {
-    "lines": 1545,
+    "lines": 1529,
     "longLines": 1
   },
   "packages/client-ui/src/main.tsx": {
-    "lines": 3411,
+    "lines": 3393,
     "longLines": 12
   },
   "packages/client-ui/src/mention-editor.tsx": {
@@ -72,7 +72,7 @@
     "longLines": 1
   },
   "packages/native-client-rust/crates/wechat-api/src/actions.rs": {
-    "lines": 472,
+    "lines": 479,
     "longLines": 2
   },
   "packages/native-client-rust/crates/wechat-api/src/calls/socket_tests.rs": {
@@ -83,8 +83,12 @@
     "lines": 1329,
     "longLines": 1
   },
+  "packages/native-client-rust/crates/wechat-api/src/http_route_table.rs": {
+    "lines": 1519,
+    "longLines": 0
+  },
   "packages/native-client-rust/crates/wechat-api/src/lib.rs": {
-    "lines": 3362,
+    "lines": 3368,
     "longLines": 1
   },
   "packages/native-client-rust/crates/wechat-call-client/src/inspect.rs": {
