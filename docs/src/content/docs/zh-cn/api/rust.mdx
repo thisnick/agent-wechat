@@ -1,7 +1,7 @@
 ---
 title: 使用 Rust 库
 description: 在 Rust 中读取已停止的 Profile、发送文字消息，并处理媒体和通话，无需 Daemon。
-sourceHash: "3e0be7eb0d5a"
+sourceHash: "453bc43cea74"
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -24,7 +24,7 @@ import { Aside } from '@astrojs/starlight/components';
 cargo add wechat-protocol@=VERSION wechat-profile@=VERSION
 ```
 
-你需要 Rust 1.93.1 或更高版本、C 编译器、Make 和 Perl。原生 Opus 还需要 CMake 和 C++ 编译器。在 `wechat-protocol` 中，`voice-silk` 和 `openssl-crypto` 特性默认启用。要跳过 C 语言的 SILK 编解码器或内置的 OpenSSL，请关闭默认特性并启用 `pure-rust-crypto`（或 `openssl-crypto`）。如果需要 `silk::encode` 或 `silk::decode`，再加上 `voice-silk`。
+你需要 Rust 1.93.1 或更高版本、C 编译器、Make 和 Perl。原生 Opus 还需要 CMake 和 C++ 编译器。在 `wechat-protocol` 中，`voice-silk` 特性默认启用。要跳过 C 语言的 SILK 编解码器，请关闭默认特性；如果需要 `silk::encode` 或 `silk::decode`，再加上 `voice-silk`。`wechat-protocol` 使用纯 Rust 实现的加密，不需要 OpenSSL。
 
 ## 读取已停止的 Profile \{#read-a-stopped-profile}
 
@@ -105,7 +105,7 @@ cargo run --manifest-path packages/native-client-rust/Cargo.toml -p wechat-proto
 `stage_*` 函数准备字节数据。`apply_*` 函数应用逻辑更新。`publish_*` 函数把字节安装到 Profile 中的路径。这些名称是本库自己的，不是官方客户端的。`apply_*` 和 `publish_*` 不会对整个 Profile 提供单一的原子操作。MMKV 暂存会写入加密数据和匹配的 `.crc` 文件。发布会经过临时文件。请把 `WriteOptions::durable_intent_id` 设为你已保存的恢复记录的 ID。该库无法检查这条记录是否存在。
 
 <Aside title="须知">
-- 阻塞式的登录、请求、推送、CDN 和下载方法已弃用，将在 4.0 中移除。每条弃用说明都会指明对应的异步替代方法。
+- 4.0 版移除了阻塞式的登录、请求、推送、CDN 和下载方法，以及 `wechat-protocol` 的 OpenSSL 后端。更新日志列出了每项对应的异步替代方法。
 - 测试登录可能会替换已有的桌面会话。示例只在内存中保留凭据。请加密你保存的任何凭据，并且在重试可能已被接受的发送之前，先检查它。
 - Profile 写入器需要独占该 Profile、密钥匹配，并且架构受支持。
 - Linux 上的 Profile 支持不代表 Windows 或 macOS 的 Profile 也能用。部分媒体路径需要 FFmpeg。请固定确切的版本，并在升级前阅读发布说明。
