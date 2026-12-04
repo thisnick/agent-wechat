@@ -4,7 +4,11 @@
 //! in a bounded, TTL-evicted in-memory registry on [`CoreShared`], invalidated on logout
 //! or credential changes, and `/content` streams verified media bytes directly in 64 KiB
 //! chunks.
+mod candidates;
+mod finalize;
 mod plan;
+mod registry;
+mod render;
 pub mod types;
 mod worker;
 pub mod zip_stream;
@@ -14,12 +18,14 @@ mod integration_tests;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use registry::DownloadRegistry;
 pub use types::*;
-pub(crate) use worker::DownloadRegistry;
 pub use zip_stream::extract_zip_file_to_new_dir;
 
 use crate::Core;
+use finalize::{build_initial_bundle, finalize_ready_bundle, open_finalized_content};
 use plan::{build_download_plan, plan_to_preview};
+use registry::{current_logout_epoch, lock_registry, BundleRecord};
 use std::{
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -27,10 +33,7 @@ use std::{
     },
     time::Instant,
 };
-use worker::{
-    build_initial_bundle, current_logout_epoch, finalize_ready_bundle, open_finalized_content,
-    spawn_bundle_worker, BundleRecord,
-};
+use worker::spawn_bundle_worker;
 
 impl Core {
     /// Side-effect-free preview of a multi-select message download.
@@ -71,20 +74,20 @@ impl Core {
             .map_err(|_| DownloadError::Internal("download_worker_join_failed".into()))??;
 
         let id = public.id.clone();
-        let cancel = Arc::new(AtomicBool::new(false));
         let needs_worker = public.state == DownloadBundleState::Preparing;
+        let cancel = Arc::new(AtomicBool::new(false));
         let record = BundleRecord {
-            public: public.clone(),
             plan: plan.clone(),
             logout_epoch: logout_epoch.clone(),
+            public: public.clone(),
+            finalized,
             cancel: cancel.clone(),
             started_jobs: Vec::new(),
             last_touched: Instant::now(),
-            finalized,
         };
         {
-            let mut reg = self.message_downloads.lock().unwrap();
-            reg.insert(account, id.clone(), record);
+            let mut reg = lock_registry(self)?;
+            reg.insert(account, &id, record);
         }
         if needs_worker {
             spawn_bundle_worker(
@@ -100,7 +103,7 @@ impl Core {
         Ok(public)
     }
 
-    /// Reads the live status and progress of an ephemeral download bundle.
+    /// Returns the current state and live progress of an ephemeral download bundle.
     pub fn message_download_with_scope(
         &self,
         account: &str,
@@ -108,7 +111,7 @@ impl Core {
         allow_media: bool,
     ) -> std::result::Result<MessageDownload, DownloadError> {
         let epoch = current_logout_epoch(self, account)?;
-        let mut reg = self.message_downloads.lock().unwrap();
+        let mut reg = lock_registry(self)?;
         let rec = reg.get_mut(account, id).ok_or(DownloadError::NotFound)?;
         if rec.logout_epoch != epoch {
             let _ = reg.remove(account, id);
@@ -120,7 +123,7 @@ impl Core {
         Ok(rec.public.clone())
     }
 
-    /// Opens the streaming single-file or ZIP body of a `ready` download bundle.
+    /// Opens the streaming response body for a `ready` download bundle.
     pub fn open_message_download_content_with_scope(
         self: &Arc<Self>,
         account: &str,
@@ -129,7 +132,7 @@ impl Core {
     ) -> std::result::Result<MessageDownloadContent, DownloadError> {
         let epoch = current_logout_epoch(self, account)?;
         let finalized = {
-            let mut reg = self.message_downloads.lock().unwrap();
+            let mut reg = lock_registry(self)?;
             let rec = reg.get_mut(account, id).ok_or(DownloadError::NotFound)?;
             if rec.logout_epoch != epoch {
                 let _ = reg.remove(account, id);
@@ -146,7 +149,7 @@ impl Core {
         open_finalized_content(self, account, &finalized)
     }
 
-    /// Cancels an in-progress download bundle and removes its ephemeral record.
+    /// Cancels an in-progress download bundle or releases a finished bundle's ephemeral record.
     pub fn cancel_message_download_with_scope(
         &self,
         account: &str,
@@ -155,7 +158,7 @@ impl Core {
     ) -> std::result::Result<MessageDownload, DownloadError> {
         let epoch = current_logout_epoch(self, account)?;
         let removed = {
-            let mut reg = self.message_downloads.lock().unwrap();
+            let mut reg = lock_registry(self)?;
             let rec = reg.get_mut(account, id).ok_or(DownloadError::NotFound)?;
             if rec.logout_epoch != epoch {
                 let _ = reg.remove(account, id);

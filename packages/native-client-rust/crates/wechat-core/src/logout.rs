@@ -97,6 +97,7 @@ impl Core {
                     None
                 };
             self.fence_call_authority(account);
+            self.clear_ephemeral_account_caches(account);
             let (op, created) = self
                 .store
                 .begin_logout(&op, uuid::Uuid::new_v4().as_bytes())?;

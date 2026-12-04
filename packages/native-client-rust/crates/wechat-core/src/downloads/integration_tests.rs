@@ -285,10 +285,12 @@ async fn preview_and_single_file_raw_text_and_image_download() {
     let ready = wait_ready(&core, &img_dl.id).await;
     assert_eq!(ready.state, DownloadBundleState::Ready);
     assert_eq!(ready.packaging, DownloadPackaging::SingleFile);
+    assert_eq!(ready.suggested_filename, "photo.png");
     let mut img_content = core
         .open_message_download_content_with_scope("one", &ready.id, true)
         .unwrap();
     assert_eq!(img_content.content_type, "image/png");
+    assert_eq!(img_content.filename, "photo.png");
     let mut raw_img = Vec::new();
     img_content.body.read_to_end(&mut raw_img).unwrap();
     assert_eq!(raw_img.len() as u64, img_content.byte_length);
@@ -359,6 +361,7 @@ async fn multi_item_zip_streams_messages_manifest_and_auto_fallbacks_on_original
         Some(DownloadFallbackReason::OriginalFailed)
     );
     let img_archive_path = img_item.archive_path.clone().unwrap();
+    assert_eq!(img_archive_path, "01_photo.png");
 
     // Stream ZIP to a file and verify exact Content-Length + safe extraction.
     let mut stream = core
@@ -380,6 +383,7 @@ async fn multi_item_zip_streams_messages_manifest_and_auto_fallbacks_on_original
     assert!(messages_txt.contains("First note"));
     assert!(messages_txt.contains("Grace Hopper"));
     assert!(messages_txt.contains(&img_archive_path));
+    assert!(messages_txt.contains("fallback: original_failed"));
 
     let manifest_raw = std::fs::read_to_string(out_dir.join("manifest.json")).unwrap();
     let manifest: serde_json::Value = serde_json::from_str(&manifest_raw).unwrap();
@@ -512,4 +516,51 @@ async fn scope_validation_cancel_and_logout_invalidate_ephemeral_bundles() {
             .unwrap_err(),
         DownloadError::NotFound
     );
+}
+
+#[tokio::test]
+async fn disconnected_account_skips_uncached_media_without_hanging() {
+    let (_tmp, core, _up, orig_bytes, std_bytes) = test_core(false);
+    let text_id = crate::message_id(
+        &core
+            .project_accepted_text(
+                "one",
+                "peer_d",
+                "Offline note",
+                1_700_000_010,
+                "94001",
+                "dl-disc-1",
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    let img_id = seed_image_message(&core, "peer_d", orig_bytes.len(), std_bytes.len(), "94002");
+
+    core.store
+        .put_runtime("one", "desired", b"disconnected")
+        .unwrap();
+
+    let bundle = core
+        .create_message_download_with_scope(
+            "one",
+            MessageDownloadRequest {
+                message_ids: vec![text_id, img_id.clone()],
+                source_thread_id: Some("peer_d".into()),
+                quality: Some(DownloadQuality::Original),
+                cached_only: None,
+            },
+            true,
+        )
+        .await
+        .unwrap();
+    assert_eq!(bundle.state, DownloadBundleState::Ready);
+    assert_eq!(bundle.summary.included_items, 1);
+    assert_eq!(bundle.summary.skipped_items, 1);
+    let skipped = bundle
+        .items
+        .iter()
+        .find(|i| i.message_id == img_id)
+        .unwrap();
+    assert_eq!(skipped.state, DownloadItemState::Skipped);
+    assert_eq!(skipped.reason.as_deref(), Some("media_disconnected"));
 }

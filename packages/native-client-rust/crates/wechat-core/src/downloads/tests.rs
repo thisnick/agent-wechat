@@ -1,16 +1,18 @@
 use super::{
+    candidates::{build_candidate_chain, select_viable_candidates, should_use_wxgf_preview},
     plan::{
-        build_candidate_chain, classify_message_kind, sanitize_filename, select_viable_candidates,
-        APP_SUBTYPE_CHANNELS, APP_SUBTYPE_FILE, APP_SUBTYPE_STICKER, MSG_TYPE_APP, MSG_TYPE_IMAGE,
-        MSG_TYPE_STICKER, MSG_TYPE_TEXT, MSG_TYPE_VIDEO, MSG_TYPE_VOICE,
+        classify_message_kind, APP_SUBTYPE_CHANNELS, APP_SUBTYPE_FILE, APP_SUBTYPE_STICKER,
+        MSG_TYPE_APP, MSG_TYPE_IMAGE, MSG_TYPE_STICKER, MSG_TYPE_TEXT, MSG_TYPE_VIDEO,
+        MSG_TYPE_VOICE,
     },
+    render::sanitize_filename,
     types::*,
     zip_stream::{
         compute_stream_crc32, dos_datetime, extract_zip_file_to_new_dir, ZipArchiveStream,
         ZipEntryData, ZipEntrySpec,
     },
 };
-use crate::{MediaAsset, MediaKind, MediaVariant};
+use crate::{MediaAsset, MediaImagePreview, MediaKind, MediaVariant};
 use std::io::{Cursor, Read};
 
 fn fake_asset(
@@ -106,7 +108,7 @@ fn image_original_falls_back_when_original_absent_or_expired() {
         DownloadQuality::Original,
         std::slice::from_ref(&std_cached),
     );
-    let (viable, state, reason) = select_viable_candidates(req, chain, false);
+    let (viable, state, reason) = select_viable_candidates(req, chain, false, false);
     assert_eq!(req, DownloadVariant::Original);
     assert_eq!(state, DownloadItemState::FallbackReady);
     assert_eq!(reason, None);
@@ -129,7 +131,7 @@ fn image_original_falls_back_when_original_absent_or_expired() {
         DownloadQuality::Original,
         &[orig_expired, std_cached],
     );
-    let (viable2, state2, _) = select_viable_candidates(req2, chain2, false);
+    let (viable2, state2, _) = select_viable_candidates(req2, chain2, false, false);
     assert_eq!(state2, DownloadItemState::FallbackReady);
     assert_eq!(viable2[0].variant, DownloadVariant::Standard);
     assert_eq!(
@@ -142,7 +144,7 @@ fn image_original_falls_back_when_original_absent_or_expired() {
 fn video_never_falls_back_to_jpeg_thumbnail() {
     let thumb = fake_asset(
         "v_thumb",
-        MediaKind::Image,
+        MediaKind::Video,
         MediaVariant::Thumbnail,
         "available",
         Some(12_000),
@@ -161,14 +163,14 @@ fn video_never_falls_back_to_jpeg_thumbnail() {
         DownloadQuality::Original,
         &[thumb, video_expired],
     );
-    let (viable, state, reason) = select_viable_candidates(req, chain, false);
+    let (viable, state, reason) = select_viable_candidates(req, chain, false, false);
     assert!(viable.is_empty());
     assert_eq!(state, DownloadItemState::Skipped);
     assert_eq!(reason.as_deref(), Some("media_expired"));
 }
 
 #[test]
-fn cached_only_falls_back_to_cached_standard_without_fetching_original() {
+fn cached_only_and_disconnected_preserve_reasons_and_skip_uncached() {
     let orig_pending = fake_asset(
         "i_orig",
         MediaKind::Image,
@@ -188,15 +190,141 @@ fn cached_only_falls_back_to_cached_standard_without_fetching_original() {
     let (req, chain) = build_candidate_chain(
         DownloadItemKind::Image,
         DownloadQuality::Original,
-        &[orig_pending, std_cached],
+        &[orig_pending.clone(), std_cached.clone()],
     );
-    let (viable, state, _) = select_viable_candidates(req, chain, true);
+    let (viable, state, _) = select_viable_candidates(req, chain, true, false);
     assert_eq!(state, DownloadItemState::FallbackReady);
     assert_eq!(viable[0].variant, DownloadVariant::Standard);
     assert_eq!(
         viable[0].fallback_reason,
         Some(DownloadFallbackReason::OriginalNotCached)
     );
+
+    // Expired original + cached standard keeps OriginalExpired under cached_only.
+    let orig_expired = fake_asset(
+        "i_exp",
+        MediaKind::Image,
+        MediaVariant::Original,
+        "expired",
+        None,
+        Some(5_000_000),
+    );
+    let (req_e, chain_e) = build_candidate_chain(
+        DownloadItemKind::Image,
+        DownloadQuality::Original,
+        &[orig_expired, std_cached],
+    );
+    let (viable_e, state_e, _) = select_viable_candidates(req_e, chain_e, true, false);
+    assert_eq!(state_e, DownloadItemState::FallbackReady);
+    assert_eq!(
+        viable_e[0].fallback_reason,
+        Some(DownloadFallbackReason::OriginalExpired)
+    );
+
+    // Pending original + pending standard + cached thumbnail keeps StandardUnavailable.
+    let std_pending = fake_asset(
+        "i_std_p",
+        MediaKind::Image,
+        MediaVariant::Standard,
+        "pending",
+        None,
+        Some(300_000),
+    );
+    let thumb_cached = fake_asset(
+        "i_thumb",
+        MediaKind::Image,
+        MediaVariant::Thumbnail,
+        "available",
+        Some(15_000),
+        Some(15_000),
+    );
+    let (req_t, chain_t) = build_candidate_chain(
+        DownloadItemKind::Image,
+        DownloadQuality::Original,
+        &[orig_pending.clone(), std_pending, thumb_cached],
+    );
+    let (viable_t, state_t, _) = select_viable_candidates(req_t, chain_t, true, false);
+    assert_eq!(state_t, DownloadItemState::FallbackReady);
+    assert_eq!(viable_t[0].variant, DownloadVariant::Thumbnail);
+    assert_eq!(
+        viable_t[0].fallback_reason,
+        Some(DownloadFallbackReason::StandardUnavailable)
+    );
+
+    // Disconnected account with only pending media skips with media_disconnected.
+    let (req_d, chain_d) = build_candidate_chain(
+        DownloadItemKind::Image,
+        DownloadQuality::Original,
+        std::slice::from_ref(&orig_pending),
+    );
+    let (viable_d, state_d, reason_d) = select_viable_candidates(req_d, chain_d, false, true);
+    assert!(viable_d.is_empty());
+    assert_eq!(state_d, DownloadItemState::Skipped);
+    assert_eq!(reason_d.as_deref(), Some("media_disconnected"));
+}
+
+#[test]
+fn voice_encoded_fallback_and_wxgf_preview_guard() {
+    let normal_failed = fake_asset(
+        "v_norm",
+        MediaKind::Voice,
+        MediaVariant::Normal,
+        "expired",
+        None,
+        None,
+    );
+    let encoded_cached = fake_asset(
+        "v_enc",
+        MediaKind::Voice,
+        MediaVariant::Encoded,
+        "available",
+        Some(4_096),
+        Some(4_096),
+    );
+    let (req, chain) = build_candidate_chain(
+        DownloadItemKind::Voice,
+        DownloadQuality::Original,
+        &[normal_failed, encoded_cached],
+    );
+    let (viable, state, _) = select_viable_candidates(req, chain, false, false);
+    assert_eq!(state, DownloadItemState::FallbackReady);
+    assert_eq!(viable[0].variant, DownloadVariant::Encoded);
+    assert_eq!(
+        viable[0].fallback_reason,
+        Some(DownloadFallbackReason::StandardUnavailable)
+    );
+
+    let preview = MediaImagePreview {
+        source_sha256: "b".repeat(64),
+        content_type: "image/png".into(),
+        byte_length: 1234,
+        sha256: "a".repeat(64),
+        filename: "sheet.png".into(),
+        content_url: "/v1/accounts/acct/media/st_1/preview".into(),
+    };
+    let mut sticker = fake_asset(
+        "st_1",
+        MediaKind::Sticker,
+        MediaVariant::Original,
+        "available",
+        Some(9000),
+        Some(9000),
+    );
+    sticker.content_type = Some("image/gif".into());
+    sticker.preview = Some(preview.clone());
+    assert!(!should_use_wxgf_preview(&sticker));
+
+    let mut wxgf_image = fake_asset(
+        "im_wxgf",
+        MediaKind::Image,
+        MediaVariant::Original,
+        "available",
+        Some(9000),
+        Some(9000),
+    );
+    wxgf_image.content_type = Some("image/x-wxgf".into());
+    wxgf_image.preview = Some(preview);
+    assert!(should_use_wxgf_preview(&wxgf_image));
 }
 
 #[test]
@@ -207,6 +335,8 @@ fn sanitize_filename_blocks_traversal_and_reserved_names() {
         "report.pdf"
     );
     assert_eq!(sanitize_filename("CON.txt", "bin"), "_CON.txt");
+    assert_eq!(sanitize_filename("CON .txt", "txt"), "_CON.txt");
+    assert_eq!(sanitize_filename("nul.tar.gz", "bin"), "_nul.tar.gz");
     assert_eq!(sanitize_filename("   ...  ", "jpg"), "file.jpg");
     assert_eq!(
         sanitize_filename("bad\0name:*.png", "jpg"),

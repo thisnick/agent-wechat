@@ -11,6 +11,7 @@ import { desktop, saveDesktopDownload } from "./desktop.ts";
 import {
   formatBytes,
   formatDownloadItemState,
+  formatDownloadKind,
   formatDownloadSizeEstimate,
   formatDownloadSkipReason,
   formatDownloadVariant,
@@ -73,7 +74,7 @@ function DownloadItemsList({ items }: { items: MessageDownloadItem[] }) {
             <li key={item.messageId} className="download-file-row">
               <div className="download-file-main">
                 <span className="download-file-name">
-                  {item.archivePath ?? formatDownloadVariant(item.requestedVariant)}
+                  {item.archivePath ?? formatDownloadKind(item.kind)}
                 </span>
                 <span className="download-file-detail">{itemDetail(item)}</span>
               </div>
@@ -159,6 +160,16 @@ export function DownloadMessagesDialog({
   const activeBundleId = useRef<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
+  function releaseActiveBundle() {
+    const id = activeBundleId.current;
+    activeBundleId.current = null;
+    if (id) {
+      void connection.session.client
+        .cancelMessageDownload(account, id)
+        .catch(() => {});
+    }
+  }
+
   useEffect(() => {
     const dialog = dialogRef.current;
     if (dialog && !dialog.open) dialog.showModal();
@@ -176,7 +187,6 @@ export function DownloadMessagesDialog({
   }, [account, connection]);
 
   useEffect(() => {
-    if (phase !== "preview") return;
     const controller = new AbortController();
     setLoadingPreview(true);
     setError("");
@@ -198,7 +208,7 @@ export function DownloadMessagesDialog({
         setLoadingPreview(false);
       });
     return () => controller.abort();
-  }, [account, connection, messageIds, phase, quality, sourceThreadId]);
+  }, [account, connection, messageIds, quality, sourceThreadId]);
 
   async function saveReadyBundle(ready: MessageDownload, signal: AbortSignal) {
     setPhase("saving");
@@ -218,17 +228,12 @@ export function DownloadMessagesDialog({
               ready,
               signal,
             );
+      if (signal.aborted) return;
       if (!saved) {
         setPhase("ready");
         return;
       }
-      const id = activeBundleId.current;
-      activeBundleId.current = null;
-      if (id) {
-        void connection.session.client
-          .cancelMessageDownload(account, id)
-          .catch(() => {});
-      }
+      releaseActiveBundle();
       completed(ready);
       close();
     } catch (err) {
@@ -259,6 +264,12 @@ export function DownloadMessagesDialog({
         { messageIds, sourceThreadId, quality },
         controller.signal,
       );
+      if (controller.signal.aborted) {
+        void connection.session.client
+          .cancelMessageDownload(account, created.id)
+          .catch(() => {});
+        return;
+      }
       activeBundleId.current = created.id;
       setBundle(created);
       const settled =
@@ -269,9 +280,9 @@ export function DownloadMessagesDialog({
             })
           : created;
       if (controller.signal.aborted) return;
-      setBundle(settled);
       if (settled.state !== "ready") {
-        activeBundleId.current = null;
+        releaseActiveBundle();
+        setBundle(null);
         setPhase("preview");
         setError(
           settled.reason === "no_downloadable_items"
@@ -280,9 +291,12 @@ export function DownloadMessagesDialog({
         );
         return;
       }
+      setBundle(settled);
       await saveReadyBundle(settled, controller.signal);
     } catch (err) {
       if (controller.signal.aborted) return;
+      releaseActiveBundle();
+      setBundle(null);
       setPhase("preview");
       setError(readableError(err));
     }
@@ -290,13 +304,7 @@ export function DownloadMessagesDialog({
 
   function cancelAndClose() {
     abortRef.current?.abort();
-    const id = activeBundleId.current;
-    activeBundleId.current = null;
-    if (id) {
-      void connection.session.client
-        .cancelMessageDownload(account, id)
-        .catch(() => {});
-    }
+    releaseActiveBundle();
     close();
   }
 

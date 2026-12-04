@@ -4,7 +4,9 @@ import { WECHAT_MESSAGE_TYPE } from "@agent-wechat/shared";
 import {
   canSelectMessage,
   formatBytes,
+  formatDownloadKind,
   formatDownloadSizeEstimate,
+  formatFallbackReason,
   formatOriginalUpgradeNote,
   waitDownloadBundle,
 } from "../src/download-helpers.ts";
@@ -115,6 +117,13 @@ test("formatBytes and formatDownloadSizeEstimate explicitly show Unknown sizes",
       unknownSizeCount: 1,
     }),
     "Additional size unknown for 1 original",
+  );
+  assert.equal(formatDownloadKind("voice"), "Voice note");
+  assert.equal(formatDownloadKind("image"), "Image");
+  assert.equal(formatDownloadKind("text"), "Message");
+  assert.equal(
+    formatFallbackReason("standard_unavailable"),
+    "Standard copy unavailable",
   );
 });
 

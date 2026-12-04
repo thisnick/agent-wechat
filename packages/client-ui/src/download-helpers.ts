@@ -1,6 +1,7 @@
 import {
   isDownloadableMessage,
   type DownloadFallbackReason,
+  type DownloadItemKind,
   type DownloadItemState,
   type DownloadOriginalUpgrade,
   type DownloadVariant,
@@ -108,6 +109,24 @@ export function formatDownloadVariant(variant: DownloadVariant | null): string {
       return t("download.variantEncoded");
     default:
       return "";
+  }
+}
+
+/** Localized short label for a download item kind (used when no archive path is assigned). */
+export function formatDownloadKind(kind: DownloadItemKind): string {
+  switch (kind) {
+    case "text":
+      return t("download.kindText");
+    case "image":
+      return t("download.kindImage");
+    case "video":
+      return t("download.kindVideo");
+    case "file":
+      return t("download.kindFile");
+    case "voice":
+      return t("download.kindVoice");
+    case "sticker":
+      return t("download.kindSticker");
   }
 }
 

@@ -1,7 +1,16 @@
-//! Download validation, message classification, variant fallback planning, and text/manifest rendering.
-use super::types::*;
-use crate::{Core, LinkCard, LocationCard, MediaAsset, MediaKind, MediaVariant, MessageSummary};
-use serde::{Deserialize, Serialize};
+//! Download validation, message classification, and preview construction.
+use super::{
+    candidates::{
+        asset_byte_estimate, build_candidate_chain, compute_original_upgrade,
+        select_viable_candidates, AssetCandidate,
+    },
+    render::{
+        assign_archive_paths, build_suggested_filename, render_messages_txt, render_text_message,
+    },
+    types::*,
+};
+use crate::{Core, LinkCard, LocationCard, MessageSummary};
+use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) const MSG_TYPE_TEXT: i64 = 1;
@@ -50,15 +59,6 @@ pub(crate) struct NormalizedQuoteView {
     pub body: Option<String>,
 }
 
-/// One candidate `MediaAsset` in a message's fallback chain.
-#[derive(Clone, Debug)]
-pub(crate) struct AssetCandidate {
-    pub asset: MediaAsset,
-    pub variant: DownloadVariant,
-    pub use_preview: bool,
-    pub fallback_reason: Option<DownloadFallbackReason>,
-}
-
 /// Resolved per-message plan used by both preview and live download execution.
 #[derive(Clone, Debug)]
 pub(crate) struct PlannedMessage {
@@ -90,51 +90,6 @@ pub(crate) struct DownloadPlan {
     pub original_upgrade: DownloadOriginalUpgrade,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ManifestDocument<'a> {
-    version: u32,
-    account_id: &'a str,
-    chat: &'a str,
-    exported_at: &'a str,
-    quality: DownloadQuality,
-    packaging: DownloadPackaging,
-    summary: &'a MessageDownloadSummary,
-    items: Vec<ManifestItem<'a>>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ManifestItem<'a> {
-    message_id: &'a str,
-    kind: DownloadItemKind,
-    archive_path: Option<&'a str>,
-    requested_variant: DownloadVariant,
-    resolved_variant: Option<DownloadVariant>,
-    fallback_reason: Option<DownloadFallbackReason>,
-    state: DownloadItemState,
-    byte_length: Option<u64>,
-    sha256: Option<&'a str>,
-    reason: Option<&'a str>,
-}
-
-pub(crate) fn should_use_wxgf_preview(asset: &MediaAsset) -> bool {
-    asset.kind == MediaKind::Image
-        && asset.content_type.as_deref() == Some("image/x-wxgf")
-        && asset.preview.is_some()
-}
-
-pub(crate) fn download_variant_to_media(variant: DownloadVariant) -> Option<MediaVariant> {
-    match variant {
-        DownloadVariant::Text => None,
-        DownloadVariant::Original => Some(MediaVariant::Original),
-        DownloadVariant::Standard => Some(MediaVariant::Standard),
-        DownloadVariant::Normal => Some(MediaVariant::Normal),
-        DownloadVariant::Thumbnail => Some(MediaVariant::Thumbnail),
-        DownloadVariant::Encoded => Some(MediaVariant::Encoded),
-    }
-}
-
 pub(crate) fn classify_message_kind(
     message_type: i64,
     app_message_type: Option<i32>,
@@ -155,371 +110,25 @@ pub(crate) fn classify_message_kind(
     }
 }
 
-pub(crate) fn asset_byte_estimate(asset: &MediaAsset, use_preview: bool) -> Option<u64> {
-    if use_preview {
-        if let Some(preview) = &asset.preview {
-            return Some(preview.byte_length);
-        }
-    }
-    asset.byte_length.or(asset.advertised_byte_length)
-}
+type LoadedMessages = (
+    Vec<(usize, String, wechat_profile::Message)>,
+    BTreeSet<String>,
+);
 
-fn asset_is_cached(asset: &MediaAsset) -> bool {
-    asset.state == "available" && asset.actual_variant == Some(asset.variant)
-}
-
-fn asset_is_retrievable(asset: &MediaAsset) -> bool {
-    match asset.state.as_str() {
-        "available" => false,
-        "expired" | "unsupported" => false,
-        "pending" => true,
-        "failed" | "cancelled" => {
-            asset.retryable
-                || matches!(
-                    asset.kind,
-                    MediaKind::Image | MediaKind::Voice | MediaKind::Sticker
-                )
-        }
-        _ => false,
-    }
-}
-
-/// Builds the ordered variant fallback chain for one media message.
-pub(crate) fn build_candidate_chain(
-    kind: DownloadItemKind,
-    quality: DownloadQuality,
-    assets: &[MediaAsset],
-) -> (DownloadVariant, Vec<AssetCandidate>) {
-    match kind {
-        DownloadItemKind::Image => image_candidates(quality, assets),
-        DownloadItemKind::Video => video_candidates(quality, assets),
-        DownloadItemKind::File => file_candidates(assets),
-        DownloadItemKind::Voice => voice_candidates(assets),
-        DownloadItemKind::Sticker => sticker_candidates(assets),
-        DownloadItemKind::Text => (DownloadVariant::Text, Vec::new()),
-    }
-}
-
-fn find_asset(assets: &[MediaAsset], kind: MediaKind, variant: MediaVariant) -> Option<MediaAsset> {
-    assets
-        .iter()
-        .find(|a| a.kind == kind && a.variant == variant)
-        .cloned()
-}
-
-fn image_candidates(
-    quality: DownloadQuality,
-    assets: &[MediaAsset],
-) -> (DownloadVariant, Vec<AssetCandidate>) {
-    let orig = find_asset(assets, MediaKind::Image, MediaVariant::Original);
-    let std_a = find_asset(assets, MediaKind::Image, MediaVariant::Standard);
-    let thumb = find_asset(assets, MediaKind::Image, MediaVariant::Thumbnail);
-    let mut out = Vec::new();
-    match quality {
-        DownloadQuality::Original => {
-            let fb = fallback_for_missing_original(orig.as_ref());
-            if let Some(a) = orig {
-                out.push(AssetCandidate {
-                    variant: DownloadVariant::Original,
-                    use_preview: should_use_wxgf_preview(&a),
-                    fallback_reason: None,
-                    asset: a,
-                });
-            }
-            if let Some(a) = std_a {
-                out.push(AssetCandidate {
-                    variant: DownloadVariant::Standard,
-                    use_preview: should_use_wxgf_preview(&a),
-                    fallback_reason: Some(fb),
-                    asset: a,
-                });
-            }
-            if let Some(a) = thumb {
-                out.push(AssetCandidate {
-                    variant: DownloadVariant::Thumbnail,
-                    use_preview: should_use_wxgf_preview(&a),
-                    fallback_reason: Some(DownloadFallbackReason::StandardUnavailable),
-                    asset: a,
-                });
-            }
-            (DownloadVariant::Original, out)
-        }
-        DownloadQuality::Standard => {
-            if let Some(a) = std_a {
-                out.push(AssetCandidate {
-                    variant: DownloadVariant::Standard,
-                    use_preview: should_use_wxgf_preview(&a),
-                    fallback_reason: None,
-                    asset: a,
-                });
-            }
-            if let Some(a) = orig.filter(asset_is_cached) {
-                out.push(AssetCandidate {
-                    variant: DownloadVariant::Original,
-                    use_preview: should_use_wxgf_preview(&a),
-                    fallback_reason: None,
-                    asset: a,
-                });
-            }
-            if let Some(a) = thumb {
-                out.push(AssetCandidate {
-                    variant: DownloadVariant::Thumbnail,
-                    use_preview: should_use_wxgf_preview(&a),
-                    fallback_reason: Some(DownloadFallbackReason::StandardUnavailable),
-                    asset: a,
-                });
-            }
-            (DownloadVariant::Standard, out)
-        }
-    }
-}
-
-fn video_candidates(
-    quality: DownloadQuality,
-    assets: &[MediaAsset],
-) -> (DownloadVariant, Vec<AssetCandidate>) {
-    let orig = find_asset(assets, MediaKind::Video, MediaVariant::Original);
-    let normal = find_asset(assets, MediaKind::Video, MediaVariant::Normal);
-    let mut out = Vec::new();
-    match quality {
-        DownloadQuality::Original => {
-            let fb = fallback_for_missing_original(orig.as_ref());
-            if let Some(a) = orig {
-                out.push(AssetCandidate {
-                    variant: DownloadVariant::Original,
-                    use_preview: false,
-                    fallback_reason: None,
-                    asset: a,
-                });
-            }
-            if let Some(a) = normal {
-                out.push(AssetCandidate {
-                    variant: DownloadVariant::Normal,
-                    use_preview: false,
-                    fallback_reason: Some(fb),
-                    asset: a,
-                });
-            }
-            (DownloadVariant::Original, out)
-        }
-        DownloadQuality::Standard => {
-            if let Some(a) = normal {
-                out.push(AssetCandidate {
-                    variant: DownloadVariant::Normal,
-                    use_preview: false,
-                    fallback_reason: None,
-                    asset: a,
-                });
-            }
-            if let Some(a) = orig.filter(asset_is_cached) {
-                out.push(AssetCandidate {
-                    variant: DownloadVariant::Original,
-                    use_preview: false,
-                    fallback_reason: None,
-                    asset: a,
-                });
-            }
-            (DownloadVariant::Normal, out)
-        }
-    }
-}
-
-fn file_candidates(assets: &[MediaAsset]) -> (DownloadVariant, Vec<AssetCandidate>) {
-    let mut out = Vec::new();
-    if let Some(a) = find_asset(assets, MediaKind::File, MediaVariant::Original) {
-        out.push(AssetCandidate {
-            variant: DownloadVariant::Original,
-            use_preview: false,
-            fallback_reason: None,
-            asset: a,
-        });
-    }
-    (DownloadVariant::Original, out)
-}
-
-fn voice_candidates(assets: &[MediaAsset]) -> (DownloadVariant, Vec<AssetCandidate>) {
-    let mut out = Vec::new();
-    if let Some(a) = find_asset(assets, MediaKind::Voice, MediaVariant::Normal) {
-        out.push(AssetCandidate {
-            variant: DownloadVariant::Normal,
-            use_preview: false,
-            fallback_reason: None,
-            asset: a,
-        });
-    } else if let Some(a) = find_asset(assets, MediaKind::Voice, MediaVariant::Encoded) {
-        out.push(AssetCandidate {
-            variant: DownloadVariant::Encoded,
-            use_preview: false,
-            fallback_reason: None,
-            asset: a,
-        });
-    }
-    (DownloadVariant::Normal, out)
-}
-
-fn sticker_candidates(assets: &[MediaAsset]) -> (DownloadVariant, Vec<AssetCandidate>) {
-    let orig = find_asset(assets, MediaKind::Sticker, MediaVariant::Original);
-    let thumb = find_asset(assets, MediaKind::Sticker, MediaVariant::Thumbnail);
-    let fb = fallback_for_missing_original(orig.as_ref());
-    let mut out = Vec::new();
-    if let Some(a) = orig {
-        out.push(AssetCandidate {
-            variant: DownloadVariant::Original,
-            use_preview: false,
-            fallback_reason: None,
-            asset: a,
-        });
-    }
-    if let Some(a) = thumb {
-        out.push(AssetCandidate {
-            variant: DownloadVariant::Thumbnail,
-            use_preview: false,
-            fallback_reason: Some(fb),
-            asset: a,
-        });
-    }
-    (DownloadVariant::Original, out)
-}
-
-fn fallback_for_missing_original(orig: Option<&MediaAsset>) -> DownloadFallbackReason {
-    match orig {
-        None => DownloadFallbackReason::OriginalNotOffered,
-        Some(a) if a.state == "expired" => DownloadFallbackReason::OriginalExpired,
-        Some(_) => DownloadFallbackReason::OriginalFailed,
-    }
-}
-
-/// Selects the viable candidate sublist and initial state for one media message.
-pub(crate) fn select_viable_candidates(
-    requested: DownloadVariant,
-    chain: Vec<AssetCandidate>,
-    cached_only: bool,
-) -> (Vec<AssetCandidate>, DownloadItemState, Option<String>) {
-    if cached_only {
-        let had_uncached_requested = chain
-            .first()
-            .is_some_and(|c| c.variant == requested && !asset_is_cached(&c.asset));
-        if let Some(mut chosen) = chain.into_iter().find(|c| asset_is_cached(&c.asset)) {
-            if chosen.variant != requested && had_uncached_requested {
-                chosen.fallback_reason = Some(DownloadFallbackReason::OriginalNotCached);
-            }
-            let state = if chosen.fallback_reason.is_some() {
-                DownloadItemState::FallbackReady
-            } else {
-                DownloadItemState::Ready
-            };
-            return (vec![chosen], state, None);
-        }
-        return (
-            Vec::new(),
-            DownloadItemState::Skipped,
-            Some("media_not_cached".into()),
-        );
-    }
-
-    let first_reason = chain.first().and_then(|c| {
-        c.asset.reason.clone().or_else(|| {
-            if c.asset.state == "expired" {
-                Some("media_expired".into())
-            } else if c.asset.state == "unsupported" {
-                Some("unsupported_media".into())
-            } else {
-                None
-            }
-        })
-    });
-
-    let viable: Vec<AssetCandidate> = chain
-        .into_iter()
-        .filter(|c| asset_is_cached(&c.asset) || asset_is_retrievable(&c.asset))
-        .collect();
-
-    if let Some(first) = viable.first() {
-        let state = if asset_is_cached(&first.asset) {
-            if first.fallback_reason.is_some() {
-                DownloadItemState::FallbackReady
-            } else {
-                DownloadItemState::Ready
-            }
-        } else {
-            DownloadItemState::NeedsFetch
-        };
-        (viable, state, None)
-    } else {
-        (
-            Vec::new(),
-            DownloadItemState::Skipped,
-            Some(first_reason.unwrap_or_else(|| "media_unavailable".into())),
-        )
-    }
-}
-
-fn compute_original_upgrade(
-    kind: DownloadItemKind,
-    assets: &[MediaAsset],
-    cached_only: bool,
-) -> (u32, u64, u32) {
-    if !matches!(kind, DownloadItemKind::Image | DownloadItemKind::Video) {
-        return (0, 0, 0);
-    }
-    let (std_req, std_chain) = build_candidate_chain(kind, DownloadQuality::Standard, assets);
-    let (std_viable, std_state, _) = select_viable_candidates(std_req, std_chain, cached_only);
-    let (orig_req, orig_chain) = build_candidate_chain(kind, DownloadQuality::Original, assets);
-    let (orig_viable, orig_state, _) = select_viable_candidates(orig_req, orig_chain, cached_only);
-    if matches!(
-        orig_state,
-        DownloadItemState::Skipped | DownloadItemState::Failed
-    ) {
-        return (0, 0, 0);
-    }
-    let Some(orig_pick) = orig_viable.first() else {
-        return (0, 0, 0);
-    };
-    if orig_pick.variant != DownloadVariant::Original {
-        return (0, 0, 0);
-    }
-    let std_pick = if matches!(
-        std_state,
-        DownloadItemState::Skipped | DownloadItemState::Failed
-    ) {
-        None
-    } else {
-        std_viable.first()
-    };
-    if std_pick.is_some_and(|s| s.asset.id == orig_pick.asset.id) {
-        return (0, 0, 0);
-    }
-    let orig_bytes = asset_byte_estimate(&orig_pick.asset, orig_pick.use_preview);
-    let std_bytes = std_pick.and_then(|s| asset_byte_estimate(&s.asset, s.use_preview));
-    match (orig_bytes, std_bytes) {
-        (Some(o), Some(s)) => (1, o.saturating_sub(s), 0),
-        (Some(o), None) => (1, o, 0),
-        (None, _) => (1, 0, 1),
-    }
-}
-
-/// Validates input, reads selected messages from the profile, and builds a complete `DownloadPlan`.
-pub(crate) fn build_download_plan(
+fn load_and_validate_messages(
     core: &Core,
     account: &str,
+    reader: &wechat_profile::ProfileReader,
+    own: Option<&str>,
     request: &MessageDownloadRequest,
-    allow_media: bool,
-) -> std::result::Result<DownloadPlan, DownloadError> {
-    validate_request(request)?;
-    let reader = core
-        .profile_reader_owned(account)
-        .map_err(|e| DownloadError::Internal(e.to_string()))?;
-    let own = core
-        .profile_username(account)
-        .map_err(|e| DownloadError::Internal(e.to_string()))?;
-
+) -> std::result::Result<LoadedMessages, DownloadError> {
     let mut raw_messages = Vec::with_capacity(request.message_ids.len());
     let mut threads = BTreeSet::new();
     for (req_idx, opaque_id) in request.message_ids.iter().enumerate() {
         let source_id =
             crate::source_message_id(opaque_id).map_err(|_| DownloadError::InvalidRequest)?;
         let msg = reader
-            .message(&source_id, own.as_deref())
+            .message(&source_id, own)
             .map_err(|_| DownloadError::MessageNotFound)?;
         let peer = msg
             .peer
@@ -551,9 +160,33 @@ pub(crate) fn build_download_plan(
         threads.insert(peer);
         raw_messages.push((req_idx, opaque_id.clone(), msg));
     }
-
-    // Chronological order (tie-breaking on request order).
     raw_messages.sort_by_key(|(idx, _, m)| (m.create_time, *idx));
+    Ok((raw_messages, threads))
+}
+
+/// Validates input, reads selected messages from the profile, and builds a complete `DownloadPlan`.
+pub(crate) fn build_download_plan(
+    core: &Core,
+    account: &str,
+    request: &MessageDownloadRequest,
+    allow_media: bool,
+) -> std::result::Result<DownloadPlan, DownloadError> {
+    validate_request(request)?;
+    core.store
+        .account(account)
+        .map_err(|_| DownloadError::AccountNotFound)?;
+    let reader = core
+        .profile_reader_owned(account)
+        .map_err(|e| DownloadError::Internal(e.to_string()))?;
+    let own = core
+        .profile_username(account)
+        .map_err(|e| DownloadError::Internal(e.to_string()))?;
+    let network_suspended = core
+        .media_network_suspended(account)
+        .map_err(|e| DownloadError::Internal(e.to_string()))?;
+
+    let (raw_messages, threads) =
+        load_and_validate_messages(core, account, &reader, own.as_deref(), request)?;
     let profile_msgs: Vec<wechat_profile::Message> =
         raw_messages.iter().map(|(_, _, m)| m.clone()).collect();
     let normalized_values: Vec<serde_json::Value> = core
@@ -601,12 +234,14 @@ pub(crate) fn build_download_plan(
                 let assets = core
                     .media_assets(account, &opaque_id)
                     .map_err(|e| DownloadError::Internal(e.to_string()))?;
-                let (u_cnt, u_add, u_unk) = compute_original_upgrade(kind, &assets, cached_only);
+                let (u_cnt, u_add, u_unk) =
+                    compute_original_upgrade(kind, &assets, cached_only, network_suspended);
                 upgradable_count += u_cnt;
                 additional_bytes = additional_bytes.saturating_add(u_add);
                 upgrade_unknown += u_unk;
                 let (req_var, chain) = build_candidate_chain(kind, quality, &assets);
-                let (viable, state, reason) = select_viable_candidates(req_var, chain, cached_only);
+                let (viable, state, reason) =
+                    select_viable_candidates(req_var, chain, cached_only, network_suspended);
                 (req_var, viable, state, reason, None)
             };
 
@@ -728,393 +363,6 @@ fn format_message_timestamp(create_time: i64, rfc3339: Option<&str>) -> String {
         return dt.format("%Y-%m-%d %H:%M:%S UTC").to_string();
     }
     rfc3339.unwrap_or("unknown-time").to_owned()
-}
-
-fn render_text_message(view: &NormalizedMessageView) -> String {
-    let mut lines = Vec::new();
-    if let Some(quote) = &view.quote {
-        let who = quote.sender_name.as_deref().unwrap_or("Quoted");
-        let excerpt = quote.body.as_deref().unwrap_or("").trim();
-        if !excerpt.is_empty() {
-            lines.push(format!("> {who}: {excerpt}"));
-        }
-    }
-    if let Some(link) = &view.link {
-        let title = link.title.as_deref().unwrap_or("Shared Link").trim();
-        lines.push(format!("[Link] {title}"));
-        if let Some(url) = link.url.as_deref().filter(|u| !u.trim().is_empty()) {
-            lines.push(format!("URL: {}", url.trim()));
-        }
-        if let Some(desc) = link.description.as_deref().filter(|d| !d.trim().is_empty()) {
-            lines.push(desc.trim().to_owned());
-        }
-        return lines.join("\n");
-    }
-    if let Some(loc) = &view.location {
-        let name = loc.name.as_deref().unwrap_or("Location").trim();
-        lines.push(format!("[Location] {name}"));
-        if let Some(addr) = loc.address.as_deref().filter(|a| !a.trim().is_empty()) {
-            lines.push(format!("Address: {}", addr.trim()));
-        }
-        lines.push(format!("Coordinates: {}, {}", loc.latitude, loc.longitude));
-        return lines.join("\n");
-    }
-    if let Some(MessageSummary::ContactCard {
-        nickname,
-        alias,
-        username,
-        organization,
-        ..
-    }) = &view.summary
-    {
-        let name = nickname
-            .as_deref()
-            .filter(|v| !v.trim().is_empty())
-            .or(username.as_deref())
-            .unwrap_or("Contact")
-            .trim();
-        lines.push(format!("[Contact Card] {name}"));
-        if let Some(org) = organization.as_deref().filter(|v| !v.trim().is_empty()) {
-            lines.push(format!("Organization: {}", org.trim()));
-        }
-        if let Some(a) = alias.as_deref().filter(|v| !v.trim().is_empty()) {
-            lines.push(format!("WeChat ID: {}", a.trim()));
-        } else if let Some(u) = username.as_deref().filter(|v| !v.trim().is_empty()) {
-            lines.push(format!("Username: {}", u.trim()));
-        }
-        return lines.join("\n");
-    }
-    let body = view.body.as_deref().unwrap_or("").trim();
-    if !body.is_empty() {
-        lines.push(body.to_owned());
-    } else {
-        lines.push(format!("[Message type {}]", view.message_type));
-    }
-    lines.join("\n")
-}
-
-/// Renders the combined `messages.txt` (or single-file `.txt` content).
-pub(crate) fn render_messages_txt(
-    plan: &DownloadPlan,
-    items: &[MessageDownloadItem],
-    exported_at: &str,
-) -> Vec<u8> {
-    if plan.packaging == DownloadPackaging::SingleFile {
-        if let Some(msg) = plan.messages.first() {
-            let text = msg.text_block.as_deref().unwrap_or("");
-            let out = format!(
-                "[{}] {}:\n{}\n",
-                msg.created_at_label, msg.sender_label, text
-            );
-            return out.into_bytes();
-        }
-    }
-    let mut out = String::new();
-    out.push_str(&format!("Chat: {}\n", plan.chat_label));
-    out.push_str(&format!(
-        "Exported: {} ({} messages)\n\n",
-        exported_at,
-        plan.messages.len()
-    ));
-    for (msg, item) in plan.messages.iter().zip(items.iter()) {
-        out.push_str(&format!(
-            "[{}] {}:\n",
-            msg.created_at_label, msg.sender_label
-        ));
-        if let Some(text) = &msg.text_block {
-            out.push_str(text);
-            out.push('\n');
-        } else {
-            let label = match msg.kind {
-                DownloadItemKind::Image => "Image",
-                DownloadItemKind::Video => "Video",
-                DownloadItemKind::File => "File",
-                DownloadItemKind::Voice => "Voice",
-                DownloadItemKind::Sticker => "Sticker",
-                DownloadItemKind::Text => "Text",
-            };
-            match (&item.archive_path, item.resolved_variant) {
-                (Some(path), Some(variant)) => {
-                    let v = format!("{variant:?}").to_lowercase();
-                    if let Some(fb) = item.fallback_reason {
-                        out.push_str(&format!("[{label} -> {path} ({v}; fallback: {fb:?})]\n"));
-                    } else {
-                        out.push_str(&format!("[{label} -> {path} ({v})]\n"));
-                    }
-                }
-                _ => {
-                    let reason = item.reason.as_deref().unwrap_or("unavailable");
-                    out.push_str(&format!("[{label} -> skipped ({reason})]\n"));
-                }
-            }
-        }
-        out.push('\n');
-    }
-    out.into_bytes()
-}
-
-/// Renders `manifest.json` for a ZIP archive.
-pub(crate) fn render_manifest_json(
-    plan: &DownloadPlan,
-    summary: &MessageDownloadSummary,
-    items: &[MessageDownloadItem],
-    sha256s: &[Option<String>],
-    exported_at: &str,
-) -> Vec<u8> {
-    let manifest = ManifestDocument {
-        version: 1,
-        account_id: &plan.account_id,
-        chat: &plan.chat_label,
-        exported_at,
-        quality: plan.quality,
-        packaging: plan.packaging,
-        summary,
-        items: items
-            .iter()
-            .zip(sha256s.iter())
-            .map(|(item, sha)| ManifestItem {
-                message_id: &item.message_id,
-                kind: item.kind,
-                archive_path: item.archive_path.as_deref(),
-                requested_variant: item.requested_variant,
-                resolved_variant: item.resolved_variant,
-                fallback_reason: item.fallback_reason,
-                state: item.state,
-                byte_length: item.actual_bytes,
-                sha256: sha.as_deref(),
-                reason: item.reason.as_deref(),
-            })
-            .collect(),
-    };
-    serde_json::to_vec_pretty(&manifest).unwrap_or_else(|_| b"{}".to_vec())
-}
-
-fn assign_archive_paths(messages: &mut [PlannedMessage], packaging: DownloadPackaging) {
-    let mut used = BTreeSet::new();
-    used.insert("messages.txt".to_ascii_lowercase());
-    used.insert("manifest.json".to_ascii_lowercase());
-    let media_total = messages
-        .iter()
-        .filter(|m| m.kind != DownloadItemKind::Text)
-        .count();
-    let pad = if media_total >= 100 { 3 } else { 2 };
-    let mut seq = 0usize;
-
-    for msg in messages.iter_mut() {
-        if msg.kind == DownloadItemKind::Text {
-            msg.archive_path = Some(if packaging == DownloadPackaging::SingleFile {
-                let date = chrono::DateTime::from_timestamp(msg.create_time, 0)
-                    .map(|dt| dt.format("%Y-%m-%d").to_string())
-                    .unwrap_or_else(|| "export".into());
-                format!("message-{date}.txt")
-            } else {
-                "messages.txt".into()
-            });
-            continue;
-        }
-        if matches!(
-            msg.initial_state,
-            DownloadItemState::Skipped | DownloadItemState::Failed
-        ) {
-            msg.archive_path = None;
-            continue;
-        }
-        seq += 1;
-        let base = preferred_media_filename(msg);
-        if packaging == DownloadPackaging::SingleFile {
-            msg.archive_path = Some(base);
-            continue;
-        }
-        let prefixed = format!("{seq:0pad$}_{base}");
-        let unique = deduplicate_name(prefixed, &mut used);
-        msg.archive_path = Some(unique);
-    }
-}
-
-pub(crate) fn preferred_media_filename(msg: &PlannedMessage) -> String {
-    let active = msg.candidates.first();
-    let raw = active.and_then(|c| {
-        if c.use_preview {
-            c.asset.preview.as_ref().map(|p| p.filename.as_str())
-        } else {
-            c.asset.filename.as_deref()
-        }
-    });
-    let mime = active.and_then(|c| {
-        if c.use_preview {
-            c.asset.preview.as_ref().map(|p| p.content_type.as_str())
-        } else {
-            c.asset.content_type.as_deref()
-        }
-    });
-    let fallback_stem = match msg.kind {
-        DownloadItemKind::Image => "photo",
-        DownloadItemKind::Video => "video",
-        DownloadItemKind::File => "file",
-        DownloadItemKind::Voice => "voice",
-        DownloadItemKind::Sticker => "sticker",
-        DownloadItemKind::Text => "message",
-    };
-    let default_ext = extension_for_mime(mime, msg.kind);
-    sanitize_filename(raw.unwrap_or(fallback_stem), default_ext)
-}
-
-pub(crate) fn extension_for_mime(mime: Option<&str>, kind: DownloadItemKind) -> &'static str {
-    match mime.unwrap_or("") {
-        "image/jpeg" => "jpg",
-        "image/png" => "png",
-        "image/gif" => "gif",
-        "image/webp" => "webp",
-        "image/x-wxgf" => "wxgf",
-        "video/mp4" => "mp4",
-        "video/quicktime" => "mov",
-        "video/3gpp" => "3gp",
-        "audio/wav" => "wav",
-        "audio/mpeg" => "mp3",
-        "application/pdf" => "pdf",
-        "text/plain" => "txt",
-        _ => match kind {
-            DownloadItemKind::Image => "jpg",
-            DownloadItemKind::Video => "mp4",
-            DownloadItemKind::Voice => "wav",
-            DownloadItemKind::Sticker => "gif",
-            DownloadItemKind::File => "bin",
-            DownloadItemKind::Text => "txt",
-        },
-    }
-}
-
-/// Sanitizes an untrusted WeChat attachment filename into a safe single path component.
-pub(crate) fn sanitize_filename(raw: &str, default_ext: &str) -> String {
-    let leaf = raw.rsplit(['/', '\\']).next().unwrap_or("").trim();
-    let mut cleaned: String = leaf
-        .chars()
-        .map(|ch| {
-            if ch.is_control() || matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
-            {
-                '_'
-            } else {
-                ch
-            }
-        })
-        .collect();
-    cleaned = cleaned.trim_matches(|c| c == '.' || c == ' ').to_owned();
-    if cleaned.is_empty() {
-        cleaned = "file".into();
-    }
-    let (mut stem, mut ext) = match cleaned.rsplit_once('.') {
-        Some((s, e)) if !s.is_empty() && !e.is_empty() && e.len() <= 12 => {
-            (s.to_owned(), e.to_owned())
-        }
-        _ => (cleaned, String::new()),
-    };
-    if ext.is_empty() && !default_ext.is_empty() {
-        ext = default_ext.to_owned();
-    }
-    if is_windows_reserved(&stem) {
-        stem.insert(0, '_');
-    }
-    let max_stem = 110usize.saturating_sub(ext.len());
-    if stem.len() > max_stem {
-        let mut end = max_stem;
-        while end > 0 && !stem.is_char_boundary(end) {
-            end -= 1;
-        }
-        stem.truncate(end);
-    }
-    if stem.is_empty() {
-        stem = "file".into();
-    }
-    if ext.is_empty() {
-        stem
-    } else {
-        format!("{stem}.{ext}")
-    }
-}
-
-fn is_windows_reserved(stem: &str) -> bool {
-    matches!(
-        stem.to_ascii_uppercase().as_str(),
-        "CON"
-            | "PRN"
-            | "AUX"
-            | "NUL"
-            | "COM1"
-            | "COM2"
-            | "COM3"
-            | "COM4"
-            | "COM5"
-            | "COM6"
-            | "COM7"
-            | "COM8"
-            | "COM9"
-            | "LPT1"
-            | "LPT2"
-            | "LPT3"
-            | "LPT4"
-            | "LPT5"
-            | "LPT6"
-            | "LPT7"
-            | "LPT8"
-            | "LPT9"
-    )
-}
-
-fn deduplicate_name(candidate: String, used: &mut BTreeSet<String>) -> String {
-    if used.insert(candidate.to_ascii_lowercase()) {
-        return candidate;
-    }
-    let (stem, ext) = match candidate.rsplit_once('.') {
-        Some((s, e)) => (s.to_owned(), Some(e.to_owned())),
-        None => (candidate, None),
-    };
-    for n in 2..=1000 {
-        let next = match &ext {
-            Some(e) => format!("{stem}_{n}.{e}"),
-            None => format!("{stem}_{n}"),
-        };
-        if used.insert(next.to_ascii_lowercase()) {
-            return next;
-        }
-    }
-    format!("{stem}_{}", uuid::Uuid::new_v4().simple())
-}
-
-fn build_suggested_filename(
-    messages: &[PlannedMessage],
-    packaging: DownloadPackaging,
-    chat_label: &str,
-) -> String {
-    if packaging == DownloadPackaging::SingleFile {
-        if let Some(path) = messages.first().and_then(|m| m.archive_path.clone()) {
-            return path;
-        }
-    }
-    let date = chrono::Utc::now().format("%Y-%m-%d");
-    let slug: String = chat_label
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() {
-                c.to_ascii_lowercase()
-            } else if c.is_whitespace() || c == '-' || c == '_' {
-                '-'
-            } else {
-                '\0'
-            }
-        })
-        .filter(|&c| c != '\0')
-        .collect();
-    let slug = slug
-        .split('-')
-        .filter(|p| !p.is_empty())
-        .collect::<Vec<_>>()
-        .join("-");
-    let slug = if slug.is_empty() {
-        "messages".into()
-    } else {
-        slug.chars().take(40).collect::<String>()
-    };
-    format!("wechat-{slug}-{date}.zip")
 }
 
 /// Converts a `DownloadPlan` into a side-effect-free `MessageDownloadPreview`.
@@ -1279,9 +527,4 @@ pub(crate) fn summarize_items(items: &[MessageDownloadItem]) -> MessageDownloadS
         unknown_size_count: unknown_size,
         fetch_count,
     }
-}
-
-/// Checks whether a failed asset state should be treated as expired/unsupported vs transient.
-pub(crate) fn is_terminal_unavailable_state(state: &str) -> bool {
-    matches!(state, "expired" | "unsupported")
 }

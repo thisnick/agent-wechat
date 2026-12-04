@@ -22,7 +22,9 @@ fn map_download_error(error: DownloadError) -> ApiError {
         DownloadError::InvalidRequest
         | DownloadError::SourceThreadMismatch
         | DownloadError::UnsupportedMessage => StatusCode::BAD_REQUEST,
-        DownloadError::MessageNotFound | DownloadError::NotFound => StatusCode::NOT_FOUND,
+        DownloadError::AccountNotFound
+        | DownloadError::MessageNotFound
+        | DownloadError::NotFound => StatusCode::NOT_FOUND,
         DownloadError::MessageRecalled
         | DownloadError::NotReady
         | DownloadError::AccountDisconnected

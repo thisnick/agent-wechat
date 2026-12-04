@@ -119,6 +119,19 @@ pub enum DownloadFallbackReason {
     StandardUnavailable,
 }
 
+impl DownloadFallbackReason {
+    /// Stable snake_case identifier matching the serialized API enum.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::OriginalNotOffered => "original_not_offered",
+            Self::OriginalExpired => "original_expired",
+            Self::OriginalFailed => "original_failed",
+            Self::OriginalNotCached => "original_not_cached",
+            Self::StandardUnavailable => "standard_unavailable",
+        }
+    }
+}
+
 /// Request to preview or start downloading one or more stored messages.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -303,6 +316,8 @@ pub enum DownloadError {
     MediaScopeRequired,
     /// Request validation failed (empty list, >100 items, duplicate IDs, or invalid ID).
     InvalidRequest,
+    /// The referenced account does not exist.
+    AccountNotFound,
     /// One or more requested message IDs were not found in the account profile.
     MessageNotFound,
     /// A message did not match the requested `sourceThreadId` guard.
@@ -329,6 +344,7 @@ impl DownloadError {
         match self {
             Self::MediaScopeRequired => "forbidden",
             Self::InvalidRequest => "invalid_download_request",
+            Self::AccountNotFound => "account_not_found",
             Self::MessageNotFound => "message_not_found",
             Self::SourceThreadMismatch => "download_source_thread_mismatch",
             Self::MessageRecalled => "message_recalled",
