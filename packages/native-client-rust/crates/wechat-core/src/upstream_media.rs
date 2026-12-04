@@ -13,6 +13,10 @@ use wechat_protocol::{
 
 pub type Progress<'a> = &'a dyn Fn(u64, Option<u64>) -> Result<()>;
 
+/// Most bytes [`MediaTransport::download_first_range`] returns: one 512 KiB
+/// large-file range less its final cipher block.
+const FIRST_RANGE_BYTES: usize = 512 * 1024 - 16;
+
 pub trait MediaTransport {
     fn download(
         &self,
@@ -40,6 +44,19 @@ pub trait MediaTransport {
         let (bytes, receipt) = self.download(descriptor, progress)?.into_parts();
         sink.write_all(&bytes)?;
         Ok(receipt)
+    }
+    /// The decrypted start of a large ordinary file, from one request, with
+    /// the reply's size and checksum fields checked against `descriptor`. A
+    /// transport without a ranged request downloads whole and returns the
+    /// start.
+    fn download_first_range(
+        &self,
+        descriptor: &MediaDescriptor,
+        progress: Progress<'_>,
+    ) -> Result<Vec<u8>> {
+        let (mut bytes, _) = self.download(descriptor, progress)?.into_parts();
+        bytes.truncate(FIRST_RANGE_BYTES);
+        Ok(bytes)
     }
     fn upload(&self, prepared: &PreparedUpload, progress: Progress<'_>) -> Result<UploadedMedia>;
     /// [`Self::upload`] for an upload read from a file. A transport that sends
@@ -186,6 +203,18 @@ impl MediaTransport for NativeMediaTransport {
             &*self.clock,
             progress,
             &mut WriteSink(sink),
+        ))
+    }
+    fn download_first_range(
+        &self,
+        descriptor: &MediaDescriptor,
+        progress: Progress<'_>,
+    ) -> Result<Vec<u8>> {
+        block_on(self.cdn.download_first_range_async(
+            descriptor,
+            &*self.http,
+            &*self.clock,
+            progress,
         ))
     }
     fn upload(&self, prepared: &PreparedUpload, progress: Progress<'_>) -> Result<UploadedMedia> {

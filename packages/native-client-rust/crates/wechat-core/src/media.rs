@@ -119,6 +119,52 @@ fn cdn_transfer<T>(
     }
 }
 
+/// How much of an uploaded file was read back before its message is sent.
+enum Readback {
+    /// Every byte was downloaded; this is its SHA-256.
+    Whole(String),
+    /// Only the first range of a large file was fetched.
+    FirstRange,
+}
+
+/// Check an uploaded ordinary file against its source before the message that
+/// points at it is submitted.
+///
+/// A file below the large-file size is downloaded whole and its SHA-256
+/// compared. A large file (over 25 MiB) is checked from one request instead:
+/// the reply's total size, plaintext size and MD5 must match the upload, and
+/// the decrypted first range must equal the start of `source`, which shows the
+/// object exists under the returned ID and decrypts with the key the message
+/// will carry. The official client sends the message after `complete` without
+/// reading the object back at all; every block was already acknowledged by the
+/// server against its MD5 during upload, so downloading the rest again only
+/// repeated that at the cost of a second full transfer (#894).
+fn read_back_uploaded_file(
+    cdn: &dyn crate::upstream::media::MediaTransport,
+    uploaded: &UploadedMedia,
+    source: &PlainFile,
+    progress: crate::upstream::media::Progress<'_>,
+) -> Result<Readback> {
+    if uploaded.descriptor.quality != MediaQuality::LargeFile {
+        // Readback only needs the digest, so nothing is kept.
+        let downloaded = cdn.download_to(&uploaded.descriptor, progress, &mut std::io::sink())?;
+        ensure!(
+            downloaded.sha256 == uploaded.sha256,
+            "media_integrity_failed"
+        );
+        return Ok(Readback::Whole(downloaded.sha256));
+    }
+    let start = cdn.download_first_range(&uploaded.descriptor, progress)?;
+    let mut expected = vec![0; start.len()];
+    ensure!(
+        !start.is_empty() && start.len() as u64 <= source.byte_length,
+        "media_integrity_failed"
+    );
+    std::io::Read::read_exact(&mut source.open()?, &mut expected)?;
+    ensure!(start == expected, "media_integrity_failed");
+    Ok(Readback::FirstRange)
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "transport", rename_all = "snake_case")]
 enum DownloadPlan {
@@ -4123,7 +4169,6 @@ impl Core {
             // This protected mode branches before every material, reservation
             // and upload path. Authenticate the source before any network I/O.
             let source_md5 = source_file.md5.clone();
-            drop(source_file);
             return self.perform_reused_file_send(
                 account,
                 id,
@@ -4142,17 +4187,13 @@ impl Core {
                     self.save_state(account, state)?;
                     let cdn = self.native_media_transport(conf)?;
                     let fence = self.media_authorization_fence(account)?;
-                    // Readback only needs the digest, so nothing is kept.
-                    let downloaded = cdn_transfer(permit, self, account, || {
-                        crate::upstream::media::MediaTransport::download_to(
-                            &cdn,
-                            &uploaded.descriptor,
-                            &|n, t| self.progress_media(account, id, n, t),
-                            &mut std::io::sink(),
-                        )
+                    let readback = cdn_transfer(permit, self, account, || {
+                        read_back_uploaded_file(&cdn, uploaded, &source_file, &|n, t| {
+                            self.progress_media(account, id, n, t)
+                        })
                     })?;
                     *state = self.resume_media_state(account, id, &fence)?;
-                    Ok(downloaded.sha256)
+                    Ok(readback)
                 },
                 |plan, state| {
                     self.native_request(account, state, async |request| {
@@ -4529,7 +4570,6 @@ impl Core {
             }
             _ => bail!("unsupported_media_send"),
         }
-        drop(source_file);
         self.phase_media(account, id, "readback")?;
         if modern_file {
             let uploaded = plan
@@ -4544,21 +4584,24 @@ impl Core {
             self.save_state(account, &state)?;
         }
         let mut verified = vec![];
+        let mut first_range_only = false;
         if let Some(u) = &plan.uploaded_file {
             let fence = permit
                 .is_some()
                 .then(|| self.media_authorization_fence(account))
                 .transpose()?;
-            // Readback only needs the digest, so nothing is kept.
-            let downloaded = cdn_transfer(permit.as_deref_mut(), self, account, || {
-                cdn.download_to(&u.descriptor, &callback, &mut std::io::sink())
+            let readback = cdn_transfer(permit.as_deref_mut(), self, account, || {
+                read_back_uploaded_file(&*cdn, u, &source_file, &callback)
             })?;
             if let Some(fence) = fence {
                 state = self.resume_media_state(account, id, &fence)?;
             }
-            ensure!(downloaded.sha256 == u.sha256, "media_integrity_failed");
-            verified.push(downloaded.sha256);
+            match readback {
+                Readback::Whole(sha256) => verified.push(sha256),
+                Readback::FirstRange => first_range_only = true,
+            }
         }
+        drop(source_file);
         if let Some(receipt) = &plan.uploaded_image {
             for variant in receipt.variants_for_verification() {
                 let downloaded = cdn.download(&variant.descriptor, &callback)?;
@@ -4600,6 +4643,9 @@ impl Core {
         let mut row = self.store.media_job(account, id)?;
         row.data["result"]["uploadReadbackVerified"] = true.into();
         row.data["result"]["verifiedSha256"] = verified.into();
+        if first_range_only {
+            row.data["result"]["uploadReadbackScope"] = "first_range".into();
+        }
         self.store.save_media_job(account, &row)?;
         self.phase_media(account, id, "submitting")?;
         let body = match plan.request.kind {
@@ -4646,7 +4692,7 @@ impl Core {
         id: &str,
         plan: &SendPlan,
         source: (&OwnedMediaSource, &str),
-        readback: impl FnOnce(&UploadedMedia, &mut wechat_protocol::AccountState) -> Result<String>,
+        readback: impl FnOnce(&UploadedMedia, &mut wechat_protocol::AccountState) -> Result<Readback>,
         submit: impl FnOnce(
             &SendPlan,
             &mut wechat_protocol::AccountState,
@@ -4669,13 +4715,21 @@ impl Core {
         let mut state = self.resume_media_state(account, id, &mode.authorization)?;
         let uploaded = plan.uploaded_file.as_ref().unwrap();
         let verified = readback(uploaded, &mut state)?;
-        ensure!(verified == uploaded.sha256, "media_integrity_failed");
+        if let Readback::Whole(sha256) = &verified {
+            ensure!(*sha256 == uploaded.sha256, "media_integrity_failed");
+        }
         // Re-read current accepted cookies and check cancellation/logout before
         // crossing the journalled first business-submission boundary.
         state = self.resume_media_state(account, id, &mode.authorization)?;
         let mut row = self.store.media_job(account, id)?;
         row.data["result"]["uploadReadbackVerified"] = true.into();
-        row.data["result"]["verifiedSha256"] = json!([verified]);
+        match verified {
+            Readback::Whole(sha256) => row.data["result"]["verifiedSha256"] = json!([sha256]),
+            Readback::FirstRange => {
+                row.data["result"]["verifiedSha256"] = json!([]);
+                row.data["result"]["uploadReadbackScope"] = "first_range".into();
+            }
+        }
         self.store.save_media_job(account, &row)?;
         self.phase_media(account, id, "submitting")?;
         match submit(plan, &mut state) {
@@ -6181,7 +6235,7 @@ mod tests {
                 (&source, &md5),
                 |_, _| {
                     readbacks.set(readbacks.get() + 1);
-                    Ok(source.sha256.clone())
+                    Ok(Readback::Whole(source.sha256.clone()))
                 },
                 |_, _| {
                     submissions.set(submissions.get() + 1);
@@ -6224,7 +6278,7 @@ mod tests {
                         ));
                     }
                     if case == "checksum" {
-                        return Ok("f".repeat(64));
+                        return Ok(Readback::Whole("f".repeat(64)));
                     }
                     if case == "cookie" {
                         let mut state = core.account_state("one").unwrap();
@@ -6239,7 +6293,7 @@ mod tests {
                         state.request_key[0] ^= 1;
                         core.save_state("one", &state).unwrap();
                     }
-                    Ok(uploaded.sha256.clone())
+                    Ok(Readback::Whole(uploaded.sha256.clone()))
                 },
                 |submitted, state| {
                     if case == "cookie" {
@@ -6334,6 +6388,108 @@ mod tests {
             width: None,
             height: None,
         }
+    }
+    #[test]
+    fn large_file_readback_checks_the_first_range_and_smaller_files_whole() {
+        use crate::upstream::media::{MediaTransport, Progress};
+        use std::cell::Cell;
+        struct Cdn {
+            stored: Vec<u8>,
+            whole: Cell<u32>,
+            ranges: Cell<u32>,
+        }
+        impl MediaTransport for Cdn {
+            fn download(
+                &self,
+                descriptor: &MediaDescriptor,
+                _: Progress<'_>,
+            ) -> Result<wechat_protocol::media::DownloadedMedia> {
+                self.whole.set(self.whole.get() + 1);
+                Ok(wechat_protocol::media::DownloadedMedia {
+                    md5: "0".repeat(32),
+                    sha256: digest(&self.stored),
+                    bytes: self.stored.clone(),
+                    requested_quality: descriptor.quality,
+                    substituted_filetype: None,
+                    picture_format: None,
+                    advertised_size_matches: Some(true),
+                })
+            }
+            fn download_first_range(
+                &self,
+                _: &MediaDescriptor,
+                _: Progress<'_>,
+            ) -> Result<Vec<u8>> {
+                self.ranges.set(self.ranges.get() + 1);
+                Ok(self.stored[..self.stored.len().min(512 * 1024 - 16)].to_vec())
+            }
+            fn upload(
+                &self,
+                _: &wechat_protocol::media::PreparedUpload,
+                _: Progress<'_>,
+            ) -> Result<UploadedMedia> {
+                bail!("unused")
+            }
+            fn upload_image(
+                &self,
+                _: &PreparedImageUpload,
+                _: Progress<'_>,
+            ) -> Result<wechat_protocol::media::UploadedImage> {
+                bail!("unused")
+            }
+            fn upload_video(
+                &self,
+                _: &PreparedVideoUpload,
+                _: Progress<'_>,
+            ) -> Result<wechat_protocol::media::UploadedVideo> {
+                bail!("unused")
+            }
+        }
+        let bytes: Vec<u8> = (0..600 * 1024).map(|i| (i % 251) as u8).collect();
+        let source = PlainFile::write_with("wechat-readback-test-", |out| {
+            out.write_all(&bytes)?;
+            Ok(())
+        })
+        .unwrap();
+        let cdn = |stored: &[u8]| Cdn {
+            stored: stored.to_vec(),
+            whole: Cell::new(0),
+            ranges: Cell::new(0),
+        };
+        let mut large = completed_test_upload();
+        large.descriptor.quality = MediaQuality::LargeFile;
+        large.sha256 = digest(&bytes);
+
+        // A large file takes one ranged request and no whole download.
+        let stored = cdn(&bytes);
+        assert!(matches!(
+            read_back_uploaded_file(&stored, &large, &source, &|_, _| Ok(())).unwrap(),
+            Readback::FirstRange
+        ));
+        assert_eq!((stored.whole.get(), stored.ranges.get()), (0, 1));
+
+        // An object whose start differs from the source is refused, as is an
+        // empty reply.
+        let mut changed = bytes.clone();
+        changed[1000] ^= 1;
+        for wrong in [changed.as_slice(), &[]] {
+            let error = read_back_uploaded_file(&cdn(wrong), &large, &source, &|_, _| Ok(()))
+                .err()
+                .unwrap();
+            assert_eq!(error.to_string(), "media_integrity_failed");
+        }
+
+        // A file below the large-file size is still downloaded whole.
+        let mut small = large.clone();
+        small.descriptor.quality = MediaQuality::File;
+        let stored = cdn(&bytes);
+        assert!(matches!(
+            read_back_uploaded_file(&stored, &small, &source, &|_, _| Ok(())).unwrap(),
+            Readback::Whole(sha256) if sha256 == digest(&bytes)
+        ));
+        assert_eq!((stored.whole.get(), stored.ranges.get()), (1, 0));
+        let stored = cdn(&changed);
+        assert!(read_back_uploaded_file(&stored, &small, &source, &|_, _| Ok(())).is_err());
     }
     #[tokio::test]
     async fn paused_file_cdn_allows_account_work_but_preserves_receipts_across_late_fences() {

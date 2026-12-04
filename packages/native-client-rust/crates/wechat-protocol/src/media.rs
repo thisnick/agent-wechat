@@ -1263,6 +1263,45 @@ impl CdnClient {
         )
         .await
     }
+    /// Asynchronously fetch only the first range of a large ordinary file
+    /// ([`MediaQuality::LargeFile`]) and return its decrypted bytes, so a
+    /// caller can confirm an uploaded object without downloading all of it.
+    ///
+    /// The request is the first request of a whole download. The reply gets
+    /// the same checks: its total size, plaintext size and MD5 fields must
+    /// match `descriptor`. The returned bytes are the start of the object
+    /// (up to 512 KiB, less the final cipher block); the caller compares them
+    /// with its own copy. Bytes after the first range are not read, so this
+    /// does not replace a whole download where every byte must be checked.
+    pub async fn download_first_range_async(
+        &self,
+        descriptor: &MediaDescriptor,
+        http: &dyn HttpTransport,
+        clock: &dyn Clock,
+        mut progress: impl FnMut(u64, Option<u64>) -> Result<()>,
+    ) -> Result<Vec<u8>> {
+        ensure!(
+            descriptor.quality == MediaQuality::LargeFile,
+            "First-range check needs a large-file descriptor"
+        );
+        let now_unix_secs = if descriptor.expires_at.is_some() {
+            Some(u64::from(clock.unix_time_secs()?))
+        } else {
+            None
+        };
+        let mut state = DownloadState::new(descriptor, DownloadRoute::Standard, now_unix_secs)?;
+        let mut session = self.async_session(http, clock);
+        let (position, total) = state.progress_snapshot();
+        progress(position, total)?;
+        let (path, fields) = state.build_request(&self.config, 1);
+        let reply = session
+            .post(path, &fields, || progress(position, total))
+            .await?;
+        let (count, _) = state.accept_reply_plaintext(1, &reply)?;
+        let (position, total) = state.progress_snapshot();
+        progress(position, total)?;
+        Ok(state.plain[..count].to_vec())
+    }
     /// Asynchronously download a storage object, as the official client does
     /// for sticker pack archives: `POST /downloadstorage` with the storage
     /// request fields
@@ -5770,6 +5809,100 @@ mod tests {
             2,
             "2000ms backoff under 1000ms clamped timers must finish in 2 sleeps, not 20"
         );
+    }
+
+    #[tokio::test]
+    async fn first_range_check_sends_one_request_and_checks_the_reply() {
+        struct FirstRangeHttp {
+            descriptor: MediaDescriptor,
+            ciphertext: Vec<u8>,
+            requests: AtomicUsize,
+            wrong_raw_size: bool,
+        }
+        impl HttpTransport for FirstRangeHttp {
+            fn send<'a>(
+                &'a self,
+                request: HttpRequest,
+            ) -> crate::transport::TransportFuture<'a, Result<crate::transport::HttpResponse>>
+            {
+                Box::pin(async move {
+                    self.requests.fetch_add(1, Ordering::AcqRel);
+                    assert_eq!(request.url.path(), "/downloadbig");
+                    let fields = unpack_cdn(&request.body)?;
+                    assert_eq!(integer(&fields, "seq")?, 1);
+                    assert_eq!(integer(&fields, "rangestart")?, 0);
+                    assert_eq!(integer(&fields, "rangeend")?, 512 * 1024 - 1);
+                    let mut reply = download_reply(&fields, &self.descriptor, &self.ciphertext);
+                    if self.wrong_raw_size {
+                        put(&mut reply, "rawfilesize", 1);
+                    }
+                    Ok(crate::transport::HttpResponse {
+                        status: 200,
+                        headers: vec![],
+                        body: pack_cdn(&reply)?,
+                    })
+                })
+            }
+        }
+
+        let len = 512 * 1024 * 3 + 200;
+        let raw: Vec<u8> = (0..len).map(|i| ((i * 17) ^ (i >> 11)) as u8).collect();
+        let key = vec![0x42; 16];
+        let ciphertext = ecb_encrypt(&raw, &key).unwrap();
+        let descriptor = MediaDescriptor {
+            file_id: "synthetic-first-range".into(),
+            aes_key: key,
+            quality: MediaQuality::LargeFile,
+            expected_bytes: Some(raw.len() as u64),
+            expected_md5: Some(hex::encode(md5(&raw))),
+            strict_size: true,
+            expires_at: None,
+        };
+        let cdn = client();
+        let clock = RecordingClock::new(1_700_000_000);
+        let http = |wrong_raw_size| FirstRangeHttp {
+            descriptor: descriptor.clone(),
+            ciphertext: ciphertext.clone(),
+            requests: AtomicUsize::new(0),
+            wrong_raw_size,
+        };
+
+        let good = http(false);
+        let prefix = cdn
+            .download_first_range_async(&descriptor, &good, &clock, |_, _| Ok(()))
+            .await
+            .unwrap();
+        assert_eq!(good.requests.load(Ordering::Acquire), 1);
+        assert_eq!(prefix.len(), 512 * 1024 - 16);
+        assert_eq!(prefix, raw[..prefix.len()]);
+
+        // A different key still decrypts without an error, so the caller's
+        // comparison with its own bytes is what catches it.
+        let mut other_key = descriptor.clone();
+        other_key.aes_key = vec![0x43; 16];
+        let wrong = cdn
+            .download_first_range_async(&other_key, &http(false), &clock, |_, _| Ok(()))
+            .await
+            .unwrap();
+        assert_ne!(wrong, raw[..wrong.len()]);
+
+        // The reply's size fields are checked against the descriptor.
+        let mismatched = http(true);
+        assert!(cdn
+            .download_first_range_async(&descriptor, &mismatched, &clock, |_, _| Ok(()))
+            .await
+            .is_err());
+        assert_eq!(mismatched.requests.load(Ordering::Acquire), 1);
+
+        // Only large-file descriptors are accepted, before any request.
+        let mut small = descriptor.clone();
+        small.quality = MediaQuality::File;
+        let unused = http(false);
+        assert!(cdn
+            .download_first_range_async(&small, &unused, &clock, |_, _| Ok(()))
+            .await
+            .is_err());
+        assert_eq!(unused.requests.load(Ordering::Acquire), 0);
     }
 
     #[tokio::test]
