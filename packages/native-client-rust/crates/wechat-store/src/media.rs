@@ -464,7 +464,7 @@ impl Store {
     ) -> Result<Vec<String>> {
         anyhow::ensure!(
             !prefix.is_empty() && (1..=1000).contains(&limit),
-            "invalid_limit"
+            codes::INVALID_LIMIT
         );
         self.control(account, |db| {
             let mut q = db.prepare(
@@ -493,14 +493,14 @@ impl Store {
             let tx = db.transaction()?;
             if kind == "send" {
                 let inhibited:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM runtime WHERE key='logged-out')",[],|r|r.get(0))?;
-                if inhibited {bail!("auth_required");}
+                if inhibited {bail!(codes::AUTH_REQUIRED);}
                 let key = key.strip_prefix("send:").ok_or_else(||anyhow::anyhow!("invalid media idempotency namespace"))?;
                 let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM outbox WHERE idempotency_key=?1)",[key],|r|r.get(0))?;
-                if exists {bail!("idempotency_conflict");}
+                if exists {bail!(codes::IDEMPOTENCY_CONFLICT);}
             }
             let existing:Option<(String,String)> = tx.query_row("SELECT id,request_hash FROM media_jobs WHERE idempotency_key=?1",[key],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
             if let Some((id,old))=existing {
-                if old!=hash { bail!("idempotency_conflict"); }
+                if old!=hash { bail!(codes::IDEMPOTENCY_CONFLICT); }
                 return Ok((read_job(&tx,&id)?,false));
             }
             crate::retention::ensure_key_live(&tx, crate::retention::MEDIA_KEY, key)?;
@@ -577,7 +577,7 @@ impl Store {
             existing
                 .map(|(id, old)| {
                     if old != hash {
-                        bail!("idempotency_conflict");
+                        bail!(codes::IDEMPOTENCY_CONFLICT);
                     }
                     read_job(db, &id)
                 })
@@ -608,15 +608,15 @@ impl Store {
         account: &str,
         limit: usize,
     ) -> Result<Vec<(String, String)>> {
-        anyhow::ensure!((1..=101).contains(&limit), "invalid_limit");
+        anyhow::ensure!((1..=101).contains(&limit), codes::INVALID_LIMIT);
         self.control(account,|db|{
             let cursor:Option<Vec<u8>>=db.query_row("SELECT value FROM runtime WHERE key='media-writeback-cursor'",[],|r|r.get(0)).optional()?;
             let (family,id): (String,String)=match cursor {
                 Some(bytes)=>serde_json::from_slice(&bytes)?,
                 None=>(String::new(),String::new()),
             };
-            anyhow::ensure!(family.is_empty() || matches!(family.as_str(),"asset"|"job"),"invalid_media_repair_cursor");
-            anyhow::ensure!(id.len()<=255 && !id.chars().any(char::is_control),"invalid_media_repair_cursor");
+            anyhow::ensure!(family.is_empty() || matches!(family.as_str(),"asset"|"job"),codes::INVALID_MEDIA_REPAIR_CURSOR);
+            anyhow::ensure!(id.len()<=255 && !id.chars().any(char::is_control),codes::INVALID_MEDIA_REPAIR_CURSOR);
             let mut q=db.prepare("SELECT family,id FROM (SELECT 'asset' AS family,id FROM media_assets WHERE kind IN ('image','file','video','voice') AND json_extract(metadata_json,'$.state')='available' AND coalesce(json_extract(metadata_json,'$.officialWriteback'),'') NOT IN ('complete','not_applicable') UNION ALL SELECT 'job' AS family,id FROM media_jobs WHERE kind IN ('sticker_saved','sticker_pack','sticker_send','sticker_acquire') AND length(payload)>0 AND json_extract(data_json,'$.serverAcceptance')='accepted' AND coalesce(json_extract(data_json,'$.profileWriteback'),'')!='complete' AND NOT (kind='sticker_acquire' AND state='available' AND json_extract(data_json,'$.profileWriteback')='not_applicable') UNION ALL SELECT 'job' AS family,id FROM media_jobs j WHERE j.kind='send' AND (j.state='accepted' OR json_extract(j.data_json,'$.serverMessageId') IS NOT NULL OR EXISTS(SELECT 1 FROM json_each(j.data_json,'$.result.chunks') c WHERE json_extract(c.value,'$.state')='accepted')) AND coalesce(json_extract(j.data_json,'$.result.officialMediaWriteback'),'') NOT IN ('complete','not_applicable')) ORDER BY CASE WHEN family>?2 OR (family=?2 AND id>?3) THEN 0 ELSE 1 END,family,id LIMIT ?1")?;
             let rows=q.query_map(params![limit,family,id],|r|Ok((r.get(0)?,r.get(1)?)))?;
             Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -637,7 +637,7 @@ impl Store {
                 && !id.is_empty()
                 && id.len() <= 255
                 && !id.chars().any(char::is_control),
-            "invalid_media_repair_cursor"
+            codes::INVALID_MEDIA_REPAIR_CURSOR
         );
         let bytes = serde_json::to_vec(&(family, id))?;
         self.control(account,|db|{
@@ -688,7 +688,7 @@ impl Store {
     pub fn retry_media_job(&self, account: &str, id: &str) -> Result<MediaJobRecord> {
         self.control(account,|db|{
             let tx=db.transaction()?;let row=read_job(&tx,id)?;
-            if !row.retryable || !matches!(row.state.as_str(),"failed"|"cancelled") || row.attempts>=3 || matches!(row.phase.as_str(),"reserving"|"uploading"|"submitting"|"rejected") {bail!("media_job_not_retryable");}
+            if !row.retryable || !matches!(row.state.as_str(),"failed"|"cancelled") || row.attempts>=3 || matches!(row.phase.as_str(),"reserving"|"uploading"|"submitting"|"rejected") {bail!(codes::MEDIA_JOB_NOT_RETRYABLE);}
             let queued:u32=tx.query_row("SELECT count(*) FROM media_jobs WHERE state IN ('queued','running')",[],|r|r.get(0))?;
             if queued>=100 {return Err(crate::MediaQueueFullError.into());}
             tx.execute("UPDATE media_jobs SET state='queued',cancel_requested=0,error_code=NULL,retryable=0,updated_at=?2 WHERE id=?1",params![id,chrono::Utc::now().to_rfc3339()])?;
@@ -714,19 +714,19 @@ impl Store {
                 || old.state!=expected.state || old.phase!=expected.phase || old.attempts!=expected.attempts
                 || old.error_code!=expected.error_code || old.payload!=expected.payload || old.data!=expected.data
                 || old.updated_at!=expected.updated_at {
-                bail!("completed_upload_retry_not_admitted");
+                bail!(codes::COMPLETED_UPLOAD_RETRY_NOT_ADMITTED);
             }
             let hash:String=tx.query_row("SELECT request_hash FROM media_jobs WHERE id=?1",[&old.id],|r|r.get(0))?;
-            if hash!=retry.request_hash {bail!("completed_upload_retry_not_admitted");}
+            if hash!=retry.request_hash {bail!(codes::COMPLETED_UPLOAD_RETRY_NOT_ADMITTED);}
             let source:(String,u64,String)=tx.query_row("SELECT name,byte_length,sha256 FROM media_sources WHERE id=?1",[&retry.source.id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
-            if source.0!=retry.source.name || source.1!=retry.source.byte_length || source.2!=retry.source.sha256 {bail!("completed_upload_retry_not_admitted");}
+            if source.0!=retry.source.name || source.1!=retry.source.byte_length || source.2!=retry.source.sha256 {bail!(codes::COMPLETED_UPLOAD_RETRY_NOT_ADMITTED);}
             let value=|key:&str|->Result<Option<Vec<u8>>>{Ok(tx.query_row("SELECT value FROM runtime WHERE key=?1",[key],|r|r.get(0)).optional()?)};
             let accepted=format!("{:x}",Sha256::digest(retry.expected_authorization));
             if value("logged-out")?.is_some() || value("logout-epoch")?.as_deref()!=retry.expected_logout_epoch
                 || value("account-state")?.as_deref()!=Some(retry.expected_authorization)
                 || value("saved-login-accepted-state-generation")?.as_deref()!=Some(accepted.as_bytes())
                 || value("desired")?.as_deref()!=Some(b"connected")
-                || value("validated-generation")?.as_deref()!=Some(retry.ownership_generation.as_bytes()) {bail!("authorization_generation_changed");}
+                || value("validated-generation")?.as_deref()!=Some(retry.ownership_generation.as_bytes()) {bail!(codes::AUTHORIZATION_GENERATION_CHANGED);}
             let queued:u32=tx.query_row("SELECT count(*) FROM media_jobs WHERE state IN ('queued','running')",[],|r|r.get(0))?;
             if queued>=100 {return Err(crate::MediaQueueFullError.into());}
             let mut data=old.data.clone();
@@ -1009,7 +1009,7 @@ impl Store {
                     |r| r.get(0),
                 )?;
                 if !cached {
-                    bail!("media_bytes_missing");
+                    bail!(codes::MEDIA_BYTES_MISSING);
                 }
             }
             let now = chrono::Utc::now().to_rfc3339();
@@ -1060,7 +1060,7 @@ impl Store {
         account: &str,
         limit: usize,
     ) -> Result<Vec<(String, String)>> {
-        anyhow::ensure!((1..=1000).contains(&limit), "invalid_limit");
+        anyhow::ensure!((1..=1000).contains(&limit), codes::INVALID_LIMIT);
         self.control(account, |db| {
             let mut q = db.prepare(
                 "SELECT family,id FROM (SELECT 'asset' AS family,id FROM media_assets WHERE payload IS NOT NULL UNION ALL SELECT 'source' AS family,id FROM media_sources WHERE payload_file IS NULL) ORDER BY family,id LIMIT ?1",
@@ -1156,7 +1156,7 @@ impl Store {
             let needed =
                 u64::try_from(pages.saturating_mul(size).saturating_mul(2)).unwrap_or(u64::MAX);
             if fs2::available_space(&directory)? < needed {
-                bail!("control_compaction_needs_space");
+                bail!(codes::CONTROL_COMPACTION_NEEDS_SPACE);
             }
             db.execute_batch("PRAGMA auto_vacuum=INCREMENTAL;VACUUM;")?;
             checkpoint(db)?;
@@ -1172,7 +1172,7 @@ impl Store {
         account: &str,
         settled_seconds: i64,
     ) -> Result<Vec<(String, bool)>> {
-        anyhow::ensure!(settled_seconds >= 0, "invalid_limit");
+        anyhow::ensure!(settled_seconds >= 0, codes::INVALID_LIMIT);
         let before = (chrono::Utc::now() - chrono::Duration::seconds(settled_seconds)).to_rfc3339();
         self.control(account, |db| {
             let mut q = db.prepare(
@@ -1190,7 +1190,7 @@ impl Store {
         account: &str,
         settled_seconds: i64,
     ) -> Result<Vec<(String, bool)>> {
-        anyhow::ensure!(settled_seconds >= 0, "invalid_limit");
+        anyhow::ensure!(settled_seconds >= 0, codes::INVALID_LIMIT);
         let before = (chrono::Utc::now() - chrono::Duration::seconds(settled_seconds)).to_rfc3339();
         self.control(account, |db| {
             let mut query = db.prepare("SELECT json_extract(data_json,'$.sourceId'), (retryable=0 AND updated_at<=?1 AND (((state IN ('failed','cancelled','unsupported','expired') OR (state='available' AND (kind='sticker_prepare' OR json_extract(data_json,'$.profileWriteback')='complete'))) AND (coalesce(json_extract(data_json,'$.serverAcceptance'),'')!='accepted' OR coalesce(json_extract(data_json,'$.profileWriteback'),'')='complete')) OR (state='needs_review' AND coalesce(error_code,'')='review_expired'))) FROM media_jobs WHERE kind IN ('sticker_prepare','sticker_send') AND json_type(data_json,'$.sourceId')='text'")?;
@@ -1207,7 +1207,7 @@ impl Store {
         now: i64,
         limit: u32,
     ) -> Result<usize> {
-        anyhow::ensure!((1..=1000).contains(&limit), "invalid_limit");
+        anyhow::ensure!((1..=1000).contains(&limit), codes::INVALID_LIMIT);
         let files = self.media_directory(account)?;
         self.control(account, |db| {
             let tx = db.transaction()?;

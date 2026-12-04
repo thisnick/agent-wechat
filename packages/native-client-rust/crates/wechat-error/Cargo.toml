@@ -1,0 +1,13 @@
+[package]
+name = "wechat-error"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "The error codes the native daemon's crates raise and its API reports"
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true

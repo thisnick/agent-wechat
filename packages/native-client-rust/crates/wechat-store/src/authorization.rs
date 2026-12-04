@@ -1,6 +1,7 @@
 //! Authorization installation and logout fencing share the sidecar transaction.
 use super::*;
 use rusqlite::OptionalExtension;
+use wechat_error::codes;
 
 impl Store {
     pub fn mark_validated_if_active(&self, account: &str, generation: &str) -> Result<()> {
@@ -27,7 +28,7 @@ impl Store {
             };
             let (id, hash): (String, String) = serde_json::from_slice(&value)?;
             if hash != request_hash {
-                bail!("idempotency_conflict");
+                bail!(codes::IDEMPOTENCY_CONFLICT);
             }
             Ok(Some(id))
         })?;
@@ -111,7 +112,7 @@ impl Store {
                 })
                 .optional()?;
             if current.as_deref() != desired || !saved_login_generation(&tx, expected, epoch)? {
-                bail!("push_session_superseded");
+                bail!(codes::PUSH_SESSION_SUPERSEDED);
             }
             tx.execute(
                 "UPDATE runtime SET value=?1 WHERE key='account-state'",
@@ -126,7 +127,7 @@ impl Store {
         self.control(account, |db| {
             let tx = db.transaction()?;
             let fenced: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM runtime WHERE key='logged-out')", [], |r| r.get(0))?;
-            if fenced { bail!("auth_required"); }
+            if fenced { bail!(codes::AUTH_REQUIRED); }
             tx.execute("INSERT INTO runtime VALUES('account-state',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value", [encrypted])?;
             if accepted { accepted_projection_needed(&tx, encrypted)?; }
             tx.commit()?;
@@ -187,7 +188,7 @@ impl Store {
         }
         self.control(account,|db|{
             let tx=db.transaction()?;
-            if !saved_login_generation(&tx,expected_state_cipher,epoch)? {bail!("authorization_generation_changed");}
+            if !saved_login_generation(&tx,expected_state_cipher,epoch)? {bail!(codes::AUTHORIZATION_GENERATION_CHANGED);}
             let existing:Option<Vec<u8>>=tx.query_row("SELECT value FROM runtime WHERE key='saved-login-publication'",[],|r|r.get(0)).optional()?;
             let prior:Option<Vec<u8>>=tx.query_row("SELECT value FROM runtime WHERE key='saved-login-projected-generation'",[],|r|r.get(0)).optional()?;
             if existing.as_deref()!=expected_journal || (expected_journal.is_none()&&prior.as_deref()!=Some(credential_generation.as_bytes())) {bail!("saved login publication generation changed");}
@@ -231,10 +232,10 @@ impl Store {
         self.control(account, |db| {
             let tx = db.transaction()?;
             let epoch: Option<Vec<u8>> = tx.query_row("SELECT value FROM runtime WHERE key='logout-epoch'", [], |r| r.get(0)).optional()?;
-            if epoch.as_deref() != expected_logout_epoch { bail!("authorization_generation_changed"); }
+            if epoch.as_deref() != expected_logout_epoch { bail!(codes::AUTHORIZATION_GENERATION_CHANGED); }
             if let Some(id)=operation {
                 let state:String=tx.query_row("SELECT state FROM operations WHERE id=?1",[id],|r|r.get(0))?;
-                if matches!(state.as_str(),"cancelled"|"expired"|"failed"|"rejected"){bail!("authorization_generation_changed");}
+                if matches!(state.as_str(),"cancelled"|"expired"|"failed"|"rejected"){bail!(codes::AUTHORIZATION_GENERATION_CHANGED);}
             }
             for (key, value) in [("account-state", encrypted), ("validated-generation", ownership_generation.as_bytes()), ("desired", b"connected".as_slice())] {
                 tx.execute("INSERT INTO runtime VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![key, value])?;

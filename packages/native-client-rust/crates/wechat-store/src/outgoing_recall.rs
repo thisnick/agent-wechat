@@ -1,6 +1,7 @@
 //! Durable one-attempt claims are indexed by actual account/thread/server ID.
 use super::*;
 use rusqlite::OptionalExtension;
+use wechat_error::codes;
 
 pub struct StoredMessageRecall {
     pub operation: Operation,
@@ -13,7 +14,7 @@ fn read(db: &Connection, account: &str, id: &str) -> Result<StoredMessageRecall>
         "SELECT o.kind,o.state,o.result_json,o.created_at,o.updated_at,r.phase,r.encrypted_request FROM operations o JOIN outgoing_recalls r ON r.operation_id=o.id WHERE o.id=?1",[id],
         |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?)))?;
     if kind != "message_recall" {
-        bail!("recall_operation_identity_conflict");
+        bail!(codes::RECALL_OPERATION_IDENTITY_CONFLICT);
     }
     Ok(StoredMessageRecall {
         operation: Operation {
@@ -118,7 +119,7 @@ impl Store {
         request_hash: &str,
     ) -> Result<Option<StoredMessageRecall>> {
         if key.is_empty() || key.len() > 200 || !valid_hash(request_hash) {
-            bail!("invalid_recall_request");
+            bail!(codes::INVALID_RECALL_REQUEST);
         }
         self.control(account, |db| {
             let row: Option<(String, String)> = db
@@ -133,7 +134,7 @@ impl Store {
                 return Ok(None);
             };
             if hash != request_hash {
-                bail!("idempotency_conflict");
+                bail!(codes::IDEMPOTENCY_CONFLICT);
             }
             Ok(Some(read(db, account, &id)?))
         })
@@ -157,12 +158,12 @@ impl Store {
             || encrypted.is_empty()
             || encrypted.len() > 64 * 1024
         {
-            bail!("invalid_recall_request");
+            bail!(codes::INVALID_RECALL_REQUEST);
         }
         self.control(&op.account_id,|db|{
             let tx=db.transaction()?;
             let prior_key:Option<(String,String)>=tx.query_row("SELECT operation_id,request_hash FROM recall_keys WHERE key_hash=?1",[digest(key)],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
-            if let Some((id,hash))=prior_key {if hash!=request_hash {bail!("idempotency_conflict");}return Ok((read(&tx,&op.account_id,&id)?,false));}
+            if let Some((id,hash))=prior_key {if hash!=request_hash {bail!(codes::IDEMPOTENCY_CONFLICT);}return Ok((read(&tx,&op.account_id,&id)?,false));}
             crate::retention::ensure_key_live(&tx, crate::retention::RECALL_KEY, &digest(key))?;
             let prior:Option<String>=tx.query_row("SELECT operation_id FROM outgoing_recalls WHERE target_key=?1 OR source_key=?2",params![target_key,source_key],|r|r.get(0)).optional()?;
             let (id,created)=if let Some(id)=prior {(id,false)} else {
@@ -186,7 +187,7 @@ impl Store {
     ) -> Result<Option<StoredMessageRecall>> {
         if key.is_empty() || key.len() > 200 || !valid_hash(request_hash) || !valid_hash(source_key)
         {
-            bail!("invalid_recall_request");
+            bail!(codes::INVALID_RECALL_REQUEST);
         }
         self.control(account, |db| {
             let tx = db.transaction()?;
@@ -199,7 +200,7 @@ impl Store {
                 .optional()?;
             if let Some((id, hash)) = prior {
                 if hash != request_hash {
-                    bail!("idempotency_conflict");
+                    bail!(codes::IDEMPOTENCY_CONFLICT);
                 }
                 return Ok(Some(read(&tx, account, &id)?));
             }
@@ -259,7 +260,7 @@ impl Store {
                     != Some(accepted.as_bytes())
                 || value("logout-epoch")?.as_deref() != epoch
             {
-                bail!("authorization_generation_changed");
+                bail!(codes::AUTHORIZATION_GENERATION_CHANGED);
             }
             let mut op = record.operation;
             op.state = "running".into();
@@ -288,7 +289,7 @@ impl Store {
     pub fn save_message_recall_progress(&self, op: &Operation, phase: &str) -> Result<()> {
         self.control(&op.account_id,|db|{
             let tx=db.transaction()?;let prior=read(&tx,&op.account_id,&op.id)?;
-            if op.kind!=prior.operation.kind||["messageId","threadId","serverId"].into_iter().any(|k|op.result[k]!=prior.operation.result[k]) {bail!("recall_operation_identity_conflict");}
+            if op.kind!=prior.operation.kind||["messageId","threadId","serverId"].into_iter().any(|k|op.result[k]!=prior.operation.result[k]) {bail!(codes::RECALL_OPERATION_IDENTITY_CONFLICT);}
             let allowed=match prior.phase.as_str(){
                 "queued"=>matches!(phase,"failed"|"succeeded"),
                 "submitting"=>matches!(phase,"accepted"|"failed"|"needs_review"),
@@ -296,10 +297,10 @@ impl Store {
                 "needs_review"=>matches!(phase,"needs_review"|"succeeded"),
                 "succeeded"=>phase=="succeeded",
                 "failed"=>phase=="failed",_=>false};
-            if !allowed {bail!("invalid_recall_transition");}
+            if !allowed {bail!(codes::INVALID_RECALL_TRANSITION);}
             if prior.phase=="needs_review"&&phase=="succeeded" {
                 let marker:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM message_recalls WHERE thread_id=?1 AND server_id=?2)",params![op.result["threadId"].as_str(),op.result["serverId"].as_str()],|r|r.get(0))?;
-                if !marker {bail!("recall_confirmation_required");}
+                if !marker {bail!(codes::RECALL_CONFIRMATION_REQUIRED);}
             }
             tx.execute("UPDATE outgoing_recalls SET phase=?2 WHERE operation_id=?1",params![op.id,phase])?;
             tx.execute("UPDATE operations SET state=?2,result_json=?3,updated_at=?4 WHERE id=?1",params![op.id,op.state,serde_json::to_string(&op.result)?,op.updated_at])?;

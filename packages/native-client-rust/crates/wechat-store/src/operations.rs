@@ -2,6 +2,7 @@ use super::*;
 use rusqlite::OptionalExtension;
 use serde_json::Value;
 use std::time::{SystemTime, UNIX_EPOCH};
+use wechat_error::codes;
 #[path = "logout.rs"]
 mod logout;
 
@@ -452,7 +453,7 @@ impl Store {
     ) -> Result<std::collections::BTreeSet<String>> {
         anyhow::ensure!(
             keys.len() <= 500 && keys.iter().all(|key| key.len() <= 1024),
-            "invalid_runtime_query"
+            codes::INVALID_RUNTIME_QUERY
         );
         if keys.is_empty() {
             return Ok(Default::default());
@@ -468,7 +469,10 @@ impl Store {
     }
     pub fn put_runtime(&self, id: &str, key: &str, value: &[u8]) -> Result<()> {
         // A key this long is a bug, such as a key that grows on each retry.
-        anyhow::ensure!(key.len() <= crate::MAX_RUNTIME_KEY, "runtime_key_too_long");
+        anyhow::ensure!(
+            key.len() <= crate::MAX_RUNTIME_KEY,
+            codes::RUNTIME_KEY_TOO_LONG
+        );
         self.control(id,|db|{db.execute("INSERT INTO runtime VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",params![key,value])?;Ok(())})
     }
     pub fn clear_runtime(&self, id: &str, key: &str) -> Result<()> {
@@ -485,7 +489,7 @@ impl Store {
     ) -> Result<Vec<(String, Vec<u8>)>> {
         anyhow::ensure!(
             !prefix.is_empty() && prefix.len() <= 100 && (1..=100).contains(&limit),
-            "invalid_runtime_query"
+            codes::INVALID_RUNTIME_QUERY
         );
         self.control(account, |db| {
             let mut query = db.prepare("SELECT key,value FROM runtime WHERE substr(key,1,length(?1))=?1 ORDER BY key LIMIT ?2")?;
@@ -529,7 +533,7 @@ impl Store {
         self.control(id,|db|{
         if after<0 || !(1..=200).contains(&limit) {bail!("invalid event cursor/limit");}
         let earliest:Option<i64>=db.query_row("SELECT MIN(sequence) FROM events",[],|r|r.get(0))?;
-        if earliest.is_some_and(|first|after<first-1) {bail!("event_cursor_expired");}
+        if earliest.is_some_and(|first|after<first-1) {bail!(codes::EVENT_CURSOR_EXPIRED);}
         let mut q=db.prepare("SELECT sequence,kind,data_json,created_at FROM events WHERE sequence>?1 ORDER BY sequence LIMIT ?2")?;
         let rows=q.query_map(params![after,limit as i64],event_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -622,7 +626,7 @@ impl Store {
                 |r| r.get(0),
             )?;
             if media_conflict {
-                bail!("idempotency_conflict");
+                bail!(codes::IDEMPOTENCY_CONFLICT);
             }
             let existing: Option<(String, String)> = {
                 let mut q =
@@ -635,7 +639,7 @@ impl Store {
             };
             if let Some((id, old_hash)) = existing {
                 if old_hash != hash {
-                    bail!("idempotency_conflict");
+                    bail!(codes::IDEMPOTENCY_CONFLICT);
                 }
                 let intent = read_send(&tx, account, &id)?;
                 return Ok((intent, false));
@@ -907,7 +911,7 @@ impl Store {
         id: &str,
         threads: &[String],
     ) -> Result<std::collections::BTreeMap<String, String>> {
-        anyhow::ensure!(threads.len() <= 200, "invalid_read_version_query");
+        anyhow::ensure!(threads.len() <= 200, codes::INVALID_READ_VERSION_QUERY);
         if threads.is_empty() {
             return Ok(Default::default());
         }
@@ -954,7 +958,7 @@ impl Store {
                 .and_then(|v| String::from_utf8(v).ok())
                 .unwrap_or_else(|| "0".into());
             if old != expected {
-                bail!("read_state_conflict");
+                bail!(codes::READ_STATE_CONFLICT);
             }
             let pending = format!("read-pending:{thread}");
             let existing = tx
@@ -964,7 +968,7 @@ impl Store {
                 .optional()?;
             let bytes = serde_json::to_vec(intent)?;
             if existing.as_ref().is_some_and(|v| v != &bytes) {
-                bail!("read_state_conflict");
+                bail!(codes::READ_STATE_CONFLICT);
             }
             let next = old
                 .parse::<u64>()?

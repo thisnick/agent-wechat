@@ -47,6 +47,7 @@ pub use retention::{
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 pub use settings::AccountSettings;
+use wechat_error::codes;
 /// Events the log keeps, newest first.
 pub const EVENT_LIMIT: i64 = 10_000;
 /// Keep the newest [`EVENT_LIMIT`] events by row count. Merged progress events
@@ -473,12 +474,12 @@ impl Store {
     pub fn attach_official_home(&self, id: &str, home: &Path) -> Result<(Account, Lease)> {
         let home = fs::canonicalize(home)?;
         if !home.join("xwechat_files").is_dir() || home.starts_with(&self.root) {
-            bail!("official_profile_overlaps_store");
+            bail!(codes::OFFICIAL_PROFILE_OVERLAPS_STORE);
         }
         for name in ["xwechat_files", ".xwechat"] {
             let path = home.join(name);
             if self.root.starts_with(&path) || path.starts_with(&self.root) {
-                bail!("official_profile_overlaps_store");
+                bail!(codes::OFFICIAL_PROFILE_OVERLAPS_STORE);
             }
         }
         let lease = profile_lease(&home)?;
@@ -524,7 +525,7 @@ impl Store {
             |r| r.get(0),
         )?;
         if alias_collision {
-            bail!("account_alias_conflict");
+            bail!(codes::ACCOUNT_ALIAS_CONFLICT);
         }
         if let Some(alias) = alias {
             if alias.is_empty()
@@ -537,7 +538,7 @@ impl Store {
             }
             let conflict:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM accounts WHERE id=?1 UNION ALL SELECT 1 FROM account_settings WHERE alias=?1)",[alias],|r|r.get(0))?;
             if conflict {
-                bail!("account_alias_conflict");
+                bail!(codes::ACCOUNT_ALIAS_CONFLICT);
             }
         }
         let path = profile.to_str().context("profile path is not UTF-8")?;

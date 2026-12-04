@@ -1,4 +1,5 @@
 use super::*;
+use wechat_error::codes;
 
 fn event(tx: &rusqlite::Transaction<'_>, kind: &str, value: &Value) -> Result<()> {
     let sequence: i64 =
@@ -32,11 +33,11 @@ impl Store {
             let tx = db.transaction()?;
             let existing: Option<(String,String,String,String,String)> = tx.query_row("SELECT kind,state,result_json,created_at,updated_at FROM operations WHERE id=?1", [&op.id], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).optional()?;
             if let Some((kind,state,result,created_at,updated_at)) = existing {
-                if kind != op.kind { bail!("idempotency_conflict"); }
+                if kind != op.kind { bail!(codes::IDEMPOTENCY_CONFLICT); }
                 return Ok((Operation { id: op.id.clone(), account_id: op.account_id.clone(),kind,state,result:serde_json::from_str(&result)?,created_at,updated_at }, false));
             }
             let pending: Option<Vec<u8>> = tx.query_row("SELECT value FROM runtime WHERE key='logout-pending'", [], |r| r.get(0)).optional()?;
-            if pending.is_some() { bail!("operation_in_progress"); }
+            if pending.is_some() { bail!(codes::OPERATION_IN_PROGRESS); }
             for (key,value) in [("logged-out",epoch),("logout-epoch",epoch),("desired",b"disconnected".as_slice()),("logout-pending",op.id.as_bytes())] {
                 tx.execute("INSERT INTO runtime VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![key,value])?;
             }
