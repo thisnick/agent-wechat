@@ -132,13 +132,14 @@ enum Readback {
 ///
 /// A file below the large-file size is downloaded whole and its SHA-256
 /// compared. A large file (over 25 MiB) is checked from one request instead:
-/// the reply's total size, plaintext size and MD5 must match the upload, and
-/// the decrypted first range must equal the start of `source`, which shows the
+/// the reply's total size and MD5 fields must match the upload, and the
+/// decrypted first range must equal the start of `source`, which shows the
 /// object exists under the returned ID and decrypts with the key the message
-/// will carry. The official client sends the message after `complete` without
-/// reading the object back at all; every block was already acknowledged by the
-/// server against its MD5 during upload, so downloading the rest again only
-/// repeated that at the cost of a second full transfer (#894).
+/// will carry. Bytes after the first range are not read. The official client
+/// sends the message after `complete` without reading the object back at all;
+/// each block was sent with its MD5 and acknowledged by the server during
+/// upload, and downloading everything again cost a second full transfer
+/// (#894).
 fn read_back_uploaded_file(
     cdn: &dyn crate::upstream::media::MediaTransport,
     uploaded: &UploadedMedia,
@@ -155,13 +156,16 @@ fn read_back_uploaded_file(
         return Ok(Readback::Whole(downloaded.sha256));
     }
     let start = cdn.download_first_range(&uploaded.descriptor, progress)?;
-    let mut expected = vec![0; start.len()];
     ensure!(
         !start.is_empty() && start.len() as u64 <= source.byte_length,
         "media_integrity_failed"
     );
+    let mut expected = vec![0; start.len()];
     std::io::Read::read_exact(&mut source.open()?, &mut expected)?;
     ensure!(start == expected, "media_integrity_failed");
+    // The check is finished, so the job should not sit at one range of many.
+    let total = (source.byte_length / 16 + 1) * 16;
+    progress(total, Some(total))?;
     Ok(Readback::FirstRange)
 }
 
@@ -6255,7 +6259,7 @@ mod tests {
     fn completed_upload_worker_requires_full_strict_readback_before_first_submission() {
         use std::cell::Cell;
         for case in [
-            "verified", "cookie", "unknown", "checksum", "cancel", "keys",
+            "verified", "range", "cookie", "unknown", "checksum", "cancel", "keys",
         ] {
             let (_dir, core) = test_core();
             let (_plan, source) = completed_retry_fixture(&core, "retry");
@@ -6293,6 +6297,9 @@ mod tests {
                         state.request_key[0] ^= 1;
                         core.save_state("one", &state).unwrap();
                     }
+                    if case == "range" {
+                        return Ok(Readback::FirstRange);
+                    }
                     Ok(Readback::Whole(uploaded.sha256.clone()))
                 },
                 |submitted, state| {
@@ -6304,6 +6311,17 @@ mod tests {
                     let row = core.store.media_job("one", "retry").unwrap();
                     assert_eq!(row.phase, "submitting");
                     assert_eq!(row.data["result"]["uploadReadbackVerified"], true);
+                    // A first-range check claims no whole-object digest.
+                    let (digests, scope) = if case == "range" {
+                        (json!([]), json!("first_range"))
+                    } else {
+                        (
+                            json!([submitted.uploaded_file.as_ref().unwrap().sha256]),
+                            json!(null),
+                        )
+                    };
+                    assert_eq!(row.data["result"]["verifiedSha256"], digests);
+                    assert_eq!(row.data["result"]["uploadReadbackScope"], scope);
                     Ok(wechat_protocol::media_send::MediaSendResult {
                         status: wechat_protocol::media_send::SendStatus::Rejected,
                         service_code: -1,
@@ -6315,12 +6333,12 @@ mod tests {
             assert_eq!(readbacks.get(), 1, "{case}");
             assert_eq!(
                 submissions.get(),
-                u32::from(matches!(case, "verified" | "cookie")),
+                u32::from(matches!(case, "verified" | "range" | "cookie")),
                 "{case}"
             );
             assert_eq!(
                 outcome.is_ok(),
-                matches!(case, "verified" | "cookie"),
+                matches!(case, "verified" | "range" | "cookie"),
                 "{case}"
             );
             let saved = saved_plan(&core, "retry");

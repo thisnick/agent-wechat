@@ -1268,8 +1268,8 @@ impl CdnClient {
     /// caller can confirm an uploaded object without downloading all of it.
     ///
     /// The request is the first request of a whole download. The reply gets
-    /// the same checks: its total size, plaintext size and MD5 fields must
-    /// match `descriptor`. The returned bytes are the start of the object
+    /// the same checks: its total size and MD5 fields must match
+    /// `descriptor`. The returned bytes are the start of the object
     /// (up to 512 KiB, less the final cipher block); the caller compares them
     /// with its own copy. Bytes after the first range are not read, so this
     /// does not replace a whole download where every byte must be checked.
