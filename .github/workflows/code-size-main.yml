@@ -1,0 +1,29 @@
+name: Code size on main
+
+# ci.yml measures pull requests only. Two pull requests that each stay within a
+# limit, or one that was branched before a baseline change, can together leave
+# main over its own baseline; every later pull request then fails on a file it
+# did not touch. This run reports that on the push that caused it.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'packages/**'
+      - 'scripts/**'
+      - 'docs/**'
+      - '.github/workflows/code-size-main.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  code-size:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - name: Check file sizes and long lines
+        run: node scripts/ci/code-size.mjs
