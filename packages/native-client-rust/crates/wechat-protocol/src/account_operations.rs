@@ -1,7 +1,4 @@
 //! Account-owned asynchronous protocol operations.
-// This module defines or still uses the blocking APIs deprecated in 3.2;
-// 4.0 removes them (#701).
-#![allow(deprecated)]
 use super::*;
 use crate::transport::{MaybeSend, MaybeSync};
 
@@ -14,18 +11,7 @@ impl NativeClient {
 
     pub async fn heartbeat(&self, cursor: &[u8]) -> Result<crate::Heartbeat> {
         let cursor = cursor.to_vec();
-        let now_secs = if let Some(transport) = &self.transport {
-            transport.clock.unix_time_secs()?
-        } else {
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                crate::wire::unix_time()?
-            }
-            #[cfg(target_arch = "wasm32")]
-            {
-                anyhow::bail!("Native client has no async transport configured")
-            }
-        };
+        let now_secs = self.transport.clock.unix_time_secs()?;
         self.account_single_rpc(
             move |state| {
                 Ok((
@@ -675,68 +661,45 @@ impl NativeClient {
         duration_ms: u32,
         encoded: &[u8],
     ) -> Result<crate::media_send::MediaSendResult> {
-        if let Some(transport) = self.transport.clone() {
-            let options = self.options.clone();
-            let (destination, client_id) = (destination.to_owned(), client_id.to_owned());
-            let encoded = encoded.to_vec();
-            let runner = transport.clone();
-            return self
-                .run_account_exchange(&runner, move |mut parts| async move {
-                    let result = async {
-                        let mut upload = crate::media_send::VoiceUpload::new(
-                            &destination,
-                            &client_id,
-                            created_at,
-                            duration_ms,
-                            &encoded,
-                        )?;
-                        loop {
-                            let request = Zeroizing::new(upload.request(&parts.state)?);
-                            let reply = Self::async_authenticated_rpc_step(
-                                &options,
-                                &transport,
-                                &parts.owner.short_link,
-                                &parts.exchange,
-                                &parts.cancellation,
-                                &mut parts.state,
-                                &mut parts.prior_admission,
-                                127,
-                                "/cgi-bin/micromsg-bin/uploadvoice",
-                                &request,
-                                || Ok(()),
-                            )
-                            .await?;
-                            if let Some(done) = upload.accept_reply(&reply)? {
-                                return Ok(done);
-                            }
-                        }
-                    }
-                    .await;
-                    (parts, result)
-                })
-                .await;
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let (destination, client_id) = (destination.to_owned(), client_id.to_owned());
-            let encoded = encoded.to_vec();
-            self.account_request(move |transport, state, _| {
-                transport.send_voice_snapshot(
-                    state,
+        let transport = self.transport.clone();
+        let options = self.options.clone();
+        let (destination, client_id) = (destination.to_owned(), client_id.to_owned());
+        let encoded = encoded.to_vec();
+        let runner = transport.clone();
+        self.run_account_exchange(&runner, move |mut parts| async move {
+            let result = async {
+                let mut upload = crate::media_send::VoiceUpload::new(
                     &destination,
                     &client_id,
                     created_at,
                     duration_ms,
                     &encoded,
-                )
-            })
-            .await
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            let _ = (destination, client_id, created_at, duration_ms, encoded);
-            anyhow::bail!("Native client has no async transport configured")
-        }
+                )?;
+                loop {
+                    let request = Zeroizing::new(upload.request(&parts.state)?);
+                    let reply = Self::async_authenticated_rpc_step(
+                        &options,
+                        &transport,
+                        &parts.owner.short_link,
+                        &parts.exchange,
+                        &parts.cancellation,
+                        &mut parts.state,
+                        &mut parts.prior_admission,
+                        127,
+                        "/cgi-bin/micromsg-bin/uploadvoice",
+                        &request,
+                        || Ok(()),
+                    )
+                    .await?;
+                    if let Some(done) = upload.accept_reply(&reply)? {
+                        return Ok(done);
+                    }
+                }
+            }
+            .await;
+            (parts, result)
+        })
+        .await
     }
 
     /// Explicitly renew this account once. Concurrent requests from the prior
@@ -744,103 +707,74 @@ impl NativeClient {
     /// There is no QR fallback and no retry after an uncertain auth outcome.
     pub async fn renew_session(&self, computer_name: &str) -> Result<()> {
         let (exchange, state) = self.owned_account()?.begin()?;
-        if let Some(transport) = self.transport.clone() {
-            let options = self.options.clone();
-            let computer_name = computer_name.to_owned();
-            return run_detached_exchange(&transport.clone(), move |cancellation| async move {
-                state.validate()?;
-                let inner = crate::crypto::Ecdh::generate_for(crate::crypto::Curve::P224)?;
-                let request = Zeroizing::new(crate::wire::auto_auth(
-                    &state,
-                    &inner.public()?,
-                    &computer_name,
-                )?);
-                let mut long = state.long_host.clone();
-                let mut short = state.short_host.clone();
-                let mut cookie = state.cookie.clone();
-                for redirected in 0..=1 {
-                    let (reply, next_cookie, _) = Self::prelogin_rpc_async_options(
-                        &options,
-                        &transport,
-                        &long,
-                        &short,
-                        763,
-                        "/cgi-bin/micromsg-bin/secautoauth",
-                        &request,
-                        &cookie,
-                        &state.auto_auth_key,
-                        None,
-                        || {
-                            let check = (|| {
-                                ensure!(
-                                    !cancellation.load(Ordering::Acquire),
-                                    "Account authentication cancelled before submission"
-                                );
-                                exchange.check()
-                            })();
-                            if redirected == 0 {
-                                check.map_err(|error| error.context(NativeRequestNotSubmitted))
-                            } else {
-                                check
-                            }
-                        },
-                    )
-                    .await?;
-                    let fields = crate::protobuf::decode(&reply)?;
-                    let code = crate::protobuf::base_code(&fields)?;
-                    if code == -301 && redirected == 0 {
-                        (long, short) = super::super::redirect(&fields)?;
-                        cookie = next_cookie;
-                        continue;
-                    }
-                    crate::errors::ServiceRejected::check(
-                        crate::errors::Service::AutomaticAuthentication,
-                        code,
-                    )?;
-                    let mut next = super::super::reduce_auth(
-                        &reply,
-                        Some(&state),
-                        &inner,
-                        &state.device,
-                        &next_cookie,
-                    )?;
-                    next.long_host = long;
-                    next.short_host = short;
-                    next.validate()?;
-                    return exchange.accept_credentials(next);
+        let transport = self.transport.clone();
+        let options = self.options.clone();
+        let computer_name = computer_name.to_owned();
+        run_detached_exchange(&transport.clone(), move |cancellation| async move {
+            state.validate()?;
+            let inner = crate::crypto::Ecdh::generate_for(crate::crypto::Curve::P224)?;
+            let request = Zeroizing::new(crate::wire::auto_auth(
+                &state,
+                &inner.public()?,
+                &computer_name,
+            )?);
+            let mut long = state.long_host.clone();
+            let mut short = state.short_host.clone();
+            let mut cookie = state.cookie.clone();
+            for redirected in 0..=1 {
+                let (reply, next_cookie, _) = Self::prelogin_rpc_async_options(
+                    &options,
+                    &transport,
+                    &long,
+                    &short,
+                    763,
+                    "/cgi-bin/micromsg-bin/secautoauth",
+                    &request,
+                    &cookie,
+                    &state.auto_auth_key,
+                    None,
+                    || {
+                        let check = (|| {
+                            ensure!(
+                                !cancellation.load(Ordering::Acquire),
+                                "Account authentication cancelled before submission"
+                            );
+                            exchange.check()
+                        })();
+                        if redirected == 0 {
+                            check.map_err(|error| error.context(NativeRequestNotSubmitted))
+                        } else {
+                            check
+                        }
+                    },
+                )
+                .await?;
+                let fields = crate::protobuf::decode(&reply)?;
+                let code = crate::protobuf::base_code(&fields)?;
+                if code == -301 && redirected == 0 {
+                    (long, short) = super::super::redirect(&fields)?;
+                    cookie = next_cookie;
+                    continue;
                 }
-                anyhow::bail!("AutoAuth redirect limit reached");
-            })
-            .await;
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let exchange = Arc::new(exchange);
-            let computer_name = computer_name.to_owned();
-            let options = self.options.clone();
-            let cancellation = Arc::new(AtomicBool::new(false));
-            let _cancel_on_drop = CancelOnDrop(cancellation.clone());
-            tokio::task::spawn_blocking(move || {
-                let mut transport = NativeClient::new(options)?;
-                let submission_exchange = exchange.clone();
-                transport.submission_guard = Some(Arc::new(move || {
-                    ensure!(
-                        !cancellation.load(Ordering::Acquire),
-                        "Account authentication cancelled before submission"
-                    );
-                    submission_exchange.check()
-                }));
-                let returned = transport.renew_session_snapshot(&state, &computer_name)?;
-                exchange.accept_credentials(returned)
-            })
-            .await
-            .context("Account authentication worker failed")?
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            let _ = (exchange, state, computer_name);
-            anyhow::bail!("Native client has no async transport configured")
-        }
+                crate::errors::ServiceRejected::check(
+                    crate::errors::Service::AutomaticAuthentication,
+                    code,
+                )?;
+                let mut next = super::super::reduce_auth(
+                    &reply,
+                    Some(&state),
+                    &inner,
+                    &state.device,
+                    &next_cookie,
+                )?;
+                next.long_host = long;
+                next.short_host = short;
+                next.validate()?;
+                return exchange.accept_credentials(next);
+            }
+            anyhow::bail!("AutoAuth redirect limit reached");
+        })
+        .await
     }
 
     /// Fence admission, drain prior requests, then submit logout at most once.
@@ -1298,36 +1232,16 @@ impl NativeClient {
         F: FnOnce() -> Result<()> + MaybeSend + 'static,
         O: Fn(&[u8]) -> Result<()> + MaybeSend + MaybeSync + 'static,
     {
-        if let Some(transport) = self.transport.clone() {
-            return self
-                .call_rpc_async(
-                    transport,
-                    route,
-                    request,
-                    self.options.timeout,
-                    before_submit,
-                    retain_reply,
-                    None::<std::future::Pending<()>>,
-                )
-                .await;
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.account_request(move |transport, state, check| {
-                let mut transport = transport.clone();
-                transport.call_reply_observer = Some(Arc::new(retain_reply));
-                transport.call_rpc_snapshot_guarded(state, route, &request, || {
-                    check()?;
-                    before_submit()
-                })
-            })
-            .await
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            let _ = (route, request, before_submit, retain_reply);
-            anyhow::bail!("Native client has no async transport configured")
-        }
+        self.call_rpc_async(
+            self.transport.clone(),
+            route,
+            request,
+            self.options.timeout,
+            before_submit,
+            retain_reply,
+            None::<std::future::Pending<()>>,
+        )
+        .await
     }
 
     /// Poll call notifications with caller cancellation and account shutdown.
@@ -1483,50 +1397,16 @@ impl NativeClient {
             !wait_timeout.is_zero() && wait_timeout <= Duration::from_secs(120),
             "Invalid call poll wait timeout"
         );
-        if let Some(transport) = self.transport.clone() {
-            return self
-                .call_rpc_async(
-                    transport,
-                    crate::calls::host_policy::CallHostRoute::LiveSync,
-                    request,
-                    wait_timeout,
-                    before_submit,
-                    retain_reply,
-                    Some(cancellation),
-                )
-                .await;
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let runtime = tokio::runtime::Handle::current();
-            let account = self.owned_account()?.clone();
-            self.account_request(move |transport, state, check| {
-                let mut transport = transport.clone();
-                transport.call_reply_observer = Some(Arc::new(retain_reply));
-                transport.call_live_sync_snapshot_with_wait_timeout(
-                    state,
-                    &request,
-                    wait_timeout,
-                    || {
-                        check()?;
-                        before_submit()
-                    },
-                    |reply| runtime.block_on(wait_for_poll(reply, cancellation, account.stopped())),
-                )
-            })
-            .await
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            let _ = (
-                request,
-                wait_timeout,
-                before_submit,
-                cancellation,
-                retain_reply,
-            );
-            anyhow::bail!("Native client has no async transport configured")
-        }
+        self.call_rpc_async(
+            self.transport.clone(),
+            crate::calls::host_policy::CallHostRoute::LiveSync,
+            request,
+            wait_timeout,
+            before_submit,
+            retain_reply,
+            Some(cancellation),
+        )
+        .await
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1660,44 +1540,6 @@ impl NativeClient {
                     &source_md5,
                 )
             },
-        )
-        .await
-    }
-    /// Read one custom-list page. The caller checks advancing cursors, retains
-    /// the receipt and reconciles official-profile state after a complete list.
-    pub async fn custom_sticker_page(
-        &self,
-        index: u32,
-        data: &[u8],
-    ) -> Result<crate::custom_stickers::CustomStickerPage> {
-        let request = crate::custom_stickers::custom_sticker_list_request(index, data)?;
-        self.account_single_rpc(
-            move |_| {
-                Ok((
-                    697,
-                    Cow::Borrowed("/cgi-bin/micromsg-bin/mmbatchemojidownload"),
-                    request,
-                ))
-            },
-            |_, raw| crate::custom_stickers::decode_custom_stickers(&raw),
-        )
-        .await
-    }
-    /// Read transport metadata for known custom sticker identities.
-    pub async fn custom_sticker_metadata(
-        &self,
-        ids: &[String],
-    ) -> Result<crate::custom_stickers::CustomStickerPage> {
-        let request = crate::custom_stickers::custom_sticker_metadata_request(ids)?;
-        self.account_single_rpc(
-            move |_| {
-                Ok((
-                    697,
-                    Cow::Borrowed("/cgi-bin/micromsg-bin/mmbatchemojidownload"),
-                    request,
-                ))
-            },
-            |_, raw| crate::custom_stickers::decode_custom_stickers(&raw),
         )
         .await
     }
@@ -1849,25 +1691,6 @@ impl NativeClient {
 }
 
 impl NativeClient {
-    /// Read one public or account-added feed page. Check advancing cursors and
-    /// consume the complete added feed before replacing membership in a profile.
-    pub async fn sticker_pack_page(
-        &self,
-        feed: crate::sticker_packs::StickerPackFeed,
-        cursor: &[u8],
-    ) -> Result<crate::sticker_packs::StickerPackPage> {
-        let cursor = cursor.to_vec();
-        self.account_single_rpc(
-            move |state| {
-                let path = crate::sticker_packs::sticker_pack_rpc_path(411)?;
-                let request =
-                    crate::sticker_packs::sticker_pack_list_request(state, feed, &cursor)?;
-                Ok((411, Cow::Borrowed(path), request))
-            },
-            |_, raw| crate::sticker_packs::decode_sticker_pack_page(&raw),
-        )
-        .await
-    }
     /// Read product details and content references without adding or downloading it.
     pub async fn sticker_pack_detail(
         &self,
@@ -2069,21 +1892,7 @@ impl NativeClient {
         ticket: &crate::ChannelsTicket,
         page: &crate::ChannelsPage,
     ) -> Result<crate::ChannelsMedia> {
-        let millis = if let Some(transport) = &self.transport {
-            transport.clock.unix_time_ms()?
-        } else {
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_err(|_| anyhow::anyhow!("channels_unsupported_media"))?
-                    .as_millis() as u64
-            }
-            #[cfg(target_arch = "wasm32")]
-            {
-                anyhow::bail!("Native client has no async transport configured")
-            }
-        };
+        let millis = self.transport.clock.unix_time_ms()?;
         let post_req = post.clone();
         let post_dec = post.clone();
         let ticket = ticket.clone();
@@ -2222,12 +2031,17 @@ mod tests {
     impl Fixture {
         /// A client whose account holds a ticket issued now.
         fn new() -> Self {
+            Self::with_reply(super::super::tests::call_reply)
+        }
+
+        /// As [`Self::new`], with the server answering `reply(state)`.
+        fn with_reply(reply: impl FnOnce(&AccountState) -> Vec<u8>) -> Self {
             let mut state = super::super::tests::client()
                 .export_account_state()
                 .unwrap();
             // Accepted synthetic auth snapshot: BaseResponse ret=0, update mask=0.
             state.auth_snapshot.response = vec![10, 2, 8, 0, 16, 0];
-            let reply = super::super::tests::call_reply(&state);
+            let reply = reply(&state);
             let session = super::super::tests::synthetic_short_session();
             let streams = Arc::new(TestStreams::default());
             let http = Arc::new(TestHttp {
@@ -2355,5 +2169,118 @@ mod tests {
             assert_eq!(stage(&error), CallHostStage::Handshake);
             assert_eq!((call.handshakes(), call.submitted()), (1, 0));
         }
+    }
+
+    #[tokio::test]
+    async fn a_verified_call_reply_is_retained_before_its_cookie_is_adopted() {
+        let call = Fixture::new();
+        let retained = Arc::new(Mutex::new(Vec::new()));
+        let receipt = retained.clone();
+        let reply = call
+            .client
+            .call_rpc_observed(
+                CallHostRoute::AppAuth,
+                vec![8, 0],
+                || Ok(()),
+                move |plain| {
+                    *receipt.lock().unwrap() = plain.to_vec();
+                    Ok(())
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(*retained.lock().unwrap(), PLAIN);
+        assert_eq!(reply, PLAIN);
+        assert_eq!(call.client.export_account_state().unwrap().cookie, b"new");
+    }
+
+    #[tokio::test]
+    async fn a_call_reply_that_cannot_be_retained_is_not_returned_and_its_cookie_not_adopted() {
+        let call = Fixture::new();
+        let result = call
+            .client
+            .call_rpc_observed(
+                CallHostRoute::AppAuth,
+                vec![8, 0],
+                || Ok(()),
+                |_| anyhow::bail!("Synthetic receipt storage failure"),
+            )
+            .await;
+        assert!(result.is_err());
+        assert_eq!(call.submitted(), 1);
+        assert!(call
+            .client
+            .export_account_state()
+            .unwrap()
+            .cookie
+            .is_empty());
+        assert_eq!(call.client.account_status().unwrap().revision, 0);
+    }
+
+    #[tokio::test]
+    async fn an_unverified_call_reply_never_reaches_the_reply_observer() {
+        // A reply for another command, then a truncated one: both must be
+        // rejected before the journal callback.
+        let truncated = |state: &AccountState| {
+            let mut reply = super::super::tests::call_reply(state);
+            reply.pop();
+            reply
+        };
+        for (call, route) in [
+            (Fixture::new(), CallHostRoute::RingingAck),
+            (Fixture::with_reply(truncated), CallHostRoute::AppAuth),
+        ] {
+            let observed = Arc::new(AtomicBool::new(false));
+            let observer = observed.clone();
+            let result = call
+                .client
+                .call_rpc_observed(
+                    route,
+                    vec![8, 0],
+                    || Ok(()),
+                    move |_| {
+                        observer.store(true, Ordering::Release);
+                        Ok(())
+                    },
+                )
+                .await;
+            assert!(result.is_err());
+            assert_eq!(call.submitted(), 1);
+            assert!(!observed.load(Ordering::Acquire));
+            assert!(call
+                .client
+                .export_account_state()
+                .unwrap()
+                .cookie
+                .is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_call_poll_interrupted_by_a_stop_keeps_its_interruption_error() {
+        let call = Fixture::new();
+        call.answer(Answer::Never);
+        let http = call.http.clone();
+        let stop_client = call.client.clone();
+        let error = call
+            .client
+            .call_live_sync_observed(
+                vec![8, 0],
+                Duration::from_secs(1),
+                || Ok(()),
+                // Stop the account once the poll's request is on the wire.
+                async move {
+                    http.sent.notified().await;
+                    stop_client.stop().unwrap();
+                },
+                |_| Ok(()),
+            )
+            .await
+            .unwrap_err();
+        // The stop also fails the account update; the original reason stays.
+        assert!(error.is::<CallLiveSyncInterrupted>());
+        assert!(!error.is::<NativeRequestNotSubmitted>());
+        call.client.shutdown().await.unwrap();
+        assert_eq!(call.client.account_status().unwrap().in_flight, 0);
     }
 }

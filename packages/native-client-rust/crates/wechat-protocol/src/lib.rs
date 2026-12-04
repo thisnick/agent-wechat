@@ -59,9 +59,8 @@
 //!
 //! This library does not launch or load the official client. Peer responses pass
 //! pinned MMTLS signature and record authentication before business decode.
-//! Clients bound to a [`transport::ProtocolTransport`] run every request on
-//! it asynchronously. The blocking login, request, push, CDN and download
-//! APIs are deprecated and are removed in 4.0 (#701).
+//! Every client is bound to a [`transport::ProtocolTransport`] and runs each
+//! request on it asynchronously.
 //!
 //! # Errors
 //!
@@ -75,17 +74,6 @@
 //!   notification wait: stopped, transferred, or superseded by a renewal.
 //! - [`NativeRequestNotSubmitted`] says nothing was handed to transport. An
 //!   interruption without it has an unknown outcome.
-//!
-//! # Blocking embedders
-//!
-//! The blocking forms ([`NativeClient::request_blocking`],
-//! [`NativeClient::open_push_connection_blocking`],
-//! [`NativeClient::renew_session_blocking`], [`NativeClient::logout_blocking`],
-//! [`PendingLogout::submit_blocking`] and [`NativeClient::shutdown_blocking`])
-//! are deprecated. Use [`NativeClient::request`],
-//! [`NativeClient::open_push_connection`], [`NativeClient::renew_session`],
-//! [`NativeClient::logout`], [`PendingLogout::submit`] and
-//! [`NativeClient::shutdown`] instead.
 
 pub mod business;
 

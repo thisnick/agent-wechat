@@ -185,13 +185,6 @@ impl Clock for SystemClock {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn native_monotonic_ms() -> u64 {
-    static ORIGIN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    let origin = ORIGIN.get_or_init(std::time::Instant::now);
-    u64::try_from(origin.elapsed().as_millis()).unwrap_or(u64::MAX)
-}
-
 /// Result of a bounded [`AsyncByteStream::read`] call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReadOutcome {
@@ -557,8 +550,8 @@ impl ProtocolTransport {
     }
 
     /// Let async QR login answer a LAN risk challenge by opening a temporary
-    /// local TCP listener (ports 8050–8100 on this host's IPv4 addresses), as
-    /// the blocking login does. [`Self::native`] enables this; enable it on
+    /// local TCP listener (ports 8050–8100 on this host's IPv4 addresses).
+    /// [`Self::native`] enables this; enable it on
     /// another bundle only when the host may accept connections from the
     /// phone on the local network.
     #[cfg(not(target_arch = "wasm32"))]

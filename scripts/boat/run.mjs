@@ -1461,7 +1461,7 @@ async function main(argv = process.argv.slice(2)) {
     opts.noFork = true;
     remoteCommand = opts.skipWarmBuild
       ? 'true'
-      : `cargo +${rustToolchain} build --workspace --exclude wechat-protocol --all-targets --profile test --locked --manifest-path packages/native-client-rust/Cargo.toml`;
+      : `cargo +${rustToolchain} build --workspace --all-targets --profile test --locked --manifest-path packages/native-client-rust/Cargo.toml`;
   } else {
     if (targetName === opts.baseName) {
       throw new Error(

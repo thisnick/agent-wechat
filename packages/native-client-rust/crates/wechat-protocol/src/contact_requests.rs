@@ -257,59 +257,6 @@ pub(crate) fn validate_contact_rpc(request: &ContactRpc) -> Result<()> {
     Ok(())
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-impl NativeClient {
-    pub(crate) fn contact_rpc_raw_snapshot(
-        &self,
-        state: &mut AccountState,
-        request: &ContactRpc,
-    ) -> Result<Vec<u8>> {
-        validate_contact_rpc(request)?;
-        self.authenticated_rpc(state, request.cgi, &request.path, &request.body)
-    }
-    pub(crate) fn search_contact_snapshot(
-        &self,
-        state: &mut AccountState,
-        query: &str,
-    ) -> Result<ContactSearchResult> {
-        let request = contact_search_request(state, query)?;
-        decode_contact_search(&self.contact_rpc_raw_snapshot(state, &request)?, query)
-    }
-    pub(crate) fn send_contact_request_snapshot(
-        &self,
-        state: &mut AccountState,
-        input: &SendContactRequest,
-    ) -> Result<ContactRequestReply> {
-        let request = send_contact_request_rpc(state, input)?;
-        decode_contact_request(&self.contact_rpc_raw_snapshot(state, &request)?)
-    }
-    pub(crate) fn accept_contact_request_snapshot(
-        &self,
-        state: &mut AccountState,
-        input: &AcceptContactRequest,
-    ) -> Result<ContactRequestReply> {
-        let request = accept_contact_request_rpc(state, input)?;
-        decode_contact_request(&self.contact_rpc_raw_snapshot(state, &request)?)
-    }
-    pub(crate) fn remove_contact_snapshot(
-        &self,
-        state: &mut AccountState,
-        username: &str,
-    ) -> Result<GroupMutationReply> {
-        let rpc = remove_contact_request(username)?;
-        let reply = self.contact_rpc_raw_snapshot(state, &rpc)?;
-        decode_group_mutation(
-            &GroupRpc {
-                cgi: rpc.cgi,
-                path: rpc.path,
-                opcode: Some(4),
-                body: rpc.body,
-            },
-            &reply,
-            &[],
-        )
-    }
-}
 /// Decoded verification data. Contains tickets; never expose it directly in HTTP or logs.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct FriendMessage {

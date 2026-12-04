@@ -1,8 +1,6 @@
 //! Linux 4.1.13.26 contact stream (CGI8674). This stream has its own
 //! `rs_config`/`sync_11` cursor; the message SyncKey is only request context.
 use crate::errors::{Service, ServiceRejected};
-#[cfg(not(target_arch = "wasm32"))]
-use crate::NativeClient;
 use crate::{protobuf as p, wire, AccountState};
 use anyhow::{bail, ensure, Result};
 use serde::{Deserialize, Serialize};
@@ -106,26 +104,6 @@ pub fn decode(input: &[u8]) -> Result<ContactSyncBatch> {
         commands,
         raw: input.to_vec(),
     })
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl NativeClient {
-    #[doc(hidden)]
-    pub(crate) fn contact_sync_snapshot(
-        &self,
-        state: &mut AccountState,
-        cursor: &[u8],
-        message_cursor: &[u8],
-        continuation: bool,
-    ) -> Result<ContactSyncBatch> {
-        let request = request(state, cursor, message_cursor, continuation)?;
-        decode(&self.authenticated_rpc(
-            state,
-            8674,
-            "/cgi-bin/micromsg-bin/contactsync",
-            &request,
-        )?)
-    }
 }
 
 #[cfg(test)]

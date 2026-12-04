@@ -567,32 +567,14 @@ fn resource_detail_rows(c: &rusqlite::Connection, message: i64) -> Result<Vec<(i
         })
         .collect()
 }
-pub fn apply_media_resource_projection(
-    location: &ProfileLocation,
-    keys: &KeyFile,
-    input: &MediaResourceProjection,
-    options: &WriteOptions,
-) -> Result<AppliedMediaResource> {
-    apply_media_resource_set(location, keys, input, options, false)
-}
 /// Add one or more verified resource variants without erasing other qualities.
 /// Only a matching pending (status0,size0) detail can transition to downloaded.
+#[expect(clippy::too_many_lines)]
 pub fn apply_media_resource_variants(
     location: &ProfileLocation,
     keys: &KeyFile,
     input: &MediaResourceProjection,
     options: &WriteOptions,
-) -> Result<AppliedMediaResource> {
-    apply_media_resource_set(location, keys, input, options, true)
-}
-#[allow(clippy::collapsible_else_if)]
-#[expect(clippy::too_many_lines)]
-fn apply_media_resource_set(
-    location: &ProfileLocation,
-    keys: &KeyFile,
-    input: &MediaResourceProjection,
-    options: &WriteOptions,
-    partial: bool,
 ) -> Result<AppliedMediaResource> {
     ownership(location, keys, options)?;
     if input.packed_info.len() > 1024 * 1024 || input.details.len() > 32 {
@@ -666,9 +648,6 @@ fn apply_media_resource_set(
                     return Err(ProfileError::InvalidMetadata);
                 }
             }
-            if !partial && rows.len() != input.details.len() {
-                return Err(ProfileError::InvalidMetadata);
-            }
             let mut matched = Vec::new();
             for detail in &input.details {
                 let matches = rows
@@ -711,94 +690,61 @@ fn apply_media_resource_set(
     };
     let existing=tx.prepare("SELECT resource_id FROM MessageResourceDetail WHERE message_id=?1 ORDER BY resource_id")?.query_map([message_id],|r|r.get::<_,i64>(0))?.collect::<std::result::Result<Vec<_>,_>>()?;
     let mut detail_ids = vec![];
-    // This projects a complete exact set. A later partial transfer must supply a
-    // separate proved transition; it cannot silently replace existing cache rows.
-    if partial {
-        for supplied in &input.details {
-            let kind = supplied.get("type").ok_or(ProfileError::InvalidMetadata)?;
-            let index = supplied
-                .get("data_index")
-                .ok_or(ProfileError::InvalidMetadata)?;
-            let mut matched = None;
-            for id in &existing {
-                let old = raw_row(
-                    &tx,
-                    "MessageResourceDetail",
-                    "resource_id",
-                    *id,
-                    &["resource_id", "message_id"],
-                )?;
-                if old.get("type") == Some(kind) && old.get("data_index") == Some(index) {
-                    if matched.is_some() {
-                        return Err(ProfileError::InvalidMetadata);
-                    }
-                    matched = Some((*id, old));
+    for supplied in &input.details {
+        let kind = supplied.get("type").ok_or(ProfileError::InvalidMetadata)?;
+        let index = supplied
+            .get("data_index")
+            .ok_or(ProfileError::InvalidMetadata)?;
+        let mut matched = None;
+        for id in &existing {
+            let old = raw_row(
+                &tx,
+                "MessageResourceDetail",
+                "resource_id",
+                *id,
+                &["resource_id", "message_id"],
+            )?;
+            if old.get("type") == Some(kind) && old.get("data_index") == Some(index) {
+                if matched.is_some() {
+                    return Err(ProfileError::InvalidMetadata);
                 }
-            }
-            if let Some((id, old)) = matched {
-                if old != *supplied {
-                    let zero = SqlValue::Integer("0".into());
-                    let packed_changed = old.get("packed_info") != supplied.get("packed_info");
-                    let file_completion = binding.kind as u64 == (6u64 << 32) | 49
-                        && crate::reader::num(&old, "type").is_some_and(|n| n & 0xffff == 3)
-                        && (!packed_changed || file_name_completion(&old, supplied)?);
-                    if old.get("status") != Some(&zero)
-                        || (old.get("size") != Some(&zero)
-                            && !(file_completion && old.get("size") == supplied.get("size")))
-                        || supplied.get("status") != Some(&SqlValue::Integer("1".into()))
-                        || (packed_changed && !file_completion)
-                        || old.iter().any(|(k, v)| {
-                            !["status", "size", "access_time", "packed_info"].contains(&k.as_str())
-                                && supplied.get(k) != Some(v)
-                        })
-                    {
-                        return Err(ProfileError::InvalidMetadata);
-                    }
-                    let (size, _) = crate::projection::bound(&supplied["size"])?;
-                    let (access, _) = crate::projection::bound(&supplied["access_time"])?;
-                    let (packed, _) = crate::projection::bound(&supplied["packed_info"])?;
-                    tx.execute("UPDATE MessageResourceDetail SET status=1,size=?1,access_time=?2,packed_info=?3 WHERE resource_id=?4",params![size,access,packed,id])?;
-                    changed = true;
-                }
-                detail_ids.push(id);
-            } else {
-                let mut fields = supplied.clone();
-                fields.insert(
-                    "message_id".into(),
-                    SqlValue::Integer(message_id.to_string()),
-                );
-                detail_ids.push(insert_values(&tx, "MessageResourceDetail", &fields)?);
-                changed = true;
+                matched = Some((*id, old));
             }
         }
-    } else {
-        if !existing.is_empty() {
-            if existing.len() != input.details.len() {
-                return Err(ProfileError::InvalidMetadata);
-            }
-            for (id, fields) in existing.into_iter().zip(&input.details) {
-                if raw_row(
-                    &tx,
-                    "MessageResourceDetail",
-                    "resource_id",
-                    id,
-                    &["resource_id", "message_id"],
-                )? != *fields
+        if let Some((id, old)) = matched {
+            if old != *supplied {
+                let zero = SqlValue::Integer("0".into());
+                let packed_changed = old.get("packed_info") != supplied.get("packed_info");
+                let file_completion = binding.kind as u64 == (6u64 << 32) | 49
+                    && crate::reader::num(&old, "type").is_some_and(|n| n & 0xffff == 3)
+                    && (!packed_changed || file_name_completion(&old, supplied)?);
+                if old.get("status") != Some(&zero)
+                    || (old.get("size") != Some(&zero)
+                        && !(file_completion && old.get("size") == supplied.get("size")))
+                    || supplied.get("status") != Some(&SqlValue::Integer("1".into()))
+                    || (packed_changed && !file_completion)
+                    || old.iter().any(|(k, v)| {
+                        !["status", "size", "access_time", "packed_info"].contains(&k.as_str())
+                            && supplied.get(k) != Some(v)
+                    })
                 {
                     return Err(ProfileError::InvalidMetadata);
                 }
-                detail_ids.push(id);
-            }
-        } else {
-            for detail in &input.details {
-                let mut fields = detail.clone();
-                fields.insert(
-                    "message_id".into(),
-                    SqlValue::Integer(message_id.to_string()),
-                );
-                detail_ids.push(insert_values(&tx, "MessageResourceDetail", &fields)?);
+                let (size, _) = crate::projection::bound(&supplied["size"])?;
+                let (access, _) = crate::projection::bound(&supplied["access_time"])?;
+                let (packed, _) = crate::projection::bound(&supplied["packed_info"])?;
+                tx.execute("UPDATE MessageResourceDetail SET status=1,size=?1,access_time=?2,packed_info=?3 WHERE resource_id=?4",params![size,access,packed,id])?;
                 changed = true;
             }
+            detail_ids.push(id);
+        } else {
+            let mut fields = supplied.clone();
+            fields.insert(
+                "message_id".into(),
+                SqlValue::Integer(message_id.to_string()),
+            );
+            detail_ids.push(insert_values(&tx, "MessageResourceDetail", &fields)?);
+            changed = true;
         }
     }
     tx.commit()?;
@@ -1944,87 +1890,6 @@ pub struct AppliedHardlinkCache {
     pub relative_path: String,
     pub changed: bool,
     pub plaintext_bytes: usize,
-}
-/// Register verified ordinary file/video bytes in the observed month/hardlink
-/// namespace. This does not invent a MessageResourceDetail subtype or packed
-/// attachment record; adapters with that metadata can register it separately.
-/// A digest prefix makes the local filename deterministic and collision bounded.
-#[allow(clippy::too_many_arguments)]
-pub fn cache_hardlink_media_projection(
-    location: &ProfileLocation,
-    keys: &KeyFile,
-    source: &SourceMessageId,
-    chat: &str,
-    kind: HardlinkKind,
-    filename: &str,
-    plaintext: &[u8],
-    options: &WriteOptions,
-) -> Result<AppliedHardlinkCache> {
-    ownership(location, keys, options)?;
-    if plaintext.is_empty()
-        || plaintext.len() > hardlink_limit(kind)
-        || !valid_component(filename)
-        || filename.len() > 180
-    {
-        return Err(ProfileError::InvalidMetadata);
-    }
-    let binding = message_binding(location, keys, source, chat, options)?;
-    let expected = match kind {
-        HardlinkKind::File => 49,
-        HardlinkKind::Video => 43,
-        _ => return Err(ProfileError::InvalidQuery),
-    };
-    if binding.kind & 0x7fffffff != expected
-        || (kind == HardlinkKind::File && (binding.kind as u64 >> 32) != 6)
-    {
-        return Err(ProfileError::InvalidQuery);
-    }
-    if kind == HardlinkKind::Video && wechat_media::inspect_video_container(plaintext).is_err() {
-        return Err(ProfileError::InvalidMetadata);
-    }
-    let hash = format!("{:x}", Md5::digest(plaintext));
-    let month = chrono::DateTime::from_timestamp(binding.time, 0)
-        .ok_or(ProfileError::InvalidMetadata)?
-        .format("%Y-%m")
-        .to_string();
-    let local_name = format!("{hash}_{filename}");
-    let relative_path = format!("{}/{month}/{local_name}", kind.directory()?);
-    let mut changed = publish_cache_file(
-        location,
-        &relative_path,
-        plaintext,
-        &hex::encode(Sha256::digest(plaintext)),
-        options,
-    )?;
-    let mut fields = RawFields::new();
-    for (k, n) in [
-        ("md5_hash", hardlink_md5_hash(&hash)? as i64),
-        ("type", if kind == HardlinkKind::File { 1 } else { 3 }),
-        ("file_size", plaintext.len() as i64),
-        ("modify_time", binding.time),
-    ] {
-        fields.insert(k.into(), SqlValue::Integer(n.to_string()));
-    }
-    fields.insert("md5".into(), SqlValue::Text(hash));
-    fields.insert("file_name".into(), SqlValue::Text(local_name));
-    fields.insert("extra_buffer".into(), SqlValue::Blob(String::new()));
-    changed |= apply_hardlink_projection(
-        location,
-        keys,
-        &HardlinkProjection {
-            kind,
-            first_directory: month,
-            second_directory: None,
-            fields,
-        },
-        options,
-    )?
-    .changed;
-    Ok(AppliedHardlinkCache {
-        relative_path,
-        changed,
-        plaintext_bytes: plaintext.len(),
-    })
 }
 
 #[cfg(test)]

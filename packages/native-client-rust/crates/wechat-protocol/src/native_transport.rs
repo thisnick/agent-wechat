@@ -86,9 +86,8 @@ impl TaskSpawner for TokioSpawner {
 
 /// [`StreamTransport`] that opens Tokio TCP connections.
 ///
-/// Hosts are resolved with the system resolver, as the blocking MMTLS
-/// session does; `wechat-protocol` checks long-link hosts against its
-/// allowlist before connecting.
+/// Hosts are resolved with the system resolver; `wechat-protocol` checks
+/// long-link hosts against its allowlist before connecting.
 #[derive(Clone, Debug, Default)]
 pub struct TokioStreamTransport {
     _private: (),

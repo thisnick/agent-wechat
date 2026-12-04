@@ -105,20 +105,6 @@ pub(crate) fn response(bytes: &[u8]) -> Result<MessageRecallReply> {
     })
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-impl NativeClient {
-    /// Submit once without credential renewal, login fallback or automatic retry.
-    #[doc(hidden)]
-    pub(crate) fn recall_message_snapshot(
-        &self,
-        state: &mut AccountState,
-        recall: &MessageRecall,
-    ) -> Result<MessageRecallReply> {
-        let body = request(state, recall)?;
-        response(&self.authenticated_rpc(state, CGI, PATH, &body)?)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -204,7 +204,7 @@ for the component boundaries and storage model.
 To work without the daemon, use the
 [Rust libraries](https://thisnick.github.io/agent-wechat/api/rust/)
 for the protocol, profiles, and calls, published on crates.io. `wechat-protocol`
-can be built without OpenSSL and for WebAssembly (`wasm32`).
+is pure Rust, without OpenSSL, and also builds for WebAssembly (`wasm32`).
 
 Upgrading an older installation? Follow the [migration guide](https://thisnick.github.io/agent-wechat/use/migrate/) and retain your profiles and backups.
 

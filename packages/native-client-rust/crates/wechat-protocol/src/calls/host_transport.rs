@@ -121,8 +121,6 @@ impl CallHostRpcError {
                 std::io::ErrorKind::BrokenPipe => "broken_pipe",
                 _ => "io",
             };
-        } else if is_openssl_crypto_error(cause) {
-            result.code = "openssl_crypto";
         } else if cause.is::<crate::crypto::CryptoBackendError>() {
             result.code = "crypto";
         } else if let Some((code, value)) = cause
@@ -154,18 +152,6 @@ fn classify_reqwest_error(cause: &anyhow::Error) -> Option<(&'static str, Option
     {
         let _ = cause;
         None
-    }
-}
-
-fn is_openssl_crypto_error(cause: &anyhow::Error) -> bool {
-    #[cfg(feature = "openssl-crypto")]
-    {
-        cause.is::<openssl::error::ErrorStack>()
-    }
-    #[cfg(not(feature = "openssl-crypto"))]
-    {
-        let _ = cause;
-        false
     }
 }
 
@@ -463,20 +449,5 @@ mod tests {
         );
         assert!(!diagnostic.to_string().contains("private"));
         assert!(!diagnostic.may_have_submitted());
-
-        #[cfg(feature = "openssl-crypto")]
-        {
-            let cause = anyhow::Error::new(openssl::error::ErrorStack::get())
-                .context("MMTLS signature record authentication")
-                .context("synthetic private response and credentials");
-            let diagnostic = CallHostRpcError::from_cause(CallHostStage::Handshake, &cause);
-            assert_eq!(diagnostic.code, "openssl_crypto");
-            assert_eq!(
-                diagnostic.crypto_step,
-                Some("signature_record_authentication")
-            );
-            assert!(!diagnostic.to_string().contains("private"));
-            assert!(!diagnostic.may_have_submitted());
-        }
     }
 }

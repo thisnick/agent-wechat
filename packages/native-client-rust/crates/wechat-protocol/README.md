@@ -1,12 +1,11 @@
 # wechat-protocol
 
 Native protocol library for the Linux 4.1.13.26 profile. This is Rust
-protocol code using vendored OpenSSL primitives by default (`openssl-crypto`)
-or an opt-in pure-Rust backend (`pure-rust-crypto`); it does not execute Node or load an
-official WeChat executable/library. On native targets,
-`ProtocolTransport::native()` runs login and every account request
-asynchronously on Tokio. The blocking APIs are deprecated since 3.2 and are
-removed in 4.0.
+protocol code using pure-Rust cryptographic primitives; it does not execute
+Node, link OpenSSL or load an official WeChat executable/library. Every client
+is bound to a `ProtocolTransport` and runs login and every account request
+asynchronously; on native targets, `ProtocolTransport::native()` runs them on
+Tokio.
 
 ## Start with NativeClient
 
@@ -89,10 +88,10 @@ and uploads without full-file buffering, and the async standalone downloaders
 `fetch_link_thumbnail_async`, `fetch_tp_media_async`,
 `fetch_tp_media_to_async`, `fetch_channels_video_async`).
 
-On `wasm32-unknown-unknown`, blocking OS-socket methods and `reqwest` are
-omitted automatically (`cfg(not(target_arch = "wasm32"))`) with no extra Cargo
-features. Build with `default-features = false, features = ["pure-rust-crypto"]`
-and select a `getrandom` 0.4 backend in the application crate (for browser/IWA
+On `wasm32-unknown-unknown`, the native transport, `reqwest` and file-backed
+upload sources are omitted automatically (`cfg(not(target_arch = "wasm32"))`)
+with no extra Cargo features. Build with `default-features = false` and select
+a `getrandom` 0.4 backend in the application crate (for browser/IWA
 targets, add `getrandom = { version = "0.4", features = ["wasm_js"] }` and
 `RUSTFLAGS='--cfg getrandom_backend="wasm_js"'`; for custom runtimes, use
 `RUSTFLAGS='--cfg getrandom_backend="custom"'`).
@@ -106,12 +105,11 @@ still completes after its future is dropped, and its verified cookie is
 committed. Without one (for example on wasm32 or a custom transport with no
 spawner), the operation runs inline: don't drop it after submission.
 
-The blocking APIs (`request_blocking`, `open_push_connection_blocking`, the
-`*_blocking` logout and shutdown forms, the blocking login methods, the
+The blocking APIs of 3.x (`request_blocking`, `open_push_connection_blocking`,
+the `*_blocking` logout and shutdown forms, the blocking login methods, the
 blocking `CdnClient` methods, `PreparedFileUpload`, the blocking downloaders,
-and `NativeClient::new` / `from_account` without a transport) are deprecated
-since 3.2 and are removed in 4.0. Each deprecation note names its async
-replacement.
+and `NativeClient::new` / `from_account` without a transport) were removed in
+4.0. The changelog names the async replacement of each.
 
 `account_lease()` supplies a credential-free generation check for media
 workers; it does not replace a request's final submission guard. Logout is
@@ -202,19 +200,13 @@ ceiling, supplied JPEG image variants and MP4/thumbnail uploads. Metadata finali
 files, images, videos and bounded SILK voice notes. Cargo features control the
 bundled native dependencies: `voice-silk` (default) compiles the bundled
 portable SILK C SDK for `silk::encode` and `silk::decode` without loading an
-official client codec; `openssl-crypto` (default) uses vendored OpenSSL; and
-`pure-rust-crypto` uses pure-Rust cryptographic primitives without OpenSSL.
-Disabling default features requires selecting at least one crypto backend
-(`openssl-crypto` or `pure-rust-crypto`). If both crypto features are enabled
-via Cargo feature unification (for example, when default features remain enabled
-or another crate in the dependency graph enables `openssl-crypto`),
-`openssl-crypto` takes precedence. Omitting `voice-silk` skips the C
-SILK build while keeping `silk::validate_framing`, `silk::wav`, voice bounds,
-and all protocol codecs. Portable callers can use `crypto::Curve`,
+official client codec. Omitting `voice-silk` skips the C SILK build while
+keeping `silk::validate_framing`, `silk::wav`, voice bounds, and all protocol
+codecs. The cryptographic primitives are pure Rust on every target and need no
+feature; `pure-rust-crypto` selects nothing and is kept so that manifests
+written for 3.x still resolve. The `crypto` module offers `crypto::Curve`,
 `Ecdh::generate_for`, `Ecdh::from_private_for`, `crypto::cbc_encrypt`, and
-`crypto::cbc_decrypt`; the OpenSSL-typed `Ecdh::generate`,
-`Ecdh::from_private`, and `crypto::cbc` wrappers remain available under
-`openssl-crypto`. A separate core layer owns resizing, input conversion,
+`crypto::cbc_decrypt`. A separate core layer owns resizing, input conversion,
 durable jobs, upload readback and uncertain-send handling. Sticker retrieval is
 restricted to the verified original-byte CDN host, with pinned public DNS,
 redirect refusal, MD5 validation and bounded full image decoding.
@@ -314,8 +306,9 @@ scene 7; a transport-ready longlink alone does not prove account push associatio
 
 The HTTP carrier is port 80 with authenticated MMTLS data. System DNS resolution
 is outside a strict end-to-end deadline; subsequent connect/read/write and HTTP
-requests are bounded. A caller cancellation does not stop an in-progress blocking
-send, so ownership and completion must remain with the service actor.
+requests are bounded. A caller cancellation does not recall a request already
+handed to transport, so ownership and completion must remain with the service
+actor.
 
 Run `cargo test -p wechat-protocol` from the native Rust workspace. See `NOTICE`
 for the public fixture license and pin provenance.

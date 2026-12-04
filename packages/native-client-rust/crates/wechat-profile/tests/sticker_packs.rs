@@ -30,6 +30,35 @@ fn read(location: &ProfileLocation, keys: &KeyFile) -> ProfileReader {
     )
     .unwrap()
 }
+/// One stored package row, read straight from the fixture database.
+struct StoredPack {
+    name: String,
+    payment_status: i64,
+    download_status: i64,
+    install_time: i64,
+    remove_time: i64,
+    sort_order: i64,
+}
+fn stored_pack(location: &ProfileLocation, id: &str) -> StoredPack {
+    Connection::open(location.root().join("db_storage/emoticon/emoticon.db"))
+        .unwrap()
+        .query_row(
+            "SELECT package_name_,payment_status_,download_status_,install_time_,remove_time_,\
+             sort_order_ FROM kStoreEmoticonPackageTable WHERE package_id_=?1",
+            [id],
+            |row| {
+                Ok(StoredPack {
+                    name: row.get(0)?,
+                    payment_status: row.get(1)?,
+                    download_status: row.get(2)?,
+                    install_time: row.get(3)?,
+                    remove_time: row.get(4)?,
+                    sort_order: row.get(5)?,
+                })
+            },
+        )
+        .unwrap()
+}
 #[test]
 fn message_original_is_independent_of_saved_membership_and_pack_cache_removal() {
     let (_dir, location, keys, options) = fixture();
@@ -175,7 +204,7 @@ fn membership_does_not_reset_existing_content_state_and_removal_preserves_saved_
         ..Default::default()
     };
     apply_sticker_pack_membership(&location, &keys, &[fresh, new], &[], &options).unwrap();
-    let stored = read(&location, &keys).sticker_pack_record("keep").unwrap();
+    let stored = stored_pack(&location, "keep");
     assert_eq!(
         (
             stored.name.as_str(),
@@ -267,7 +296,7 @@ fn content_requires_membership_and_updates_only_readiness_with_one_based_ordinal
     apply_sticker_pack_membership(&location, &keys, &[record], &[], &options).unwrap();
     apply_sticker_pack_content(&location, &keys, "pack", &[file], &options).unwrap();
     let reader = read(&location, &keys);
-    let pack = reader.sticker_pack_record("pack").unwrap();
+    let pack = stored_pack(&location, "pack");
     assert_eq!(
         (pack.download_status, pack.install_time, pack.sort_order),
         (1, 123, 8)
@@ -281,13 +310,7 @@ fn content_requires_membership_and_updates_only_readiness_with_one_based_ordinal
     assert!(
         apply_sticker_pack_membership(&location, &keys, &[], &["pack".into()], &denied).is_err()
     );
-    assert_eq!(
-        read(&location, &keys)
-            .sticker_pack_record("pack")
-            .unwrap()
-            .download_status,
-        1
-    );
+    assert_eq!(stored_pack(&location, "pack").download_status, 1);
 }
 #[test]
 fn cache_publication_replay_and_cleanup_are_scoped_to_one_product() {
