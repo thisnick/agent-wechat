@@ -34,7 +34,7 @@ struct PackJob {
 }
 impl Core {
     /// Request Saved, added packs, or both through one asynchronous operation.
-    pub fn sync_stickers(
+    pub(crate) fn sync_stickers(
         self: &Arc<Self>,
         account: &str,
         key: &str,
@@ -77,7 +77,7 @@ impl Core {
     }
     /// Establish or remove eligible-free membership with a stable submission key.
     /// This does not initiate the separate pack media acquisition operation.
-    pub fn set_sticker_pack_membership(
+    pub(crate) fn set_sticker_pack_membership(
         self: &Arc<Self>,
         account: &str,
         key: &str,

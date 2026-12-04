@@ -704,14 +704,7 @@ pub(super) async fn send(
     if input.get("kind").is_some_and(|v| v == "sticker") {
         let request: wechat_core::StickerSendRequest = serde_json::from_value(input)
             .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "invalid_request"))?;
-        let core = app.core.clone();
-        let key = key.to_string();
-        let guard = core.lock_account(&a).await?;
-        let job = super::work(move || {
-            let _guard = guard;
-            core.send_sticker(&a, &key, request)
-        })
-        .await?;
+        let job = app.core.stickers(&a)?.send(key, request).await?;
         return Ok((
             StatusCode::ACCEPTED,
             Json(serde_json::to_value(job).map_err(anyhow::Error::from)?),

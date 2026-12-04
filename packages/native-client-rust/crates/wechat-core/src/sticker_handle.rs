@@ -1,6 +1,6 @@
 //! Account-bound sticker API. The handle owns gating, blocking work and job admission.
 use crate::*;
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 use std::sync::Arc;
 use wechat_error::codes;
 pub use wechat_protocol::{StickerId, StickerPackId};
@@ -52,7 +52,8 @@ impl StickerAccount {
             let _guard = guard;
             action(core, account)
         })
-        .await?
+        .await
+        .context("account worker stopped")?
     }
     async fn network<T: Send + 'static>(
         &self,
@@ -74,7 +75,17 @@ impl StickerAccount {
             };
             action(core, account, &mut permit)
         })
-        .await?
+        .await
+        .context("account worker stopped")?
+    }
+    /// Read Saved followed by every account-added pack, in picker order.
+    pub async fn collections(&self) -> Result<StickerCollections> {
+        let account = self.account.clone();
+        self.core
+            .read(&self.account, move |core| {
+                core.sticker_collections(&account)
+            })
+            .await
     }
     /// Read Saved in canonical picker order, with its collection revision.
     pub async fn list(&self) -> Result<CustomStickerList> {
@@ -84,15 +95,10 @@ impl StickerAccount {
             .await
     }
     /// Read one Saved item and index already owned original/preview references.
+    /// Indexing writes operational media references, so it holds the account guard.
     pub async fn get(&self, id: &StickerId) -> Result<CustomSticker> {
         let id = id.to_string();
         self.run(move |core, account| core.custom_sticker(&account, &id))
-            .await
-    }
-    /// Read verified bytes through an authenticated media identity; never acquires.
-    pub async fn media(&self, asset_id: &str) -> Result<MediaContent> {
-        let id = asset_id.to_string();
-        self.run(move |core, account| core.media_content(&account, &id))
             .await
     }
     /// Prepare an existing uploaded source outside the account actor.
@@ -100,6 +106,16 @@ impl StickerAccount {
         let key = key.to_string();
         self.run(move |core, account| core.prepare_sticker(&account, &key, request))
             .await
+    }
+    /// Read one preparation and its verified media references. It takes no
+    /// account guard and never starts a worker or a transfer.
+    pub async fn preparation(&self, id: &StickerPreparationId) -> Result<MediaJob> {
+        let core = self.core.clone();
+        let account = self.account.clone();
+        let id = id.as_str().to_string();
+        tokio::task::spawn_blocking(move || core.sticker_preparation(&account, &id))
+            .await
+            .context("account worker stopped")?
     }
     /// Save validated preparation output without sending it.
     pub async fn add_prepared(&self, key: &str, id: &StickerPreparationId) -> Result<MediaJob> {
@@ -256,12 +272,6 @@ impl StickerAccount {
     pub async fn sync(&self, key: &str, scope: StickerSyncScope) -> Result<MediaJob> {
         let key = key.to_string();
         self.run(move |core, account| core.sync_stickers(&account, &key, scope))
-            .await
-    }
-    /// Inspect the existing job without submitting another operation.
-    pub async fn job(&self, id: &str) -> Result<MediaJob> {
-        let id = id.to_string();
-        self.run(move |core, account| core.media_job(&account, &id))
             .await
     }
 }

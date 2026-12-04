@@ -49,7 +49,7 @@ impl Core {
         Ok((*result?).clone())
     }
     /// Derive Saved and all canonical added-pack picker descriptors.
-    pub fn sticker_collections(&self, account: &str) -> Result<StickerCollections> {
+    pub(crate) fn sticker_collections(&self, account: &str) -> Result<StickerCollections> {
         let mut items = vec![StickerCollection {
             id: "saved".into(),
             kind: "saved".into(),
@@ -71,7 +71,7 @@ impl Core {
     }
     /// Read the complete account-added list from the official profile. Catalog
     /// pagination or cache coverage cannot remove members from this view.
-    pub fn added_sticker_packs(&self, account: &str) -> Result<StickerPackList> {
+    pub(crate) fn added_sticker_packs(&self, account: &str) -> Result<StickerPackList> {
         let reader = self.profile_reader_owned(account)?;
         let mut items = vec![];
         for pack in reader.installed_sticker_packs()? {

@@ -64,7 +64,7 @@ pub(super) fn pack_asset_id(pack: &str, item: &str, role: &str) -> String {
 impl Core {
     /// Acquire one selected pack, or its selected item, through an idempotent job.
     /// Unadded content remains temporary; it never fabricates profile membership.
-    pub fn download_sticker_pack(
+    pub(crate) fn download_sticker_pack(
         self: &Arc<Self>,
         account: &str,
         key: &str,

@@ -1,6 +1,9 @@
 //! Resource-oriented local sticker views and owned-media preparation.
 use super::*;
-use wechat_core::StickerPreparationRequest;
+use wechat_core::{
+    CustomStickerSource, MediaJob, StickerAccount, StickerId, StickerPackId, StickerPreparationId,
+    StickerPreparationRequest,
+};
 use wechat_error::codes;
 
 pub(super) fn routes() -> Router<App> {
@@ -41,13 +44,8 @@ async fn prepare(
     Json(input): Json<StickerPreparationRequest>,
 ) -> ApiResult<impl IntoResponse> {
     c.require(Some(&a), "send")?;
-    let key = idempotency_key(&headers)?.to_owned();
-    let guard = app.core.lock_account(&a).await?;
-    let job = work(move || {
-        let _guard = guard;
-        app.core.prepare_sticker(&a, &key, input)
-    })
-    .await?;
+    let key = idempotency_key(&headers)?;
+    let job = app.core.stickers(&a)?.prepare(key, input).await?;
     let location = format!(
         "/v1/accounts/{}/sticker-preparations/{}",
         job.account_id, job.id
@@ -58,9 +56,11 @@ async fn preparation(
     State(app): State<App>,
     Extension(c): Extension<Claims>,
     Path((a, id)): Path<(String, String)>,
-) -> ApiResult<Json<wechat_core::MediaJob>> {
+) -> ApiResult<Json<MediaJob>> {
     c.require(Some(&a), "media")?;
-    Ok(Json(app.core.sticker_preparation(&a, &id)?))
+    let stickers = app.core.stickers(&a)?;
+    let id = StickerPreparationId::parse(&id)?;
+    Ok(Json(stickers.preparation(&id).await?))
 }
 async fn custom(
     State(app): State<App>,
@@ -68,10 +68,7 @@ async fn custom(
     Path(a): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
     c.require(Some(&a), "media")?;
-    let saved = app
-        .core
-        .read(&a.clone(), move |core| core.saved_stickers(&a))
-        .await?;
+    let saved = app.core.stickers(&a)?.list().await?;
     Ok(([("etag", format!("\"{}\"", saved.revision))], Json(saved)))
 }
 async fn custom_item(
@@ -80,15 +77,9 @@ async fn custom_item(
     Path((a, id)): Path<(String, String)>,
 ) -> ApiResult<Json<wechat_core::CustomSticker>> {
     c.require(Some(&a), "media")?;
-    // Indexing existing cache bytes writes operational media references, so
-    // use the same account gate as the ordinary attachment-list endpoint.
-    let guard = app.core.lock_account(&a).await?;
-    let item = work(move || {
-        let _guard = guard;
-        app.core.custom_sticker(&a, &id)
-    })
-    .await?;
-    Ok(Json(item))
+    let stickers = app.core.stickers(&a)?;
+    let id = StickerId::parse(&id)?;
+    Ok(Json(stickers.get(&id).await?))
 }
 
 fn collection_match(headers: &HeaderMap) -> ApiResult<String> {
@@ -110,7 +101,7 @@ fn collection_match(headers: &HeaderMap) -> ApiResult<String> {
         ))?;
     Ok(revision.to_owned())
 }
-fn submitted_job(job: wechat_core::MediaJob) -> Response {
+fn submitted_job(job: MediaJob) -> Response {
     let location = format!("/v1/accounts/{}/jobs/{}", job.account_id, job.id);
     (StatusCode::ACCEPTED, [("location", location)], Json(job)).into_response()
 }
@@ -122,13 +113,18 @@ async fn add(
     Json(input): Json<wechat_core::AddCustomStickerRequest>,
 ) -> ApiResult<Response> {
     c.require(Some(&a), "send")?;
-    let key = idempotency_key(&headers)?.to_owned();
-    let guard = app.core.lock_account(&a).await?;
-    let job = work(move || {
-        let _guard = guard;
-        app.core.add_custom_sticker(&a, &key, input)
-    })
-    .await?;
+    let key = idempotency_key(&headers)?;
+    let stickers = app.core.stickers(&a)?;
+    let job = match input.source {
+        CustomStickerSource::Prepared { preparation_id } => {
+            let id = StickerPreparationId::parse(preparation_id)?;
+            stickers.add_prepared(key, &id).await?
+        }
+        CustomStickerSource::Message {
+            message_id,
+            asset_id,
+        } => stickers.save_received(key, &message_id, &asset_id).await?,
+    };
     Ok(submitted_job(job))
 }
 async fn move_item(
@@ -139,17 +135,15 @@ async fn move_item(
     Json(input): Json<wechat_core::MoveCustomStickerRequest>,
 ) -> ApiResult<Response> {
     c.require(Some(&a), "send")?;
-    let key = idempotency_key(&headers)?.to_owned();
+    let key = idempotency_key(&headers)?;
     let revision = collection_match(&headers)?;
-    let guard = app.core.lock_account(&a).await?;
-    let core = app.core.clone();
-    let account = a.clone();
-    let result = work(move || {
-        let _guard = guard;
-        core.move_custom_sticker(&account, &key, &id, &revision, input)
-    })
-    .await;
-    mutation_result(app, a, result).await
+    let stickers = app.core.stickers(&a)?;
+    let id = StickerId::parse(&id)?;
+    let after = input.position.after_id.map(StickerId::parse).transpose()?;
+    let result = stickers
+        .move_after(key, &id, after.as_ref(), &revision)
+        .await;
+    mutation_result(&stickers, result).await
 }
 async fn remove(
     State(app): State<App>,
@@ -158,30 +152,21 @@ async fn remove(
     headers: HeaderMap,
 ) -> ApiResult<Response> {
     c.require(Some(&a), "send")?;
-    let key = idempotency_key(&headers)?.to_owned();
+    let key = idempotency_key(&headers)?;
     let revision = collection_match(&headers)?;
-    let guard = app.core.lock_account(&a).await?;
-    let core = app.core.clone();
-    let account = a.clone();
-    let result = work(move || {
-        let _guard = guard;
-        core.remove_custom_sticker(&account, &key, &id, &revision)
-    })
-    .await;
-    mutation_result(app, a, result).await
+    let stickers = app.core.stickers(&a)?;
+    let id = StickerId::parse(&id)?;
+    let result = stickers.remove(key, &id, &revision).await;
+    mutation_result(&stickers, result).await
 }
 async fn mutation_result(
-    app: App,
-    account: String,
-    result: ApiResult<wechat_core::MediaJob>,
+    stickers: &StickerAccount,
+    result: Result<MediaJob>,
 ) -> ApiResult<Response> {
-    match result {
+    match result.map_err(ApiError::from) {
         Ok(job) => Ok(submitted_job(job)),
         Err(ApiError(StatusCode::PRECONDITION_FAILED, _)) => {
-            let saved = app
-                .core
-                .read(&account.clone(), move |core| core.saved_stickers(&account))
-                .await?;
+            let saved = stickers.list().await?;
             Ok((StatusCode::PRECONDITION_FAILED, [("etag",format!("\"{}\"",saved.revision))],
                 Json(json!({"error":{"code":"sticker_revision_mismatch", "currentRevision":saved.revision}}))).into_response())
         }
@@ -197,13 +182,8 @@ async fn sync(
     Json(input): Json<wechat_core::StickerSyncRequest>,
 ) -> ApiResult<Response> {
     c.require(Some(&a), "send")?;
-    let key = idempotency_key(&headers)?.to_owned();
-    let guard = app.core.lock_account(&a).await?;
-    let job = work(move || {
-        let _guard = guard;
-        app.core.sync_stickers(&a, &key, input.scope)
-    })
-    .await?;
+    let key = idempotency_key(&headers)?;
+    let job = app.core.stickers(&a)?.sync(key, input.scope).await?;
     Ok(submitted_job(job))
 }
 async fn download(
@@ -214,21 +194,18 @@ async fn download(
     Json(input): Json<wechat_core::StickerDownloadRequest>,
 ) -> ApiResult<Response> {
     c.require(Some(&a), "media")?;
-    let key = idempotency_key(&headers)?.to_owned();
-    let guard = app.core.lock_account(&a).await?;
-    let job = work(move || {
-        let _guard = guard;
-        match (input.pack_id, input.sticker_id, input.asset_id) {
-            (Some(pack), item, None) => {
-                app.core
-                    .download_sticker_pack(&a, &key, &pack, item.as_deref())
-            }
-            (None, Some(item), None) => app.core.download_custom_sticker(&a, &key, &item),
-            (None, None, Some(asset)) => app.core.download_sticker_preview(&a, &key, &asset),
-            _ => anyhow::bail!(codes::INVALID_STICKER_DOWNLOAD),
+    let key = idempotency_key(&headers)?;
+    let stickers = app.core.stickers(&a)?;
+    let job = match (input.pack_id, input.sticker_id, input.asset_id) {
+        (Some(pack), item, None) => {
+            let pack = StickerPackId::parse(pack)?;
+            let item = item.map(StickerId::parse).transpose()?;
+            stickers.acquire_pack(key, &pack, item.as_ref()).await?
         }
-    })
-    .await?;
+        (None, Some(item), None) => stickers.acquire(key, &StickerId::parse(item)?).await?,
+        (None, None, Some(asset)) => stickers.acquire_preview(key, &asset).await?,
+        _ => return Err(anyhow::Error::from(codes::INVALID_STICKER_DOWNLOAD).into()),
+    };
     Ok(submitted_job(job))
 }
 
@@ -261,11 +238,7 @@ async fn collections(
     Path(a): Path<String>,
 ) -> ApiResult<Json<wechat_core::StickerCollections>> {
     c.require(Some(&a), "media")?;
-    Ok(Json(
-        app.core
-            .read(&a.clone(), move |core| core.sticker_collections(&a))
-            .await?,
-    ))
+    Ok(Json(app.core.stickers(&a)?.collections().await?))
 }
 async fn packs(
     State(app): State<App>,
@@ -297,7 +270,7 @@ async fn pack(
     Path((a, id)): Path<(String, String)>,
 ) -> ApiResult<Json<wechat_core::StickerPack>> {
     c.require(Some(&a), "media")?;
-    let id = wechat_core::StickerPackId::parse(&id)?;
+    let id = StickerPackId::parse(&id)?;
     Ok(Json(app.core.stickers(&a)?.pack(&id).await?))
 }
 
@@ -308,7 +281,7 @@ async fn pack_items(
     Query(query): Query<StickerLanguageQuery>,
 ) -> ApiResult<Json<wechat_core::StickerPackStickers>> {
     c.require(Some(&a), "media")?;
-    let id = wechat_core::StickerPackId::parse(&id)?;
+    let id = StickerPackId::parse(&id)?;
     Ok(Json(
         app.core
             .stickers(&a)?
@@ -324,7 +297,7 @@ async fn pack_item(
     Query(query): Query<StickerLanguageQuery>,
 ) -> ApiResult<Json<wechat_core::StickerPackSticker>> {
     c.require(Some(&a), "media")?;
-    let id = wechat_core::StickerPackId::parse(&id)?;
+    let id = StickerPackId::parse(&id)?;
     let items = app
         .core
         .stickers(&a)?
@@ -354,14 +327,10 @@ async fn add_pack(
     Json(_input): Json<StickerPackMembershipRequest>,
 ) -> ApiResult<Response> {
     c.require(Some(&a), "send")?;
-    let key = idempotency_key(&headers)?.to_owned();
-    let guard = app.core.lock_account(&a).await?;
-    let job = work(move || {
-        let _guard = guard;
-        app.core.set_sticker_pack_membership(&a, &key, &id, true)
-    })
-    .await?;
-    Ok(submitted_job(job))
+    let key = idempotency_key(&headers)?;
+    let stickers = app.core.stickers(&a)?;
+    let id = StickerPackId::parse(&id)?;
+    Ok(submitted_job(stickers.add_pack(key, &id).await?))
 }
 async fn remove_pack(
     State(app): State<App>,
@@ -370,12 +339,12 @@ async fn remove_pack(
     headers: HeaderMap,
 ) -> ApiResult<Response> {
     c.require(Some(&a), "send")?;
-    let key = idempotency_key(&headers)?.to_owned();
-    let guard = app.core.lock_account(&a).await?;
-    let job = work(move || {
-        let _guard = guard;
-        app.core.set_sticker_pack_membership(&a, &key, &id, false)
-    })
-    .await?;
-    Ok(submitted_job(job))
+    let key = idempotency_key(&headers)?;
+    let stickers = app.core.stickers(&a)?;
+    let id = StickerPackId::parse(&id)?;
+    Ok(submitted_job(stickers.remove_pack(key, &id).await?))
 }
+
+#[cfg(test)]
+#[path = "stickers_tests.rs"]
+mod tests;

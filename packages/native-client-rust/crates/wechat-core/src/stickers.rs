@@ -165,7 +165,7 @@ pub(crate) fn is_ordinary_or_tp(content: &str) -> bool {
 
 impl crate::Core {
     /// Read Saved membership from the supported official profile without a network refresh.
-    pub fn saved_stickers(&self, account: &str) -> anyhow::Result<crate::CustomStickerList> {
+    pub(crate) fn saved_stickers(&self, account: &str) -> anyhow::Result<crate::CustomStickerList> {
         let saved = self.profile_reader_owned(account)?.saved_stickers()?;
         Ok(crate::CustomStickerList {
             items: saved

@@ -6,7 +6,7 @@ use wechat_error::codes;
 impl Core {
     /// Queue idempotent preparation of an uploaded image, GIF, or MOV/MP4 video. The
     /// caller holds the account mutation guard during admission.
-    pub fn prepare_sticker(
+    pub(crate) fn prepare_sticker(
         self: &Arc<Self>,
         account: &str,
         key: &str,
@@ -78,7 +78,7 @@ impl Core {
 
     /// Read the preparation job and its verified media references. No worker or
     /// network transfer is started by this read.
-    pub fn sticker_preparation(&self, account: &str, id: &str) -> Result<MediaJob> {
+    pub(crate) fn sticker_preparation(&self, account: &str, id: &str) -> Result<MediaJob> {
         let row = self.store.media_job(account, id)?;
         ensure!(
             row.kind == "sticker_prepare",

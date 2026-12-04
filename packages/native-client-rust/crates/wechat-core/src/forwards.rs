@@ -2171,39 +2171,25 @@ impl Core {
                             break;
                         }
                     };
-                    let prep_job = {
-                        let guard = self.lock_account(account).await?;
-                        let core = self.clone();
-                        let account_s = account.to_owned();
-                        let prep_key = format!("__fwdprep:{id}:{idx}");
-                        let source_id_for_cleanup = uploaded_source_id.clone();
-                        blocking(move || -> Result<crate::MediaJob> {
-                            let _guard = guard;
-                            match core.prepare_sticker(
-                                &account_s,
-                                &prep_key,
-                                StickerPreparationRequest {
-                                    source_id: uploaded_source_id,
-                                    fit: true,
-                                    max_edge: None,
-                                    fps: None,
-                                    trim: None,
-                                },
-                            ) {
-                                Ok(job) => Ok(job),
-                                Err(err) => {
-                                    let _ = core
-                                        .store
-                                        .delete_media_source(&account_s, &source_id_for_cleanup);
-                                    Err(err)
-                                }
-                            }
-                        })
-                        .await
+                    let request = StickerPreparationRequest {
+                        source_id: uploaded_source_id.clone(),
+                        fit: true,
+                        max_edge: None,
+                        fps: None,
+                        trim: None,
                     };
-                    let prep_job = match prep_job {
+                    let prep_key = format!("__fwdprep:{id}:{idx}");
+                    let prepared = self.stickers(account)?.prepare(&prep_key, request).await;
+                    let prep_job = match prepared {
                         Ok(job) => self.wait_media_job(account, &job.id, &cancel).await?,
                         Err(_) => {
+                            let core = self.clone();
+                            let account_s = account.to_owned();
+                            let _ = blocking(move || {
+                                core.store
+                                    .delete_media_source(&account_s, &uploaded_source_id)
+                            })
+                            .await;
                             receipts.items[idx].state = "failed".into();
                             receipts.items[idx].error_code =
                                 Some("forward_media_unavailable".into());
@@ -2430,26 +2416,12 @@ impl Core {
                     let (_, preparation_id) = prepared_source.unwrap_or_default();
                     let preparation_id = preparation_id.unwrap_or_default();
                     let send_key = format!("__fwd:{id}:{idx}");
-                    let destination = plan.request.destination.clone();
-                    let job = {
-                        let guard = self.lock_account(account).await?;
-                        let core = self.clone();
-                        let account_s = account.to_owned();
-                        blocking(move || {
-                            let _guard = guard;
-                            core.send_sticker(
-                                &account_s,
-                                &send_key,
-                                StickerSendRequest {
-                                    kind: crate::StickerSendKind::Sticker,
-                                    thread_id: destination,
-                                    source: StickerSendSource::Prepared { preparation_id },
-                                },
-                            )
-                        })
-                        .await
+                    let request = StickerSendRequest {
+                        kind: crate::StickerSendKind::Sticker,
+                        thread_id: plan.request.destination.clone(),
+                        source: StickerSendSource::Prepared { preparation_id },
                     };
-                    match job {
+                    match self.stickers(account)?.send(&send_key, request).await {
                         Ok(job) => {
                             let done = self.wait_media_job(account, &job.id, &cancel).await?;
                             match done.state.as_str() {
