@@ -52,12 +52,7 @@ const PIP_WIDTH_LANDSCAPE_KEY = "agentwechat-call-pip-width-landscape";
 const SELF_CORNER_STORAGE_KEY = "agentwechat-call-self-corner";
 
 /** Snap a floating item's center point to the nearest of the four bounding corners. */
-export function snapToNearestCorner(
-  centerX: number,
-  centerY: number,
-  boundsWidth: number,
-  boundsHeight: number,
-): CallCorner {
+export function snapToNearestCorner(centerX: number, centerY: number, boundsWidth: number, boundsHeight: number): CallCorner {
   const vertical = centerY >= boundsHeight / 2 ? "b" : "t";
   const horizontal = centerX >= boundsWidth / 2 ? "r" : "l";
   return `${vertical}${horizontal}` as CallCorner;
@@ -85,13 +80,7 @@ export function remoteVideoAspect(dims: VideoDimensions | null): {
   ratio: number;
   cssAspectRatio?: string;
 } {
-  if (
-    !dims ||
-    !Number.isFinite(dims.width) ||
-    !Number.isFinite(dims.height) ||
-    dims.width <= 0 ||
-    dims.height <= 0
-  ) {
+  if (!dims || !Number.isFinite(dims.width) || !Number.isFinite(dims.height) || dims.width <= 0 || dims.height <= 0) {
     return { isPortrait: false, ratio: FALLBACK_LANDSCAPE_ASPECT };
   }
   const raw = dims.width / dims.height;
@@ -106,9 +95,7 @@ export function remoteVideoAspect(dims: VideoDimensions | null): {
 /** Default popped-out card width for the current viewport and remote video orientation. */
 export function defaultPipWidth(isPortrait: boolean, viewportWidth: number): number {
   if (viewportWidth <= 720) {
-    return isPortrait
-      ? Math.max(136, Math.min(156, Math.round(viewportWidth * 0.38)))
-      : Math.max(168, Math.min(204, Math.round(viewportWidth * 0.5)));
+    return isPortrait ? Math.max(136, Math.min(156, Math.round(viewportWidth * 0.38))) : Math.max(168, Math.min(204, Math.round(viewportWidth * 0.5)));
   }
   return isPortrait ? 186 : 272;
 }
@@ -124,30 +111,18 @@ export function computePipDimensions(
   const narrow = viewportWidth <= 720;
   const minWidth = isPortrait ? (narrow ? 132 : 148) : narrow ? 160 : 210;
   const maxByViewportWidth = Math.max(minWidth, Math.floor(viewportWidth * (isPortrait ? 0.44 : 0.5)));
-  const maxByHeight = Math.max(
-    minWidth,
-    Math.floor(Math.max(140, viewportHeight - (narrow ? 140 : 168)) * ratio),
-  );
+  const maxByHeight = Math.max(minWidth, Math.floor(Math.max(140, viewportHeight - (narrow ? 140 : 168)) * ratio));
   const absMax = isPortrait ? 300 : 440;
   const maxWidth = Math.max(minWidth, Math.min(absMax, maxByViewportWidth, maxByHeight));
-  const target =
-    preferredWidth !== null && Number.isFinite(preferredWidth)
-      ? preferredWidth
-      : defaultPipWidth(isPortrait, viewportWidth);
+  const target = preferredWidth !== null && Number.isFinite(preferredWidth) ? preferredWidth : defaultPipWidth(isPortrait, viewportWidth);
   const width = Math.round(Math.max(minWidth, Math.min(maxWidth, target)));
   const height = Math.max(100, Math.round(width / ratio));
   return { width, height, minWidth, maxWidth, isPortrait };
 }
 
 /** Compute exact pixel dimensions for the corner self-view so CSS rendering and corner math agree. */
-export function computeSelfViewSize(
-  stageWidth: number,
-  stageHeight: number,
-  dims: VideoDimensions | null,
-): SelfViewDimensions {
-  const hasDims = Boolean(
-    dims && Number.isFinite(dims.width) && Number.isFinite(dims.height) && dims.width > 0 && dims.height > 0,
-  );
+export function computeSelfViewSize(stageWidth: number, stageHeight: number, dims: VideoDimensions | null): SelfViewDimensions {
+  const hasDims = Boolean(dims && Number.isFinite(dims.width) && Number.isFinite(dims.height) && dims.width > 0 && dims.height > 0);
   const rawRatio = hasDims ? dims!.width / dims!.height : 4 / 3;
   const ratio = Math.max(MIN_ASPECT, Math.min(MAX_ASPECT, rawRatio));
   const isPortrait = ratio < 1;
@@ -182,12 +157,7 @@ export function computeSelfViewSize(
 }
 
 /** Compute exact contained (width, height) for a portrait remote video card inside the stage. */
-export function computePortraitStageFrame(
-  stageWidth: number,
-  stageHeight: number,
-  ratio: number,
-  padding: number,
-): VideoDimensions {
+export function computePortraitStageFrame(stageWidth: number, stageHeight: number, ratio: number, padding: number): VideoDimensions {
   const safeRatio = Math.max(MIN_ASPECT, Math.min(1, Number.isFinite(ratio) ? ratio : 9 / 16));
   const availW = Math.max(120, stageWidth - padding * 2);
   const availH = Math.max(120, stageHeight - padding * 2);
@@ -206,17 +176,13 @@ export function pipGripPlacement(corner: CallCorner): PipGripPlacement {
   const horizontal = isRight ? "left" : "right";
   const vertical = isBottom ? "top" : "bottom";
   const cursor = isRight === isBottom ? "nwse-resize" : "nesw-resize";
-  const rotationDeg =
-    isRight && isBottom ? 0 : !isRight && isBottom ? 90 : !isRight && !isBottom ? 180 : 270;
+  const rotationDeg = isRight && isBottom ? 0 : !isRight && isBottom ? 90 : !isRight && !isBottom ? 180 : 270;
   return { horizontal, vertical, cursor, rotationDeg };
 }
 
 /** Clamp Split Chat pane width so both the live video stage and conversation stay comfortable. */
 export function clampSplitChatWidth(width: number, viewportWidth: number): number {
-  const maxAllowed = Math.max(
-    MIN_SPLIT_CHAT_WIDTH,
-    Math.min(MAX_SPLIT_CHAT_WIDTH, Math.floor(viewportWidth - MIN_STAGE_WITH_SPLIT_WIDTH)),
-  );
+  const maxAllowed = Math.max(MIN_SPLIT_CHAT_WIDTH, Math.min(MAX_SPLIT_CHAT_WIDTH, Math.floor(viewportWidth - MIN_STAGE_WITH_SPLIT_WIDTH)));
   if (!Number.isFinite(width)) return Math.min(DEFAULT_SPLIT_CHAT_WIDTH, maxAllowed);
   return Math.round(Math.max(MIN_SPLIT_CHAT_WIDTH, Math.min(maxAllowed, width)));
 }
@@ -238,9 +204,7 @@ function isCallCorner(value: string | null): value is CallCorner {
 
 export function readSavedCorner(kind: "pip" | "self", fallback: CallCorner = "br"): CallCorner {
   try {
-    const raw = globalThis.localStorage?.getItem(
-      kind === "pip" ? PIP_CORNER_STORAGE_KEY : SELF_CORNER_STORAGE_KEY,
-    );
+    const raw = globalThis.localStorage?.getItem(kind === "pip" ? PIP_CORNER_STORAGE_KEY : SELF_CORNER_STORAGE_KEY);
     return isCallCorner(raw) ? raw : fallback;
   } catch {
     return fallback;
@@ -249,18 +213,13 @@ export function readSavedCorner(kind: "pip" | "self", fallback: CallCorner = "br
 
 export function saveCorner(kind: "pip" | "self", corner: CallCorner): void {
   try {
-    globalThis.localStorage?.setItem(
-      kind === "pip" ? PIP_CORNER_STORAGE_KEY : SELF_CORNER_STORAGE_KEY,
-      corner,
-    );
+    globalThis.localStorage?.setItem(kind === "pip" ? PIP_CORNER_STORAGE_KEY : SELF_CORNER_STORAGE_KEY, corner);
   } catch {}
 }
 
 export function readSavedPipWidth(isPortrait: boolean): number | null {
   try {
-    const raw = globalThis.localStorage?.getItem(
-      isPortrait ? PIP_WIDTH_PORTRAIT_KEY : PIP_WIDTH_LANDSCAPE_KEY,
-    );
+    const raw = globalThis.localStorage?.getItem(isPortrait ? PIP_WIDTH_PORTRAIT_KEY : PIP_WIDTH_LANDSCAPE_KEY);
     if (!raw) return null;
     const parsed = Number(raw);
     return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
@@ -271,10 +230,7 @@ export function readSavedPipWidth(isPortrait: boolean): number | null {
 
 export function savePipWidth(isPortrait: boolean, width: number): void {
   try {
-    globalThis.localStorage?.setItem(
-      isPortrait ? PIP_WIDTH_PORTRAIT_KEY : PIP_WIDTH_LANDSCAPE_KEY,
-      String(Math.round(width)),
-    );
+    globalThis.localStorage?.setItem(isPortrait ? PIP_WIDTH_PORTRAIT_KEY : PIP_WIDTH_LANDSCAPE_KEY, String(Math.round(width)));
   } catch {}
 }
 

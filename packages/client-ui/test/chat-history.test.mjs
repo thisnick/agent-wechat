@@ -22,16 +22,10 @@ const asset = (variant, state = "pending", extra = {}) => ({
 });
 
 test("card lines name the sender and summarize each kind of item", () => {
-  assert.equal(
-    cardLine({ id: "0", kind: "text", senderName: "Mei", text: "Lunch at\n noon?" }),
-    "Mei: Lunch at noon?",
-  );
+  assert.equal(cardLine({ id: "0", kind: "text", senderName: "Mei", text: "Lunch at\n noon?" }), "Mei: Lunch at noon?");
   assert.equal(cardLine({ id: "1", kind: "image", senderName: "Dan", title: "IMG_1.jpg" }), "Dan: [Image]");
   assert.equal(itemSummary({ id: "2", kind: "file", title: "plan.pdf" }), "[File] plan.pdf");
-  assert.equal(
-    itemSummary({ id: "3", kind: "chat_history", title: "Chat History of A and B" }),
-    "[Chat History] Chat History of A and B",
-  );
+  assert.equal(itemSummary({ id: "3", kind: "chat_history", title: "Chat History of A and B" }), "[Chat History] Chat History of A and B");
   assert.equal(itemSummary({ id: "4", kind: "link", text: "Trail map" }), "[Link] Trail map");
   assert.equal(itemSummary({ id: "5", kind: "contact_card" }), "[Contact card]");
   assert.equal(itemSummary({ id: "6", kind: "other" }), "[Message]");

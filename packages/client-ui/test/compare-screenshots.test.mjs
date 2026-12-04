@@ -19,7 +19,10 @@ function png(width, height, color = [250, 250, 250], rects = [], options = {}) {
 
 async function folders(before, after) {
   const root = await mkdtemp(join(tmpdir(), "compare-screenshots-"));
-  for (const [dir, files] of [["before", before], ["after", after]]) {
+  for (const [dir, files] of [
+    ["before", before],
+    ["after", after],
+  ]) {
     await mkdir(join(root, dir));
     for (const [name, bytes] of Object.entries(files)) await writeFile(join(root, dir, `${name}.png`), bytes);
   }
@@ -41,12 +44,18 @@ test("a run sorts screenshots into changed, added, removed and unchanged", async
       "new@desktop": base,
       // The same pixels in different PNG bytes are not a change.
       "recoded@desktop": png(400, 300, [250, 250, 250], [], { deflateLevel: 0 }),
-      "ignored": base,
+      ignored: base,
     },
   );
   const report = await compare({ ...dirs, baseSha: "a".repeat(40), baseSource: "baseline", headSha: "b".repeat(40) });
   const status = Object.fromEntries(report.entries.map((entry) => [entry.name, entry.status]));
-  assert.deepEqual(status, { "edited@desktop": "changed", "gone@desktop": "removed", "new@desktop": "added", "recoded@desktop": "unchanged", "same@desktop": "unchanged" });
+  assert.deepEqual(status, {
+    "edited@desktop": "changed",
+    "gone@desktop": "removed",
+    "new@desktop": "added",
+    "recoded@desktop": "unchanged",
+    "same@desktop": "unchanged",
+  });
   assert.deepEqual(report.counts, { changed: 1, added: 1, removed: 1, unchanged: 2 });
   const edited = report.entries.find((entry) => entry.name === "edited@desktop");
   assert.equal(edited.diffPixels, 200);
@@ -76,7 +85,10 @@ test("a screenshot that changes size is shown whole, side by side", async () => 
 });
 
 test("one changed pixel in a tall screenshot keeps a non-zero ratio", async () => {
-  const dirs = await folders({ "tall@desktop": png(1280, 2000) }, { "tall@desktop": png(1280, 2000, [250, 250, 250], [{ x: 5, y: 1900, width: 1, height: 1, color: [0, 0, 0] }]) });
+  const dirs = await folders(
+    { "tall@desktop": png(1280, 2000) },
+    { "tall@desktop": png(1280, 2000, [250, 250, 250], [{ x: 5, y: 1900, width: 1, height: 1, color: [0, 0, 0] }]) },
+  );
   const [entry] = (await compare(dirs)).entries;
   assert.equal(entry.diffPixels, 1);
   assert.ok(entry.ratio > 0 && entry.ratio < 1e-6, String(entry.ratio));
@@ -93,7 +105,14 @@ test("crops grow around the change and stay inside the image", () => {
 test("wide crops stack vertically", () => {
   const image = PNG.sync.read(png(600, 50));
   const area = { x: 0, y: 0, width: 600, height: 50 };
-  const out = composite([{ png: image, area }, { png: image, area }, { png: image, area }], true);
+  const out = composite(
+    [
+      { png: image, area },
+      { png: image, area },
+      { png: image, area },
+    ],
+    true,
+  );
   assert.deepEqual([out.width, out.height], [600, 50 * 3 + 12 * 2]);
 });
 
@@ -113,9 +132,25 @@ test("the fingerprint names the set of changes and nothing else", () => {
 
 test("new screenshots that look like another scene's are listed once per scene pair", async () => {
   const card = png(400, 300, [250, 250, 250], [{ x: 50, y: 50, width: 200, height: 120, color: [40, 90, 200] }]);
-  const cardToggle = png(400, 300, [250, 250, 250], [{ x: 50, y: 50, width: 200, height: 120, color: [40, 90, 200] }, { x: 300, y: 20, width: 10, height: 10, color: [200, 40, 40] }]);
+  const cardToggle = png(
+    400,
+    300,
+    [250, 250, 250],
+    [
+      { x: 50, y: 50, width: 200, height: 120, color: [40, 90, 200] },
+      { x: 300, y: 20, width: 10, height: 10, color: [200, 40, 40] },
+    ],
+  );
   const other = png(400, 300, [30, 30, 30]);
-  const tooDifferent = png(400, 300, [250, 250, 250], [{ x: 50, y: 50, width: 200, height: 120, color: [40, 90, 200] }, { x: 0, y: 200, width: 400, height: 4, color: [0, 0, 0] }]);
+  const tooDifferent = png(
+    400,
+    300,
+    [250, 250, 250],
+    [
+      { x: 50, y: 50, width: 200, height: 120, color: [40, 90, 200] },
+      { x: 0, y: 200, width: 400, height: 4, color: [0, 0, 0] },
+    ],
+  );
   const dirs = await folders(
     { "details@desktop": card, "old-twin@desktop": card, "details@desktop@zh-CN": card },
     {
@@ -131,13 +166,17 @@ test("new screenshots that look like another scene's are listed once per scene p
     },
   );
   const report = await compare(dirs);
-  assert.deepEqual(report.duplicates.map((group) => [group.scene, group.like, group.shots.map((shot) => shot.name)]), [
-    ["cached", "details", ["cached@desktop"]],
-    ["cached", "old-twin", ["cached@desktop"]],
-    ["cached", "retry", ["cached@desktop"]],
-    ["retry", "details", ["retry@desktop", "retry@desktop@zh-CN"]],
-    ["retry", "old-twin", ["retry@desktop"]],
-  ], "busy (over 1%), dark (different), cached@narrow (another size), old-twin~details (already close) and cross-language pairs are left out");
+  assert.deepEqual(
+    report.duplicates.map((group) => [group.scene, group.like, group.shots.map((shot) => shot.name)]),
+    [
+      ["cached", "details", ["cached@desktop"]],
+      ["cached", "old-twin", ["cached@desktop"]],
+      ["cached", "retry", ["cached@desktop"]],
+      ["retry", "details", ["retry@desktop", "retry@desktop@zh-CN"]],
+      ["retry", "old-twin", ["retry@desktop"]],
+    ],
+    "busy (over 1%), dark (different), cached@narrow (another size), old-twin~details (already close) and cross-language pairs are left out",
+  );
   assert.equal(report.duplicates[3].shots[0].ratio, 100 / 120000);
   assert.match(summary(report), /Possible duplicates[^\n]*\n\n- `cached` looks like `details` at desktop \(identical\)/);
 });
@@ -157,8 +196,19 @@ test("duplicate groups are described per scene pair", () => {
     { name: "b@desktop@zh-CN", of: "a@desktop@zh-CN", ratio: 0.0003 },
     { name: "c@narrow", of: "a@narrow", ratio: 0 },
   ]);
-  assert.deepEqual(groups.map((group) => `${group.scene}~${group.like}`), ["c~a", "b~a"]);
+  assert.deepEqual(
+    groups.map((group) => `${group.scene}~${group.like}`),
+    ["c~a", "b~a"],
+  );
   assert.equal(describeGroup(groups[0]), "at narrow (identical)");
   assert.equal(describeGroup(groups[1]), "at desktop and desktop·zh-CN (0.03–0.12% of pixels differ)");
-  assert.equal(describeGroup({ shots: [{ name: "x@desktop", ratio: 0.00821 }, { name: "x@compact", ratio: 0.00824 }] }), "at compact and desktop (0.82% of pixels differ)");
+  assert.equal(
+    describeGroup({
+      shots: [
+        { name: "x@desktop", ratio: 0.00821 },
+        { name: "x@compact", ratio: 0.00824 },
+      ],
+    }),
+    "at compact and desktop (0.82% of pixels differ)",
+  );
 });

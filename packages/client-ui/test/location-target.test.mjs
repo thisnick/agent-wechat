@@ -20,11 +20,21 @@ test("place searches include shared coordinate context and pins open unchanged",
   assert.equal(pin.origin, "https://www.google.com");
   assert.equal(pin.searchParams.get("api"), "1");
   assert.equal(pin.searchParams.get("query"), "12.5, -45.25");
-  for (const [latitude, longitude] of [[NaN, 0], [0, Infinity], [91, 0], [0, -181]])
-    assert.equal(googleMapsCoordinateTarget({latitude, longitude}), null);
+  for (const [latitude, longitude] of [
+    [NaN, 0],
+    [0, Infinity],
+    [91, 0],
+    [0, -181],
+  ])
+    assert.equal(googleMapsCoordinateTarget({ latitude, longitude }), null);
 });
 
 test("coordinate-only and unusable place text do not invent a map coordinate conversion", () => {
-  for (const location of [{name: null, address: null}, {name: "  ", address: ""}, {name: "bad\naddress", address: null}, {name: "字".repeat(1000), address: null}])
+  for (const location of [
+    { name: null, address: null },
+    { name: "  ", address: "" },
+    { name: "bad\naddress", address: null },
+    { name: "字".repeat(1000), address: null },
+  ])
     assert.equal(googleMapsLocationTarget(location), null);
 });

@@ -18,13 +18,7 @@
 // exists to check behavior, such as a retry or a sync, never for one whose point is how
 // a state looks.
 import { ACCOUNT, SPARE } from "./accounts.mjs";
-import {
-  CRASHED_HUB_SETTINGS,
-  LEFTOVER_HUB_SETTINGS,
-  OFFICIAL_CONFLICT_HUB_SETTINGS,
-  STOPPED_HUB_SETTINGS,
-  desktopBridge,
-} from "./desktop.mjs";
+import { CRASHED_HUB_SETTINGS, LEFTOVER_HUB_SETTINGS, OFFICIAL_CONFLICT_HUB_SETTINGS, STOPPED_HUB_SETTINGS, desktopBridge } from "./desktop.mjs";
 import { readFile } from "node:fs/promises";
 import { callScenes, encodeWxcmJpeg, prepareCallScene } from "./call-scenes.mjs";
 import { chatHistoryScenes } from "./chat-history-scenes.mjs";
@@ -43,11 +37,15 @@ const composerFiles = {
   "launch-notes.txt": "text/plain",
 };
 async function stageComposerFiles(page, names) {
-  await page.locator("input.attachment-input").setInputFiles(await Promise.all(names.map(async (name) => ({
-    name,
-    mimeType: composerFiles[name],
-    buffer: await readFile(new URL(`../../../docs/demo/gallery/fixtures/media/${name}`, import.meta.url)),
-  }))));
+  await page.locator("input.attachment-input").setInputFiles(
+    await Promise.all(
+      names.map(async (name) => ({
+        name,
+        mimeType: composerFiles[name],
+        buffer: await readFile(new URL(`../../../docs/demo/gallery/fixtures/media/${name}`, import.meta.url)),
+      })),
+    ),
+  );
 }
 
 /**
@@ -61,9 +59,23 @@ async function holdSends(page, states) {
     const common = { id, accountId: ACCOUNT.id, createdAt: "1700000900" };
     return media
       ? {
-          ...common, kind: "send", state: "running", phase: "uploading", attempts: 1, cancelRequested: false,
-          retryable: false, reason: null, assetId: null, sourceId: null, threadId: null, serverMessageId: null,
-          completedBytes: 0, totalBytes: null, result: {}, updatedAt: "1700000900", ...state,
+          ...common,
+          kind: "send",
+          state: "running",
+          phase: "uploading",
+          attempts: 1,
+          cancelRequested: false,
+          retryable: false,
+          reason: null,
+          assetId: null,
+          sourceId: null,
+          threadId: null,
+          serverMessageId: null,
+          completedBytes: 0,
+          totalBytes: null,
+          result: {},
+          updatedAt: "1700000900",
+          ...state,
         }
       : { ...common, destination: "sim_mei", state: "queued", clientId: "1", serverId: null, errorCode: null, ...state };
   };
@@ -73,7 +85,8 @@ async function holdSends(page, states) {
     return route.fulfill({ status: 202, json: reply(String(sends.length - 1)) });
   });
   await page.route(/\/v1\/accounts\/[^/]+\/(jobs|sends)\/\d+$/, (route) =>
-    route.fulfill({ json: reply(new URL(route.request().url()).pathname.split("/").at(-1)) }));
+    route.fulfill({ json: reply(new URL(route.request().url()).pathname.split("/").at(-1)) }),
+  );
 }
 async function sendComposerFile(page, expect, name) {
   const before = await page.locator("[data-media-state]").count();
@@ -195,7 +208,8 @@ export const scenes = [
       // The hub refuses a sign-in while other work holds the account, such as the
       // first sync after a sign-in; that window can't be held open on demand.
       await page.route(`**/v1/accounts/${SPARE.id}/auth/login`, (route) =>
-        route.fulfill({ status: 409, json: { error: { code: "operation_in_progress", retryable: false } } }));
+        route.fulfill({ status: 409, json: { error: { code: "operation_in_progress", retryable: false } } }),
+      );
     },
     ready: async ({ page, expect }) => {
       await expect(page.getByText("This account is still finishing other work. Trying again in a moment…")).toBeVisible();
@@ -251,8 +265,14 @@ export const scenes = [
           ["gh_scene_transit", "Metro Alerts", "service_account", 1, 12, "Your trip receipt is ready"],
         ]) {
           threads.items.push({
-            id, peerId: id, accountId: ACCOUNT.id, displayName, unreadCount,
-            kind: "direct", readStateVersion: "0", history: null,
+            id,
+            peerId: id,
+            accountId: ACCOUNT.id,
+            displayName,
+            unreadCount,
+            kind: "direct",
+            readStateVersion: "0",
+            history: null,
             classification: { category: "business", namespace: "wechat", businessKind, businessType, openIm: null },
             lastMessage: { id: `${id}-1`, type: 1, text, senderId: id, senderName: displayName, direction: "incoming", createdAt: null },
           });
@@ -261,8 +281,7 @@ export const scenes = [
       });
     },
     ready: async ({ page, expect }) => {
-      for (const name of ["Mei Chen", "Daniel Park", "Weekend trip", "City Library", "Metro Alerts"])
-        await expect(row(page, name)).toBeVisible();
+      for (const name of ["Mei Chen", "Daniel Park", "Weekend trip", "City Library", "Metro Alerts"]) await expect(row(page, name)).toBeVisible();
     },
     actions: async ({ page, expect }) => {
       const bar = page.getByRole("group", { name: "Conversation categories" });
@@ -351,9 +370,10 @@ export const scenes = [
   ...["composer-attachments", "composer-attachments-original"].map((name) => ({
     name,
     route: "chat",
-    description: name === "composer-attachments"
-      ? "A photo and a video staged in the message box with previews, sizes, remove buttons and the unchecked Original choice."
-      : "Original checked for a staged photo and video, with help that explains what it adds for each.",
+    description:
+      name === "composer-attachments"
+        ? "A photo and a video staged in the message box with previews, sizes, remove buttons and the unchecked Original choice."
+        : "Original checked for a staged photo and video, with help that explains what it adds for each.",
     viewports: ["desktop", "narrow", "compact"],
     setup: standardWorld,
     target: (world) => ({ account: ACCOUNT.id, thread: world.mei }),
@@ -452,8 +472,7 @@ export const scenes = [
     ready: async ({ page, expect }) => {
       const title = "Group chat · Daniel Park, Mei Chen";
       await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
-      if (page.viewportSize().width === viewports.desktop.width)
-        await expect(row(page, title)).toBeVisible();
+      if (page.viewportSize().width === viewports.desktop.width) await expect(row(page, title)).toBeVisible();
       await expect(page.locator(".workspace").getByText("Has everyone picked a time?", { exact: true })).toBeVisible();
     },
   },
@@ -520,7 +539,10 @@ export const scenes = [
           { senderId: "sim_daniel", senderName: "Different supplied name", direction: "outgoing" },
         ];
         data.items = data.items.slice(0, 3).map((message, index) => ({
-          ...message, type: 49, appMessageType: 57, body: `Reply ${index + 1}`,
+          ...message,
+          type: 49,
+          appMessageType: 57,
+          body: `Reply ${index + 1}`,
           quote: { type: 1, state: "embedded", serverId: `9900${index}`, embeddedText: `Quoted excerpt ${index + 1}`, ...samples[index] },
         }));
         await route.fulfill({ response, json: data });
@@ -529,8 +551,7 @@ export const scenes = [
     ready: async ({ page, expect }) => {
       const authors = page.locator(".quote-preview > strong");
       await expect(authors).toHaveCount(3);
-      for (const author of ["Example Member", "Mei Chen", "You"])
-        await expect(authors.filter({ hasText: new RegExp(`^${author}$`) })).toHaveCount(1);
+      for (const author of ["Example Member", "Mei Chen", "You"]) await expect(authors.filter({ hasText: new RegExp(`^${author}$`) })).toHaveCount(1);
     },
   },
   {
@@ -574,13 +595,46 @@ export const scenes = [
       ];
       const ids = new Map();
       const assets = (messageId, index) => [
-        { id: `channels-cover-${index}`, accountId: ACCOUNT.id, messageId, kind: "image", variant: "thumbnail", actualVariant: "thumbnail",
-          state: "available", contentType: "image/jpeg", byteLength: cover.length, sha256: "c".repeat(64), filename: "link-preview",
-          expiresAt: null, reason: null, retryable: false, jobId: null, autoDownloadAllowed: true,
-          contentUrl: `/v1/accounts/${ACCOUNT.id}/media/channels-cover-${index}/content`, officialWriteback: "unsupported" },
-        { id: `channels-video-${index}`, accountId: ACCOUNT.id, messageId, kind: "video", variant: "normal", actualVariant: null,
-          state: "pending", contentType: null, byteLength: null, sha256: null, filename: "channels-video.mp4", expiresAt: null,
-          reason: null, retryable: true, jobId: null, autoDownloadAllowed: false, contentUrl: null, officialWriteback: "unsupported" },
+        {
+          id: `channels-cover-${index}`,
+          accountId: ACCOUNT.id,
+          messageId,
+          kind: "image",
+          variant: "thumbnail",
+          actualVariant: "thumbnail",
+          state: "available",
+          contentType: "image/jpeg",
+          byteLength: cover.length,
+          sha256: "c".repeat(64),
+          filename: "link-preview",
+          expiresAt: null,
+          reason: null,
+          retryable: false,
+          jobId: null,
+          autoDownloadAllowed: true,
+          contentUrl: `/v1/accounts/${ACCOUNT.id}/media/channels-cover-${index}/content`,
+          officialWriteback: "unsupported",
+        },
+        {
+          id: `channels-video-${index}`,
+          accountId: ACCOUNT.id,
+          messageId,
+          kind: "video",
+          variant: "normal",
+          actualVariant: null,
+          state: "pending",
+          contentType: null,
+          byteLength: null,
+          sha256: null,
+          filename: "channels-video.mp4",
+          expiresAt: null,
+          reason: null,
+          retryable: true,
+          jobId: null,
+          autoDownloadAllowed: false,
+          contentUrl: null,
+          officialWriteback: "unsupported",
+        },
       ];
       await page.route(/\/threads\/[^/]+\/messages(?:\?.*)?$/, async (route) => {
         const response = await route.fetch();
@@ -590,9 +644,14 @@ export const scenes = [
           if (index >= cards.length) return message;
           const card = cards[index];
           ids.set(message.id, index);
-          return { ...message, type: 49, appMessageType: 51, quote: null,
+          return {
+            ...message,
+            type: 49,
+            appMessageType: 51,
+            quote: null,
             body: `[Channels video] ${card.sourceName}: ${card.description}`,
-            link: { title: null, url: null, ...card } };
+            link: { title: null, url: null, ...card },
+          };
         });
         await route.fulfill({ response, json: data });
       });
@@ -601,7 +660,9 @@ export const scenes = [
         if (!messageIds.some((id) => ids.has(id))) return route.fallback();
         const response = await route.fetch();
         const data = response.ok() ? await response.json() : { items: messageIds.map((messageId) => ({ messageId, assets: [], error: null })) };
-        data.items = data.items.map((item) => ids.has(item.messageId) ? { messageId: item.messageId, assets: assets(item.messageId, ids.get(item.messageId)), error: null } : item);
+        data.items = data.items.map((item) =>
+          ids.has(item.messageId) ? { messageId: item.messageId, assets: assets(item.messageId, ids.get(item.messageId)), error: null } : item,
+        );
         await route.fulfill({ json: data });
       });
       await page.route(/\/messages\/[^/]+\/media(?:\?.*)?$/, async (route) => {
@@ -880,7 +941,8 @@ export const scenes = [
   {
     name: "message-summaries",
     route: "chat",
-    description: "Typed read-only message summary cards (payments, contact cards, call records, Mini Program, note, Channels Live, notices) with localized thread and quote previews.",
+    description:
+      "Typed read-only message summary cards (payments, contact cards, call records, Mini Program, note, Channels Live, notices) with localized thread and quote previews.",
     viewports: ["desktop", "narrow"],
     setup: standardWorld,
     target: (world) => ({ account: ACCOUNT.id, thread: world.mei }),
@@ -910,7 +972,14 @@ export const scenes = [
           direction: "incoming",
           senderId: world.mei,
           body: "[Shared contact]\nWeChat Team",
-          summary: { kind: "contact_card", cardKind: "official_account", nickname: "WeChat Team", username: "gh_example", verified: true, certInfo: "Official support updates" },
+          summary: {
+            kind: "contact_card",
+            cardKind: "official_account",
+            nickname: "WeChat Team",
+            username: "gh_example",
+            verified: true,
+            certInfo: "Official support updates",
+          },
         },
         {
           id: "scene-sum-call-voice",
@@ -995,7 +1064,13 @@ export const scenes = [
           direction: "incoming",
           senderId: world.mei,
           body: "[Mini Program]\nCoffee Express\nGroup order: Iced Oat Latte",
-          summary: { kind: "mini_program", appName: "Coffee Express", title: "Group order: Iced Oat Latte", description: "Tap on your phone to join", isProfileCard: false },
+          summary: {
+            kind: "mini_program",
+            appName: "Coffee Express",
+            title: "Group order: Iced Oat Latte",
+            description: "Tap on your phone to join",
+            isProfileCard: false,
+          },
         },
         {
           id: "scene-sum-quote",
@@ -1030,17 +1105,17 @@ export const scenes = [
               },
             }
           : idx === 1 && thread.lastMessage
-          ? {
-              ...thread,
-              lastMessage: {
-                ...thread.lastMessage,
-                type: 50,
-                direction: "incoming",
-                text: "Video call",
-                summary: { kind: "call", media: "video", outcome: "connected", durationSeconds: 134 },
-              },
-            }
-          : thread;
+            ? {
+                ...thread,
+                lastMessage: {
+                  ...thread.lastMessage,
+                  type: 50,
+                  direction: "incoming",
+                  text: "Video call",
+                  summary: { kind: "call", media: "video", outcome: "connected", durationSeconds: 134 },
+                },
+              }
+            : thread;
       await page.route(/\/threads(?:\?.*)?$/, async (route) => {
         const response = await route.fetch();
         const body = await response.json();
@@ -1061,12 +1136,15 @@ export const scenes = [
       await expect(page.locator(".summary-redpacket")).toHaveCount(1);
       await expect(page.locator(".summary-contact-card")).toHaveCount(3);
       await expect(page.locator(".summary-call")).toHaveCount(2);
-      const cardAvatarBox = await page.locator(".summary-contact-card .summary-contact-avatar").first().evaluate((wrap) => {
-        const avatar = wrap.querySelector(".avatar");
-        const w = wrap.getBoundingClientRect();
-        const a = avatar?.getBoundingClientRect();
-        return a ? { width: Math.round(a.width), height: Math.round(a.height), topDelta: Math.round(Math.abs(a.top - w.top)) } : null;
-      });
+      const cardAvatarBox = await page
+        .locator(".summary-contact-card .summary-contact-avatar")
+        .first()
+        .evaluate((wrap) => {
+          const avatar = wrap.querySelector(".avatar");
+          const w = wrap.getBoundingClientRect();
+          const a = avatar?.getBoundingClientRect();
+          return a ? { width: Math.round(a.width), height: Math.round(a.height), topDelta: Math.round(Math.abs(a.top - w.top)) } : null;
+        });
       expect(cardAvatarBox).toEqual({ width: 38, height: 38, topDelta: 0 });
     },
   },
@@ -1121,9 +1199,7 @@ export const scenes = [
     target: (world) => ({ account: ACCOUNT.id, thread: world.mei }),
     prepare: async ({ page, world }) => {
       const avatar = await readFile(new URL("./fixtures/channels-cover.jpg", import.meta.url));
-      await page.route(/\/messages\/scene-card-stranger\/card-avatar(?:\?.*)?$/, (route) =>
-        route.fulfill({ body: avatar, contentType: "image/jpeg" }),
-      );
+      await page.route(/\/messages\/scene-card-stranger\/card-avatar(?:\?.*)?$/, (route) => route.fulfill({ body: avatar, contentType: "image/jpeg" }));
       const cardMessage = {
         id: "scene-card-stranger",
         type: 42,

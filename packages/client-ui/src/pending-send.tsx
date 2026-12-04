@@ -47,15 +47,10 @@ export function PendingMessage({
 
 /** Sits where a sent message shows its time. */
 function PendingSlot({ status }: { status: PendingStatus }) {
-  if (status.kind === "sent")
-    return status.at ? <span className="message-time">{status.at}</span> : null;
+  if (status.kind === "sent") return status.at ? <span className="message-time">{status.at}</span> : null;
   if (status.kind !== "sending")
     return (
-      <span
-        className={`pending-mark ${status.kind}`}
-        role="img"
-        aria-label={status.kind === "failed" ? t("media.notSent") : t("main.couldnTConfirmSend")}
-      >
+      <span className={`pending-mark ${status.kind}`} role="img" aria-label={status.kind === "failed" ? t("media.notSent") : t("main.couldnTConfirmSend")}>
         {status.kind === "failed" ? "!" : "?"}
       </span>
     );
@@ -68,21 +63,10 @@ function PendingSlot({ status }: { status: PendingStatus }) {
       <span>{cancel && <Icon name="close" />}</span>
     </span>
   );
-  const label = cancelling
-    ? t("media.cancelling")
-    : cancel
-      ? t("media.cancel")
-      : t("media.sending");
+  const label = cancelling ? t("media.cancelling") : cancel ? t("media.cancel") : t("media.sending");
   return (
     <span className="pending-slot">
-      <span
-        className="sr-only"
-        role="progressbar"
-        aria-label={t("media.sending")}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={progress}
-      />
+      <span className="sr-only" role="progressbar" aria-label={t("media.sending")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress} />
       {/* Stays in place while a send can't be cancelled, so it keeps the focus. */}
       <button
         type="button"

@@ -17,8 +17,24 @@ export const contactCardScenes = [
         const payload = await response.json();
         const extra = [
           { id: "sim_sara", username: "sim_sara", displayName: "Sara Lin", nickname: "Sara Lin", remark: null, alias: "sara.lin", relation: "friend" },
-          { id: "sim_outsider", username: "sim_outsider", displayName: "Jordan Outsider", nickname: "Jordan Outsider", remark: null, alias: null, relation: "non_contact" },
-          { id: "sim_history", username: "sim_history", displayName: "Taylor History", nickname: "Taylor History", remark: null, alias: null, relation: "unknown" },
+          {
+            id: "sim_outsider",
+            username: "sim_outsider",
+            displayName: "Jordan Outsider",
+            nickname: "Jordan Outsider",
+            remark: null,
+            alias: null,
+            relation: "non_contact",
+          },
+          {
+            id: "sim_history",
+            username: "sim_history",
+            displayName: "Taylor History",
+            nickname: "Taylor History",
+            remark: null,
+            alias: null,
+            relation: "unknown",
+          },
           {
             id: "gh_scene_news",
             username: "gh_scene_news",
@@ -64,11 +80,15 @@ export const contactCardScenes = [
       const details = page.getByRole("complementary", { name: "Conversation details" });
       const add = details.getByRole("button", { name: "Add", exact: true });
       await expect(add).toBeEnabled();
-      await details.evaluate((el) => { el.scrollTop = el.scrollHeight; });
-      expect(await details.evaluate((el) => {
-        const peer = el.querySelector(".peer-id");
-        return Boolean(peer && peer.getBoundingClientRect().bottom <= el.getBoundingClientRect().top);
-      })).toBe(true);
+      await details.evaluate((el) => {
+        el.scrollTop = el.scrollHeight;
+      });
+      expect(
+        await details.evaluate((el) => {
+          const peer = el.querySelector(".peer-id");
+          return Boolean(peer && peer.getBoundingClientRect().bottom <= el.getBoundingClientRect().top);
+        }),
+      ).toBe(true);
       await add.click();
       const dialog = page.getByRole("dialog", { name: "Add members" });
       await expect(dialog).toBeVisible();
@@ -148,24 +168,67 @@ export const contactCardScenes = [
           : route.continue(),
       );
       const searchQueries = [];
-      await page.route("**/v1/accounts/*/search/contacts", route => {
+      await page.route("**/v1/accounts/*/search/contacts", (route) => {
         const body = route.request().postDataJSON();
         const attempt = searchQueries.push(body?.query);
         if (attempt === 1) {
           // Stale non-actionable request with no recipientRef keeps the requestUnavailable error.
-          return route.fulfill({ json: { displayName: body?.query ?? "alex.rivera", recipientRef: null, expiresAt: null, source: "wechat", request: staleAlexRequest, contactId: null } });
+          return route.fulfill({
+            json: {
+              displayName: body?.query ?? "alex.rivera",
+              recipientRef: null,
+              expiresAt: null,
+              source: "wechat",
+              request: staleAlexRequest,
+              contactId: null,
+            },
+          });
         }
         if (attempt === 2) {
           // Newly arrived actionable request opens request review with Accept request.
-          return route.fulfill({ json: { displayName: body?.query ?? "alex.rivera", recipientRef: null, expiresAt: null, source: "wechat", request: freshAlexRequest, contactId: null } });
+          return route.fulfill({
+            json: {
+              displayName: body?.query ?? "alex.rivera",
+              recipientRef: null,
+              expiresAt: null,
+              source: "wechat",
+              request: freshAlexRequest,
+              contactId: null,
+            },
+          });
         }
         // Stale non-actionable request with a fresh recipientRef opens discovery so the user can send a new request.
-        return route.fulfill({ json: { displayName: body?.query ?? "alex.rivera", recipientRef: "scene-alex-ref", expiresAt: 1700001400, source: "wechat", request: staleAlexRequest, contactId: null } });
+        return route.fulfill({
+          json: {
+            displayName: body?.query ?? "alex.rivera",
+            recipientRef: "scene-alex-ref",
+            expiresAt: 1700001400,
+            source: "wechat",
+            request: staleAlexRequest,
+            contactId: null,
+          },
+        });
       });
       // sim_alex is intentionally absent from /contacts to verify the member-metadata fallback (savedContact === undefined).
       const extraMembers = [
-        { id: "sim_alex", username: "sim_alex", displayName: "Alex Rivera", roomDisplayName: "Alex (guest)", nickname: "Alex Rivera", alias: "alex.rivera", mentionName: "Alex (guest)" },
-        { id: "sim_casey", username: "sim_casey", displayName: "Casey Morgan", roomDisplayName: null, nickname: "Casey Morgan", alias: null, mentionName: "Casey Morgan" },
+        {
+          id: "sim_alex",
+          username: "sim_alex",
+          displayName: "Alex Rivera",
+          roomDisplayName: "Alex (guest)",
+          nickname: "Alex Rivera",
+          alias: "alex.rivera",
+          mentionName: "Alex (guest)",
+        },
+        {
+          id: "sim_casey",
+          username: "sim_casey",
+          displayName: "Casey Morgan",
+          roomDisplayName: null,
+          nickname: "Casey Morgan",
+          alias: null,
+          mentionName: "Casey Morgan",
+        },
       ];
       await page.route(/\/v1\/accounts\/[^/]+\/groups\/[^/]+\/members(?:\?.*)?$/, async (route) => {
         const response = await route.fetch();
@@ -240,11 +303,15 @@ export const contactCardScenes = [
       await page.goBack();
       await expect(details.getByRole("button", { name: "Add", exact: true })).toBeEnabled();
       await expect(details.getByRole("button", { name: "Details for Mei Chen", exact: true })).toBeVisible();
-      await details.evaluate((el) => { el.scrollTop = el.scrollHeight; });
-      expect(await details.evaluate((el) => {
-        const peer = el.querySelector(".peer-id");
-        return Boolean(peer && peer.getBoundingClientRect().bottom <= el.getBoundingClientRect().top);
-      })).toBe(true);
+      await details.evaluate((el) => {
+        el.scrollTop = el.scrollHeight;
+      });
+      expect(
+        await details.evaluate((el) => {
+          const peer = el.querySelector(".peer-id");
+          return Boolean(peer && peer.getBoundingClientRect().bottom <= el.getBoundingClientRect().top);
+        }),
+      ).toBe(true);
       await details.getByRole("button", { name: "Details for Mei Chen", exact: true }).click();
       await expect(card).toBeVisible();
       await expect(card.getByRole("textbox", { name: "Remark" })).toBeVisible();
@@ -403,24 +470,17 @@ export const contactCardScenes = [
         const response = await route.fetch();
         if (!response.ok()) return route.fulfill({ response });
         const payload = await response.json();
-        payload.items = [
-          ...(payload.items ?? []),
-          ...[...syntheticThreads.values()].map(threadRow),
-        ];
+        payload.items = [...(payload.items ?? []), ...[...syntheticThreads.values()].map(threadRow)];
         await route.fulfill({ response, json: payload });
       });
       await page.route(/\/threads\/([^/?]+)(?:\?.*)?$/, async (route) => {
-        const id = decodeURIComponent(
-          new URL(route.request().url()).pathname.split("/").at(-1) ?? "",
-        );
+        const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/").at(-1) ?? "");
         const synthetic = syntheticThreads.get(id);
         if (!synthetic) return route.fallback();
         await route.fulfill({ json: threadRow(synthetic) });
       });
       await page.route(/\/threads\/([^/?]+)\/messages(?:\?.*)?$/, async (route) => {
-        const id = decodeURIComponent(
-          new URL(route.request().url()).pathname.split("/").at(-2) ?? "",
-        );
+        const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/").at(-2) ?? "");
         const synthetic = syntheticThreads.get(id);
         if (!synthetic) return route.fallback();
         await route.fulfill({

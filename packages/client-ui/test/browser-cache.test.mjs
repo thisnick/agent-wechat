@@ -79,10 +79,7 @@ test("restart reconstructs normalized history and preserves opaque and 64-bit ID
   assert.deepEqual(second.view("a"), { thread: "peer", filter: "unread" });
   assert.equal(await second.readAccount("b"), undefined);
   assert.equal(await open("https://other.test").readAccount("a"), undefined);
-  assert.equal(
-    await open("https://hub.test", "hub-2").readAccount("a"),
-    undefined,
-  );
+  assert.equal(await open("https://hub.test", "hub-2").readAccount("a"), undefined);
   assert.equal(open("https://other.test").lastAccount(), undefined);
 });
 
@@ -124,13 +121,7 @@ test("clear fetched cache preserves drafts and independent pending-send receipts
   );
   one.writeState("a", "send:one", { key: "one", uncertain: true });
   two.writeState("a", "send:two", { key: "two", uncertain: true });
-  one.saveBlob(
-    "media",
-    "a",
-    "image",
-    { blob: new Blob(["photo"]), checkedAt: 1 },
-    "m",
-  );
+  one.saveBlob("media", "a", "image", { blob: new Blob(["photo"]), checkedAt: 1 }, "m");
   await Promise.all([one.flush(), two.flush()]);
   await one.clearAccount("a");
   const restarted = open();
@@ -152,53 +143,29 @@ test("blob budget evicts least recently used bytes across media and avatars", as
   let now = 1;
   const { open } = setup(t, { mediaBudget: 8, now: () => now++ });
   const cache = open();
-  cache.saveBlob(
-    "media",
-    "a",
-    "one",
-    { blob: new Blob(["1111"]), checkedAt: 1 },
-    "m1",
-  );
+  cache.saveBlob("media", "a", "one", { blob: new Blob(["1111"]), checkedAt: 1 }, "m1");
   cache.saveBlob("avatars", "a", "peer", {
     blob: new Blob(["2222"]),
     checkedAt: 2,
   });
   await cache.blob("media", "a", "one");
-  cache.saveBlob(
-    "media",
-    "b",
-    "three",
-    { blob: new Blob(["3333"]), checkedAt: 3 },
-    "m3",
-  );
+  cache.saveBlob("media", "b", "three", { blob: new Blob(["3333"]), checkedAt: 3 }, "m3");
   await cache.flush();
   assert.equal(await cache.blob("avatars", "a", "peer"), undefined);
-  assert.equal(
-    await (await cache.blob("media", "a", "one")).blob.text(),
-    "1111",
-  );
+  assert.equal(await (await cache.blob("media", "a", "one")).blob.text(), "1111");
   cache.invalidateMessage("a", "m1");
   await cache.flush();
   assert.equal(await cache.blob("media", "a", "one"), undefined);
   assert.equal((await cache.stats("a")).bytes, 0);
   assert.equal((await cache.stats("b")).bytes, 4);
-  assert.equal(
-    await (await cache.blob("media", "b", "three")).blob.text(),
-    "3333",
-  );
+  assert.equal(await (await cache.blob("media", "b", "three")).blob.text(), "3333");
 });
 
 test("persisted media and avatar hits update only recency rows and never load payloads for stats, eviction, or invalidation", async (t) => {
   let now = 1;
   const { factory, open } = setup(t, { mediaBudget: 16, now: () => now });
   const cache = open();
-  cache.saveBlob(
-    "media",
-    "a",
-    "image",
-    { blob: new Blob(["photo"], { type: "image/png" }), checkedAt: 50 },
-    "m",
-  );
+  cache.saveBlob("media", "a", "image", { blob: new Blob(["photo"], { type: "image/png" }), checkedAt: 50 }, "m");
   cache.saveBlob("avatars", "a", "peer", {
     blob: new Blob(["face!"], { type: "image/png" }),
     checkedAt: 50,
@@ -208,8 +175,7 @@ test("persisted media and avatar hits update only recency rows and never load pa
   t.after(() => db.close());
   const mediaKey = ["https://hub.test", "hub-1", "a", "image"];
   const avatarKey = ["https://hub.test", "hub-1", "a", "peer"];
-  const peek = (store, key) =>
-    idbResult(db.transaction(store).objectStore(store).get(key));
+  const peek = (store, key) => idbResult(db.transaction(store).objectStore(store).get(key));
   const mediaBytes = await peek("media", mediaKey);
   const avatarBytes = await peek("avatars", avatarKey);
   assert.equal("lastUsed" in mediaBytes, false);
@@ -219,15 +185,9 @@ test("persisted media and avatar hits update only recency rows and never load pa
 
   const puts = t.mock.method(IDBObjectStore.prototype, "put");
   now = 10;
-  assert.equal(
-    await (await cache.blob("media", "a", "image")).blob.text(),
-    "photo",
-  );
+  assert.equal(await (await cache.blob("media", "a", "image")).blob.text(), "photo");
   now = 11;
-  assert.equal(
-    await (await cache.blob("avatars", "a", "peer")).blob.text(),
-    "face!",
-  );
+  assert.equal(await (await cache.blob("avatars", "a", "peer")).blob.text(), "face!");
   assert.deepEqual(
     puts.mock.calls.map(({ this: store }) => store.name),
     ["mediaMeta", "avatarMeta"],
@@ -252,8 +212,7 @@ test("persisted media and avatar hits update only recency rows and never load pa
   // stats(), LRU eviction, and invalidateMessage() must never read payload stores.
   const payloadReads = [];
   const trackRead = (storeName, op) => {
-    if (storeName === "media" || storeName === "avatars")
-      payloadReads.push(`${storeName}.${op}`);
+    if (storeName === "media" || storeName === "avatars") payloadReads.push(`${storeName}.${op}`);
   };
   const origStoreGetAll = IDBObjectStore.prototype.getAll;
   t.mock.method(IDBObjectStore.prototype, "getAll", function (...args) {
@@ -278,13 +237,7 @@ test("persisted media and avatar hits update only recency rows and never load pa
 
   assert.equal((await cache.stats("a")).bytes, 10);
   now = 20;
-  cache.saveBlob(
-    "media",
-    "a",
-    "second",
-    { blob: new Blob(["1234567890"]), checkedAt: 60 },
-    "m2",
-  );
+  cache.saveBlob("media", "a", "second", { blob: new Blob(["1234567890"]), checkedAt: 60 }, "m2");
   await cache.flush();
   cache.invalidateMessage("a", "m2");
   await cache.flush();
@@ -314,36 +267,19 @@ test("an unreadable legacy media or avatar Blob removes its payload and metadata
       const blob = new Blob(["photo"]);
       const tx = db.transaction([kind, metaName], "readwrite");
       await Promise.all([
-        idbResult(
-          tx.objectStore(kind).put({ key, scope, data: { blob, checkedAt: 1 } }),
-        ),
-        idbResult(
-          tx
-            .objectStore(metaName)
-            .put({ key, scope, lastUsed: 1, bytes: blob.size }),
-        ),
+        idbResult(tx.objectStore(kind).put({ key, scope, data: { blob, checkedAt: 1 } })),
+        idbResult(tx.objectStore(metaName).put({ key, scope, lastUsed: 1, bytes: blob.size })),
       ]);
       assert.equal((await cache.stats("a")).bytes, blob.size);
-      const arrayBuffer = t.mock.method(
-        Blob.prototype,
-        "arrayBuffer",
-        async () => {
-          throw new DOMException(
-            "Backing file is unreadable",
-            "NotReadableError",
-          );
-        },
-      );
+      const arrayBuffer = t.mock.method(Blob.prototype, "arrayBuffer", async () => {
+        throw new DOMException("Backing file is unreadable", "NotReadableError");
+      });
 
       assert.equal(await cache.blob(kind, "a", "item"), undefined);
       assert.equal(arrayBuffer.mock.callCount(), 1);
       for (const store of [kind, metaName]) {
         const row = db.transaction(store).objectStore(store).get(key);
-        assert.equal(
-          await idbResult(row),
-          undefined,
-          `${store} row was not removed`,
-        );
+        assert.equal(await idbResult(row), undefined, `${store} row was not removed`);
       }
       const stats = await cache.stats("a");
       assert.equal(stats.available, true);
@@ -355,26 +291,15 @@ test("an unreadable legacy media or avatar Blob removes its payload and metadata
 test("a blob hit repairs missing metadata for an orphan payload row", async (t) => {
   const { factory, open } = setup(t, { now: () => 42 });
   const cache = open();
-  cache.saveBlob(
-    "media",
-    "a",
-    "orphan",
-    { blob: new Blob(["hello"], { type: "text/plain" }), checkedAt: 1 },
-    "m-orphan",
-  );
+  cache.saveBlob("media", "a", "orphan", { blob: new Blob(["hello"], { type: "text/plain" }), checkedAt: 1 }, "m-orphan");
   await cache.flush();
   const db = await idbResult(factory.open("agent-wechat-cache", 2));
   t.after(() => db.close());
   const key = ["https://hub.test", "hub-1", "a", "orphan"];
   // Remove only the metadata row to simulate an orphan v2 payload entry.
-  await idbResult(
-    db.transaction("mediaMeta", "readwrite").objectStore("mediaMeta").delete(key),
-  );
+  await idbResult(db.transaction("mediaMeta", "readwrite").objectStore("mediaMeta").delete(key));
   assert.equal((await cache.stats("a")).bytes, 0);
-  assert.equal(
-    await (await cache.blob("media", "a", "orphan")).blob.text(),
-    "hello",
-  );
+  assert.equal(await (await cache.blob("media", "a", "orphan")).blob.text(), "hello");
   assert.equal((await cache.stats("a")).bytes, 5);
   cache.invalidateMessage("a", "m-orphan");
   await cache.flush();
@@ -389,20 +314,8 @@ test("v1 upgrade preserves media and avatar payloads, normalizes metadata, and s
   const key = (account, id) => ["https://hub.test", "hub-1", account, id];
   const storedBytes = (text) => new TextEncoder().encode(text).buffer;
   v1.onupgradeneeded = () => {
-    for (const name of [
-      "threads",
-      "contacts",
-      "messages",
-      "chatState",
-      "syncState",
-      "avatars",
-      "media",
-      "drafts",
-      "receipts",
-    ])
-      v1.result
-        .createObjectStore(name, { keyPath: "key" })
-        .createIndex("scope", "scope");
+    for (const name of ["threads", "contacts", "messages", "chatState", "syncState", "avatars", "media", "drafts", "receipts"])
+      v1.result.createObjectStore(name, { keyPath: "key" }).createIndex("scope", "scope");
     const media = v1.transaction.objectStore("media");
     // Legacy Blob format
     media.put({
@@ -454,10 +367,7 @@ test("v1 upgrade preserves media and avatar payloads, normalizes metadata, and s
   const puts = t.mock.method(IDBObjectStore.prototype, "put");
   const cache = open();
   assert.equal((await cache.stats("a")).bytes, 16);
-  assert.deepEqual(
-    puts.mock.calls.map(({ this: store }) => store.name).sort(),
-    ["avatarMeta", "mediaMeta", "mediaMeta", "mediaMeta"],
-  );
+  assert.deepEqual(puts.mock.calls.map(({ this: store }) => store.name).sort(), ["avatarMeta", "mediaMeta", "mediaMeta", "mediaMeta"]);
 
   // Saving an avatar triggers cross-store eviction: incomplete (0) and older (10) are evicted first.
   cache.saveBlob("avatars", "b", "other-peer", {
@@ -467,33 +377,18 @@ test("v1 upgrade preserves media and avatar payloads, normalizes metadata, and s
   await cache.flush();
   assert.equal(await cache.blob("media", "a", "incomplete"), undefined);
   assert.equal(await cache.blob("media", "a", "older"), undefined);
-  assert.equal(
-    await (await cache.blob("avatars", "a", "peer")).blob.text(),
-    "face",
-  );
-  assert.equal(
-    await (await cache.blob("media", "a", "newer")).blob.text(),
-    "keep",
-  );
+  assert.equal(await (await cache.blob("avatars", "a", "peer")).blob.text(), "face");
+  assert.equal(await (await cache.blob("media", "a", "newer")).blob.text(), "keep");
 
   // Saving media for account b evicts oldest remaining ("other-peer" at lastUsed=30) while keeping newer items.
-  cache.saveBlob(
-    "media",
-    "b",
-    "other",
-    { blob: new Blob(["safe"]), checkedAt: 1 },
-    "same-message",
-  );
+  cache.saveBlob("media", "b", "other", { blob: new Blob(["safe"]), checkedAt: 1 }, "same-message");
   await cache.flush();
   assert.equal(await cache.blob("avatars", "b", "other-peer"), undefined);
 
   cache.invalidateMessage("a", "same-message");
   await cache.flush();
   assert.equal(await cache.blob("media", "a", "newer"), undefined);
-  assert.equal(
-    await (await cache.blob("media", "b", "other")).blob.text(),
-    "safe",
-  );
+  assert.equal(await (await cache.blob("media", "b", "other")).blob.text(), "safe");
   assert.equal((await cache.stats("a")).bytes, 4);
   assert.equal((await cache.stats("b")).bytes, 4);
 });
@@ -506,20 +401,8 @@ test("a v1 backfill error clears the disposable blob cache instead of locking ou
       const key = (id) => ["https://hub.test", "hub-1", "a", id];
       const scope = JSON.stringify(["https://hub.test", "hub-1", "a"]);
       v1.onupgradeneeded = () => {
-        for (const name of [
-          "threads",
-          "contacts",
-          "messages",
-          "chatState",
-          "syncState",
-          "avatars",
-          "media",
-          "drafts",
-          "receipts",
-        ])
-          v1.result
-            .createObjectStore(name, { keyPath: "key" })
-            .createIndex("scope", "scope");
+        for (const name of ["threads", "contacts", "messages", "chatState", "syncState", "avatars", "media", "drafts", "receipts"])
+          v1.result.createObjectStore(name, { keyPath: "key" }).createIndex("scope", "scope");
         v1.transaction.objectStore("drafts").put({
           key: key("peer"),
           scope,
@@ -591,35 +474,28 @@ test("a v1 backfill error clears the disposable blob cache instead of locking ou
         });
       } else {
         const origOpenCursor = IDBObjectStore.prototype.openCursor;
-        t.mock.method(
-          IDBObjectStore.prototype,
-          "openCursor",
-          function (...args) {
-            if (this.name === "media") {
-              const req = origOpenCursor.apply(this, args);
-              const origDesc = Object.getOwnPropertyDescriptor(
-                Object.getPrototypeOf(req),
-                "onerror",
-              );
-              let onerrorHandler = null;
-              Object.defineProperty(req, "onerror", {
-                configurable: true,
-                get: () => onerrorHandler,
-                set: (fn) => {
-                  onerrorHandler = fn;
-                  origDesc?.set?.call(req, fn);
-                },
-              });
-              queueMicrotask(() => {
-                if (!onerrorHandler) return;
-                const ev = new Event("error", { cancelable: true });
-                onerrorHandler.call(req, ev);
-              });
-              return req;
-            }
-            return origOpenCursor.apply(this, args);
-          },
-        );
+        t.mock.method(IDBObjectStore.prototype, "openCursor", function (...args) {
+          if (this.name === "media") {
+            const req = origOpenCursor.apply(this, args);
+            const origDesc = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(req), "onerror");
+            let onerrorHandler = null;
+            Object.defineProperty(req, "onerror", {
+              configurable: true,
+              get: () => onerrorHandler,
+              set: (fn) => {
+                onerrorHandler = fn;
+                origDesc?.set?.call(req, fn);
+              },
+            });
+            queueMicrotask(() => {
+              if (!onerrorHandler) return;
+              const ev = new Event("error", { cancelable: true });
+              onerrorHandler.call(req, ev);
+            });
+            return req;
+          }
+          return origOpenCursor.apply(this, args);
+        });
       }
 
       const cache = open();
@@ -635,33 +511,19 @@ test("a v1 backfill error clears the disposable blob cache instead of locking ou
       // Both media rows were cleared on backfill failure while avatars survived cleanly.
       assert.equal(await cache.blob("media", "a", "img-1"), undefined);
       assert.equal(await cache.blob("media", "a", "img-2"), undefined);
-      assert.equal(
-        await (await cache.blob("avatars", "a", "av-1")).blob.text(),
-        "face",
-      );
+      assert.equal(await (await cache.blob("avatars", "a", "av-1")).blob.text(), "face");
       assert.equal((await cache.stats("a")).bytes, 4);
       // Cache remains fully usable for new media saves.
-      cache.saveBlob(
-        "media",
-        "a",
-        "fresh",
-        { blob: new Blob(["ok"]), checkedAt: 2 },
-        "m3",
-      );
+      cache.saveBlob("media", "a", "fresh", { blob: new Blob(["ok"]), checkedAt: 2 }, "m3");
       await cache.flush();
-      assert.equal(
-        await (await cache.blob("media", "a", "fresh")).blob.text(),
-        "ok",
-      );
+      assert.equal(await (await cache.blob("media", "a", "fresh")).blob.text(), "ok");
     });
   }
 });
 
 test("a v2 upgrade waits for a v1 tab up to the blocked timeout", async (t) => {
   for (const closesInTime of [true, false]) {
-    const name = closesInTime
-      ? "tab closes before timeout"
-      : "tab stays open past timeout";
+    const name = closesInTime ? "tab closes before timeout" : "tab stays open past timeout";
     await t.test(name, async (t) => {
       const blockedTimeoutMs = 20;
       const { factory, open } = setup(t, { blockedTimeoutMs });
@@ -674,13 +536,9 @@ test("a v2 upgrade waits for a v1 tab up to the blocked timeout", async (t) => {
       t.mock.method(factory, "open", (...args) => {
         const request = openDatabase(...args);
         request.addEventListener("blocked", blocked.resolve, { once: true });
-        request.addEventListener(
-          "success",
-          () => upgraded.resolve(request.result),
-          {
-            once: true,
-          },
-        );
+        request.addEventListener("success", () => upgraded.resolve(request.result), {
+          once: true,
+        });
         return request;
       });
 
@@ -712,9 +570,7 @@ test("a v2 upgrade waits for a v1 tab up to the blocked timeout", async (t) => {
 
 test("closing a cache cancels a blocked v2 upgrade immediately", async (t) => {
   for (const closeBeforeBlocked of [false, true]) {
-    const name = closeBeforeBlocked
-      ? "close called before blocked event with queued write"
-      : "close called while blocked timer is active";
+    const name = closeBeforeBlocked ? "close called before blocked event with queued write" : "close called while blocked timer is active";
     await t.test(name, async (t) => {
       const blockedTimeoutMs = 5000;
       const { factory } = setup(t, { blockedTimeoutMs });
@@ -727,11 +583,7 @@ test("closing a cache cancels a blocked v2 upgrade immediately", async (t) => {
       t.mock.method(factory, "open", (...args) => {
         const request = openDatabase(...args);
         request.addEventListener("blocked", blocked.resolve, { once: true });
-        request.addEventListener(
-          "success",
-          () => upgraded.resolve(request.result),
-          { once: true },
-        );
+        request.addEventListener("success", () => upgraded.resolve(request.result), { once: true });
         return request;
       });
 
@@ -798,10 +650,7 @@ test("clearing a cache notifies another open tab in the same hub namespace", asy
     await Promise.race([
       received,
       new Promise((_, reject) => {
-        const timer = setTimeout(
-          () => reject(Error("No cache invalidation")),
-          1000,
-        );
+        const timer = setTimeout(() => reject(Error("No cache invalidation")), 1000);
         timer.unref();
       }),
     ]),
@@ -895,8 +744,7 @@ test("visible cached avatars keep their age across reloads and only stale visibl
   await avatars.ensure("a", "fresh", true);
   await avatars.ensure("a", "stale", true);
   // ensure() may join the initial show() refresh after its cached read resolves.
-  for (let i = 0; i < 20 && !read.includes("stale"); i++)
-    await new Promise((resolve) => setTimeout(resolve, 5));
+  for (let i = 0; i < 20 && !read.includes("stale"); i++) await new Promise((resolve) => setTimeout(resolve, 5));
   assert.deepEqual(refreshed, ["stale"]);
   assert.deepEqual(read, ["stale"]);
   assert.ok(avatars.get("a", "fresh"));

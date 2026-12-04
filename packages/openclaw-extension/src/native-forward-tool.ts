@@ -1,36 +1,21 @@
 import type { ChannelAgentTool } from "openclaw/plugin-sdk/channel-contract";
 import type { OpenClawPluginApi, OpenClawPluginToolContext } from "openclaw/plugin-sdk/core";
 import { resolveStableChannelMessageIngress } from "openclaw/plugin-sdk/channel-ingress-runtime";
-import {
-  buildChannelKeyCandidates,
-  resolveChannelEntryMatchWithFallback,
-} from "openclaw/plugin-sdk/channel-targets";
-import {
-  NativeApiError,
-  type MessageForwardMode,
-  type MessageForwardRequest,
-  type NativeOperation,
-} from "@agent-wechat/shared";
-import {
-  normalizeWeChatId,
-  resolveWeChatIngress,
-  resolveWeChatPolicyContext,
-} from "./access-control.ts";
+import { buildChannelKeyCandidates, resolveChannelEntryMatchWithFallback } from "openclaw/plugin-sdk/channel-targets";
+import { NativeApiError, type MessageForwardMode, type MessageForwardRequest, type NativeOperation } from "@agent-wechat/shared";
+import { normalizeWeChatId, resolveWeChatIngress, resolveWeChatPolicyContext } from "./access-control.ts";
 import { ensureNativeHost } from "./native-host.ts";
 import { getWeChatRuntime } from "./runtime.ts";
 import { resolveWeChatAccount, type ResolvedWeChatAccount } from "./types.ts";
 import { nativeConfigurationKey } from "./native-secrets.ts";
 
-const isGroupChatId = (chatId: string): boolean =>
-  chatId.endsWith("@chatroom") || chatId.endsWith("@im.chatroom");
+const isGroupChatId = (chatId: string): boolean => chatId.endsWith("@chatroom") || chatId.endsWith("@im.chatroom");
 
 function isExplicitlyAllowedGroup(account: ResolvedWeChatAccount, chatId: string): boolean {
   const groups = account.groups ?? {};
   const normalized = normalizeWeChatId(chatId);
   const keys = buildChannelKeyCandidates(chatId, normalized);
-  const match = resolveChannelEntryMatchWithFallback<
-    NonNullable<ResolvedWeChatAccount["groups"]>[string]
-  >({
+  const match = resolveChannelEntryMatchWithFallback<NonNullable<ResolvedWeChatAccount["groups"]>[string]>({
     entries: groups,
     keys,
     wildcardKey: "*",
@@ -44,24 +29,11 @@ const name = "wechat_forward";
 const MAX_MESSAGE_IDS = 100;
 const MAX_TITLE_BYTES = 1024;
 const MAX_NOTE_BYTES = 64 * 1024;
-const ALLOWED_FIELDS = new Set([
-  "messageIds",
-  "mode",
-  "sourceThreadId",
-  "destination",
-  "title",
-  "note",
-  "idempotencyKey",
-]);
+const ALLOWED_FIELDS = new Set(["messageIds", "mode", "sourceThreadId", "destination", "title", "note", "idempotencyKey"]);
 
 function boundedText(value: unknown, label: string, maxBytes: number, allowMultiline = false): string {
   const controlRe = allowMultiline ? /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/ : /[\u0000-\u001f\u007f]/;
-  if (
-    typeof value !== "string" ||
-    !value.trim() ||
-    Buffer.byteLength(value) > maxBytes ||
-    controlRe.test(value)
-  ) {
+  if (typeof value !== "string" || !value.trim() || Buffer.byteLength(value) > maxBytes || controlRe.test(value)) {
     throw Error(`Invalid ${label}`);
   }
   return value;
@@ -117,18 +89,14 @@ export function createNativeForwardTools(
     !selected.native ||
     context.messageChannel !== "agent-wechat" ||
     (context.agentAccountId && context.agentAccountId !== selected.accountId) ||
-    (context.deliveryContext?.channel === "agent-wechat" &&
-      context.deliveryContext.accountId &&
-      context.deliveryContext.accountId !== selected.accountId)
+    (context.deliveryContext?.channel === "agent-wechat" && context.deliveryContext.accountId && context.deliveryContext.accountId !== selected.accountId)
   ) {
     return [];
   }
   let conversation: string;
   let requester: string;
   try {
-    const native = context.nativeChannelId
-      ? normalizeThread(context.nativeChannelId, "current conversation")
-      : undefined;
+    const native = context.nativeChannelId ? normalizeThread(context.nativeChannelId, "current conversation") : undefined;
     const delivery =
       context.deliveryContext?.channel === "agent-wechat" && context.deliveryContext.to
         ? normalizeThread(context.deliveryContext.to, "current conversation")
@@ -148,7 +116,7 @@ export function createNativeForwardTools(
       name,
       label: "Forward WeChat messages",
       description:
-        "Forward one or more stored WeChat messages to a destination chat as a combined chat-history record (default mode \"combine\") or one by one (mode \"separate\"). Non-owners and group sessions may only forward messages from allowed senders within the current conversation; cross-chat sourceThreadId or destination requires a private direct OpenClaw owner session and channel policy admission on both chats. Supply a stable idempotencyKey and reuse it after timeouts; never retry an uncertain forward with a new key. Returns a durable operation ID and per-item status. Accepted means server acceptance; recipient rendering is not guaranteed.",
+        'Forward one or more stored WeChat messages to a destination chat as a combined chat-history record (default mode "combine") or one by one (mode "separate"). Non-owners and group sessions may only forward messages from allowed senders within the current conversation; cross-chat sourceThreadId or destination requires a private direct OpenClaw owner session and channel policy admission on both chats. Supply a stable idempotencyKey and reuse it after timeouts; never retry an uncertain forward with a new key. Returns a durable operation ID and per-item status. Accepted means server acceptance; recipient rendering is not guaranteed.',
       parameters: {
         type: "object",
         additionalProperties: false,
@@ -163,22 +131,20 @@ export function createNativeForwardTools(
               minLength: 1,
               maxLength: 8192,
             },
-            description:
-              "Ordered list of 1 to 100 unique opaque local message IDs to forward (from wechat_history or message events).",
+            description: "Ordered list of 1 to 100 unique opaque local message IDs to forward (from wechat_history or message events).",
           },
           mode: {
             type: "string",
             enum: ["combine", "separate"],
             default: "combine",
             description:
-              "Forwarding mode: \"combine\" (default) packages selected messages into one chat-history record (49/19); \"separate\" forwards each message individually in order.",
+              'Forwarding mode: "combine" (default) packages selected messages into one chat-history record (49/19); "separate" forwards each message individually in order.',
           },
           sourceThreadId: {
             type: "string",
             minLength: 1,
             maxLength: 256,
-            description:
-              "Source chat ID guard. Defaults to the current conversation. Specifying another chat requires owner authorization.",
+            description: "Source chat ID guard. Defaults to the current conversation. Specifying another chat requires owner authorization.",
           },
           destination: {
             type: "string",
@@ -191,15 +157,13 @@ export function createNativeForwardTools(
             type: "string",
             minLength: 1,
             maxLength: MAX_TITLE_BYTES,
-            description:
-              "Optional title override for the combined chat-history card. Only valid when mode is \"combine\".",
+            description: 'Optional title override for the combined chat-history card. Only valid when mode is "combine".',
           },
           note: {
             type: "string",
             minLength: 1,
             maxLength: MAX_NOTE_BYTES,
-            description:
-              "Optional trailing text comment sent after the forwarded message(s) (WeChat \"Leave a message\").",
+            description: 'Optional trailing text comment sent after the forwarded message(s) (WeChat "Leave a message").',
           },
           idempotencyKey: {
             type: "string",
@@ -225,55 +189,31 @@ export function createNativeForwardTools(
             : args.mode === "combine" || args.mode === "separate"
               ? args.mode
               : (() => {
-                  throw Error("mode must be \"combine\" or \"separate\"");
+                  throw Error('mode must be "combine" or "separate"');
                 })();
         const key = boundedText(args.idempotencyKey, "idempotency key", 200);
-        const sourceThreadId =
-          args.sourceThreadId !== undefined
-            ? normalizeThread(args.sourceThreadId, "sourceThreadId")
-            : conversation;
-        const destination =
-          args.destination !== undefined
-            ? normalizeThread(args.destination, "destination")
-            : conversation;
-        const title =
-          args.title !== undefined ? boundedText(args.title, "title", MAX_TITLE_BYTES) : undefined;
+        const sourceThreadId = args.sourceThreadId !== undefined ? normalizeThread(args.sourceThreadId, "sourceThreadId") : conversation;
+        const destination = args.destination !== undefined ? normalizeThread(args.destination, "destination") : conversation;
+        const title = args.title !== undefined ? boundedText(args.title, "title", MAX_TITLE_BYTES) : undefined;
         if (title !== undefined && mode !== "combine") {
-          throw Error("title is only supported when mode is \"combine\"");
+          throw Error('title is only supported when mode is "combine"');
         }
-        const note =
-          args.note !== undefined ? boundedText(args.note, "note", MAX_NOTE_BYTES, true) : undefined;
+        const note = args.note !== undefined ? boundedText(args.note, "note", MAX_NOTE_BYTES, true) : undefined;
 
         const crossChat = sourceThreadId !== conversation || destination !== conversation;
 
         const guard = () => {
           signal?.throwIfAborted();
           if (crossChat) {
-            if (
-              context.senderIsOwner !== true ||
-              typeof context.assertInvocationCurrent !== "function"
-            ) {
+            if (context.senderIsOwner !== true || typeof context.assertInvocationCurrent !== "function") {
               throw Error("Cross-chat forwarding requires OpenClaw owner authorization");
             }
-            if (
-              isGroupChatId(conversation) ||
-              normalizeWeChatId(conversation) !== normalizeWeChatId(requester)
-            ) {
-              throw Error(
-                "Cross-chat forwarding requires a private direct OpenClaw owner session",
-              );
+            if (isGroupChatId(conversation) || normalizeWeChatId(conversation) !== normalizeWeChatId(requester)) {
+              throw Error("Cross-chat forwarding requires a private direct OpenClaw owner session");
             }
-            if (
-              context.memoryAudience !== undefined ||
-              context.assertMemoryAudienceCurrent !== undefined
-            ) {
-              if (
-                context.memoryAudience?.kind !== "owner-private" ||
-                typeof context.assertMemoryAudienceCurrent !== "function"
-              ) {
-                throw Error(
-                  "Cross-chat forwarding requires a private direct OpenClaw owner session",
-                );
+            if (context.memoryAudience !== undefined || context.assertMemoryAudienceCurrent !== undefined) {
+              if (context.memoryAudience?.kind !== "owner-private" || typeof context.assertMemoryAudienceCurrent !== "function") {
+                throw Error("Cross-chat forwarding requires a private direct OpenClaw owner session");
               }
               context.assertMemoryAudienceCurrent();
             }
@@ -305,13 +245,9 @@ export function createNativeForwardTools(
             })
             .catch(() => []);
 
-        const resolve =
-          core.channel.inbound?.ingress?.resolveStable ?? resolveStableChannelMessageIngress;
+        const resolve = core.channel.inbound?.ingress?.resolveStable ?? resolveStableChannelMessageIngress;
 
-        const senderAllowedInChat = async (
-          chatId: string,
-          senderId: string | undefined,
-        ): Promise<boolean> => {
+        const senderAllowedInChat = async (chatId: string, senderId: string | undefined): Promise<boolean> => {
           const { cfg, account } = guard();
           const result = await resolveWeChatIngress({
             resolve,
@@ -327,18 +263,11 @@ export function createNativeForwardTools(
           return result.ingress.admission === "dispatch";
         };
 
-        const authorizeCrossChatPeer = async (
-          chatId: string,
-          errorMessage: string,
-        ): Promise<void> => {
+        const authorizeCrossChatPeer = async (chatId: string, errorMessage: string): Promise<void> => {
           const { cfg, account } = guard();
           const targetIsGroup = isGroupChatId(chatId);
           const policy = resolveWeChatPolicyContext({ account, cfg, chatId });
-          if (
-            targetIsGroup &&
-            policy.groupPolicy !== "open" &&
-            !isExplicitlyAllowedGroup(account, chatId)
-          ) {
+          if (targetIsGroup && policy.groupPolicy !== "open" && !isExplicitlyAllowedGroup(account, chatId)) {
             throw Error(errorMessage);
           }
           const access = await resolveWeChatIngress({
@@ -364,17 +293,11 @@ export function createNativeForwardTools(
           }
           // When reading from a different source chat, enforce source chat policy & allowlist.
           if (sourceThreadId !== conversation) {
-            await authorizeCrossChatPeer(
-              sourceThreadId,
-              "Source WeChat conversation is not permitted by channel policy",
-            );
+            await authorizeCrossChatPeer(sourceThreadId, "Source WeChat conversation is not permitted by channel policy");
           }
           // When forwarding to a different destination, enforce destination policy & allowlist.
           if (destination !== conversation) {
-            await authorizeCrossChatPeer(
-              destination,
-              "Target WeChat destination is not permitted by channel policy",
-            );
+            await authorizeCrossChatPeer(destination, "Target WeChat destination is not permitted by channel policy");
           }
         };
 
@@ -394,19 +317,11 @@ export function createNativeForwardTools(
               msg.id !== id ||
               msg.accountId !== accountId ||
               msg.threadId !== sourceThreadId ||
-              (msg.direction !== "outgoing" &&
-                !(msg.senderId && (await senderAllowedInChat(sourceThreadId, msg.senderId))))
+              (msg.direction !== "outgoing" && !(msg.senderId && (await senderAllowedInChat(sourceThreadId, msg.senderId))))
             ) {
               throw Error("Message is outside the permitted conversation or sender policy");
             }
-            if (
-              msg.quote &&
-              msg.quote.direction !== "outgoing" &&
-              !(
-                msg.quote.senderId &&
-                (await senderAllowedInChat(sourceThreadId, msg.quote.senderId))
-              )
-            ) {
+            if (msg.quote && msg.quote.direction !== "outgoing" && !(msg.quote.senderId && (await senderAllowedInChat(sourceThreadId, msg.quote.senderId)))) {
               throw Error("Message is outside the permitted conversation or sender policy");
             }
           }
@@ -426,11 +341,7 @@ export function createNativeForwardTools(
         try {
           operation = await client.forwardMessages(accountId, request, key, signal);
         } catch (error) {
-          if (
-            !(error instanceof NativeApiError) ||
-            error.status >= 500 ||
-            error.code === "timeout"
-          ) {
+          if (!(error instanceof NativeApiError) || error.status >= 500 || error.code === "timeout") {
             const details = {
               accountId,
               destination,
@@ -459,30 +370,21 @@ export function createNativeForwardTools(
             !candidate.id ||
             (expectedId && candidate.id !== expectedId)
           ) {
-            throw Error(
-              "Forward operation receipt crosses an account or identity boundary; inspect the original idempotency key before retrying",
-            );
+            throw Error("Forward operation receipt crosses an account or identity boundary; inspect the original idempotency key before retrying");
           }
         };
         checkOperation(operation);
         const operationId = operation.id;
         const deadline = Date.now() + Math.max(0, Math.min(dependencies.waitMs ?? 5000, 15000));
-        while (
-          ["queued", "running", "submitting"].includes(operation.state) &&
-          Date.now() < deadline
-        ) {
-          await new Promise((resolve) =>
-            setTimeout(resolve, Math.min(250, Math.max(1, deadline - Date.now()))),
-          );
+        while (["queued", "running", "submitting"].includes(operation.state) && Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, Math.min(250, Math.max(1, deadline - Date.now()))));
           const remaining = Math.max(1, deadline - Date.now());
           try {
             guard();
             const next = await client.operation(
               accountId,
               operationId,
-              signal
-                ? AbortSignal.any([signal, AbortSignal.timeout(remaining)])
-                : AbortSignal.timeout(remaining),
+              signal ? AbortSignal.any([signal, AbortSignal.timeout(remaining)]) : AbortSignal.timeout(remaining),
             );
             checkOperation(next, operationId);
             operation = next;
@@ -493,9 +395,7 @@ export function createNativeForwardTools(
         }
 
         const resultObj =
-          operation.result && typeof operation.result === "object" && !Array.isArray(operation.result)
-            ? (operation.result as Record<string, unknown>)
-            : {};
+          operation.result && typeof operation.result === "object" && !Array.isArray(operation.result) ? (operation.result as Record<string, unknown>) : {};
         const details = {
           operationId,
           idempotencyKey: key,
@@ -506,12 +406,8 @@ export function createNativeForwardTools(
           messageIds,
           state: operation.state,
           partial: resultObj.partial === true,
-          remoteOutcome:
-            typeof resultObj.remoteOutcome === "string" ? resultObj.remoteOutcome : undefined,
-          profileProjection:
-            typeof resultObj.profileProjection === "string"
-              ? resultObj.profileProjection
-              : undefined,
+          remoteOutcome: typeof resultObj.remoteOutcome === "string" ? resultObj.remoteOutcome : undefined,
+          profileProjection: typeof resultObj.profileProjection === "string" ? resultObj.profileProjection : undefined,
           reason: typeof resultObj.code === "string" ? resultObj.code : undefined,
           items: Array.isArray(resultObj.items) ? resultObj.items : undefined,
           note:
@@ -530,8 +426,5 @@ export function createNativeForwardTools(
 }
 
 export function registerNativeForwardTools(api: OpenClawPluginApi): void {
-  api.registerTool(
-    { contextVersion: 2, create: (context) => createNativeForwardTools(context) },
-    { names: [name] },
-  );
+  api.registerTool({ contextVersion: 2, create: (context) => createNativeForwardTools(context) }, { names: [name] });
 }

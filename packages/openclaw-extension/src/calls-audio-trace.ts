@@ -1,14 +1,38 @@
 import { monitorEventLoopDelay } from "node:perf_hooks";
 import type { NativeCallPcmObserver } from "@agent-wechat/shared";
 
-type Counter = "wsRxChunks" | "wsRxSamples" | "wsRxDroppedChunks" | "wsRxDroppedSamples"
-  | "inputConsumedChunks" | "inputConsumedSamples" | "realtimeInputChunks" | "realtimeInputSamples"
-  | "providerOutputChunks" | "providerOutputSamples" | "daemonOutputChunks" | "daemonOutputSamples"
-  | "outputDiscardedSamples" | "outputOverflowSamples" | "outputBudgetInterruptions"
-  | "outputStaleChunks" | "outputFailures" | "outputSilenceSamples" | "outputSkippedSilenceSamples";
+type Counter =
+  | "wsRxChunks"
+  | "wsRxSamples"
+  | "wsRxDroppedChunks"
+  | "wsRxDroppedSamples"
+  | "inputConsumedChunks"
+  | "inputConsumedSamples"
+  | "realtimeInputChunks"
+  | "realtimeInputSamples"
+  | "providerOutputChunks"
+  | "providerOutputSamples"
+  | "daemonOutputChunks"
+  | "daemonOutputSamples"
+  | "outputDiscardedSamples"
+  | "outputOverflowSamples"
+  | "outputBudgetInterruptions"
+  | "outputStaleChunks"
+  | "outputFailures"
+  | "outputSilenceSamples"
+  | "outputSkippedSilenceSamples";
 type Gap = "wsRxGapMs" | "inputConsumeGapMs" | "realtimeInputGapMs" | "providerOutputGapMs" | "daemonOutputGapMs";
-type Measure = Gap | "sdkRxQueueDepth" | "sdkRxWaitMs" | "inputResampleMs" | "realtimeForwardMs"
-  | "providerOutputChunkMs" | "outputResampleMs" | "outputQueuedAudioMs" | "outputLeadMs" | "daemonForwardMs";
+type Measure =
+  | Gap
+  | "sdkRxQueueDepth"
+  | "sdkRxWaitMs"
+  | "inputResampleMs"
+  | "realtimeForwardMs"
+  | "providerOutputChunkMs"
+  | "outputResampleMs"
+  | "outputQueuedAudioMs"
+  | "outputLeadMs"
+  | "daemonForwardMs";
 type Distribution = { count: number; total: number; min: number; max: number };
 const WINDOW_MS = 5_000;
 const rounded = (n: number) => Math.round(n * 100) / 100;
@@ -34,7 +58,7 @@ export class CallAudioTrace {
     this.timer.unref();
   }
 
-  readonly observePcm: NativeCallPcmObserver = arrival => {
+  readonly observePcm: NativeCallPcmObserver = (arrival) => {
     this.add("wsRxChunks");
     this.add("wsRxSamples", arrival.samples);
     this.gap("wsRxGapMs", arrival.receivedAtMs);
@@ -78,18 +102,33 @@ export class CallAudioTrace {
   private report(final: boolean): void {
     const now = performance.now();
     const nowUnixMs = Date.now();
-    const measures = Object.fromEntries(Object.entries(this.measures).map(([key, values]) =>
-      [key, { count: values.count, min: rounded(values.min), mean: rounded(values.total / values.count), max: rounded(values.max) }]));
+    const measures = Object.fromEntries(
+      Object.entries(this.measures).map(([key, values]) => [
+        key,
+        { count: values.count, min: rounded(values.min), mean: rounded(values.total / values.count), max: rounded(values.max) },
+      ]),
+    );
     const eventLoopDelayMs = this.loop.count
       ? { count: this.loop.count, p95: rounded(this.loop.percentile(95) / 1e6), max: rounded(this.loop.max / 1e6) }
       : { count: 0 };
-    const report = { startedUnixMs: this.startedUnixMs, windowMs: rounded(now - this.started), final,
-      rates: this.rates, counts: this.counts, measures, eventLoopDelayMs };
+    const report = {
+      startedUnixMs: this.startedUnixMs,
+      windowMs: rounded(now - this.started),
+      final,
+      rates: this.rates,
+      counts: this.counts,
+      measures,
+      eventLoopDelayMs,
+    };
     this.started = now;
     this.startedUnixMs = nowUnixMs;
     this.counts = {};
     this.measures = {};
     this.loop.reset();
-    try { this.log(`[wechat-call-audio] plugin ${JSON.stringify(report)}`); } catch { /* Observability cannot end a call. */ }
+    try {
+      this.log(`[wechat-call-audio] plugin ${JSON.stringify(report)}`);
+    } catch {
+      /* Observability cannot end a call. */
+    }
   }
 }

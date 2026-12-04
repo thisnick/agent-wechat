@@ -34,9 +34,7 @@ export function canSelectMessage(
 }
 
 /** Whether a stored message can be downloaded (single or batch). */
-export function canDownloadMessage(
-  message: Pick<NativeMessage, "type" | "recall">,
-): boolean {
+export function canDownloadMessage(message: Pick<NativeMessage, "type" | "recall">): boolean {
   return isDownloadableMessage(message);
 }
 

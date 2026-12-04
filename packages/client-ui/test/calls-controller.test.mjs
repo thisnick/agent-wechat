@@ -9,14 +9,8 @@ import {
   isSelfParticipant,
   levelsMeaningfullyChanged,
 } from "../src/calls/call-controller.ts";
-import {
-  EMPTY_CALL_DEVICES,
-  localVideoFrameLayout,
-} from "../src/calls/media-backend.ts";
-import {
-  RINGTONE_LOOP_SECONDS,
-  renderMarimbaDoubleSamples,
-} from "../src/calls/ringtone.ts";
+import { EMPTY_CALL_DEVICES, localVideoFrameLayout } from "../src/calls/media-backend.ts";
+import { RINGTONE_LOOP_SECONDS, renderMarimbaDoubleSamples } from "../src/calls/ringtone.ts";
 
 function makeRingtoneSpy() {
   let playing = false;
@@ -197,10 +191,7 @@ test("canCallThread gates filehelper, self, and capability flags", () => {
     video: true,
     isGroup: false,
   });
-  assert.deepEqual(
-    canCallThread("12345@chatroom", "wxid_me", { ...all, conferenceVideo: false }),
-    { voice: true, video: false, isGroup: true },
-  );
+  assert.deepEqual(canCallThread("12345@chatroom", "wxid_me", { ...all, conferenceVideo: false }), { voice: true, video: false, isGroup: true });
   assert.equal(formatCallDuration(0), "00:00");
   assert.equal(formatCallDuration(65), "01:05");
   assert.equal(formatCallDuration(1110), "18:30");
@@ -561,26 +552,14 @@ test("isSelfParticipant matches ownUsername without false positives", () => {
 
 test("levelsMeaningfullyChanged and CallController skip redundant steady-state level updates", async (t) => {
   assert.equal(
-    levelsMeaningfullyChanged(
-      { micLevel: 0, speakerLevel: 0, trackLevels: { 10: 0 } },
-      { micLevel: 0.004, speakerLevel: 0.002, trackLevels: { 10: 0.005 } },
-    ),
+    levelsMeaningfullyChanged({ micLevel: 0, speakerLevel: 0, trackLevels: { 10: 0 } }, { micLevel: 0.004, speakerLevel: 0.002, trackLevels: { 10: 0.005 } }),
     false,
   );
   assert.equal(
-    levelsMeaningfullyChanged(
-      { micLevel: 0, speakerLevel: 0, trackLevels: { 10: 0 } },
-      { micLevel: 0.12, speakerLevel: 0, trackLevels: { 10: 0 } },
-    ),
+    levelsMeaningfullyChanged({ micLevel: 0, speakerLevel: 0, trackLevels: { 10: 0 } }, { micLevel: 0.12, speakerLevel: 0, trackLevels: { 10: 0 } }),
     true,
   );
-  assert.equal(
-    levelsMeaningfullyChanged(
-      { micLevel: 0, speakerLevel: 0, trackLevels: { 10: 0 } },
-      { micLevel: 0, speakerLevel: 0, trackLevels: {} },
-    ),
-    true,
-  );
+  assert.equal(levelsMeaningfullyChanged({ micLevel: 0, speakerLevel: 0, trackLevels: { 10: 0 } }, { micLevel: 0, speakerLevel: 0, trackLevels: {} }), true);
 
   let levelCallback = null;
   const transport = makeFakeTransport({
@@ -766,11 +745,7 @@ test("stale terminal call.state for an older call does not stop or clear a newer
       ownedByThisClient: true,
     },
   });
-  assert.equal(
-    controller.snapshot().currentCall?.callId,
-    "call-B",
-    "late ended event for older call must not clear newer active call",
-  );
+  assert.equal(controller.snapshot().currentCall?.callId, "call-B", "late ended event for older call must not clear newer active call");
   assert.deepEqual(stopMediaCalls, [], "stale call-A ended event must not stop media for active call-B");
 
   // Ending active call B stops media scoped to call-B.

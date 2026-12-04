@@ -1,10 +1,4 @@
-import {
-  FriendRequests,
-  contactSelectionKey,
-  useContactRequests,
-  type ContactCardTarget,
-  type RequestSelection,
-} from "./contact-requests.tsx";
+import { FriendRequests, contactSelectionKey, useContactRequests, type ContactCardTarget, type RequestSelection } from "./contact-requests.tsx";
 import { ContactDetailDialog } from "./contact-detail-dialog.tsx";
 import { OmniSearch } from "./omni-search.tsx";
 import "./contact-requests.css";
@@ -13,46 +7,17 @@ import { conversationCategory, conversationUnreadCounts, savedConversationCatego
 import { useThreadPinPreview } from "./thread-pinning.tsx";
 import { t, useLanguage } from "./i18n.ts";
 import { DesktopUpdates } from "./desktop-updates.tsx";
-import {
-  SupportPrompt,
-  useSupportIssueUrl,
-  useSupportPrompt,
-} from "./support-prompt.tsx";
-import {
-  desktop,
-  desktopConnect,
-  desktopHubStatus,
-  desktopInvoke,
-  installDesktopLinks,
-  type DesktopSession,
-  type LocalHubStatus,
-} from "./desktop.ts";
+import { SupportPrompt, useSupportIssueUrl, useSupportPrompt } from "./support-prompt.tsx";
+import { desktop, desktopConnect, desktopHubStatus, desktopInvoke, installDesktopLinks, type DesktopSession, type LocalHubStatus } from "./desktop.ts";
 import { useDesktopActions } from "./desktop-actions.ts";
 import { DesktopWelcome } from "./desktop-ui.tsx";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type CSSProperties,
-} from "react";
-import {
-  NativeApiError,
-  type NativeMessage,
-} from "@agent-wechat/shared";
-import {
-  bootstrap,
-  type Connection,
-} from "./connection.ts";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { NativeApiError, type NativeMessage } from "@agent-wechat/shared";
+import { bootstrap, type Connection } from "./connection.ts";
 import { SimulatorTools } from "./simulator-tools.tsx";
-import {
-  readableError,
-  type Account,
-} from "./session.ts";
+import { readableError, type Account } from "./session.ts";
 import { ErrorNotice, Welcome } from "./ui.tsx";
 import { useContactCardDrafts, useStickerDrafts } from "./composer-drafts.ts";
 import { ShareContactCardDialog } from "./contact-cards.tsx";
@@ -65,15 +30,7 @@ import { AccountMenu } from "./account-menu.tsx";
 import { NewChat } from "./new-chat.tsx";
 import { PhotoViewer } from "./photo-viewer.tsx";
 import { router, useHash, useRoute } from "./router.ts";
-import {
-  formatRoute,
-  isChatsRoute,
-  isViewRoute,
-  parseRoute,
-  type ChatsRoute,
-  type Route,
-  type ViewRoute,
-} from "./routes.ts";
+import { formatRoute, isChatsRoute, isViewRoute, parseRoute, type ChatsRoute, type Route, type ViewRoute } from "./routes.ts";
 import { conversationAvailable } from "./route-targets.ts";
 import { RouteMessage } from "./route-message.tsx";
 import { ReplyContext } from "./reply-context.ts";
@@ -91,10 +48,7 @@ import { ChatHeader } from "./chat-header.tsx";
 import { ChatBanners } from "./chat-banners.tsx";
 import { CallStage } from "./calls/call-stage.tsx";
 import { CallInlineBanners, CallWorkspaceChrome } from "./calls/call-workspace.tsx";
-import {
-  clampSplitChatWidth,
-  readSavedSplitWidth,
-} from "./calls/call-layout.ts";
+import { clampSplitChatWidth, readSavedSplitWidth } from "./calls/call-layout.ts";
 import { CallSplitResizer } from "./calls/call-split-resizer.tsx";
 import type { CallControllerState } from "./calls/call-controller.ts";
 const NOOP_SUBSCRIBE = () => () => {};
@@ -143,7 +97,7 @@ function homeRoute(connection: Connection, accounts: Account[]): Exclude<Route, 
     : { name: "accounts", server };
 }
 function App() {
-  useEffect(() => desktop ? installDesktopLinks() : undefined, []);
+  useEffect(() => (desktop ? installDesktopLinks() : undefined), []);
   const [connection, setConnection] = useState<Connection | null>(null);
   const [starting, setStarting] = useState(true);
   // Choosing a hub is a view of the address, so Back returns from it.
@@ -153,7 +107,7 @@ function App() {
   const [theme, setTheme] = useTheme();
   useEffect(() => {
     let cancelled = false;
-    void (desktop ? desktopInvoke<DesktopSession | null>("desktop_bootstrap").then((session) => session ? desktopConnect(session) : null) : bootstrap())
+    void (desktop ? desktopInvoke<DesktopSession | null>("desktop_bootstrap").then((session) => (session ? desktopConnect(session) : null)) : bootstrap())
       .then((value) => {
         if (cancelled) {
           value?.close();
@@ -183,10 +137,7 @@ function App() {
     [connection],
   );
   useEffect(() => {
-    document.body.classList.toggle(
-      "onboarding-active",
-      !connection || changingHub,
-    );
+    document.body.classList.toggle("onboarding-active", !connection || changingHub);
   }, [connection, changingHub]);
   const [connectionEpoch, setConnectionEpoch] = useState(0);
   function connected(value: Connection) {
@@ -218,11 +169,7 @@ function App() {
         error={error}
         onConnect={connected}
         initialEndpoint={connection?.endpoint}
-        onBack={
-          connection
-            ? () => router.back(homeRoute(connection, connection.session.snapshot().accounts))
-            : undefined
-        }
+        onBack={connection ? () => router.back(homeRoute(connection, connection.session.snapshot().accounts)) : undefined}
       />
     );
   return (
@@ -295,16 +242,9 @@ function Client({
     if (text) setNotice({ text, hash: formatRoute(to) });
     router.replace(to);
   }
-  const account =
-    intent.name !== "accounts" ? state.accounts.find((item) => item.id === intent.account) : undefined;
+  const account = intent.name !== "accounts" ? state.accounts.find((item) => item.id === intent.account) : undefined;
   const screen: "accounts" | "login" | "chats" | "opening" =
-    intent.name === "accounts"
-      ? "accounts"
-      : !account
-      ? "opening"
-      : !account.authenticated || signingIn === account.id
-      ? "login"
-      : "chats";
+    intent.name === "accounts" ? "accounts" : !account ? "opening" : !account.authenticated || signingIn === account.id ? "login" : "chats";
   useEffect(() => {
     if (own) return;
     const home = homeRoute(connection, state.accounts);
@@ -338,8 +278,7 @@ function Client({
   }, [screen, account?.id]);
   // The sign-in address of an account that is signed in leads to its chats.
   useEffect(() => {
-    if (intent.name === "login" && screen === "chats")
-      router.replace({ name: "chats", server: serverId, account: intent.account });
+    if (intent.name === "login" && screen === "chats") router.replace({ name: "chats", server: serverId, account: intent.account });
   }, [hash, screen]);
   const wanted = screen === "chats" && account ? account.id : null;
   const activation = useRef<{ connection: Connection; account: string } | null>(null);
@@ -352,11 +291,7 @@ function Client({
       if (connection.cache.lastAccount() !== wanted) connection.cache.rememberAccount(wanted);
       return;
     }
-    if (
-      activation.current?.connection === connection &&
-      activation.current.account === wanted
-    )
-      return;
+    if (activation.current?.connection === connection && activation.current.account === wanted) return;
     activation.current = { connection, account: wanted };
     void session.activate(wanted, "thread" in intent ? intent.thread : undefined).catch((e) => {
       setError(readableError(e));
@@ -377,18 +312,9 @@ function Client({
     setBusy(true);
     setError("");
     try {
-      const id = simulator
-        ? `account-${crypto.randomUUID().slice(0, 8)}`
-        : undefined;
+      const id = simulator ? `account-${crypto.randomUUID().slice(0, 8)}` : undefined;
       let number = 1;
-      while (
-        state.accounts.some(
-          (item) =>
-            item.alias === `account-${number}` ||
-            item.id === `account-${number}`,
-        )
-      )
-        number++;
+      while (state.accounts.some((item) => item.alias === `account-${number}` || item.id === `account-${number}`)) number++;
       const result = await session.client.createAccount({
         id,
         alias: `account-${number}`,
@@ -419,9 +345,7 @@ function Client({
   if (screen === "login" && account)
     return (
       <Welcome simulator={simulator}>
-        {state.signInRequired === account.id && (
-          <ErrorNotice>{t("main.wechatSignedOutSignAgain")}</ErrorNotice>
-        )}
+        {state.signInRequired === account.id && <ErrorNotice>{t("main.wechatSignedOutSignAgain")}</ErrorNotice>}
         <Login
           key={account.id}
           connection={connection}
@@ -437,8 +361,7 @@ function Client({
           }}
           signedIn={async () => {
             const accounts = await session.accounts();
-            if (!accounts.some((item) => item.id === account.id && item.authenticated === true))
-              throw new NativeApiError(409, "auth_required");
+            if (!accounts.some((item) => item.id === account.id && item.authenticated === true)) throw new NativeApiError(409, "auth_required");
             setSigningIn(null);
           }}
         />
@@ -526,9 +449,9 @@ function Chats({
   const [focusTroubleshoot, setFocusTroubleshoot] = useState(false);
   const savedView = state.account ? connection.cache.view(state.account) : {};
   const [query] = useState("");
-  const [omniScope,setOmniScope]=useState<string|null>(null);
-  const [requestSelection,setRequestSelection]=useState<RequestSelection|null>(null);
-  const requests=useContactRequests(connection,state.account!);
+  const [omniScope, setOmniScope] = useState<string | null>(null);
+  const [requestSelection, setRequestSelection] = useState<RequestSelection | null>(null);
+  const requests = useContactRequests(connection, state.account!);
   const callController = state.account ? connection.calls(state.account) : null;
   const callState = useSyncExternalStore(
     callController ? callController.subscribe : NOOP_SUBSCRIBE,
@@ -567,11 +490,15 @@ function Chats({
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
   }, []);
-  useEffect(()=>{setOmniScope(null);setRequestSelection(null);setGroupCallPicker(null);setCallInviteOpen(false);setCallSplitChat(false);},[state.account,connection]);
+  useEffect(() => {
+    setOmniScope(null);
+    setRequestSelection(null);
+    setGroupCallPicker(null);
+    setCallInviteOpen(false);
+    setCallSplitChat(false);
+  }, [state.account, connection]);
   const ownedCall = callState?.currentCall?.ownedByThisClient ? callState.currentCall : null;
-  const callStageOpen =
-    !!ownedCall &&
-    (callState?.presentationMode === "theater" || callState?.presentationMode === "fullscreen");
+  const callStageOpen = !!ownedCall && (callState?.presentationMode === "theater" || callState?.presentationMode === "fullscreen");
   const callTargetThreadId = ownedCall?.groupId ?? callState?.activePeerId ?? null;
   useEffect(() => {
     if (!callStageOpen) setCallSplitChat(false);
@@ -584,9 +511,7 @@ function Chats({
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, [callSplitChat]);
-  const [categories, setCategories] = useState(() =>
-    savedConversationCategories(state.account ? connection.cache.view(state.account) : {}),
-  );
+  const [categories, setCategories] = useState(() => savedConversationCategories(state.account ? connection.cache.view(state.account) : {}));
   const [accountMenu, setAccountMenu] = useState(false);
   // What is on screen follows the address. A dialog (settings, new chat) shows
   // over the view that was open before it.
@@ -628,12 +553,7 @@ function Chats({
     const narrow = window.matchMedia("(max-width: 720px)");
     const report = () => {
       const focusedThread =
-        section === "chats" &&
-        (!narrow.matches || mobile) &&
-        !settings &&
-        !newChat &&
-        !accountMenu &&
-        (!callStageOpen || callSplitActive)
+        section === "chats" && (!narrow.matches || mobile) && !settings && !newChat && !accountMenu && (!callStageOpen || callSplitActive)
           ? state.selected
           : null;
       void desktopInvoke("notifications_context", {
@@ -646,11 +566,13 @@ function Chats({
     };
     report();
     narrow.addEventListener("change", report);
-    return () => { narrow.removeEventListener("change", report); void desktopInvoke("notifications_context", { focus: null }); };
+    return () => {
+      narrow.removeEventListener("change", report);
+      void desktopInvoke("notifications_context", { focus: null });
+    };
   }, [connection, state.account, state.selected, section, mobile, settings, newChat, accountMenu, callStageOpen, callSplitActive]);
   useEffect(() => {
-    if (state.account)
-      connection.cache.saveView(state.account, { section, categories });
+    if (state.account) connection.cache.saveView(state.account, { section, categories });
   }, [connection, state.account, section, categories]);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const draftsNow = useRef(drafts);
@@ -658,19 +580,17 @@ function Chats({
   const [mentionDrafts, setMentionDrafts] = useState<Record<string, MentionToken[]>>({});
   const [mentionProblems, setMentionProblems] = useState<Record<string, boolean>>({});
   const [mentionOpen, setMentionOpen] = useState(0);
-  const [replyDrafts, setReplyDrafts] = useState<Record<string, NativeMessage>>(
-    {},
-  );
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, NativeMessage>>({});
   const [draftReady, setDraftReady] = useState("");
   const [quoteRestoring, setQuoteRestoring] = useState(false);
-  const pendingQuote = useRef<
-    { messageId: string; serverId: string } | undefined
-  >(undefined);
+  const pendingQuote = useRef<{ messageId: string; serverId: string } | undefined>(undefined);
 
   const messageInput = useRef<HTMLTextAreaElement>(null);
   const composerInput = useRef<HTMLDivElement>(null);
   const mentionInput = useRef<HTMLDivElement>(null);
-  function focusMessage() { (mentionInput.current ?? messageInput.current)?.focus({ preventScroll: true }); }
+  function focusMessage() {
+    (mentionInput.current ?? messageInput.current)?.focus({ preventScroll: true });
+  }
   const composing = useRef(false);
   const [simBody, setSimBody] = useState("Hello from the simulated phone."),
     [simStatus, setSimStatus] = useState("");
@@ -683,12 +603,7 @@ function Chats({
   const account = state.accounts.find((a) => a.id === state.account);
   const name = (id: string) => {
     const thread = state.threads.find((item) => item.id === id);
-    return conversationName(
-      id,
-      state.contacts.find((item) => item.id === id)?.displayName || thread?.displayName,
-      thread?.avatarMembers,
-      account?.ownUsername,
-    );
+    return conversationName(id, state.contacts.find((item) => item.id === id)?.displayName || thread?.displayName, thread?.avatarMembers, account?.ownUsername);
   };
   const selectedName = state.selected ? name(state.selected) : "";
   const draftKey = `${state.account}:${state.selected}`,
@@ -697,12 +612,7 @@ function Chats({
   const attachments = connection.attachmentDrafts.get(state.account ?? "", state.selected ?? "");
   const { stickerDrafts, stickerDraftsNow, putSticker, sendStagedSticker } = useStickerDrafts(session);
   const stickerDraft = stickerDrafts[draftKey];
-  const {
-    contactCardDrafts,
-    contactCardDraftsNow,
-    putContactCard,
-    sendStagedContactCard,
-  } = useContactCardDrafts(session, state.account, connection);
+  const { contactCardDrafts, contactCardDraftsNow, putContactCard, sendStagedContactCard } = useContactCardDrafts(session, state.account, connection);
   const contactCardDraft = contactCardDrafts[draftKey];
   const [shareCardTarget, setShareCardTarget] = useState<ShareCardTarget | null>(null);
   const shareCardAttempts = useRef(new Map<string, ShareCardAttempt>());
@@ -713,13 +623,13 @@ function Chats({
   const [attachmentSendError, setAttachmentSendError] = useState<{ target: string; message: string } | null>(null);
   const draftMentions = mentionDrafts[draftKey] ?? EMPTY_MENTIONS;
   const allowAllMention = canMentionAll(state.selectedGroup, state.selected);
-  const allMentionBlocked = draftMentions.some(token => token.userId === null) && !allowAllMention;
+  const allMentionBlocked = draftMentions.some((token) => token.userId === null) && !allowAllMention;
   const inlineCapable = state.capabilities.inlineTextMentions === true && !!state.selected?.endsWith("@chatroom");
   const inlineEditor = inlineCapable || draftMentions.length > 0;
   function changeDraft(text: string, tokens: MentionToken[] = []) {
     draftsNow.current = { ...draftsNow.current, [draftKey]: text };
-    setDrafts(values => ({ ...values, [draftKey]: text }));
-    setMentionDrafts(values => ({ ...values, [draftKey]: tokens }));
+    setDrafts((values) => ({ ...values, [draftKey]: text }));
+    setMentionDrafts((values) => ({ ...values, [draftKey]: tokens }));
   }
   useEffect(() => {
     if (!state.account || !state.selected) return;
@@ -733,8 +643,8 @@ function Chats({
     let cancelled = false;
     setDraftReady("");
     const validMentions = saved?.mentionTokens === undefined || (typeof saved.text === "string" && validMentionTokens(saved.text, saved.mentionTokens));
-    setMentionDrafts(values => ({ ...values, [draftKey]: validMentions ? saved ? saved.mentionTokens ?? [] : values[draftKey] ?? [] : [] }));
-    setMentionProblems(values => ({ ...values, [draftKey]: !validMentions }));
+    setMentionDrafts((values) => ({ ...values, [draftKey]: validMentions ? (saved ? (saved.mentionTokens ?? []) : (values[draftKey] ?? [])) : [] }));
+    setMentionProblems((values) => ({ ...values, [draftKey]: !validMentions }));
     setReplyDrafts((values) => {
       const next = { ...values };
       delete next[draftKey];
@@ -744,21 +654,14 @@ function Chats({
     setQuoteRestoring(!!saved?.quote);
     setDrafts((values) => ({
       ...values,
-      [draftKey]:
-        typeof saved?.text === "string" ? saved.text : values[draftKey] ?? "",
+      [draftKey]: typeof saved?.text === "string" ? saved.text : (values[draftKey] ?? ""),
     }));
     setDraftReady(draftKey);
     if (saved?.quote) {
       const quote = saved.quote;
       let resolved = false;
-      const existing = state.messages.find(
-        (message) => message.id === quote.messageId,
-      );
-      void (
-        existing
-          ? Promise.resolve(existing)
-          : session.client.message(account, quote.messageId)
-      )
+      const existing = state.messages.find((message) => message.id === quote.messageId);
+      void (existing ? Promise.resolve(existing) : session.client.message(account, quote.messageId))
         .then((message) => {
           if (
             !cancelled &&
@@ -785,39 +688,19 @@ function Chats({
     };
   }, [state.account, state.selected, connection]);
   const savedReply = replyDrafts[draftKey];
-  const reply =
-    savedReply &&
-    (state.messages.find((message) => message.id === savedReply.id) ??
-      savedReply);
-  const replyInvalid =
-    !!reply &&
-    (!canReply(reply) ||
-      reply.serverId !== savedReply?.serverId ||
-      state.capabilities.quotedTextSend !== true);
+  const reply = savedReply && (state.messages.find((message) => message.id === savedReply.id) ?? savedReply);
+  const replyInvalid = !!reply && (!canReply(reply) || reply.serverId !== savedReply?.serverId || state.capabilities.quotedTextSend !== true);
   useEffect(() => {
     if (draftReady !== draftKey || !state.account || !state.selected) return;
     if (mentionProblems[draftKey]) return;
-    const quote = savedReply?.serverId
-      ? { messageId: savedReply.id, serverId: savedReply.serverId }
-      : pendingQuote.current;
+    const quote = savedReply?.serverId ? { messageId: savedReply.id, serverId: savedReply.serverId } : pendingQuote.current;
     connection.cache.writeState(
       state.account,
       state.selected,
       draft || quote ? { text: draft, ...(quote && { quote }), ...(draftMentions.length > 0 && { mentionTokens: draftMentions }) } : null,
       "drafts",
     );
-  }, [
-    connection,
-    draftReady,
-    draftKey,
-    draft,
-    savedReply,
-    quoteRestoring,
-    state.account,
-    state.selected,
-    draftMentions,
-    mentionProblems,
-  ]);
+  }, [connection, draftReady, draftKey, draft, savedReply, quoteRestoring, state.account, state.selected, draftMentions, mentionProblems]);
   const leftGroup = state.selectedGroup?.isInGroup === false;
   const active = account?.authenticated !== false && !leftGroup;
   const forwardEnabled = active && state.capabilities.messageForward === true;
@@ -870,97 +753,91 @@ function Chats({
       !state.selected ||
       !active ||
       replyInvalid ||
-      pendingQuote.current
-      || mentionProblems[draftKey]
-      || allMentionBlocked
+      pendingQuote.current ||
+      mentionProblems[draftKey] ||
+      allMentionBlocked
     )
       return;
-    const stickerAccount = state.account, stickerConversation = state.selected, stagedSticker = stickerDraft, stagedCard = contactCardDraft;
+    const stickerAccount = state.account,
+      stickerConversation = state.selected,
+      stagedSticker = stickerDraft,
+      stagedCard = contactCardDraft;
     const batch = attachments.files.length ? connection.attachmentDrafts.claim(state.account, state.selected) : null;
     if (attachments.files.length && !batch) return;
     const outbox = batch ? connection.mediaOutbox(batch.account) : null;
     setAttachmentSendError(null);
     if (text.trim()) {
-      connection.cache.writeState(
-        state.account,
-        state.selected,
-        null,
-        "drafts",
-      );
+      connection.cache.writeState(state.account, state.selected, null, "drafts");
       changeDraft("");
       clearReply();
     }
-    const beforeTextSendKeys = text.trim()
-      ? new Set(session.snapshot().sends.map((item) => item.key))
-      : null;
-    const beforeMediaKeys = outbox
-      ? new Set(outbox.snapshot().map((item) => item.key))
-      : null;
-    void (text.trim() ? session.send(text, reply, draftMentions) : Promise.resolve(true)).then(async (queued) => {
-      const current = batch ? connection.attachmentDrafts.finish(batch, queued) : true;
-      if (queued) {
-        if (stagedSticker) await sendStagedSticker(stickerAccount, draftKey, stickerConversation, stagedSticker);
-        if (stagedCard) await sendStagedContactCard(stickerAccount, draftKey, stickerConversation, stagedCard);
-        if (current && batch && outbox) {
-          void session.readOnInteraction(batch.account, batch.thread);
-          await sendAttachmentBatch(outbox, batch);
+    const beforeTextSendKeys = text.trim() ? new Set(session.snapshot().sends.map((item) => item.key)) : null;
+    const beforeMediaKeys = outbox ? new Set(outbox.snapshot().map((item) => item.key)) : null;
+    void (text.trim() ? session.send(text, reply, draftMentions) : Promise.resolve(true))
+      .then(async (queued) => {
+        const current = batch ? connection.attachmentDrafts.finish(batch, queued) : true;
+        if (queued) {
+          if (stagedSticker) await sendStagedSticker(stickerAccount, draftKey, stickerConversation, stagedSticker);
+          if (stagedCard) await sendStagedContactCard(stickerAccount, draftKey, stickerConversation, stagedCard);
+          if (current && batch && outbox) {
+            void session.readOnInteraction(batch.account, batch.thread);
+            await sendAttachmentBatch(outbox, batch);
+          }
+          const textAccepted =
+            beforeTextSendKeys !== null &&
+            !session
+              .snapshot()
+              .sends.some(
+                (item) =>
+                  !beforeTextSendKeys.has(item.key) &&
+                  (item.uncertain ||
+                    !!item.error ||
+                    item.intent?.state === "failed" ||
+                    item.intent?.state === "needs_review" ||
+                    item.intent?.state === "cancelled"),
+              );
+          const mediaAccepted =
+            current &&
+            batch !== null &&
+            outbox !== null &&
+            beforeMediaKeys !== null &&
+            !outbox
+              .snapshot()
+              .some(
+                (item) =>
+                  !beforeMediaKeys.has(item.key) &&
+                  (item.uncertain ||
+                    !!item.error ||
+                    item.stage === "failed" ||
+                    item.stage === "cancelled" ||
+                    item.job?.state === "failed" ||
+                    item.job?.state === "needs_review" ||
+                    item.job?.state === "cancelled"),
+              );
+          const stickerAccepted = !!stagedSticker && !stickerDraftsNow.current[draftKey]?.error;
+          const cardAccepted = !!stagedCard && !contactCardDraftsNow.current[draftKey]?.error;
+          if (textAccepted || mediaAccepted || stickerAccepted || cardAccepted) {
+            supportPrompt.onMessageSent();
+          }
+          return;
         }
-        const textAccepted =
-          beforeTextSendKeys !== null &&
-          !session.snapshot().sends.some(
-            (item) =>
-              !beforeTextSendKeys.has(item.key) &&
-              (item.uncertain ||
-                !!item.error ||
-                item.intent?.state === "failed" ||
-                item.intent?.state === "needs_review" ||
-                item.intent?.state === "cancelled"),
-          );
-        const mediaAccepted =
-          current &&
-          batch !== null &&
-          outbox !== null &&
-          beforeMediaKeys !== null &&
-          !outbox.snapshot().some(
-            (item) =>
-              !beforeMediaKeys.has(item.key) &&
-              (item.uncertain ||
-                !!item.error ||
-                item.stage === "failed" ||
-                item.stage === "cancelled" ||
-                item.job?.state === "failed" ||
-                item.job?.state === "needs_review" ||
-                item.job?.state === "cancelled"),
-          );
-        const stickerAccepted =
-          !!stagedSticker && !stickerDraftsNow.current[draftKey]?.error;
-        const cardAccepted =
-          !!stagedCard && !contactCardDraftsNow.current[draftKey]?.error;
-        if (textAccepted || mediaAccepted || stickerAccepted || cardAccepted) {
-          supportPrompt.onMessageSent();
+        if (!current) return;
+        // Keep new input, including its recipient identities, if typing resumed.
+        if (!draftsNow.current[draftKey]) {
+          // Restore to the original conversation even if navigation changed.
+          draftsNow.current = { ...draftsNow.current, [draftKey]: text };
+          setDrafts((values) => ({ ...values, [draftKey]: text }));
+          setMentionDrafts((values) => ({ ...values, [draftKey]: draftMentions }));
+          if (reply) setReplyDrafts((replies) => (replies[draftKey] ? replies : { ...replies, [draftKey]: reply }));
         }
-        return;
-      }
-      if (!current) return;
-      // Keep new input, including its recipient identities, if typing resumed.
-      if (!draftsNow.current[draftKey]) {
-        // Restore to the original conversation even if navigation changed.
-        draftsNow.current = { ...draftsNow.current, [draftKey]: text };
-        setDrafts(values => ({ ...values, [draftKey]: text }));
-        setMentionDrafts(values => ({ ...values, [draftKey]: draftMentions }));
-        if (reply)
-          setReplyDrafts((replies) =>
-            replies[draftKey] ? replies : { ...replies, [draftKey]: reply },
-          );
-      }
-    }).catch(error => {
-      if (batch) connection.attachmentDrafts.finish(batch, false);
-      setAttachmentSendError({ target: draftKey, message: readableError(error) });
-    });
+      })
+      .catch((error) => {
+        if (batch) connection.attachmentDrafts.finish(batch, false);
+        setAttachmentSendError({ target: draftKey, message: readableError(error) });
+      });
   }
   function acknowledgeComposer() {
-    if (state.account && state.selected)
-      void session.readOnInteraction(state.account, state.selected);
+    if (state.account && state.selected) void session.readOnInteraction(state.account, state.selected);
   }
   function clearReply() {
     pendingQuote.current = undefined;
@@ -986,10 +863,7 @@ function Chats({
   function openContactCard(contact: ContactCardTarget) {
     const saved = state.contacts.find((row) => row.id === contact.id);
     if (saved?.relation !== "friend") {
-      const request = requests.items.find(
-        (item) =>
-          item.peerId === contact.id && !item.isContact && item.actionable,
-      );
+      const request = requests.items.find((item) => item.peerId === contact.id && !item.isContact && item.actionable);
       if (request) {
         setRequestSelection({ request });
         return;
@@ -1007,9 +881,7 @@ function Chats({
       ...(groupId ? { groupId } : {}),
     });
   }
-  const selectedThread = state.selected
-    ? state.threads.find((thread) => thread.id === state.selected)
-    : undefined;
+  const selectedThread = state.selected ? state.threads.find((thread) => thread.id === state.selected) : undefined;
   const unreadCounts = useMemo(() => conversationUnreadCounts(state.threads), [state.threads]);
   const search = query.toLowerCase();
   const threads = orderThreads(useThreadPinPreview(connection, state.account!, state.threads)).filter((thread) => {
@@ -1017,19 +889,12 @@ function Chats({
       const category = conversationCategory(thread);
       if (!category || !categories.includes(category)) return false;
     }
-    return name(thread.id).toLowerCase().includes(search) ||
-      (thread.id.endsWith("@chatroom") && thread.id.toLowerCase().includes(search));
+    return name(thread.id).toLowerCase().includes(search) || (thread.id.endsWith("@chatroom") && thread.id.toLowerCase().includes(search));
   });
   const firstPinned = threads.find((thread) => thread.pinned === true)?.id;
   const callPeerName = callTargetThreadId ? name(callTargetThreadId) : t("calls.activeCallFallback");
-  const callChatUnread = Boolean(
-    callTargetThreadId &&
-      (state.threads.find((item) => item.id === callTargetThreadId)?.unreadCount ?? 0) > 0,
-  );
-  const effectiveCallSplitWidth = clampSplitChatWidth(
-    callSplitWidth,
-    typeof window !== "undefined" ? window.innerWidth : 1280,
-  );
+  const callChatUnread = Boolean(callTargetThreadId && (state.threads.find((item) => item.id === callTargetThreadId)?.unreadCount ?? 0) > 0);
+  const effectiveCallSplitWidth = clampSplitChatWidth(callSplitWidth, typeof window !== "undefined" ? window.innerWidth : 1280);
   const toggleCallSplitChat = () => {
     if (!callSplitActive && callTargetThreadId) {
       if (state.selected !== callTargetThreadId || view.name === "friend-requests") {
@@ -1043,11 +908,7 @@ function Chats({
   return (
     <div
       className={`shell ${mobile ? "mobile-chat" : ""} ${callStageOpen ? "call-stage-open" : ""} ${callSplitActive ? "call-split-open" : ""}`}
-      style={
-        callSplitActive
-          ? ({ "--call-split-width": `${effectiveCallSplitWidth}px` } as CSSProperties)
-          : undefined
-      }
+      style={callSplitActive ? ({ "--call-split-width": `${effectiveCallSplitWidth}px` } as CSSProperties) : undefined}
     >
       <ChatsRail
         connection={connection}
@@ -1122,209 +983,181 @@ function Chats({
         />
       ) : (
         <main className="workspace">
-        <ChatHeader
-          connection={connection}
-          state={state}
-          account={account}
-          here={here}
-          listRoute={listRoute}
-          chatRoute={chatRoute}
-          view={view}
-          details={details}
-          selectedName={selectedName}
-          name={name}
-          callController={callController}
-          callSplitActive={callSplitActive}
-          closeCallSplitChat={closeCallSplitChat}
-          setGroupCallPicker={setGroupCallPicker}
-          find={find}
-          setFind={setFind}
-          inChat={inChat}
-          setInChat={setInChat}
-        />
-        {callController && state.account && (
-          <CallInlineBanners
+          <ChatHeader
             connection={connection}
-            account={state.account}
-            controller={callController}
-            selectedThreadId={state.selected}
-            resolveName={name}
-          />
-        )}
-        <ChatBanners
-          session={session}
-          state={state}
-          account={account}
-          here={here}
-          localHubBanner={localHubBanner}
-          setFocusTroubleshoot={setFocusTroubleshoot}
-          shownNotice={shownNotice}
-          dismissNotice={dismissNotice}
-          routeThread={routeThread}
-          leftGroup={leftGroup}
-          switchAccount={switchAccount}
-        />
-        {simulator && (
-          <SimulatorTools
             state={state}
-            simBody={simBody}
-            setSimBody={setSimBody}
-            simStatus={simStatus}
-            setSimStatus={setSimStatus}
+            account={account}
+            here={here}
+            listRoute={listRoute}
+            chatRoute={chatRoute}
+            view={view}
+            details={details}
+            selectedName={selectedName}
+            name={name}
+            callController={callController}
+            callSplitActive={callSplitActive}
+            closeCallSplitChat={closeCallSplitChat}
+            setGroupCallPicker={setGroupCallPicker}
+            find={find}
+            setFind={setFind}
+            inChat={inChat}
+            setInChat={setInChat}
           />
-        )}
-        <ConversationNavigation
-          key={`${state.account}:${state.selected}`}
-          session={session}
-          closeSearch={() => setInChat("")}
-        >
-          <ReplyContext.Provider
-            value={{
-              enabled: active && state.capabilities.quotedTextSend === true,
-              reply(message) {
-                if (
-                  message.accountId !== state.account ||
-                  message.threadId !== state.selected ||
-                  !canReply(message)
-                )
-                  return;
-                pendingQuote.current = undefined;
-                setQuoteRestoring(false);
-                setReplyDrafts((replies) => ({
-                  ...replies,
-                  [draftKey]: message,
-                }));
-                focusMessage();
-              },
-            }}
-          >
-            <ForwardContext.Provider
-              value={{
-                enabled: forwardEnabled,
-                downloadEnabled,
-                selecting: msgSelection.selectingForThread,
-                selectedIds: msgSelection.selectedIds,
-                canSelect: msgSelection.canSelect,
-                forwardOne: msgSelection.forwardOne,
-                downloadOne: msgSelection.downloadOne,
-                startSelect: msgSelection.startSelect,
-                toggleSelect: msgSelection.toggleSelect,
-              }}
-            >
-            <PhotoViewer
+          {callController && state.account && (
+            <CallInlineBanners
               connection={connection}
-              route={{
-                id: route.name === "media" ? route.message : null,
-                open: (message) =>
-                  state.selected &&
-                  router.push({ name: "media", ...here, thread: state.selected, message }),
-                move: (message) =>
-                  state.selected &&
-                  router.replace({ name: "media", ...here, thread: state.selected, message }),
-                close: () => state.selected && router.up(chatRoute(state.selected)),
-                showMessage: (message) =>
-                  state.selected &&
-                  router.replace({ name: "message", ...here, thread: state.selected, message }),
-                missing: () =>
-                  state.selected &&
-                  fallBack(t("main.photoOrVideoNotAvailable"), chatRoute(state.selected)),
+              account={state.account}
+              controller={callController}
+              selectedThreadId={state.selected}
+              resolveName={name}
+            />
+          )}
+          <ChatBanners
+            session={session}
+            state={state}
+            account={account}
+            here={here}
+            localHubBanner={localHubBanner}
+            setFocusTroubleshoot={setFocusTroubleshoot}
+            shownNotice={shownNotice}
+            dismissNotice={dismissNotice}
+            routeThread={routeThread}
+            leftGroup={leftGroup}
+            switchAccount={switchAccount}
+          />
+          {simulator && <SimulatorTools state={state} simBody={simBody} setSimBody={setSimBody} simStatus={simStatus} setSimStatus={setSimStatus} />}
+          <ConversationNavigation key={`${state.account}:${state.selected}`} session={session} closeSearch={() => setInChat("")}>
+            <ReplyContext.Provider
+              value={{
+                enabled: active && state.capabilities.quotedTextSend === true,
+                reply(message) {
+                  if (message.accountId !== state.account || message.threadId !== state.selected || !canReply(message)) return;
+                  pendingQuote.current = undefined;
+                  setQuoteRestoring(false);
+                  setReplyDrafts((replies) => ({
+                    ...replies,
+                    [draftKey]: message,
+                  }));
+                  focusMessage();
+                },
               }}
             >
-              {view.name === "message" && state.account && state.selected === view.thread && (
-                <RouteMessage
-                  session={session}
-                  account={state.account}
-                  thread={view.thread}
-                  message={view.message}
-                  missing={() => fallBack(t("main.messageNotInChat"), chatRoute(view.thread))}
-                />
-              )}
-              <div className="body-row">
-                <section
-                  className="conversation"
-                  aria-label={t("main.conversation")}
+              <ForwardContext.Provider
+                value={{
+                  enabled: forwardEnabled,
+                  downloadEnabled,
+                  selecting: msgSelection.selectingForThread,
+                  selectedIds: msgSelection.selectedIds,
+                  canSelect: msgSelection.canSelect,
+                  forwardOne: msgSelection.forwardOne,
+                  downloadOne: msgSelection.downloadOne,
+                  startSelect: msgSelection.startSelect,
+                  toggleSelect: msgSelection.toggleSelect,
+                }}
+              >
+                <PhotoViewer
+                  connection={connection}
+                  route={{
+                    id: route.name === "media" ? route.message : null,
+                    open: (message) => state.selected && router.push({ name: "media", ...here, thread: state.selected, message }),
+                    move: (message) => state.selected && router.replace({ name: "media", ...here, thread: state.selected, message }),
+                    close: () => state.selected && router.up(chatRoute(state.selected)),
+                    showMessage: (message) => state.selected && router.replace({ name: "message", ...here, thread: state.selected, message }),
+                    missing: () => state.selected && fallBack(t("main.photoOrVideoNotAvailable"), chatRoute(state.selected)),
+                  }}
                 >
-                  <ConversationMessages
-                    connection={connection}
-                    session={session}
-                    state={state}
-                    account={account}
-                    view={view}
-                    find={find}
-                    inChat={inChat}
-                    setInChat={setInChat}
-                    name={name}
-                    selectedThread={selectedThread}
-                    msgSelection={msgSelection}
-                    openMessageSenderCard={openMessageSenderCard}
-                    setRequestSelection={setRequestSelection}
-                  />
-                  <ChatComposer
-                    connection={connection}
-                    session={session}
-                    state={state}
-                    simulator={simulator}
-                    active={active}
-                    selectedName={selectedName}
-                    name={name}
-                    msgSelection={msgSelection}
-                    forwardEnabled={forwardEnabled}
-                    downloadEnabled={downloadEnabled}
-                    composerInput={composerInput}
-                    messageInput={messageInput}
-                    mentionInput={mentionInput}
-                    composing={composing}
-                    focusMessage={focusMessage}
-                    draftKey={draftKey}
-                    draft={draft}
-                    changeDraft={changeDraft}
-                    send={send}
-                    acknowledgeComposer={acknowledgeComposer}
-                    stickerDraft={stickerDraft}
-                    putSticker={putSticker}
-                    contactCardDraft={contactCardDraft}
-                    putContactCard={putContactCard}
-                    reply={reply}
-                    replyInvalid={replyInvalid}
-                    pendingQuote={pendingQuote}
-                    quoteRestoring={quoteRestoring}
-                    clearReply={clearReply}
-                    attachments={attachments}
-                    attachmentSendError={attachmentSendError}
-                    inlineEditor={inlineEditor}
-                    inlineCapable={inlineCapable}
-                    draftMentions={draftMentions}
-                    allowAllMention={allowAllMention}
-                    allMentionBlocked={allMentionBlocked}
-                    mentionOpen={mentionOpen}
-                    setMentionOpen={setMentionOpen}
-                    mentionProblems={mentionProblems}
-                    setMentionProblems={setMentionProblems}
-                  />
-                </section>
-                {details && state.selected && (
-                  <Details
-                    key={`${state.account}:${state.selected}`}
-                    connection={connection}
-                    threadId={state.selected}
-                    name={selectedName}
-                    onShareCard={(target) => setShareCardTarget(target)}
-                    onOpenContact={openContactCard}
-                    onOpenGroupCallPicker={(callType) =>
-                      setGroupCallPicker({
-                        groupId: state.selected!,
-                        groupName: selectedName,
-                        callType,
-                      })
-                    }
-                  />
-                )}
-              </div>
-            </PhotoViewer>
-            </ForwardContext.Provider>
-          </ReplyContext.Provider>
-        </ConversationNavigation>
-      </main>
+                  {view.name === "message" && state.account && state.selected === view.thread && (
+                    <RouteMessage
+                      session={session}
+                      account={state.account}
+                      thread={view.thread}
+                      message={view.message}
+                      missing={() => fallBack(t("main.messageNotInChat"), chatRoute(view.thread))}
+                    />
+                  )}
+                  <div className="body-row">
+                    <section className="conversation" aria-label={t("main.conversation")}>
+                      <ConversationMessages
+                        connection={connection}
+                        session={session}
+                        state={state}
+                        account={account}
+                        view={view}
+                        find={find}
+                        inChat={inChat}
+                        setInChat={setInChat}
+                        name={name}
+                        selectedThread={selectedThread}
+                        msgSelection={msgSelection}
+                        openMessageSenderCard={openMessageSenderCard}
+                        setRequestSelection={setRequestSelection}
+                      />
+                      <ChatComposer
+                        connection={connection}
+                        session={session}
+                        state={state}
+                        simulator={simulator}
+                        active={active}
+                        selectedName={selectedName}
+                        name={name}
+                        msgSelection={msgSelection}
+                        forwardEnabled={forwardEnabled}
+                        downloadEnabled={downloadEnabled}
+                        composerInput={composerInput}
+                        messageInput={messageInput}
+                        mentionInput={mentionInput}
+                        composing={composing}
+                        focusMessage={focusMessage}
+                        draftKey={draftKey}
+                        draft={draft}
+                        changeDraft={changeDraft}
+                        send={send}
+                        acknowledgeComposer={acknowledgeComposer}
+                        stickerDraft={stickerDraft}
+                        putSticker={putSticker}
+                        contactCardDraft={contactCardDraft}
+                        putContactCard={putContactCard}
+                        reply={reply}
+                        replyInvalid={replyInvalid}
+                        pendingQuote={pendingQuote}
+                        quoteRestoring={quoteRestoring}
+                        clearReply={clearReply}
+                        attachments={attachments}
+                        attachmentSendError={attachmentSendError}
+                        inlineEditor={inlineEditor}
+                        inlineCapable={inlineCapable}
+                        draftMentions={draftMentions}
+                        allowAllMention={allowAllMention}
+                        allMentionBlocked={allMentionBlocked}
+                        mentionOpen={mentionOpen}
+                        setMentionOpen={setMentionOpen}
+                        mentionProblems={mentionProblems}
+                        setMentionProblems={setMentionProblems}
+                      />
+                    </section>
+                    {details && state.selected && (
+                      <Details
+                        key={`${state.account}:${state.selected}`}
+                        connection={connection}
+                        threadId={state.selected}
+                        name={selectedName}
+                        onShareCard={(target) => setShareCardTarget(target)}
+                        onOpenContact={openContactCard}
+                        onOpenGroupCallPicker={(callType) =>
+                          setGroupCallPicker({
+                            groupId: state.selected!,
+                            groupName: selectedName,
+                            callType,
+                          })
+                        }
+                      />
+                    )}
+                  </div>
+                </PhotoViewer>
+              </ForwardContext.Provider>
+            </ReplyContext.Provider>
+          </ConversationNavigation>
+        </main>
       )}
       {callController && state.account && (
         <CallWorkspaceChrome
@@ -1363,10 +1196,7 @@ function Chats({
           selection={
             "request" in requestSelection
               ? {
-                  request:
-                    requests.items.find(
-                      (item) => item.id === requestSelection.request.id,
-                    ) ?? requestSelection.request,
+                  request: requests.items.find((item) => item.id === requestSelection.request.id) ?? requestSelection.request,
                 }
               : requestSelection
           }
@@ -1425,7 +1255,6 @@ function Chats({
         />
       )}
 
-
       {accountMenu && (
         <AccountMenu
           connection={connection}
@@ -1438,13 +1267,7 @@ function Chats({
         />
       )}
       {newChat && state.account && (
-        <NewChat
-          key={state.account}
-          connection={connection}
-          account={state.account}
-          close={() => router.up(view)}
-          open={(id) => select(id, "replace")}
-        />
+        <NewChat key={state.account} connection={connection} account={state.account} close={() => router.up(view)} open={(id) => select(id, "replace")} />
       )}
       {settings && (
         <SettingsDialog
@@ -1482,6 +1305,11 @@ function Chats({
 }
 function Root() {
   useLanguage();
-  return <><App />{desktop && <DesktopUpdates notice />}</>;
+  return (
+    <>
+      <App />
+      {desktop && <DesktopUpdates notice />}
+    </>
+  );
 }
 createRoot(document.getElementById("root")!).render(<Root />);

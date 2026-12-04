@@ -2,13 +2,7 @@ import { useEffect, useState } from "react";
 import type { Connection } from "./connection.ts";
 import { t } from "./i18n.ts";
 
-export function LocalCacheSettings({
-  connection,
-  account,
-}: {
-  connection: Connection;
-  account: string;
-}) {
+export function LocalCacheSettings({ connection, account }: { connection: Connection; account: string }) {
   const [usage, setUsage] = useState<{
     bytes: number;
     messages: number;
@@ -47,17 +41,13 @@ export function LocalCacheSettings({
           try {
             await connection.clearCache(account);
             setUsage(await connection.cache.stats(account));
-            setNotice(
-              t("localCacheSettings.temporaryDataClearedDraftsPending"),
-            );
+            setNotice(t("localCacheSettings.temporaryDataClearedDraftsPending"));
           } finally {
             setBusy(false);
           }
         }}
       >
-        {busy
-          ? t("localCacheSettings.clearing")
-          : t("localCacheSettings.clearTemporaryData")}
+        {busy ? t("localCacheSettings.clearing") : t("localCacheSettings.clearTemporaryData")}
       </button>
       {notice && (
         <small className="local-cache-notice" role="status">

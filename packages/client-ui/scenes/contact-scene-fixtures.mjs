@@ -60,5 +60,9 @@ export async function prepareContactScenes({ page }) {
         })
       : route.continue(),
   );
-  await page.route("**/v1/accounts/*/search/contacts", route => route.fulfill({ json: { displayName: "avery.example", recipientRef: "scene-only-reference", expiresAt: 1700001400, source: "wechat", request: null, contactId: null } }));
+  await page.route("**/v1/accounts/*/search/contacts", (route) =>
+    route.fulfill({
+      json: { displayName: "avery.example", recipientRef: "scene-only-reference", expiresAt: 1700001400, source: "wechat", request: null, contactId: null },
+    }),
+  );
 }

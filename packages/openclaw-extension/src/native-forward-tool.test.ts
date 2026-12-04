@@ -197,16 +197,10 @@ test("wechat_forward blocks forwarding disallowed senders or quoted senders in g
     direction: "incoming",
     quote: { serverId: "1", type: 1, state: "available", senderId: "u2", direction: "incoming" },
   });
-  await assert.rejects(
-    f.run({ messageIds: ["msg_blocked_quote"], idempotencyKey: "blocked-quote-k" }),
-    /outside the permitted conversation or sender policy/,
-  );
+  await assert.rejects(f.run({ messageIds: ["msg_blocked_quote"], idempotencyKey: "blocked-quote-k" }), /outside the permitted conversation or sender policy/);
 
   f.setMessage("msg_wrong_thread", { threadId: "room2@chatroom", senderId: "u1" });
-  await assert.rejects(
-    f.run({ messageIds: ["msg_wrong_thread"], idempotencyKey: "wrong-thread-k" }),
-    /outside the permitted conversation or sender policy/,
-  );
+  await assert.rejects(f.run({ messageIds: ["msg_wrong_thread"], idempotencyKey: "wrong-thread-k" }), /outside the permitted conversation or sender policy/);
   assert.equal(f.calls.length, 0);
 
   // Outgoing messages and outgoing quotes remain permitted.
@@ -355,22 +349,10 @@ test("wechat_forward validates arguments, polls safely across aborts, and marks 
     senderIsOwner: true,
     assertInvocationCurrent: () => {},
   });
-  await assert.rejects(
-    f.run({ messageIds: [], idempotencyKey: "k" }),
-    /between 1 and 100/,
-  );
-  await assert.rejects(
-    f.run({ messageIds: ["msg_1", "msg_1"], idempotencyKey: "k" }),
-    /duplicate/,
-  );
-  await assert.rejects(
-    f.run({ messageIds: ["msg_1"], mode: "separate", title: "Nope", idempotencyKey: "k" }),
-    /title is only supported/,
-  );
-  await assert.rejects(
-    f.run({ messageIds: ["msg_1"], idempotencyKey: "k", extra: true }),
-    /Unsupported forward argument/,
-  );
+  await assert.rejects(f.run({ messageIds: [], idempotencyKey: "k" }), /between 1 and 100/);
+  await assert.rejects(f.run({ messageIds: ["msg_1", "msg_1"], idempotencyKey: "k" }), /duplicate/);
+  await assert.rejects(f.run({ messageIds: ["msg_1"], mode: "separate", title: "Nope", idempotencyKey: "k" }), /title is only supported/);
+  await assert.rejects(f.run({ messageIds: ["msg_1"], idempotencyKey: "k", extra: true }), /Unsupported forward argument/);
 
   // Queued operation polls to needs_review and surfaces isError=true without resubmitting.
   f.initialState("queued");
@@ -407,10 +389,7 @@ test("wechat_forward validates arguments, polls safely across aborts, and marks 
     invocationValid = false;
     abort.abort(new Error("turn cancelled"));
   });
-  const preserved: any = await fAbort.run(
-    { messageIds: ["msg_1"], idempotencyKey: "abort-poll-k" },
-    abort.signal,
-  );
+  const preserved: any = await fAbort.run({ messageIds: ["msg_1"], idempotencyKey: "abort-poll-k" }, abort.signal);
   assert.equal(preserved.details.operationId, "op-fwd-1");
   assert.equal(preserved.details.idempotencyKey, "abort-poll-k");
   assert.equal(fAbort.calls.length, 1);
@@ -423,9 +402,7 @@ test("wechat_forward validates arguments, polls safely across aborts, and marks 
 });
 
 test("wechat_forward is registered and listed in openclaw.plugin.json", () => {
-  const manifest = JSON.parse(
-    readFileSync(new URL("../openclaw.plugin.json", import.meta.url), "utf8"),
-  );
+  const manifest = JSON.parse(readFileSync(new URL("../openclaw.plugin.json", import.meta.url), "utf8"));
   assert.ok(manifest.contracts.tools.includes("wechat_forward"));
   const registered: string[] = [];
   registerNativeForwardTools({

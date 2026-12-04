@@ -24,37 +24,22 @@ export function AccountMenu({
   addingAccount: boolean;
 }) {
   return (
-    <div
-      className="account-menu"
-      role="dialog"
-      aria-label={t("main.switchAccount")}
-    >
+    <div className="account-menu" role="dialog" aria-label={t("main.switchAccount")}>
       <div className="eyebrow">{t("main.wechatAccounts")}</div>
       {state.accounts.map((a) => (
         <button
           key={a.id}
-          className={`account-option ${
-            a.id === state.account ? "selected" : ""
-          }`}
+          className={`account-option ${a.id === state.account ? "selected" : ""}`}
           onClick={() => {
             setAccountMenu(false);
             if (a.authenticated) router.push({ name: "chats", server: here.server, account: a.id });
             else switchAccount();
           }}
         >
-          <HubAvatar
-            connection={connection}
-            account={a.id}
-            username={a.ownUsername}
-            name={a.alias || a.id}
-          />
+          <HubAvatar connection={connection} account={a.id} username={a.ownUsername} name={a.alias || a.id} />
           <span>
             <strong>{a.alias || a.id}</strong>
-            <small>
-              {a.authenticated
-                ? t("main.signed")
-                : t("main.signNeeded")}
-            </small>
+            <small>{a.authenticated ? t("main.signed") : t("main.signNeeded")}</small>
           </span>
         </button>
       ))}
@@ -66,19 +51,10 @@ export function AccountMenu({
           addAccount();
         }}
       >
-        <Icon name="plus" />{" "}
-        <span>
-          {addingAccount
-            ? t("main.opening")
-            : t("main.addWechatAccount")}
-        </span>
+        <Icon name="plus" /> <span>{addingAccount ? t("main.opening") : t("main.addWechatAccount")}</span>
       </button>
-      <button
-        className="account-option account-action"
-        onClick={() => switchAccount()}
-      >
-        <Icon name="people" />{" "}
-        <span>{t("main.chooseAccount")}</span>
+      <button className="account-option account-action" onClick={() => switchAccount()}>
+        <Icon name="people" /> <span>{t("main.chooseAccount")}</span>
       </button>
     </div>
   );

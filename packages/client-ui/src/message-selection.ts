@@ -43,10 +43,7 @@ export function useMessageSelection({
 
   const scopeRef = useRef({ account, connection });
   useEffect(() => {
-    if (
-      scopeRef.current.account === account &&
-      scopeRef.current.connection === connection
-    ) {
+    if (scopeRef.current.account === account && scopeRef.current.connection === connection) {
       return;
     }
     scopeRef.current = { account, connection };
@@ -57,26 +54,13 @@ export function useMessageSelection({
   }, [account, connection]);
 
   useEffect(() => {
-    setSelection((current) =>
-      current && current.threadId === selectedThreadId ? current : null,
-    );
+    setSelection((current) => (current && current.threadId === selectedThreadId ? current : null));
   }, [selectedThreadId]);
 
-  const selectingForThread =
-    !!selection && selection.threadId === selectedThreadId;
-  const selectedIds = useMemo(
-    () => new Set(selectingForThread ? selection.ids : []),
-    [selectingForThread, selection],
-  );
+  const selectingForThread = !!selection && selection.threadId === selectedThreadId;
+  const selectedIds = useMemo(() => new Set(selectingForThread ? selection.ids : []), [selectingForThread, selection]);
   const selectedMessages = useMemo(
-    () =>
-      selectingForThread
-        ? messages.filter(
-            (m) =>
-              selectedIds.has(m.id) &&
-              canSelectMessage(m, { forwardEnabled, downloadEnabled }),
-          )
-        : [],
+    () => (selectingForThread ? messages.filter((m) => selectedIds.has(m.id) && canSelectMessage(m, { forwardEnabled, downloadEnabled })) : []),
     [selectingForThread, messages, selectedIds, forwardEnabled, downloadEnabled],
   );
 
@@ -85,11 +69,7 @@ export function useMessageSelection({
   }
 
   function startSelect(message: NativeMessage) {
-    if (
-      message.accountId !== account ||
-      message.threadId !== selectedThreadId ||
-      !canSelect(message)
-    ) {
+    if (message.accountId !== account || message.threadId !== selectedThreadId || !canSelect(message)) {
       return;
     }
     setSelection({ threadId: message.threadId, ids: [message.id] });
@@ -130,11 +110,7 @@ export function useMessageSelection({
   }
 
   function openForward(mode: MessageForwardMode) {
-    if (
-      !selectedThreadId ||
-      selectedMessages.length === 0 ||
-      !selectedMessages.every(canForwardMessage)
-    ) {
+    if (!selectedThreadId || selectedMessages.length === 0 || !selectedMessages.every(canForwardMessage)) {
       return;
     }
     setForwardDialog({
@@ -145,11 +121,7 @@ export function useMessageSelection({
   }
 
   function openDownload() {
-    if (
-      !selectedThreadId ||
-      selectedMessages.length === 0 ||
-      !selectedMessages.every(canDownloadMessage)
-    ) {
+    if (!selectedThreadId || selectedMessages.length === 0 || !selectedMessages.every(canDownloadMessage)) {
       return;
     }
     setDownloadDialog({

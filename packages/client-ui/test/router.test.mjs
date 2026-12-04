@@ -56,9 +56,15 @@ test("push adds an entry, replace rewrites it, and repeating the address does no
   router.push(chats);
   router.push(chats);
   router.push(chat);
-  assert.deepEqual(win.entries.map((entry) => entry.hash), ["", "#/s/a/chats", "#/s/a/chats/t"]);
+  assert.deepEqual(
+    win.entries.map((entry) => entry.hash),
+    ["", "#/s/a/chats", "#/s/a/chats/t"],
+  );
   router.replace(chats);
-  assert.deepEqual(win.entries.map((entry) => entry.hash), ["", "#/s/a/chats", "#/s/a/chats"]);
+  assert.deepEqual(
+    win.entries.map((entry) => entry.hash),
+    ["", "#/s/a/chats", "#/s/a/chats"],
+  );
   router.replace(chats);
   assert.equal(win.entries.length, 3);
   assert.equal(router.hash(), "#/s/a/chats");
@@ -96,14 +102,20 @@ test("up uses real Back when the previous entry is the wanted view, else replace
   // An entry opened directly has nothing to go back to: replace it.
   const direct = fakeWindow("#/s/a/settings");
   createRouter(direct).up(chat);
-  assert.deepEqual(direct.entries.map((entry) => entry.hash), ["#/s/a/chats/t"]);
+  assert.deepEqual(
+    direct.entries.map((entry) => entry.hash),
+    ["#/s/a/chats/t"],
+  );
 
   // The previous entry is a different view: replace instead of stacking a duplicate.
   const other = fakeWindow("#/s/a/contacts");
   const router3 = createRouter(other);
   router3.push(settings);
   router3.up(chat);
-  assert.deepEqual(other.entries.map((entry) => entry.hash), ["#/s/a/contacts", "#/s/a/chats/t"]);
+  assert.deepEqual(
+    other.entries.map((entry) => entry.hash),
+    ["#/s/a/contacts", "#/s/a/chats/t"],
+  );
   router3.up(chat);
   assert.equal(other.entries.length, 2);
 });

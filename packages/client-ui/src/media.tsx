@@ -1,17 +1,6 @@
 import { desktop, saveDesktopFile } from "./desktop.ts";
-import {
-  type ReactNode,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
-import {
-  type MediaAsset,
-  type MediaJob,
-  type NativeMessage,
-} from "@agent-wechat/shared";
+import { type ReactNode, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { type MediaAsset, type MediaJob, type NativeMessage } from "@agent-wechat/shared";
 import type { Connection } from "./connection.ts";
 import { t } from "./i18n.ts";
 import { mediaPreviewIdentity } from "./media-preview-cache.ts";
@@ -20,34 +9,13 @@ import { messageTime } from "./message-time.ts";
 import { PendingMessage, type PendingStatus } from "./pending-send.tsx";
 import { Button, Icon } from "./ui.tsx";
 import type { MediaOutbox, PendingMedia } from "./media-outbox.ts";
-import {
-  standardImage,
-  imagePreview,
-  cachedVariant,
-  canRetrieve,
-  downloadAsset,
-  cachedOriginal,
-  isVideoMessage,
-  videoAsset,
-} from "./media-variants.ts";
+import { standardImage, imagePreview, cachedVariant, canRetrieve, downloadAsset, cachedOriginal, isVideoMessage, videoAsset } from "./media-variants.ts";
 import { useVisible } from "./visible.tsx";
 import { useMediaViewer } from "./media-viewer-context.ts";
 import type { IncomingMedia } from "./media-inbox.ts";
 
-const ended = new Set([
-  "available",
-  "accepted",
-  "failed",
-  "cancelled",
-  "needs_review",
-  "partial",
-  "expired",
-  "unsupported",
-]);
-const size = (bytes: number) =>
-  bytes < 1024 * 1024
-    ? `${Math.ceil(bytes / 1024)} KB`
-    : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+const ended = new Set(["available", "accepted", "failed", "cancelled", "needs_review", "partial", "expired", "unsupported"]);
+const size = (bytes: number) => (bytes < 1024 * 1024 ? `${Math.ceil(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
 
 export function PendingAttachments({
   connection,
@@ -69,9 +37,7 @@ export function PendingAttachments({
   return (
     <>
       {pending
-        .filter(
-          (item) => item.threadId === threadId && !committed(item, messages),
-        )
+        .filter((item) => item.threadId === threadId && !committed(item, messages))
         .map((item) => (
           <PendingAttachment key={item.key} item={item} outbox={outbox} />
         ))}
@@ -82,17 +48,11 @@ function PendingAttachment({ item, outbox }: { item: PendingMedia; outbox: Media
   const { job } = item;
   const notes = (job?.result as { chunks?: { state: string }[] } | null)?.chunks;
   const sent = Array.isArray(notes) ? notes.filter((note) => note.state === "accepted").length : 0;
-  const failed =
-    item.stage === "failed" || (!!job && ["failed", "expired", "unsupported"].includes(job.state));
+  const failed = item.stage === "failed" || (!!job && ["failed", "expired", "unsupported"].includes(job.state));
   const accepted = job?.state === "accepted";
   // Anything else that has stopped leaves the outcome unknown, so nothing here sends again.
   const uncertain =
-    !accepted &&
-    (item.uncertain ||
-      (!failed && !!item.error) ||
-      job?.state === "needs_review" ||
-      job?.state === "partial" ||
-      (failed && sent > 0));
+    !accepted && (item.uncertain || (!failed && !!item.error) || job?.state === "needs_review" || job?.state === "partial" || (failed && sent > 0));
   const cancellable = item.stage === "uploading" || (!!job && !ended.has(job.state));
   const status: PendingStatus = uncertain
     ? { kind: "uncertain" }
@@ -102,30 +62,22 @@ function PendingAttachment({ item, outbox }: { item: PendingMedia; outbox: Media
         ? { kind: "sent", at: messageTime(job.createdAt) }
         : {
             kind: "sending",
-            progress: job?.totalBytes
-              ? Math.min(100, Math.round((job.completedBytes / job.totalBytes) * 100))
-              : undefined,
+            progress: job?.totalBytes ? Math.min(100, Math.round((job.completedBytes / job.totalBytes) * 100)) : undefined,
             cancel: cancellable ? () => void outbox.cancel(item.key) : undefined,
             cancelling: job?.cancelRequested,
           };
   const check = t("media.checkConversationBeforeSendingAgain");
-  const note = uncertain
-    ? (
-        <>
-          {Array.isArray(notes) && notes.length > 1
-            ? t("media.notesSentCheck", { sent, count: notes.length })
-            : check}
-          {item.error && <small className="send-explanation">{item.error}</small>}
-        </>
-      )
-    : failed
-      ? item.error || t("media.notSent")
-      : accepted && item.unloaded
-        ? t("media.acceptedLoadingMessage")
-        : undefined;
-  const dismiss = (
-    <button onClick={() => outbox.dismiss(item.key)}>{t("media.dismiss")}</button>
-  );
+  const note = uncertain ? (
+    <>
+      {Array.isArray(notes) && notes.length > 1 ? t("media.notesSentCheck", { sent, count: notes.length }) : check}
+      {item.error && <small className="send-explanation">{item.error}</small>}
+    </>
+  ) : failed ? (
+    item.error || t("media.notSent")
+  ) : accepted && item.unloaded ? (
+    t("media.acceptedLoadingMessage")
+  ) : undefined;
+  const dismiss = <button onClick={() => outbox.dismiss(item.key)}>{t("media.dismiss")}</button>;
   return (
     <PendingMessage
       status={status}
@@ -134,18 +86,12 @@ function PendingAttachment({ item, outbox }: { item: PendingMedia; outbox: Media
       actions={
         uncertain ? (
           <>
-            {(item.sourceId || job) && (
-              <button onClick={() => void outbox.check(item.key)}>
-                {t("media.checkStatus")}
-              </button>
-            )}
+            {(item.sourceId || job) && <button onClick={() => void outbox.check(item.key)}>{t("media.checkStatus")}</button>}
             {dismiss}
           </>
         ) : failed ? (
           <>
-            {job?.retryable && (
-              <button onClick={() => void outbox.retry(item.key)}>{t("media.retry")}</button>
-            )}
+            {job?.retryable && <button onClick={() => void outbox.retry(item.key)}>{t("media.retry")}</button>}
             {dismiss}
           </>
         ) : accepted && item.unloaded ? (
@@ -174,43 +120,20 @@ function PendingContent({ item, file }: { item: PendingMedia; file?: string }) {
       <Icon name={item.kind === "image" ? "image" : "play"} />
     </div>
   );
-  if (item.kind === "voice")
-    return <div className="bubble media-card voice-card">{placeholder}</div>;
+  if (item.kind === "voice") return <div className="bubble media-card voice-card">{placeholder}</div>;
   return (
     <div className={`bubble media-card visual-media${item.kind === "video" ? " video-card" : ""}`}>
-      {file ? (
-        <LocalPreview url={file} video={item.kind === "video"} name={item.name} placeholder={placeholder} />
-      ) : (
-        placeholder
-      )}
+      {file ? <LocalPreview url={file} video={item.kind === "video"} name={item.name} placeholder={placeholder} /> : placeholder}
     </div>
   );
 }
-function LocalPreview({
-  url,
-  video,
-  name,
-  placeholder,
-}: {
-  url: string;
-  video: boolean;
-  name: string;
-  placeholder: ReactNode;
-}) {
+function LocalPreview({ url, video, name, placeholder }: { url: string; video: boolean; name: string; placeholder: ReactNode }) {
   const [broken, setBroken] = useState(false);
   if (broken) return placeholder;
-  if (!video)
-    return <img className="media-preview" src={url} alt={name} onError={() => setBroken(true)} />;
+  if (!video) return <img className="media-preview" src={url} alt={name} onError={() => setBroken(true)} />;
   return (
     <div className="video-poster">
-      <video
-        className="media-preview"
-        src={url}
-        muted
-        preload="metadata"
-        aria-label={name}
-        onError={() => setBroken(true)}
-      />
+      <video className="media-preview" src={url} muted preload="metadata" aria-label={name} onError={() => setBroken(true)} />
       <span className="video-play">
         <Icon name="play" />
       </span>
@@ -222,10 +145,7 @@ function committed(item: PendingMedia, messages: NativeMessage[]): boolean {
   const ids = (item.job.result as { messageIds?: string[] })?.messageIds;
   return Array.isArray(ids) && ids.length > 0
     ? ids.every((id) => messages.some((message) => message.id === id))
-    : !!item.job.serverMessageId &&
-        messages.some(
-          (message) => message.serverId === item.job!.serverMessageId,
-        );
+    : !!item.job.serverMessageId && messages.some((message) => message.serverId === item.job!.serverMessageId);
 }
 
 export function MediaCard({
@@ -240,68 +160,38 @@ export function MediaCard({
   viewer?: boolean;
 }) {
   const { element, visible } = useVisible<HTMLDivElement>();
-  const opening = useSyncExternalStore(
-    connection.session.subscribe,
-    connection.session.snapshot,
-  ).opening;
+  const opening = useSyncExternalStore(connection.session.subscribe, connection.session.snapshot).opening;
   const model = connection.incomingMedia.get(message.accountId, message.id);
   const state = useSyncExternalStore(model.subscribe, model.snapshot);
   const gallery = useMediaViewer();
   const image = message.type === 3;
   const video = isVideoMessage(message);
-  const sticker =
-    message.type === 47 ||
-    (message.type === 49 && message.appMessageType === 8);
+  const sticker = message.type === 47 || (message.type === 49 && message.appMessageType === 8);
   const voice = message.type === 34;
   const visual = image || sticker || video;
   const standard = standardImage(state.assets);
   const original = viewer ? cachedOriginal(state.assets) : undefined;
-  const stickerOriginal = sticker
-    ? state.assets.find((asset) => asset.variant === "original")
-    : undefined;
+  const stickerOriginal = sticker ? state.assets.find((asset) => asset.variant === "original") : undefined;
   const asset = image
     ? viewer && (!standard || !cachedVariant(standard)) && original
       ? original
       : imagePreview(state.assets)
     : sticker
-    ? cachedOriginal(state.assets) ??
-      state.assets.find((asset) => asset.variant === "thumbnail") ??
-      stickerOriginal
-    : video
-    ? videoAsset(state.assets, viewer)
-    : state.assets.find(
-        (asset) => asset.variant === (voice ? "normal" : "standard"),
-      ) ?? state.assets[0];
+      ? (cachedOriginal(state.assets) ?? state.assets.find((asset) => asset.variant === "thumbnail") ?? stickerOriginal)
+      : video
+        ? videoAsset(state.assets, viewer)
+        : (state.assets.find((asset) => asset.variant === (voice ? "normal" : "standard")) ?? state.assets[0]);
   const working = !!asset && model.working(asset);
   useEffect(() => {
     if (visible || viewer) void model.load();
   }, [model, visible, viewer]);
   useEffect(() => {
-    if (
-      (visual || voice) &&
-      !opening &&
-      (visible || viewer) &&
-      asset &&
-      (!video || asset.variant !== "original")
-    ) {
+    if ((visual || voice) && !opening && (visible || viewer) && asset && (!video || asset.variant !== "original")) {
       model.ensure(asset);
       if (image && standard && standard.id !== asset.id) model.ensure(standard);
-      if (stickerOriginal && stickerOriginal.id !== asset.id)
-        model.ensure(stickerOriginal);
+      if (stickerOriginal && stickerOriginal.id !== asset.id) model.ensure(stickerOriginal);
     }
-  }, [
-    model,
-    asset,
-    standard,
-    stickerOriginal,
-    image,
-    opening,
-    visible,
-    viewer,
-    visual,
-    voice,
-    video,
-  ]);
+  }, [model, asset, standard, stickerOriginal, image, opening, visible, viewer, visual, voice, video]);
   const available = asset && cachedVariant(asset);
   const outbox = connection.mediaOutbox(message.accountId);
   const file = useSyncExternalStore(outbox.subscribe, () => outbox.sentPreview(message.id));
@@ -310,9 +200,7 @@ export function MediaCard({
   return (
     <div
       ref={element}
-      className={`bubble media-card${visual ? " visual-media" : ""}${
-        video ? " video-card" : ""
-      }${sticker ? " sticker-card" : ""}${voice ? " voice-card" : ""}${
+      className={`bubble media-card${visual ? " visual-media" : ""}${video ? " video-card" : ""}${sticker ? " sticker-card" : ""}${voice ? " voice-card" : ""}${
         viewer ? " viewer-media" : ""
       }`}
     >
@@ -323,13 +211,7 @@ export function MediaCard({
         </div>
       )}
       {video && !viewer ? (
-        <VideoPoster
-          asset={available ? asset : undefined}
-          connection={connection}
-          open={
-            !previewOnly && gallery ? () => gallery.open(message) : undefined
-          }
-        />
+        <VideoPoster asset={available ? asset : undefined} connection={connection} open={!previewOnly && gallery ? () => gallery.open(message) : undefined} />
       ) : available && (visual || voice) ? (
         <AssetContent
           key={`${asset.id}:${asset.sha256}`}
@@ -337,11 +219,7 @@ export function MediaCard({
           upgrade={original?.id !== asset.id ? original : undefined}
           connection={connection}
           local={local}
-          open={
-            image && !previewOnly && !viewer && gallery
-              ? () => gallery.open(message)
-              : undefined
-          }
+          open={image && !previewOnly && !viewer && gallery ? () => gallery.open(message) : undefined}
         />
       ) : local ? (
         <LocalPreview
@@ -363,50 +241,31 @@ export function MediaCard({
               ? voice
                 ? t("media.loadingVoiceMessage")
                 : video
-                ? t("media.loadingVideo")
-                : t("media.loadingImage")
+                  ? t("media.loadingVideo")
+                  : t("media.loadingImage")
               : voice
-              ? t("media.voiceMessageUnavailable")
-              : video
-              ? t("media.videoUnavailable")
-              : t("media.imageUnavailable")
+                ? t("media.voiceMessageUnavailable")
+                : video
+                  ? t("media.videoUnavailable")
+                  : t("media.imageUnavailable")
           }
         >
           <Icon name={voice || video ? "play" : "image-off"} />
           {!state.loaded || working ? (
             <span className="media-spinner" />
           ) : !previewOnly && asset && canRetrieve(asset) ? (
-            <button onClick={() => void model.retrieve(asset)}>
-              {asset.state === "pending"
-                ? t("media.load")
-                : t("media.retry")}
-            </button>
+            <button onClick={() => void model.retrieve(asset)}>{asset.state === "pending" ? t("media.load") : t("media.retry")}</button>
           ) : null}
         </div>
       ) : null}
       {!previewOnly && !voice && !image && !video && state.loaded && (
-        <MediaDownload
-          model={model}
-          connection={connection}
-          asset={downloadAsset(state.assets, asset)}
-        />
+        <MediaDownload model={model} connection={connection} asset={downloadAsset(state.assets, asset)} />
       )}
-      {voice &&
-        !available &&
-        state.loaded &&
-        asset &&
-        !working &&
-        canRetrieve(asset) && (
-          <button onClick={() => void model.retrieve(asset)}>
-            {t("media.retryVoiceMessage")}
-          </button>
-        )}
+      {voice && !available && state.loaded && asset && !working && canRetrieve(asset) && (
+        <button onClick={() => void model.retrieve(asset)}>{t("media.retryVoiceMessage")}</button>
+      )}
       {state.error && (
-        <span
-          className="media-error-indicator"
-          role="status"
-          title={state.error}
-        >
+        <span className="media-error-indicator" role="status" title={state.error}>
           <Icon name="help" />
           <span className="sr-only">{state.error}</span>
         </span>
@@ -415,15 +274,7 @@ export function MediaCard({
   );
 }
 
-function VideoPoster({
-  asset,
-  connection,
-  open,
-}: {
-  asset?: MediaAsset;
-  connection: Connection;
-  open?: () => void;
-}) {
+function VideoPoster({ asset, connection, open }: { asset?: MediaAsset; connection: Connection; open?: () => void }) {
   const content = (
     <>
       {asset && <AssetContent asset={asset} connection={connection} />}
@@ -433,11 +284,7 @@ function VideoPoster({
     </>
   );
   return open ? (
-    <button
-      className="video-poster"
-      aria-label={t("media.openVideo")}
-      onClick={open}
-    >
+    <button className="video-poster" aria-label={t("media.openVideo")} onClick={open}>
       {content}
     </button>
   ) : (
@@ -460,9 +307,7 @@ function relayoutNativeControls(media: HTMLAudioElement | null) {
   if (!media) return;
   let frame = 0;
   const after = (frames: number, run: () => void) => {
-    frame = requestAnimationFrame(() =>
-      frames > 1 ? after(frames - 1, run) : run(),
-    );
+    frame = requestAnimationFrame(() => (frames > 1 ? after(frames - 1, run) : run()));
   };
   const nudge = () => {
     // A hidden page runs no frames; the visibility listener nudges later.
@@ -509,10 +354,7 @@ export function AssetContent({
   const type = asset.preview?.contentType ?? asset.contentType ?? "";
   const identity = mediaPreviewIdentity(asset);
   const upgradeIdentity = upgrade ? mediaPreviewIdentity(upgrade) : "";
-  const inline =
-    /^image\/(jpeg|png|gif|webp)$/.test(type) ||
-    /^video\/mp4$/.test(type) ||
-    /^audio\/(wav|mpeg|ogg)$/.test(type);
+  const inline = /^image\/(jpeg|png|gif|webp)$/.test(type) || /^video\/mp4$/.test(type) || /^audio\/(wav|mpeg|ogg)$/.test(type);
   useEffect(() => {
     if (!inline) return;
     let active = true;
@@ -568,11 +410,7 @@ export function AssetContent({
     };
   }, [cache, baseReady, upgradeIdentity]);
   const loading = (
-    <div
-      className="media-placeholder"
-      role="status"
-      aria-label={t("media.loadingMedia")}
-    >
+    <div className="media-placeholder" role="status" aria-label={t("media.loadingMedia")}>
       <span className="media-spinner" />
     </div>
   );
@@ -581,71 +419,33 @@ export function AssetContent({
       className="media-preview"
       src={url}
       data-media-variant={shownVariant}
-      alt={
-        asset.kind === "sticker"
-          ? t("media.sticker")
-          : asset.filename || t("media.sharedImage")
-      }
+      alt={asset.kind === "sticker" ? t("media.sticker") : asset.filename || t("media.sharedImage")}
     />
   );
   return (
     <>
       {!inline && (
-        <div
-          className="media-placeholder"
-          role="status"
-          aria-label={t("media.previewUnavailable")}
-        >
+        <div className="media-placeholder" role="status" aria-label={t("media.previewUnavailable")}>
           <Icon name="image-off" />
         </div>
       )}
-      {inline && !url && !error && (local ? (
-        <LocalPreview
-          url={local}
-          video={false}
-          name={t("media.sharedImage")}
-          placeholder={loading}
-        />
-      ) : (
-        loading
-      ))}
+      {inline && !url && !error && (local ? <LocalPreview url={local} video={false} name={t("media.sharedImage")} placeholder={loading} /> : loading)}
       {url &&
         (type.startsWith("image/") ? (
           open ? (
-            <button
-              className="photo-open"
-              onClick={open}
-              aria-label={t("media.openPhoto")}
-            >
+            <button className="photo-open" onClick={open} aria-label={t("media.openPhoto")}>
               {image}
             </button>
           ) : (
             image
           )
         ) : type.startsWith("video/") ? (
-          <video
-            className="media-preview"
-            src={url}
-            controls
-            preload="metadata"
-          />
+          <video className="media-preview" src={url} controls preload="metadata" />
         ) : (
-          <audio
-            ref={relayoutNativeControls}
-            className="media-audio"
-            src={url}
-            controls
-            preload="metadata"
-            aria-label={t("media.voiceMessage")}
-          />
+          <audio ref={relayoutNativeControls} className="media-audio" src={url} controls preload="metadata" aria-label={t("media.voiceMessage")} />
         ))}
       {error && (
-        <div
-          className="media-placeholder"
-          role="status"
-          aria-label={t("media.mediaUnavailable")}
-          title={error}
-        >
+        <div className="media-placeholder" role="status" aria-label={t("media.mediaUnavailable")} title={error}>
           <Icon name="image-off" />
         </div>
       )}
@@ -653,58 +453,22 @@ export function AssetContent({
   );
 }
 
-export function MediaDownload({
-  asset,
-  model,
-  connection,
-}: {
-  asset?: MediaAsset;
-  model: IncomingMedia;
-  connection: Connection;
-}) {
+export function MediaDownload({ asset, model, connection }: { asset?: MediaAsset; model: IncomingMedia; connection: Connection }) {
   const state = useSyncExternalStore(model.subscribe, model.snapshot);
   if (!asset) return null;
   const standard = state.assets.find(
-    (item) =>
-      item.kind === asset.kind &&
-      item.variant === (asset.kind === "video" ? "normal" : "standard") &&
-      (cachedVariant(item) || canRetrieve(item)),
+    (item) => item.kind === asset.kind && item.variant === (asset.kind === "video" ? "normal" : "standard") && (cachedVariant(item) || canRetrieve(item)),
   );
-  const fallback =
-    asset.variant === "original" && !cachedVariant(asset)
-      ? standard
-      : undefined;
+  const fallback = asset.variant === "original" && !cachedVariant(asset) ? standard : undefined;
   return (
     <>
-      {fallback && (
-        <MediaDownloadAction
-          key={fallback.id}
-          asset={fallback}
-          model={model}
-          connection={connection}
-        />
-      )}
-      {(!fallback || canRetrieve(asset) || model.working(asset)) && (
-        <MediaDownloadAction
-          key={asset.id}
-          asset={asset}
-          model={model}
-          connection={connection}
-        />
-      )}
+      {fallback && <MediaDownloadAction key={fallback.id} asset={fallback} model={model} connection={connection} />}
+      {(!fallback || canRetrieve(asset) || model.working(asset)) && <MediaDownloadAction key={asset.id} asset={asset} model={model} connection={connection} />}
     </>
   );
 }
 
-function MediaDownloadAction({
-  asset,
-  model,
-  connection,
-}: {
-  asset: MediaAsset;
-  model: IncomingMedia;
-  connection: Connection;
-}) {
+function MediaDownloadAction({ asset, model, connection }: { asset: MediaAsset; model: IncomingMedia; connection: Connection }) {
   const state = useSyncExternalStore(model.subscribe, model.snapshot);
   const id = useId();
   const [saving, setSaving] = useState(false);
@@ -714,17 +478,8 @@ function MediaDownloadAction({
   const job = state.jobs[asset.id];
   const original = asset.variant === "original";
   const downloadBytes =
-    (ready && !original && asset.kind === "image"
-      ? asset.preview?.byteLength
-      : null) ??
-    asset.byteLength ??
-    asset.advertisedByteLength ??
-    job?.totalBytes;
-  const quality = original
-    ? "original"
-    : asset.kind === "image" || asset.kind === "video"
-      ? "standard"
-      : "";
+    (ready && !original && asset.kind === "image" ? asset.preview?.byteLength : null) ?? asset.byteLength ?? asset.advertisedByteLength ?? job?.totalBytes;
+  const quality = original ? "original" : asset.kind === "image" || asset.kind === "video" ? "standard" : "";
   const label = saving
     ? t("media.saving")
     : working
@@ -740,9 +495,7 @@ function MediaDownloadAction({
             : original
               ? t("media.originalUnavailable")
               : t("media.downloadUnavailable");
-  const progress = job?.totalBytes
-    ? Math.min(100, Math.round((job.completedBytes / job.totalBytes) * 100))
-    : undefined;
+  const progress = job?.totalBytes ? Math.min(100, Math.round((job.completedBytes / job.totalBytes) * 100)) : undefined;
   async function save() {
     if (!asset || saving || working) return;
     if (!ready) {
@@ -753,15 +506,8 @@ function MediaDownloadAction({
     setError("");
     try {
       // Original downloads keep source bytes even when the viewer uses a preview.
-      const representation =
-        !original && asset.preview && asset.kind === "image"
-          ? "preview"
-          : "original";
-      const content = await connection.session.client.mediaContent(
-        asset.accountId,
-        asset.id,
-        { representation },
-      );
+      const representation = !original && asset.preview && asset.kind === "image" ? "preview" : "original";
+      const content = await connection.session.client.mediaContent(asset.accountId, asset.id, { representation });
       const blob = new Blob([new Uint8Array(content.bytes).buffer], { type: content.contentType });
       const filename = (representation === "preview" ? asset.preview?.filename : asset.filename) || "attachment";
       if (desktop) await saveDesktopFile(blob, filename);
@@ -787,63 +533,28 @@ function MediaDownloadAction({
         disabled={saving || working || (!ready && !canRetrieve(asset))}
         onClick={() => void save()}
       >
-        {working ? (
-          <span className="media-spinner" aria-hidden="true" />
-        ) : (
-          <Icon name={original && !ready ? "cloud-download" : "download"} />
-        )}
+        {working ? <span className="media-spinner" aria-hidden="true" /> : <Icon name={original && !ready ? "cloud-download" : "download"} />}
         <span>{label}</span>
       </button>
       <span className="download-disclosure" id={id} role="tooltip">
-        {quality
-          ? quality === "original"
-            ? t("media.original")
-            : t("media.compressed")
-          : asset.filename || t("media.file2")}
-        {downloadBytes
-          ? ` · ${size(downloadBytes)}`
-          : t("media.sizeUnknown")}
-        {quality === "standard" &&
-        !state.assets.some((item) => item.variant === "original")
-          ? t("media.originalUnavailable2")
-          : ""}
-        {!ready && canRetrieve(asset)
-          ? original
-            ? t("media.makeOriginalAvailableDownload")
-            : t("media.makeAvailableDownload")
-          : ""}
+        {quality ? (quality === "original" ? t("media.original") : t("media.compressed")) : asset.filename || t("media.file2")}
+        {downloadBytes ? ` · ${size(downloadBytes)}` : t("media.sizeUnknown")}
+        {quality === "standard" && !state.assets.some((item) => item.variant === "original") ? t("media.originalUnavailable2") : ""}
+        {!ready && canRetrieve(asset) ? (original ? t("media.makeOriginalAvailableDownload") : t("media.makeAvailableDownload")) : ""}
       </span>
       {working && (
         <>
-          <progress
-            aria-label={
-              original
-                ? t("media.originalDownloadProgress")
-                : t("media.downloadProgress")
-            }
-            value={progress}
-            max={100}
-          />
-          {progress !== undefined && (
-            <span className="download-percent">{progress}%</span>
-          )}
+          <progress aria-label={original ? t("media.originalDownloadProgress") : t("media.downloadProgress")} value={progress} max={100} />
+          {progress !== undefined && <span className="download-percent">{progress}%</span>}
           <button
             className="media-transfer-cancel"
-            aria-label={
-              original
-                ? t("media.cancelOriginalDownload")
-                : t("media.cancelDownload")
-            }
+            aria-label={original ? t("media.cancelOriginalDownload") : t("media.cancelDownload")}
             disabled={!job || job.cancelRequested}
             onClick={() => {
-              void model
-                .cancel(asset)
-                .catch((error) => setError(readableError(error)));
+              void model.cancel(asset).catch((error) => setError(readableError(error)));
             }}
           >
-            {job?.cancelRequested
-              ? t("media.cancelling")
-              : t("media.cancel")}
+            {job?.cancelRequested ? t("media.cancelling") : t("media.cancel")}
           </button>
         </>
       )}

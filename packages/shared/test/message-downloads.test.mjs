@@ -1,26 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { NativeWeChatClient } from "../src/native-client.ts";
-import {
-  isDownloadableMessage,
-  WECHAT_MESSAGE_TYPE,
-} from "../src/message-types.ts";
+import { isDownloadableMessage, WECHAT_MESSAGE_TYPE } from "../src/message-types.ts";
 
 test("isDownloadableMessage admits voice and contact cards and rejects recalled/system rows", () => {
   assert.equal(isDownloadableMessage({ type: WECHAT_MESSAGE_TYPE.TEXT, recall: null }), true);
   assert.equal(isDownloadableMessage({ type: WECHAT_MESSAGE_TYPE.VOICE, recall: null }), true);
-  assert.equal(
-    isDownloadableMessage({ type: WECHAT_MESSAGE_TYPE.WECOM_CONTACT_CARD, recall: null }),
-    true,
-  );
-  assert.equal(
-    isDownloadableMessage({ type: WECHAT_MESSAGE_TYPE.TEXT, recall: { replacementText: "Recalled" } }),
-    false,
-  );
-  assert.equal(
-    isDownloadableMessage({ type: WECHAT_MESSAGE_TYPE.SYSTEM_MIN, recall: null }),
-    false,
-  );
+  assert.equal(isDownloadableMessage({ type: WECHAT_MESSAGE_TYPE.WECOM_CONTACT_CARD, recall: null }), true);
+  assert.equal(isDownloadableMessage({ type: WECHAT_MESSAGE_TYPE.TEXT, recall: { replacementText: "Recalled" } }), false);
+  assert.equal(isDownloadableMessage({ type: WECHAT_MESSAGE_TYPE.SYSTEM_MIN, recall: null }), false);
 });
 
 test("NativeWeChatClient download endpoints preview, create, poll, stream and delete", async () => {

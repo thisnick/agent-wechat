@@ -12,11 +12,7 @@ import { LoginAttempt, type SavedLogin } from "./login-attempt.ts";
 import { MediaOutbox, type PendingMedia } from "./media-outbox.ts";
 import { AttachmentDrafts } from "./attachment-drafts.ts";
 import { AvatarCache } from "./avatar-cache.ts";
-import {
-  clearCardAvatars,
-  closeCardAvatars,
-  invalidateCardAvatar,
-} from "./card-avatar-cache.ts";
+import { clearCardAvatars, closeCardAvatars, invalidateCardAvatar } from "./card-avatar-cache.ts";
 import { MediaInbox } from "./media-inbox.ts";
 import { MessageRecall } from "./message-recall.ts";
 import { GroupMutations, validGroupReceipt } from "./group-creation.ts";
@@ -71,14 +67,12 @@ export async function connect(
     baseUrl: endpoint,
     token,
     fetch: async (input, init) => {
-      if (init?.method && !["GET", "HEAD"].includes(init.method))
-        await cache?.flush();
+      if (init?.method && !["GET", "HEAD"].includes(init.method)) await cache?.flush();
       return transport(input, init);
     },
   });
   const status = initialStatus ?? (await client.status());
-  if (simulator && status.version.backend !== "simulator")
-    throw new Error("Expected a simulator");
+  if (simulator && status.version.backend !== "simulator") throw new Error("Expected a simulator");
   let preferences: Storage | undefined;
   try {
     preferences = globalThis.localStorage;
@@ -88,11 +82,7 @@ export async function connect(
   });
   const persistent = cache;
   const accounts = await client.accounts();
-  await persistent.primeRecovery(
-    accounts.items.flatMap((item) =>
-      typeof item.id === "string" ? [item.id] : [],
-    ),
-  );
+  await persistent.primeRecovery(accounts.items.flatMap((item) => (typeof item.id === "string" ? [item.id] : [])));
   const storage = (account: string) => ({
     getItem(key: string): string | null {
       const value = persistent.readState<string>(account, key);
@@ -125,21 +115,10 @@ export async function connect(
         try {
           let legacy: unknown = [];
           try {
-            legacy = JSON.parse(
-              globalThis.sessionStorage?.getItem(prefix + account) ?? "[]",
-            );
+            legacy = JSON.parse(globalThis.sessionStorage?.getItem(prefix + account) ?? "[]");
           } catch {}
-          const parsed = [
-            ...(Array.isArray(legacy) ? legacy : []),
-            ...persistent.states<PendingSend>(account, "send:"),
-          ];
-          const unique = [
-            ...new Map(
-              parsed
-                .filter((item) => item && typeof item.key === "string")
-                .map((item) => [item.key, item]),
-            ).values(),
-          ];
+          const parsed = [...(Array.isArray(legacy) ? legacy : []), ...persistent.states<PendingSend>(account, "send:")];
+          const unique = [...new Map(parsed.filter((item) => item && typeof item.key === "string").map((item) => [item.key, item])).values()];
           knownSends.set(account, new Set(unique.map((item) => item.key)));
           return Array.isArray(unique)
             ? unique
@@ -148,8 +127,7 @@ export async function connect(
                     typeof s.key === "string" &&
                     typeof s.text === "string" &&
                     typeof s.threadId === "string" &&
-                    (s.dismissed === undefined ||
-                      typeof s.dismissed === "boolean") &&
+                    (s.dismissed === undefined || typeof s.dismissed === "boolean") &&
                     (s.quote === undefined || validQuoteReference(s.quote)) &&
                     (s.mentions === undefined || (s.threadId.endsWith("@chatroom") && validMentionReceipt(s.text, s.mentions))),
                 )
@@ -161,17 +139,11 @@ export async function connect(
       },
       write(account, sends) {
         const keys = new Set(sends.map((send) => send.key));
-        for (const key of knownSends.get(account) ?? [])
-          if (!keys.has(key))
-            persistent.writeState(account, `send:${key}`, null);
-        for (const send of sends)
-          persistent.writeState(account, `send:${send.key}`, send);
+        for (const key of knownSends.get(account) ?? []) if (!keys.has(key)) persistent.writeState(account, `send:${key}`, null);
+        for (const send of sends) persistent.writeState(account, `send:${send.key}`, send);
         knownSends.set(account, keys);
         try {
-          globalThis.sessionStorage.setItem(
-            prefix + account,
-            JSON.stringify(sends.slice(-50)),
-          );
+          globalThis.sessionStorage.setItem(prefix + account, JSON.stringify(sends.slice(-50)));
         } catch {
           /* Storage can be disabled. */
         }
@@ -182,23 +154,14 @@ export async function connect(
     accounts.items.filter((item) => typeof item.id === "string") as Account[],
   );
   const resume = () => {
-    if (
-      typeof document !== "undefined" &&
-      document.visibilityState === "visible"
-    )
-      void session.reconcile();
+    if (typeof document !== "undefined" && document.visibilityState === "visible") void session.reconcile();
   };
   globalThis.addEventListener?.("focus", resume);
   globalThis.document?.addEventListener("visibilitychange", resume);
   const logins = new Map<string, SavedLogin>();
   const media = new Map<string, MediaOutbox>();
   const attachmentDrafts = new AttachmentDrafts();
-  const avatars = new AvatarCache(
-    client,
-    Date.now,
-    () => !session.snapshot().opening,
-    persistent,
-  );
+  const avatars = new AvatarCache(client, Date.now, () => !session.snapshot().opening, persistent);
   const incomingMedia = new MediaInbox(client, persistent);
   const stopCache = persistent.onInvalidated((account) => {
     session.invalidateLocalCache(account);
@@ -207,16 +170,12 @@ export async function connect(
     clearCardAvatars(client, account);
   });
   const recalls = new Map<string, MessageRecall>();
-  const stopSettings = session.onAccountSettings((account) =>
-    incomingMedia.refreshAccount(account),
-  );
+  const stopSettings = session.onAccountSettings((account) => incomingMedia.refreshAccount(account));
   const stopMedia = session.onMediaReady((id) => incomingMedia.ready(id));
-  const stopMediaInvalidation = session.onMediaInvalidated(
-    (account, messageId) => {
-      incomingMedia.invalidateMessage(account, messageId);
-      invalidateCardAvatar(client, account, messageId);
-    },
-  );
+  const stopMediaInvalidation = session.onMediaInvalidated((account, messageId) => {
+    incomingMedia.invalidateMessage(account, messageId);
+    invalidateCardAvatar(client, account, messageId);
+  });
   const groups = new Map<string, GroupMutations>();
   const pins = new Map<string, ThreadPinning>();
   const mutes = new Map<string, ThreadMuting>();
@@ -252,14 +211,12 @@ export async function connect(
       }
   });
   const logouts = new Map<string, SavedLogin>();
-  const logoutKey = (account: string) =>
-    `agentwechat-logout:${status.serverId}:${account}`;
+  const logoutKey = (account: string) => `agentwechat-logout:${status.serverId}:${account}`;
   const saveLogout = (account: string, value: SavedLogin | null) => {
     if (value) logouts.set(account, value);
     else logouts.delete(account);
     try {
-      if (value)
-        storage(account).setItem(logoutKey(account), JSON.stringify(value));
+      if (value) storage(account).setItem(logoutKey(account), JSON.stringify(value));
       else storage(account).removeItem(logoutKey(account));
     } catch {
       /* Memory fallback remains available. */
@@ -273,9 +230,7 @@ export async function connect(
       creation = new GroupMutations(client, account, {
         read() {
           try {
-            const saved: unknown = JSON.parse(
-              storage(account).getItem(key) ?? "null",
-            );
+            const saved: unknown = JSON.parse(storage(account).getItem(key) ?? "null");
             return validGroupReceipt(saved, target) ? saved : null;
           } catch {
             return null;
@@ -350,30 +305,21 @@ export async function connect(
     avatars,
     incomingMedia,
     messageRecall(message) {
-      const key = JSON.stringify([
-        message.accountId,
-        message.id,
-        message.serverId,
-      ]);
+      const key = JSON.stringify([message.accountId, message.id, message.serverId]);
       let recall = recalls.get(key);
       if (!recall) {
         const storageKey = `agentwechat-recall:${status.serverId}:${key}`;
         recall = new MessageRecall(client, message, {
           read() {
             try {
-              return JSON.parse(
-                storage(message.accountId).getItem(storageKey) ?? "null",
-              );
+              return JSON.parse(storage(message.accountId).getItem(storageKey) ?? "null");
             } catch {
               return null;
             }
           },
           write(receipt) {
             try {
-              storage(message.accountId).setItem(
-                storageKey,
-                JSON.stringify(receipt),
-              );
+              storage(message.accountId).setItem(storageKey, JSON.stringify(receipt));
             } catch {
               /* Memory keeps the admission key when storage is disabled. */
             }
@@ -388,12 +334,7 @@ export async function connect(
       const key = JSON.stringify([account, target]);
       let pin = pins.get(key);
       if (!pin) {
-        pin = new ThreadPinning(
-          session,
-          groupCreation(account, target),
-          account,
-          target,
-        );
+        pin = new ThreadPinning(session, groupCreation(account, target), account, target);
         pins.set(key, pin);
       }
       return pin;
@@ -402,12 +343,7 @@ export async function connect(
       const key = JSON.stringify([account, target]);
       let mute = mutes.get(key);
       if (!mute) {
-        mute = new ThreadMuting(
-          session,
-          groupCreation(account, target),
-          account,
-          target,
-        );
+        mute = new ThreadMuting(session, groupCreation(account, target), account, target);
         mutes.set(key, mute);
       }
       return mute;
@@ -418,23 +354,19 @@ export async function connect(
     async logout(account) {
       let saved = logouts.get(account);
       try {
-        const item = JSON.parse(
-          storage(account).getItem(logoutKey(account)) ?? "null",
-        );
+        const item = JSON.parse(storage(account).getItem(logoutKey(account)) ?? "null");
         if (
           item &&
           typeof item.key === "string" &&
           item.key.length > 0 &&
           item.key.length <= 200 &&
-          (item.operationId === undefined ||
-            typeof item.operationId === "string")
+          (item.operationId === undefined || typeof item.operationId === "string")
         )
           saved = item;
       } catch {
         /* Use memory fallback. */
       }
-      if (saved?.operationId)
-        return client.operation(account, saved.operationId);
+      if (saved?.operationId) return client.operation(account, saved.operationId);
       const key = saved?.key ?? crypto.randomUUID();
       saveLogout(account, { key });
       const operation = await client.logout(account, key);
@@ -445,33 +377,38 @@ export async function connect(
       let outbox = media.get(account);
       if (!outbox) {
         const key = `agentwechat-media:${status.serverId}:${account}`;
-        outbox = new MediaOutbox(client, account, {
-          read() {
-            try {
-              const items = JSON.parse(storage(account).getItem(key) ?? "[]");
-              return Array.isArray(items)
-                ? items
-                    .filter(
-                      (item: PendingMedia) =>
-                        typeof item.key === "string" &&
-                        typeof item.threadId === "string" &&
-                        typeof item.name === "string" &&
-                        ["file", "image", "voice", "video"].includes(item.kind),
-                    )
-                    .slice(-50)
-                : [];
-            } catch {
-              return [];
-            }
+        outbox = new MediaOutbox(
+          client,
+          account,
+          {
+            read() {
+              try {
+                const items = JSON.parse(storage(account).getItem(key) ?? "[]");
+                return Array.isArray(items)
+                  ? items
+                      .filter(
+                        (item: PendingMedia) =>
+                          typeof item.key === "string" &&
+                          typeof item.threadId === "string" &&
+                          typeof item.name === "string" &&
+                          ["file", "image", "voice", "video"].includes(item.kind),
+                      )
+                      .slice(-50)
+                  : [];
+              } catch {
+                return [];
+              }
+            },
+            write(items) {
+              try {
+                storage(account).setItem(key, JSON.stringify(items));
+              } catch {
+                /* Optional receipt storage. */
+              }
+            },
           },
-          write(items) {
-            try {
-              storage(account).setItem(key, JSON.stringify(items));
-            } catch {
-              /* Optional receipt storage. */
-            }
-          },
-        }, (messageId) => session.loadSent(account, messageId));
+          (messageId) => session.loadSent(account, messageId),
+        );
         media.set(account, outbox);
       }
       return outbox;
@@ -488,13 +425,8 @@ export async function connect(
               saved.key.length > 0 &&
               saved.key.length <= 200 &&
               !/[\r\n]/.test(saved.key) &&
-              (saved.operationId === undefined ||
-                (typeof saved.operationId === "string" &&
-                  saved.operationId.length > 0 &&
-                  saved.operationId.length <= 200)) &&
-              (saved.strategy === undefined ||
-                saved.strategy === "auto" ||
-                saved.strategy === "qr")
+              (saved.operationId === undefined || (typeof saved.operationId === "string" && saved.operationId.length > 0 && saved.operationId.length <= 200)) &&
+              (saved.strategy === undefined || saved.strategy === "auto" || saved.strategy === "qr")
             )
               return saved;
           } catch {
@@ -516,36 +448,26 @@ export async function connect(
     },
   };
 }
-export async function bootstrap(
-  suppliedKey?: string,
-  selectedHub?: string,
-): Promise<Connection | null> {
+export async function bootstrap(suppliedKey?: string, selectedHub?: string): Promise<Connection | null> {
   const launchKey = new URLSearchParams(location.hash.slice(1)).get("dev");
   const key = suppliedKey ?? launchKey;
-  if (launchKey)
-    history.replaceState(null, "", location.pathname + location.search);
+  if (launchKey) history.replaceState(null, "", location.pathname + location.search);
   if (!import.meta.env.DEV) return null;
   let hub = selectedHub;
-  try { hub ??= localStorage.getItem("agentwechat-preview-hub") ?? undefined; } catch {}
+  try {
+    hub ??= localStorage.getItem("agentwechat-preview-hub") ?? undefined;
+  } catch {}
   const response = await fetch(`/__dev/session${hub ? `?hub=${encodeURIComponent(hub)}` : ""}`, {
     headers: key ? { Authorization: `Bearer ${key}` } : {},
     cache: "no-store",
   });
-  if (
-    !response.ok ||
-    !response.headers.get("content-type")?.includes("application/json")
-  )
-    return null;
+  if (!response.ok || !response.headers.get("content-type")?.includes("application/json")) return null;
   const data = await response.json();
   let transport: typeof fetch | undefined;
   let webSocketFactory: NativeCallWebSocketFactory | undefined;
   if (data.proxyPath !== undefined) {
     transport = previewFetch(data.endpoint, location.origin, data.proxyPath);
-    webSocketFactory = previewWebSocketFactory(
-      data.endpoint,
-      location.origin,
-      data.proxyPath,
-    );
+    webSocketFactory = previewWebSocketFactory(data.endpoint, location.origin, data.proxyPath);
   }
   const connection = await connect(
     data.endpoint,
@@ -555,7 +477,10 @@ export async function bootstrap(
     undefined,
     webSocketFactory ? { webSocketFactory } : undefined,
   );
-  if (typeof data.hub === "string") try { localStorage.setItem("agentwechat-preview-hub", data.hub); } catch {}
+  if (typeof data.hub === "string")
+    try {
+      localStorage.setItem("agentwechat-preview-hub", data.hub);
+    } catch {}
   return connection;
 }
 export type PreviewHub = { id: string; name: string; endpoint: string };
@@ -564,7 +489,12 @@ export async function previewHubs(): Promise<PreviewHub[]> {
   const response = await fetch("/__dev/connections", { cache: "no-store" });
   if (!response.ok || !response.headers.get("content-type")?.includes("application/json")) return [];
   const value = await response.json();
-  return Array.isArray(value) ? value.filter(item => item && typeof item.id === "string" && /^[a-z0-9-]{1,48}$/.test(item.id) && typeof item.name === "string" && typeof item.endpoint === "string") : [];
+  return Array.isArray(value)
+    ? value.filter(
+        (item) =>
+          item && typeof item.id === "string" && /^[a-z0-9-]{1,48}$/.test(item.id) && typeof item.name === "string" && typeof item.endpoint === "string",
+      )
+    : [];
 }
 export async function control(body: Record<string, unknown>): Promise<void> {
   const response = await fetch("/__dev/control", {
@@ -579,7 +509,6 @@ export async function simulatorClock(): Promise<number> {
   const response = await fetch("/__dev/state", { cache: "no-store" });
   if (!response.ok) throw new Error("Simulator clock unavailable");
   const value = await response.json();
-  if (typeof value.clock !== "number")
-    throw new Error("Invalid simulator clock");
+  if (typeof value.clock !== "number") throw new Error("Invalid simulator clock");
   return value.clock;
 }

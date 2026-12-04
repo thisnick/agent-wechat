@@ -2,11 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { NativeCallError } from "@agent-wechat/shared";
 import { CallController } from "../src/calls/call-controller.ts";
-import {
-  DesktopCallTransport,
-  decodeBase64Bytes,
-  decodeBinaryCallVideoFrame,
-} from "../src/calls/desktop-transport.ts";
+import { DesktopCallTransport, decodeBase64Bytes, decodeBinaryCallVideoFrame } from "../src/calls/desktop-transport.ts";
 
 class FakeChannel {
   onmessage = () => {};
@@ -147,10 +143,7 @@ test("DesktopCallTransport bridges Tauri IPC commands, channels, base64 JPEG fra
   // Entering fullscreen tracks ownership and stopMedia exits it cleanly.
   assert.equal(await transport.setFullscreen(true), true);
   transport.stopMedia();
-  assert.equal(
-    calls.filter((c) => c.cmd === "call_set_fullscreen" && c.args.enabled === false).length,
-    1,
-  );
+  assert.equal(calls.filter((c) => c.cmd === "call_set_fullscreen" && c.args.enabled === false).length, 1);
 
   // Preview streams decoded JPEG frames and stops only its own generation.
   const preview = await transport.startLocalPreview("0");
@@ -160,26 +153,20 @@ test("DesktopCallTransport bridges Tauri IPC commands, channels, base64 JPEG fra
   assert.equal(previewFrames.length, 1);
   unsub();
   preview.stop();
-  assert.ok(
-    calls.some((c) => c.cmd === "call_preview_stop" && c.args.generation === 11),
-  );
+  assert.ok(calls.some((c) => c.cmd === "call_preview_stop" && c.args.generation === 11));
 
   const dial = await transport.dialDirect("req-1", "alice", { callType: "video" });
   assert.equal(dial.callId, "call-99");
   transport.disconnect();
-  assert.ok(
-    calls.some(
-      (c) =>
-        c.cmd === "call_disconnect" &&
-        c.args.connectionId === "conn-1" &&
-        c.args.accountId === "acct-1" &&
-        c.args.sessionId === 7,
-    ),
-  );
+  assert.ok(calls.some((c) => c.cmd === "call_disconnect" && c.args.connectionId === "conn-1" && c.args.accountId === "acct-1" && c.args.sessionId === 7));
 });
 
 test("DesktopCallTransport maps forbidden and outcome_unknown errors into NativeCallError", async () => {
-  const client = { async callSnapshot() { throw new Error("unused"); } };
+  const client = {
+    async callSnapshot() {
+      throw new Error("unused");
+    },
+  };
   const forbiddenTransport = new DesktopCallTransport("conn-1", "acct-1", client, {
     invoke: async () => {
       throw "forbidden";
@@ -244,7 +231,11 @@ test("DesktopCallTransport scopes preview stop by generation so a stale start ca
     return null;
   };
 
-  const client = { async callSnapshot() { throw new Error("unused"); } };
+  const client = {
+    async callSnapshot() {
+      throw new Error("unused");
+    },
+  };
   const transport = new DesktopCallTransport("conn-1", "acct-1", client, {
     invoke,
     createPreviewChannel: () => new FakeChannel(),
@@ -320,9 +311,15 @@ test("CallController suppresses Web Audio ringtone on Desktop only while Rust co
     async startLocalPreview() {
       return { stop() {} };
     },
-    async dialDirect() { return { callId: "c1" }; },
-    async startConference() { return { callId: "c1" }; },
-    async joinConference() { return { callId: "c1" }; },
+    async dialDirect() {
+      return { callId: "c1" };
+    },
+    async startConference() {
+      return { callId: "c1" };
+    },
+    async joinConference() {
+      return { callId: "c1" };
+    },
     async answer() {},
     async attachConnectedMedia() {},
     async reject() {},
@@ -409,7 +406,11 @@ test("DesktopCallTransport coalesces video frame acks per animation frame and ca
     const transport = new DesktopCallTransport(
       "conn-ack",
       "acct-ack",
-      { async callSnapshot() { return {}; } },
+      {
+        async callSnapshot() {
+          return {};
+        },
+      },
       {
         invoke: async (cmd, args = {}) => {
           invoked.push({ cmd, args });
@@ -541,24 +542,29 @@ test("DesktopCallTransport delivers binary call and preview JPEGs with ack and v
   };
 
   try {
-    const transport = new DesktopCallTransport("conn-raw", "acct-raw", {}, {
-      invoke: async (cmd, args) => {
-        invokes.push({ cmd, args });
-        if (cmd === "call_connect") {
-          callArgs = args;
-          return { sessionId: 7, hello: HELLO };
-        }
-        if (cmd === "call_preview_start") {
-          previewArgs = args;
-          return 8;
-        }
-        return null;
+    const transport = new DesktopCallTransport(
+      "conn-raw",
+      "acct-raw",
+      {},
+      {
+        invoke: async (cmd, args) => {
+          invokes.push({ cmd, args });
+          if (cmd === "call_connect") {
+            callArgs = args;
+            return { sessionId: 7, hello: HELLO };
+          }
+          if (cmd === "call_preview_start") {
+            previewArgs = args;
+            return 8;
+          }
+          return null;
+        },
+        createCallChannel: () => new FakeChannel(),
+        createVideoChannel: () => new FakeChannel(),
+        createPreviewChannel: () => new FakeChannel(),
+        createPreviewVideoChannel: () => new FakeChannel(),
       },
-      createCallChannel: () => new FakeChannel(),
-      createVideoChannel: () => new FakeChannel(),
-      createPreviewChannel: () => new FakeChannel(),
-      createPreviewVideoChannel: () => new FakeChannel(),
-    });
+    );
     const remote = [];
     const local = [];
     await transport.connect({
@@ -591,9 +597,7 @@ test("DesktopCallTransport delivers binary call and preview JPEGs with ack and v
     globalThis.document.hidden = false;
     for (const fn of docListeners.get("visibilitychange") ?? []) fn();
     assert.deepEqual(
-      invokes
-        .filter(({ cmd }) => cmd === "call_set_video_visible")
-        .map(({ args }) => args.visible),
+      invokes.filter(({ cmd }) => cmd === "call_set_video_visible").map(({ args }) => args.visible),
       [false, true],
     );
 
@@ -659,9 +663,7 @@ test("DesktopCallTransport delivers binary call and preview JPEGs with ack and v
     globalThis.document.hidden = true;
     for (const fn of docListeners.get("visibilitychange") ?? []) fn();
     assert.deepEqual(
-      invokes
-        .filter(({ cmd }) => cmd === "call_preview_set_visible")
-        .map(({ args }) => [args.generation, args.visible]),
+      invokes.filter(({ cmd }) => cmd === "call_preview_set_visible").map(({ args }) => [args.generation, args.visible]),
       [[8, false]],
     );
 
@@ -676,19 +678,24 @@ test("DesktopCallTransport delivers binary call and preview JPEGs with ack and v
 
 test("DesktopCallTransport scopes attach IPC failures by attach generation across re-attaches and stopMedia", async () => {
   const rejectors = [];
-  const transport = new DesktopCallTransport("conn-1", "acct-1", {}, {
-    invoke: async (cmd) => {
-      if (cmd === "call_connect") return { sessionId: 7, hello: HELLO };
-      if (cmd === "call_attach_media") {
-        return new Promise((_, reject) => {
-          rejectors.push(reject);
-        });
-      }
-      return null;
+  const transport = new DesktopCallTransport(
+    "conn-1",
+    "acct-1",
+    {},
+    {
+      invoke: async (cmd) => {
+        if (cmd === "call_connect") return { sessionId: 7, hello: HELLO };
+        if (cmd === "call_attach_media") {
+          return new Promise((_, reject) => {
+            rejectors.push(reject);
+          });
+        }
+        return null;
+      },
+      createCallChannel: () => new FakeChannel(),
+      createVideoChannel: () => new FakeChannel(),
     },
-    createCallChannel: () => new FakeChannel(),
-    createVideoChannel: () => new FakeChannel(),
-  });
+  );
   const errors = [];
   const callbacks = {
     onEvent: () => {},
@@ -768,27 +775,32 @@ test("DesktopCallTransport syncs visibility flips during connect/preview boot an
   };
 
   try {
-    const transport = new DesktopCallTransport("conn-vis", "acct-vis", {}, {
-      invoke: async (cmd, args = {}) => {
-        invokes.push({ cmd, args });
-        if (cmd === "call_connect") {
-          return new Promise((resolve) => {
-            resolveConnect = () => resolve({ sessionId: 3, hello: HELLO });
-          });
-        }
-        if (cmd === "call_preview_start") {
-          previewArgs = args;
-          return new Promise((resolve) => {
-            resolvePreview = () => resolve(12);
-          });
-        }
-        return null;
+    const transport = new DesktopCallTransport(
+      "conn-vis",
+      "acct-vis",
+      {},
+      {
+        invoke: async (cmd, args = {}) => {
+          invokes.push({ cmd, args });
+          if (cmd === "call_connect") {
+            return new Promise((resolve) => {
+              resolveConnect = () => resolve({ sessionId: 3, hello: HELLO });
+            });
+          }
+          if (cmd === "call_preview_start") {
+            previewArgs = args;
+            return new Promise((resolve) => {
+              resolvePreview = () => resolve(12);
+            });
+          }
+          return null;
+        },
+        createCallChannel: () => new FakeChannel(),
+        createVideoChannel: () => new FakeChannel(),
+        createPreviewChannel: () => new FakeChannel(),
+        createPreviewVideoChannel: () => new FakeChannel(),
       },
-      createCallChannel: () => new FakeChannel(),
-      createVideoChannel: () => new FakeChannel(),
-      createPreviewChannel: () => new FakeChannel(),
-      createPreviewVideoChannel: () => new FakeChannel(),
-    });
+    );
 
     // Document starts hidden during connect, then becomes visible before call_connect resolves.
     const connectPromise = transport.connect({
@@ -807,9 +819,7 @@ test("DesktopCallTransport syncs visibility flips during connect/preview boot an
     resolveConnect();
     await connectPromise;
     assert.deepEqual(
-      invokes
-        .filter((c) => c.cmd === "call_set_video_visible")
-        .map((c) => [c.args.visible, c.args.seq]),
+      invokes.filter((c) => c.cmd === "call_set_video_visible").map((c) => [c.args.visible, c.args.seq]),
       [[true, 1]],
       "visibility flip while call_connect was in flight must immediately sync to Rust with seq=1",
     );
@@ -818,9 +828,7 @@ test("DesktopCallTransport syncs visibility flips during connect/preview boot an
     globalThis.document.hidden = false;
     for (const fn of docListeners.get("visibilitychange") ?? []) fn();
     assert.deepEqual(
-      invokes
-        .filter((c) => c.cmd === "call_set_video_visible")
-        .map((c) => [c.args.visible, c.args.seq]),
+      invokes.filter((c) => c.cmd === "call_set_video_visible").map((c) => [c.args.visible, c.args.seq]),
       [
         [true, 1],
         [false, 2],
@@ -844,9 +852,7 @@ test("DesktopCallTransport syncs visibility flips during connect/preview boot an
     const preview = await previewPromise;
     assert.equal(rafQueue.size, 1, "deferred first preview ack schedules once generation resolves");
     assert.deepEqual(
-      invokes
-        .filter((c) => c.cmd === "call_preview_set_visible")
-        .map((c) => [c.args.generation, c.args.visible, c.args.seq]),
+      invokes.filter((c) => c.cmd === "call_preview_set_visible").map((c) => [c.args.generation, c.args.visible, c.args.seq]),
       [[12, true, 1]],
       "visibility flip while call_preview_start was in flight must sync to Rust with seq=1",
     );
@@ -856,10 +862,7 @@ test("DesktopCallTransport syncs visibility flips during connect/preview boot an
       rafQueue.delete(id);
       cb(16);
     }
-    assert.equal(
-      invokes.filter((c) => c.cmd === "call_preview_ack" && c.args.generation === 12).length,
-      1,
-    );
+    assert.equal(invokes.filter((c) => c.cmd === "call_preview_ack" && c.args.generation === 12).length, 1);
 
     // Pending preview rAF ack is cancelled on hide and on preview.stop().
     previewArgs.videoChannel.onmessage(jpeg);
@@ -871,9 +874,7 @@ test("DesktopCallTransport syncs visibility flips during connect/preview boot an
     globalThis.document.hidden = false;
     for (const fn of docListeners.get("visibilitychange") ?? []) fn();
     assert.deepEqual(
-      invokes
-        .filter((c) => c.cmd === "call_preview_set_visible")
-        .map((c) => [c.args.generation, c.args.visible, c.args.seq]),
+      invokes.filter((c) => c.cmd === "call_preview_set_visible").map((c) => [c.args.generation, c.args.visible, c.args.seq]),
       [
         [12, true, 1],
         [12, false, 2],
@@ -885,10 +886,7 @@ test("DesktopCallTransport syncs visibility flips during connect/preview boot an
     assert.equal(rafQueue.size, 1);
     preview.stop();
     assert.equal(rafQueue.size, 0, "preview.stop() must cancel pending preview rAF ack");
-    assert.equal(
-      invokes.filter((c) => c.cmd === "call_preview_ack").length,
-      1,
-    );
+    assert.equal(invokes.filter((c) => c.cmd === "call_preview_ack").length, 1);
   } finally {
     globalThis.document = prevDocument;
     globalThis.requestAnimationFrame = prevRaf;
@@ -950,10 +948,7 @@ test("DesktopCallTransport forwards devices on dial/answer/join, setPreConnectCa
   await transportWithCh.answer("req-4", "call-early-1", 2, "video", { cameraEnabled: true }, devices);
   transportWithCh.stopMedia("call-early-1");
 
-  assert.deepEqual(
-    invokes.find((c) => c.cmd === "call_stop_local_media")?.args.callId,
-    "call-old",
-  );
+  assert.deepEqual(invokes.find((c) => c.cmd === "call_stop_local_media")?.args.callId, "call-old");
   assert.deepEqual(invokes.find((c) => c.cmd === "call_dial")?.args.devices, devices);
   assert.deepEqual(invokes.find((c) => c.cmd === "call_conference_start")?.args.devices, devices);
   assert.deepEqual(invokes.find((c) => c.cmd === "call_conference_join")?.args.devices, devices);

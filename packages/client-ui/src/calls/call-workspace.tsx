@@ -29,31 +29,21 @@ export function CallInlineBanners({
 }) {
   const callState = useSyncExternalStore(controller.subscribe, controller.snapshot);
   const ownedCall = callState.currentCall?.ownedByThisClient ? callState.currentCall : null;
-  const passiveBusy =
-    callState.availability.busy &&
-    !callState.availability.ownedByThisClient &&
-    !ownedCall &&
-    !callState.currentOffer;
+  const passiveBusy = callState.availability.busy && !callState.availability.ownedByThisClient && !ownedCall && !callState.currentOffer;
   const matchingInvitation =
     selectedThreadId && (!ownedCall || ownedCall.groupId !== selectedThreadId)
-      ? callState.conferenceInvitations.find((inv) => inv.groupId === selectedThreadId) ?? null
+      ? (callState.conferenceInvitations.find((inv) => inv.groupId === selectedThreadId) ?? null)
       : null;
 
   const peerId = ownedCall?.groupId ?? callState.activePeerId;
   const peerName = peerId ? resolveName(peerId) : t("calls.activeCallFallback");
 
-  const isStageOpen =
-    !!ownedCall &&
-    (callState.presentationMode === "theater" || callState.presentationMode === "fullscreen");
+  const isStageOpen = !!ownedCall && (callState.presentationMode === "theater" || callState.presentationMode === "fullscreen");
 
   return (
     <>
       {matchingInvitation && (
-        <ConferenceJoinBar
-          controller={controller}
-          invitation={matchingInvitation}
-          callerName={resolveName(matchingInvitation.callerId)}
-        />
+        <ConferenceJoinBar controller={controller} invitation={matchingInvitation} callerName={resolveName(matchingInvitation.callerId)} />
       )}
 
       {passiveBusy && (
@@ -77,9 +67,7 @@ export function CallInlineBanners({
       {!isStageOpen && (callState.mediaWarning || callState.lastError) && (
         <div className="call-passive-banner">
           <Notice tone="error">
-            <NoticeDescription>
-              {callErrorText(callState.mediaWarning ?? callState.lastError!)}
-            </NoticeDescription>
+            <NoticeDescription>{callErrorText(callState.mediaWarning ?? callState.lastError!)}</NoticeDescription>
             <NoticeAction>
               <button type="button" onClick={() => controller.clearNotice()}>
                 {t("calls.dismiss")}
@@ -92,15 +80,9 @@ export function CallInlineBanners({
       {callState.notice && !ownedCall && (
         <div className="call-passive-banner">
           <Notice tone={callState.notice.kind === "ended" ? "neutral" : "error"}>
-            <NoticeTitle>
-              {callState.notice.message === "disconnected"
-                ? t("calls.noticeDisconnectedTitle")
-                : t("calls.noticeUncertainTitle")}
-            </NoticeTitle>
+            <NoticeTitle>{callState.notice.message === "disconnected" ? t("calls.noticeDisconnectedTitle") : t("calls.noticeUncertainTitle")}</NoticeTitle>
             <NoticeDescription>
-              {callState.notice.message === "disconnected"
-                ? t("calls.noticeDisconnectedDescription")
-                : t("calls.noticeUncertain")}
+              {callState.notice.message === "disconnected" ? t("calls.noticeDisconnectedDescription") : t("calls.noticeUncertain")}
             </NoticeDescription>
             <NoticeAction>
               <button type="button" onClick={() => controller.clearNotice()}>
@@ -163,10 +145,7 @@ export function CallWorkspaceChrome({
   const peerName = peerId ? resolveName(peerId) : t("calls.activeCallFallback");
 
   const primaryVideoTrack = useMemo(
-    () =>
-      callState.tracks.find(
-        (tr): tr is CallVideoTrack => tr.media === "video" && tr.direction === "receive",
-      ) ?? null,
+    () => callState.tracks.find((tr): tr is CallVideoTrack => tr.media === "video" && tr.direction === "receive") ?? null,
     [callState.tracks],
   );
 
@@ -185,12 +164,7 @@ export function CallWorkspaceChrome({
         />
       )}
 
-      <CallIncomingToast
-        connection={connection}
-        account={account}
-        controller={controller}
-        resolveName={resolveName}
-      />
+      <CallIncomingToast connection={connection} account={account} controller={controller} resolveName={resolveName} />
 
       {groupPicker && (
         <GroupCallPickerModal
@@ -225,9 +199,7 @@ export function CallWorkspaceChrome({
           mode="invite"
           allowVideo={false}
           busy={callState.actionPending || ownedCall.state !== "connected"}
-          excludeIds={(ownedCall.participants ?? [])
-            .filter((p) => p.membership !== "left")
-            .map((p) => p.contactId)}
+          excludeIds={(ownedCall.participants ?? []).filter((p) => p.membership !== "left").map((p) => p.contactId)}
           onClose={onCloseInvite}
           onSubmit={({ invitees }) => {
             onCloseInvite();

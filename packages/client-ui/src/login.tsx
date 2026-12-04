@@ -1,21 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { NativeOperation } from "@agent-wechat/shared";
-import {
-  bootstrap,
-  connect,
-  control,
-  previewHubs,
-  simulatorClock,
-  type Connection,
-  type PreviewHub,
-} from "./connection.ts";
+import { bootstrap, connect, control, previewHubs, simulatorClock, type Connection, type PreviewHub } from "./connection.ts";
 import { richText, t } from "./i18n.ts";
-import {
-  openWhenFree,
-  waitForSignIn,
-  type LoginStrategyChoice,
-  type OpenedLogin,
-} from "./login-attempt.ts";
+import { openWhenFree, waitForSignIn, type LoginStrategyChoice, type OpenedLogin } from "./login-attempt.ts";
 import { pause, readableError } from "./session.ts";
 import { ErrorNotice, Icon, Welcome } from "./ui.tsx";
 
@@ -38,8 +25,14 @@ export function ConnectionForm({
   const [hubs, setHubs] = useState<PreviewHub[]>([]);
   useEffect(() => {
     let cancelled = false;
-    void previewHubs().then(value => { if (!cancelled) setHubs(value); }).catch(() => {});
-    return () => { cancelled = true; };
+    void previewHubs()
+      .then((value) => {
+        if (!cancelled) setHubs(value);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, []);
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -47,10 +40,7 @@ export function ConnectionForm({
     setBusy(true);
     setError("");
     try {
-      const remembered =
-        import.meta.env.DEV && new URL(endpoint).origin === location.origin
-          ? await bootstrap(token)
-          : null;
+      const remembered = import.meta.env.DEV && new URL(endpoint).origin === location.origin ? await bootstrap(token) : null;
       const connection = remembered ?? (await connect(endpoint, token));
       setToken("");
       onConnect(connection);
@@ -63,61 +53,49 @@ export function ConnectionForm({
   return (
     <Welcome simulator={false}>
       {onBack && (
-        <button
-          className="step-back"
-          type="button"
-          disabled={busy}
-          onClick={onBack}
-        >
+        <button className="step-back" type="button" disabled={busy} onClick={onBack}>
           <Icon name="back" /> {t("main.back")}
         </button>
       )}
       <div className="welcome-heading">
-        <h1>
-          {t("main.connectAgentWechatHub")}
-        </h1>
-        <p>
-          {t("main.enterAddressAccessKeyAgent")}
-        </p>
+        <h1>{t("main.connectAgentWechatHub")}</h1>
+        <p>{t("main.enterAddressAccessKeyAgent")}</p>
       </div>
-      {hubs.length > 1 && <div className="preview-hubs" aria-label={t("main.previewHubs")}>
-        {hubs.map(hub => <button key={hub.id} type="button" className="secondary" disabled={busy}
-          onClick={() => {
-            setBusy(true); setError("");
-            void bootstrap(undefined, hub.id).then(value => {
-              if (!value) throw Error(t("main.reopenPrivatePreviewLinkChoose"));
-              onConnect(value);
-            }).catch(e => setError(readableError(e))).finally(() => setBusy(false));
-          }}>{hub.name}</button>)}
-      </div>}
+      {hubs.length > 1 && (
+        <div className="preview-hubs" aria-label={t("main.previewHubs")}>
+          {hubs.map((hub) => (
+            <button
+              key={hub.id}
+              type="button"
+              className="secondary"
+              disabled={busy}
+              onClick={() => {
+                setBusy(true);
+                setError("");
+                void bootstrap(undefined, hub.id)
+                  .then((value) => {
+                    if (!value) throw Error(t("main.reopenPrivatePreviewLinkChoose"));
+                    onConnect(value);
+                  })
+                  .catch((e) => setError(readableError(e)))
+                  .finally(() => setBusy(false));
+              }}
+            >
+              {hub.name}
+            </button>
+          ))}
+        </div>
+      )}
       <form onSubmit={submit}>
         <div className="remote-fields">
-          <label htmlFor="hub-address">
-            {t("main.agentWechatHubAddress")}
-          </label>
+          <label htmlFor="hub-address">{t("main.agentWechatHubAddress")}</label>
           <div className="connection-input">
             <Icon name="server" />
-            <input
-              id="hub-address"
-              type="url"
-              required
-              value={endpoint}
-              onChange={(e) => setEndpoint(e.target.value)}
-              autoComplete="off"
-            />
+            <input id="hub-address" type="url" required value={endpoint} onChange={(e) => setEndpoint(e.target.value)} autoComplete="off" />
           </div>
-          <label htmlFor="hub-key">
-            {t("main.agentWechatHubAccessKey")}
-          </label>
+          <label htmlFor="hub-key">{t("main.agentWechatHubAccessKey")}</label>
           <div className="connection-input">
-            <input
-              id="hub-key"
-              type={show ? "text" : "password"}
-              required
-              value={token}
-              onChange={(e) => setToken(e.target.value)}
-              autoComplete="off"
-            />
+            <input id="hub-key" type={show ? "text" : "password"} required value={token} onChange={(e) => setToken(e.target.value)} autoComplete="off" />
             <button type="button" onClick={() => setShow(!show)}>
               {show ? t("main.hide") : t("main.show")}
             </button>
@@ -125,17 +103,12 @@ export function ConnectionForm({
         </div>
         {error && <ErrorNotice>{error}</ErrorNotice>}
         <button className="continue-button" disabled={busy}>
-          {busy ? t("main.connecting") : t("main.connect")}{" "}
-          <Icon name="chevron" />
+          {busy ? t("main.connecting") : t("main.connect")} <Icon name="chevron" />
         </button>
       </form>
       <details className="hub-help">
-        <summary>
-          {t("main.useDeviceAgentWechatHub")}
-        </summary>
-        <p>
-          {richText("main.localDevHelp", { command: <code>pnpm client:dev</code> })}
-        </p>
+        <summary>{t("main.useDeviceAgentWechatHub")}</summary>
+        <p>{richText("main.localDevHelp", { command: <code>pnpm client:dev</code> })}</p>
       </details>
     </Welcome>
   );
@@ -181,10 +154,7 @@ export function Login({
     const controller = new AbortController();
     let url = "";
     const login = connection.loginAttempt(account);
-    const accountSignedIn = async () =>
-      (await connection.session.accounts()).some(
-        (item) => item.id === account && item.authenticated === true,
-      );
+    const accountSignedIn = async () => (await connection.session.accounts()).some((item) => item.id === account && item.authenticated === true);
     void (async () => {
       try {
         setError("");
@@ -223,8 +193,7 @@ export function Login({
               signedIn: accountSignedIn,
             });
         if (controller.signal.aborted) {
-          if (opened.operation)
-            await connection.session.client.cancelOperation(account, opened.operation.id);
+          if (opened.operation) await connection.session.client.cancelOperation(account, opened.operation.id);
           return;
         }
         setAccountBusy(false);
@@ -238,11 +207,7 @@ export function Login({
         operationId.current = op.id;
         let generation = 0;
         while (!controller.signal.aborted) {
-          const current = await connection.session.client.operation(
-            account,
-            op.id,
-            controller.signal,
-          );
+          const current = await connection.session.client.operation(account, op.id, controller.signal);
           if (controller.signal.aborted) return;
           setOperation(current);
           if (connection.simulator) {
@@ -261,30 +226,16 @@ export function Login({
             await signedIn();
             return;
           }
-          if (
-            [
-              "failed",
-              "expired",
-              "rejected",
-              "cancelled",
-              "needs_login",
-            ].includes(current.state)
-          ) {
+          if (["failed", "expired", "rejected", "cancelled", "needs_login"].includes(current.state)) {
             login.complete(op.id);
             operationId.current = null;
             return;
           }
           if (result?.qrAvailable && result.qrGeneration !== generation) {
-            const bytes = await connection.session.client.qr(
-              account,
-              op.id,
-              result.qrGeneration,
-            );
+            const bytes = await connection.session.client.qr(account, op.id, result.qrGeneration);
             if (controller.signal.aborted) return;
             if (url) URL.revokeObjectURL(url);
-            url = URL.createObjectURL(
-              new Blob([new Uint8Array(bytes).buffer], { type: "image/png" }),
-            );
+            url = URL.createObjectURL(new Blob([new Uint8Array(bytes).buffer], { type: "image/png" }));
             setQr(url);
             setQrShown(true);
             generation = result.qrGeneration ?? 1;
@@ -300,20 +251,11 @@ export function Login({
       if (url) URL.revokeObjectURL(url);
       const id = operationId.current;
       operationId.current = null;
-      if (id)
-        void connection.session.client
-          .cancelOperation(account, id)
-          .catch(() => {});
+      if (id) void connection.session.client.cancelOperation(account, id).catch(() => {});
     };
   }, [account, attempt, strategy, started]);
   const state = operation?.state;
-  const terminal = [
-    "failed",
-    "expired",
-    "rejected",
-    "cancelled",
-    "needs_login",
-  ].includes(state ?? "");
+  const terminal = ["failed", "expired", "rejected", "cancelled", "needs_login"].includes(state ?? "");
   // Retrying `auto` repeats the saved sign-in. When it ended without showing a
   // QR code (refused, or the phone prompt went unanswered or was declined),
   // offer one for this same account so its profile and chats stay in place.
@@ -325,17 +267,9 @@ export function Login({
   } | null;
   // Codes, not prose: they identify the refusal in a bug report.
   const failureDetails =
-    state === "failed"
-      ? [failure?.code, failure?.service, failure?.serviceCode]
-          .filter((part) => part !== undefined && part !== null)
-          .join(" · ")
-      : "";
-  const expiresAt = (operation?.result as { expiresAt?: number } | null)
-    ?.expiresAt;
-  const remaining =
-    typeof expiresAt === "number"
-      ? Math.max(0, expiresAt - (clock ?? Math.floor(Date.now() / 1000)))
-      : null;
+    state === "failed" ? [failure?.code, failure?.service, failure?.serviceCode].filter((part) => part !== undefined && part !== null).join(" · ") : "";
+  const expiresAt = (operation?.result as { expiresAt?: number } | null)?.expiresAt;
+  const remaining = typeof expiresAt === "number" ? Math.max(0, expiresAt - (clock ?? Math.floor(Date.now() / 1000))) : null;
   async function simulate(status: string) {
     setBusy(true);
     try {
@@ -357,60 +291,49 @@ export function Login({
           {idle
             ? t("main.signWechat")
             : state === "awaiting_approval"
-            ? t("main.confirmSignWechat")
-            : state === "expired"
-            ? t("main.qrCodeExpired")
-            : terminal
-            ? t("main.signCouldNotFinish")
-            : !qr
-            ? t("main.signing")
-            : t("main.signWechat")}
+              ? t("main.confirmSignWechat")
+              : state === "expired"
+                ? t("main.qrCodeExpired")
+                : terminal
+                  ? t("main.signCouldNotFinish")
+                  : !qr
+                    ? t("main.signing")
+                    : t("main.signWechat")}
         </h1>
         <p>
           {idle && !error
             ? t("main.signInWhenReady")
             : accountBusy && !error
-            ? t("main.accountBusyTryingAgain")
-            : connection.simulator
-            ? t("main.simulatorQrOnlyCannotSign")
-            : state === "awaiting_approval"
-            ? t("main.openWechatPhoneConfirmSign")
-            : qr
-            ? t("main.wechatPhoneTapThenScan")
-            : terminal
-            ? t("main.trySigningAgain")
-            : t("main.tryingSavedWechatSign")}
+              ? t("main.accountBusyTryingAgain")
+              : connection.simulator
+                ? t("main.simulatorQrOnlyCannotSign")
+                : state === "awaiting_approval"
+                  ? t("main.openWechatPhoneConfirmSign")
+                  : qr
+                    ? t("main.wechatPhoneTapThenScan")
+                    : terminal
+                      ? t("main.trySigningAgain")
+                      : t("main.tryingSavedWechatSign")}
         </p>
       </div>
       {!idle && (
-      <div className="account-link-card">
-        {state === "awaiting_approval" ? (
-          <div className="approval-symbol">
-            <Icon name="check" />
-          </div>
-        ) : qr && !terminal ? (
-          <img
-            className="login-qr"
-            src={qr}
-            alt={
-              connection.simulator
-                ? t("main.simulatorSignQrCode")
-                : t("main.wechatSignQrCode")
-            }
-            data-qr-generation={
-              (operation?.result as { qrGeneration?: number } | null)
-                ?.qrGeneration
-            }
-            data-expires-at={expiresAt}
-          />
-        ) : (
-          <p>
-            {terminal
-              ? t("main.tryAgainContinue")
-              : t("main.connecting")}
-          </p>
-        )}
-      </div>
+        <div className="account-link-card">
+          {state === "awaiting_approval" ? (
+            <div className="approval-symbol">
+              <Icon name="check" />
+            </div>
+          ) : qr && !terminal ? (
+            <img
+              className="login-qr"
+              src={qr}
+              alt={connection.simulator ? t("main.simulatorSignQrCode") : t("main.wechatSignQrCode")}
+              data-qr-generation={(operation?.result as { qrGeneration?: number } | null)?.qrGeneration}
+              data-expires-at={expiresAt}
+            />
+          ) : (
+            <p>{terminal ? t("main.tryAgainContinue") : t("main.connecting")}</p>
+          )}
+        </div>
       )}
       {qr && !terminal && state !== "awaiting_approval" && (
         <p className="qr-expiry" role="status">
@@ -423,11 +346,7 @@ export function Login({
               : t("main.codeRefreshSoon")}
         </p>
       )}
-      {failureDetails && (
-        <p className="login-failure-details">
-          {t("main.signInFailureDetails", { details: failureDetails })}
-        </p>
-      )}
+      {failureDetails && <p className="login-failure-details">{t("main.signInFailureDetails", { details: failureDetails })}</p>}
       {error && <ErrorNotice>{error}</ErrorNotice>}
       {idle && !error ? (
         <>
@@ -482,39 +401,20 @@ export function Login({
       ) : connection.simulator ? (
         <div className="sim-phone">
           <span>{t("main.simulatedPhone")}</span>
-          <button
-            className="continue-button"
-            disabled={busy || !qr}
-            onClick={() =>
-              void simulate(
-                state === "awaiting_approval" ? "approved" : "scanned",
-              )
-            }
-          >
-            {state === "awaiting_approval"
-              ? t("main.simulatePhoneApproval")
-              : t("main.simulateScan")}{" "}
-            <Icon name="chevron" />
+          <button className="continue-button" disabled={busy || !qr} onClick={() => void simulate(state === "awaiting_approval" ? "approved" : "scanned")}>
+            {state === "awaiting_approval" ? t("main.simulatePhoneApproval") : t("main.simulateScan")} <Icon name="chevron" />
           </button>
           {state !== "awaiting_approval" && (
             <details className="sim-login-tools">
-              <summary>
-                {t("main.simulatorTestControls")}
-              </summary>
-              <button
-                className="quiet-button"
-                disabled={busy || !qr}
-                onClick={() => void simulate("expired")}
-              >
+              <summary>{t("main.simulatorTestControls")}</summary>
+              <button className="quiet-button" disabled={busy || !qr} onClick={() => void simulate("expired")}>
                 {t("main.simulateCodeExpiry")}
               </button>
             </details>
           )}
         </div>
       ) : (
-        <p className="field-help">
-          {t("main.chatsOpenAutomaticallyAfterSign")}
-        </p>
+        <p className="field-help">{t("main.chatsOpenAutomaticallyAfterSign")}</p>
       )}
     </>
   );

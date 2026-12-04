@@ -1,11 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
-  conversationName,
-  messageSummary,
-  threadPreview,
-  orderThreads,
-} from "../src/thread-preview.ts";
+import { conversationName, messageSummary, threadPreview, orderThreads } from "../src/thread-preview.ts";
 
 test("unnamed group titles use up to three known members besides the signed-in user", () => {
   const id = "12345678@chatroom";
@@ -39,10 +34,7 @@ test("thread previews distinguish incoming, own, group and system messages", () 
     }),
     "You: See you tomorrow",
   );
-  assert.equal(
-    threadPreview({ ...thread, kind: "group" }),
-    "Mei Chen: See you tomorrow",
-  );
+  assert.equal(threadPreview({ ...thread, kind: "group" }), "Mei Chen: See you tomorrow");
   assert.equal(
     threadPreview({
       ...thread,
@@ -75,10 +67,12 @@ test("missing history and missing member names have honest fallbacks", () => {
 
 test("reply and thread excerpts for stickers and location pins never expose transport XML", () => {
   const raw = "<msg>transport metadata</msg>";
-  for (const message of [{ type: 47 }, { type: 49, appMessageType: 8 }])
-    assert.equal(messageSummary({ ...message, body: raw }, "Peer").text, "Sticker");
-  for (const [location, expected] of [[{ name: "Park", address: "Main Street" }, "Park"],
-    [{ name: null, address: "Main Street" }, "Main Street"], [{ name: null, address: null }, "Location"]]) {
+  for (const message of [{ type: 47 }, { type: 49, appMessageType: 8 }]) assert.equal(messageSummary({ ...message, body: raw }, "Peer").text, "Sticker");
+  for (const [location, expected] of [
+    [{ name: "Park", address: "Main Street" }, "Park"],
+    [{ name: null, address: "Main Street" }, "Main Street"],
+    [{ name: null, address: null }, "Location"],
+  ]) {
     assert.equal(messageSummary({ type: 48, body: raw, location }, "Peer").text, expected);
   }
   assert.equal(messageSummary({ type: 48, body: raw }, "Peer").text, "Location");
@@ -123,7 +117,10 @@ test("reply and thread excerpts for stickers and location pins never expose tran
     "[Video call]",
   );
   assert.equal(messageSummary({ type: 49, appMessageType: 19, body: null }, "Peer").text, "Forwarded messages");
-  assert.equal(messageSummary({ type: 49, appMessageType: 19, body: "[Forwarded messages]\nShared summary" }, "Peer").text, "[Forwarded messages] Shared summary");
+  assert.equal(
+    messageSummary({ type: 49, appMessageType: 19, body: "[Forwarded messages]\nShared summary" }, "Peer").text,
+    "[Forwarded messages] Shared summary",
+  );
 });
 
 test("system-notice previews keep supplied wording without a transport-peer author", () => {
@@ -150,14 +147,8 @@ test("recalled thread previews show the replacement notice without an inferred s
     const lastMessage = messageSummary(message, "Bot");
     assert.equal(lastMessage.text, "Nick Bot recalled a message");
     assert.equal(lastMessage.direction, direction);
-    assert.equal(
-      threadPreview({ id: "room@chatroom", kind: "group", lastMessage }),
-      "Nick Bot recalled a message",
-    );
-    assert.equal(
-      messageSummary({ ...message, recall: {} }, "Bot").text,
-      "Message recalled",
-    );
+    assert.equal(threadPreview({ id: "room@chatroom", kind: "group", lastMessage }), "Nick Bot recalled a message");
+    assert.equal(messageSummary({ ...message, recall: {} }, "Bot").text, "Message recalled");
   }
 });
 
@@ -166,11 +157,7 @@ test("chat order preserves server ranking even when activity times disagree", ()
     id,
     lastMessage: { id: `message-${id}`, createdAt: time, direction },
   });
-  const threads = [
-    thread("old", "10"),
-    thread("new", "30", "outgoing"),
-    thread("middle", "1970-01-01T00:00:20Z"),
-  ];
+  const threads = [thread("old", "10"), thread("new", "30", "outgoing"), thread("middle", "1970-01-01T00:00:20Z")];
   assert.deepEqual(
     orderThreads(threads).map((t) => t.id),
     ["old", "new", "middle"],
@@ -205,7 +192,7 @@ test("equal and unknown activity times keep their existing relative order", () =
   );
 });
 
- test("old pinned conversations stay above newer unpinned chats in server order", () => {
+test("old pinned conversations stay above newer unpinned chats in server order", () => {
   const rows = [
     { id: "pin-second", pinned: true, lastMessage: { createdAt: "2" } },
     { id: "pin-first", pinned: true, lastMessage: { createdAt: "1" } },
@@ -217,8 +204,12 @@ test("equal and unknown activity times keep their existing relative order", () =
 });
 
 test("Channels cards preview as a Channels video with the post description", () => {
-  const card = { type: 49, appMessageType: 51, body: "[Channels video] Publisher: Post (1:36)",
-    link: { title: null, description: "Post", url: null, sourceName: "Publisher", durationSeconds: 96 } };
+  const card = {
+    type: 49,
+    appMessageType: 51,
+    body: "[Channels video] Publisher: Post (1:36)",
+    link: { title: null, description: "Post", url: null, sourceName: "Publisher", durationSeconds: 96 },
+  };
   assert.equal(messageSummary(card, "Peer").text, "Channels video: Post");
   assert.equal(messageSummary({ ...card, link: { ...card.link, description: null } }, "Peer").text, "Channels video");
   const article = { type: 49, appMessageType: 5, body: "[Link] Title", link: { title: "Title", description: null, url: null, sourceName: null } };

@@ -1,12 +1,4 @@
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type ReactNode,
-  type PointerEvent as ReactPointerEvent,
-} from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import {
   TransformComponent,
@@ -46,24 +38,11 @@ export type MediaRoute = {
   missing: () => void;
 };
 
-export function PhotoViewer({
-  connection,
-  route,
-  children,
-}: {
-  connection: Connection;
-  route: MediaRoute;
-  children: ReactNode;
-}) {
-  const state = useSyncExternalStore(
-    connection.session.subscribe,
-    connection.session.snapshot,
-  );
+export function PhotoViewer({ connection, route, children }: { connection: Connection; route: MediaRoute; children: ReactNode }) {
+  const state = useSyncExternalStore(connection.session.subscribe, connection.session.snapshot);
   // A message outside the loaded pages (a search result or a link) is fetched once.
   const [fetched, setFetched] = useState<NativeMessage | null>(null);
-  const loaded = route.id
-    ? state.messages.find((message) => message.id === route.id)
-    : undefined;
+  const loaded = route.id ? state.messages.find((message) => message.id === route.id) : undefined;
   const selected = loaded ?? (fetched?.id === route.id ? fetched : null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -75,24 +54,15 @@ export function PhotoViewer({
   const thumbnails = useRef<HTMLDivElement>(null);
   const request = useRef(0);
   const scoped =
-    selected?.accountId === state.account &&
-    selected?.threadId === state.selected
-      ? state.messages.find((message) => message.id === selected.id) ?? selected
+    selected?.accountId === state.account && selected?.threadId === state.selected
+      ? (state.messages.find((message) => message.id === selected.id) ?? selected)
       : null;
   const active = scoped && !scoped.recall ? scoped : null;
-  const photos = active
-    ? conversationMedia(
-        mergeMessage(state.messages, active),
-        active.accountId,
-        active.threadId,
-      )
-    : [];
+  const photos = active ? conversationMedia(mergeMessage(state.messages, active), active.accountId, active.threadId) : [];
   const index = photos.findIndex((photo) => photo.id === active?.id);
   const current = photos[index];
   useEffect(() => {
-    thumbnails.current
-      ?.querySelector('[aria-current="true"]')
-      ?.scrollIntoView({ block: "nearest", inline: "center" });
+    thumbnails.current?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "nearest", inline: "center" });
   }, [current?.id]);
   const previous = index > 0 || !!state.nextMessages;
   const next = index >= 0 && index < photos.length - 1;
@@ -108,23 +78,14 @@ export function PhotoViewer({
     if (unavailable) missing.current();
   }, [unavailable]);
   useEffect(() => {
-    if (
-      !route.id ||
-      loaded ||
-      fetched?.id === route.id ||
-      state.loading ||
-      !state.account ||
-      !state.selected
-    )
-      return;
+    if (!route.id || loaded || fetched?.id === route.id || state.loading || !state.account || !state.selected) return;
     const { account, selected: thread } = state;
     const id = route.id;
     let cancelled = false;
     void (async () => {
       try {
         const message = await connection.session.client.message(account, id);
-        if (message.accountId !== account || message.threadId !== thread)
-          throw new Error("Not in this conversation");
+        if (message.accountId !== account || message.threadId !== thread) throw new Error("Not in this conversation");
         if (!cancelled) setFetched(message);
       } catch {
         if (!cancelled) missing.current();
@@ -144,8 +105,7 @@ export function PhotoViewer({
     target?.showModal();
     return () => {
       target?.close();
-      if (focused instanceof HTMLElement && focused.isConnected)
-        focused.focus();
+      if (focused instanceof HTMLElement && focused.isConnected) focused.focus();
     };
   }, [!!active]);
   async function move(direction: -1 | 1) {
@@ -170,26 +130,15 @@ export function PhotoViewer({
         await connection.session.older();
         if (generation !== request.current) return;
         const after = connection.session.snapshot();
-        if (
-          after.account !== anchor.accountId ||
-          after.selected !== anchor.threadId
-        )
-          return;
-        const updated = conversationMedia(
-          mergeMessage(after.messages, anchor),
-          anchor.accountId,
-          anchor.threadId,
-        );
+        if (after.account !== anchor.accountId || after.selected !== anchor.threadId) return;
+        const updated = conversationMedia(mergeMessage(after.messages, anchor), anchor.accountId, anchor.threadId);
         const position = updated.findIndex((photo) => photo.id === anchor.id);
         if (position > 0) {
           route.move(updated[position - 1].id);
           return;
         }
         if (after.nextMessages === before.nextMessages) {
-          setError(
-            after.error ||
-              t("photoViewer.couldnTLoadEarlierMedia"),
-          );
+          setError(after.error || t("photoViewer.couldnTLoadEarlierMedia"));
           break;
         }
       }
@@ -226,15 +175,10 @@ export function PhotoViewer({
               // Native video controls use arrow keys for seeking.
               if (event.target instanceof HTMLVideoElement) return;
               if (event.ctrlKey || event.metaKey || event.altKey) return;
-              if (
-                current.type === 3 &&
-                ["+", "=", "-", "0"].includes(event.key)
-              ) {
+              if (current.type === 3 && ["+", "=", "-", "0"].includes(event.key)) {
                 event.preventDefault();
-                if (event.key === "0")
-                  void transform.current?.resetTransform(animationTime);
-                else if (event.key === "-")
-                  void transform.current?.zoomOut(0.5, animationTime);
+                if (event.key === "0") void transform.current?.resetTransform(animationTime);
+                else if (event.key === "-") void transform.current?.zoomOut(0.5, animationTime);
                 else void transform.current?.zoomIn(0.5, animationTime);
               }
               if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
@@ -266,56 +210,31 @@ export function PhotoViewer({
                   <strong>
                     {current.direction === "outgoing"
                       ? t("photoViewer.you")
-                      : state.contacts.find(
-                          (contact) => contact.id === current.senderId,
-                        )?.displayName ||
+                      : state.contacts.find((contact) => contact.id === current.senderId)?.displayName ||
                         current.senderId ||
-                        (isVideoMessage(current)
-                          ? t("photoViewer.video")
-                          : t("photoViewer.photo"))}
+                        (isVideoMessage(current) ? t("photoViewer.video") : t("photoViewer.photo"))}
                   </strong>
                   <span aria-live="polite">
-                    {loading
-                      ? t("photoViewer.findingEarlierMedia")
-                      : `${index + 1} / ${photos.length}`}
+                    {loading ? t("photoViewer.findingEarlierMedia") : `${index + 1} / ${photos.length}`}
                     {current.createdAt &&
-                      ` · ${new Date(
-                        /^\d+$/.test(current.createdAt)
-                          ? Number(current.createdAt) * 1000
-                          : current.createdAt,
-                      ).toLocaleString(formatLocale(), {
+                      ` · ${new Date(/^\d+$/.test(current.createdAt) ? Number(current.createdAt) * 1000 : current.createdAt).toLocaleString(formatLocale(), {
                         month: "short",
                         day: "numeric",
                         hour: "numeric",
                         minute: "2-digit",
                       })}`}
-                    {navigation && (
-                      <button onClick={() => route.showMessage(current.id)}>
-                        {t("photoViewer.showMessage")}
-                      </button>
-                    )}
+                    {navigation && <button onClick={() => route.showMessage(current.id)}>{t("photoViewer.showMessage")}</button>}
                   </span>
                 </div>
                 <div className="photo-viewer-tools">
-                  {current.type === 3 && (
-                    <PhotoZoomControls animationTime={animationTime} />
-                  )}
+                  {current.type === 3 && <PhotoZoomControls animationTime={animationTime} />}
                   <PhotoDownload message={current} connection={connection} />
                   <Button icon="close" label={t("photoViewer.closeViewer")} onClick={route.close} />
                 </div>
               </div>
               <div className="photo-viewer-body">
-                <PhotoCanvas
-                  image={current.type === 3}
-                  animationTime={animationTime}
-                  navigate={(direction) => void move(direction)}
-                >
-                  <MediaCard
-                    key={current.id}
-                    message={current}
-                    connection={connection}
-                    viewer
-                  />
+                <PhotoCanvas image={current.type === 3} animationTime={animationTime} navigate={(direction) => void move(direction)}>
+                  <MediaCard key={current.id} message={current} connection={connection} viewer />
                 </PhotoCanvas>
                 <Button
                   icon="back"
@@ -324,19 +243,9 @@ export function PhotoViewer({
                   onClick={() => void move(-1)}
                   className="photo-previous"
                 />
-                <Button
-                  icon="chevron"
-                  label={t("photoViewer.nextItem")}
-                  disabled={!next || loading}
-                  onClick={() => void move(1)}
-                  className="photo-next"
-                />
+                <Button icon="chevron" label={t("photoViewer.nextItem")} disabled={!next || loading} onClick={() => void move(1)} className="photo-next" />
               </div>
-              <div
-                ref={thumbnails}
-                className="photo-thumbnails"
-                aria-label={t("photoViewer.mediaThumbnails")}
-              >
+              <div ref={thumbnails} className="photo-thumbnails" aria-label={t("photoViewer.mediaThumbnails")}>
                 {state.nextMessages && (
                   <button
                     className="earlier-photos"
@@ -352,19 +261,11 @@ export function PhotoViewer({
                   <button
                     key={photo.id}
                     className="photo-thumbnail"
-                    aria-label={`${
-                      isVideoMessage(photo)
-                        ? t("photoViewer.video")
-                        : t("photoViewer.photo")
-                    } ${position + 1}`}
+                    aria-label={`${isVideoMessage(photo) ? t("photoViewer.video") : t("photoViewer.photo")} ${position + 1}`}
                     aria-current={photo.id === current.id ? "true" : undefined}
                     onClick={() => route.move(photo.id)}
                   >
-                    <MediaCard
-                      message={photo}
-                      connection={connection}
-                      previewOnly
-                    />
+                    <MediaCard message={photo} connection={connection} previewOnly />
                   </button>
                 ))}
               </div>
@@ -382,37 +283,19 @@ export function PhotoViewer({
 }
 
 const zoomScale = ({ state }: ReactZoomPanPinchContextState) => state.scale;
-const isZoomed = ({ state }: ReactZoomPanPinchContextState) =>
-  state.scale > 1.001;
+const isZoomed = ({ state }: ReactZoomPanPinchContextState) => state.scale > 1.001;
 
 function PhotoZoomControls({ animationTime }: { animationTime: number }) {
   const scale = useTransformComponent(zoomScale);
   const { zoomIn, zoomOut, resetTransform } = useControls();
   return (
     <>
-      <Button
-        icon="reset-zoom"
-        label={t("photoViewer.resetZoom")}
-        onClick={() => void resetTransform(animationTime)}
-      />
-      <Button
-        icon="zoom-out"
-        label={t("photoViewer.zoomOut")}
-        disabled={scale <= 1.001}
-        onClick={() => void zoomOut(0.5, animationTime)}
-      />
-      <span
-        className="photo-zoom-level"
-        aria-label={t("photoViewer.zoomLevel")}
-      >
+      <Button icon="reset-zoom" label={t("photoViewer.resetZoom")} onClick={() => void resetTransform(animationTime)} />
+      <Button icon="zoom-out" label={t("photoViewer.zoomOut")} disabled={scale <= 1.001} onClick={() => void zoomOut(0.5, animationTime)} />
+      <span className="photo-zoom-level" aria-label={t("photoViewer.zoomLevel")}>
         {Math.round(scale * 100)}%
       </span>
-      <Button
-        icon="zoom-in"
-        label={t("photoViewer.zoom")}
-        disabled={scale >= 3.999}
-        onClick={() => void zoomIn(0.5, animationTime)}
-      />
+      <Button icon="zoom-in" label={t("photoViewer.zoom")} disabled={scale >= 3.999} onClick={() => void zoomIn(0.5, animationTime)} />
     </>
   );
 }
@@ -452,12 +335,7 @@ function PhotoCanvas({
   } | null>(null);
   function moved(event: ReactPointerEvent<HTMLDivElement>) {
     const start = gesture.current;
-    if (
-      start &&
-      (event.pointerId !== start.id ||
-        Math.hypot(event.clientX - start.x, event.clientY - start.y) > 5)
-    )
-      start.moved = true;
+    if (start && (event.pointerId !== start.id || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 5)) start.moved = true;
   }
   function toggle(clientX: number, clientY: number) {
     if (state.scale > 1.001) void resetTransform(animationTime);
@@ -465,18 +343,14 @@ function PhotoCanvas({
   }
   return (
     <TransformComponent
-      wrapperClass={`photo-stage${image ? " photo-image-stage" : ""}${
-        zoomed ? " is-zoomed" : ""
-      }`}
+      wrapperClass={`photo-stage${image ? " photo-image-stage" : ""}${zoomed ? " is-zoomed" : ""}`}
       contentClass="photo-transform"
       wrapperProps={{
         tabIndex: image ? 0 : undefined,
         "aria-label": image ? t("photoViewer.imageCanvas") : undefined,
         onPointerDown: (event) => {
           // Leave native video controls, buttons and links to their own gestures.
-          if (
-            (event.target as Element).closest("video, button, a, input, select")
-          ) {
+          if ((event.target as Element).closest("video, button, a, input, select")) {
             gesture.current = null;
             return;
           }
@@ -528,21 +402,10 @@ function PhotoCanvas({
           if (image) event.preventDefault();
         },
         onClick: (event) => {
-          if (
-            image &&
-            event.button === 0 &&
-            !gesture.current?.moved &&
-            event.target instanceof HTMLImageElement
-          )
-            toggle(event.clientX, event.clientY);
+          if (image && event.button === 0 && !gesture.current?.moved && event.target instanceof HTMLImageElement) toggle(event.clientX, event.clientY);
         },
         onKeyDown: (event) => {
-          if (
-            !image ||
-            event.target !== event.currentTarget ||
-            !["Enter", " "].includes(event.key)
-          )
-            return;
+          if (!image || event.target !== event.currentTarget || !["Enter", " "].includes(event.key)) return;
           event.preventDefault();
           const bounds = event.currentTarget.getBoundingClientRect();
           toggle(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
@@ -555,9 +418,7 @@ function PhotoCanvas({
 }
 
 function useReducedMotion() {
-  const [reduced, setReduced] = useState(
-    () => matchMedia("(prefers-reduced-motion: reduce)").matches,
-  );
+  const [reduced, setReduced] = useState(() => matchMedia("(prefers-reduced-motion: reduce)").matches);
   useEffect(() => {
     const query = matchMedia("(prefers-reduced-motion: reduce)");
     const update = () => setReduced(query.matches);
@@ -567,13 +428,7 @@ function useReducedMotion() {
   return reduced;
 }
 
-function PhotoDownload({
-  message,
-  connection,
-}: {
-  message: NativeMessage;
-  connection: Connection;
-}) {
+function PhotoDownload({ message, connection }: { message: NativeMessage; connection: Connection }) {
   const model = connection.incomingMedia.get(message.accountId, message.id);
   const state = useSyncExternalStore(model.subscribe, model.snapshot);
   useEffect(() => {
@@ -583,12 +438,7 @@ function PhotoDownload({
     <MediaDownload
       model={model}
       connection={connection}
-      asset={downloadAsset(
-        state.assets,
-        isVideoMessage(message)
-          ? videoAsset(state.assets, true)
-          : standardImage(state.assets),
-      )}
+      asset={downloadAsset(state.assets, isVideoMessage(message) ? videoAsset(state.assets, true) : standardImage(state.assets))}
     />
   );
 }

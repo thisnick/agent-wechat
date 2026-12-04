@@ -14,35 +14,31 @@
 // Usage: node scripts/ci/ui-baseline.mjs <base-commit> <out-dir>
 // Prints what it chose and writes `found` and `sha` to GITHUB_OUTPUT when set.
 // Run from the repository root of a checkout with enough history (fetch-depth).
-import { execFileSync } from 'node:child_process';
-import { appendFile, mkdir } from 'node:fs/promises';
-import { pathToFileURL } from 'node:url';
+import { execFileSync } from "node:child_process";
+import { appendFile, mkdir } from "node:fs/promises";
+import { pathToFileURL } from "node:url";
 
 /** The paths .github/workflows/ui-screenshots.yml triggers on; ui-baseline.test.mjs keeps them equal. */
 export const TRIGGER_PATHS = [
-  'packages/client-ui/**',
-  'packages/desktop/media-assets.json',
-  'packages/shared/**',
-  'packages/native-client-rust/crates/wechat-simulator/**',
-  'pnpm-lock.yaml',
-  '.node-version',
-  '.github/workflows/ui-screenshots.yml',
-  '.github/actions/apt-install/**',
-  '.github/actions/rust-cache/**',
-  'scripts/ci/apt-reuse.py',
-  'scripts/ci/cache-key.py',
+  "packages/client-ui/**",
+  "packages/desktop/media-assets.json",
+  "packages/shared/**",
+  "packages/native-client-rust/crates/wechat-simulator/**",
+  "pnpm-lock.yaml",
+  ".node-version",
+  ".github/workflows/ui-screenshots.yml",
+  ".github/actions/apt-install/**",
+  ".github/actions/rust-cache/**",
+  "scripts/ci/apt-reuse.py",
+  "scripts/ci/cache-key.py",
 ];
 /** Rust files outside the simulator's crates that change what it builds. */
-export const RUST_INPUTS = [
-  'packages/native-client-rust/Cargo.toml',
-  'packages/native-client-rust/Cargo.lock',
-  'rust-toolchain.toml',
-];
-const SIMULATOR = 'packages/native-client-rust/crates/wechat-simulator';
-const WORKSPACE = 'packages/native-client-rust';
+export const RUST_INPUTS = ["packages/native-client-rust/Cargo.toml", "packages/native-client-rust/Cargo.lock", "rust-toolchain.toml"];
+const SIMULATOR = "packages/native-client-rust/crates/wechat-simulator";
+const WORKSPACE = "packages/native-client-rust";
 /** How far back along the base's first-parent history to look. */
 export const MAX_ANCESTORS = 50;
-export const REF_PREFIX = 'refs/ui-baselines/';
+export const REF_PREFIX = "refs/ui-baselines/";
 const SHA = /^[0-9a-f]{40}$/;
 
 /**
@@ -60,7 +56,7 @@ export function chooseBaseline({ ancestors, stored, touchedSince }) {
 
 /** Whether `file` matches one of `patterns` (exact paths or `dir/**`). */
 export function matchesPaths(file, patterns = TRIGGER_PATHS) {
-  return patterns.some(pattern => (pattern.endsWith('/**') ? file.startsWith(pattern.slice(0, -2)) : file === pattern));
+  return patterns.some((pattern) => (pattern.endsWith("/**") ? file.startsWith(pattern.slice(0, -2)) : file === pattern));
 }
 
 /**
@@ -71,22 +67,23 @@ export function matchesPaths(file, patterns = TRIGGER_PATHS) {
  */
 export function pathDependencies(manifest, workspacePaths = new Map()) {
   const found = [];
-  let section = '';
+  let section = "";
   let table = null;
-  for (const raw of manifest.split('\n')) {
-    const line = raw.replace(/#.*$/, '').trim();
+  for (const raw of manifest.split("\n")) {
+    const line = raw.replace(/#.*$/, "").trim();
     const header = line.match(/^\[+([^\]]+)\]+$/);
     if (header) {
       section = header[1].trim();
       // A [dependencies.foo] table describes one dependency.
-      table = /^(?:target\..+\.)?(?:build-)?dependencies\.[\w-]+$/.test(section) ? section.split('.').pop() : null;
+      table = /^(?:target\..+\.)?(?:build-)?dependencies\.[\w-]+$/.test(section) ? section.split(".").pop() : null;
       continue;
     }
     const name = table ?? line.match(/^([\w-]+)(?:\.workspace)?\s*=/)?.[1];
     if (!table && !/^(?:target\..+\.)?(?:build-)?dependencies$/.test(section)) continue;
     const path = line.match(/(?:^|[\s{,])path\s*=\s*"([^"]+)"/)?.[1];
-    if (path) found.push({ path, base: 'crate' });
-    else if (name && /(?:^[\w-]+\.workspace|\bworkspace)\s*=\s*true/.test(line) && workspacePaths.has(name)) found.push({ path: workspacePaths.get(name), base: 'workspace' });
+    if (path) found.push({ path, base: "crate" });
+    else if (name && /(?:^[\w-]+\.workspace|\bworkspace)\s*=\s*true/.test(line) && workspacePaths.has(name))
+      found.push({ path: workspacePaths.get(name), base: "workspace" });
   }
   return found;
 }
@@ -95,9 +92,12 @@ export function pathDependencies(manifest, workspacePaths = new Map()) {
 export function workspacePathDependencies(manifest) {
   const paths = new Map();
   let inTable = false;
-  for (const raw of manifest.split('\n')) {
-    const line = raw.replace(/#.*$/, '').trim();
-    if (line.startsWith('[')) { inTable = line === '[workspace.dependencies]'; continue; }
+  for (const raw of manifest.split("\n")) {
+    const line = raw.replace(/#.*$/, "").trim();
+    if (line.startsWith("[")) {
+      inTable = line === "[workspace.dependencies]";
+      continue;
+    }
     const match = inTable && line.match(/^([\w-]+)\s*=\s*\{.*\bpath\s*=\s*"([^"]+)"/);
     if (match) paths.set(match[1], match[2]);
   }
@@ -106,12 +106,12 @@ export function workspacePathDependencies(manifest) {
 
 /** `rel` resolved against the repository folder `dir`. */
 function resolvePath(dir, rel) {
-  const parts = dir.split('/');
-  for (const part of rel.replace(/\/$/, '').split('/')) {
-    if (part === '..') parts.pop();
-    else if (part && part !== '.') parts.push(part);
+  const parts = dir.split("/");
+  for (const part of rel.replace(/\/$/, "").split("/")) {
+    if (part === "..") parts.pop();
+    else if (part && part !== ".") parts.push(part);
   }
-  return parts.join('/');
+  return parts.join("/");
 }
 
 /**
@@ -119,7 +119,7 @@ function resolvePath(dir, rel) {
  * on, directly or not. `read(path)` returns a file's text at the base, or null.
  */
 export function simulatorCrates(read) {
-  const workspacePaths = workspacePathDependencies(read(`${WORKSPACE}/Cargo.toml`) ?? '');
+  const workspacePaths = workspacePathDependencies(read(`${WORKSPACE}/Cargo.toml`) ?? "");
   const crates = new Set();
   const queue = [SIMULATOR];
   while (queue.length) {
@@ -128,7 +128,7 @@ export function simulatorCrates(read) {
     const manifest = read(`${dir}/Cargo.toml`);
     if (manifest === null) continue;
     crates.add(dir);
-    for (const { path, base } of pathDependencies(manifest, workspacePaths)) queue.push(resolvePath(base === 'crate' ? dir : WORKSPACE, path));
+    for (const { path, base } of pathDependencies(manifest, workspacePaths)) queue.push(resolvePath(base === "crate" ? dir : WORKSPACE, path));
   }
   return [...crates].sort();
 }
@@ -136,8 +136,8 @@ export function simulatorCrates(read) {
 /** The commits that have a stored baseline, from `git ls-remote` output. */
 export function storedBaselines(lsRemote) {
   const stored = new Set();
-  for (const line of lsRemote.split('\n')) {
-    const [sha, ref] = line.split('\t');
+  for (const line of lsRemote.split("\n")) {
+    const [sha, ref] = line.split("\t");
     const name = ref?.slice(REF_PREFIX.length);
     if (ref?.startsWith(REF_PREFIX) && SHA.test(name) && SHA.test(sha)) stored.add(name);
   }
@@ -146,32 +146,38 @@ export function storedBaselines(lsRemote) {
 
 /** Finds the baseline for `base` and extracts its files into `outDir`. Returns the chosen commit or null. */
 export async function findBaseline(base, outDir, { cwd = process.cwd() } = {}) {
-  const run = args => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], maxBuffer: 64 * 1024 * 1024 });
-  const head = run(['rev-parse', '--verify', `${base}^{commit}`]).trim();
-  const stored = storedBaselines(run(['ls-remote', 'origin', `${REF_PREFIX}*`]));
-  const ancestors = run(['rev-list', '--first-parent', `--max-count=${MAX_ANCESTORS}`, head]).split('\n').filter(Boolean);
-  const read = path => {
-    try { return execFileSync('git', ['show', `${head}:${path}`], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); } catch { return null; }
+  const run = (args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], maxBuffer: 64 * 1024 * 1024 });
+  const head = run(["rev-parse", "--verify", `${base}^{commit}`]).trim();
+  const stored = storedBaselines(run(["ls-remote", "origin", `${REF_PREFIX}*`]));
+  const ancestors = run(["rev-list", "--first-parent", `--max-count=${MAX_ANCESTORS}`, head])
+    .split("\n")
+    .filter(Boolean);
+  const read = (path) => {
+    try {
+      return execFileSync("git", ["show", `${head}:${path}`], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    } catch {
+      return null;
+    }
   };
-  const inputs = [...TRIGGER_PATHS, ...RUST_INPUTS, ...simulatorCrates(read).map(dir => `${dir}/**`)];
-  const pathspecs = inputs.map(path => `:(glob)${path}`);
-  const touchedSince = sha => run(['diff', '--name-only', sha, head, '--', ...pathspecs]).trim() !== '';
+  const inputs = [...TRIGGER_PATHS, ...RUST_INPUTS, ...simulatorCrates(read).map((dir) => `${dir}/**`)];
+  const pathspecs = inputs.map((path) => `:(glob)${path}`);
+  const touchedSince = (sha) => run(["diff", "--name-only", sha, head, "--", ...pathspecs]).trim() !== "";
   const sha = chooseBaseline({ ancestors, stored, touchedSince });
   if (!sha) return null;
   // A baseline commit has no parents, so this fetches only its files.
-  run(['fetch', '--quiet', '--no-tags', 'origin', `${REF_PREFIX}${sha}`]);
+  run(["fetch", "--quiet", "--no-tags", "origin", `${REF_PREFIX}${sha}`]);
   await mkdir(outDir, { recursive: true });
-  execFileSync('sh', ['-c', 'git archive --format=tar FETCH_HEAD | tar -x -C "$1"', 'sh', outDir], { cwd, stdio: 'inherit' });
+  execFileSync("sh", ["-c", 'git archive --format=tar FETCH_HEAD | tar -x -C "$1"', "sh", outDir], { cwd, stdio: "inherit" });
   return sha;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [base, outDir] = process.argv.slice(2);
   if (!base || !outDir) {
-    console.error('Usage: node scripts/ci/ui-baseline.mjs <base-commit> <out-dir>');
+    console.error("Usage: node scripts/ci/ui-baseline.mjs <base-commit> <out-dir>");
     process.exit(2);
   }
   const sha = await findBaseline(base, outDir);
   console.log(sha ? `Comparing with the stored baseline of ${sha}.` : `No usable stored baseline for ${base}; the base will be captured.`);
-  if (process.env.GITHUB_OUTPUT) await appendFile(process.env.GITHUB_OUTPUT, `found=${sha ? 'true' : 'false'}\nsha=${sha ?? ''}\n`);
+  if (process.env.GITHUB_OUTPUT) await appendFile(process.env.GITHUB_OUTPUT, `found=${sha ? "true" : "false"}\nsha=${sha ?? ""}\n`);
 }

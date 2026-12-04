@@ -8,12 +8,7 @@ import { NativeWeChatClient, validateNativeBaseUrl } from "@agent-wechat/shared"
 
 const argument = (name) => {
   const index = process.argv.indexOf(name);
-  if (
-    index < 0 ||
-    !process.argv[index + 1] ||
-    process.argv[index + 1].startsWith("--")
-  )
-    throw new Error(`Required: ${name}`);
+  if (index < 0 || !process.argv[index + 1] || process.argv[index + 1].startsWith("--")) throw new Error(`Required: ${name}`);
   return process.argv[index + 1];
 };
 let vite;
@@ -29,14 +24,26 @@ try {
     if (!info.isFile() || info.mode & 0o077 || info.size > 32768) throw new Error("Use an owner-only connection file");
     return readFile(path, "utf8");
   };
-  const targets = multiple ? JSON.parse(await privateText(resolve(argument("--connections-file")))) : [{ id: "default", name: "Hub", server: argument("--server"), tokenFile: resolve(argument("--token-file")) }];
+  const targets = multiple
+    ? JSON.parse(await privateText(resolve(argument("--connections-file"))))
+    : [{ id: "default", name: "Hub", server: argument("--server"), tokenFile: resolve(argument("--token-file")) }];
   if (!Array.isArray(targets) || !targets.length || targets.length > 8) throw new Error("Configure between one and eight preview hubs");
   const hubs = new Map();
   for (const target of targets) {
-    if (!target || typeof target !== "object" || typeof target.id !== "string" || !/^[a-z0-9-]{1,48}$/.test(target.id) || hubs.has(target.id)
-      || typeof target.name !== "string" || !target.name.trim() || target.name.length > 80
-      || typeof target.server !== "string" || target.endpoint !== undefined && typeof target.endpoint !== "string"
-      || typeof target.tokenFile !== "string") throw new Error("Invalid preview hub configuration");
+    if (
+      !target ||
+      typeof target !== "object" ||
+      typeof target.id !== "string" ||
+      !/^[a-z0-9-]{1,48}$/.test(target.id) ||
+      hubs.has(target.id) ||
+      typeof target.name !== "string" ||
+      !target.name.trim() ||
+      target.name.length > 80 ||
+      typeof target.server !== "string" ||
+      (target.endpoint !== undefined && typeof target.endpoint !== "string") ||
+      typeof target.tokenFile !== "string"
+    )
+      throw new Error("Invalid preview hub configuration");
     const token = (await privateText(resolve(target.tokenFile))).trim();
     const client = new NativeWeChatClient({ baseUrl: target.server, token });
     const browser = validateNativeBaseUrl(target.endpoint ?? target.server);
@@ -44,12 +51,9 @@ try {
     hubs.set(target.id, { ...target, client, token, endpoint: browser.origin });
   }
   const first = hubs.values().next().value;
-  const account = process.argv.includes("--account")
-    ? argument("--account")
-    : null;
+  const account = process.argv.includes("--account") ? argument("--account") : null;
   const state = resolve(argument("--state-dir"));
-  if (account !== null && !/^[a-zA-Z0-9_.-]{1,128}$/.test(account))
-    throw new Error("Invalid account ID");
+  if (account !== null && !/^[a-zA-Z0-9_.-]{1,128}$/.test(account)) throw new Error("Invalid account ID");
   if (!multiple) {
     const status = await first.client.status();
     if (status.version.backend !== "native") throw new Error("Expected an existing native WeChat hub; use dev for the simulator");
@@ -67,25 +71,13 @@ try {
     if (error.code !== "EEXIST") throw error;
   }
   const info = await lstat(secretFile);
-  if (!info.isFile() || info.mode & 0o077)
-    throw new Error("Use an owner-only preview secret file");
+  if (!info.isFile() || info.mode & 0o077) throw new Error("Use an owner-only preview secret file");
   const secret = (await readFile(secretFile, "utf8")).trim();
   if (!/^[0-9a-f]{64}$/.test(secret)) throw new Error("Invalid preview secret");
-  const equal = (value) =>
-    typeof value === "string" &&
-    /^[0-9a-f]{64}$/.test(value) &&
-    timingSafeEqual(Buffer.from(value), Buffer.from(secret));
+  const equal = (value) => typeof value === "string" && /^[0-9a-f]{64}$/.test(value) && timingSafeEqual(Buffer.from(value), Buffer.from(secret));
   let origin = process.env.CLIENT_UI_ORIGIN || undefined;
   const external = origin ? new URL(origin) : null;
-  if (
-    external &&
-    (external.protocol !== "https:" ||
-      external.username ||
-      external.password ||
-      external.pathname !== "/" ||
-      external.search ||
-      external.hash)
-  )
+  if (external && (external.protocol !== "https:" || external.username || external.password || external.pathname !== "/" || external.search || external.hash))
     throw new Error("CLIENT_UI_ORIGIN must be an HTTPS origin");
   if (external) origin = external.origin;
   vite = await createServer({
@@ -106,10 +98,17 @@ try {
         : undefined,
       proxy: {
         "/v1": { target: first.client.baseUrl.origin, changeOrigin: false, ws: true },
-        ...Object.fromEntries([...hubs].map(([id, hub]) => [`/__hubs/${id}/v1`, {
-          target: hub.client.baseUrl.origin, changeOrigin: false, ws: true,
-          rewrite: (path) => path.slice(`/__hubs/${id}`.length),
-        }])),
+        ...Object.fromEntries(
+          [...hubs].map(([id, hub]) => [
+            `/__hubs/${id}/v1`,
+            {
+              target: hub.client.baseUrl.origin,
+              changeOrigin: false,
+              ws: true,
+              rewrite: (path) => path.slice(`/__hubs/${id}`.length),
+            },
+          ]),
+        ),
       },
     },
     plugins: [
@@ -133,11 +132,7 @@ try {
             }
             if (!path.startsWith("/v1") && !route) return true;
             const apiPath = route ? route[2] : path;
-            if (
-              !origin ||
-              req.headers.host !== new URL(origin).host ||
-              req.headers.origin !== origin
-            ) {
+            if (!origin || req.headers.host !== new URL(origin).host || req.headers.origin !== origin) {
               rejectUpgrade(socket, 403, "Forbidden");
               return false;
             }
@@ -150,24 +145,11 @@ try {
               rejectUpgrade(socket, 400, "Bad Request");
               return false;
             }
-            const safe = !parts.some(
-              (part) => part === "." || part === ".." || /[\\/\u0000]/.test(part),
-            );
+            const safe = !parts.some((part) => part === "." || part === ".." || /[\\/\u0000]/.test(part));
             const isControlSocket =
-              parts.length === 6 &&
-              parts[1] === "v1" &&
-              parts[2] === "accounts" &&
-              !!parts[3] &&
-              parts[4] === "calls" &&
-              parts[5] === "socket";
+              parts.length === 6 && parts[1] === "v1" && parts[2] === "accounts" && !!parts[3] && parts[4] === "calls" && parts[5] === "socket";
             const isMediaSocket =
-              parts.length === 7 &&
-              parts[1] === "v1" &&
-              parts[2] === "accounts" &&
-              !!parts[3] &&
-              parts[4] === "calls" &&
-              !!parts[5] &&
-              parts[6] === "media";
+              parts.length === 7 && parts[1] === "v1" && parts[2] === "accounts" && !!parts[3] && parts[4] === "calls" && !!parts[5] && parts[6] === "media";
             const ticket = parsed.searchParams.get("ticket");
             const validTicket = typeof ticket === "string" && /^[0-9a-f]{64}$/i.test(ticket);
             if (!safe || (!isControlSocket && !isMediaSocket) || !validTicket) {
@@ -204,10 +186,7 @@ try {
                 .map((part) => part.trim())
                 .find((part) => part.startsWith("agentwechat-connect="))
                 ?.slice("agentwechat-connect=".length);
-              const authorization = req.headers.authorization?.replace(
-                /^Bearer /,
-                "",
-              );
+              const authorization = req.headers.authorization?.replace(/^Bearer /, "");
               if (
                 req.headers.host !== new URL(origin).host ||
                 (req.headers.origin && req.headers.origin !== origin) ||
@@ -222,14 +201,16 @@ try {
               }
               res.setHeader(
                 "Set-Cookie",
-                `agentwechat-connect=${secret}; HttpOnly; SameSite=Strict; Path=/__dev/; Max-Age=2592000${
-                  external ? "; Secure" : ""
-                }`,
+                `agentwechat-connect=${secret}; HttpOnly; SameSite=Strict; Path=/__dev/; Max-Age=2592000${external ? "; Secure" : ""}`,
               );
-              if (path === "/__dev/connections") return res.end(JSON.stringify(multiple ? [...hubs.values()].map(({ id, name, endpoint }) => ({ id, name, endpoint })) : []));
+              if (path === "/__dev/connections")
+                return res.end(JSON.stringify(multiple ? [...hubs.values()].map(({ id, name, endpoint }) => ({ id, name, endpoint })) : []));
               const selected = new URL(req.url, origin).searchParams.get("hub") ?? first.id;
               const hub = hubs.get(selected);
-              if (!hub) { res.statusCode = 404; return res.end("{}"); }
+              if (!hub) {
+                res.statusCode = 404;
+                return res.end("{}");
+              }
               return res.end(
                 JSON.stringify({
                   endpoint: multiple ? hub.endpoint : origin,
@@ -240,7 +221,10 @@ try {
               );
             }
             const route = /^\/__hubs\/([a-z0-9-]+)(\/v1(?:\/.*)?$)/.exec(path);
-            if (path.startsWith("/__hubs/") && (!route || !hubs.has(route[1]))) { res.statusCode = 404; return res.end(); }
+            if (path.startsWith("/__hubs/") && (!route || !hubs.has(route[1]))) {
+              res.statusCode = 404;
+              return res.end();
+            }
             if (path.startsWith("/v1") || route) {
               const apiPath = route ? route[2] : path;
               // The browser uses the preview key; the daemon key stays server-side.
@@ -259,10 +243,7 @@ try {
                 res.statusCode = 400;
                 return res.end();
               }
-              const safe = !parts.some(
-                (part) =>
-                  part === "." || part === ".." || /[\\/\u0000]/.test(part),
-              );
+              const safe = !parts.some((part) => part === "." || part === ".." || /[\\/\u0000]/.test(part));
               const read = req.method === "GET" || req.method === "HEAD";
               const allowed =
                 (read && (apiPath === "/v1/status" || apiPath === "/v1/accounts")) ||

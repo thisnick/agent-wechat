@@ -7,12 +7,12 @@
  * unchanged and still stay in their own language.
  */
 export function remarkBasePath(base, locales = []) {
-  const prefix = base.replace(/\/$/, '');
+  const prefix = base.replace(/\/$/, "");
 
   return () => (tree, file) => {
-    const locale = pageLocale(file?.path ?? file?.history?.[0] ?? '', locales);
-    visit(tree, 'link', (node) => {
-      if (!node.url || !node.url.startsWith('/') || node.url.startsWith('//')) return;
+    const locale = pageLocale(file?.path ?? file?.history?.[0] ?? "", locales);
+    visit(tree, "link", (node) => {
+      if (!node.url || !node.url.startsWith("/") || node.url.startsWith("//")) return;
       if (prefix && node.url.startsWith(`${prefix}/`)) return;
       let url = node.url;
       if (locale && !url.startsWith(`/${locale}/`)) url = `/${locale}${url}`;
@@ -23,7 +23,7 @@ export function remarkBasePath(base, locales = []) {
 
 /** The locale folder a content file sits in, if any. */
 export function pageLocale(path, locales) {
-  const match = path.replace(/\\/g, '/').match(/\/src\/content\/docs\/([^/]+)\//);
+  const match = path.replace(/\\/g, "/").match(/\/src\/content\/docs\/([^/]+)\//);
   return match && locales.includes(match[1]) ? match[1] : null;
 }
 

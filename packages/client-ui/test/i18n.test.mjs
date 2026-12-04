@@ -1,15 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import en from "../locales/en.json" with { type: "json" };
-import {
-  currentLanguage,
-  formatLocale,
-  languagePreference,
-  matchLanguage,
-  setLanguagePreference,
-  subscribeLanguage,
-  t,
-} from "../src/i18n.ts";
+import { currentLanguage, formatLocale, languagePreference, matchLanguage, setLanguagePreference, subscribeLanguage, t } from "../src/i18n.ts";
 
 test("system tags map to shipped languages; Traditional Chinese does not map to Simplified", () => {
   assert.equal(matchLanguage("en-GB"), "en");

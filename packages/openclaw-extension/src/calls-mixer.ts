@@ -17,18 +17,24 @@ export class CallPcmMixer {
   private readonly slotSamples: number;
   private readonly format: CallAudioFormat;
   constructor(format: CallAudioFormat) {
-    if (format.channels !== 1 || format.frameMs !== SLOT_MS || ![8000, 12000, 16000, 24000, 48000].includes(format.sampleRate)) throw Error("Unsupported conference PCM format");
-    this.slotSamples = format.sampleRate * SLOT_MS / 1000;
+    if (format.channels !== 1 || format.frameMs !== SLOT_MS || ![8000, 12000, 16000, 24000, 48000].includes(format.sampleRate))
+      throw Error("Unsupported conference PCM format");
+    this.slotSamples = (format.sampleRate * SLOT_MS) / 1000;
     this.format = format;
   }
   synchronize(tracks: { sendTrack: CallAudioTrack; receiveTracks: CallAudioTrack[] }, participants: CallParticipant[] = []): void {
     if (tracks.receiveTracks.length > MAX_TRACKS) throw Error("Too many conference tracks");
     const current = new Set<number>();
-    const members = new Map(participants.map(member => [member.participantId, member]));
+    const members = new Map(participants.map((member) => [member.participantId, member]));
     for (const track of tracks.receiveTracks) {
-      if (track.direction !== "receive" || track.id === tracks.sendTrack.id
-        || (tracks.sendTrack.participantId !== undefined && track.participantId === tracks.sendTrack.participantId)) continue;
-      if (track.format.sampleRate !== this.format.sampleRate || track.format.channels !== 1 || track.format.frameMs !== SLOT_MS) throw Error("Conference PCM format changed");
+      if (
+        track.direction !== "receive" ||
+        track.id === tracks.sendTrack.id ||
+        (tracks.sendTrack.participantId !== undefined && track.participantId === tracks.sendTrack.participantId)
+      )
+        continue;
+      if (track.format.sampleRate !== this.format.sampleRate || track.format.channels !== 1 || track.format.frameMs !== SLOT_MS)
+        throw Error("Conference PCM format changed");
       if (current.has(track.id)) throw Error("Duplicate conference track");
       current.add(track.id);
       const member = track.participantId === undefined ? undefined : members.get(track.participantId);
@@ -66,7 +72,8 @@ export class CallPcmMixer {
     const skip = Math.max(0, frame.payload.byteLength - maxBytes);
     const pcm = Buffer.from(frame.payload.subarray(skip));
     let queuedBytes = source.chunks.reduce((sum, chunk) => sum + chunk.pcm.length, 0);
-    while (source.chunks.length && (source.chunks.length >= MAX_CHUNKS || queuedBytes + pcm.length > maxBytes)) queuedBytes -= source.chunks.shift()!.pcm.length;
+    while (source.chunks.length && (source.chunks.length >= MAX_CHUNKS || queuedBytes + pcm.length > maxBytes))
+      queuedBytes -= source.chunks.shift()!.pcm.length;
     source.chunks.push({ offset: offset + skip / 2, pcm });
   }
   render(now: number): { pcm: Buffer; sampleOffset: number } | undefined {
@@ -84,18 +91,23 @@ export class CallPcmMixer {
           const stop = Math.min(end, chunk.offset + chunk.pcm.length / 2);
           for (let at = start; at < stop; at++) {
             const index = at - offset;
-            if (!filled[index]) { mixed[index] += chunk.pcm.readInt16LE((at - chunk.offset) * 2); filled[index] = 1; }
+            if (!filled[index]) {
+              mixed[index] += chunk.pcm.readInt16LE((at - chunk.offset) * 2);
+              filled[index] = 1;
+            }
           }
         }
       }
-      source.chunks = source.chunks.filter(chunk => chunk.offset + chunk.pcm.length / 2 > end);
+      source.chunks = source.chunks.filter((chunk) => chunk.offset + chunk.pcm.length / 2 > end);
     }
     let peak = 32767;
     for (const sample of mixed) peak = Math.max(peak, Math.abs(sample));
     const pcm = Buffer.alloc(this.slotSamples * 2);
-    for (let i = 0; i < mixed.length; i++) pcm.writeInt16LE(Math.round(mixed[i] * 32767 / peak), i * 2);
+    for (let i = 0; i < mixed.length; i++) pcm.writeInt16LE(Math.round((mixed[i] * 32767) / peak), i * 2);
     this.cursor = end;
     return { pcm, sampleOffset: offset };
   }
-  clear(): void { for (const source of this.sources.values()) source.chunks.length = 0; }
+  clear(): void {
+    for (const source of this.sources.values()) source.chunks.length = 0;
+  }
 }

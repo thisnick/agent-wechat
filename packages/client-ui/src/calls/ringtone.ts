@@ -170,9 +170,7 @@ export class CallRingtone {
   private startPlayback(): void {
     const AudioCtx =
       typeof globalThis !== "undefined"
-        ? (globalThis.AudioContext ??
-          (globalThis as unknown as { webkitAudioContext?: typeof AudioContext })
-            .webkitAudioContext)
+        ? (globalThis.AudioContext ?? (globalThis as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext)
         : undefined;
     if (!AudioCtx) return;
 

@@ -1,33 +1,7 @@
-import {
-  type ReactNode,
-  type RefObject,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import {
-  ChevronRight,
-  Contact,
-  FileText,
-  Grid2x2,
-  Link2,
-  MapPin,
-  MessageSquareText,
-  Mic,
-  Music,
-  Radio,
-  Smile,
-  SquarePlay,
-} from "lucide-react";
-import type {
-  ChatHistory,
-  ChatHistoryItem,
-  MediaAsset,
-  NativeMessage,
-} from "@agent-wechat/shared";
+import { ChevronRight, Contact, FileText, Grid2x2, Link2, MapPin, MessageSquareText, Mic, Music, Radio, Smile, SquarePlay } from "lucide-react";
+import type { ChatHistory, ChatHistoryItem, MediaAsset, NativeMessage } from "@agent-wechat/shared";
 import {
   CARD_LINES,
   cardLine,
@@ -46,11 +20,7 @@ import type { Connection } from "./connection.ts";
 import { emojiText } from "./emoji-text.ts";
 import { t } from "./i18n.ts";
 import type { IncomingMedia } from "./media-inbox.ts";
-import {
-  canAutoRetrieve,
-  canRetrieve,
-  downloadAsset,
-} from "./media-variants.ts";
+import { canAutoRetrieve, canRetrieve, downloadAsset } from "./media-variants.ts";
 import { AssetContent, MediaDownload } from "./media.tsx";
 import { sharedLinkTarget } from "./shared-link-target.ts";
 import { Icon } from "./ui.tsx";
@@ -61,15 +31,7 @@ import "./chat-history.css";
  * A forwarded chat history in a conversation: its title and first lines, like the official
  * clients' card. Opening it shows every item in a viewer.
  */
-export function ChatHistoryCard({
-  message,
-  history,
-  connection,
-}: {
-  message: NativeMessage;
-  history: ChatHistory;
-  connection: Connection;
-}) {
+export function ChatHistoryCard({ message, history, connection }: { message: NativeMessage; history: ChatHistory; connection: Connection }) {
   const [open, setOpen] = useState(false);
   const title = history.title?.trim() || t("chatHistory.title");
   return (
@@ -88,29 +50,14 @@ export function ChatHistoryCard({
               {emojiText(cardLine(item))}
             </span>
           ))}
-          {!history.items.length && (
-            <span className="chat-history-card-line">
-              {t("chatHistory.noItems")}
-            </span>
-          )}
+          {!history.items.length && <span className="chat-history-card-line">{t("chatHistory.noItems")}</span>}
         </span>
         <span className="summary-card-foot">
           <span>{t("chatHistory.label")}</span>
-          <ChevronRight
-            size={13}
-            className="summary-card-chevron"
-            aria-hidden="true"
-          />
+          <ChevronRight size={13} className="summary-card-chevron" aria-hidden="true" />
         </span>
       </button>
-      {open && (
-        <ChatHistoryViewer
-          message={message}
-          history={history}
-          connection={connection}
-          close={() => setOpen(false)}
-        />
-      )}
+      {open && <ChatHistoryViewer message={message} history={history} connection={connection} close={() => setOpen(false)} />}
     </>
   );
 }
@@ -173,22 +120,17 @@ export function ChatHistoryViewer({
     // Only a history screen has a list; a large image or video leaves the ref empty.
     if (list.current) list.current.scrollTop = scrolled.current[levels.length - 1] ?? 0;
     // The control that changed the screen is gone; keep focus in the dialog's heading.
-    if (opened.current)
-      dialog.current?.querySelector<HTMLButtonElement>(".chat-history-heading button")?.focus();
+    if (opened.current) dialog.current?.querySelector<HTMLButtonElement>(".chat-history-heading button")?.focus();
     opened.current = true;
   }, [levels.length]);
   const push = (next: Level) => {
-    scrolled.current = [
-      ...scrolled.current.slice(0, levels.length - 1),
-      list.current?.scrollTop ?? 0,
-    ];
+    scrolled.current = [...scrolled.current.slice(0, levels.length - 1), list.current?.scrollTop ?? 0];
     setLevels([...levels, next]);
   };
   const back = () => {
     if (levels.length > 1) setLevels(levels.slice(0, -1));
   };
-  const media = (item: ChatHistoryItem) =>
-    connection.incomingMedia.get(message.accountId, message.id, item.id);
+  const media = (item: ChatHistoryItem) => connection.incomingMedia.get(message.accountId, message.id, item.id);
   return createPortal(
     <dialog
       ref={dialog}
@@ -212,11 +154,7 @@ export function ChatHistoryViewer({
     >
       <div className="contact-request-heading chat-history-heading">
         {levels.length > 1 && (
-          <button
-            type="button"
-            aria-label={t("chatHistory.back")}
-            onClick={back}
-          >
+          <button type="button" aria-label={t("chatHistory.back")} onClick={back}>
             <Icon name="back" />
           </button>
         )}
@@ -226,22 +164,9 @@ export function ChatHistoryViewer({
         </button>
       </div>
       {level.kind === "history" ? (
-        <HistoryItems
-          key={levels.length}
-          list={list}
-          items={level.items}
-          truncated={level.truncated}
-          media={media}
-          connection={connection}
-          open={push}
-        />
+        <HistoryItems key={levels.length} list={list} items={level.items} truncated={level.truncated} media={media} connection={connection} open={push} />
       ) : (
-        <LargeMedia
-          key={level.item.id}
-          item={level.item}
-          model={media(level.item)}
-          connection={connection}
-        />
+        <LargeMedia key={level.item.id} item={level.item} model={media(level.item)} connection={connection} />
       )}
     </dialog>,
     document.body,
@@ -270,11 +195,7 @@ function HistoryItems({
   return (
     <>
       {dates && <p className="chat-history-dates">{dates}</p>}
-      <ol
-        ref={list}
-        className="chat-history-items"
-        aria-label={t("chatHistory.items")}
-      >
+      <ol ref={list} className="chat-history-items" aria-label={t("chatHistory.items")}>
         {items.map((item) => (
           <li key={item.id} className="chat-history-item" data-item-id={item.id}>
             {/* The history saves a name, not an account whose picture could be shown. */}
@@ -286,19 +207,12 @@ function HistoryItems({
                 <b>{emojiText(item.senderName?.trim() || t("chatHistory.unknownSender"))}</b>
                 <time dateTime={item.sentAt}>{itemTime(item, withDate)}</time>
               </div>
-              <ItemContent
-                item={item}
-                media={media}
-                connection={connection}
-                open={open}
-              />
+              <ItemContent item={item} media={media} connection={connection} open={open} />
             </div>
           </li>
         ))}
       </ol>
-      {!items.length && !truncated && (
-        <p className="chat-history-note">{t("chatHistory.noItems")}</p>
-      )}
+      {!items.length && !truncated && <p className="chat-history-note">{t("chatHistory.noItems")}</p>}
       {truncated && (
         <p className="chat-history-note" role="note">
           {t("chatHistory.truncated")}
@@ -321,29 +235,11 @@ function ItemContent({
 }) {
   switch (item.kind) {
     case "text":
-      return (
-        <p className="chat-history-text">
-          {emojiText(item.text?.trim() || item.title?.trim() || "")}
-        </p>
-      );
+      return <p className="chat-history-text">{emojiText(item.text?.trim() || item.title?.trim() || "")}</p>;
     case "image":
-      return (
-        <ItemThumbnail
-          item={item}
-          model={media(item)}
-          connection={connection}
-          open={() => open({ kind: "photo", item })}
-        />
-      );
+      return <ItemThumbnail item={item} model={media(item)} connection={connection} open={() => open({ kind: "photo", item })} />;
     case "video":
-      return (
-        <ItemThumbnail
-          item={item}
-          model={media(item)}
-          connection={connection}
-          open={() => open({ kind: "video", item })}
-        />
-      );
+      return <ItemThumbnail item={item} model={media(item)} connection={connection} open={() => open({ kind: "video", item })} />;
     case "file":
       return <ItemFile item={item} model={media(item)} connection={connection} />;
     case "chat_history":
@@ -365,17 +261,7 @@ function useItemMedia(model: IncomingMedia, active: boolean) {
 }
 
 /** An image's or video's thumbnail, which opens the item large. */
-function ItemThumbnail({
-  item,
-  model,
-  connection,
-  open,
-}: {
-  item: ChatHistoryItem;
-  model: IncomingMedia;
-  connection: Connection;
-  open: () => void;
-}) {
+function ItemThumbnail({ item, model, connection, open }: { item: ChatHistoryItem; model: IncomingMedia; connection: Connection; open: () => void }) {
   const { element, visible } = useVisible<HTMLDivElement>();
   const state = useItemMedia(model, visible);
   const video = item.kind === "video";
@@ -395,12 +281,7 @@ function ItemThumbnail({
         {asset?.state === "available" ? (
           <AssetContent key={asset.id} asset={asset} connection={connection} />
         ) : (
-          <MediaPlaceholder
-            model={model}
-            asset={asset}
-            loaded={state.loaded}
-            video={video}
-          />
+          <MediaPlaceholder model={model} asset={asset} loaded={state.loaded} video={video} />
         )}
         {video && (
           <span className="video-play">
@@ -416,41 +297,19 @@ function ItemThumbnail({
 }
 
 /** A copy that isn't shown: loading, or why it can't be. */
-function MediaPlaceholder({
-  model,
-  asset,
-  loaded,
-  video,
-}: {
-  model: IncomingMedia;
-  asset: MediaAsset | undefined;
-  loaded: boolean;
-  video: boolean;
-}) {
+function MediaPlaceholder({ model, asset, loaded, video }: { model: IncomingMedia; asset: MediaAsset | undefined; loaded: boolean; video: boolean }) {
   const working = !!asset && model.working(asset);
   // A video without a thumbnail still opens and plays: show the plain video placeholder.
-  const problem =
-    working || (video && !asset && loaded) ? null : itemMediaProblem(asset, loaded);
+  const problem = working || (video && !asset && loaded) ? null : itemMediaProblem(asset, loaded);
   const loading = !loaded || working;
   return (
     <span
       className="media-placeholder chat-history-placeholder"
       role="status"
-      aria-label={
-        problem ??
-        (loading
-          ? t("chatHistory.loadingMedia")
-          : video
-            ? t("chatHistory.kindVideo")
-            : t("chatHistory.kindImage"))
-      }
+      aria-label={problem ?? (loading ? t("chatHistory.loadingMedia") : video ? t("chatHistory.kindVideo") : t("chatHistory.kindImage"))}
     >
       <Icon name={problem ? "image-off" : video ? "play" : "image"} />
-      {loading ? (
-        <span className="media-spinner" />
-      ) : problem ? (
-        <span className="chat-history-problem">{problem}</span>
-      ) : null}
+      {loading ? <span className="media-spinner" /> : problem ? <span className="chat-history-problem">{problem}</span> : null}
     </span>
   );
 }
@@ -475,26 +334,14 @@ function MediaAction({
   if (!asset || model.working(asset) || !canRetrieve(asset)) return null;
   if (asset.state === "pending" && (!load || (automatic && canAutoRetrieve(asset)))) return null;
   return (
-    <button
-      type="button"
-      className="chat-history-retry"
-      onClick={() => void model.retrieve(asset)}
-    >
+    <button type="button" className="chat-history-retry" onClick={() => void model.retrieve(asset)}>
       {asset.state === "pending" ? t("chatHistory.load") : t("chatHistory.retry")}
     </button>
   );
 }
 
 /** An image or video shown large: its full copy, fetched on opening, and a Download action. */
-function LargeMedia({
-  item,
-  model,
-  connection,
-}: {
-  item: ChatHistoryItem;
-  model: IncomingMedia;
-  connection: Connection;
-}) {
+function LargeMedia({ item, model, connection }: { item: ChatHistoryItem; model: IncomingMedia; connection: Connection }) {
   const state = useItemMedia(model, true);
   const full = itemFullAsset(state.assets);
   const thumbnail = state.assets.find((asset) => asset.variant === "thumbnail");
@@ -506,12 +353,7 @@ function LargeMedia({
     setAsked(true);
     void model.retrieve(full);
   }, [model, full, asked]);
-  const shown =
-    full?.state === "available"
-      ? full
-      : thumbnail?.state === "available"
-        ? thumbnail
-        : undefined;
+  const shown = full?.state === "available" ? full : thumbnail?.state === "available" ? thumbnail : undefined;
   const working = !!full && model.working(full);
   const problem = full ? itemMediaProblem(full, state.loaded) : null;
   const time = itemTime(item, true);
@@ -521,20 +363,13 @@ function LargeMedia({
         {shown ? (
           <AssetContent key={shown.id} asset={shown} connection={connection} />
         ) : (
-          <MediaPlaceholder
-            model={model}
-            asset={full ?? thumbnail}
-            loaded={state.loaded}
-            video={item.kind === "video"}
-          />
+          <MediaPlaceholder model={model} asset={full ?? thumbnail} loaded={state.loaded} video={item.kind === "video"} />
         )}
         <MediaAction model={model} asset={full} load={asked} automatic={false} />
         {shown && shown !== full && (working || !state.loaded) && (
           <span className="chat-history-large-status" role="status">
             <span className="media-spinner" aria-hidden="true" />
-            {item.kind === "video"
-              ? t("chatHistory.loadingVideo")
-              : t("chatHistory.loadingOriginal")}
+            {item.kind === "video" ? t("chatHistory.loadingVideo") : t("chatHistory.loadingOriginal")}
           </span>
         )}
         {shown && shown !== full && !working && problem && (
@@ -545,13 +380,7 @@ function LargeMedia({
       </div>
       <div className="chat-history-large-foot">
         {time && <time dateTime={item.sentAt}>{time}</time>}
-        {state.loaded && (
-          <MediaDownload
-            asset={downloadAsset(state.assets, full)}
-            model={model}
-            connection={connection}
-          />
-        )}
+        {state.loaded && <MediaDownload asset={downloadAsset(state.assets, full)} model={model} connection={connection} />}
       </div>
       {state.error && <small className="attachment-error">{state.error}</small>}
     </div>
@@ -559,15 +388,7 @@ function LargeMedia({
 }
 
 /** A file's name and advertised size, with the same Download action as a file message. */
-function ItemFile({
-  item,
-  model,
-  connection,
-}: {
-  item: ChatHistoryItem;
-  model: IncomingMedia;
-  connection: Connection;
-}) {
+function ItemFile({ item, model, connection }: { item: ChatHistoryItem; model: IncomingMedia; connection: Connection }) {
   const { element, visible } = useVisible<HTMLDivElement>();
   const state = useItemMedia(model, visible);
   const asset = itemFullAsset(state.assets);
@@ -579,9 +400,7 @@ function ItemFile({
         <Icon name="file" />
         <span>
           <strong>{emojiText(item.title?.trim() || itemKindName("file"))}</strong>
-          <small>
-            {[size, problem].filter(Boolean).join(" · ") || t("chatHistory.sizeUnknown")}
-          </small>
+          <small>{[size, problem].filter(Boolean).join(" · ") || t("chatHistory.sizeUnknown")}</small>
         </span>
       </div>
       {!state.loaded ? (
@@ -590,22 +409,14 @@ function ItemFile({
           <span className="sr-only">{t("chatHistory.loadingMedia")}</span>
         </span>
       ) : (
-        asset && (
-          <MediaDownload asset={asset} model={model} connection={connection} />
-        )
+        asset && <MediaDownload asset={asset} model={model} connection={connection} />
       )}
       {state.error && <small className="attachment-error">{state.error}</small>}
     </div>
   );
 }
 
-function NestedHistory({
-  item,
-  open,
-}: {
-  item: ChatHistoryItem;
-  open: (level: Level) => void;
-}) {
+function NestedHistory({ item, open }: { item: ChatHistoryItem; open: (level: Level) => void }) {
   const title = item.title?.trim() || itemKindName("chat_history");
   const lines = (item.items ?? []).slice(0, 2);
   const content = (
@@ -618,18 +429,11 @@ function NestedHistory({
         {lines.map((line) => (
           <small key={line.id}>{emojiText(cardLine(line))}</small>
         ))}
-        {item.unavailable && (
-          <small>
-            {item.unavailable === "depth_limit"
-              ? t("chatHistory.nestedTooDeep")
-              : t("chatHistory.nestedUnavailable")}
-          </small>
-        )}
+        {item.unavailable && <small>{item.unavailable === "depth_limit" ? t("chatHistory.nestedTooDeep") : t("chatHistory.nestedUnavailable")}</small>}
       </span>
     </>
   );
-  if (!item.items)
-    return <div className="chat-history-row is-unavailable">{content}</div>;
+  if (!item.items) return <div className="chat-history-row is-unavailable">{content}</div>;
   return (
     <button
       type="button"
@@ -652,22 +456,9 @@ function NestedHistory({
 
 function ItemLink({ item }: { item: ChatHistoryItem }) {
   const target = sharedLinkTarget(item.url ?? null);
-  const content = (
-    <RowContent
-      icon={<Link2 size={17} />}
-      label={itemKindName("link")}
-      title={item.title}
-      detail={item.text}
-      host={target?.host}
-    />
-  );
+  const content = <RowContent icon={<Link2 size={17} />} label={itemKindName("link")} title={item.title} detail={item.text} host={target?.host} />;
   return target ? (
-    <a
-      className="chat-history-row is-interactive"
-      href={target.href}
-      target="_blank"
-      rel="noopener noreferrer"
-    >
+    <a className="chat-history-row is-interactive" href={target.href} target="_blank" rel="noopener noreferrer">
       {content}
     </a>
   ) : (
@@ -691,29 +482,12 @@ const KIND_ICONS: Partial<Record<ChatHistoryItem["kind"], ReactNode>> = {
 function LabelledItem({ item }: { item: ChatHistoryItem }) {
   return (
     <div className="chat-history-row">
-      <RowContent
-        icon={KIND_ICONS[item.kind] ?? <MessageSquareText size={17} />}
-        label={itemKindName(item.kind)}
-        title={item.title}
-        detail={item.text}
-      />
+      <RowContent icon={KIND_ICONS[item.kind] ?? <MessageSquareText size={17} />} label={itemKindName(item.kind)} title={item.title} detail={item.text} />
     </div>
   );
 }
 
-function RowContent({
-  icon,
-  label,
-  title,
-  detail,
-  host,
-}: {
-  icon: ReactNode;
-  label: string;
-  title?: string;
-  detail?: string;
-  host?: string;
-}) {
+function RowContent({ icon, label, title, detail, host }: { icon: ReactNode; label: string; title?: string; detail?: string; host?: string }) {
   const heading = title?.trim();
   const text = detail?.trim();
   return (
@@ -724,9 +498,7 @@ function RowContent({
       <span className="chat-history-row-copy">
         <strong>{emojiText(heading || label)}</strong>
         {text && text !== heading && <small>{emojiText(text)}</small>}
-        <small className="chat-history-row-kind">
-          {host ? t("chatHistory.kindWithHost", { label, host }) : label}
-        </small>
+        <small className="chat-history-row-kind">{host ? t("chatHistory.kindWithHost", { label, host }) : label}</small>
       </span>
     </>
   );

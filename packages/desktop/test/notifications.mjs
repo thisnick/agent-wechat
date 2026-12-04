@@ -16,22 +16,9 @@ async function wait(check) {
 }
 export async function notificationsAcceptance(invoke, evaluate) {
   const window = (action = "state") =>
-    JSON.parse(
-      execFileSync(
-        "python3",
-        [
-          fileURLToPath(new URL("./window-control.py", import.meta.url)),
-          action,
-        ],
-        { encoding: "utf8" },
-      ),
-    );
+    JSON.parse(execFileSync("python3", [fileURLToPath(new URL("./window-control.py", import.meta.url)), action], { encoding: "utf8" }));
   const log = join(process.env.HOME, "notifications.jsonl");
-  const service = spawn(
-    "python3",
-    [fileURLToPath(new URL("./notification-service.py", import.meta.url)), log],
-    { stdio: ["ignore", "pipe", "inherit"] },
-  );
+  const service = spawn("python3", [fileURLToPath(new URL("./notification-service.py", import.meta.url)), log], { stdio: ["ignore", "pipe", "inherit"] });
   let ready = false;
   service.stdout.on("data", () => {
     ready = true;
@@ -63,12 +50,9 @@ export async function notificationsAcceptance(invoke, evaluate) {
       response.setHeader("Content-Type", "application/json");
       response.end(JSON.stringify(value));
     };
-    if (path === "/v1/status")
-      return json({ serverId, version: { backend: "native" } });
-    if (path === "/v1/accounts")
-      return json({ items: [{ id: account, authenticated: true }] });
-    if (path === "/v1/accounts/fixture")
-      return json({ authenticated: true, contactSyncReady: contactReady });
+    if (path === "/v1/status") return json({ serverId, version: { backend: "native" } });
+    if (path === "/v1/accounts") return json({ items: [{ id: account, authenticated: true }] });
+    if (path === "/v1/accounts/fixture") return json({ authenticated: true, contactSyncReady: contactReady });
     if (path === "/v1/accounts/fixture/threads") {
       baselineReads++;
       return json({
@@ -77,11 +61,13 @@ export async function notificationsAcceptance(invoke, evaluate) {
         asOfEventCursor: String(cursor),
       });
     }
-    if (path === "/v1/accounts/fixture/threads/peer")
-      return json({ id: thread, displayName: "Fixture contact", muted });
+    if (path === "/v1/accounts/fixture/threads/peer") return json({ id: thread, displayName: "Fixture contact", muted });
     if (path === `/v1/accounts/fixture/threads/${group}`)
       return json({
-        id: group, kind: "group", displayName: "Fixture group", muted,
+        id: group,
+        kind: "group",
+        displayName: "Fixture group",
+        muted,
         lastMessage: { senderId: "alice", senderName: "Alice" },
       });
     if (path.startsWith(`/v1/accounts/fixture/groups/${group}/members/`)) {
@@ -94,13 +80,28 @@ export async function notificationsAcceptance(invoke, evaluate) {
         return;
       }
       if (username === "bob")
-        return json({ groupId: group, username, state: "present", member: {
-          id: username, username, displayName: "Bob <B>", roomDisplayName: "Robert",
-        } });
+        return json({
+          groupId: group,
+          username,
+          state: "present",
+          member: {
+            id: username,
+            username,
+            displayName: "Bob <B>",
+            roomDisplayName: "Robert",
+          },
+        });
       if (username === "mismatch")
-        return json({ groupId: group, username, state: "present", member: {
-          id: "other", username: "other", displayName: "Wrong sender",
-        } });
+        return json({
+          groupId: group,
+          username,
+          state: "present",
+          member: {
+            id: "other",
+            username: "other",
+            displayName: "Wrong sender",
+          },
+        });
       response.statusCode = 404;
       return json({});
     }
@@ -123,9 +124,7 @@ export async function notificationsAcceptance(invoke, evaluate) {
       }
       response.writeHead(200, { "Content-Type": "text/event-stream" });
       response.write(": ready\n\n");
-      for (const event of events.filter(
-        (event) => Number(event.cursor) > Number(url.searchParams.get("after")),
-      ))
+      for (const event of events.filter((event) => Number(event.cursor) > Number(url.searchParams.get("after"))))
         response.write("data: " + JSON.stringify(event) + "\n\n");
       streams.add(response);
       request.on("close", () => streams.delete(response));
@@ -136,11 +135,7 @@ export async function notificationsAcceptance(invoke, evaluate) {
   });
   const entries = async () => {
     try {
-      return (await readFile(log, "utf8"))
-        .trim()
-        .split("\n")
-        .filter(Boolean)
-        .map(JSON.parse);
+      return (await readFile(log, "utf8")).trim().split("\n").filter(Boolean).map(JSON.parse);
     } catch {
       return [];
     }
@@ -168,8 +163,7 @@ export async function notificationsAcceptance(invoke, evaluate) {
       },
     };
     events.push(event);
-    for (const stream of streams)
-      stream.write("data: " + JSON.stringify(event) + "\n\n");
+    for (const stream of streams) stream.write("data: " + JSON.stringify(event) + "\n\n");
   };
   let connection;
   try {
@@ -188,29 +182,17 @@ export async function notificationsAcceptance(invoke, evaluate) {
     send("muted");
     await wait(() => fetched.has("muted"));
     await pause(250);
-    assert.equal(
-      (await entries()).length,
-      0,
-      "muted/history/outgoing messages must not notify",
-    );
+    assert.equal((await entries()).length, 0, "muted/history/outgoing messages must not notify");
     muted = null;
     send("unknown-mute");
     await wait(() => fetched.has("unknown-mute"));
     await pause(250);
-    assert.equal(
-      (await entries()).length,
-      0,
-      "unknown mute state must remain silent",
-    );
+    assert.equal((await entries()).length, 0, "unknown mute state must remain silent");
     muted = false;
     contactReady = false;
     send("contact-not-ready");
     await pause(400);
-    assert.equal(
-      (await entries()).length,
-      0,
-      "unready contact sync must remain silent",
-    );
+    assert.equal((await entries()).length, 0, "unready contact sync must remain silent");
     contactReady = true;
     const scope = { connectionId: connection.id, serverId, accountId: account };
     assert.deepEqual(await invoke("notifications_account_settings", scope), { enabled: true, desktopEnabled: true });
@@ -245,25 +227,12 @@ export async function notificationsAcceptance(invoke, evaluate) {
     assert.equal(first.title, "Fixture contact");
     assert.equal(first.body, "Fixture message");
     assert.ok(first.soundFile.endsWith("/sounds/AgentWechatSoftPair.wav"));
-    assert.deepEqual(
-      await readFile(first.soundFile),
-      await readFile(
-        new URL("../src-tauri/sounds/AgentWechatSoftPair.wav", import.meta.url),
-      ),
-    );
+    assert.deepEqual(await readFile(first.soundFile), await readFile(new URL("../src-tauri/sounds/AgentWechatSoftPair.wav", import.meta.url)));
     assert.equal(first.suppressSound, false);
-    assert.equal(
-      window().visible,
-      false,
-      "a background notification must not reopen the window",
-    );
+    assert.equal(window().visible, false, "a background notification must not reopen the window");
     send("new");
     await pause(700);
-    assert.equal(
-      (await entries()).length,
-      1,
-      "duplicate message must not notify again",
-    );
+    assert.equal((await entries()).length, 1, "duplicate message must not notify again");
     execFileSync("gdbus", [
       "call",
       "--session",
@@ -304,22 +273,14 @@ export async function notificationsAcceptance(invoke, evaluate) {
     await wait(() => streams.size === 0);
     send("reconnected");
     await wait(async () => (await entries()).length === 2);
-    assert.equal(
-      (await entries())[1].body,
-      "Fixture message",
-      "transport reconnect must replay from its cursor",
-    );
+    assert.equal((await entries())[1].body, "Fixture message", "transport reconnect must replay from its cursor");
     const priorBaselines = baselineReads;
     expireStream = true;
     for (const stream of streams) stream.destroy();
     await wait(() => streams.size === 0);
     send("expired-history");
     await wait(() => baselineReads > priorBaselines && streams.size > 0);
-    assert.equal(
-      (await entries()).length,
-      2,
-      "expired cursors must start a fresh boundary without old alerts",
-    );
+    assert.equal((await entries()).length, 2, "expired cursors must start a fresh boundary without old alerts");
     send("after-expiry");
     await wait(async () => (await entries()).length === 3);
     send("quoted-reply", {
@@ -335,27 +296,16 @@ export async function notificationsAcceptance(invoke, evaluate) {
       },
     });
     const quoted = await wait(async () => (await entries())[3]);
-    assert.equal(
-      quoted.body,
-      "Yes, that works",
-      "quoted reply alerts must show the new comment",
-    );
+    assert.equal(quoted.body, "Yes, that works", "quoted reply alerts must show the new comment");
     await invoke("notifications_enabled", { enabled: false });
     await wait(() => streams.size === 0);
     send("disabled");
     await pause(700);
-    assert.equal(
-      (await entries()).length,
-      4,
-      "disabled notifications must remain silent",
-    );
+    assert.equal((await entries()).length, 4, "disabled notifications must remain silent");
     await invoke("notifications_enabled", { enabled: true });
     await wait(() => streams.size > 0);
     await invoke("notifications_sound_enabled", { enabled: false });
-    assert.equal(
-      (await invoke("desktop_settings")).notificationSoundEnabled,
-      false,
-    );
+    assert.equal((await invoke("desktop_settings")).notificationSoundEnabled, false);
     send("silent-banner");
     const silent = await wait(async () => (await entries())[4]);
     assert.equal(silent.suppressSound, true);
@@ -369,10 +319,11 @@ export async function notificationsAcceptance(invoke, evaluate) {
     const burst = await wait(async () => (await entries())[6]);
     assert.equal(burst.suppressSound, true);
     assert.equal(burst.soundFile, null);
-    const groupSend = (id, senderId, message = {}) => send(id, {
-      message: { threadId: group, senderId, ...message },
-      event: { threadId: group },
-    });
+    const groupSend = (id, senderId, message = {}) =>
+      send(id, {
+        message: { threadId: group, senderId, ...message },
+        event: { threadId: group },
+      });
     groupSend("group-text", "alice");
     const groupText = await wait(async () => (await entries())[7]);
     assert.equal(groupText.title, "Alice");
@@ -383,7 +334,9 @@ export async function notificationsAcceptance(invoke, evaluate) {
     assert.equal(groupPhoto.title, "Alice");
     assert.equal(groupPhoto.body, "Fixture group\nPhoto");
     groupSend("group-quote", "bob", {
-      type: 49, appMessageType: 57, body: "Yes, that works",
+      type: 49,
+      appMessageType: 57,
+      body: "Yes, that works",
       quote: { type: 1, embeddedText: "Original quoted message" },
     });
     const groupQuote = await wait(async () => (await entries())[9]);
@@ -419,8 +372,7 @@ export async function notificationsAcceptance(invoke, evaluate) {
     );
   } finally {
     await invoke("desktop_select", { id: "local" }).catch(() => {});
-    if (connection)
-      await invoke("desktop_forget", { id: connection.id }).catch(() => {});
+    if (connection) await invoke("desktop_forget", { id: connection.id }).catch(() => {});
     for (const stream of streams) stream.destroy();
     await new Promise((resolve) => server.close(resolve));
     service.kill("SIGTERM");

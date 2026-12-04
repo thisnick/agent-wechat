@@ -35,14 +35,7 @@ import { RemoteVideoCanvas } from "./call-modals.tsx";
 export function AudioLevelMeter({ level, label }: { level: number; label: string }) {
   const clamped = Math.max(0, Math.min(1, level));
   return (
-    <span
-      className="call-meter"
-      role="meter"
-      aria-label={label}
-      aria-valuemin={0}
-      aria-valuemax={100}
-      aria-valuenow={Math.round(clamped * 100)}
-    >
+    <span className="call-meter" role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(clamped * 100)}>
       <span className="call-meter-fill" style={{ width: `${Math.round(clamped * 100)}%` }} />
     </span>
   );
@@ -71,12 +64,7 @@ export function VoiceCallStrip({
     <div className="call-voice-strip" role="region" aria-label={t("calls.activeVoiceCall")}>
       <div className="call-voice-strip-info">
         {peerId ? (
-          <ConversationAvatar
-            connection={connection}
-            account={account}
-            username={peerId}
-            name={peerName}
-          />
+          <ConversationAvatar connection={connection} account={account} username={peerId} name={peerName} />
         ) : (
           <span className="call-voice-strip-icon">
             <Icon name="phone" />
@@ -107,11 +95,7 @@ export function VoiceCallStrip({
           className={callState.speakerMuted ? "call-ctrl-off" : ""}
           onClick={() => controller.toggleSpeakerMuted()}
         />
-        <Button
-          icon="maximize"
-          label={t("calls.expandCall")}
-          onClick={() => controller.setPresentationMode("theater")}
-        />
+        <Button icon="maximize" label={t("calls.expandCall")} onClick={() => controller.setPresentationMode("theater")} />
         <button
           type="button"
           className="call-strip-hangup"
@@ -153,19 +137,13 @@ export function CallPipCard({
   }));
   const [remoteDims, setRemoteDims] = useState<VideoDimensions | null>(null);
   const [corner, setCorner] = useState<CallCorner>(() => readSavedCorner("pip", "br"));
-  const [preferredWidthPortrait, setPreferredWidthPortrait] = useState<number | null>(() =>
-    readSavedPipWidth(true),
-  );
-  const [preferredWidthLandscape, setPreferredWidthLandscape] = useState<number | null>(() =>
-    readSavedPipWidth(false),
-  );
+  const [preferredWidthPortrait, setPreferredWidthPortrait] = useState<number | null>(() => readSavedPipWidth(true));
+  const [preferredWidthLandscape, setPreferredWidthLandscape] = useState<number | null>(() => readSavedPipWidth(false));
   const [dragPos, setDragPos] = useState<{ left: number; top: number } | null>(null);
   const [resizing, setResizing] = useState(false);
   const [touchControlsOpen, setTouchControlsOpen] = useState(false);
 
-  const hasRemoteFrame = Boolean(
-    primaryVideoTrack && callState.remoteTrackFrames[primaryVideoTrack.id],
-  );
+  const hasRemoteFrame = Boolean(primaryVideoTrack && callState.remoteTrackFrames[primaryVideoTrack.id]);
 
   useEffect(() => {
     if (!hasRemoteFrame) setRemoteDims(null);
@@ -181,24 +159,9 @@ export function CallPipCard({
 
   const aspectInfo = remoteVideoAspect(hasRemoteFrame ? remoteDims : null);
   const preferredWidth = aspectInfo.isPortrait ? preferredWidthPortrait : preferredWidthLandscape;
-  const dims = computePipDimensions(
-    preferredWidth,
-    hasRemoteFrame ? remoteDims : null,
-    viewport.width,
-    viewport.height,
-  );
-  const insets =
-    viewport.width <= 720
-      ? { top: 76, right: 12, bottom: 132, left: 68 }
-      : { top: 82, right: 18, bottom: 136, left: 88 };
-  const snapped = cornerPosition(
-    corner,
-    dims.width,
-    dims.height,
-    viewport.width,
-    viewport.height,
-    insets,
-  );
+  const dims = computePipDimensions(preferredWidth, hasRemoteFrame ? remoteDims : null, viewport.width, viewport.height);
+  const insets = viewport.width <= 720 ? { top: 76, right: 12, bottom: 132, left: 68 } : { top: 82, right: 18, bottom: 136, left: 88 };
+  const snapped = cornerPosition(corner, dims.width, dims.height, viewport.width, viewport.height, insets);
   const left = dragPos?.left ?? snapped.left;
   const top = dragPos?.top ?? snapped.top;
   const grip = pipGripPlacement(corner);
@@ -241,14 +204,8 @@ export function CallPipCard({
   const onCardPointerMove = (event: ReactPointerEvent<HTMLElement>) => {
     const drag = dragRef.current;
     if (!drag || drag.id !== event.pointerId) return;
-    const nextLeft = Math.max(
-      8,
-      Math.min(viewport.width - dims.width - 8, event.clientX - drag.offsetX),
-    );
-    const nextTop = Math.max(
-      8,
-      Math.min(viewport.height - dims.height - 8, event.clientY - drag.offsetY),
-    );
+    const nextLeft = Math.max(8, Math.min(viewport.width - dims.width - 8, event.clientX - drag.offsetX));
+    const nextTop = Math.max(8, Math.min(viewport.height - dims.height - 8, event.clientY - drag.offsetY));
     if (!drag.moved && Math.hypot(nextLeft - drag.latestLeft, nextTop - drag.latestTop) > 4) {
       drag.moved = true;
     }
@@ -264,12 +221,7 @@ export function CallPipCard({
     if (!drag || drag.id !== event.pointerId) return;
     dragRef.current = null;
     if (drag.moved) {
-      const nextCorner = snapToNearestCorner(
-        drag.latestLeft + dims.width / 2,
-        drag.latestTop + dims.height / 2,
-        viewport.width,
-        viewport.height,
-      );
+      const nextCorner = snapToNearestCorner(drag.latestLeft + dims.width / 2, drag.latestTop + dims.height / 2, viewport.width, viewport.height);
       setCorner(nextCorner);
       saveCorner("pip", nextCorner);
     } else if (drag.pointerType === "touch") {
@@ -280,12 +232,7 @@ export function CallPipCard({
 
   const applyPipWidth = useCallback(
     (nextRaw: number, isPortrait: boolean) => {
-      const bounded = computePipDimensions(
-        nextRaw,
-        hasRemoteFrame ? remoteDims : null,
-        viewport.width,
-        viewport.height,
-      );
+      const bounded = computePipDimensions(nextRaw, hasRemoteFrame ? remoteDims : null, viewport.width, viewport.height);
       if (isPortrait) setPreferredWidthPortrait(bounded.width);
       else setPreferredWidthLandscape(bounded.width);
       savePipWidth(isPortrait, bounded.width);
@@ -357,26 +304,13 @@ export function CallPipCard({
         setDragPos(null);
       }}
     >
-      <div
-        className="call-pip-stage"
-        onDoubleClick={() => controller.setPresentationMode("theater")}
-      >
+      <div className="call-pip-stage" onDoubleClick={() => controller.setPresentationMode("theater")}>
         {primaryVideoTrack && hasRemoteFrame ? (
-          <RemoteVideoCanvas
-            controller={controller}
-            trackId={primaryVideoTrack.id}
-            label={peerName}
-            onDimensionsChange={setRemoteDims}
-          />
+          <RemoteVideoCanvas controller={controller} trackId={primaryVideoTrack.id} label={peerName} onDimensionsChange={setRemoteDims} />
         ) : (
           <div className="call-pip-fallback">
             {peerId ? (
-              <ConversationAvatar
-                connection={connection}
-                account={account}
-                username={peerId}
-                name={peerName}
-              />
+              <ConversationAvatar connection={connection} account={account} username={peerId} name={peerName} />
             ) : (
               <Icon name={call.callType === "video" ? "video" : "phone"} />
             )}
@@ -451,13 +385,7 @@ export function CallPipCard({
               title={callState.localCamera ? t("calls.cameraOn") : t("calls.cameraOff")}
               aria-pressed={callState.localCamera}
               disabled={
-                !(
-                  call.ownedByThisClient &&
-                  (call.state === "connected" ||
-                    call.state === "dialing" ||
-                    call.state === "ringing" ||
-                    call.state === "connecting")
-                )
+                !(call.ownedByThisClient && (call.state === "connected" || call.state === "dialing" || call.state === "ringing" || call.state === "connecting"))
               }
               onClick={() => void controller.toggleCamera()}
             >

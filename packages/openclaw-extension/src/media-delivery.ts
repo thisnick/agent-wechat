@@ -34,11 +34,8 @@ const MIME_BY_FORMAT: Record<string, string> = {
 
 export function mediaMime(format: string, kind: AttachmentKind): string {
   const normalized = format.toLowerCase().replace(/^\./, "");
-  return MIME_BY_FORMAT[normalized] ?? (
-    kind === "image" ? "image/*" :
-      kind === "audio" ? "audio/*" :
-        kind === "video" ? "video/*" :
-          "application/octet-stream"
+  return (
+    MIME_BY_FORMAT[normalized] ?? (kind === "image" ? "image/*" : kind === "audio" ? "audio/*" : kind === "video" ? "video/*" : "application/octet-stream")
   );
 }
 
@@ -55,16 +52,11 @@ function safeDisplayName(name: string): string {
  * passed to OpenClaw separately as media facts, so this text names them but never
  * includes a local path: a gateway path is meaningless inside a sandboxed agent.
  */
-export function renderAttachmentBody(
-  originalBody: string,
-  attachment: WeChatAttachment | undefined,
-): string {
+export function renderAttachmentBody(originalBody: string, attachment: WeChatAttachment | undefined): string {
   if (!attachment) return originalBody;
   const name = safeDisplayName(attachment.filename);
   if (attachment.status !== "ready" || !attachment.path) {
-    const label = attachment.kind === "file" ? "File" :
-      attachment.kind === "image" ? "Image" :
-        attachment.kind === "audio" ? "Voice message" : "Video";
+    const label = attachment.kind === "file" ? "File" : attachment.kind === "image" ? "Image" : attachment.kind === "audio" ? "Voice message" : "Video";
     if (attachment.status === "pending") {
       return appendReference(originalBody, `[${label} pending: ${name}]`);
     }

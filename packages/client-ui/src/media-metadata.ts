@@ -1,8 +1,4 @@
-import {
-  NativeApiError,
-  type MediaAsset,
-  type NativeWeChatClient,
-} from "@agent-wechat/shared";
+import { NativeApiError, type MediaAsset, type NativeWeChatClient } from "@agent-wechat/shared";
 
 type Lookup = {
   id: string;
@@ -20,17 +16,9 @@ export class MediaMetadata {
   constructor(client: NativeWeChatClient) {
     this.client = client;
   }
-  lookup = (
-    account: string,
-    id: string,
-    signal: AbortSignal,
-  ): Promise<{ items: MediaAsset[] }> => {
-    if (signal.aborted || this.controller.signal.aborted)
-      return Promise.reject(
-        new DOMException("Media lookup cancelled", "AbortError"),
-      );
-    if (typeof this.client.mediaAssetsBatch !== "function")
-      return this.client.mediaAssets(account, id);
+  lookup = (account: string, id: string, signal: AbortSignal): Promise<{ items: MediaAsset[] }> => {
+    if (signal.aborted || this.controller.signal.aborted) return Promise.reject(new DOMException("Media lookup cancelled", "AbortError"));
+    if (typeof this.client.mediaAssetsBatch !== "function") return this.client.mediaAssets(account, id);
     return new Promise((resolve, reject) => {
       const rows = this.queued.get(account) ?? [];
       rows.push({ id, signal, resolve, reject });
@@ -55,21 +43,12 @@ export class MediaMetadata {
         const selected = ids.slice(offset, offset + 40);
         const consumers = active.filter((row) => selected.includes(row.id));
         try {
-          const result = await this.client.mediaAssetsBatch(
-            account,
-            selected,
-            this.controller.signal,
-          );
+          const result = await this.client.mediaAssetsBatch(account, selected, this.controller.signal);
           for (const row of consumers) {
             const item = result.items.find((item) => item.messageId === row.id);
-            if (row.signal.aborted)
-              row.reject(
-                new DOMException("Media lookup cancelled", "AbortError"),
-              );
-            else if (!item)
-              row.reject(new Error("Missing media lookup result"));
-            else if (item.error)
-              row.reject(new NativeApiError(409, item.error));
+            if (row.signal.aborted) row.reject(new DOMException("Media lookup cancelled", "AbortError"));
+            else if (!item) row.reject(new Error("Missing media lookup result"));
+            else if (item.error) row.reject(new NativeApiError(409, item.error));
             else row.resolve({ items: item.assets });
           }
         } catch (error) {
@@ -81,9 +60,7 @@ export class MediaMetadata {
   close(): void {
     clearTimeout(this.timer);
     this.controller.abort();
-    for (const rows of this.queued.values())
-      for (const row of rows)
-        row.reject(new DOMException("Media lookup cancelled", "AbortError"));
+    for (const rows of this.queued.values()) for (const row of rows) row.reject(new DOMException("Media lookup cancelled", "AbortError"));
     this.queued.clear();
   }
 }

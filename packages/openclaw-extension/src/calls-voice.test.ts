@@ -10,7 +10,17 @@ import { callsConfigSchema, resolveWeChatCallsConfig } from "./calls-config.ts";
 import { prepareOpenClawCallVoice, type VoiceCallbacks } from "./calls-voice.ts";
 
 const pcm = { encoding: "pcm16", sampleRateHz: 24000, channels: 1 };
-function config(consult = false) { return resolveWeChatCallsConfig({ voice: { enabled: true, realtime: { provider: "openai" }, agentId: "agent", toolPolicy: consult ? "safe-read-only" : "none", allowConsultSessionPersistence: consult } })!.voice!; }
+function config(consult = false) {
+  return resolveWeChatCallsConfig({
+    voice: {
+      enabled: true,
+      realtime: { provider: "openai" },
+      agentId: "agent",
+      toolPolicy: consult ? "safe-read-only" : "none",
+      allowConsultSessionPersistence: consult,
+    },
+  })!.voice!;
+}
 const callbacks: VoiceCallbacks = { audio() {}, clear() {}, failed() {} };
 type FakeDispatch = { ctx: any; cfg: unknown; replyOptions: any; dispatcherOptions: any };
 /** Stands in for OpenClaw's normal session runner. `answer` starts the run,
@@ -36,41 +46,91 @@ test("provider Workers receive cloneable audio format while owned config and cal
   const audioPath: string = "openclaw/plugin-sdk/realtime-voice-provider";
   const [sdk, audioSdk] = await Promise.all([import(voicePath), import(audioPath)]);
   let wrappedFormat: unknown, wrappedConfig: unknown, wrappedAudio: unknown;
-  let request: any, input = 0, output = 0, closed = 0;
-  const provider = { id: "openai", createBridge(value: any) {
-    request = value;
-    assert.notEqual(value.audioFormat, wrappedFormat);
-    assert.equal(value.cfg, wrappedConfig, "Do not unwrap or copy the host's configuration view");
-    assert.equal(value.onAudio, wrappedAudio, "Keep the SDK's owned callback");
-    let connected = false;
-    return { outputAudioMode: "continuous", connect: async () => {
-      assert.deepEqual(structuredClone({ audioFormat: value.audioFormat }), { audioFormat: pcm });
-      connected = true; value.onReady();
-    }, isConnected: () => connected, sendAudio() { input++; }, sendUserMessage() {}, setMediaTimestamp() {},
-    acknowledgeMark() {}, submitToolResult() {}, close() { closed++; connected = false; } };
-  } };
+  let request: any,
+    input = 0,
+    output = 0,
+    closed = 0;
+  const provider = {
+    id: "openai",
+    createBridge(value: any) {
+      request = value;
+      assert.notEqual(value.audioFormat, wrappedFormat);
+      assert.equal(value.cfg, wrappedConfig, "Do not unwrap or copy the host's configuration view");
+      assert.equal(value.onAudio, wrappedAudio, "Keep the SDK's owned callback");
+      let connected = false;
+      return {
+        outputAudioMode: "continuous",
+        connect: async () => {
+          assert.deepEqual(structuredClone({ audioFormat: value.audioFormat }), { audioFormat: pcm });
+          connected = true;
+          value.onReady();
+        },
+        isConnected: () => connected,
+        sendAudio() {
+          input++;
+        },
+        sendUserMessage() {},
+        setMediaTimestamp() {},
+        acknowledgeMark() {},
+        submitToolResult() {},
+        close() {
+          closed++;
+          connected = false;
+        },
+      };
+    },
+  };
   const prepared = await prepareOpenClawCallVoice(config(), {}, {} as PluginRuntime, {
-    voiceSdk: { ...sdk,
-      resolveConfiguredRealtimeVoiceProvider: () => ({ provider, providerConfig: {}, capabilities: {
-        inputAudioFormats: [pcm], outputAudioFormats: [pcm], supportsBargeIn: false, handlesInputAudioBargeIn: true, handlesAgentConsult: true,
-      } }),
+    voiceSdk: {
+      ...sdk,
+      resolveConfiguredRealtimeVoiceProvider: () => ({
+        provider,
+        providerConfig: {},
+        capabilities: {
+          inputAudioFormats: [pcm],
+          outputAudioFormats: [pcm],
+          supportsBargeIn: false,
+          handlesInputAudioBargeIn: true,
+          handlesAgentConsult: true,
+        },
+      }),
       createRealtimeVoiceBridgeSession(params: any) {
         const adapted = params.provider;
-        return sdk.createRealtimeVoiceBridgeSession({ ...params, provider: { ...adapted, createBridge(value: any) {
-          wrappedFormat = new Proxy(value.audioFormat, {});
-          wrappedConfig = new Proxy(value.cfg, {});
-          wrappedAudio = value.onAudio;
-          assert.throws(() => structuredClone(wrappedFormat), { name: "DataCloneError" });
-          return adapted.createBridge({ ...value, cfg: wrappedConfig, audioFormat: wrappedFormat });
-        } } });
+        return sdk.createRealtimeVoiceBridgeSession({
+          ...params,
+          provider: {
+            ...adapted,
+            createBridge(value: any) {
+              wrappedFormat = new Proxy(value.audioFormat, {});
+              wrappedConfig = new Proxy(value.cfg, {});
+              wrappedAudio = value.onAudio;
+              assert.throws(() => structuredClone(wrappedFormat), { name: "DataCloneError" });
+              return adapted.createBridge({ ...value, cfg: wrappedConfig, audioFormat: wrappedFormat });
+            },
+          },
+        });
       },
-    }, audioSdk,
+    },
+    audioSdk,
   });
-  const session = await prepared.open({ audio() { output++; }, clear() {}, failed() { assert.fail("Unexpected provider failure"); } },
-    { senderId: "synthetic-peer", signal: new AbortController().signal });
-  session.sendAudio(Buffer.alloc(960)); request.onAudio(Buffer.alloc(960));
-  assert.equal(input, 1); assert.equal(output, 1);
-  await session.close(); assert.equal(closed, 1);
+  const session = await prepared.open(
+    {
+      audio() {
+        output++;
+      },
+      clear() {},
+      failed() {
+        assert.fail("Unexpected provider failure");
+      },
+    },
+    { senderId: "synthetic-peer", signal: new AbortController().signal },
+  );
+  session.sendAudio(Buffer.alloc(960));
+  request.onAudio(Buffer.alloc(960));
+  assert.equal(input, 1);
+  assert.equal(output, 1);
+  await session.close();
+  assert.equal(closed, 1);
 });
 
 test("calling schemas agree across runtime and installed plugin manifests", async () => {
@@ -83,44 +143,110 @@ test("calling schemas agree across runtime and installed plugin manifests", asyn
   const credentialPath = "calls.voice.realtime.providers.openai.apiKey";
   assert.ok(manifest.configContracts.secretInputs.paths.some((item: any) => item.path === credentialPath && item.expected === "string"));
   assert.equal(manifest.uiHints[credentialPath].sensitive, true);
-
 });
 
 test("installed host bridge and streaming resampler work with an account-free fake provider", async () => {
   const voicePath: string = "openclaw/plugin-sdk/realtime-voice";
   const audioPath: string = "openclaw/plugin-sdk/realtime-voice-provider";
   const [sdk, audio] = await Promise.all([import(voicePath), import(audioPath)]);
-  let providerRequest: any; let bridgeParams: any; const input: Buffer[] = []; let closed = 0; let connected = false;
-  const fake = { id: "openai", createBridge(request: any) { providerRequest = request; return {
-    connect: async () => { connected = true; request.onReady(); }, isConnected: () => connected, outputAudioMode: "response",
-    sendUserMessage: (text: string) => spoken.push(text),
-    sendAudio: (value: Buffer) => input.push(value), setMediaTimestamp() {}, handleBargeIn(options: unknown) {
-      assert.deepEqual(options, { force: true, audioPlaybackActive: true });
-      assert.deepEqual(request.getPlaybackState(), [{ itemId: "item", audioEndMs: 240 }]);
-      request.onClearAudio("barge-in");
-    }, acknowledgeMark() {}, submitToolResult() {},
-    close: () => { closed++; connected = false; },
-  }; } };
+  let providerRequest: any;
+  let bridgeParams: any;
+  const input: Buffer[] = [];
+  let closed = 0;
+  let connected = false;
+  const fake = {
+    id: "openai",
+    createBridge(request: any) {
+      providerRequest = request;
+      return {
+        connect: async () => {
+          connected = true;
+          request.onReady();
+        },
+        isConnected: () => connected,
+        outputAudioMode: "response",
+        sendUserMessage: (text: string) => spoken.push(text),
+        sendAudio: (value: Buffer) => input.push(value),
+        setMediaTimestamp() {},
+        handleBargeIn(options: unknown) {
+          assert.deepEqual(options, { force: true, audioPlaybackActive: true });
+          assert.deepEqual(request.getPlaybackState(), [{ itemId: "item", audioEndMs: 240 }]);
+          request.onClearAudio("barge-in");
+        },
+        acknowledgeMark() {},
+        submitToolResult() {},
+        close: () => {
+          closed++;
+          connected = false;
+        },
+      };
+    },
+  };
   const spoken: string[] = [];
-  let resolved = 0; let selection: any;
-  const customized = resolveWeChatCallsConfig({ voice: { enabled: true, agentId: "agent", realtime: {
-    provider: "openai", model: "synthetic-realtime", voice: "synthetic-voice", instructions: "Use short sentences.", consultPolicy: "always",
-    providers: { openai: { apiKey: "synthetic-openai-secret" } },
-  } } })!.voice!;
-  const cfg = { agents: { list: [
-    { id: "main", default: true, identity: { name: "Synthetic default" } },
-    { id: "agent", identity: { name: "Synthetic selected", theme: "Dry and precise" } },
-  ] } };
+  let resolved = 0;
+  let selection: any;
+  const customized = resolveWeChatCallsConfig({
+    voice: {
+      enabled: true,
+      agentId: "agent",
+      realtime: {
+        provider: "openai",
+        model: "synthetic-realtime",
+        voice: "synthetic-voice",
+        instructions: "Use short sentences.",
+        consultPolicy: "always",
+        providers: { openai: { apiKey: "synthetic-openai-secret" } },
+      },
+    },
+  })!.voice!;
+  const cfg = {
+    agents: {
+      list: [
+        { id: "main", default: true, identity: { name: "Synthetic default" } },
+        { id: "agent", identity: { name: "Synthetic selected", theme: "Dry and precise" } },
+      ],
+    },
+  };
   const prepared = await prepareOpenClawCallVoice(customized, cfg, {} as PluginRuntime, {
-    voiceSdk: { ...sdk, createRealtimeVoiceBridgeSession: (params: unknown) => { bridgeParams = params; return sdk.createRealtimeVoiceBridgeSession(params); }, resolveConfiguredRealtimeVoiceProvider: (params: any) => { selection = params; resolved++; return { provider: fake, providerConfig: {}, capabilities: { inputAudioFormats: [pcm], outputAudioFormats: [pcm], supportsBargeIn: true } }; } }, audioSdk: audio,
+    voiceSdk: {
+      ...sdk,
+      createRealtimeVoiceBridgeSession: (params: unknown) => {
+        bridgeParams = params;
+        return sdk.createRealtimeVoiceBridgeSession(params);
+      },
+      resolveConfiguredRealtimeVoiceProvider: (params: any) => {
+        selection = params;
+        resolved++;
+        return { provider: fake, providerConfig: {}, capabilities: { inputAudioFormats: [pcm], outputAudioFormats: [pcm], supportsBargeIn: true } };
+      },
+    },
+    audioSdk: audio,
   });
   assert.deepEqual(selection.providerConfigOverrides, { model: "synthetic-realtime", voice: "synthetic-voice" });
   assert.equal(selection.surface, "gateway-relay");
   assert.equal(prepared.continuous, false);
   assert.equal(selection.providerConfigs.openai.apiKey, "synthetic-openai-secret");
   assert.equal(JSON.stringify(customized).includes("synthetic-openai-secret"), false);
-  assert.equal(resolved, 1); let heard = 0; let clears = 0;
-  const session = await prepared.open({ audio: (_value, metadata) => { heard++; assert.equal(metadata?.itemId, "item"); }, clear: reason => { clears++; assert.equal(reason, "output-budget"); }, playbackState: () => [{ itemId: "item", audioEndMs: 240 }], failed() { assert.fail("Unexpected provider failure"); } }, { senderId: "synthetic-peer", signal: new AbortController().signal });
+  assert.equal(resolved, 1);
+  let heard = 0;
+  let clears = 0;
+  const session = await prepared.open(
+    {
+      audio: (_value, metadata) => {
+        heard++;
+        assert.equal(metadata?.itemId, "item");
+      },
+      clear: (reason) => {
+        clears++;
+        assert.equal(reason, "output-budget");
+      },
+      playbackState: () => [{ itemId: "item", audioEndMs: 240 }],
+      failed() {
+        assert.fail("Unexpected provider failure");
+      },
+    },
+    { senderId: "synthetic-peer", signal: new AbortController().signal },
+  );
   assert.equal(providerRequest.instructions, bridgeParams.instructions);
   assert.equal(providerRequest.agentId, "agent");
   assert.match(bridgeParams.instructions, /Synthetic selected/);
@@ -130,46 +256,99 @@ test("installed host bridge and streaming resampler work with an account-free fa
   assert.match(bridgeParams.instructions, /conversation-only/);
   assert.match(bridgeParams.instructions, /unless a tool or consultation result in this call supplied it/);
   assert.doesNotMatch(bridgeParams.instructions, /Synthetic default|openclaw_agent_consult|synthetic-openai-secret|small talk|Consult behavior/);
-  session.sendAudio(Buffer.alloc(960)); assert.equal(input.length, 1);
-  providerRequest.onAudio(Buffer.alloc(960), { itemId: "item" }); session.interruptOutput(); assert.equal(heard, 1); assert.equal(clears, 1);
-  assert.deepEqual(providerRequest.tools, []); assert.equal(providerRequest.runAgentConsult, undefined); assert.equal(typeof bridgeParams.onTranscript, "function");
+  session.sendAudio(Buffer.alloc(960));
+  assert.equal(input.length, 1);
+  providerRequest.onAudio(Buffer.alloc(960), { itemId: "item" });
+  session.interruptOutput();
+  assert.equal(heard, 1);
+  assert.equal(clears, 1);
+  assert.deepEqual(providerRequest.tools, []);
+  assert.equal(providerRequest.runAgentConsult, undefined);
+  assert.equal(typeof bridgeParams.onTranscript, "function");
   providerRequest.onTranscript("user", "Synthetic discarded transcript", true);
-  await session.close(); providerRequest.onAudio(Buffer.alloc(960), { itemId: "late" }); assert.equal(heard, 1); assert.equal(closed, 1);
-  const generated = Buffer.alloc(3200); for (let i = 0; i < 1600; i++) generated.writeInt16LE(Math.round(4000 * Math.sin(i * 2 * Math.PI * 440 / 16000)), i * 2);
-  const whole = prepared.resampler(16000, 24000); const expected = Buffer.concat([whole.process(generated), whole.flush()]);
-  const stream = prepared.resampler(16000, 24000); const pieces: Buffer[] = [];
+  await session.close();
+  providerRequest.onAudio(Buffer.alloc(960), { itemId: "late" });
+  assert.equal(heard, 1);
+  assert.equal(closed, 1);
+  const generated = Buffer.alloc(3200);
+  for (let i = 0; i < 1600; i++) generated.writeInt16LE(Math.round(4000 * Math.sin((i * 2 * Math.PI * 440) / 16000)), i * 2);
+  const whole = prepared.resampler(16000, 24000);
+  const expected = Buffer.concat([whole.process(generated), whole.flush()]);
+  const stream = prepared.resampler(16000, 24000);
+  const pieces: Buffer[] = [];
   for (let i = 0; i < generated.length; i += 83) pieces.push(stream.process(generated.subarray(i, i + 83)));
-  pieces.push(stream.flush()); assert.deepEqual(Buffer.concat(pieces), expected); assert.equal(expected.length, 4800);
+  pieces.push(stream.flush());
+  assert.deepEqual(Buffer.concat(pieces), expected);
+  assert.equal(expected.length, 4800);
 });
 
 test("a delayed consultation acknowledges quietly through the public SDK and delivers one result without blocking input", async () => {
   const voicePath: string = "openclaw/plugin-sdk/realtime-voice";
   const audioPath: string = "openclaw/plugin-sdk/realtime-voice-provider";
   const [sdk, audioSdk] = await Promise.all([import(voicePath), import(audioPath)]);
-  let bridgeArgs: any, connected = false, inputs = 0, automaticReplies = 0;
-  const spoken: string[] = [], acknowledgments: Array<{ id: string; result: any; options: any }> = [];
+  let bridgeArgs: any,
+    connected = false,
+    inputs = 0,
+    automaticReplies = 0;
+  const spoken: string[] = [],
+    acknowledgments: Array<{ id: string; result: any; options: any }> = [];
   let release!: () => void;
-  const held = new Promise<void>(resolve => { release = resolve; });
-  const { dispatches, reply } = fakeReply(async ({ replyOptions }) => {
-    replyOptions.onAgentRunStart(); await held; return "Verified lookup result";
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
   });
-  const provider = { id: "openai", createBridge(request: any) { return {
-    outputAudioMode: "response", supportsToolResultSuppression: true,
-    connect: async () => { connected = true; request.onReady(); }, isConnected: () => connected,
-    sendUserMessage: (text: string) => spoken.push(text), sendAudio: () => { inputs++; },
-    setMediaTimestamp() {}, handleBargeIn() {}, acknowledgeMark() {},
-    submitToolResult(id: string, result: unknown, options: unknown) {
-      acknowledgments.push({ id, result, options });
-      if (!(options as any)?.suppressResponse) automaticReplies++;
+  const { dispatches, reply } = fakeReply(async ({ replyOptions }) => {
+    replyOptions.onAgentRunStart();
+    await held;
+    return "Verified lookup result";
+  });
+  const provider = {
+    id: "openai",
+    createBridge(request: any) {
+      return {
+        outputAudioMode: "response",
+        supportsToolResultSuppression: true,
+        connect: async () => {
+          connected = true;
+          request.onReady();
+        },
+        isConnected: () => connected,
+        sendUserMessage: (text: string) => spoken.push(text),
+        sendAudio: () => {
+          inputs++;
+        },
+        setMediaTimestamp() {},
+        handleBargeIn() {},
+        acknowledgeMark() {},
+        submitToolResult(id: string, result: unknown, options: unknown) {
+          acknowledgments.push({ id, result, options });
+          if (!(options as any)?.suppressResponse) automaticReplies++;
+        },
+        close: () => {
+          connected = false;
+        },
+      };
     },
-    close: () => { connected = false; },
-  }; } };
+  };
   const runtime = { channel: { reply } } as unknown as PluginRuntime;
   const prepared = await prepareOpenClawCallVoice(config(true), {}, runtime, {
-    voiceSdk: { ...sdk, createRealtimeVoiceBridgeSession(params: any) { bridgeArgs = params; return sdk.createRealtimeVoiceBridgeSession(params); },
-      resolveConfiguredRealtimeVoiceProvider: () => ({ provider, providerConfig: {}, capabilities: {
-        inputAudioFormats: [pcm], outputAudioFormats: [pcm], supportsBargeIn: true, supportsToolCalls: true,
-      } }) }, audioSdk,
+    voiceSdk: {
+      ...sdk,
+      createRealtimeVoiceBridgeSession(params: any) {
+        bridgeArgs = params;
+        return sdk.createRealtimeVoiceBridgeSession(params);
+      },
+      resolveConfiguredRealtimeVoiceProvider: () => ({
+        provider,
+        providerConfig: {},
+        capabilities: {
+          inputAudioFormats: [pcm],
+          outputAudioFormats: [pcm],
+          supportsBargeIn: true,
+          supportsToolCalls: true,
+        },
+      }),
+    },
+    audioSdk,
   });
   const session = await prepared.open(callbacks, { senderId: "peer", signal: new AbortController().signal });
   try {
@@ -186,44 +365,104 @@ test("a delayed consultation acknowledges quietly through the public SDK and del
     assert.equal(acknowledgments.length, 1);
     assert.equal(acknowledgments[0].result.status, "working");
     assert.deepEqual(acknowledgments[0].options, { suppressResponse: true });
-    assert.equal(automaticReplies, 0); assert.equal(spoken.length, 0);
-    session.sendAudio(Buffer.alloc(960)); session.sendAudio(Buffer.alloc(960));
+    assert.equal(automaticReplies, 0);
+    assert.equal(spoken.length, 0);
+    session.sendAudio(Buffer.alloc(960));
+    session.sendAudio(Buffer.alloc(960));
     bridgeArgs.onTranscript("user", "Are you still checking?", true);
     await bridgeArgs.onToolCall(event);
-    assert.equal(inputs, 2); assert.equal(dispatches.length, 1);
-    assert.equal(acknowledgments.length, 1); assert.equal(spoken.length, 0);
+    assert.equal(inputs, 2);
+    assert.equal(dispatches.length, 1);
+    assert.equal(acknowledgments.length, 1);
+    assert.equal(spoken.length, 0);
     release();
     for (let i = 0; i < 100 && !spoken.length; i++) await delay(5);
-    assert.equal(spoken.length, 1); assert.match(spoken[0], /Verified lookup result/);
+    assert.equal(spoken.length, 1);
+    assert.match(spoken[0], /Verified lookup result/);
     assert.doesNotMatch(spoken[0], /synthetic tool progress/);
     assert.equal(automaticReplies, 0);
-  } finally { release(); await session.close(); }
+  } finally {
+    release();
+    await session.close();
+  }
 });
 
 test("a continuous model streams without the consult tool and delegates through the agent's normal route", async () => {
   const voicePath: string = "openclaw/plugin-sdk/realtime-voice";
   const audioPath: string = "openclaw/plugin-sdk/realtime-voice-provider";
   const [sdk, audio] = await Promise.all([import(voicePath), import(audioPath)]);
-  const live = { inputAudioFormats: [pcm], outputAudioFormats: [pcm], supportsBargeIn: false, handlesInputAudioBargeIn: true,
-    supportsToolCalls: false, handlesAgentConsult: true };
-  let request: any; let selection: any; let outputAudioMode = "continuous";
-  const fake = { id: "openai", createBridge(params: any) { request = params; let connected = false; return {
-    connect: async () => { connected = true; params.onReady(); }, isConnected: () => connected, outputAudioMode, pacesInputAudio: true,
-    sendUserMessage() {}, sendAudio() {}, setMediaTimestamp() {}, handleBargeIn() {}, close: () => { connected = false; },
-  }; } };
-  const { dispatches, reply } = fakeReply(async ({ replyOptions }) => { replyOptions.onAgentRunStart(); return "Synthetic delegated result"; });
-  const runtime = { channel: { reply }, agent: { session: { resolveStorePath: () => "/synthetic/store", getSessionEntry: () => undefined } } } as unknown as PluginRuntime;
-  const dependencies = { voiceSdk: { ...sdk, resolveConfiguredRealtimeVoiceProvider: (params: any) => {
-    selection = params; return { provider: fake, providerConfig: {}, capabilities: live };
-  } }, audioSdk: audio };
+  const live = {
+    inputAudioFormats: [pcm],
+    outputAudioFormats: [pcm],
+    supportsBargeIn: false,
+    handlesInputAudioBargeIn: true,
+    supportsToolCalls: false,
+    handlesAgentConsult: true,
+  };
+  let request: any;
+  let selection: any;
+  let outputAudioMode = "continuous";
+  const fake = {
+    id: "openai",
+    createBridge(params: any) {
+      request = params;
+      let connected = false;
+      return {
+        connect: async () => {
+          connected = true;
+          params.onReady();
+        },
+        isConnected: () => connected,
+        outputAudioMode,
+        pacesInputAudio: true,
+        sendUserMessage() {},
+        sendAudio() {},
+        setMediaTimestamp() {},
+        handleBargeIn() {},
+        close: () => {
+          connected = false;
+        },
+      };
+    },
+  };
+  const { dispatches, reply } = fakeReply(async ({ replyOptions }) => {
+    replyOptions.onAgentRunStart();
+    return "Synthetic delegated result";
+  });
+  const runtime = {
+    channel: { reply },
+    agent: { session: { resolveStorePath: () => "/synthetic/store", getSessionEntry: () => undefined } },
+  } as unknown as PluginRuntime;
+  const dependencies = {
+    voiceSdk: {
+      ...sdk,
+      resolveConfiguredRealtimeVoiceProvider: (params: any) => {
+        selection = params;
+        return { provider: fake, providerConfig: {}, capabilities: live };
+      },
+    },
+    audioSdk: audio,
+  };
   const signal = new AbortController().signal;
   const failed = () => assert.fail("Unexpected provider failure");
 
   const prepared = await prepareOpenClawCallVoice(config(true), {}, runtime, dependencies);
   assert.equal(prepared.continuous, true);
   assert.equal(selection.surface, "gateway-relay");
-  const heard: Array<string | undefined> = []; let clears = 0;
-  const session = await prepared.open({ audio: (_value, metadata) => { heard.push(metadata?.itemId); }, clear: () => { clears++; }, failed }, { senderId: "synthetic-peer", signal });
+  const heard: Array<string | undefined> = [];
+  let clears = 0;
+  const session = await prepared.open(
+    {
+      audio: (_value, metadata) => {
+        heard.push(metadata?.itemId);
+      },
+      clear: () => {
+        clears++;
+      },
+      failed,
+    },
+    { senderId: "synthetic-peer", signal },
+  );
   assert.deepEqual(request.tools, []);
   assert.equal(request.interruptResponseOnInputAudio, false);
   assert.match(request.instructions, /Delegate relevant lookups/);
@@ -236,8 +475,11 @@ test("a continuous model streams without the consult tool and delegates through 
   assert.deepEqual(await request.runAgentConsult({ prompt, signal }), { text: "Synthetic delegated result" });
   assert.equal(dispatches.at(-1)!.ctx.Body, prompt);
   assert.deepEqual(dispatches.at(-1)!.replyOptions.toolsAllow, READ_ONLY_TOOLS);
-  request.onAudio(Buffer.alloc(960)); request.onClearAudio("barge-in"); request.onAudio(Buffer.alloc(960));
-  assert.deepEqual(heard, [undefined, undefined]); assert.equal(clears, 1);
+  request.onAudio(Buffer.alloc(960));
+  request.onClearAudio("barge-in");
+  request.onAudio(Buffer.alloc(960));
+  assert.deepEqual(heard, [undefined, undefined]);
+  assert.equal(clears, 1);
   await session.close();
 
   // GPT-Live needs a delegation handler even when consultation is off; it refuses.
@@ -249,14 +491,19 @@ test("a continuous model streams without the consult tool and delegates through 
   await quiet.close();
 
   // substantive reaches a delegating model, worded without the consult tool it does not have.
-  const substantive = config(true); substantive.realtime.consultPolicy = "substantive";
-  const strict = await (await prepareOpenClawCallVoice(substantive, {}, runtime, dependencies)).open({ ...callbacks, failed }, { senderId: "synthetic-peer", signal });
+  const substantive = config(true);
+  substantive.realtime.consultPolicy = "substantive";
+  const strict = await (await prepareOpenClawCallVoice(substantive, {}, runtime, dependencies)).open(
+    { ...callbacks, failed },
+    { senderId: "synthetic-peer", signal },
+  );
   assert.match(request.instructions, /Consult behavior:/);
   assert.match(request.instructions, /Delegate to the OpenClaw agent before answering requests that need facts/);
   assert.doesNotMatch(request.instructions, /openclaw_agent_consult|small talk/);
   await strict.close();
 
-  const always = config(true); always.realtime.consultPolicy = "always";
+  const always = config(true);
+  always.realtime.consultPolicy = "always";
   await assert.rejects(prepareOpenClawCallVoice(always, {}, runtime, dependencies), /capabilities unavailable/);
   outputAudioMode = "response";
   await assert.rejects(prepared.open({ ...callbacks, failed }, { senderId: "synthetic-peer", signal }), /provider unavailable/);
@@ -264,14 +511,37 @@ test("a continuous model streams without the consult tool and delegates through 
 
 test("fast context is off by default and validates its settings", () => {
   const voice = { enabled: true, agentId: "agent", realtime: { provider: "openai" } };
-  assert.deepEqual(resolveWeChatCallsConfig({ voice })!.voice!.realtime.fastContext,
-    { enabled: false, timeoutMs: 800, maxResults: 3, sources: ["memory", "sessions"], fallbackToConsult: false });
-  const custom = resolveWeChatCallsConfig({ voice: { ...voice, realtime: { provider: "openai",
-    fastContext: { enabled: true, timeoutMs: 1500, maxResults: 5, sources: ["memory"], fallbackToConsult: true } } } })!.voice!;
+  assert.deepEqual(resolveWeChatCallsConfig({ voice })!.voice!.realtime.fastContext, {
+    enabled: false,
+    timeoutMs: 800,
+    maxResults: 3,
+    sources: ["memory", "sessions"],
+    fallbackToConsult: false,
+  });
+  const custom = resolveWeChatCallsConfig({
+    voice: {
+      ...voice,
+      realtime: { provider: "openai", fastContext: { enabled: true, timeoutMs: 1500, maxResults: 5, sources: ["memory"], fallbackToConsult: true } },
+    },
+  })!.voice!;
   assert.deepEqual(custom.realtime.fastContext, { enabled: true, timeoutMs: 1500, maxResults: 5, sources: ["memory"], fallbackToConsult: true });
-  for (const fastContext of [{ timeoutMs: 50 }, { timeoutMs: 1.5 }, { maxResults: 0 }, { maxResults: 11 }, { sources: [] }, { sources: ["files"] },
-    { sources: ["memory", "memory"] }, { enabled: "yes" }, { fallbackToConsult: 1 }, { unknown: true }, "on"]) {
-    assert.throws(() => resolveWeChatCallsConfig({ voice: { ...voice, realtime: { provider: "openai", fastContext: fastContext as any } } }), /Invalid calling configuration/);
+  for (const fastContext of [
+    { timeoutMs: 50 },
+    { timeoutMs: 1.5 },
+    { maxResults: 0 },
+    { maxResults: 11 },
+    { sources: [] },
+    { sources: ["files"] },
+    { sources: ["memory", "memory"] },
+    { enabled: "yes" },
+    { fallbackToConsult: 1 },
+    { unknown: true },
+    "on",
+  ]) {
+    assert.throws(
+      () => resolveWeChatCallsConfig({ voice: { ...voice, realtime: { provider: "openai", fastContext: fastContext as any } } }),
+      /Invalid calling configuration/,
+    );
   }
 });
 
@@ -280,31 +550,82 @@ test("fast context answers only the owner's direct calls, is interpreted rather 
   const host = await import(voicePath);
   const ownerPeer = "synthetic-owner";
   const fastContext = { enabled: true, timeoutMs: 800, maxResults: 3, sources: ["memory", "sessions"], fallbackToConsult: false };
-  const cfg = { commands: { ownerAllowFrom: [`agent-wechat:${ownerPeer}`] }, channels: { "agent-wechat": {
-    native: { mode: "external", accountId: "native-account", endpoint: "http://127.0.0.1:1", token: "synthetic-token-".repeat(4), consumerStateDir: "/synthetic/consumer" },
-    calls: { voice: { enabled: true, agentId: "agent", toolPolicy: "owner", allowConsultSessionPersistence: true, realtime: { provider: "openai", fastContext } } },
-  } } };
+  const cfg = {
+    commands: { ownerAllowFrom: [`agent-wechat:${ownerPeer}`] },
+    channels: {
+      "agent-wechat": {
+        native: {
+          mode: "external",
+          accountId: "native-account",
+          endpoint: "http://127.0.0.1:1",
+          token: "synthetic-token-".repeat(4),
+          consumerStateDir: "/synthetic/consumer",
+        },
+        calls: {
+          voice: { enabled: true, agentId: "agent", toolPolicy: "owner", allowConsultSessionPersistence: true, realtime: { provider: "openai", fastContext } },
+        },
+      },
+    },
+  };
   const voice = resolveWeChatCallsConfig(cfg.channels["agent-wechat"].calls as any)!.voice!;
   assert.deepEqual(voice.realtime.fastContext, fastContext);
-  const { dispatches, reply } = fakeReply(async ({ replyOptions }) => { replyOptions.onAgentRunStart(); return "Synthetic agent result"; });
-  const runtime = { config: { current: () => cfg }, channel: { reply }, agent: { session: { resolveStorePath: () => "/synthetic/store", getSessionEntry: () => undefined } } } as unknown as PluginRuntime;
-  const lookups: any[] = []; let fastResult: unknown;
+  const { dispatches, reply } = fakeReply(async ({ replyOptions }) => {
+    replyOptions.onAgentRunStart();
+    return "Synthetic agent result";
+  });
+  const runtime = {
+    config: { current: () => cfg },
+    channel: { reply },
+    agent: { session: { resolveStorePath: () => "/synthetic/store", getSessionEntry: () => undefined } },
+  } as unknown as PluginRuntime;
+  const lookups: any[] = [];
+  let fastResult: unknown;
   const tool = { inputAudioFormats: [pcm], outputAudioFormats: [pcm], supportsBargeIn: true, supportsToolCalls: true };
-  const live = { inputAudioFormats: [pcm], outputAudioFormats: [pcm], supportsBargeIn: false, handlesInputAudioBargeIn: true, supportsToolCalls: false, handlesAgentConsult: true };
+  const live = {
+    inputAudioFormats: [pcm],
+    outputAudioFormats: [pcm],
+    supportsBargeIn: false,
+    handlesInputAudioBargeIn: true,
+    supportsToolCalls: false,
+    handlesAgentConsult: true,
+  };
   const start = async (capabilities: typeof tool | typeof live, senderId: string) => {
-    let bridgeArgs: any; const spoken: string[] = []; const traces: string[] = [];
-    const sdk = { ...host,
+    let bridgeArgs: any;
+    const spoken: string[] = [];
+    const traces: string[] = [];
+    const sdk = {
+      ...host,
       resolveConfiguredRealtimeVoiceProvider: () => ({ provider: { id: "openai", createBridge() {} }, providerConfig: {}, capabilities }),
-      resolveRealtimeVoiceFastContextConsult: async (params: any) => { lookups.push(params); params.liveness.assertCurrent(); return fastResult; },
-      createRealtimeVoiceBridgeSession(args: any) { bridgeArgs = args; return {
-        bridge: { isConnected: () => true, outputAudioMode: capabilities === live ? "continuous" : "response" }, connect: async () => args.onReady(),
-        sendAudio() {}, setMediaTimestamp() {}, handleBargeIn() {}, close() {}, submitToolResult() {},
-        sendUserMessage(text: string) { spoken.push(text); },
-      }; },
+      resolveRealtimeVoiceFastContextConsult: async (params: any) => {
+        lookups.push(params);
+        params.liveness.assertCurrent();
+        return fastResult;
+      },
+      createRealtimeVoiceBridgeSession(args: any) {
+        bridgeArgs = args;
+        return {
+          bridge: { isConnected: () => true, outputAudioMode: capabilities === live ? "continuous" : "response" },
+          connect: async () => args.onReady(),
+          sendAudio() {},
+          setMediaTimestamp() {},
+          handleBargeIn() {},
+          close() {},
+          submitToolResult() {},
+          sendUserMessage(text: string) {
+            spoken.push(text);
+          },
+        };
+      },
     };
     const prepared = await prepareOpenClawCallVoice(voice, cfg, runtime, { voiceSdk: sdk, audioSdk: { createStreamingPcmResampler() {} } });
-    const session = await prepared.open(callbacks, { senderId, connectedPeer: () => senderId, nativeAccountId: "native-account", channelAccountId: "default",
-      logAudioTrace: line => traces.push(line), signal: new AbortController().signal });
+    const session = await prepared.open(callbacks, {
+      senderId,
+      connectedPeer: () => senderId,
+      nativeAccountId: "native-account",
+      channelAccountId: "default",
+      logAudioTrace: (line) => traces.push(line),
+      signal: new AbortController().signal,
+    });
     let toolCalls = 0;
     const ask = async (question: string): Promise<string> => {
       if (capabilities === live) return (await bridgeArgs.runAgentConsult({ prompt: question, signal: new AbortController().signal })).text;
@@ -320,7 +641,8 @@ test("fast context answers only the owner's direct calls, is interpreted rather 
   fastResult = { handled: true, result: { text: "Synthetic private memory snippet" } };
   const guest = await start(tool, "synthetic-guest");
   assert.match(await guest.ask("What is the owner's address?"), /Speak this exact OpenClaw answer[\s\S]*Synthetic agent result/);
-  assert.equal(lookups.length, 0); assert.equal(dispatches.length, 1);
+  assert.equal(lookups.length, 0);
+  assert.equal(dispatches.length, 1);
   assert.match(dispatches[0].ctx.BodyForAgent, /non-owner WeChat caller/);
   await guest.session.close();
 
@@ -332,29 +654,43 @@ test("fast context answers only the owner's direct calls, is interpreted rather 
   assert.match(first, /Synthetic private memory snippet/);
   assert.match(first, /call the consultation tool again now with the same request/);
   assert.doesNotMatch(first, /Speak this exact/);
-  assert.equal(lookups.length, 1); assert.equal(dispatches.length, 1, "a fast-context answer does not run the agent");
+  assert.equal(lookups.length, 1);
+  assert.equal(dispatches.length, 1, "a fast-context answer does not run the agent");
   assert.deepEqual(lookups[0].args, { question: "What did we decide?" });
   assert.equal(lookups[0].agentId, "agent");
   assert.deepEqual(lookups[0].config, fastContext);
   // Asking again (here, an action the snippets cannot perform) runs the agent with owner tools.
   assert.match(await owner.ask("Hang up the call"), /Speak this exact OpenClaw answer[\s\S]*Synthetic agent result/);
   assert.equal(lookups.length, 1, "the consultation after a fast-context answer skips the lookup");
-  assert.equal(dispatches.length, 2); assert.equal(dispatches[1].replyOptions.toolsAllow, undefined);
+  assert.equal(dispatches.length, 2);
+  assert.equal(dispatches[1].replyOptions.toolsAllow, undefined);
   assert.equal(lookups[0].sessionKey, dispatches[1].ctx.SessionKey, "searches as the owner's own call session");
   // The bypass is used once; a later question searches again, and a miss with no fallback is interpreted too.
   fastResult = { handled: true, result: { text: "No relevant OpenClaw memory was found quickly for the live caller." } };
   assert.match(await owner.ask("Anything else on file?"), /^Internal OpenClaw memory lookup result\.[\s\S]*No relevant OpenClaw memory/);
-  assert.equal(lookups.length, 2); assert.equal(dispatches.length, 2);
+  assert.equal(lookups.length, 2);
+  assert.equal(dispatches.length, 2);
   // The miss above also counts as a fast-context answer, so the next consultation runs the agent.
   fastResult = { handled: false };
   assert.match(await owner.ask("Read synthetic data"), /Synthetic agent result/);
-  assert.equal(lookups.length, 2); assert.equal(dispatches.length, 3);
+  assert.equal(lookups.length, 2);
+  assert.equal(dispatches.length, 3);
   // With fallbackToConsult, the SDK reports a miss as unhandled and the agent runs.
   assert.match(await owner.ask("Check synthetic status"), /Synthetic agent result/);
-  assert.equal(lookups.length, 3); assert.equal(dispatches.length, 4);
-  assert.deepEqual(owner.traces.map(line => line.match(/stage=(fast-context-\w+)/)?.[1]).filter(Boolean),
-    ["fast-context-answered", "fast-context-bypassed", "fast-context-answered", "fast-context-bypassed", "fast-context-fallback"]);
-  assert.equal(owner.traces.some(line => /synthetic|decide|snippet/i.test(line)), false, "traces carry no question or snippet text");
+  assert.equal(lookups.length, 3);
+  assert.equal(dispatches.length, 4);
+  assert.deepEqual(owner.traces.map((line) => line.match(/stage=(fast-context-\w+)/)?.[1]).filter(Boolean), [
+    "fast-context-answered",
+    "fast-context-bypassed",
+    "fast-context-answered",
+    "fast-context-bypassed",
+    "fast-context-fallback",
+  ]);
+  assert.equal(
+    owner.traces.some((line) => /synthetic|decide|snippet/i.test(line)),
+    false,
+    "traces carry no question or snippet text",
+  );
   await owner.session.close();
 
   // GPT-Live gets plain text to put in its own words, worded as delegation.
@@ -364,11 +700,12 @@ test("fast context answers only the owner's direct calls, is interpreted rather 
   assert.match(delegated, /^Synthetic private memory snippet/);
   assert.match(delegated, /delegate the same request again now/);
   assert.equal(await liveOwner.ask("Hang up the call"), "Synthetic agent result");
-  assert.equal(lookups.length, 4); assert.equal(dispatches.length, 5);
+  assert.equal(lookups.length, 4);
+  assert.equal(dispatches.length, 5);
   await liveOwner.session.close();
 });
 
-test("shared host voice profile supplies identity, user grounding and persona without agent instructions", async t => {
+test("shared host voice profile supplies identity, user grounding and persona without agent instructions", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "wechat-call-voice-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const workspace = join(dir, "workspace");
@@ -386,25 +723,45 @@ test("shared host voice profile supplies identity, user grounding and persona wi
   const optedIn = resolveWeChatCallsConfig({ voice: { ...voice, realtime: { ...voice.realtime, agentContext: { enabled: true } } } })!.voice!;
   assert.equal(base.realtime.agentContext.enabled, false);
   assert.equal(base.realtime.consultPolicy, "auto");
-  assert.throws(() => resolveWeChatCallsConfig({ voice: { ...voice, realtime: {
-    ...voice.realtime, agentContext: { enabled: true, files: ["USER.md"] } as any,
-  } } }), /Invalid calling configuration/);
+  assert.throws(
+    () =>
+      resolveWeChatCallsConfig({
+        voice: {
+          ...voice,
+          realtime: {
+            ...voice.realtime,
+            agentContext: { enabled: true, files: ["USER.md"] } as any,
+          },
+        },
+      }),
+    /Invalid calling configuration/,
+  );
   let instructions = "";
   const voiceSdk = {
     createRealtimeVoiceBridgeSession(args: any) {
       instructions = args.instructions;
-      return { bridge: { isConnected: () => true, outputAudioMode: "response" }, connect: async () => args.onReady(),
-        sendUserMessage() {}, sendAudio() {}, setMediaTimestamp() {}, handleBargeIn() {}, close() {} };
+      return {
+        bridge: { isConnected: () => true, outputAudioMode: "response" },
+        connect: async () => args.onReady(),
+        sendUserMessage() {},
+        sendAudio() {},
+        setMediaTimestamp() {},
+        handleBargeIn() {},
+        close() {},
+      };
     },
-    resolveConfiguredRealtimeVoiceProvider: () => ({ provider: { id: "openai", createBridge() {} }, providerConfig: {},
-      capabilities: { inputAudioFormats: [pcm], outputAudioFormats: [pcm], supportsBargeIn: true } }),
+    resolveConfiguredRealtimeVoiceProvider: () => ({
+      provider: { id: "openai", createBridge() {} },
+      providerConfig: {},
+      capabilities: { inputAudioFormats: [pcm], outputAudioFormats: [pcm], supportsBargeIn: true },
+    }),
     resolveRealtimeVoiceAgentConsultTools: () => [],
     resolveRealtimeVoiceAgentConsultToolsAllow: () => [],
   };
   // Legacy main resolves the host default workspace without an agents.list entry.
   const cfg = { plugins: { slots: { memory: "none" } }, agents: { defaults: { workspace } } };
-  const prepare = (value: typeof base) => prepareOpenClawCallVoice(value, cfg, {} as PluginRuntime,
-    { voiceSdk, audioSdk: { createStreamingPcmResampler() {} } });
+  const prepare = (value: typeof base) =>
+    prepareOpenClawCallVoice(value, cfg, {} as PluginRuntime, { voiceSdk, audioSdk: { createStreamingPcmResampler() {} } });
   async function prompt(prepared: Awaited<ReturnType<typeof prepare>>) {
     const session = await prepared.open(callbacks, { senderId: "peer", signal: new AbortController().signal });
     await session.close();
@@ -427,36 +784,84 @@ test("shared host voice profile supplies identity, user grounding and persona wi
 test("missing SDK and incompatible provider capabilities fail before creating a bridge", async () => {
   await assert.rejects(prepareOpenClawCallVoice(config(), {}, {} as PluginRuntime, { voiceSdk: {}, audioSdk: {} }), /SDK unavailable/);
   let created = 0;
-  const sdk = { createRealtimeVoiceBridgeSession() { created++; }, resolveConfiguredRealtimeVoiceProvider: () => ({ provider: { id: "openai" }, providerConfig: {}, capabilities: { inputAudioFormats: [pcm], outputAudioFormats: [], supportsBargeIn: true } }), resolveRealtimeVoiceAgentConsultTools() {}, resolveRealtimeVoiceAgentConsultToolsAllow() {} };
-  await assert.rejects(prepareOpenClawCallVoice(config(), {}, {} as PluginRuntime, { voiceSdk: sdk, audioSdk: { createStreamingPcmResampler() {} } }), /capabilities unavailable/);
+  const sdk = {
+    createRealtimeVoiceBridgeSession() {
+      created++;
+    },
+    resolveConfiguredRealtimeVoiceProvider: () => ({
+      provider: { id: "openai" },
+      providerConfig: {},
+      capabilities: { inputAudioFormats: [pcm], outputAudioFormats: [], supportsBargeIn: true },
+    }),
+    resolveRealtimeVoiceAgentConsultTools() {},
+    resolveRealtimeVoiceAgentConsultToolsAllow() {},
+  };
+  await assert.rejects(
+    prepareOpenClawCallVoice(config(), {}, {} as PluginRuntime, { voiceSdk: sdk, audioSdk: { createStreamingPcmResampler() {} } }),
+    /capabilities unavailable/,
+  );
   assert.equal(created, 0);
-  await assert.rejects(prepareOpenClawCallVoice(config(), {}, {} as PluginRuntime, { voiceSdk: { ...sdk,
-    resolveConfiguredRealtimeVoiceProvider() { throw Error("synthetic-private-provider-detail"); },
-  }, audioSdk: { createStreamingPcmResampler() {} } }), error => error instanceof Error && error.message === "Calling realtime provider configuration unavailable");
-
+  await assert.rejects(
+    prepareOpenClawCallVoice(config(), {}, {} as PluginRuntime, {
+      voiceSdk: {
+        ...sdk,
+        resolveConfiguredRealtimeVoiceProvider() {
+          throw Error("synthetic-private-provider-detail");
+        },
+      },
+      audioSdk: { createStreamingPcmResampler() {} },
+    }),
+    (error) => error instanceof Error && error.message === "Calling realtime provider configuration unavailable",
+  );
 });
 
 test("opted-in consultation is isolated, non-owner, policy-limited and deduplicated", async () => {
   const voicePath: string = "openclaw/plugin-sdk/realtime-voice";
   const host = await import(voicePath);
-  let bridgeArgs: any; const results: unknown[] = []; const spoken: string[] = []; let closed = 0;
+  let bridgeArgs: any;
+  const results: unknown[] = [];
+  const spoken: string[] = [];
+  let closed = 0;
   const instance = new AsyncLocalStorage<{ active: boolean }>();
   const runInBackgroundContext = <T>(run: () => T): T => {
     const lease = { active: true };
     const result = instance.run(lease, run);
-    if (result instanceof Promise) return result.finally(() => { lease.active = false; }) as T;
+    if (result instanceof Promise)
+      return result.finally(() => {
+        lease.active = false;
+      }) as T;
     lease.active = false;
     return result;
   };
   const voiceContext = { senderId: "synthetic-peer", signal: new AbortController().signal, runInBackgroundContext };
-  const sdk = { ...host,
-    createRealtimeVoiceBridgeSession(args: any) { bridgeArgs = args; return {
-      bridge: { isConnected: () => true, outputAudioMode: "response" }, connect: async () => args.onReady(), sendAudio() {}, setMediaTimestamp() {}, handleBargeIn() {},
-      close() { closed++; }, submitToolResult: (_id: string, value: unknown) => { results.push(value); },
-      sendUserMessage(text: string) { spoken.push(text); },
-    }; },
-    resolveConfiguredRealtimeVoiceProvider: () => ({ provider: { id: "openai", createBridge() {} }, providerConfig: {}, capabilities: { inputAudioFormats: [pcm], outputAudioFormats: [pcm], supportsBargeIn: true, supportsToolCalls: true } }),
-    resolveRealtimeVoiceAgentConsultTools: host.resolveRealtimeVoiceAgentConsultTools, resolveRealtimeVoiceAgentConsultToolsAllow: host.resolveRealtimeVoiceAgentConsultToolsAllow,
+  const sdk = {
+    ...host,
+    createRealtimeVoiceBridgeSession(args: any) {
+      bridgeArgs = args;
+      return {
+        bridge: { isConnected: () => true, outputAudioMode: "response" },
+        connect: async () => args.onReady(),
+        sendAudio() {},
+        setMediaTimestamp() {},
+        handleBargeIn() {},
+        close() {
+          closed++;
+        },
+        submitToolResult: (_id: string, value: unknown) => {
+          results.push(value);
+        },
+        sendUserMessage(text: string) {
+          spoken.push(text);
+        },
+      };
+    },
+    resolveConfiguredRealtimeVoiceProvider: () => ({
+      provider: { id: "openai", createBridge() {} },
+      providerConfig: {},
+      capabilities: { inputAudioFormats: [pcm], outputAudioFormats: [pcm], supportsBargeIn: true, supportsToolCalls: true },
+    }),
+    resolveRealtimeVoiceAgentConsultTools: host.resolveRealtimeVoiceAgentConsultTools,
+    resolveRealtimeVoiceAgentConsultToolsAllow: host.resolveRealtimeVoiceAgentConsultToolsAllow,
   };
   const { dispatches: consultations, reply } = fakeReply(async ({ replyOptions }) => {
     assert.equal(instance.getStore()?.active, true, "consultation must enter the current plugin instance");
@@ -467,15 +872,21 @@ test("opted-in consultation is isolated, non-owner, policy-limited and deduplica
   });
   const lookups: string[] = [];
   let parentId = "parent-id";
-  const runtime = { channel: { reply }, agent: { session: {
-    resolveStorePath: () => "/synthetic/store",
-    getSessionEntry: (args: { sessionKey: string }) => {
-      assert.equal(instance.getStore()?.active, true, "parent reads require the current plugin instance");
-      lookups.push(args.sessionKey);
-      return args.sessionKey === "agent:agent:conversation" ? { sessionId: parentId } : undefined;
+  const runtime = {
+    channel: { reply },
+    agent: {
+      session: {
+        resolveStorePath: () => "/synthetic/store",
+        getSessionEntry: (args: { sessionKey: string }) => {
+          assert.equal(instance.getStore()?.active, true, "parent reads require the current plugin instance");
+          lookups.push(args.sessionKey);
+          return args.sessionKey === "agent:agent:conversation" ? { sessionId: parentId } : undefined;
+        },
+      },
     },
-  } } } as unknown as PluginRuntime;
-  const consulted = config(true); consulted.consultation = { timeoutMs: 15000, summary: true, recentMessages: 10 };
+  } as unknown as PluginRuntime;
+  const consulted = config(true);
+  consulted.consultation = { timeoutMs: 15000, summary: true, recentMessages: 10 };
   consulted.realtime.consultPolicy = "substantive";
   consulted.realtime.consultThinkingLevel = "minimal";
   consulted.realtime.consultFastMode = true;
@@ -489,7 +900,10 @@ test("opted-in consultation is isolated, non-owner, policy-limited and deduplica
     await bridgeArgs.onToolCall(event);
     await delay(0);
   };
-  assert.deepEqual(bridgeArgs.tools.map((tool: { name: string }) => tool.name), ["openclaw_agent_consult"]);
+  assert.deepEqual(
+    bridgeArgs.tools.map((tool: { name: string }) => tool.name),
+    ["openclaw_agent_consult"],
+  );
   assert.match(bridgeArgs.instructions, /Call openclaw_agent_consult before answering/);
   assert.match(bridgeArgs.instructions, /Consultation is read-only/);
   assert.doesNotMatch(bridgeArgs.instructions, /small talk/);
@@ -498,19 +912,28 @@ test("opted-in consultation is isolated, non-owner, policy-limited and deduplica
   await instance.run({ active: false }, () => invoke(event));
   await invoke(event);
   for (let i = 0; i < 100 && !spoken.length; i++) await delay(10);
-  assert.equal(consultations.length, 1); assert.equal(results.length, 1);
-  assert.match(spoken[0], /Synthetic result/); assert.doesNotMatch(spoken[0], /synthetic tool progress/);
+  assert.equal(consultations.length, 1);
+  assert.equal(results.length, 1);
+  assert.match(spoken[0], /Synthetic result/);
+  assert.doesNotMatch(spoken[0], /synthetic tool progress/);
   const first = consultations[0];
-  assert.equal(first.ctx.Body, "Read synthetic data"); assert.equal(first.ctx.SenderId, "synthetic-peer");
-  assert.equal(first.replyOptions.thinkingLevelOverride, "minimal"); assert.equal(first.replyOptions.fastModeOverride, true);
+  assert.equal(first.ctx.Body, "Read synthetic data");
+  assert.equal(first.ctx.SenderId, "synthetic-peer");
+  assert.equal(first.replyOptions.thinkingLevelOverride, "minimal");
+  assert.equal(first.replyOptions.fastModeOverride, true);
   assert.deepEqual(first.replyOptions.toolsAllow, READ_ONLY_TOOLS);
   assert.equal(first.ctx.ParentSessionKey, undefined);
   assert.match(first.ctx.BodyForAgent, /non-owner WeChat caller/);
-  assert.match(first.ctx.SessionKey, /^agent:agent:wechat-call:[0-9a-f-]{36}$/); assert.equal(typeof bridgeArgs.onTranscript, "function");
-  await bridgeArgs.onToolCall({ ...event, callId: "tool2", name: "exec" }); assert.equal(consultations.length, 1);
+  assert.match(first.ctx.SessionKey, /^agent:agent:wechat-call:[0-9a-f-]{36}$/);
+  assert.equal(typeof bridgeArgs.onTranscript, "function");
+  await bridgeArgs.onToolCall({ ...event, callId: "tool2", name: "exec" });
+  assert.equal(consultations.length, 1);
   assert.deepEqual(await bridgeArgs.runAgentConsult({ prompt: "Check a synthetic fact" }), { text: "Synthetic result" });
   assert.equal(consultations[1].ctx.SessionKey, first.ctx.SessionKey);
-  await session.close(); await bridgeArgs.onToolCall({ ...event, callId: "late" }); assert.equal(consultations.length, 2); assert.equal(closed, 1);
+  await session.close();
+  await bridgeArgs.onToolCall({ ...event, callId: "late" });
+  assert.equal(consultations.length, 2);
+  assert.equal(closed, 1);
 
   const parentCases = [
     { key: "agent:agent:main", expectedSessionId: "parent-id", forked: true },
@@ -528,10 +951,14 @@ test("opted-in consultation is isolated, non-owner, policy-limited and deduplica
     assert.deepEqual(request.replyOptions.toolsAllow, READ_ONLY_TOOLS);
     await next.close();
   }
-  assert.deepEqual(lookups.filter(key => !key.includes(":wechat-call:")), ["agent:agent:conversation", "agent:agent:conversation", "agent:agent:conversation", "agent:agent:missing"]);
-  assert.equal(new Set(consultations.map(request => request.ctx.SessionKey)).size, parentCases.length + 1);
-  const afterReset = await runInBackgroundContext(() => prepared.open(callbacks, { ...voiceContext,
-    parentSession: { key: "agent:agent:main", expectedSessionId: "parent-id" } }));
+  assert.deepEqual(
+    lookups.filter((key) => !key.includes(":wechat-call:")),
+    ["agent:agent:conversation", "agent:agent:conversation", "agent:agent:conversation", "agent:agent:missing"],
+  );
+  assert.equal(new Set(consultations.map((request) => request.ctx.SessionKey)).size, parentCases.length + 1);
+  const afterReset = await runInBackgroundContext(() =>
+    prepared.open(callbacks, { ...voiceContext, parentSession: { key: "agent:agent:main", expectedSessionId: "parent-id" } }),
+  );
   parentId = "new-parent-id";
   await invoke(event);
   assert.equal(consultations.at(-1)!.ctx.ParentSessionKey, undefined);
@@ -540,14 +967,27 @@ test("opted-in consultation is isolated, non-owner, policy-limited and deduplica
   invalidInbound.consultation.inboundSessionKey = "agent:main:main";
   await assert.rejects(prepareOpenClawCallVoice(invalidInbound, hostCfg, runtime, dependencies), /Invalid calling consultation session/);
   invalidInbound.consultation.inboundSessionKey = "agent:agent:main";
-  await assert.rejects(prepareOpenClawCallVoice(invalidInbound, { session: { scope: "global" } }, runtime, dependencies), /Invalid calling consultation session/);
+  await assert.rejects(
+    prepareOpenClawCallVoice(invalidInbound, { session: { scope: "global" } }, runtime, dependencies),
+    /Invalid calling consultation session/,
+  );
 
   const always = config(true);
   always.realtime.consultPolicy = "always";
   const alwaysPrepared = await prepareOpenClawCallVoice(always, hostCfg, runtime, dependencies);
   spoken.length = 0;
   let clears = 0;
-  const alwaysSession = await runInBackgroundContext(() => alwaysPrepared.open({ ...callbacks, clear: () => { clears++; } }, voiceContext));
+  const alwaysSession = await runInBackgroundContext(() =>
+    alwaysPrepared.open(
+      {
+        ...callbacks,
+        clear: () => {
+          clears++;
+        },
+      },
+      voiceContext,
+    ),
+  );
   assert.match(bridgeArgs.instructions, /before every substantive answer/);
   instance.run({ active: false }, () => bridgeArgs.onTranscript("user", "Check the status of the synthetic deployment", true));
   for (let i = 0; i < 100 && !spoken.length; i++) await delay(10);
@@ -562,16 +1002,37 @@ test("opted-in consultation is isolated, non-owner, policy-limited and deduplica
   await alwaysSession.close();
 });
 test("unverified providers and a bridge contradicting its capabilities fail without connecting or falling back", async () => {
-  let connects = 0; let closes = 0;
+  let connects = 0;
+  let closes = 0;
   const caps = { inputAudioFormats: [pcm], outputAudioFormats: [pcm], supportsBargeIn: true };
-  const sdk = { createRealtimeVoiceBridgeSession: () => ({ bridge: { outputAudioMode: "continuous" }, connect: async () => { connects++; }, close() { closes++; }, sendAudio() {}, setMediaTimestamp() {} }),
+  const sdk = {
+    createRealtimeVoiceBridgeSession: () => ({
+      bridge: { outputAudioMode: "continuous" },
+      connect: async () => {
+        connects++;
+      },
+      close() {
+        closes++;
+      },
+      sendAudio() {},
+      setMediaTimestamp() {},
+    }),
     resolveConfiguredRealtimeVoiceProvider: () => ({ provider: { id: "other", createBridge() {} }, providerConfig: {}, capabilities: caps }),
-    resolveRealtimeVoiceAgentConsultTools: () => [], resolveRealtimeVoiceAgentConsultToolsAllow: () => [] };
+    resolveRealtimeVoiceAgentConsultTools: () => [],
+    resolveRealtimeVoiceAgentConsultToolsAllow: () => [],
+  };
   const audioSdk = { createStreamingPcmResampler() {} };
   await assert.rejects(prepareOpenClawCallVoice(config(), {}, {} as PluginRuntime, { voiceSdk: sdk, audioSdk }), /provider unsupported/);
-  const prepared = await prepareOpenClawCallVoice(config(), {}, {} as PluginRuntime, { voiceSdk: { ...sdk, resolveConfiguredRealtimeVoiceProvider: () => ({ provider: { id: "openai", createBridge() {} }, providerConfig: {}, capabilities: caps }) }, audioSdk });
+  const prepared = await prepareOpenClawCallVoice(config(), {}, {} as PluginRuntime, {
+    voiceSdk: {
+      ...sdk,
+      resolveConfiguredRealtimeVoiceProvider: () => ({ provider: { id: "openai", createBridge() {} }, providerConfig: {}, capabilities: caps }),
+    },
+    audioSdk,
+  });
   await assert.rejects(prepared.open(callbacks, { senderId: "peer", signal: new AbortController().signal }), /provider unavailable/);
-  assert.equal(connects, 0); assert.equal(closes, 1);
+  assert.equal(connects, 0);
+  assert.equal(closes, 1);
 });
 
 test("owner consultation is scoped to the connected WeChat peer and drops privileges on revocation", async () => {
@@ -582,19 +1043,33 @@ test("owner consultation is scoped to the connected WeChat peer and drops privil
   const parentKey = "agent:agent:owner-chat";
   const settings = (owners: string[], toolPolicy: "owner" | "safe-read-only" | "none" = "owner") => ({
     commands: { ownerAllowFrom: owners },
-    channels: { "agent-wechat": {
-      native: { mode: "external", accountId: "native-account", endpoint: "http://127.0.0.1:1",
-        token: "synthetic-token-".repeat(4), consumerStateDir: "/synthetic/consumer" },
-      calls: { voice: { enabled: true, agentId: "agent", toolPolicy, allowConsultSessionPersistence: true, realtime: { provider: "openai" } } },
-    } },
+    channels: {
+      "agent-wechat": {
+        native: {
+          mode: "external",
+          accountId: "native-account",
+          endpoint: "http://127.0.0.1:1",
+          token: "synthetic-token-".repeat(4),
+          consumerStateDir: "/synthetic/consumer",
+        },
+        calls: { voice: { enabled: true, agentId: "agent", toolPolicy, allowConsultSessionPersistence: true, realtime: { provider: "openai" } } },
+      },
+    },
   });
   const exact = settings([`agent-wechat:${ownerPeer}`]);
   let live: ReturnType<typeof settings> | undefined = settings([
-    `signal:${ownerPeer}`, `wechat:${ownerPeer}`, `agent-wechat:${ownerPeer.toUpperCase()}`, ownerPeer, "agent-wechat:*", "*",
+    `signal:${ownerPeer}`,
+    `wechat:${ownerPeer}`,
+    `agent-wechat:${ownerPeer.toUpperCase()}`,
+    ownerPeer,
+    "agent-wechat:*",
+    "*",
   ]);
   let deliveryChannel = "agent-wechat";
   let release!: () => void;
-  const hold = new Promise<void>(resolve => { release = resolve; });
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   const { dispatches: requests, reply } = fakeReply(async ({ ctx, replyOptions }) => {
     if (ctx.Body === "simulate registry failure") {
       throw new Error("synthetic-private-value", { cause: new Error("Plugin registry scope is no longer available") });
@@ -606,44 +1081,78 @@ test("owner consultation is scoped to the connected WeChat peer and drops privil
     if (ctx.Body === "hold owner result") await hold;
     return replyOptions.toolsAllow ? "synthetic-read-only-result" : "synthetic-privileged-result";
   });
-  const runtime = { config: { current: () => live }, channel: { reply }, agent: { session: {
-    resolveStorePath: () => "/synthetic/store",
-    getSessionEntry: ({ sessionKey }: { sessionKey: string }) => sessionKey === parentKey ? {
-      sessionId: "trusted-parent",
-      delivery: { kind: "external", context: { channel: deliveryChannel, to: `wechat:${ownerPeer}`, accountId: "default" } },
-    } : undefined,
-  } } } as unknown as PluginRuntime;
+  const runtime = {
+    config: { current: () => live },
+    channel: { reply },
+    agent: {
+      session: {
+        resolveStorePath: () => "/synthetic/store",
+        getSessionEntry: ({ sessionKey }: { sessionKey: string }) =>
+          sessionKey === parentKey
+            ? {
+                sessionId: "trusted-parent",
+                delivery: { kind: "external", context: { channel: deliveryChannel, to: `wechat:${ownerPeer}`, accountId: "default" } },
+              }
+            : undefined,
+      },
+    },
+  } as unknown as PluginRuntime;
   const consulted = resolveWeChatCallsConfig(exact.channels["agent-wechat"].calls)!.voice!;
   let bridgeArgs: any;
   const toolPolicies: string[] = [];
   const results: unknown[] = [];
   const spoken: string[] = [];
   const trace: string[] = [];
-  const sdk = { ...host,
-    createRealtimeVoiceBridgeSession(args: any) { bridgeArgs = args; return {
-      bridge: { isConnected: () => true, outputAudioMode: "response" }, connect: async () => args.onReady(),
-      sendAudio() {}, setMediaTimestamp() {}, handleBargeIn() {}, close() {},
-      submitToolResult(_id: string, result: unknown) { results.push(result); },
-      sendUserMessage(text: string) { spoken.push(text); },
-    }; },
-    resolveConfiguredRealtimeVoiceProvider: () => ({ provider: { id: "openai", createBridge() {} }, providerConfig: {},
-      capabilities: { inputAudioFormats: [pcm], outputAudioFormats: [pcm], supportsBargeIn: true, supportsToolCalls: true } }),
+  const sdk = {
+    ...host,
+    createRealtimeVoiceBridgeSession(args: any) {
+      bridgeArgs = args;
+      return {
+        bridge: { isConnected: () => true, outputAudioMode: "response" },
+        connect: async () => args.onReady(),
+        sendAudio() {},
+        setMediaTimestamp() {},
+        handleBargeIn() {},
+        close() {},
+        submitToolResult(_id: string, result: unknown) {
+          results.push(result);
+        },
+        sendUserMessage(text: string) {
+          spoken.push(text);
+        },
+      };
+    },
+    resolveConfiguredRealtimeVoiceProvider: () => ({
+      provider: { id: "openai", createBridge() {} },
+      providerConfig: {},
+      capabilities: { inputAudioFormats: [pcm], outputAudioFormats: [pcm], supportsBargeIn: true, supportsToolCalls: true },
+    }),
     resolveRealtimeVoiceAgentConsultTools(policy: string) {
       toolPolicies.push(policy);
       return host.resolveRealtimeVoiceAgentConsultTools(policy);
     },
   };
   const dependencies = { voiceSdk: sdk, audioSdk: { createStreamingPcmResampler() {} } };
-  await assert.rejects(prepareOpenClawCallVoice(consulted, exact, { ...runtime, channel: undefined } as unknown as PluginRuntime, dependencies),
-    /Calling consultation unavailable/);
+  await assert.rejects(
+    prepareOpenClawCallVoice(consulted, exact, { ...runtime, channel: undefined } as unknown as PluginRuntime, dependencies),
+    /Calling consultation unavailable/,
+  );
   const prepared = await prepareOpenClawCallVoice(consulted, exact, runtime, dependencies);
-  const open = (senderId: string, connectedPeer = () => senderId, signal = new AbortController().signal) => prepared.open(callbacks, {
-    senderId, connectedPeer, nativeAccountId: "native-account", channelAccountId: "default", logAudioTrace: line => trace.push(line),
-    parentSession: { key: parentKey, expectedSessionId: "trusted-parent" }, signal,
-  });
+  const open = (senderId: string, connectedPeer = () => senderId, signal = new AbortController().signal) =>
+    prepared.open(callbacks, {
+      senderId,
+      connectedPeer,
+      nativeAccountId: "native-account",
+      channelAccountId: "default",
+      logAudioTrace: (line) => trace.push(line),
+      parentSession: { key: parentKey, expectedSessionId: "trusted-parent" },
+      signal,
+    });
   const consult = async (callId: string, question = "Read a synthetic value") => {
     await bridgeArgs.onToolCall({
-      name: host.REALTIME_VOICE_AGENT_CONSULT_TOOL_NAME, callId, args: { question, senderIsOwner: true },
+      name: host.REALTIME_VOICE_AGENT_CONSULT_TOOL_NAME,
+      callId,
+      args: { question, senderIsOwner: true },
     });
     await delay(0);
   };
@@ -738,7 +1247,13 @@ test("owner consultation is scoped to the connected WeChat peer and drops privil
     assert.match(spoken.at(-1)!, /couldn't get an answer/);
     assert.equal(trace.at(-1), `[wechat-call-audio] plugin consult mode=safe-read-only stage=failed category=${category}`);
   }
-  assert.ok(trace.every(line => /^\[wechat-call-audio\] plugin consult mode=(owner|safe-read-only) stage=(started|ok|failed category=(authority-changed|inactive-registry|filesystem|agent-run))$/.test(line)));
+  assert.ok(
+    trace.every((line) =>
+      /^\[wechat-call-audio\] plugin consult mode=(owner|safe-read-only) stage=(started|ok|failed category=(authority-changed|inactive-registry|filesystem|agent-run))$/.test(
+        line,
+      ),
+    ),
+  );
   live = settings([`agent-wechat:${ownerPeer}`], "none");
   const beforeDisabled = requests.length;
   await consult("live-opt-out");
@@ -768,33 +1283,84 @@ test("owner consultation is scoped to the connected WeChat peer and drops privil
 test("per-contact calls share one session per contact, seed it once, and summarize into it without tools", async () => {
   const voicePath: string = "openclaw/plugin-sdk/realtime-voice";
   const host = await import(voicePath);
-  let bridgeArgs: any; let spoken = 0;
-  const sdk = { ...host,
-    createRealtimeVoiceBridgeSession(args: any) { bridgeArgs = args; return {
-      bridge: { isConnected: () => true, outputAudioMode: "response" }, connect: async () => args.onReady(), sendAudio() {}, setMediaTimestamp() {}, handleBargeIn() {},
-      close() {}, submitToolResult() {}, sendUserMessage() { spoken++; },
-    }; },
-    resolveConfiguredRealtimeVoiceProvider: () => ({ provider: { id: "openai", createBridge() {} }, providerConfig: {}, capabilities: { inputAudioFormats: [pcm], outputAudioFormats: [pcm], supportsBargeIn: true, supportsToolCalls: true } }),
+  let bridgeArgs: any;
+  let spoken = 0;
+  const sdk = {
+    ...host,
+    createRealtimeVoiceBridgeSession(args: any) {
+      bridgeArgs = args;
+      return {
+        bridge: { isConnected: () => true, outputAudioMode: "response" },
+        connect: async () => args.onReady(),
+        sendAudio() {},
+        setMediaTimestamp() {},
+        handleBargeIn() {},
+        close() {},
+        submitToolResult() {},
+        sendUserMessage() {
+          spoken++;
+        },
+      };
+    },
+    resolveConfiguredRealtimeVoiceProvider: () => ({
+      provider: { id: "openai", createBridge() {} },
+      providerConfig: {},
+      capabilities: { inputAudioFormats: [pcm], outputAudioFormats: [pcm], supportsBargeIn: true, supportsToolCalls: true },
+    }),
   };
   const sessions = new Set<string>(["agent:agent:conversation"]);
-  const { dispatches, reply } = fakeReply(async ({ ctx, replyOptions }) => { replyOptions.onAgentRunStart(); sessions.add(ctx.SessionKey); return "Synthetic answer"; });
-  const runtime = { channel: { reply }, agent: { session: { resolveStorePath: () => "/synthetic/store",
-    getSessionEntry: ({ sessionKey }: { sessionKey: string }) => sessions.has(sessionKey) ? { sessionId: `${sessionKey}-id` } : undefined } } } as unknown as PluginRuntime;
+  const { dispatches, reply } = fakeReply(async ({ ctx, replyOptions }) => {
+    replyOptions.onAgentRunStart();
+    sessions.add(ctx.SessionKey);
+    return "Synthetic answer";
+  });
+  const runtime = {
+    channel: { reply },
+    agent: {
+      session: {
+        resolveStorePath: () => "/synthetic/store",
+        getSessionEntry: ({ sessionKey }: { sessionKey: string }) => (sessions.has(sessionKey) ? { sessionId: `${sessionKey}-id` } : undefined),
+      },
+    },
+  } as unknown as PluginRuntime;
   const hostCfg = { session: { mainKey: "conversation" } };
   const dependencies = { voiceSdk: sdk, audioSdk: { createStreamingPcmResampler() {} } };
   const prepared = await prepareOpenClawCallVoice(config(true), hostCfg, runtime, dependencies);
   const heard: Array<[string, string, boolean, boolean]> = [];
-  const context = { senderId: "Synthetic-Peer", signal: new AbortController().signal, parentSession: { key: "agent:agent:main" },
-    recentContext: "Recent context with this caller: synthetic earlier call.", consultContext: "Latest messages of your WeChat chat: synthetic chat." };
+  const context = {
+    senderId: "Synthetic-Peer",
+    signal: new AbortController().signal,
+    parentSession: { key: "agent:agent:main" },
+    recentContext: "Recent context with this caller: synthetic earlier call.",
+    consultContext: "Latest messages of your WeChat chat: synthetic chat.",
+  };
   // Each consultation finishes (its answer is spoken) before the next starts.
-  const consult = async () => { const said = spoken; await bridgeArgs.onToolCall({ callId: `tool-${dispatches.length}`, name: "openclaw_agent_consult", args: { question: "Read synthetic data" } }); for (let i = 0; i < 100 && spoken === said; i++) await delay(5); };
+  const consult = async () => {
+    const said = spoken;
+    await bridgeArgs.onToolCall({ callId: `tool-${dispatches.length}`, name: "openclaw_agent_consult", args: { question: "Read synthetic data" } });
+    for (let i = 0; i < 100 && spoken === said; i++) await delay(5);
+  };
 
-  const first = await prepared.open({ ...callbacks, transcript: (role, text, final, snapshot) => { heard.push([role, text, final, snapshot]); } }, context);
+  const first = await prepared.open(
+    {
+      ...callbacks,
+      transcript: (role, text, final, snapshot) => {
+        heard.push([role, text, final, snapshot]);
+      },
+    },
+    context,
+  );
   assert.match(bridgeArgs.instructions, /synthetic earlier call/);
   assert.deepEqual(first.binding!(), { sessionKey: "agent:agent:wechat-call:synthetic-peer:read-only", owner: false });
-  bridgeArgs.onTranscript("user", "Hello", false); bridgeArgs.onTranscript("user", "Hello there", false, { textMode: "snapshot" });
-  bridgeArgs.onTranscript("user", "Hello there", true); bridgeArgs.onTranscript("system", "ignored", true);
-  assert.deepEqual(heard, [["user", "Hello", false, false], ["user", "Hello there", false, true], ["user", "Hello there", true, false]]);
+  bridgeArgs.onTranscript("user", "Hello", false);
+  bridgeArgs.onTranscript("user", "Hello there", false, { textMode: "snapshot" });
+  bridgeArgs.onTranscript("user", "Hello there", true);
+  bridgeArgs.onTranscript("system", "ignored", true);
+  assert.deepEqual(heard, [
+    ["user", "Hello", false, false],
+    ["user", "Hello there", false, true],
+    ["user", "Hello there", true, false],
+  ]);
   await consult();
   assert.equal(dispatches[0].ctx.SessionKey, "agent:agent:wechat-call:synthetic-peer:read-only");
   assert.equal(dispatches[0].ctx.ParentSessionKey, "agent:agent:conversation");
@@ -812,21 +1378,44 @@ test("per-contact calls share one session per contact, seed it once, and summari
   assert.match(dispatches[2].ctx.BodyForAgent, /synthetic chat/, "each call gets the chat context again");
   await second.close();
 
-  const summary = await prepared.summarize({ binding: first.binding!(), senderId: "Synthetic-Peer", direction: "incoming", durationText: "1 min 5 s",
-    transcript: "[00:01] Caller: Hello there", signal: new AbortController().signal });
+  const summary = await prepared.summarize({
+    binding: first.binding!(),
+    senderId: "Synthetic-Peer",
+    direction: "incoming",
+    durationText: "1 min 5 s",
+    transcript: "[00:01] Caller: Hello there",
+    signal: new AbortController().signal,
+  });
   assert.equal(summary, "Synthetic answer");
   const request = dispatches.at(-1)!;
   assert.equal(request.ctx.SessionKey, "agent:agent:wechat-call:synthetic-peer:read-only");
   assert.deepEqual(request.replyOptions.toolsAllow, []);
-  assert.match(request.ctx.BodyForAgent, /This WeChat voice call has ended[\s\S]*not the account owner[\s\S]*Call transcript:\nThey called you; the call lasted 1 min 5 s\.\n\[00:01\] Caller: Hello there$/);
+  assert.match(
+    request.ctx.BodyForAgent,
+    /This WeChat voice call has ended[\s\S]*not the account owner[\s\S]*Call transcript:\nThey called you; the call lasted 1 min 5 s\.\n\[00:01\] Caller: Hello there$/,
+  );
 
   // Summaries can be turned off; per-call scope gives each call its own session.
-  const quiet = config(true); quiet.consultation.summary = false; quiet.sessionScope = "per-call";
+  const quiet = config(true);
+  quiet.consultation.summary = false;
+  quiet.sessionScope = "per-call";
   const isolated = await prepareOpenClawCallVoice(quiet, hostCfg, runtime, dependencies);
   const before = dispatches.length;
-  assert.equal(await isolated.summarize({ binding: first.binding!(), senderId: "Synthetic-Peer", direction: "incoming", durationText: "1 s", transcript: "x", signal: new AbortController().signal }), undefined);
+  assert.equal(
+    await isolated.summarize({
+      binding: first.binding!(),
+      senderId: "Synthetic-Peer",
+      direction: "incoming",
+      durationText: "1 s",
+      transcript: "x",
+      signal: new AbortController().signal,
+    }),
+    undefined,
+  );
   assert.equal(dispatches.length, before);
   const [a, b] = [await isolated.open(callbacks, context), await isolated.open(callbacks, context)];
-  assert.match(a.binding!().sessionKey, /^agent:agent:wechat-call:[0-9a-f-]{36}$/); assert.notEqual(a.binding!().sessionKey, b.binding!().sessionKey);
-  await a.close(); await b.close();
+  assert.match(a.binding!().sessionKey, /^agent:agent:wechat-call:[0-9a-f-]{36}$/);
+  assert.notEqual(a.binding!().sessionKey, b.binding!().sessionKey);
+  await a.close();
+  await b.close();
 });

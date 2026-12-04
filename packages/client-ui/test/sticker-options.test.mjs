@@ -1,15 +1,30 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { defaultOptions, exceedsStickerEdge, gifTiming, requestKey, sizeStops, sourceKind, stickerRequest, stopPosition, trimRange, withLength, withStart } from "../src/sticker-options.ts";
+import {
+  defaultOptions,
+  exceedsStickerEdge,
+  gifTiming,
+  requestKey,
+  sizeStops,
+  sourceKind,
+  stickerRequest,
+  stopPosition,
+  trimRange,
+  withLength,
+  withStart,
+} from "../src/sticker-options.ts";
 import { StickerJobError } from "../src/sticker-jobs.ts";
 
-const request = source => stickerRequest(source, defaultOptions(source));
+const request = (source) => stickerRequest(source, defaultOptions(source));
 
 test("images keep their size by default and offer only smaller stops", () => {
   const source = { kind: "image", width: 800, height: 600 };
   const stops = sizeStops(source);
-  assert.deepEqual(stops.map(stop => stop.px), [120, 160, 200, 240, 300, 360, 480, 640, 800]);
+  assert.deepEqual(
+    stops.map((stop) => stop.px),
+    [120, 160, 200, 240, 300, 360, 480, 640, 800],
+  );
   assert.deepEqual(stops.at(-1), { edge: null, px: 800, original: true });
   assert.deepEqual(request(source), { fit: false, maxEdge: null, fps: null, trim: null });
   assert.equal(stickerRequest(source, { ...defaultOptions(source), size: 5 }).maxEdge, 360);
@@ -17,7 +32,10 @@ test("images keep their size by default and offer only smaller stops", () => {
 
 test("images over WeChat's limit default to 1024 and have no original stop", () => {
   const source = { kind: "gif", width: 1600, height: 1200, durationMs: 1200, frames: 12 };
-  assert.equal(sizeStops(source).some(stop => stop.original), false);
+  assert.equal(
+    sizeStops(source).some((stop) => stop.original),
+    false,
+  );
   assert.equal(exceedsStickerEdge(source), true);
   assert.deepEqual(request(source), { fit: false, maxEdge: 1024, fps: null, trim: null });
 });
@@ -33,7 +51,10 @@ test("video defaults to 240 pixels and 10 fps and always names its edge", () => 
   const clip = { kind: "video", width: 1280, height: 858, durationMs: 4000 };
   assert.deepEqual(request(clip), { fit: false, maxEdge: 240, fps: 10, trim: null });
   const small = { kind: "video", width: 200, height: 112, durationMs: 4000 };
-  assert.deepEqual(sizeStops(small).map(stop => stop.edge), [120, 160, 200]);
+  assert.deepEqual(
+    sizeStops(small).map((stop) => stop.edge),
+    [120, 160, 200],
+  );
   assert.equal(request(small).maxEdge, 200);
   assert.equal(request({ kind: "video" }).maxEdge, 240);
   assert.equal(trimRange({ kind: "video", width: 64, height: 64 }), null);
@@ -80,7 +101,7 @@ test("file kinds come from the type or the name", () => {
 });
 
 test("GIF timing counts each frame's preceding delay, as the hub does", async () => {
-  const gce = delay => [0x21, 0xf9, 4, 0, delay & 0xff, delay >> 8, 0, 0];
+  const gce = (delay) => [0x21, 0xf9, 4, 0, delay & 0xff, delay >> 8, 0, 0];
   const frame = [0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x4c, 0x01, 0];
   const bytes = Uint8Array.from([...Buffer.from("GIF89a"), 1, 0, 1, 0, 0, 0, 0, ...gce(7), ...frame, ...frame, ...gce(5), ...frame, 0x3b]);
   assert.deepEqual(gifTiming(bytes), { durationMs: 120, frames: 3 });

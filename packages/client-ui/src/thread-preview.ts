@@ -1,9 +1,4 @@
-import type {
-  NativeThread,
-  NativeThreadAvatarMember,
-  NativeMessage,
-  NativeThreadMessage,
-} from "@agent-wechat/shared";
+import type { NativeThread, NativeThreadAvatarMember, NativeMessage, NativeThreadMessage } from "@agent-wechat/shared";
 import { t } from "./i18n.ts";
 import { messagePresentation, recallText } from "./message-presentation.ts";
 import { formatSummaryPreview, isKnownSummaryKind } from "./message-summary-text.ts";
@@ -15,8 +10,7 @@ export function conversationName(
   members: NativeThreadAvatarMember[] | undefined,
   ownUsername?: string | null,
 ): string {
-  if (!id.endsWith("@chatroom"))
-    return displayName || (id === "filehelper" ? t("threadPreview.fileTransfer") : id);
+  if (!id.endsWith("@chatroom")) return displayName || (id === "filehelper" ? t("threadPreview.fileTransfer") : id);
   const savedName = displayName?.trim();
   if (savedName && savedName !== id) return savedName;
   const names = (members ?? [])
@@ -36,49 +30,42 @@ export function orderThreads(threads: NativeThread[]): NativeThread[] {
   return [...threads];
 }
 
-export function messageSummary(
-  message: NativeMessage,
-  senderName: string | null,
-): NativeThreadMessage {
+export function messageSummary(message: NativeMessage, senderName: string | null): NativeThreadMessage {
   const kind = messagePresentation(message);
   const text =
     kind === "recalled"
       ? recallText(message)
       : kind === "system"
-      ? message.body || t("threadPreview.systemMessage")
-      : kind === "summary" && message.summary
-      ? formatSummaryPreview(message.summary, message.direction)
-      : kind === "forwarded"
-      ? message.body?.trim() || t("threadPreview.forwardedMessages")
-      : ["text", "reply"].includes(kind)
-      ? message.body || t("threadPreview.message")
-      : kind === "link" && message.type === 49 && message.appMessageType === 51
-      ? [t("threadPreview.channelsVideo"), message.link?.description?.trim()]
-          .filter(Boolean)
-          .join(": ")
-      : kind === "link"
-      ? message.link?.title || t("threadPreview.link")
-      : message.type === 48 && message.location
-      ? message.location.name ||
-        message.location.address ||
-        t("threadPreview.location")
-      : [42, 66, 67].includes(message.type)
-      ? t("threadPreview.sharedContact")
-      : message.type === 50
-      ? t("threadPreview.call")
-      : message.type === 49 && message.appMessageType === 8
-      ? t("threadPreview.sticker")
-      : (
-          {
-            3: t("threadPreview.image"),
-            34: t("threadPreview.voiceMessage"),
-            43: t("threadPreview.video"),
-            47: t("threadPreview.sticker"),
-            48: t("threadPreview.location"),
-            49: t("threadPreview.attachment"),
-            62: t("threadPreview.video"),
-          } as Record<number, string>
-        )[message.type] || t("threadPreview.unsupportedMessage");
+        ? message.body || t("threadPreview.systemMessage")
+        : kind === "summary" && message.summary
+          ? formatSummaryPreview(message.summary, message.direction)
+          : kind === "forwarded"
+            ? message.body?.trim() || t("threadPreview.forwardedMessages")
+            : ["text", "reply"].includes(kind)
+              ? message.body || t("threadPreview.message")
+              : kind === "link" && message.type === 49 && message.appMessageType === 51
+                ? [t("threadPreview.channelsVideo"), message.link?.description?.trim()].filter(Boolean).join(": ")
+                : kind === "link"
+                  ? message.link?.title || t("threadPreview.link")
+                  : message.type === 48 && message.location
+                    ? message.location.name || message.location.address || t("threadPreview.location")
+                    : [42, 66, 67].includes(message.type)
+                      ? t("threadPreview.sharedContact")
+                      : message.type === 50
+                        ? t("threadPreview.call")
+                        : message.type === 49 && message.appMessageType === 8
+                          ? t("threadPreview.sticker")
+                          : (
+                              {
+                                3: t("threadPreview.image"),
+                                34: t("threadPreview.voiceMessage"),
+                                43: t("threadPreview.video"),
+                                47: t("threadPreview.sticker"),
+                                48: t("threadPreview.location"),
+                                49: t("threadPreview.attachment"),
+                                62: t("threadPreview.video"),
+                              } as Record<number, string>
+                            )[message.type] || t("threadPreview.unsupportedMessage");
   return {
     id: message.id,
     senderId: kind === "system" ? null : message.senderId,
@@ -126,15 +113,9 @@ export function threadPreview(thread: NativeThread): string {
   if (!message) return t("threadPreview.previewUnavailable");
   const hasSummary = isKnownSummaryKind(message.summary);
   const normalized = hasSummary
-    ? formatSummaryPreview(message.summary!, message.direction)
-        .replace(/\s+/g, " ")
-        .trim()
-        .slice(0, 240)
+    ? formatSummaryPreview(message.summary!, message.direction).replace(/\s+/g, " ").trim().slice(0, 240)
     : message.text.replace(/\s+/g, " ").trim();
-  const translated =
-    !hasSummary && Object.hasOwn(PREVIEW_LABELS, normalized)
-      ? PREVIEW_LABELS[normalized]()
-      : normalized;
+  const translated = !hasSummary && Object.hasOwn(PREVIEW_LABELS, normalized) ? PREVIEW_LABELS[normalized]() : normalized;
   const text = emojiText(translated);
   if (message.type === 10000 || message.type === 10002) return text;
   if (message.direction === "outgoing") return t("threadPreview.ownMessage", { text });

@@ -15,7 +15,9 @@ export function bindNativeSecretContext(native: WeChatNativeConfig, config: Reco
 }
 
 export function nativeConfigurationKey(native: WeChatNativeConfig): string {
-  return createHash("sha256").update(JSON.stringify({ native, providers: contexts.get(native)?.config.secrets })).digest("hex");
+  return createHash("sha256")
+    .update(JSON.stringify({ native, providers: contexts.get(native)?.config.secrets }))
+    .digest("hex");
 }
 
 export async function resolveNativeToken(native: WeChatNativeConfig, env: NodeJS.ProcessEnv = process.env): Promise<string> {
@@ -23,8 +25,13 @@ export async function resolveNativeToken(native: WeChatNativeConfig, env: NodeJS
   const context = contexts.get(native);
   let value: string | undefined;
   try {
-    const result = await resolveConfiguredSecretInputString({ config: context?.config ?? {}, env,
-      value: native.token, path: context?.path ?? "native.token", unresolvedReasonStyle: "generic" });
+    const result = await resolveConfiguredSecretInputString({
+      config: context?.config ?? {},
+      env,
+      value: native.token,
+      path: context?.path ?? "native.token",
+      unresolvedReasonStyle: "generic",
+    });
     if (result.unresolvedRefReason) throw new Error("unresolved");
     value = result.value;
   } catch {

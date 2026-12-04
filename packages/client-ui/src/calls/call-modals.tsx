@@ -1,11 +1,4 @@
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type RefObject,
-} from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { isNativeTombstone, type NativeGroupMember } from "@agent-wechat/shared";
 import type { Connection } from "../connection.ts";
@@ -13,16 +6,8 @@ import { HubAvatar } from "../avatars.tsx";
 import { t } from "../i18n.ts";
 import { inventory, readableError } from "../session.ts";
 import { Button, Icon } from "../ui.tsx";
-import {
-  offerKey,
-  type CallController,
-} from "./call-controller.ts";
-import {
-  localVideoFrameLayout,
-  type LocalPreviewSurface,
-  type LocalVideoDimensions,
-  type RemoteVideoFrame,
-} from "./media-backend.ts";
+import { offerKey, type CallController } from "./call-controller.ts";
+import { localVideoFrameLayout, type LocalPreviewSurface, type LocalVideoDimensions, type RemoteVideoFrame } from "./media-backend.ts";
 
 /** Draws a decoded remote video frame onto a canvas while honoring WXCM clockwise rotation. */
 export function drawRotatedFrame(
@@ -59,22 +44,13 @@ export function drawRotatedFrame(
 }
 
 /** Single-in-flight latest-frame JPEG decoder to prevent overlapping Blob/Image pile-ups. */
-function createJpegCanvasRenderer(
-  getCanvas: () => HTMLCanvasElement | null,
-  onFrameSize?: (width: number, height: number) => void,
-) {
+function createJpegCanvasRenderer(getCanvas: () => HTMLCanvasElement | null, onFrameSize?: (width: number, height: number) => void) {
   let disposed = false;
   let decoding = false;
   let generation = 0;
   let pending: { jpegBytes: Uint8Array; rotationDegrees: 0 | 90 | 180 | 270 } | null = null;
 
-  const drawAndReport = (
-    target: HTMLCanvasElement,
-    source: CanvasImageSource,
-    srcWidth: number,
-    srcHeight: number,
-    rotationDegrees: 0 | 90 | 180 | 270,
-  ) => {
+  const drawAndReport = (target: HTMLCanvasElement, source: CanvasImageSource, srcWidth: number, srcHeight: number, rotationDegrees: 0 | 90 | 180 | 270) => {
     drawRotatedFrame(target, source, srcWidth, srcHeight, rotationDegrees);
     if (onFrameSize && srcWidth > 0 && srcHeight > 0) {
       const swapped = rotationDegrees === 90 || rotationDegrees === 270;
@@ -94,9 +70,7 @@ function createJpegCanvasRenderer(
     decoding = true;
     const gen = generation;
     const isStandaloneArrayBuffer =
-      next.jpegBytes.buffer instanceof ArrayBuffer &&
-      next.jpegBytes.byteOffset === 0 &&
-      next.jpegBytes.byteLength === next.jpegBytes.buffer.byteLength;
+      next.jpegBytes.buffer instanceof ArrayBuffer && next.jpegBytes.byteOffset === 0 && next.jpegBytes.byteLength === next.jpegBytes.buffer.byteLength;
     const blobPart: BlobPart = isStandaloneArrayBuffer
       ? (next.jpegBytes as Uint8Array<ArrayBuffer>)
       : (() => {
@@ -232,18 +206,9 @@ export function RemoteVideoCanvas({
       }
       if (frame.bitmap) {
         jpegRenderer.clear();
-        drawRotatedFrame(
-          canvas,
-          frame.bitmap,
-          frame.bitmap.width,
-          frame.bitmap.height,
-          frame.rotationDegrees,
-        );
+        drawRotatedFrame(canvas, frame.bitmap, frame.bitmap.width, frame.bitmap.height, frame.rotationDegrees);
         const swapped = frame.rotationDegrees === 90 || frame.rotationDegrees === 270;
-        reportDims(
-          swapped ? frame.bitmap.height : frame.bitmap.width,
-          swapped ? frame.bitmap.width : frame.bitmap.height,
-        );
+        reportDims(swapped ? frame.bitmap.height : frame.bitmap.width, swapped ? frame.bitmap.width : frame.bitmap.height);
         syncAmbient(canvas);
       } else if (frame.jpegBytes) {
         jpegRenderer.enqueue(frame.jpegBytes, frame.rotationDegrees);
@@ -258,13 +223,7 @@ export function RemoteVideoCanvas({
     };
   }, [controller, trackId, ambientCanvasRef]);
 
-  return (
-    <canvas
-      ref={canvasRef}
-      className={`call-video-canvas ${className}`}
-      aria-label={label}
-    />
-  );
+  return <canvas ref={canvasRef} className={`call-video-canvas ${className}`} aria-label={label} />;
 }
 
 /** Renders local camera video from either a browser MediaStream or desktop JPEG frames. */
@@ -330,24 +289,9 @@ export function LocalVideoSurface({
   }, [subscribeJpeg, stream]);
 
   if (stream) {
-    return (
-      <video
-        ref={videoRef}
-        className={`call-local-video ${className}`}
-        aria-label={label}
-        muted
-        playsInline
-        autoPlay
-      />
-    );
+    return <video ref={videoRef} className={`call-local-video ${className}`} aria-label={label} muted playsInline autoPlay />;
   }
-  return (
-    <canvas
-      ref={canvasRef}
-      className={`call-local-video ${className}`}
-      aria-label={label}
-    />
-  );
+  return <canvas ref={canvasRef} className={`call-local-video ${className}`} aria-label={label} />;
 }
 
 /** Anchored direct-video pre-call preview popover with device & mute/camera controls. */
@@ -411,27 +355,25 @@ export function CallPreviewPopover({
     let cancelled = false;
     let activeSurface: LocalPreviewSurface | null = null;
     setPreviewError(null);
-    void controller
-      .startLocalPreview(callState.selectedDevices.cameraDeviceId)
-      .then(
-        (surface) => {
-          if (cancelled) {
-            surface.stop();
-            return;
-          }
-          activeSurface = surface;
-          previewRef.current = surface;
-          setPreview(surface);
-          void controller.refreshDevices();
-        },
-        () => {
-          if (!cancelled) {
-            previewRef.current = null;
-            setPreview(null);
-            setPreviewError(t("calls.cameraPreviewUnavailable"));
-          }
-        },
-      );
+    void controller.startLocalPreview(callState.selectedDevices.cameraDeviceId).then(
+      (surface) => {
+        if (cancelled) {
+          surface.stop();
+          return;
+        }
+        activeSurface = surface;
+        previewRef.current = surface;
+        setPreview(surface);
+        void controller.refreshDevices();
+      },
+      () => {
+        if (!cancelled) {
+          previewRef.current = null;
+          setPreview(null);
+          setPreviewError(t("calls.cameraPreviewUnavailable"));
+        }
+      },
+    );
     return () => {
       cancelled = true;
       activeSurface?.stop();
@@ -443,12 +385,7 @@ export function CallPreviewPopover({
   const previewLayout = localVideoFrameLayout(previewDims);
 
   return (
-    <div
-      ref={popoverRef}
-      className="call-preview-popover"
-      role="dialog"
-      aria-label={t("calls.videoCallPreviewTitle", { name: peerName })}
-    >
+    <div ref={popoverRef} className="call-preview-popover" role="dialog" aria-label={t("calls.videoCallPreviewTitle", { name: peerName })}>
       <div className="call-preview-head">
         <strong>{t("calls.videoCallPreviewTitle", { name: peerName })}</strong>
         <Button icon="close" label={t("calls.close")} onClick={onClose} />
@@ -469,12 +406,7 @@ export function CallPreviewPopover({
         )}
       </div>
       <div className="call-preview-toggles">
-        <button
-          type="button"
-          className={`call-toggle-pill ${muted ? "is-off" : ""}`}
-          aria-pressed={muted}
-          onClick={() => setMuted((v) => !v)}
-        >
+        <button type="button" className={`call-toggle-pill ${muted ? "is-off" : ""}`} aria-pressed={muted} onClick={() => setMuted((v) => !v)}>
           <Icon name={muted ? "mic-off" : "mic"} />
           {muted ? t("calls.muted") : t("calls.microphoneOn")}
         </button>
@@ -495,9 +427,7 @@ export function CallPreviewPopover({
             <select
               aria-label={t("calls.camera")}
               value={callState.selectedDevices.cameraDeviceId ?? ""}
-              onChange={(e) =>
-                void controller.selectDevices({ cameraDeviceId: e.target.value || undefined })
-              }
+              onChange={(e) => void controller.selectDevices({ cameraDeviceId: e.target.value || undefined })}
             >
               <option value="">{t("calls.systemDefault")}</option>
               {callState.devices.videoInputs.map((d) => (
@@ -514,9 +444,7 @@ export function CallPreviewPopover({
             <select
               aria-label={t("calls.microphone")}
               value={callState.selectedDevices.inputDeviceId ?? ""}
-              onChange={(e) =>
-                void controller.selectDevices({ inputDeviceId: e.target.value || undefined })
-              }
+              onChange={(e) => void controller.selectDevices({ inputDeviceId: e.target.value || undefined })}
             >
               <option value="">{t("calls.systemDefault")}</option>
               {callState.devices.audioInputs.map((d) => (
@@ -533,9 +461,7 @@ export function CallPreviewPopover({
             <select
               aria-label={t("calls.speaker")}
               value={callState.selectedDevices.outputDeviceId ?? ""}
-              onChange={(e) =>
-                void controller.selectDevices({ outputDeviceId: e.target.value || undefined })
-              }
+              onChange={(e) => void controller.selectDevices({ outputDeviceId: e.target.value || undefined })}
             >
               <option value="">{t("calls.systemDefault")}</option>
               {callState.devices.audioOutputs.map((d) => (
@@ -548,11 +474,7 @@ export function CallPreviewPopover({
         )}
       </div>
       <label className="call-skip-preview">
-        <input
-          type="checkbox"
-          checked={callState.skipVideoPreview}
-          onChange={(e) => controller.setSkipVideoPreview(e.target.checked)}
-        />
+        <input type="checkbox" checked={callState.skipVideoPreview} onChange={(e) => controller.setSkipVideoPreview(e.target.checked)} />
         <span>{t("calls.skipPreviewNextTime")}</span>
       </label>
       <div className="call-preview-footer">
@@ -602,12 +524,7 @@ export function GroupCallPickerModal({
   allowVideo: boolean;
   excludeIds?: string[];
   busy?: boolean;
-  onSubmit: (payload: {
-    invitees: string[];
-    callType: "voice" | "video";
-    muted: boolean;
-    cameraEnabled: boolean;
-  }) => void;
+  onSubmit: (payload: { invitees: string[]; callType: "voice" | "video"; muted: boolean; cameraEnabled: boolean }) => void;
   onClose: () => void;
 }) {
   const session = connection.session;
@@ -618,13 +535,9 @@ export function GroupCallPickerModal({
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<string[]>([]);
-  const [callType, setCallType] = useState<"voice" | "video">(
-    initialCallType === "video" && allowVideo ? "video" : "voice",
-  );
+  const [callType, setCallType] = useState<"voice" | "video">(initialCallType === "video" && allowVideo ? "video" : "voice");
   const [muted, setMuted] = useState(false);
-  const [cameraEnabled, setCameraEnabled] = useState(
-    initialCallType === "video" && allowVideo,
-  );
+  const [cameraEnabled, setCameraEnabled] = useState(initialCallType === "video" && allowVideo);
 
   const ownUsername = sessionState.accounts.find((a) => a.id === account)?.ownUsername;
   const excludeKey = excludeIds.join("\0");
@@ -659,14 +572,10 @@ export function GroupCallPickerModal({
     const controller = new AbortController();
     setLoading(true);
     setError("");
-    void inventory((cursor) =>
-      session.client.groupMembers(account, groupId, { limit: 200, cursor }, controller.signal),
-    ).then(
+    void inventory((cursor) => session.client.groupMembers(account, groupId, { limit: 200, cursor }, controller.signal)).then(
       (page) => {
         if (controller.signal.aborted) return;
-        setMembers(
-          page.items.filter((m) => !isNativeTombstone(m)) as NativeGroupMember[],
-        );
+        setMembers(page.items.filter((m) => !isNativeTombstone(m)) as NativeGroupMember[]);
         setLoading(false);
       },
       (err) => {
@@ -679,39 +588,25 @@ export function GroupCallPickerModal({
   }, [session.client, account, groupId]);
 
   const candidates = useMemo(() => {
-    const contactNames = new Map(
-      sessionState.contacts.map((c) => [c.id, c.displayName || c.username || c.id]),
-    );
+    const contactNames = new Map(sessionState.contacts.map((c) => [c.id, c.displayName || c.username || c.id]));
     return members
       .filter((m) => !excluded.has(m.username))
       .map((m) => ({
         id: m.username,
         label: m.displayName || contactNames.get(m.username) || m.username,
       }))
-      .filter((item) =>
-        `${item.label} ${item.id}`.toLowerCase().includes(query.trim().toLowerCase()),
-      );
+      .filter((item) => `${item.label} ${item.id}`.toLowerCase().includes(query.trim().toLowerCase()));
   }, [members, excluded, sessionState.contacts, query]);
 
   const toggle = (id: string) => {
-    setSelected((prev) =>
-      prev.includes(id)
-        ? prev.filter((item) => item !== id)
-        : prev.length >= 100
-          ? prev
-          : [...prev, id],
-    );
+    setSelected((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : prev.length >= 100 ? prev : [...prev, id]));
   };
 
   return createPortal(
     <dialog
       ref={dialogRef}
       className="call-picker-dialog"
-      aria-label={
-        mode === "start"
-          ? t("calls.startGroupCallTitle", { name: groupName })
-          : t("calls.inviteMembersTitle")
-      }
+      aria-label={mode === "start" ? t("calls.startGroupCallTitle", { name: groupName }) : t("calls.inviteMembersTitle")}
       onCancel={(event) => {
         event.preventDefault();
         onClose();
@@ -720,16 +615,9 @@ export function GroupCallPickerModal({
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <section
-        className="modal new-chat call-picker-modal"
-        onClick={(event) => event.stopPropagation()}
-      >
+      <section className="modal new-chat call-picker-modal" onClick={(event) => event.stopPropagation()}>
         <div className="modal-head">
-          <h2>
-            {mode === "start"
-              ? t("calls.startGroupCallTitle", { name: groupName })
-              : t("calls.inviteMembersTitle")}
-          </h2>
+          <h2>{mode === "start" ? t("calls.startGroupCallTitle", { name: groupName }) : t("calls.inviteMembersTitle")}</h2>
           <Button icon="close" label={t("calls.close")} onClick={onClose} />
         </div>
 
@@ -787,12 +675,7 @@ export function GroupCallPickerModal({
               const checked = selected.includes(member.id);
               return (
                 <label className="new-chat-contact" key={member.id}>
-                  <HubAvatar
-                    connection={connection}
-                    account={account}
-                    username={member.id}
-                    name={member.label}
-                  />
+                  <HubAvatar connection={connection} account={account} username={member.id} name={member.label} />
                   <span>{member.label}</span>
                   <input
                     type="checkbox"
@@ -809,12 +692,7 @@ export function GroupCallPickerModal({
 
         {mode === "start" && (
           <div className="call-picker-options">
-            <button
-              type="button"
-              className={`call-toggle-pill ${muted ? "is-off" : ""}`}
-              aria-pressed={muted}
-              onClick={() => setMuted((v) => !v)}
-            >
+            <button type="button" className={`call-toggle-pill ${muted ? "is-off" : ""}`} aria-pressed={muted} onClick={() => setMuted((v) => !v)}>
               <Icon name={muted ? "mic-off" : "mic"} />
               {muted ? t("calls.startMuted") : t("calls.microphoneOn")}
             </button>
@@ -879,11 +757,7 @@ export function CallIncomingToast({
   const activeOffer = offer ?? pending;
   const key = offerKey(activeOffer);
 
-  if (
-    !activeOffer ||
-    key === callState.dismissedOfferKey ||
-    callState.currentCall?.ownedByThisClient
-  ) {
+  if (!activeOffer || key === callState.dismissedOfferKey || callState.currentCall?.ownedByThisClient) {
     return null;
   }
 
@@ -892,32 +766,17 @@ export function CallIncomingToast({
   const isPreparing = !offer;
 
   return (
-    <aside
-      className="call-incoming-toast"
-      role="region"
-      aria-label={t("calls.incomingCallFrom", { name: callerName })}
-    >
+    <aside className="call-incoming-toast" role="region" aria-label={t("calls.incomingCallFrom", { name: callerName })}>
       <div className="call-incoming-top">
         <div className="call-incoming-avatar-wrap">
-          <HubAvatar
-            connection={connection}
-            account={account}
-            username={activeOffer.callerId}
-            name={callerName}
-          />
+          <HubAvatar connection={connection} account={account} username={activeOffer.callerId} name={callerName} />
           <span className="call-incoming-badge" aria-hidden="true">
             <Icon name={isVideo ? "video" : "phone-incoming"} />
           </span>
         </div>
         <div className="call-incoming-copy">
           <strong>{callerName}</strong>
-          <span>
-            {isPreparing
-              ? t("calls.incomingPreparing")
-              : isVideo
-                ? t("calls.incomingVideoCall")
-                : t("calls.incomingVoiceCall")}
-          </span>
+          <span>{isPreparing ? t("calls.incomingPreparing") : isVideo ? t("calls.incomingVideoCall") : t("calls.incomingVoiceCall")}</span>
           {!isPreparing && callState.ringtoneAutoplayBlocked && !callState.ringtoneMuted && (
             <small className="call-incoming-autoplay">{t("calls.ringtoneMutedByBrowser")}</small>
           )}
@@ -926,30 +785,17 @@ export function CallIncomingToast({
           {!isPreparing && (
             <Button
               icon={callState.ringtoneMuted ? "volume-off" : "volume"}
-              label={
-                callState.ringtoneMuted
-                  ? t("calls.unmuteRingtone")
-                  : t("calls.muteRingtone")
-              }
+              label={callState.ringtoneMuted ? t("calls.unmuteRingtone") : t("calls.muteRingtone")}
               onClick={() => controller.setRingtoneMuted(!callState.ringtoneMuted)}
             />
           )}
-          <Button
-            icon="close"
-            label={t("calls.dismissLocally")}
-            onClick={() => controller.dismissOfferLocally()}
-          />
+          <Button icon="close" label={t("calls.dismissLocally")} onClick={() => controller.dismissOfferLocally()} />
         </div>
       </div>
 
       {!isPreparing && (
         <div className="call-incoming-actions">
-          <button
-            type="button"
-            className="call-btn-decline"
-            disabled={callState.actionPending}
-            onClick={() => void controller.rejectOffer()}
-          >
+          <button type="button" className="call-btn-decline" disabled={callState.actionPending} onClick={() => void controller.rejectOffer()}>
             <Icon name="phone-off" />
             {t("calls.decline")}
           </button>

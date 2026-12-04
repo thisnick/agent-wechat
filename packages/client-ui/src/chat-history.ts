@@ -1,10 +1,6 @@
 // Text and choices for forwarded chat histories (Combine and Forward), kept free of React
 // so the tests can check them.
-import type {
-  ChatHistoryItem,
-  ChatHistoryItemKind,
-  MediaAsset,
-} from "@agent-wechat/shared";
+import type { ChatHistoryItem, ChatHistoryItemKind, MediaAsset } from "@agent-wechat/shared";
 import { formatBytes } from "./download-helpers.ts";
 import { formatLocale, t } from "./i18n.ts";
 import { canRetrieve } from "./media-variants.ts";
@@ -50,8 +46,7 @@ export function itemKindName(kind: ChatHistoryItemKind): string {
   }
 }
 
-const clean = (value: string | undefined) =>
-  value?.replace(/\s+/g, " ").trim() || undefined;
+const clean = (value: string | undefined) => value?.replace(/\s+/g, " ").trim() || undefined;
 
 /**
  * One line for an item: a text item's text, otherwise its kind in brackets and, where it
@@ -59,19 +54,22 @@ const clean = (value: string | undefined) =>
  * their kind, as their titles are file names nobody chose.
  */
 export function itemSummary(item: ChatHistoryItem): string {
-  if (item.kind === "text")
-    return clean(item.text) ?? clean(item.title) ?? "";
+  if (item.kind === "text") return clean(item.text) ?? clean(item.title) ?? "";
   const label = t("chatHistory.bracketed", { kind: itemKindName(item.kind) });
-  const detail = ["image", "video", "voice", "sticker"].includes(item.kind)
-    ? undefined
-    : clean(item.title) ?? clean(item.text);
+  const detail = ["image", "video", "voice", "sticker"].includes(item.kind) ? undefined : (clean(item.title) ?? clean(item.text));
   return detail ? t("chatHistory.labelled", { label, detail }) : label;
 }
 
 /** Up to two initials of a sender's saved name, such as `MC` for `Mei Chen`. */
 export function senderInitials(name: string | undefined): string {
   const words = clean(name)?.split(/[ _-]+/) ?? [];
-  return words.map((word) => [...word][0] ?? "").join("").slice(0, 2).toUpperCase() || "?";
+  return (
+    words
+      .map((word) => [...word][0] ?? "")
+      .join("")
+      .slice(0, 2)
+      .toUpperCase() || "?"
+  );
 }
 
 /** A card line: `Sender: summary`, or the summary alone when the sender is unknown. */
@@ -89,7 +87,10 @@ const dayKey = (date: Date) => date.toLocaleDateString(formatLocale());
 
 /** Whether the items were sent on more than one day, so each needs its date. */
 export function spansDays(items: ChatHistoryItem[]): boolean {
-  const days = items.map(sentDate).filter((d): d is Date => !!d).map(dayKey);
+  const days = items
+    .map(sentDate)
+    .filter((d): d is Date => !!d)
+    .map(dayKey);
   return new Set(days).size > 1;
 }
 
@@ -136,26 +137,18 @@ export function itemSize(item: ChatHistoryItem): string | null {
   return Number.isFinite(bytes) && bytes > 0 ? formatBytes(bytes) : null;
 }
 
-const usable = (asset: MediaAsset) =>
-  asset.state === "available" || (asset.state === "pending" && canRetrieve(asset));
+const usable = (asset: MediaAsset) => asset.state === "available" || (asset.state === "pending" && canRetrieve(asset));
 
 /**
  * The copy to show in the list: the thumbnail, or an image's full copy when there is no
  * thumbnail or it can't be had. When neither can, the thumbnail, so its state is what the row
  * says. A video's list row never fetches the video itself, only its thumbnail.
  */
-export function itemPreviewAsset(
-  assets: MediaAsset[],
-  kind: ChatHistoryItemKind,
-): MediaAsset | undefined {
+export function itemPreviewAsset(assets: MediaAsset[], kind: ChatHistoryItemKind): MediaAsset | undefined {
   const thumbnail = assets.find((asset) => asset.variant === "thumbnail");
   if (kind === "video") return thumbnail;
   const full = itemFullAsset(assets);
-  return (
-    [thumbnail, full].find((asset) => asset && usable(asset)) ??
-    thumbnail ??
-    full
-  );
+  return [thumbnail, full].find((asset) => asset && usable(asset)) ?? thumbnail ?? full;
 }
 
 /** The item's full copy: an image's original, a video or a file. */
@@ -167,10 +160,7 @@ export function itemFullAsset(assets: MediaAsset[]): MediaAsset | undefined {
  * What a copy that can't be shown says: still loading, never offered, expired, failed or
  * not supported. Null for a copy that is available or can still be fetched.
  */
-export function itemMediaProblem(
-  asset: MediaAsset | undefined,
-  loaded: boolean,
-): string | null {
+export function itemMediaProblem(asset: MediaAsset | undefined, loaded: boolean): string | null {
   if (!loaded) return null;
   if (!asset) return t("chatHistory.mediaNotOffered");
   switch (asset.state) {

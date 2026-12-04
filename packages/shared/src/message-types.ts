@@ -40,9 +40,7 @@ export function isSystemMessageType(type: number): boolean {
  * Includes text, media, voice notes, contact cards (personal, OA, WeCom, support),
  * locations, links, quotes and stickers; excludes recalled and system rows.
  */
-export function isDownloadableMessage(
-  message: Pick<NativeMessage, "type" | "recall">,
-): boolean {
+export function isDownloadableMessage(message: Pick<NativeMessage, "type" | "recall">): boolean {
   if (message.recall) return false;
   return !isSystemMessageType(message.type);
 }

@@ -242,17 +242,13 @@ test("useHubAvatar shares one IntersectionObserver with 160px preload margin and
 
   // Zero intersectionRatio does not pin.
   await act(async () => {
-    shared.emit([
-      { target: refs.get("alice"), isIntersecting: true, intersectionRatio: 0 },
-    ]);
+    shared.emit([{ target: refs.get("alice"), isIntersecting: true, intersectionRatio: 0 }]);
   });
   assert.equal(cache.shows.length, 0);
 
   // Positive intersectionRatio pins only the matching avatar and does not double-ensure.
   await act(async () => {
-    shared.emit([
-      { target: refs.get("alice"), isIntersecting: true, intersectionRatio: 0.5 },
-    ]);
+    shared.emit([{ target: refs.get("alice"), isIntersecting: true, intersectionRatio: 0.5 }]);
   });
   assert.equal(cache.shows.length, 1);
   assert.equal(cache.shows[0].username, "alice");
@@ -338,9 +334,7 @@ test("useHubAvatar keeps visible pin across opening and retries ensure when open
   assert.equal(cache.shows.length, 1);
   assert.equal(cache.shows[0].active, true);
   assert.equal(cache.releases.length, 0);
-  assert.deepEqual(cache.ensures, [
-    { account: "acct", username: "mei", visibleOnly: true },
-  ]);
+  assert.deepEqual(cache.ensures, [{ account: "acct", username: "mei", visibleOnly: true }]);
 
   // Clearing username unpins and unobserves the element.
   await act(async () => {
@@ -376,11 +370,7 @@ test("useHubAvatar triggers real AvatarCache refresh once opening ends", async (
 
   let node = null;
   function Probe() {
-    const { element, url } = useHubAvatar(
-      { avatars: realCache, session },
-      "acct",
-      "daniel",
-    );
+    const { element, url } = useHubAvatar({ avatars: realCache, session }, "acct", "daniel");
     return createElement("span", {
       ref: (el) => {
         element.current = el;

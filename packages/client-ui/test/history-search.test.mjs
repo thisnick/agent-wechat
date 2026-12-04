@@ -19,10 +19,7 @@ test("history search uses the conversation and opaque continuation with the same
         calls.push({ account, thread, ...options });
         return options.cursor
           ? page([{ id: "older", body: "needle in older history" }])
-          : page(
-              [{ id: "newer", body: "needle in recent history" }],
-              "opaque-page",
-            );
+          : page([{ id: "newer", body: "needle in recent history" }], "opaque-page");
       },
     },
     "personal",
@@ -50,8 +47,7 @@ test("late search pages cannot replace a newer query or a closed conversation", 
   const late = deferred();
   const search = new HistorySearch(
     {
-      messages: async (_a, _t, options) =>
-        options.query === "old" ? late.promise : page([{ id: "current" }]),
+      messages: async (_a, _t, options) => (options.query === "old" ? late.promise : page([{ id: "current" }])),
     },
     "a",
     "peer",
@@ -64,11 +60,7 @@ test("late search pages cannot replace a newer query or a closed conversation", 
   assert.deepEqual(search.snapshot().items, [{ id: "current" }]);
 
   const afterClose = deferred();
-  const closed = new HistorySearch(
-    { messages: () => afterClose.promise },
-    "b",
-    "peer",
-  );
+  const closed = new HistorySearch({ messages: () => afterClose.promise }, "b", "peer");
   const request = closed.search("private to b");
   let updates = 0;
   closed.subscribe(() => updates++);

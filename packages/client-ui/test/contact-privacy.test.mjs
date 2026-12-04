@@ -15,13 +15,7 @@ const privacy = { chatsOnly: true, hideMyPosts: true, hideTheirPosts: false };
 test("the card adapter keeps privacy with the send and acceptance, and versions existing-friend changes", async () => {
   const calls = [];
   const client = Object.fromEntries(
-    [
-      "updateContact",
-      "sendContactRequest",
-      "acceptContactRequest",
-      "deleteContactRequest",
-      "removeContact",
-    ].map((name) => [
+    ["updateContact", "sendContactRequest", "acceptContactRequest", "deleteContactRequest", "removeContact"].map((name) => [
       name,
       async (...args) => {
         calls.push([name, ...args]);
@@ -61,33 +55,10 @@ test("the card adapter keeps privacy with the send and acceptance, and versions 
     version: "request-v2",
   });
   assert.deepEqual(calls, [
-    [
-      "sendContactRequest",
-      "account",
-      { recipientRef: "discovery", message: "Hello", privacy },
-      "send-key",
-    ],
-    [
-      "acceptContactRequest",
-      "account",
-      "request",
-      { expectedVersion: "request-v1", privacy },
-      "accept-key",
-    ],
-    [
-      "updateContact",
-      "account",
-      "peer",
-      { privacy, expectedVersion: "privacy-v1" },
-      "privacy-key",
-    ],
-    [
-      "updateContact",
-      "account",
-      "peer",
-      { remark: null, expectedVersion: "privacy-v1" },
-      "remark-key",
-    ],
+    ["sendContactRequest", "account", { recipientRef: "discovery", message: "Hello", privacy }, "send-key"],
+    ["acceptContactRequest", "account", "request", { expectedVersion: "request-v1", privacy }, "accept-key"],
+    ["updateContact", "account", "peer", { privacy, expectedVersion: "privacy-v1" }, "privacy-key"],
+    ["updateContact", "account", "peer", { remark: null, expectedVersion: "privacy-v1" }, "remark-key"],
     ["deleteContactRequest", "account", "request", "request-v2", "delete-key"],
   ]);
 });
@@ -101,10 +72,7 @@ test("older uncertain receipts retain the original key and omit newly introduced
   const restored = restoreContactChange(send, {});
   assert.deepEqual(restored, send);
   assert.equal("privacy" in restored.input, false);
-  const accepted = restoreContactChange(
-    { action: "accept", key: "original-accept" },
-    { requestId: "original-request", version: "original-version" },
-  );
+  const accepted = restoreContactChange({ action: "accept", key: "original-accept" }, { requestId: "original-request", version: "original-version" });
   assert.deepEqual(accepted, {
     action: "accept",
     key: "original-accept",
@@ -124,10 +92,7 @@ test("older uncertain receipts retain the original key and omit newly introduced
 
 test("hidden Moments choices still count as privacy changes while Chats Only is selected", () => {
   assert.equal(sameContactPrivacy(privacy, { ...privacy }), true);
-  assert.equal(
-    sameContactPrivacy(privacy, { ...privacy, hideTheirPosts: true }),
-    false,
-  );
+  assert.equal(sameContactPrivacy(privacy, { ...privacy, hideTheirPosts: true }), false);
 });
 
 test("canonical privacy readback retries only pending GETs before returning the fresh version", async () => {
@@ -241,15 +206,15 @@ test("pending privacy readback has both a deadline and a finite GET budget", asy
   assert.equal(reads, 8);
 });
 
-
-const pointContact = version => ({ id: "peer", privacy, privacyVersion: version });
+const pointContact = (version) => ({ id: "peer", privacy, privacyVersion: version });
 
 /** One point read through the query cache, as a card's query runs it. */
-const load = (cache, account, id) => cache.client.fetchQuery({
-  queryKey: contactKey(account, id),
-  queryFn: ({ signal }) => cache.read(account, id, signal),
-  staleTime: 0,
-});
+const load = (cache, account, id) =>
+  cache.client.fetchQuery({
+    queryKey: contactKey(account, id),
+    queryFn: ({ signal }) => cache.read(account, id, signal),
+    staleTime: 0,
+  });
 
 test("an invalidated inventory cannot overwrite privacy after a contact update or account switch", async () => {
   const cache = new ContactQueries({ contact: async () => pointContact("current") });
@@ -267,9 +232,10 @@ test("an invalidated inventory cannot overwrite privacy after a contact update o
 
 test("the live inventory warms a closed contact, and a newer inventory clears unavailable settings", async () => {
   const cache = new ContactQueries({
-    contact: (_account, _id, signal) => new Promise((_, reject) => {
-      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-    }),
+    contact: (_account, _id, signal) =>
+      new Promise((_, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      }),
   });
   cache.reset("one");
   const dialog = new AbortController();
@@ -319,7 +285,12 @@ test("missing contact privacy reads as none and pending privacy is retried", asy
 
 test("a forbidden read denies the account's contact reads until it is reset", async () => {
   let calls = 0;
-  const cache = new ContactQueries({ contact: async () => { calls++; throw new NativeApiError(403, "forbidden"); } });
+  const cache = new ContactQueries({
+    contact: async () => {
+      calls++;
+      throw new NativeApiError(403, "forbidden");
+    },
+  });
   cache.reset("one");
   let notified = 0;
   cache.subscribe(() => notified++);
@@ -333,52 +304,57 @@ test("a forbidden read denies the account's contact reads until it is reset", as
 });
 
 for (const sameSession of [true, false]) {
-  test(sameSession ? "an open card's read restarts after a contact catalog refresh and keeps the snapshot"
-    : "an open card's read stops after a session change even if the account ID is reused", async () => {
-    let notifyStarted;
-    const started = new Promise(resolve => { notifyStarted = resolve; });
-    let calls = 0;
-    const cache = new ContactQueries({
-      contact: async (_account, _id, signal) => {
-        if (++calls !== 2) return pointContact(calls === 1 ? "first" : "fresh");
-        return new Promise((_, reject) => {
-          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-          notifyStarted();
-        });
-      },
-    });
-    cache.reset("one");
-    // An open card observes the query, so invalidation refetches it in the background.
-    const observer = new QueryObserver(cache.client, {
-      queryKey: contactKey("one", "peer"),
-      queryFn: ({ signal }) => cache.read("one", "peer", signal),
-    });
-    const seen = [];
-    const unsubscribe = observer.subscribe((result) => seen.push(result.data?.version));
-    try {
-      await load(cache, "one", "peer");
-      seen.length = 0;
-      cache.invalidate("one", "peer");
-      await started;
-      assert.equal(cache.get("one", "peer").version, "first", "the old snapshot stays while it reloads");
-      if (sameSession) {
-        cache.invalidateAccount("one");
-        // The account invalidation cancels the hanging read and starts a fresh one.
-        for (let i = 0; i < 100 && cache.get("one", "peer").version !== "fresh"; i++)
-          await new Promise((resolve) => setTimeout(resolve, 5));
-        assert.equal(cache.get("one", "peer").version, "fresh");
-        assert.equal(calls, 3);
-        assert.ok(!seen.includes(undefined), "the card never loses its snapshot");
-      } else {
-        cache.reset("one");
-        await new Promise((resolve) => setTimeout(resolve, 10));
-        assert.equal(cache.get("one", "peer"), undefined);
-        assert.equal(calls, 2);
+  test(
+    sameSession
+      ? "an open card's read restarts after a contact catalog refresh and keeps the snapshot"
+      : "an open card's read stops after a session change even if the account ID is reused",
+    async () => {
+      let notifyStarted;
+      const started = new Promise((resolve) => {
+        notifyStarted = resolve;
+      });
+      let calls = 0;
+      const cache = new ContactQueries({
+        contact: async (_account, _id, signal) => {
+          if (++calls !== 2) return pointContact(calls === 1 ? "first" : "fresh");
+          return new Promise((_, reject) => {
+            signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+            notifyStarted();
+          });
+        },
+      });
+      cache.reset("one");
+      // An open card observes the query, so invalidation refetches it in the background.
+      const observer = new QueryObserver(cache.client, {
+        queryKey: contactKey("one", "peer"),
+        queryFn: ({ signal }) => cache.read("one", "peer", signal),
+      });
+      const seen = [];
+      const unsubscribe = observer.subscribe((result) => seen.push(result.data?.version));
+      try {
+        await load(cache, "one", "peer");
+        seen.length = 0;
+        cache.invalidate("one", "peer");
+        await started;
+        assert.equal(cache.get("one", "peer").version, "first", "the old snapshot stays while it reloads");
+        if (sameSession) {
+          cache.invalidateAccount("one");
+          // The account invalidation cancels the hanging read and starts a fresh one.
+          for (let i = 0; i < 100 && cache.get("one", "peer").version !== "fresh"; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+          assert.equal(cache.get("one", "peer").version, "fresh");
+          assert.equal(calls, 3);
+          assert.ok(!seen.includes(undefined), "the card never loses its snapshot");
+        } else {
+          cache.reset("one");
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          assert.equal(cache.get("one", "peer"), undefined);
+          assert.equal(calls, 2);
+        }
+      } finally {
+        unsubscribe();
       }
-    } finally {
-      unsubscribe();
-    }
-  });
+    },
+  );
 }
 
 test("contactSearchTransition opens request review for actionable or existing-contact requests and preserves requestUnavailable errors", () => {
@@ -388,26 +364,11 @@ test("contactSearchTransition opens request review for actionable or existing-co
   const discoveryWithStale = { displayName: "Alex", recipientRef: "ref-1", request: stale };
   const discoveryPlain = { displayName: "Alex", recipientRef: "ref-2", request: null };
 
-  assert.deepEqual(
-    contactSearchTransition({ displayName: "Alex", recipientRef: "ref-0", request: actionable }),
-    { request: actionable },
-  );
-  assert.deepEqual(
-    contactSearchTransition({ displayName: "Alex", recipientRef: null, request: actionable }),
-    { request: actionable },
-  );
-  assert.deepEqual(
-    contactSearchTransition({ displayName: "Alex", recipientRef: null, request: alreadyContact }),
-    { request: alreadyContact },
-  );
+  assert.deepEqual(contactSearchTransition({ displayName: "Alex", recipientRef: "ref-0", request: actionable }), { request: actionable });
+  assert.deepEqual(contactSearchTransition({ displayName: "Alex", recipientRef: null, request: actionable }), { request: actionable });
+  assert.deepEqual(contactSearchTransition({ displayName: "Alex", recipientRef: null, request: alreadyContact }), { request: alreadyContact });
   assert.deepEqual(contactSearchTransition(discoveryWithStale), { discovery: discoveryWithStale });
-  assert.equal(
-    contactSearchTransition({ displayName: "Alex", recipientRef: null, request: stale }),
-    null,
-  );
+  assert.equal(contactSearchTransition({ displayName: "Alex", recipientRef: null, request: stale }), null);
   assert.deepEqual(contactSearchTransition(discoveryPlain), { discovery: discoveryPlain });
-  assert.equal(
-    contactSearchTransition({ displayName: "Alex", recipientRef: null, request: null }),
-    null,
-  );
+  assert.equal(contactSearchTransition({ displayName: "Alex", recipientRef: null, request: null }), null);
 });

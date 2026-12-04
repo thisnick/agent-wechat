@@ -10,14 +10,10 @@ export function bundleType(bytes, type) {
   }[type];
   if (!replacement) throw new Error("Unsupported desktop bundle type");
   const offset = bytes.indexOf(marker);
-  if (offset < 0 || bytes.indexOf(marker, offset + 1) >= 0)
-    throw new Error("Expected one unsigned Tauri bundle marker");
+  if (offset < 0 || bytes.indexOf(marker, offset + 1) >= 0) throw new Error("Expected one unsigned Tauri bundle marker");
   const output = Buffer.from(bytes);
   output.write(replacement, offset, "ascii");
   return output;
 }
 if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename)
-  await writeFile(
-    process.argv[2],
-    bundleType(await readFile(process.argv[2]), process.argv[3])
-  );
+  await writeFile(process.argv[2], bundleType(await readFile(process.argv[2]), process.argv[3]));

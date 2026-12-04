@@ -26,12 +26,7 @@ function sortBucket(label: string): number {
  * using pinyin collation for Chinese and case-insensitive order for Latin,
  * with deterministic tie-breaking on exact label and code-unit ID.
  */
-export function compareContactLabels(
-  leftLabel: string,
-  rightLabel: string,
-  leftId: string,
-  rightId: string,
-): number {
+export function compareContactLabels(leftLabel: string, rightLabel: string, leftId: string, rightId: string): number {
   const left = leftLabel.trim();
   const right = rightLabel.trim();
   const bucketDiff = sortBucket(left) - sortBucket(right);
@@ -62,10 +57,7 @@ export interface MergeableRequest {
  * saved contacts in their backend-sorted positions and never dropping a peer
  * whose request status drifted from its cached contact hit.
  */
-export function mergeOmniHits<
-  TRequest extends MergeableRequest,
-  THit extends MergeableHit<TRequest>,
->(
+export function mergeOmniHits<TRequest extends MergeableRequest, THit extends MergeableHit<TRequest>>(
   hits: THit[],
   visibleRequests: TRequest[],
   toRequestHit: (request: TRequest) => THit,

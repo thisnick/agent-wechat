@@ -42,13 +42,10 @@ export async function startUiServer({ cachePrefix = ".vite-scenes" } = {}) {
         if (url.startsWith("/v1/")) {
           if (!current) return json(res, 503, {});
           const target = new URL(current.hub.endpoint);
-          const upstream = http.request(
-            { host: target.hostname, port: target.port, method: req.method, path: url, headers: req.headers },
-            (response) => {
-              res.writeHead(response.statusCode ?? 502, response.headers);
-              response.pipe(res);
-            },
-          );
+          const upstream = http.request({ host: target.hostname, port: target.port, method: req.method, path: url, headers: req.headers }, (response) => {
+            res.writeHead(response.statusCode ?? 502, response.headers);
+            response.pipe(res);
+          });
           upstream.on("error", () => {
             if (!res.headersSent) json(res, 502, {});
             else res.destroy();
@@ -60,8 +57,7 @@ export async function startUiServer({ cachePrefix = ".vite-scenes" } = {}) {
         if (!url.startsWith("/__dev/")) return next();
         if (!current) return json(res, 503, {});
         const path = url.split("?")[0];
-        if (path === "/__dev/session" && req.method === "GET")
-          return json(res, 200, { endpoint: origin, token: current.hub.token, simulator: true });
+        if (path === "/__dev/session" && req.method === "GET") return json(res, 200, { endpoint: origin, token: current.hub.token, simulator: true });
         if (path === "/__dev/connections") return json(res, 200, []);
         if (path === "/__dev/state" && req.method === "GET") {
           try {

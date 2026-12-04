@@ -12,7 +12,8 @@ import { NativeWeChatClient } from "../../packages/shared/src/native-client.ts";
 import { assertSameUnavailableMedia } from "./media-assertions.mjs";
 
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-const binary = process.env.WX_DEV_BINARY ?? join(repository, "packages/native-client-rust/target/debug", process.platform === "win32" ? "wx-dev.exe" : "wx-dev");
+const binary =
+  process.env.WX_DEV_BINARY ?? join(repository, "packages/native-client-rust/target/debug", process.platform === "win32" ? "wx-dev.exe" : "wx-dev");
 const cliBinary = process.env.WX_BINARY ?? join(dirname(binary), process.platform === "win32" ? "wx.exe" : "wx");
 const execute = promisify(execFile);
 const temporary = await mkdtemp(join(tmpdir(), "agent-wechat-simulator-"));
@@ -29,9 +30,13 @@ async function waitFor(label, condition, timeout = 20000) {
   const deadline = Date.now() + timeout;
   let lastError;
   while (Date.now() < deadline) {
-    try { const value = await condition(); if (value) return value; }
-    catch (error) { lastError = error; }
-    await new Promise(resolve => setTimeout(resolve, 50));
+    try {
+      const value = await condition();
+      if (value) return value;
+    } catch (error) {
+      lastError = error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
   }
   throw new Error(`Timed out: ${label}`, { cause: lastError });
 }
@@ -40,17 +45,29 @@ async function start(command, args = [], directory = data) {
   processes.add(child);
   child.once("exit", () => processes.delete(child));
   let diagnostics = "";
-  child.stderr.on("data", chunk => { diagnostics = (diagnostics + chunk).slice(-4000); });
+  child.stderr.on("data", (chunk) => {
+    diagnostics = (diagnostics + chunk).slice(-4000);
+  });
   const ready = await new Promise((resolve, reject) => {
     let output = "";
     const timer = setTimeout(() => reject(new Error(`Startup timeout: ${command}`)), 30000);
-    child.once("error", error => { clearTimeout(timer); reject(error); });
-    child.once("exit", code => { clearTimeout(timer); reject(new Error(`${command} exited ${code}: ${diagnostics}`)); });
-    child.stdout.on("data", chunk => {
+    child.once("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.once("exit", (code) => {
+      clearTimeout(timer);
+      reject(new Error(`${command} exited ${code}: ${diagnostics}`));
+    });
+    child.stdout.on("data", (chunk) => {
       output += chunk;
       if (output.includes("\n")) {
         clearTimeout(timer);
-        try { resolve(JSON.parse(output.slice(0, output.indexOf("\n")))); } catch (error) { reject(error); }
+        try {
+          resolve(JSON.parse(output.slice(0, output.indexOf("\n"))));
+        } catch (error) {
+          reject(error);
+        }
       }
     });
   });
@@ -59,8 +76,10 @@ async function start(command, args = [], directory = data) {
 }
 async function control(input) {
   const response = await fetch(`http://${remote.ready.upstream}/control`, {
-    method: "POST", headers: { Authorization: `Bearer ${controlToken}`, "Content-Type": "application/json" },
-    body: JSON.stringify(input), signal: AbortSignal.timeout(5000),
+    method: "POST",
+    headers: { Authorization: `Bearer ${controlToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+    signal: AbortSignal.timeout(5000),
   });
   assert.equal(response.status, 200, `Control ${input.op}: ${await response.clone().text()}`);
   return response.json();
@@ -111,15 +130,19 @@ async function login(account, scanned = false) {
   const approvedAt = Date.now();
   // Completing sign-in derives the profile keys, which is slow in CI's debug builds on
   // Windows; the wait returns as soon as the operation succeeds.
-  await waitFor(`${account} signed in`, async () => {
-    const current = await a.operation(account, operation.id);
-    if (["failed", "expired", "rejected"].includes(current.state)) throw new Error(JSON.stringify(current));
-    if (current.state === "succeeded") console.error(`${account} signed in after ${((Date.now() - approvedAt) / 1000).toFixed(1)}s`);
-    return current.state === "succeeded";
-  }, 60000);
+  await waitFor(
+    `${account} signed in`,
+    async () => {
+      const current = await a.operation(account, operation.id);
+      if (["failed", "expired", "rejected"].includes(current.state)) throw new Error(JSON.stringify(current));
+      if (current.state === "succeeded") console.error(`${account} signed in after ${((Date.now() - approvedAt) / 1000).toFixed(1)}s`);
+      return current.state === "succeeded";
+    },
+    60000,
+  );
   await waitFor(`${account} push connected`, async () => (await a.account(account)).incomingTransport === "simulator_push");
   await waitFor(`${account} baseline`, async () => (await a.messages(account, "sim_mei")).items.length === 1);
-  assert.ok((await a.contacts(account)).items.some(contact => contact.id === "sim_mei"));
+  assert.ok((await a.contacts(account)).items.some((contact) => contact.id === "sim_mei"));
   for (const path of ["threads", "threads/sim_mei/messages"]) {
     const response = await fetch(`${hub.ready.endpoint}/v1/accounts/${account}/${path}`, {
       headers: { Authorization: `Bearer ${(await readFile(hub.ready.tokenFile, "utf8")).trim()}` },
@@ -139,22 +162,33 @@ function subscribe(client, account, cursor = "0") {
   const events = [];
   const subscription = { controller, events, error: null, done: null };
   subscription.done = (async () => {
-    try { for await (const event of client.watch(account, cursor, controller.signal)) events.push(event); }
-    catch (error) { if (!controller.signal.aborted) subscription.error = error; }
+    try {
+      for await (const event of client.watch(account, cursor, controller.signal)) events.push(event);
+    } catch (error) {
+      if (!controller.signal.aborted) subscription.error = error;
+    }
   })();
   subscriptions.push(subscription);
   return subscription;
 }
-async function unsubscribe(subscription) { subscription.controller.abort(); await subscription.done; }
+async function unsubscribe(subscription) {
+  subscription.controller.abort();
+  await subscription.done;
+}
 async function committed(subscription, direction, after = "0") {
   return waitFor(`${direction} SSE message`, () => {
     if (subscription.error) throw subscription.error;
-    return subscription.events.find(event => event.kind === "message.committed" && event.data.direction === direction && BigInt(event.cursor) > BigInt(after));
+    return subscription.events.find(
+      (event) => event.kind === "message.committed" && event.data.direction === direction && BigInt(event.cursor) > BigInt(after),
+    );
   });
 }
 async function stopHub() {
   const status = await a.status();
-  await a.request("v1/daemon/shutdown", { method: "POST", body: JSON.stringify({ pid: status.pid, serverId: status.serverId, ownershipGeneration: status.ownershipGeneration }) });
+  await a.request("v1/daemon/shutdown", {
+    method: "POST",
+    body: JSON.stringify({ pid: status.pid, serverId: status.serverId, ownershipGeneration: status.ownershipGeneration }),
+  });
   await waitFor("hub shutdown", () => hub.child.exitCode !== null || hub.child.signalCode !== null);
 }
 async function finishOperation(label, operation) {
@@ -165,9 +199,17 @@ async function finishOperation(label, operation) {
   });
 }
 async function pinJourney(streams) {
-  const created = await finishOperation("create pin regression group", await a.createGroup("personal", {
-    members: ["sim_mei", "sim_daniel"], name: "Simulator pin regression",
-  }, "pin-regression-create"));
+  const created = await finishOperation(
+    "create pin regression group",
+    await a.createGroup(
+      "personal",
+      {
+        members: ["sim_mei", "sim_daniel"],
+        name: "Simulator pin regression",
+      },
+      "pin-regression-create",
+    ),
+  );
   const room = created.result.groupId;
   assert.equal((await a.group("personal", room)).canMentionAll, true);
   await finishOperation("refresh owner and administrator metadata", await a.refreshGroupMembers("personal", room));
@@ -175,10 +217,15 @@ async function pinJourney(streams) {
   assert.deepEqual(groupInfo.administratorIds, []);
   assert.equal(groupInfo.canMentionAll, true);
   assert.equal((await cli("groups", "get", room)).canMentionAll, true);
-  assert.deepEqual((await cli("groups", "members", "list", room, "--search", "MEI chen")).items.map(member => member.id), ["sim_mei"]);
+  assert.deepEqual(
+    (await cli("groups", "members", "list", room, "--search", "MEI chen")).items.map((member) => member.id),
+    ["sim_mei"],
+  );
   assert.deepEqual((await cli("groups", "members", "list", room, "--search", "nobody-matches")).items, []);
   await waitFor("pin regression group thread", async () => (await b.thread("personal", room)).pinned === false);
-  await waitFor("both clients see created group", () => streams.every(stream => stream.events.some(event => event.kind === "message.committed" && event.data.threadId === room)));
+  await waitFor("both clients see created group", () =>
+    streams.every((stream) => stream.events.some((event) => event.kind === "message.committed" && event.data.threadId === room)),
+  );
   for (const threadId of ["sim_mei", room]) {
     const key = `pin-cli-${threadId}`;
     await finishOperation("mute before pin", await a.setThreadMuted("personal", threadId, true, `pin-mute-${threadId}`));
@@ -189,8 +236,12 @@ async function pinJourney(streams) {
     let thread = await b.thread("personal", threadId);
     assert.equal(thread.pinned, true);
     assert.equal(thread.muted, true);
-    assert.equal((await b.threads("personal")).items.find(item => item.id === threadId).pinned, true);
-    await waitFor("both clients see committed pin event", () => streams.every(stream => stream.events.some(event => event.kind === "thread.updated" && event.data.threadId === threadId && event.data.operationId === pinned.id)));
+    assert.equal((await b.threads("personal")).items.find((item) => item.id === threadId).pinned, true);
+    await waitFor("both clients see committed pin event", () =>
+      streams.every((stream) =>
+        stream.events.some((event) => event.kind === "thread.updated" && event.data.threadId === threadId && event.data.operationId === pinned.id),
+      ),
+    );
 
     // A separate full-contact notification write must keep the saved pin bit.
     await finishOperation("unmute pinned thread", await a.setThreadMuted("personal", threadId, false, `pin-unmute-${threadId}`));
@@ -213,15 +264,20 @@ async function pinJourney(streams) {
     await finishOperation("refresh after original pin receipt replay", await a.refreshContact("personal", threadId));
     assert.equal((await b.thread("personal", threadId)).pinned, false);
   }
-  await assert.rejects(a.setThreadPinned("personal", "filehelper", true, "pin-unsupported-filehelper"), error => error.status === 409 && ["ordinary_contact_required", "ordinary_thread_required"].includes(error.code));
+  await assert.rejects(
+    a.setThreadPinned("personal", "filehelper", true, "pin-unsupported-filehelper"),
+    (error) => error.status === 409 && ["ordinary_contact_required", "ordinary_thread_required"].includes(error.code),
+  );
   await finishOperation("leave pin regression group", await a.leaveGroup("personal", room, "pin-regression-leave"));
   assert.equal((await b.group("personal", room)).canMentionAll, false);
-  await assert.rejects(a.sendText("personal", room, "Synthetic rejected mention", "all-after-leave", {
-    mentions: { all: true },
-  }), error => error.status === 403 && error.code === "mention_all_forbidden");
-  await assert.rejects(a.sendByKey("personal", "all-after-leave"), error => error.status === 404);
+  await assert.rejects(
+    a.sendText("personal", room, "Synthetic rejected mention", "all-after-leave", {
+      mentions: { all: true },
+    }),
+    (error) => error.status === 403 && error.code === "mention_all_forbidden",
+  );
+  await assert.rejects(a.sendByKey("personal", "all-after-leave"), (error) => error.status === 404);
 }
-
 
 // This journey owns a separate synthetic account so send counts and lost-ACK
 // faults cannot affect the existing personal/work account acceptance checks.
@@ -236,18 +292,41 @@ async function quoteMentionJourney() {
   });
   const room = created.result.groupId;
   assert.equal((await a.group(account, room)).canMentionAll, true);
-  const settle = async (intent, state = "accepted") => waitFor(`quoted mention send ${state}`, async () => {
-    const current = await a.send(account, intent.id);
-    if (["failed", "cancelled"].includes(current.state)) throw new Error(JSON.stringify(current));
-    // Acceptance precedes the local projection receipt used by message reads.
-    return current.state === state && (state !== "accepted" || current.localMessageId) && current;
-  });
+  const settle = async (intent, state = "accepted") =>
+    waitFor(`quoted mention send ${state}`, async () => {
+      const current = await a.send(account, intent.id);
+      if (["failed", "cancelled"].includes(current.state)) throw new Error(JSON.stringify(current));
+      // Acceptance precedes the local projection receipt used by message reads.
+      return current.state === state && (state !== "accepted" || current.localMessageId) && current;
+    });
   const source = await settle(await a.sendText(account, room, "Original synthetic quote target", "quote-mentions-source"));
   const original = await a.message(account, source.localMessageId);
   const quote = { messageId: original.id, serverId: original.serverId };
-  const cliSend = (text, key, mentions, reference = quote, threadId = room, allowNeedsReview = false) => runCli(["--server", hub.ready.endpoint, "--token-file", hub.ready.tokenFile, "--account", account,
-    "messages", "send", threadId, "--text", text, "--quote-message-id", reference.messageId, "--quote-server-id", reference.serverId,
-    ...(mentions ? mentions.all ? ["--mention-all"] : mentions.userIds.flatMap(id => ["--mention", id]) : []), "--idempotency-key", key, "--detach"], allowNeedsReview);
+  const cliSend = (text, key, mentions, reference = quote, threadId = room, allowNeedsReview = false) =>
+    runCli(
+      [
+        "--server",
+        hub.ready.endpoint,
+        "--token-file",
+        hub.ready.tokenFile,
+        "--account",
+        account,
+        "messages",
+        "send",
+        threadId,
+        "--text",
+        text,
+        "--quote-message-id",
+        reference.messageId,
+        "--quote-server-id",
+        reference.serverId,
+        ...(mentions ? (mentions.all ? ["--mention-all"] : mentions.userIds.flatMap((id) => ["--mention", id])) : []),
+        "--idempotency-key",
+        key,
+        "--detach",
+      ],
+      allowNeedsReview,
+    );
   const accepted = [];
   for (const [index, path, text, mentions] of [
     [0, "sdk", "SDK quoted members", { userIds: ["sim_mei", "sim_daniel"] }],
@@ -277,12 +356,17 @@ async function quoteMentionJourney() {
   const stickerPeer = "sim_mei";
   await control({ op: "receive_media", account, peer: stickerPeer, kind: "sticker" });
   const sticker = await waitFor("stored synthetic sticker quote target", async () =>
-    (await a.messages(account, stickerPeer)).items.find(message => message.type === 47));
+    (await a.messages(account, stickerPeer)).items.find((message) => message.type === 47),
+  );
   const stickerQuote = { messageId: sticker.id, serverId: sticker.serverId };
   for (const path of ["sdk", "cli"]) {
-    const text = `${path} quoted sticker reference`, key = `quote-sticker-${path}`;
-    const intent = await settle(path === "sdk" ? await a.sendText(account, stickerPeer, text, key, { quote: stickerQuote })
-      : await cliSend(text, key, undefined, stickerQuote, stickerPeer));
+    const text = `${path} quoted sticker reference`,
+      key = `quote-sticker-${path}`;
+    const intent = await settle(
+      path === "sdk"
+        ? await a.sendText(account, stickerPeer, text, key, { quote: stickerQuote })
+        : await cliSend(text, key, undefined, stickerQuote, stickerPeer),
+    );
     const message = await b.message(account, intent.localMessageId);
     assert.equal(message.threadId, stickerPeer);
     assert.equal(message.type, 49);
@@ -297,16 +381,21 @@ async function quoteMentionJourney() {
   }
   const uncertain = [];
   for (const path of ["sdk", "cli"]) {
-    const text = `Lost acknowledgment for ${path} quoted mentions`, key = `quote-mentions-lost-${path}`, mentions = { userIds: ["sim_mei"] };
+    const text = `Lost acknowledgment for ${path} quoted mentions`,
+      key = `quote-mentions-lost-${path}`,
+      mentions = { userIds: ["sim_mei"] };
     await control({ op: "send_fault", account, fault: "lost_acknowledgment" });
-    const intent = await settle(path === "sdk" ? await a.sendText(account, room, text, key, { quote, mentions }) : await cliSend(text, key, mentions, quote, room, true), "needs_review");
+    const intent = await settle(
+      path === "sdk" ? await a.sendText(account, room, text, key, { quote, mentions }) : await cliSend(text, key, mentions, quote, room, true),
+      "needs_review",
+    );
     assert.equal((await b.sendByKey(account, key)).id, intent.id);
     assert.equal((await b.sendText(account, room, text, key, { quote, mentions })).id, intent.id);
     if (path === "cli") assert.equal((await cliSend(text, key, mentions, quote, room, true)).id, intent.id);
     uncertain.push({ key, id: intent.id });
   }
   // The remote accepted each logical send exactly once, including lost ACKs.
-  const remoteAccount = (await remoteState()).accounts.find(item => item.id === account);
+  const remoteAccount = (await remoteState()).accounts.find((item) => item.id === account);
   assert.equal(remoteAccount.acceptedSends, 10);
   assert.equal(remoteAccount.acceptedMediaSends, 0);
   return { account, quote, accepted, uncertain };
@@ -329,7 +418,7 @@ async function verifyQuoteMentionRestart(journey) {
     assert.equal(intent.id, retained.id);
     assert.equal(intent.state, "needs_review");
   }
-  const remoteAccount = (await remoteState()).accounts.find(item => item.id === journey.account);
+  const remoteAccount = (await remoteState()).accounts.find((item) => item.id === journey.account);
   assert.equal(remoteAccount.acceptedSends, 10);
   assert.equal(remoteAccount.acceptedMediaSends, 0);
 }
@@ -345,11 +434,15 @@ async function bulkGroupFillJourney() {
   const operation = await a.login(account, { strategy: "qr", qrRefresh: { mode: "manual", maxRefreshes: 0 } }, `login-${account}`);
   await waitFor(`${account} QR ready`, async () => (await a.operation(account, operation.id)).state === "awaiting_scan");
   await control({ op: "login", account, status: "approved" });
-  await waitFor(`${account} signed in`, async () => {
-    const current = await a.operation(account, operation.id);
-    if (["failed", "expired", "rejected"].includes(current.state)) throw new Error(JSON.stringify(current));
-    return current.state === "succeeded";
-  }, 60000);
+  await waitFor(
+    `${account} signed in`,
+    async () => {
+      const current = await a.operation(account, operation.id);
+      if (["failed", "expired", "rejected"].includes(current.state)) throw new Error(JSON.stringify(current));
+      return current.state === "succeeded";
+    },
+    60000,
+  );
   const loginAt = Date.now();
   await waitFor(`${account} push connected`, async () => (await a.account(account)).incomingTransport === "simulator_push", 120000);
   const pushAt = Date.now();
@@ -357,25 +450,31 @@ async function bulkGroupFillJourney() {
   let cursor = "0";
   // Generous limit after catch-up sync to avoid CI flakes while still catching
   // a regression to 1 group per 5s (~90-100s+ of pure tick sleeps for 20 groups).
-  await waitFor(`all ${count} seeded groups refreshed`, async () => {
-    const page = await a.events(account, cursor, 200);
-    for (const event of page.items) {
-      cursor = event.cursor;
-      if (event.kind === "group.updated" && event.data?.source === "remote_sync_refresh") {
-        remaining.delete(event.data.groupId);
+  await waitFor(
+    `all ${count} seeded groups refreshed`,
+    async () => {
+      const page = await a.events(account, cursor, 200);
+      for (const event of page.items) {
+        cursor = event.cursor;
+        if (event.kind === "group.updated" && event.data?.source === "remote_sync_refresh") {
+          remaining.delete(event.data.groupId);
+        }
       }
-    }
-    return remaining.size === 0;
-  }, 60000);
+      return remaining.size === 0;
+    },
+    60000,
+  );
   for (const room of seeded.groups) {
     const page = await a.groupMembers(account, room);
-    const ids = page.items.map(member => member.id);
+    const ids = page.items.map((member) => member.id);
     assert.equal(ids.length, 3, `${room}: expected 3 members`);
     for (const expected of ["sim_daniel", "sim_mei", `sim_${account}`]) {
       assert.ok(ids.includes(expected), `${room}: missing ${expected}`);
     }
   }
-  console.error(`${account} filled ${count} group member lists in ${((Date.now() - loginAt) / 1000).toFixed(2)}s (${((Date.now() - pushAt) / 1000).toFixed(2)}s after push connect)`);
+  console.error(
+    `${account} filled ${count} group member lists in ${((Date.now() - loginAt) / 1000).toFixed(2)}s (${((Date.now() - pushAt) / 1000).toFixed(2)}s after push connect)`,
+  );
   const logout = await a.logout(account, `logout-${account}`);
   await waitFor(`${account} logout committed`, async () => (await a.operation(account, logout.id)).state === "succeeded");
 }
@@ -391,12 +490,12 @@ try {
   const capabilities = await a.capabilities("personal");
   assert.equal(capabilities.upstream, "simulator");
   assert.deepEqual(capabilities.mediaKinds, ["image", "file", "video", "voice"]);
-  await assert.rejects(a.prepareOfficialProfile({ path: "/not-a-real-profile" }), error => error.code === "unsupported_simulator_operation");
+  await assert.rejects(a.prepareOfficialProfile({ path: "/not-a-real-profile" }), (error) => error.code === "unsupported_simulator_operation");
 
   let streamA = subscribe(a, "personal");
   let streamB = subscribe(b, "personal");
   await waitFor("both event subscriptions", () => streamA.events.length > 0 && streamB.events.length > 0);
-  const initialRemoteHead = (await remoteState()).accounts.find(item => item.id === "personal").head;
+  const initialRemoteHead = (await remoteState()).accounts.find((item) => item.id === "personal").head;
   const send = await a.sendText("personal", "sim_mei", "Sent from client A", "send-from-a");
   await waitFor("accepted text with local history ID", async () => {
     const intent = await a.send("personal", send.id);
@@ -412,17 +511,21 @@ try {
   assert.equal(message.direction, "outgoing");
   assert.ok(BigInt(message.serverId) > BigInt(Number.MAX_SAFE_INTEGER));
   for (const stream of [streamA, streamB]) {
-    assert.ok(stream.events.some(event => event.kind === "send.updated" && event.data.id === send.id && event.data.state === "queued"));
-    await waitFor("both clients see acceptance", () => stream.events.some(event => event.kind === "send.updated" && event.data.id === send.id && event.data.state === "accepted"));
+    assert.ok(stream.events.some((event) => event.kind === "send.updated" && event.data.id === send.id && event.data.state === "queued"));
+    await waitFor("both clients see acceptance", () =>
+      stream.events.some((event) => event.kind === "send.updated" && event.data.id === send.id && event.data.state === "accepted"),
+    );
   }
   assert.equal((await b.sendText("personal", "sim_mei", "Sent from client A", "send-from-a")).id, send.id);
-  assert.equal((await remoteState()).accounts.find(item => item.id === "personal").head, initialRemoteHead);
+  assert.equal((await remoteState()).accounts.find((item) => item.id === "personal").head, initialRemoteHead);
   const beforeEcho = streamA.events.at(-1).cursor;
   await control({ op: "echo_send", account: "personal", client_id: Number(send.clientId) });
   await control({ op: "notify", account: "personal", count: 2 });
-  await waitFor("explicit fault-injected echo caught up", () => streamA.events.some(event => event.kind === "sync.received" && BigInt(event.cursor) > BigInt(beforeEcho)));
-  assert.equal((await a.messages("personal", "sim_mei")).items.filter(item => item.body === "Sent from client A").length, 1);
-  assert.equal((await remoteState()).accounts.find(item => item.id === "personal").acceptedSends, 1);
+  await waitFor("explicit fault-injected echo caught up", () =>
+    streamA.events.some((event) => event.kind === "sync.received" && BigInt(event.cursor) > BigInt(beforeEcho)),
+  );
+  assert.equal((await a.messages("personal", "sim_mei")).items.filter((item) => item.body === "Sent from client A").length, 1);
+  assert.equal((await remoteState()).accounts.find((item) => item.id === "personal").acceptedSends, 1);
 
   const beforeSelfSync = streamA.events.at(-1).cursor;
   await control({ op: "inbound", account: "personal", peer: "filehelper", body: "Synthetic send from another device", self_sent: true });
@@ -466,9 +569,15 @@ try {
   assert.equal(restarted.serverId, initialStatus.serverId);
   assert.notEqual(restarted.ownershipGeneration, initialStatus.ownershipGeneration);
   await verifyQuoteMentionRestart(quoteMentionReceipts);
-  await waitFor("durable catch-up after hub restart", async () => (await a.messages("personal", "sim_mei")).items.some(item => item.body === "Arrived while the hub was stopped"));
-  const caughtUp = (await a.messages("personal", "sim_mei")).items.find(item => item.body === "Arrived while the hub was stopped");
-  assert.equal((await a.events("personal", resumeCursor, 200)).items.find(event => event.kind === "message.committed" && event.data.messageId === caughtUp.id).data.origin, "catchup");
+  await waitFor("durable catch-up after hub restart", async () =>
+    (await a.messages("personal", "sim_mei")).items.some((item) => item.body === "Arrived while the hub was stopped"),
+  );
+  const caughtUp = (await a.messages("personal", "sim_mei")).items.find((item) => item.body === "Arrived while the hub was stopped");
+  assert.equal(
+    (await a.events("personal", resumeCursor, 200)).items.find((event) => event.kind === "message.committed" && event.data.messageId === caughtUp.id).data
+      .origin,
+    "catchup",
+  );
   await waitFor("restored push", async () => (await a.account("personal")).incomingTransport === "simulator_push");
 
   streamA = subscribe(a, "personal");
@@ -476,20 +585,22 @@ try {
   await control({ op: "send_fault", account: "personal", fault: "reject" });
   const rejected = await a.sendText("personal", "sim_mei", "Rejected synthetic send", "send-rejected");
   await waitFor("rejected send", async () => (await a.send("personal", rejected.id)).state === "failed");
-  assert.equal((await a.messages("personal", "sim_mei")).items.filter(item => item.body === "Rejected synthetic send").length, 0);
+  assert.equal((await a.messages("personal", "sim_mei")).items.filter((item) => item.body === "Rejected synthetic send").length, 0);
   await control({ op: "send_fault", account: "personal", fault: "lost_acknowledgment" });
   const uncertain = await a.sendText("personal", "sim_mei", "Accepted with lost acknowledgment", "send-uncertain");
   await waitFor("uncertain send stops for review", async () => (await a.send("personal", uncertain.id)).state === "needs_review");
   assert.equal((await b.sendText("personal", "sim_mei", "Accepted with lost acknowledgment", "send-uncertain")).id, uncertain.id);
   for (const stream of [streamA, streamB]) {
-    await waitFor("both clients see uncertainty", () => stream.events.some(event => event.kind === "send.updated" && event.data.id === uncertain.id && event.data.state === "needs_review"));
+    await waitFor("both clients see uncertainty", () =>
+      stream.events.some((event) => event.kind === "send.updated" && event.data.id === uncertain.id && event.data.state === "needs_review"),
+    );
   }
-  assert.equal((await remoteState()).accounts.find(item => item.id === "personal").acceptedSends, 2);
+  assert.equal((await remoteState()).accounts.find((item) => item.id === "personal").acceptedSends, 2);
 
   await login("work");
   await control({ op: "inbound", account: "work", peer: "sim_mei", body: "Work account only" });
-  await waitFor("work account message", async () => (await a.messages("work", "sim_mei")).items.some(item => item.body === "Work account only"));
-  assert.ok(!(await a.messages("personal", "sim_mei")).items.some(item => item.body === "Work account only"));
+  await waitFor("work account message", async () => (await a.messages("work", "sim_mei")).items.some((item) => item.body === "Work account only"));
+  assert.ok(!(await a.messages("personal", "sim_mei")).items.some((item) => item.body === "Work account only"));
   await control({ op: "revoke", account: "work" });
   // Session validation uses the hub's normal heartbeat/fallback scheduling.
   await waitFor("revoked session disconnects", async () => (await a.account("work")).connection === "disconnected", 60000);
@@ -501,7 +612,7 @@ try {
   await waitFor("virtual-clock QR expiry", async () => (await a.operation("expired", expiring.id)).state === "expired");
 
   await control({ op: "advertise_image", account: "personal", peer: "sim_mei" });
-  const image = await waitFor("advertised image committed", async () => (await a.messages("personal", "sim_mei")).items.find(item => item.type === 3));
+  const image = await waitFor("advertised image committed", async () => (await a.messages("personal", "sim_mei")).items.find((item) => item.type === 3));
   const media = await a.mediaAssets("personal", image.id);
   const batch = await a.mediaAssetsBatch("personal", [image.id, "invalid-message-id"]);
   assert.equal(batch.items[0].messageId, image.id);
@@ -509,17 +620,26 @@ try {
   assert.equal(batch.items[1].messageId, "invalid-message-id");
   assert.ok(batch.items[1].error);
   assert.deepEqual(batch.items[1].assets, []);
-  const candidate = media.items.find(asset => asset.state !== "unsupported");
+  const candidate = media.items.find((asset) => asset.state !== "unsupported");
   if (candidate) {
     const transfer = await a.transferMedia("personal", { messageId: image.id, assetId: candidate.id, quality: candidate.variant });
     await waitFor("unsupported simulator transfer fails closed", async () => ["failed", "unsupported"].includes((await a.job("personal", transfer.id)).state));
     assert.notEqual((await a.mediaAsset("personal", candidate.id)).state, "available");
   }
 
-  const photo = zstdDecompressSync(await readFile(join(repository, "packages/native-client-rust/crates/wechat-core/tests/fixtures/send-images/50mp-baseline.jpg.zst")));
+  const photo = zstdDecompressSync(
+    await readFile(join(repository, "packages/native-client-rust/crates/wechat-core/tests/fixtures/send-images/50mp-baseline.jpg.zst")),
+  );
   const photoSource = await a.upload("personal", photo, "synthetic-50mp.jpg", "image/jpeg");
-  const photoRequest = { threadId: "sim_mei", kind: "image", sourceId: photoSource.id,
-    standardSourceId: null, thumbnailSourceId: null, playSeconds: null, durationMs: null };
+  const photoRequest = {
+    threadId: "sim_mei",
+    kind: "image",
+    sourceId: photoSource.id,
+    standardSourceId: null,
+    thumbnailSourceId: null,
+    playSeconds: null,
+    durationMs: null,
+  };
   const photoSend = await a.sendMedia("personal", photoRequest, "large-photo-send");
   const photoDone = await waitFor("50 MP image accepted and projected", async () => {
     const job = await a.job("personal", photoSend.id);
@@ -534,9 +654,12 @@ try {
   assert.ok(photoDone.result.imagePreparation.height <= 640);
   for (const id of photoDone.result.messageIds) {
     const assets = await a.mediaAssets("personal", id);
-    assert.equal(assets.items.some(asset => asset.variant === "original"), false);
+    assert.equal(
+      assets.items.some((asset) => asset.variant === "original"),
+      false,
+    );
     for (const quality of ["standard", "thumbnail"]) {
-      const asset = assets.items.find(asset => asset.variant === quality);
+      const asset = assets.items.find((asset) => asset.variant === quality);
       assert.equal(asset?.state, "available");
       const content = await a.mediaContent("personal", asset.id);
       assert.equal(content.contentType, "image/jpeg");
@@ -546,16 +669,34 @@ try {
   }
   assert.equal((await a.sendMedia("personal", photoRequest, "large-photo-send")).id, photoDone.id);
   assert.equal((await a.sendByKey("personal", "large-photo-send")).id, photoDone.id);
-  await assert.rejects(a.sendMedia("personal", { ...photoRequest, imageQuality: "original" }, "large-photo-send"), error => error.status === 409 && error.code === "idempotency_conflict");
+  await assert.rejects(
+    a.sendMedia("personal", { ...photoRequest, imageQuality: "original" }, "large-photo-send"),
+    (error) => error.status === 409 && error.code === "idempotency_conflict",
+  );
 
   const photoPath = join(temporary, "synthetic-50mp.jpg");
   await writeFile(photoPath, photo);
-  const photoOriginal = await cli("messages", "send", "sim_mei", "--image", photoPath, "--image-quality", "original", "--idempotency-key", "large-photo-original", "--detach");
-  const photoOriginalDone = await waitFor("50 MP original accepted and projected", async () => {
-    const job = await a.job("personal", photoOriginal.id);
-    assert.ok(!["failed", "cancelled", "needs_review"].includes(job.state), job.reason);
-    return job.state === "accepted" && job.result?.messageIds?.length && job;
-  }, 60000);
+  const photoOriginal = await cli(
+    "messages",
+    "send",
+    "sim_mei",
+    "--image",
+    photoPath,
+    "--image-quality",
+    "original",
+    "--idempotency-key",
+    "large-photo-original",
+    "--detach",
+  );
+  const photoOriginalDone = await waitFor(
+    "50 MP original accepted and projected",
+    async () => {
+      const job = await a.job("personal", photoOriginal.id);
+      assert.ok(!["failed", "cancelled", "needs_review"].includes(job.state), job.reason);
+      return job.state === "accepted" && job.result?.messageIds?.length && job;
+    },
+    60000,
+  );
   const photoHash = createHash("sha256").update(photo).digest("hex");
   assert.equal(photoOriginalDone.result.imagePreparation.sourcePreserved, true);
   assert.equal(photoOriginalDone.result.imagePreparation.originalAdvertised, true);
@@ -564,7 +705,7 @@ try {
   for (const id of photoOriginalDone.result.messageIds) {
     const assets = (await a.mediaAssets("personal", id)).items;
     for (const variant of ["original", "standard", "thumbnail"]) {
-      const asset = assets.find(asset => asset.variant === variant);
+      const asset = assets.find((asset) => asset.variant === variant);
       assert.equal(asset?.state, "available");
       const content = await a.mediaContent("personal", asset.id);
       assert.equal(createHash("sha256").update(content.bytes).digest("hex"), asset.sha256);
@@ -572,21 +713,32 @@ try {
       else assert.ok(content.bytes.length <= 65520);
     }
   }
-  assert.equal((await cli("messages", "send", "sim_mei", "--image", photoPath, "--image-quality", "original", "--idempotency-key", "large-photo-original", "--detach")).id, photoOriginalDone.id);
+  assert.equal(
+    (await cli("messages", "send", "sim_mei", "--image", photoPath, "--image-quality", "original", "--idempotency-key", "large-photo-original", "--detach")).id,
+    photoOriginalDone.id,
+  );
 
   const moviePath = join(repository, "packages/native-client-rust/crates/wechat-core/tests/fixtures/send-videos/legacy-mjpeg.mov");
   const movie = await readFile(moviePath);
   assert.notEqual(movie.subarray(4, 8).toString(), "ftyp");
   const movieHash = createHash("sha256").update(movie).digest("hex");
   const movieSource = await a.upload("personal", movie, "legacy.mov", "video/quicktime");
-  const movieRequest = { threadId: "sim_mei", kind: "video", sourceId: movieSource.id,
-    standardSourceId: null, thumbnailSourceId: null, playSeconds: null, durationMs: null,
-    videoQuality: "normal" };
+  const movieRequest = {
+    threadId: "sim_mei",
+    kind: "video",
+    sourceId: movieSource.id,
+    standardSourceId: null,
+    thumbnailSourceId: null,
+    playSeconds: null,
+    durationMs: null,
+    videoQuality: "normal",
+  };
   for (const quality of ["normal", "original"]) {
     const key = `legacy-mov-${quality}`;
-    const submitted = quality === "original"
-      ? await cli("messages", "send", "sim_mei", "--video", moviePath, "--video-quality", quality, "--idempotency-key", key, "--detach")
-      : await a.sendMedia("personal", movieRequest, key);
+    const submitted =
+      quality === "original"
+        ? await cli("messages", "send", "sim_mei", "--video", moviePath, "--video-quality", quality, "--idempotency-key", key, "--detach")
+        : await a.sendMedia("personal", movieRequest, key);
     const done = await waitFor(`${quality} MOV accepted and projected`, async () => {
       const current = await a.job("personal", submitted.id);
       assert.ok(!["failed", "cancelled", "needs_review"].includes(current.state), current.reason);
@@ -601,9 +753,12 @@ try {
     assert.notEqual(done.result.videoPreparation.normalSha256, movieHash);
     for (const id of done.result.messageIds) {
       const assets = (await a.mediaAssets("personal", id)).items;
-      assert.equal(assets.some(asset => asset.variant === "original"), quality === "original");
+      assert.equal(
+        assets.some((asset) => asset.variant === "original"),
+        quality === "original",
+      );
       for (const variant of quality === "original" ? ["normal", "thumbnail", "original"] : ["normal", "thumbnail"]) {
-        const asset = assets.find(asset => asset.variant === variant);
+        const asset = assets.find((asset) => asset.variant === variant);
         assert.equal(asset?.state, "available");
         const content = await a.mediaContent("personal", asset.id);
         assert.equal(createHash("sha256").update(content.bytes).digest("hex"), asset.sha256);
@@ -622,27 +777,38 @@ try {
     }
     assert.equal((await a.sendByKey("personal", key)).id, done.id);
     if (quality === "original")
-      assert.equal((await cli("messages", "send", "sim_mei", "--video", moviePath, "--video-quality", quality, "--idempotency-key", key, "--detach")).id, done.id);
-    else
-      assert.equal((await a.sendMedia("personal", movieRequest, key)).id, done.id);
+      assert.equal(
+        (await cli("messages", "send", "sim_mei", "--video", moviePath, "--video-quality", quality, "--idempotency-key", key, "--detach")).id,
+        done.id,
+      );
+    else assert.equal((await a.sendMedia("personal", movieRequest, key)).id, done.id);
   }
 
   const controlCursor = streamA.events.at(-1).cursor;
-  const skipped = (events, matches) => events.some(event => event.kind === "account.control_observed" && event.data.projection === "skipped" && matches(event.data.control));
+  const skipped = (events, matches) =>
+    events.some((event) => event.kind === "account.control_observed" && event.data.projection === "skipped" && matches(event.data.control));
   await control({ op: "status_notification", account: "personal", operation_id: 2 });
   await control({ op: "status_notification", account: "personal", operation_id: 11 });
   await waitFor("unhandled status controls are skipped as handled", async () => {
     const events = (await a.events("personal", controlCursor, 200)).items;
-    return [2, 11].every(operation => skipped(events, item => item.classification === "status_notification" && item.operationIds.includes(operation)));
+    return [2, 11].every((operation) => skipped(events, (item) => item.classification === "status_notification" && item.operationIds.includes(operation)));
   });
   await waitFor("skipped status controls don't hold their batches", async () => (await a.account("personal")).pendingProjectionBatches === 0);
   await control({ op: "inbound", account: "personal", peer: "sim_mei", body: "Live message after skipped status controls" });
-  const laterMessage = await waitFor("skipped controls do not delay live messages", async () => (await a.messages("personal", "sim_mei")).items.find(item => item.body === "Live message after skipped status controls"));
-  assert.equal((await a.events("personal", controlCursor, 200)).items.find(event => event.kind === "message.committed" && event.data.messageId === laterMessage.id).data.origin, "live");
+  const laterMessage = await waitFor("skipped controls do not delay live messages", async () =>
+    (await a.messages("personal", "sim_mei")).items.find((item) => item.body === "Live message after skipped status controls"),
+  );
+  assert.equal(
+    (await a.events("personal", controlCursor, 200)).items.find((event) => event.kind === "message.committed" && event.data.messageId === laterMessage.id).data
+      .origin,
+    "live",
+  );
   await control({ op: "unknown_sync", account: "personal" });
-  await waitFor("unknown command is skipped as handled", async () => skipped((await a.events("personal", controlCursor, 200)).items, item => item.commandId === 9999));
+  await waitFor("unknown command is skipped as handled", async () =>
+    skipped((await a.events("personal", controlCursor, 200)).items, (item) => item.commandId === 9999),
+  );
   await waitFor("skipped unknown command doesn't hold its batch", async () => (await a.account("personal")).pendingProjectionBatches === 0);
-  assert.ok(!(await a.events("personal", controlCursor, 200)).items.some(event => event.kind === "projection.blocked"));
+  assert.ok(!(await a.events("personal", controlCursor, 200)).items.some((event) => event.kind === "projection.blocked"));
   await unsubscribe(streamA);
   await unsubscribe(streamB);
   const logout = await a.logout("personal", "logout-personal");
@@ -665,20 +831,63 @@ try {
   }
   await waitFor("launcher stops owned children", () => launcher.child.exitCode !== null || launcher.child.signalCode !== null);
   if (process.platform !== "win32") assert.equal(launcher.child.exitCode, 0);
-  await assert.rejects(stat(launcher.ready.dataDir), error => error.code === "ENOENT");
+  await assert.rejects(stat(launcher.ready.dataDir), (error) => error.code === "ENOENT");
   await assert.rejects(fetch(launcherRemote));
-  console.log(JSON.stringify({ ok: true, checks: ["real QR login and profile projection", "two SDK event consumers", "actual wx CLI status and message fetch", "direct/group CLI and API pin/unpin with independent remote refresh", "group owner capability and denied all-members send without an intent", "pin/mute independence and keyed replay", "queued/accepted/uncertain sends", "quoted SDK and CLI member/Everyone mentions, inline positions, lost ACKs and restart recovery", "20-group member-list background fill", "local_send without default echo", "fault-injected echo deduplication", "synthetic phone self-send and File Transfer", "50 MP image preparation, cached copies and idempotent replay", "legacy MOV normal/original CLI/API sends, exact original download and idempotent replay", "incoming/live and catchup origins", "inbound push", "SSE resume", "restart and catch-up", "account isolation", "revocation/logout", "virtual clock expiry", "advertised media stays unavailable", "unhandled status controls do not block live messages", "unknown sync retention", "launcher startup/shutdown and cleanup"] }));
+  console.log(
+    JSON.stringify({
+      ok: true,
+      checks: [
+        "real QR login and profile projection",
+        "two SDK event consumers",
+        "actual wx CLI status and message fetch",
+        "direct/group CLI and API pin/unpin with independent remote refresh",
+        "group owner capability and denied all-members send without an intent",
+        "pin/mute independence and keyed replay",
+        "queued/accepted/uncertain sends",
+        "quoted SDK and CLI member/Everyone mentions, inline positions, lost ACKs and restart recovery",
+        "20-group member-list background fill",
+        "local_send without default echo",
+        "fault-injected echo deduplication",
+        "synthetic phone self-send and File Transfer",
+        "50 MP image preparation, cached copies and idempotent replay",
+        "legacy MOV normal/original CLI/API sends, exact original download and idempotent replay",
+        "incoming/live and catchup origins",
+        "inbound push",
+        "SSE resume",
+        "restart and catch-up",
+        "account isolation",
+        "revocation/logout",
+        "virtual clock expiry",
+        "advertised media stays unavailable",
+        "unhandled status controls do not block live messages",
+        "unknown sync retention",
+        "launcher startup/shutdown and cleanup",
+      ],
+    }),
+  );
 } finally {
   for (const subscription of subscriptions) subscription.controller.abort();
-  await Promise.allSettled(subscriptions.map(subscription => subscription.done));
+  await Promise.allSettled(subscriptions.map((subscription) => subscription.done));
   if (remote && controlToken) {
-    await fetch(`http://${remote.ready.upstream}/shutdown`, { method: "POST", headers: { Authorization: `Bearer ${controlToken}` }, signal: AbortSignal.timeout(1000) }).catch(() => {});
+    await fetch(`http://${remote.ready.upstream}/shutdown`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${controlToken}` },
+      signal: AbortSignal.timeout(1000),
+    }).catch(() => {});
   }
   for (const child of processes) child.kill();
-  await Promise.all([...processes].map(child => new Promise(resolve => {
-    if (child.exitCode !== null || child.signalCode !== null) return resolve();
-    child.once("exit", resolve);
-    setTimeout(() => { child.kill("SIGKILL"); resolve(); }, 3000).unref();
-  })));
+  await Promise.all(
+    [...processes].map(
+      (child) =>
+        new Promise((resolve) => {
+          if (child.exitCode !== null || child.signalCode !== null) return resolve();
+          child.once("exit", resolve);
+          setTimeout(() => {
+            child.kill("SIGKILL");
+            resolve();
+          }, 3000).unref();
+        }),
+    ),
+  );
   await rm(temporary, { recursive: true, force: true });
 }

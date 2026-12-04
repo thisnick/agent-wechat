@@ -34,12 +34,7 @@ test("normalizeWeChatId strips prefix and whitespace", () => {
 });
 
 test("normalizeWeChatAllowFrom dedupes and preserves wildcard", () => {
-  const entries = normalizeWeChatAllowFrom([
-    " wechat:wxid_abc ",
-    "wxid_abc",
-    "*",
-    "wechat:wxid_xyz",
-  ]);
+  const entries = normalizeWeChatAllowFrom([" wechat:wxid_abc ", "wxid_abc", "*", "wechat:wxid_xyz"]);
   assert.deepEqual(entries, ["wxid_abc", "*", "wxid_xyz"]);
 });
 
@@ -187,8 +182,7 @@ function ingress(params: {
     senderId: params.senderId,
     readStoreAllowFrom: params.store ? async () => params.store ?? [] : undefined,
     command: params.command,
-    mention:
-      params.wasMentioned === undefined ? undefined : { wasMentioned: params.wasMentioned, allowTextCommands: true },
+    mention: params.wasMentioned === undefined ? undefined : { wasMentioned: params.wasMentioned, allowTextCommands: true },
   });
 }
 
@@ -238,24 +232,12 @@ test("ingress: groups follow groupPolicy, the allowFrom fallback, and per-group 
   assert.match(await admission({ isGroup: true, senderId: "wxid_member" }), /^dispatch:/);
   const allowlist = { groupPolicy: "allowlist" as const, groupAllowFrom: [], allowFrom: ["wxid_owner"] };
   assert.match(await admission({ policy: allowlist, isGroup: true, senderId: "wxid_owner" }), /^dispatch:/);
-  assert.equal(
-    await admission({ policy: allowlist, isGroup: true, senderId: "wxid_member" }),
-    "drop:group_policy_not_allowlisted",
-  );
+  assert.equal(await admission({ policy: allowlist, isGroup: true, senderId: "wxid_member" }), "drop:group_policy_not_allowlisted");
   const override = { ...allowlist, groupSenderAllowFrom: ["wxid_member"] };
   assert.match(await admission({ policy: override, isGroup: true, senderId: "wxid_member" }), /^dispatch:/);
-  assert.equal(
-    await admission({ policy: override, isGroup: true, senderId: "wxid_owner" }),
-    "drop:group_policy_not_allowlisted",
-  );
-  assert.equal(
-    await admission({ policy: { groupEnabled: false }, isGroup: true, senderId: "wxid_member" }),
-    "drop:route_blocked",
-  );
-  assert.equal(
-    await admission({ policy: { groupPolicy: "disabled" }, isGroup: true, senderId: "wxid_member" }),
-    "drop:group_policy_disabled",
-  );
+  assert.equal(await admission({ policy: override, isGroup: true, senderId: "wxid_owner" }), "drop:group_policy_not_allowlisted");
+  assert.equal(await admission({ policy: { groupEnabled: false }, isGroup: true, senderId: "wxid_member" }), "drop:route_blocked");
+  assert.equal(await admission({ policy: { groupPolicy: "disabled" }, isGroup: true, senderId: "wxid_member" }), "drop:group_policy_disabled");
 });
 
 test("ingress: the pairing store never admits group senders", async () => {
@@ -292,18 +274,12 @@ test("ingress: control commands need an owner or group allowlist entry", async (
 });
 
 test("ingress: mention gate skips unmentioned group messages unless an authorized command bypasses it", async () => {
-  assert.equal(
-    await admission({ isGroup: true, senderId: "wxid_member", wasMentioned: false }),
-    "skip:activation_skipped",
-  );
+  assert.equal(await admission({ isGroup: true, senderId: "wxid_member", wasMentioned: false }), "skip:activation_skipped");
   const mentioned = await ingress({ isGroup: true, senderId: "wxid_member", wasMentioned: true });
   assert.equal(mentioned.ingress.admission, "dispatch");
   assert.equal(mentioned.activationAccess.effectiveWasMentioned, true);
 
-  assert.match(
-    await admission({ policy: { requireMention: false }, isGroup: true, senderId: "wxid_member", wasMentioned: false }),
-    /^dispatch:/,
-  );
+  assert.match(await admission({ policy: { requireMention: false }, isGroup: true, senderId: "wxid_member", wasMentioned: false }), /^dispatch:/);
 
   const cmd = { allowTextCommands: true, hasControlCommand: true };
   const bypass = await ingress({ isGroup: true, senderId: "wxid_member", wasMentioned: false, command: cmd });
@@ -354,10 +330,7 @@ test("ingress: implied open-DM wildcard does not widen group access or command o
     chatId: ROOM,
   });
   const cmd = { allowTextCommands: true, hasControlCommand: true };
-  assert.equal(
-    await admission({ policy, isGroup: true, senderId: "wxid_member" }),
-    "drop:group_policy_not_allowlisted",
-  );
+  assert.equal(await admission({ policy, isGroup: true, senderId: "wxid_member" }), "drop:group_policy_not_allowlisted");
   assert.match(await admission({ policy, isGroup: true, senderId: "wxid_owner" }), /^dispatch:/);
   const dmStranger = await ingress({ policy, senderId: "wxid_stranger", command: cmd });
   assert.equal(dmStranger.commandAccess.authorized, false);

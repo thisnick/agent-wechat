@@ -14,14 +14,18 @@ export function useStickerDrafts(session: HubSession) {
   const stickerDraftsNow = useRef(stickerDrafts);
   function putSticker(target: string, draft?: StickerDraft) {
     const next = { ...stickerDraftsNow.current };
-    if (draft) next[target] = draft; else delete next[target];
-    stickerDraftsNow.current = next; setStickerDrafts(next);
+    if (draft) next[target] = draft;
+    else delete next[target];
+    stickerDraftsNow.current = next;
+    setStickerDrafts(next);
   }
   async function sendStagedSticker(account: string, target: string, conversation: string, draft: StickerDraft) {
     if (stickerDraftsNow.current[target]?.key !== draft.key || stickerDraftsNow.current[target]?.busy) return;
     putSticker(target, { ...draft, busy: true, error: undefined });
     try {
-      const job = draft.jobId ? await session.client.job(account, draft.jobId) : await session.client.sendSticker(account, { kind: "sticker", threadId: conversation, source: draft.source }, draft.key);
+      const job = draft.jobId
+        ? await session.client.job(account, draft.jobId)
+        : await session.client.sendSticker(account, { kind: "sticker", threadId: conversation, source: draft.source }, draft.key);
       if (stickerDraftsNow.current[target]?.key === draft.key) putSticker(target, { ...draft, busy: true, jobId: job.id });
       await waitStickerJob(session.client, account, job);
       if (stickerDraftsNow.current[target]?.key === draft.key) putSticker(target);
@@ -50,8 +54,10 @@ export function useContactCardDrafts(session: HubSession, activeAccount: string 
   }, [activeAccount, connection]);
   function putContactCard(target: string, draft?: ContactCardDraft) {
     const next = { ...contactCardDraftsNow.current };
-    if (draft) next[target] = draft; else delete next[target];
-    contactCardDraftsNow.current = next; setContactCardDrafts(next);
+    if (draft) next[target] = draft;
+    else delete next[target];
+    contactCardDraftsNow.current = next;
+    setContactCardDrafts(next);
   }
   async function sendStagedContactCard(account: string, target: string, conversation: string, draft: ContactCardDraft) {
     if (contactCardDraftsNow.current[target]?.key !== draft.key || contactCardDraftsNow.current[target]?.busy) return;
@@ -61,12 +67,7 @@ export function useContactCardDrafts(session: HubSession, activeAccount: string 
     try {
       const intent = draft.sendId
         ? await session.client.send(account, draft.sendId, signal)
-        : await session.client.sendContactCard(
-            account,
-            { kind: "contact_card", threadId: conversation, contactId: draft.contactId },
-            draft.key,
-            signal,
-          );
+        : await session.client.sendContactCard(account, { kind: "contact_card", threadId: conversation, contactId: draft.contactId }, draft.key, signal);
       hadSendId = true;
       if (contactCardDraftsNow.current[target]?.key === draft.key) {
         putContactCard(target, { ...draft, busy: true, sendId: intent.id });

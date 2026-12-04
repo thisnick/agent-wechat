@@ -7,9 +7,9 @@
 export function remarkHeadingIds() {
   return () => (tree) => {
     visit(tree, (node) => {
-      if (node.type !== 'heading') return;
+      if (node.type !== "heading") return;
       const last = node.children?.at(-1);
-      if (last?.type !== 'text') return;
+      if (last?.type !== "text") return;
       const match = last.value.match(/\s*\{#([A-Za-z0-9_-]+)\}\s*$/);
       if (!match) return;
       last.value = last.value.slice(0, match.index);

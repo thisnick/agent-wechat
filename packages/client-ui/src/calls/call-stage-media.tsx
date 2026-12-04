@@ -4,12 +4,7 @@ import type { Connection } from "../connection.ts";
 import { ConversationAvatar, HubAvatar } from "../avatars.tsx";
 import { t } from "../i18n.ts";
 import { Icon } from "../ui.tsx";
-import {
-  isSelfParticipant,
-  type CallController,
-  type CallControllerState,
-  type CallView,
-} from "./call-controller.ts";
+import { isSelfParticipant, type CallController, type CallControllerState, type CallView } from "./call-controller.ts";
 import { callStateLabel } from "./call-labels.ts";
 import type { computePortraitStageFrame, remoteVideoAspect, VideoDimensions } from "./call-layout.ts";
 import { LocalVideoSurface, RemoteVideoCanvas } from "./call-modals.tsx";
@@ -64,12 +59,7 @@ export function renderConferenceGrid({
     >
       {joinedParticipants.length === 0 ? (
         <div className="call-tile call-tile-empty">
-          <ConversationAvatar
-            connection={connection}
-            account={account}
-            username={call.groupId ?? peerId ?? ""}
-            name={peerName}
-          />
+          <ConversationAvatar connection={connection} account={account} username={call.groupId ?? peerId ?? ""} name={peerName} />
           <strong>{peerName}</strong>
           <span>{callStateLabel(call, callState.elapsedSeconds)}</span>
         </div>
@@ -77,55 +67,23 @@ export function renderConferenceGrid({
         visibleParticipants.map((participant) => {
           const isSelf = isSelfParticipant(participant, ownUsername);
           const label = resolveName(participant.contactId);
-          const vTrack = !isSelf
-            ? videoTrackByParticipant.get(participant.participantId)
-            : undefined;
+          const vTrack = !isSelf ? videoTrackByParticipant.get(participant.participantId) : undefined;
           const hasFrame = !!vTrack && !!callState.remoteTrackFrames[vTrack.id];
-          const aTrackId = !isSelf
-            ? audioTrackByParticipant.get(participant.participantId)
-            : undefined;
-          const level = isSelf
-            ? callState.localMuted
-              ? 0
-              : callState.levels.micLevel
-            : aTrackId
-              ? (callState.levels.trackLevels[aTrackId] ?? 0)
-              : 0;
+          const aTrackId = !isSelf ? audioTrackByParticipant.get(participant.participantId) : undefined;
+          const level = isSelf ? (callState.localMuted ? 0 : callState.levels.micLevel) : aTrackId ? (callState.levels.trackLevels[aTrackId] ?? 0) : 0;
           const speaking = level > 0.08;
-          const micEnabled = isSelf
-            ? !callState.localMuted
-            : participant.microphoneEnabled;
-          const cameraEnabled = isSelf
-            ? callState.localCamera
-            : participant.cameraEnabled;
+          const micEnabled = isSelf ? !callState.localMuted : participant.microphoneEnabled;
+          const cameraEnabled = isSelf ? callState.localCamera : participant.cameraEnabled;
           return (
-            <div
-              key={participant.participantId}
-              className={`call-tile ${isSelf ? "is-self" : ""} ${speaking ? "is-speaking" : ""}`}
-            >
+            <div key={participant.participantId} className={`call-tile ${isSelf ? "is-self" : ""} ${speaking ? "is-speaking" : ""}`}>
               {isSelf && showLocalVideo ? (
-                <LocalVideoSurface
-                  stream={callState.localStream}
-                  subscribeJpeg={subscribeLocalJpeg}
-                  label={t("calls.selfView")}
-                />
+                <LocalVideoSurface stream={callState.localStream} subscribeJpeg={subscribeLocalJpeg} label={t("calls.selfView")} />
               ) : vTrack && hasFrame ? (
-                <RemoteVideoCanvas
-                  controller={controller}
-                  trackId={vTrack.id}
-                  label={label}
-                />
+                <RemoteVideoCanvas controller={controller} trackId={vTrack.id} label={label} />
               ) : (
                 <div className="call-tile-avatar">
-                  <HubAvatar
-                    connection={connection}
-                    account={account}
-                    username={participant.contactId}
-                    name={label}
-                  />
-                  {participant.membership === "invited" && (
-                    <span className="call-tile-ringing">{t("calls.invited")}</span>
-                  )}
+                  <HubAvatar connection={connection} account={account} username={participant.contactId} name={label} />
+                  {participant.membership === "invited" && <span className="call-tile-ringing">{t("calls.invited")}</span>}
                 </div>
               )}
               <div className="call-tile-footer">
@@ -143,10 +101,7 @@ export function renderConferenceGrid({
                       <Icon name="mic" />
                     </span>
                   ) : (
-                    <span
-                      className="call-badge is-neutral"
-                      title={t("calls.remoteStateUnknown")}
-                    >
+                    <span className="call-badge is-neutral" title={t("calls.remoteStateUnknown")}>
                       ·
                     </span>
                   )}
@@ -207,27 +162,16 @@ export function renderDirectStage({
   directRemoteState: { muted: boolean | undefined; cameraEnabled: boolean | undefined };
 }) {
   return (
-    <div
-      className={`call-direct-stage ${showRingingFullStageSelfView ? "is-ringing-self-view" : ""}`}
-    >
+    <div className={`call-direct-stage ${showRingingFullStageSelfView ? "is-ringing-self-view" : ""}`}>
       {hasSingleRemoteFrame && (
         <div className="call-ambient-wrap" aria-hidden="true">
-          <canvas
-            ref={ambientCanvasRef}
-            className="call-ambient-canvas"
-            width={32}
-            height={32}
-          />
+          <canvas ref={ambientCanvasRef} className="call-ambient-canvas" width={32} height={32} />
         </div>
       )}
       {singleRemoteVideo && hasSingleRemoteFrame ? (
         <div
           className={`call-direct-media ${remoteAspect.isPortrait ? "is-portrait" : "is-landscape"}`}
-          style={
-            portraitFrame
-              ? { width: `${portraitFrame.width}px`, height: `${portraitFrame.height}px` }
-              : undefined
-          }
+          style={portraitFrame ? { width: `${portraitFrame.width}px`, height: `${portraitFrame.height}px` } : undefined}
         >
           <RemoteVideoCanvas
             controller={controller}
@@ -240,42 +184,17 @@ export function renderDirectStage({
         </div>
       ) : showRingingFullStageSelfView ? (
         <>
-          <LocalVideoSurface
-            stream={callState.localStream}
-            subscribeJpeg={subscribeLocalJpeg}
-            label={t("calls.selfView")}
-            className="call-ringing-self-view"
-          />
+          <LocalVideoSurface stream={callState.localStream} subscribeJpeg={subscribeLocalJpeg} label={t("calls.selfView")} className="call-ringing-self-view" />
           <div className="call-ringing-overlay">
-            {peerId ? (
-              <HubAvatar
-                connection={connection}
-                account={account}
-                username={peerId}
-                name={peerName}
-              />
-            ) : (
-              <Icon name="video" />
-            )}
+            {peerId ? <HubAvatar connection={connection} account={account} username={peerId} name={peerName} /> : <Icon name="video" />}
             <strong>{peerName}</strong>
             <span>{callStateLabel(call, callState.elapsedSeconds)}</span>
           </div>
         </>
       ) : (
-        <div
-          className={`call-direct-placeholder ${remoteSpeaking ? "is-speaking" : ""}`}
-        >
+        <div className={`call-direct-placeholder ${remoteSpeaking ? "is-speaking" : ""}`}>
           <div className="call-placeholder-avatar-ring">
-            {peerId ? (
-              <HubAvatar
-                connection={connection}
-                account={account}
-                username={peerId}
-                name={peerName}
-              />
-            ) : (
-              <Icon name="phone" />
-            )}
+            {peerId ? <HubAvatar connection={connection} account={account} username={peerId} name={peerName} /> : <Icon name="phone" />}
           </div>
           <strong>{peerName}</strong>
           <span>{callStateLabel(call, callState.elapsedSeconds)}</span>

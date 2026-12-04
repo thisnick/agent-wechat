@@ -26,10 +26,7 @@ export class ContactCardSendError extends Error {
  * Whether retrying should mint a fresh idempotency key instead of inspecting or
  * replaying the previous send intent.
  */
-export function shouldResetContactCardSendKey(
-  error: unknown,
-  hadSendId: boolean,
-): boolean {
+export function shouldResetContactCardSendKey(error: unknown, hadSendId: boolean): boolean {
   if (error instanceof ContactCardSendError) return error.retryable;
   if (
     !hadSendId &&
@@ -82,29 +79,18 @@ export async function waitContactCardSend(
   initial: NativeSendIntent,
   options: WaitContactCardSendOptions = {},
 ): Promise<NativeSendIntent> {
-  const {
-    signal,
-    timeoutMs = 30_000,
-    pollMs = 300,
-    pause = defaultPause,
-    formatErrorCode,
-    fallbackMessage = "Contact card could not be sent.",
-  } = options;
+  const { signal, timeoutMs = 30_000, pollMs = 300, pause = defaultPause, formatErrorCode, fallbackMessage = "Contact card could not be sent." } = options;
   let current = initial;
   const deadline = Date.now() + timeoutMs;
   const waitSignal = signal ?? new AbortController().signal;
-  while (
-    (current.state === "queued" || current.state === "submitting") &&
-    Date.now() < deadline
-  ) {
+  while ((current.state === "queued" || current.state === "submitting") && Date.now() < deadline) {
     await pause(pollMs, waitSignal);
     waitSignal.throwIfAborted();
     current = await client.send(account, current.id, signal);
   }
   if (current.state === "accepted") return current;
   const code = current.errorCode?.trim() || undefined;
-  const message =
-    code && formatErrorCode ? formatErrorCode(code) : fallbackMessage;
+  const message = code && formatErrorCode ? formatErrorCode(code) : fallbackMessage;
   if (current.state === "failed" || current.state === "cancelled") {
     throw new ContactCardSendError(message, true, code);
   }
@@ -123,11 +109,7 @@ export type ShareCardAttempt = {
 };
 
 /** Stable attempt key persisted across Share dialog opens for one account session. */
-export function shareCardAttemptKey(
-  account: string,
-  threadId: string,
-  target: Pick<ShareCardTarget, "contactId">,
-): string {
+export function shareCardAttemptKey(account: string, threadId: string, target: Pick<ShareCardTarget, "contactId">): string {
   return `${account}\0${threadId}\0${target.contactId}`;
 }
 
@@ -162,21 +144,13 @@ export function isShareableContactId(username: string | null | undefined): boole
 
 /** Whether a saved contact row represents an Official / Business account. */
 export function isOfficialAccountContact(contact: Pick<NativeContact, "id" | "classification">): boolean {
-  return (
-    contact.classification?.category === "business" ||
-    contact.id.startsWith("gh_") ||
-    contact.id === "weixin"
-  );
+  return contact.classification?.category === "business" || contact.id.startsWith("gh_") || contact.id === "weixin";
 }
 
 /** Card kind for an Official / Business account, or null for non-business contacts. */
-export function officialAccountCardKind(
-  contact: Pick<NativeContact, "id" | "classification">,
-): "official_account" | "photo_account" | null {
+export function officialAccountCardKind(contact: Pick<NativeContact, "id" | "classification">): "official_account" | "photo_account" | null {
   if (!isOfficialAccountContact(contact)) return null;
-  return contact.classification?.businessKind === "photo_account"
-    ? "photo_account"
-    : "official_account";
+  return contact.classification?.businessKind === "photo_account" ? "photo_account" : "official_account";
 }
 
 /** Whether a saved contact row should appear in the composer Share Contact picker. */
@@ -184,12 +158,7 @@ export function isShareableContact(contact: Pick<NativeContact, "id" | "classifi
   if (!isShareableContactId(contact.id)) return false;
   if (contact.relation && contact.relation !== "friend") return false;
   const category = contact.classification?.category;
-  if (
-    category === "group" ||
-    category === "system" ||
-    category === "openim" ||
-    category === "openim_customer_service"
-  ) {
+  if (category === "group" || category === "system" || category === "openim" || category === "openim_customer_service") {
     return false;
   }
   return true;
@@ -234,16 +203,10 @@ export function messageSenderCardTarget(
     threadId.endsWith("@chatroom") ||
     threadId.endsWith("@im.chatroom") ||
     threadId.endsWith("@qy_g");
-  if (
-    !isGroup &&
-    (thread?.kind === "system" ||
-      thread?.classification?.category === "system")
-  ) {
+  if (!isGroup && (thread?.kind === "system" || thread?.classification?.category === "system")) {
     return null;
   }
-  const senderId = isGroup
-    ? (message.senderId?.trim() ?? "")
-    : message.senderId?.trim() || threadId;
+  const senderId = isGroup ? (message.senderId?.trim() ?? "") : message.senderId?.trim() || threadId;
   if (!senderId) return null;
   const own = ownUsername?.trim() || "";
   if (

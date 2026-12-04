@@ -35,13 +35,11 @@ export const LEFTOVER_HUB_SETTINGS = {
 
 export const CRASHED_HUB_SETTINGS = {
   ...LEFTOVER_HUB_SETTINGS,
-  localHubError:
-    "The local hub exited unexpectedly (signal 9). Existing profiles were preserved.",
+  localHubError: "The local hub exited unexpectedly (signal 9). Existing profiles were preserved.",
   leftoverHub: false,
   localHubStatus: {
     state: "crashed",
-    reason:
-      "The local hub exited unexpectedly (signal 9). Existing profiles were preserved.",
+    reason: "The local hub exited unexpectedly (signal 9). Existing profiles were preserved.",
     leftover: false,
     portInUseByOther: false,
   },
@@ -49,13 +47,11 @@ export const CRASHED_HUB_SETTINGS = {
 
 export const OFFICIAL_CONFLICT_HUB_SETTINGS = {
   ...LEFTOVER_HUB_SETTINGS,
-  localHubError:
-    "Official WeChat is running on this device. Quit official WeChat before starting this device's hub so only one app writes to your profile.",
+  localHubError: "Official WeChat is running on this device. Quit official WeChat before starting this device's hub so only one app writes to your profile.",
   leftoverHub: false,
   localHubStatus: {
     state: "official_conflict",
-    reason:
-      "Official WeChat is running on this device. Quit official WeChat before starting this device's hub so only one app writes to your profile.",
+    reason: "Official WeChat is running on this device. Quit official WeChat before starting this device's hub so only one app writes to your profile.",
     leftover: false,
     portInUseByOther: false,
   },
@@ -67,8 +63,7 @@ export const STOPPED_HUB_SETTINGS = {
   leftoverHub: false,
   localHubStatus: {
     state: "stopped",
-    reason:
-      "This device's hub was stopped and will not restart automatically.",
+    reason: "This device's hub was stopped and will not restart automatically.",
     leftover: false,
     portInUseByOther: false,
   },

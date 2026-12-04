@@ -99,10 +99,7 @@ export const wechatPlugin: ChannelPlugin<ResolvedWeChatAccount> = {
   config: {
     listAccountIds: (_cfg) => [DEFAULT_ACCOUNT_ID],
     resolveAccount: (cfg, accountId) => {
-      const account = resolveWeChatAccount(
-        cfg as unknown as Record<string, unknown>,
-        accountId ?? undefined,
-      );
+      const account = resolveWeChatAccount(cfg as unknown as Record<string, unknown>, accountId ?? undefined);
       if (!account) {
         return {
           accountId: accountId ?? DEFAULT_ACCOUNT_ID,
@@ -121,8 +118,7 @@ export const wechatPlugin: ChannelPlugin<ResolvedWeChatAccount> = {
     },
     isEnabled: (account) => account.enabled && !!account.serverUrl,
     isConfigured: (account) => !!account.serverUrl,
-    unconfiguredReason: () =>
-      "Configure channels.agent-wechat.native with a managed or external daemon",
+    unconfiguredReason: () => "Configure channels.agent-wechat.native with a managed or external daemon",
   },
 
   // ---- Security adapter ----
@@ -180,8 +176,14 @@ export const wechatPlugin: ChannelPlugin<ResolvedWeChatAccount> = {
   gateway: {
     startAccount: async (ctx) => {
       ctx.log?.info?.(`[wechat:${ctx.accountId}] Starting native event consumer at ${ctx.account.serverUrl}`);
-      return startNativeMonitor({ account: ctx.account, abortSignal: ctx.abortSignal,
-        runtime: ctx.runtime, setStatus: ctx.setStatus, log: ctx.log, cfg: ctx.cfg });
+      return startNativeMonitor({
+        account: ctx.account,
+        abortSignal: ctx.abortSignal,
+        runtime: ctx.runtime,
+        setStatus: ctx.setStatus,
+        log: ctx.log,
+        cfg: ctx.cfg,
+      });
     },
     loginWithQrStart: async ({ accountId, force, timeoutMs }) => {
       const account = resolveWeChatAccount(getWeChatRuntime().config.current() as Record<string, unknown>, accountId ?? undefined);
@@ -213,10 +215,13 @@ export const wechatPlugin: ChannelPlugin<ResolvedWeChatAccount> = {
   status: {
     collectStatusIssues: collectWeChatStatusIssues,
     buildAccountSnapshot: ({ account, runtime }) => ({
-      accountId: account?.accountId ?? "default", backend: "native",
+      accountId: account?.accountId ?? "default",
+      backend: "native",
       handoffUnconfirmed: (runtime as any)?.handoffUnconfirmed,
-      enabled: account?.enabled ?? false, configured: Boolean(account?.native),
-      running: runtime?.running ?? false, connected: runtime?.connected ?? false,
+      enabled: account?.enabled ?? false,
+      configured: Boolean(account?.native),
+      running: runtime?.running ?? false,
+      connected: runtime?.connected ?? false,
       linked: runtime?.linked ?? false,
     }),
   },
@@ -233,16 +238,20 @@ export const wechatPlugin: ChannelPlugin<ResolvedWeChatAccount> = {
       if (!account?.native) return [];
       const { client } = await ensureNativeHost(account.native);
       const page = await client.contacts(account.native.accountId, { query: query ?? undefined, limit: Math.min(limit ?? 50, 200) });
-      return page.items.filter((item): item is NativeContact => !isNativeTombstone(item)).slice(0, limit ?? 50)
-        .map(item => ({ kind: "user" as const, id: item.id, name: item.displayName ?? item.id }));
+      return page.items
+        .filter((item): item is NativeContact => !isNativeTombstone(item))
+        .slice(0, limit ?? 50)
+        .map((item) => ({ kind: "user" as const, id: item.id, name: item.displayName ?? item.id }));
     },
     listGroups: async ({ cfg, query, limit }) => {
       const account = resolveWeChatAccount(cfg as Record<string, unknown>);
       if (!account?.native) return [];
       const { client } = await ensureNativeHost(account.native);
       const page = await client.groups(account.native.accountId, { query: query ?? undefined, limit: Math.min(limit ?? 50, 200) });
-      return page.items.filter((item): item is NativeGroup => !isNativeTombstone(item)).slice(0, limit ?? 50)
-        .map(item => ({ kind: "group" as const, id: item.id, name: item.displayName ?? item.id }));
+      return page.items
+        .filter((item): item is NativeGroup => !isNativeTombstone(item))
+        .slice(0, limit ?? 50)
+        .map((item) => ({ kind: "group" as const, id: item.id, name: item.displayName ?? item.id }));
     },
   },
   heartbeat: {
@@ -254,16 +263,29 @@ export const wechatPlugin: ChannelPlugin<ResolvedWeChatAccount> = {
         const status = await client.account(account.native.accountId);
         const ready = status.authenticated === true && status.connection === "online";
         return { ok: ready, reason: ready ? "ok" : "wechat-not-logged-in" };
-      } catch { return { ok: false, reason: "wechat-native-unreachable" }; }
+      } catch {
+        return { ok: false, reason: "wechat-native-unreachable" };
+      }
     },
   },
   setup: {
     applyAccountConfig: ({ cfg, input }: { cfg: any; accountId?: string; input: any }) => {
       const native = input.native ?? cfg.channels?.["agent-wechat"]?.native;
-      if (!native) throw new Error("Set channels.agent-wechat.native: mode, accountId, token reference and consumerStateDir; managed mode needs an installed wx and dataDir, external mode needs an endpoint");
-      return { ...cfg, channels: { ...cfg.channels, "agent-wechat": {
-        ...cfg.channels?.["agent-wechat"], enabled: true, native,
-      } } };
+      if (!native)
+        throw new Error(
+          "Set channels.agent-wechat.native: mode, accountId, token reference and consumerStateDir; managed mode needs an installed wx and dataDir, external mode needs an endpoint",
+        );
+      return {
+        ...cfg,
+        channels: {
+          ...cfg.channels,
+          "agent-wechat": {
+            ...cfg.channels?.["agent-wechat"],
+            enabled: true,
+            native,
+          },
+        },
+      };
     },
   },
 };

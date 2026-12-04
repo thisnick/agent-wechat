@@ -7,37 +7,20 @@ import { crc32 } from "node:zlib";
 import { browserNavigationAcceptance } from "./browser-navigation.mjs";
 import { reloadPage } from "./webdriver-navigation.mjs";
 
-export async function interfaceAcceptance({
-  script,
-  invoke,
-  until,
-  resize,
-  capture,
-}) {
-  const png = Buffer.from(
-    "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAFElEQVR4nGPUrZjGgA0wYRUdtBIA+kEBS3hZwQIAAAAASUVORK5CYII=",
-    "base64",
-  );
+export async function interfaceAcceptance({ script, invoke, until, resize, capture }) {
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAFElEQVR4nGPUrZjGgA0wYRUdtBIA+kEBS3hZwQIAAAAASUVORK5CYII=", "base64");
   // Multi-chunk (> 256 KiB) valid PNG carrying arbitrary binary bytes in an
   // ancillary chunk so native WebView downloads exercise raw IPC framing.
   const largePayloadLen = 300 * 1024 + 17;
   const largePng = (() => {
     const payload = Buffer.alloc(largePayloadLen);
-    for (let i = 0; i < largePayloadLen; i++)
-      payload[i] = (i ^ (i >>> 9) ^ (i >>> 17)) & 0xff;
+    for (let i = 0; i < largePayloadLen; i++) payload[i] = (i ^ (i >>> 9) ^ (i >>> 17)) & 0xff;
     const type = Buffer.from("awXt");
     const length = Buffer.alloc(4);
     length.writeUInt32BE(largePayloadLen, 0);
     const crc = Buffer.alloc(4);
     crc.writeUInt32BE(crc32(Buffer.concat([type, payload])) >>> 0, 0);
-    return Buffer.concat([
-      png.subarray(0, -12),
-      length,
-      type,
-      payload,
-      crc,
-      png.subarray(-12),
-    ]);
+    return Buffer.concat([png.subarray(0, -12), length, type, payload, crc, png.subarray(-12)]);
   })();
   const peers = ["first", "second"];
   const threads = peers.map((id) => ({
@@ -144,17 +127,8 @@ export async function interfaceAcceptance({
     const path = new URL(req.url, "http://localhost").pathname;
     if (path === "/browser" || /^\/assets\/[\w.-]+$/.test(path)) {
       const file = path === "/browser" ? "/index.html" : path;
-      res.setHeader(
-        "Content-Type",
-        path === "/browser"
-          ? "text/html"
-          : path.endsWith(".css")
-          ? "text/css"
-          : "text/javascript",
-      );
-      return res.end(
-        await readFile(new URL("../../client-ui/dist" + file, import.meta.url)),
-      );
+      res.setHeader("Content-Type", path === "/browser" ? "text/html" : path.endsWith(".css") ? "text/css" : "text/javascript");
+      return res.end(await readFile(new URL("../../client-ui/dist" + file, import.meta.url)));
     }
     res.setHeader("Content-Type", "application/json");
     const json = (value) => res.end(JSON.stringify(value));
@@ -165,28 +139,18 @@ export async function interfaceAcceptance({
       });
     if (path === "/v1/accounts")
       return json({
-        items: [
-          { id: "fixture", alias: "Interface fixture", authenticated: true },
-        ],
+        items: [{ id: "fixture", alias: "Interface fixture", authenticated: true }],
       });
-    if (path === "/v1/accounts/fixture")
-      return json({ authenticated: true, contactSyncReady: true });
+    if (path === "/v1/accounts/fixture") return json({ authenticated: true, contactSyncReady: true });
     if (path.endsWith("/capabilities")) return json({});
-    if (path.endsWith("/threads"))
-      return json({ items: threads, nextCursor: null, asOfEventCursor: "0" });
-    if (path.endsWith("/threads/first/messages"))
-      return json({ items: messages, nextCursor: null, asOfEventCursor: "0" });
-    if (path.endsWith("/contacts") || path.endsWith("/messages"))
-      return json({ items: [], nextCursor: null, asOfEventCursor: "0" });
+    if (path.endsWith("/threads")) return json({ items: threads, nextCursor: null, asOfEventCursor: "0" });
+    if (path.endsWith("/threads/first/messages")) return json({ items: messages, nextCursor: null, asOfEventCursor: "0" });
+    if (path.endsWith("/contacts") || path.endsWith("/messages")) return json({ items: [], nextCursor: null, asOfEventCursor: "0" });
     if (/\/messages\/[^/]+$/.test(path)) originalLookups++;
     if (path.endsWith("/read-state")) return json({});
-    const messageAssets = assets.filter((asset) =>
-      path.endsWith(`/messages/${asset.messageId}/media`),
-    );
+    const messageAssets = assets.filter((asset) => path.endsWith(`/messages/${asset.messageId}/media`));
     if (messageAssets.length) return json({ items: messageAssets });
-    const contentAsset = assets.find((asset) =>
-      path.endsWith(`/media/${asset.id}/content`),
-    );
+    const contentAsset = assets.find((asset) => path.endsWith(`/media/${asset.id}/content`));
     if (contentAsset) {
       res.setHeader("Content-Type", "image/png");
       return res.end(contentAsset.id === "fixture-asset-0" ? largePng : png);
@@ -207,16 +171,9 @@ export async function interfaceAcceptance({
     json({ error: { code: "not_found" } });
   });
   let connection;
-  const click = (text) =>
-    script(
-      `[...document.querySelectorAll('button')].find(b => b.textContent.trim() === ${JSON.stringify(
-        text,
-      )}).click(); return true`,
-    );
-  const avatars =
-    "return [...document.querySelectorAll('.conversation-avatar img')].map(im => im.naturalWidth)";
-  const imagesReady = (widths) =>
-    widths.length >= 2 && widths.every((width) => width === 8);
+  const click = (text) => script(`[...document.querySelectorAll('button')].find(b => b.textContent.trim() === ${JSON.stringify(text)}).click(); return true`);
+  const avatars = "return [...document.querySelectorAll('.conversation-avatar img')].map(im => im.naturalWidth)";
+  const imagesReady = (widths) => widths.length >= 2 && widths.every((width) => width === 8);
   try {
     await new Promise((resolve) => backend.listen(0, "127.0.0.1", resolve));
     connection = await invoke("desktop_remote", {
@@ -226,13 +183,8 @@ export async function interfaceAcceptance({
       certificate: null,
     });
     await reloadPage(script, until);
-    await until(
-      "return Boolean(document.querySelector('.login-account'))",
-      Boolean,
-    );
-    await script(
-      "document.querySelector('.login-account').click(); return true",
-    );
+    await until("return Boolean(document.querySelector('.login-account'))", Boolean);
+    await script("document.querySelector('.login-account').click(); return true");
     await until(avatars, imagesReady);
     assert.equal(avatarReads, 2);
     // Displaying an object URL does not mean the optional IndexedDB write has
@@ -256,11 +208,7 @@ export async function interfaceAcceptance({
     );
     await reloadPage(script, until);
     await until(avatars, imagesReady);
-    assert.equal(
-      avatarReads,
-      2,
-      "restart must reuse readable local image bytes",
-    );
+    assert.equal(avatarReads, 2, "restart must reuse readable local image bytes");
     // Recreate the older storage format to check upgrade recovery in real WebKit.
     await script(`return new Promise((resolve, reject) => {
       const open = indexedDB.open('agent-wechat-cache');
@@ -282,20 +230,14 @@ export async function interfaceAcceptance({
     })`);
     await reloadPage(script, until);
     await until(avatars, imagesReady);
-    assert.ok(
-      avatarReads <= 4,
-      "legacy recovery must fetch cached bytes at most once per avatar",
-    );
+    assert.ok(avatarReads <= 4, "legacy recovery must fetch cached bytes at most once per avatar");
     await resize(1200, 1000);
     await script("document.querySelector('.chat-row').click(); return true");
-    await until(
-      "return [...document.querySelectorAll('article[data-message-id]')].map(el => el.dataset.messageId)",
-      (ids) => messages.every((message) => ids.includes(message.id)),
+    await until("return [...document.querySelectorAll('article[data-message-id]')].map(el => el.dataset.messageId)", (ids) =>
+      messages.every((message) => ids.includes(message.id)),
     );
     for (const id of messages.map((message) => message.id)) {
-      await script(
-        `document.querySelector('[data-message-id="${id}"]').scrollIntoView({block:'center'}); return true`,
-      );
+      await script(`document.querySelector('[data-message-id="${id}"]').scrollIntoView({block:'center'}); return true`);
       await until(
         `return document.querySelector('[data-message-id="${id}"] img.media-preview, [data-message-id="${id}"] .shared-link-art img')?.naturalWidth`,
         (width) => width === 8,
@@ -323,37 +265,16 @@ export async function interfaceAcceptance({
       })`,
       Boolean,
     );
-    const compact =
-      await script(`const card = document.querySelector('.compact-link-card');
+    const compact = await script(`const card = document.querySelector('.compact-link-card');
       return {text:card.innerText, links:document.querySelectorAll('.quote-preview a, .quote-preview button').length,
       width:card.getBoundingClientRect().width, bubble:card.closest('.bubble').getBoundingClientRect().width,
       stickers:document.querySelectorAll('.sticker-card img').length};`);
-    assert.ok(
-      compact.text.includes(link.title) && compact.text.includes("example.com"),
-    );
-    assert.ok(
-      !compact.text.includes(link.description) &&
-        !compact.text.includes(link.url),
-    );
-    assert.equal(
-      compact.links,
-      0,
-      "quote previews must have a single navigation target",
-    );
-    assert.ok(
-      compact.width <= compact.bubble,
-      "compact cards must fit their reply bubble",
-    );
-    assert.equal(
-      compact.stickers,
-      2,
-      "shared sticker and embedded quote must both render",
-    );
-    assert.equal(
-      originalLookups,
-      0,
-      "rendering quotes must not fetch original messages",
-    );
+    assert.ok(compact.text.includes(link.title) && compact.text.includes("example.com"));
+    assert.ok(!compact.text.includes(link.description) && !compact.text.includes(link.url));
+    assert.equal(compact.links, 0, "quote previews must have a single navigation target");
+    assert.ok(compact.width <= compact.bubble, "compact cards must fit their reply bubble");
+    assert.equal(compact.stickers, 2, "shared sticker and embedded quote must both render");
+    assert.equal(originalLookups, 0, "rendering quotes must not fetch original messages");
     if (capture) await capture();
     await resize(420, 820);
     const headerAvatars = `return [...document.querySelectorAll('.chat-header .conversation-avatar img')].map(img => {
@@ -362,8 +283,7 @@ export async function interfaceAcceptance({
       return { loaded: img.naturalWidth === 8, visible: rect.width > 0 && rect.height > 0,
         contained: rect.left >= frame.left && rect.right <= frame.right && rect.top >= frame.top && rect.bottom <= frame.bottom };
     });`;
-    const headerReady = (count) => (avatars) =>
-      avatars.length === count && avatars.every((avatar) => avatar.loaded && avatar.visible && avatar.contained);
+    const headerReady = (count) => (avatars) => avatars.length === count && avatars.every((avatar) => avatar.loaded && avatar.visible && avatar.contained);
     await until(headerAvatars, headerReady(1));
     const readsBeforeGroup = avatarReads;
     await script("document.querySelector('button[aria-label=\"Back to conversations\"]').click(); return true");
@@ -374,97 +294,67 @@ export async function interfaceAcceptance({
     await script("document.querySelector('.chat-row').click(); return true");
     await until(headerAvatars, headerReady(1));
     await until("return document.querySelectorAll('.quote-preview').length", (count) => count === 2);
-    const bounds =
-      await script(`return [...document.querySelectorAll('.quote-preview')].map(el => {
+    const bounds = await script(`return [...document.querySelectorAll('.quote-preview')].map(el => {
       const rect = el.getBoundingClientRect(); return {right:rect.right, width:innerWidth}; });`);
     assert.ok(
       bounds.every((rect) => rect.right <= rect.width),
       "quote previews must fit narrow windows",
     );
     await resize(1200, 1000);
-    await script(
-      "document.querySelector('[data-message-id=link-reply] .quote-preview').click(); return true",
-    );
-    await until(
-      "return document.querySelector('.quote-target')?.dataset.messageId",
-      (id) => id === "link-original",
-    );
-    await script(
-      "document.querySelector('button[aria-label=\"Settings\"]').click(); return true",
-    );
+    await script("document.querySelector('[data-message-id=link-reply] .quote-preview').click(); return true");
+    await until("return document.querySelector('.quote-target')?.dataset.messageId", (id) => id === "link-original");
+    await script("document.querySelector('button[aria-label=\"Settings\"]').click(); return true");
     const accountToggle = "document.querySelector('.account-settings .setting input[type=checkbox]')";
     await until(`return ${accountToggle} && !${accountToggle}.disabled`, Boolean);
     assert.equal(await script(`return ${accountToggle}.checked`), true);
     const accountScope = { connectionId: connection.id, serverId: "interface-fixture", accountId: "fixture" };
     for (const enabled of [false, true]) {
       await script(`${accountToggle}.click(); return true`);
-      await until(`return ${accountToggle}.disabled`, value => !value);
+      await until(`return ${accountToggle}.disabled`, (value) => !value);
       assert.equal((await invoke("notifications_account_settings", accountScope)).enabled, enabled);
     }
     const masterToggle = "document.querySelector('.desktop-preferences input[aria-label=\"Message notifications\"]')";
     await script(`${masterToggle}.click(); return true`);
     await until("return document.querySelector('.account-settings').innerText.includes('Desktop notifications are turned off.')", Boolean);
     assert.equal(await script(`return ${accountToggle}.checked`), true, "the master switch must preserve account preferences");
-    await until(`return ${masterToggle}.disabled`, value => !value);
+    await until(`return ${masterToggle}.disabled`, (value) => !value);
     await script(`${masterToggle}.click(); return true`);
-    await until("return document.querySelector('.account-settings').innerText.includes('Desktop notifications are turned off.')", value => !value);
-    assert.equal(await script("return [...document.querySelectorAll('.desktop-preferences button')].some(button => button.textContent.trim() === 'Preview')"), false);
+    await until("return document.querySelector('.account-settings').innerText.includes('Desktop notifications are turned off.')", (value) => !value);
+    assert.equal(
+      await script("return [...document.querySelectorAll('.desktop-preferences button')].some(button => button.textContent.trim() === 'Preview')"),
+      false,
+    );
     assert.equal(await script("return getComputedStyle(document.querySelector('.desktop-update-settings')).borderBottomWidth"), "0px");
     await click("Switch hub");
-    await until("return document.body.innerText", (text) =>
-      text.includes("Welcome to AgentWechat"),
-    );
+    await until("return document.body.innerText", (text) => text.includes("Welcome to AgentWechat"));
     await click("Desktop settings");
-    await until("return document.body.innerText", (text) =>
-      text.includes("Interface fixture hub"),
-    );
+    await until("return document.body.innerText", (text) => text.includes("Interface fixture hub"));
     let graphicHeight;
     for (const width of [900, 1200]) {
       await resize(width, 650);
-      const layout =
-        await script(`const panel = document.querySelector('.onboarding-main');
+      const layout = await script(`const panel = document.querySelector('.onboarding-main');
         panel.scrollTop = panel.scrollHeight;
         const scrollable = panel.scrollHeight > panel.clientHeight && panel.scrollTop > 0;
         // Back sits above the heading, so returning to the top must bring it into view.
         panel.scrollTop = 0;
         const rect = panel.querySelector('.step-back').getBoundingClientRect();
         return { scrollable, top: rect.top, bottom: rect.bottom, height: innerHeight, graphic: document.querySelector('.app-illustration').getBoundingClientRect().height };`);
-      assert.ok(
-        layout.scrollable,
-        "long settings must scroll inside their panel",
-      );
-      assert.ok(
-        layout.top >= 0 && layout.bottom <= layout.height,
-        "Back must be reachable",
-      );
-      if (graphicHeight !== undefined)
-        assert.ok(
-          Math.abs(layout.graphic - graphicHeight) < 1,
-          "illustration size must follow height, not width",
-        );
+      assert.ok(layout.scrollable, "long settings must scroll inside their panel");
+      assert.ok(layout.top >= 0 && layout.bottom <= layout.height, "Back must be reachable");
+      if (graphicHeight !== undefined) assert.ok(Math.abs(layout.graphic - graphicHeight) < 1, "illustration size must follow height, not width");
       graphicHeight = layout.graphic;
     }
     await script(
       "[...document.querySelectorAll('.setting')].find(row => row.textContent.includes('Interface fixture hub')).querySelector('button').click(); return true",
     );
-    await until(
-      "return document.body.innerText",
-      (text) => !text.includes("Interface fixture hub"),
-    );
+    await until("return document.body.innerText", (text) => !text.includes("Interface fixture hub"));
     await click("Back");
     await until(
       "return [...document.querySelectorAll('.desktop-choices button')].map(b => b.textContent)",
-      (labels) =>
-        labels.length > 0 &&
-        !labels.some((label) => label.includes("Interface fixture hub")),
+      (labels) => labels.length > 0 && !labels.some((label) => label.includes("Interface fixture hub")),
     );
     await click("Connect to another hub");
-    assert.equal(
-      await script(
-        "return Boolean(document.querySelector('.desktop-certificate'))",
-      ),
-      false,
-    );
+    assert.equal(await script("return Boolean(document.querySelector('.desktop-certificate'))"), false);
     const borders = await script(
       "const input = document.querySelector('input[type=url]'); return {width:getComputedStyle(input).borderTopWidth,background:getComputedStyle(input).backgroundColor}",
     );
@@ -473,25 +363,17 @@ export async function interfaceAcceptance({
     await script(
       "const input=document.querySelector('input[type=url]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'https://hub.example'); input.dispatchEvent(new Event('input',{bubbles:true})); return true",
     );
-    await until(
-      "return Boolean(document.querySelector('.desktop-certificate:not([open])'))",
-      Boolean,
-    );
+    await until("return Boolean(document.querySelector('.desktop-certificate:not([open])'))", Boolean);
     await click("Back");
     await invoke("desktop_select", { id: "local" });
     await reloadPage(script, until);
-    await until("return document.body.innerText", (text) =>
-      text.includes("Add WeChat account"),
-    );
-    await browserNavigationAcceptance(
-      "http://127.0.0.1:" + backend.address().port,
-    );
+    await until("return document.body.innerText", (text) => text.includes("Add WeChat account"));
+    await browserNavigationAcceptance("http://127.0.0.1:" + backend.address().port);
     console.log(
       "Native interface: cached avatars survive reload and remain visible in mobile direct/group headers, forgotten hubs refresh, settings scroll and certificate fields stay optional",
     );
   } finally {
-    if (connection)
-      await invoke("desktop_forget", { id: connection.id }).catch(() => {});
+    if (connection) await invoke("desktop_forget", { id: connection.id }).catch(() => {});
     backend.closeAllConnections();
     await new Promise((resolve) => backend.close(resolve));
   }

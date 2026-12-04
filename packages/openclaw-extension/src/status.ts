@@ -7,24 +7,34 @@ export interface StatusIssue {
 }
 
 export function collectWeChatStatusIssues(
-  accounts: Array<{ accountId: string; connected?: boolean; linked?: boolean; lastError?: string | null; authStatus?: string; backend?: string; handoffUnconfirmed?: boolean }>,
+  accounts: Array<{
+    accountId: string;
+    connected?: boolean;
+    linked?: boolean;
+    lastError?: string | null;
+    authStatus?: string;
+    backend?: string;
+    handoffUnconfirmed?: boolean;
+  }>,
 ): StatusIssue[] {
   const issues: StatusIssue[] = [];
 
   for (const snapshot of accounts) {
     if (snapshot.handoffUnconfirmed) {
-      issues.push({ channel: "agent-wechat", accountId: snapshot.accountId, kind: "runtime",
+      issues.push({
+        channel: "agent-wechat",
+        accountId: snapshot.accountId,
+        kind: "runtime",
         message: "Prepared model handoff was not confirmed by this OpenClaw host; automatic read state remains unchanged.",
-        fix: "Select native.readPolicy=on_inbound to mark successfully handled conversations read without model hooks, or use a compatible prepared-run SDK hook." });
+        fix: "Select native.readPolicy=on_inbound to mark successfully handled conversations read without model hooks, or use a compatible prepared-run SDK hook.",
+      });
     }
     if (snapshot.connected === false) {
       issues.push({
         channel: "agent-wechat",
         accountId: snapshot.accountId,
         kind: "runtime",
-        message: snapshot.lastError
-          ? `Cannot reach agent-wechat server: ${snapshot.lastError}`
-          : "Cannot reach agent-wechat server.",
+        message: snapshot.lastError ? `Cannot reach agent-wechat server: ${snapshot.lastError}` : "Cannot reach agent-wechat server.",
         fix: "Check the configured native daemon endpoint/token and owned service status (wx serve).",
       });
     } else if (snapshot.linked === false) {

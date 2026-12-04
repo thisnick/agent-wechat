@@ -38,32 +38,14 @@ export function AccountChooser({
   return (
     <>
       <div className="welcome-heading">
-        <h1>
-          {state.accounts.length
-            ? t("main.chooseAccount")
-            : t("main.signWechat")}
-        </h1>
-        {!state.accounts.length && (
-          <p>
-            {simulator
-              ? t("main.createSyntheticAccountTryConnected")
-              : t("main.addWechatAccountGetStarted")}
-          </p>
-        )}
+        <h1>{state.accounts.length ? t("main.chooseAccount") : t("main.signWechat")}</h1>
+        {!state.accounts.length && <p>{simulator ? t("main.createSyntheticAccountTryConnected") : t("main.addWechatAccountGetStarted")}</p>}
       </div>
-      {state.signInRequired && (
-        <ErrorNotice>
-          {t("main.wechatSignedOutSignAgain")}
-        </ErrorNotice>
-      )}
+      {state.signInRequired && <ErrorNotice>{t("main.wechatSignedOutSignAgain")}</ErrorNotice>}
       {localHubBanner && (
         <ErrorNotice>
           {localHubBanner}{" "}
-          <button
-            type="button"
-            className="text-button"
-            onClick={() => disconnect(true)}
-          >
+          <button type="button" className="text-button" onClick={() => disconnect(true)}>
             {t("main.troubleshoot")}
           </button>
         </ErrorNotice>
@@ -72,24 +54,11 @@ export function AccountChooser({
       <div className="login-accounts">
         {state.accounts.map((a) => (
           <div className="profile-row" key={a.id}>
-            <button
-              className="login-account"
-              disabled={busy}
-              onClick={() => void open(a)}
-            >
-              <HubAvatar
-                connection={connection}
-                account={a.id}
-                username={a.ownUsername}
-                name={a.alias || a.id}
-              />
+            <button className="login-account" disabled={busy} onClick={() => void open(a)}>
+              <HubAvatar connection={connection} account={a.id} username={a.ownUsername} name={a.alias || a.id} />
               <span>
                 <strong>{a.alias || a.id}</strong>
-                <small>
-                  {a.authenticated
-                    ? t("main.openChats")
-                    : t("main.signWechat")}
-                </small>
+                <small>{a.authenticated ? t("main.openChats") : t("main.signWechat")}</small>
               </span>
               <Icon name="chevron" />
             </button>
@@ -127,15 +96,8 @@ export function AccountChooser({
         />
       )}
       {error && <ErrorNotice>{error}</ErrorNotice>}
-      <button
-        className="continue-button"
-        disabled={busy}
-        onClick={() => void add()}
-      >
-        {busy
-          ? t("main.opening")
-          : t("main.addWechatAccount")}{" "}
-        <Icon name="plus" />
+      <button className="continue-button" disabled={busy} onClick={() => void add()}>
+        {busy ? t("main.opening") : t("main.addWechatAccount")} <Icon name="plus" />
       </button>
       <button className="quiet-button" onClick={() => disconnect(false)}>
         {t("main.connectDifferentAgentWechatHub")}

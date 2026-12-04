@@ -41,26 +41,11 @@ test("canSelectMessage admits voice and WeCom cards when download is enabled", (
     summary: null,
   };
 
-  assert.equal(
-    canSelectMessage(voice, { forwardEnabled: true, downloadEnabled: false }),
-    false,
-  );
-  assert.equal(
-    canSelectMessage(voice, { forwardEnabled: true, downloadEnabled: true }),
-    true,
-  );
-  assert.equal(
-    canSelectMessage(wecom, { forwardEnabled: false, downloadEnabled: true }),
-    true,
-  );
-  assert.equal(
-    canSelectMessage(recalled, { forwardEnabled: true, downloadEnabled: true }),
-    false,
-  );
-  assert.equal(
-    canSelectMessage(system, { forwardEnabled: true, downloadEnabled: true }),
-    false,
-  );
+  assert.equal(canSelectMessage(voice, { forwardEnabled: true, downloadEnabled: false }), false);
+  assert.equal(canSelectMessage(voice, { forwardEnabled: true, downloadEnabled: true }), true);
+  assert.equal(canSelectMessage(wecom, { forwardEnabled: false, downloadEnabled: true }), true);
+  assert.equal(canSelectMessage(recalled, { forwardEnabled: true, downloadEnabled: true }), false);
+  assert.equal(canSelectMessage(system, { forwardEnabled: true, downloadEnabled: true }), false);
 });
 
 test("formatBytes and formatDownloadSizeEstimate explicitly show Unknown sizes", () => {
@@ -141,35 +126,17 @@ test("formatBytes and formatDownloadSizeEstimate explicitly show Unknown sizes",
   assert.equal(formatDownloadKind("voice"), "Voice note");
   assert.equal(formatDownloadKind("image"), "Image");
   assert.equal(formatDownloadKind("text"), "Message");
-  assert.equal(
-    formatFallbackReason("standard_unavailable"),
-    "Standard copy unavailable",
-  );
+  assert.equal(formatFallbackReason("standard_unavailable"), "Standard copy unavailable");
   assert.equal(formatDownloadSkipReason("unsupported_media"), "Unsupported message");
-  assert.equal(
-    formatDownloadSkipReason("media_integrity_failed"),
-    "File verification failed",
-  );
-  assert.equal(
-    formatDownloadBundleReason("no_downloadable_items"),
-    "None of the selected messages can be downloaded.",
-  );
+  assert.equal(formatDownloadSkipReason("media_integrity_failed"), "File verification failed");
+  assert.equal(formatDownloadBundleReason("no_downloadable_items"), "None of the selected messages can be downloaded.");
   assert.equal(
     readableDownloadError(new NativeApiError(409, "message_recalled", false)),
     "One or more selected messages were recalled and cannot be downloaded.",
   );
-  assert.equal(
-    readableDownloadError(new NativeApiError(403, "forbidden", false)),
-    "Your access key does not allow downloading media attachments.",
-  );
-  assert.equal(
-    readableSaveError("desktop io error"),
-    "Could not save the download to disk.",
-  );
-  assert.equal(
-    readableSaveError(new Error("raw internal error")),
-    "Could not save the download to disk.",
-  );
+  assert.equal(readableDownloadError(new NativeApiError(403, "forbidden", false)), "Your access key does not allow downloading media attachments.");
+  assert.equal(readableSaveError("desktop io error"), "Could not save the download to disk.");
+  assert.equal(readableSaveError(new Error("raw internal error")), "Could not save the download to disk.");
 });
 
 test("waitDownloadBundle polls until ready and stops on abort", async () => {
@@ -197,14 +164,5 @@ test("waitDownloadBundle polls until ready and stops on abort", async () => {
 
   const ac = new AbortController();
   ac.abort();
-  await assert.rejects(
-    () =>
-      waitDownloadBundle(
-        client,
-        "acct",
-        { id: "dl_2", state: "preparing" },
-        { signal: ac.signal },
-      ),
-    { name: "AbortError" },
-  );
+  await assert.rejects(() => waitDownloadBundle(client, "acct", { id: "dl_2", state: "preparing" }, { signal: ac.signal }), { name: "AbortError" });
 });

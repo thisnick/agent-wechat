@@ -1,18 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { t } from "./i18n.ts";
 import { Icon } from "./ui.tsx";
-import {
-  categoryLabel,
-  conversationCategories,
-  type ConversationCategory,
-} from "./conversation-filters.ts";
+import { categoryLabel, conversationCategories, type ConversationCategory } from "./conversation-filters.ts";
 
 function UnreadCount({ count }: { count: number }) {
   return (
     <>
       <span className="sr-only">{t("conversationFilterBar.unread", { count })}</span>
       {count > 0 && (
-        <span className="filter-unread" aria-hidden="true">{count > 99 ? "99+" : count}</span>
+        <span className="filter-unread" aria-hidden="true">
+          {count > 99 ? "99+" : count}
+        </span>
       )}
     </>
   );
@@ -38,7 +36,7 @@ export function ConversationFilterBar({
     if (!list) return;
     const start = list.scrollLeft < 1;
     const end = list.scrollWidth - list.clientWidth - list.scrollLeft < 1;
-    setEdges((current) => current.start === start && current.end === end ? current : { start, end });
+    setEdges((current) => (current.start === start && current.end === end ? current : { start, end }));
   }
 
   useEffect(() => {
@@ -65,13 +63,9 @@ export function ConversationFilterBar({
 
   return (
     <div className="conversation-filters" role="group" aria-label={t("conversationFilterBar.conversationCategories")}>
-      <button
-        type="button"
-        className="filter-chip"
-        aria-pressed={selected.length === 0}
-        onClick={() => onChange([])}
-      >
-        {t("conversationFilterBar.all")}<span className="sr-only"> {t("conversationFilterBar.conversations")}</span>
+      <button type="button" className="filter-chip" aria-pressed={selected.length === 0} onClick={() => onChange([])}>
+        {t("conversationFilterBar.all")}
+        <span className="sr-only"> {t("conversationFilterBar.conversations")}</span>
         <UnreadCount count={counts.total} />
       </button>
       <div className="filter-track" ref={track}>
@@ -86,13 +80,7 @@ export function ConversationFilterBar({
             <Icon name="chevron" />
           </button>
         )}
-        <div
-          className="filter-scroller"
-          data-can-scroll-left={!edges.start}
-          data-can-scroll-right={!edges.end}
-          ref={scroller}
-          onScroll={updateEdges}
-        >
+        <div className="filter-scroller" data-can-scroll-left={!edges.start} data-can-scroll-right={!edges.end} ref={scroller} onScroll={updateEdges}>
           <div className="filter-chips" ref={chips}>
             {conversationCategories.map(({ id }) => {
               const pressed = selected.includes(id);
@@ -104,7 +92,8 @@ export function ConversationFilterBar({
                   aria-pressed={pressed}
                   onClick={() => onChange(pressed ? selected.filter((item) => item !== id) : [...selected, id])}
                 >
-                  {categoryLabel(id)}<UnreadCount count={counts[id]} />
+                  {categoryLabel(id)}
+                  <UnreadCount count={counts[id]} />
                 </button>
               );
             })}

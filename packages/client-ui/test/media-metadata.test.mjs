@@ -42,10 +42,7 @@ test("one unavailable attachment does not fail the other batch members", async (
   });
   t.after(() => queue.close());
   const signal = new AbortController().signal;
-  const [first, second] = await Promise.allSettled([
-    queue.lookup("a", "one", signal),
-    queue.lookup("a", "two", signal),
-  ]);
+  const [first, second] = await Promise.allSettled([queue.lookup("a", "one", signal), queue.lookup("a", "two", signal)]);
   assert.equal(first.reason.code, "message_recalled");
   assert.deepEqual(second.value, { items: [] });
 });

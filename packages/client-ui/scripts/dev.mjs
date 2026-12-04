@@ -15,45 +15,22 @@ if (!supplied)
   await new Promise((done, reject) => {
     const child = spawn(
       "cargo",
-      [
-        "build",
-        "--profile",
-        "test",
-        "--locked",
-        "--manifest-path",
-        join(repository, "packages/native-client-rust/Cargo.toml"),
-        "-p",
-        "wechat-simulator",
-      ],
+      ["build", "--profile", "test", "--locked", "--manifest-path", join(repository, "packages/native-client-rust/Cargo.toml"), "-p", "wechat-simulator"],
       { stdio: "inherit" },
     );
     child.once("error", reject);
-    child.once("exit", (code) =>
-      code === 0 ? done() : reject(new Error("Simulator build failed")),
-    );
+    child.once("exit", (code) => (code === 0 ? done() : reject(new Error("Simulator build failed"))));
   });
-const binary =
-  supplied ??
-  join(
-    repository,
-    "packages/native-client-rust/target/debug",
-    process.platform === "win32" ? "wx-dev.exe" : "wx-dev",
-  );
+const binary = supplied ?? join(repository, "packages/native-client-rust/target/debug", process.platform === "win32" ? "wx-dev.exe" : "wx-dev");
 const dataArg = process.argv.indexOf("--data-dir");
-const data =
-  dataArg >= 0
-    ? resolve(process.argv[dataArg + 1])
-    : await mkdtemp(join(tmpdir(), "agentwechat-ui-"));
+const data = dataArg >= 0 ? resolve(process.argv[dataArg + 1]) : await mkdtemp(join(tmpdir(), "agentwechat-ui-"));
 const temporary = dataArg < 0;
 const children = [];
 let vite, hub, upstream, hubToken, controlToken, stopping, clockTimer;
 let clockWork = Promise.resolve(),
   advancing = false;
 let secret = randomBytes(32).toString("hex");
-const equal = (value) =>
-  typeof value === "string" &&
-  /^[0-9a-f]{64}$/.test(value) &&
-  timingSafeEqual(Buffer.from(value), Buffer.from(secret));
+const equal = (value) => typeof value === "string" && /^[0-9a-f]{64}$/.test(value) && timingSafeEqual(Buffer.from(value), Buffer.from(secret));
 async function start(command, args = []) {
   const child = spawn(binary, [command, "--data-dir", data, ...args], {
     stdio: ["ignore", "pipe", "pipe"],
@@ -62,10 +39,7 @@ async function start(command, args = []) {
   child.stderr.pipe(process.stderr);
   return await new Promise((done, reject) => {
     const lines = createInterface({ input: child.stdout });
-    const timer = setTimeout(
-      () => reject(new Error("Simulator startup timed out")),
-      30000,
-    );
+    const timer = setTimeout(() => reject(new Error("Simulator startup timed out")), 30000);
     child.once("error", reject);
     child.once("exit", () => {
       clearTimeout(timer);
@@ -117,12 +91,7 @@ async function stop(code = 0) {
         /* Owned child fallback below. */
       }
     }
-    if (upstream && controlToken)
-      await post(
-        `http://${upstream.upstream}/shutdown`,
-        controlToken,
-        {},
-      ).catch(() => {});
+    if (upstream && controlToken) await post(`http://${upstream.upstream}/shutdown`, controlToken, {}).catch(() => {});
     for (const child of children) {
       if (child.exitCode === null && child.signalCode === null)
         await new Promise((done) => {
@@ -153,8 +122,7 @@ try {
       headers: { Authorization: `Bearer ${hubToken}` },
     })
   ).json();
-  if (status.version?.backend !== "simulator")
-    throw new Error("Development UI requires a simulator hub");
+  if (status.version?.backend !== "simulator") throw new Error("Development UI requires a simulator hub");
   const previewSecretFile = join(data, "ui-preview-secret");
   try {
     secret = (await readFile(previewSecretFile, "utf8")).trim();
@@ -162,8 +130,7 @@ try {
     if (error.code !== "ENOENT") throw error;
     await writeFile(previewSecretFile, secret, { mode: 0o600, flag: "wx" });
   }
-  if (!/^[0-9a-f]{64}$/.test(secret))
-    throw new Error("Invalid preview bootstrap secret");
+  if (!/^[0-9a-f]{64}$/.test(secret)) throw new Error("Invalid preview bootstrap secret");
   clockTimer = setInterval(() => {
     if (advancing) return;
     advancing = true;
@@ -179,15 +146,7 @@ try {
   clockTimer.unref();
   let allowedOrigin = process.env.CLIENT_UI_ORIGIN || undefined;
   const external = allowedOrigin ? new URL(allowedOrigin) : null;
-  if (
-    external &&
-    (external.protocol !== "https:" ||
-      external.username ||
-      external.password ||
-      external.pathname !== "/" ||
-      external.search ||
-      external.hash)
-  )
+  if (external && (external.protocol !== "https:" || external.username || external.password || external.pathname !== "/" || external.search || external.hash))
     throw new Error("CLIENT_UI_ORIGIN must be an HTTPS origin");
   if (external) allowedOrigin = external.origin;
   vite = await createServer({
@@ -222,10 +181,7 @@ try {
               .map((x) => x.trim())
               .find((x) => x.startsWith("agentwechat-dev="))
               ?.slice("agentwechat-dev=".length);
-            const authorization = req.headers.authorization?.replace(
-              /^Bearer /,
-              "",
-            );
+            const authorization = req.headers.authorization?.replace(/^Bearer /, "");
             if (
               req.headers.host !== new URL(allowedOrigin).host ||
               (req.headers.origin && req.headers.origin !== allowedOrigin) ||
@@ -235,10 +191,7 @@ try {
               return res.end("{}");
             }
             if (req.url === "/__dev/session" && req.method === "GET") {
-              res.setHeader(
-                "Set-Cookie",
-                `agentwechat-dev=${secret}; HttpOnly; SameSite=Strict; Path=/__dev/${external ? "; Secure" : ""}`,
-              );
+              res.setHeader("Set-Cookie", `agentwechat-dev=${secret}; HttpOnly; SameSite=Strict; Path=/__dev/${external ? "; Secure" : ""}`);
               return res.end(
                 JSON.stringify({
                   endpoint: allowedOrigin,
@@ -249,14 +202,11 @@ try {
             }
             if (req.url === "/__dev/state" && req.method === "GET") {
               try {
-                const response = await fetch(
-                  `http://${upstream.upstream}/state`,
-                  {
-                    headers: { Authorization: `Bearer ${controlToken}` },
-                    signal: AbortSignal.timeout(5000),
-                    redirect: "error",
-                  },
-                );
+                const response = await fetch(`http://${upstream.upstream}/state`, {
+                  headers: { Authorization: `Bearer ${controlToken}` },
+                  signal: AbortSignal.timeout(5000),
+                  redirect: "error",
+                });
                 if (!response.ok) throw new Error();
                 const state = await response.json();
                 return res.end(JSON.stringify({ clock: state.clock }));
@@ -272,11 +222,7 @@ try {
                   body += chunk;
                   if (body.length > 16384) throw new Error();
                 }
-                const response = await post(
-                  `http://${upstream.upstream}/control`,
-                  controlToken,
-                  JSON.parse(body),
-                );
+                const response = await post(`http://${upstream.upstream}/control`, controlToken, JSON.parse(body));
                 res.statusCode = response.status;
                 return res.end(await response.text());
               } catch {

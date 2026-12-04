@@ -34,21 +34,12 @@ export function CallHeaderActions({
   if (ownedCall && callState.presentationMode === "pip") {
     const activePeerId = ownedCall.groupId ?? callState.activePeerId;
     const isSameThread = Boolean(threadId && activePeerId && threadId === activePeerId);
-    const activeName = activePeerId
-      ? (resolveName ? resolveName(activePeerId) : activePeerId)
-      : t("calls.activeCallFallback");
+    const activeName = activePeerId ? (resolveName ? resolveName(activePeerId) : activePeerId) : t("calls.activeCallFallback");
     const status = callStateLabel(ownedCall, callState.elapsedSeconds);
-    const chipText = isSameThread
-      ? t("calls.returnToCallChip", { status })
-      : t("calls.returnToPeerCallChip", { name: activeName, status });
+    const chipText = isSameThread ? t("calls.returnToCallChip", { status }) : t("calls.returnToPeerCallChip", { name: activeName, status });
     return (
       <div className="call-header-actions">
-        <button
-          type="button"
-          className="call-return-chip"
-          title={t("calls.expandCall")}
-          onClick={() => controller.setPresentationMode("theater")}
-        >
+        <button type="button" className="call-return-chip" title={t("calls.expandCall")} onClick={() => controller.setPresentationMode("theater")}>
           <span className="call-live-dot" aria-hidden="true" />
           <span>{chipText}</span>
         </button>
@@ -154,11 +145,7 @@ export function CallDetailActions({
             className="secondary call-detail-btn"
             disabled={busy}
             title={busy ? t("calls.busyTooltip") : undefined}
-            onClick={() =>
-              eligibility.isGroup
-                ? onOpenGroupPicker("voice")
-                : void controller.dialDirect(threadId, { callType: "voice" })
-            }
+            onClick={() => (eligibility.isGroup ? onOpenGroupPicker("voice") : void controller.dialDirect(threadId, { callType: "voice" }))}
           >
             <Icon name="phone" />
             {t("calls.voiceCall")}
@@ -226,12 +213,7 @@ export function ConferenceJoinBar({
         <span>{t("calls.startedBy", { name: callerName })}</span>
       </div>
       <div className="call-conference-join-actions">
-        <button
-          type="button"
-          className="call-join-btn"
-          disabled={busy}
-          onClick={() => void controller.joinConference(invitation, { cameraEnabled: false })}
-        >
+        <button type="button" className="call-join-btn" disabled={busy} onClick={() => void controller.joinConference(invitation, { cameraEnabled: false })}>
           <Icon name="phone" />
           {t("calls.joinAudio")}
         </button>

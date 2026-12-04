@@ -5,13 +5,7 @@ import type { Connection } from "../connection.ts";
 import { ConversationAvatar } from "../avatars.tsx";
 import { t } from "../i18n.ts";
 import { Button, Icon, Notice, NoticeAction, NoticeDescription, NoticeTitle } from "../ui.tsx";
-import {
-  isCancellableCall,
-  isSelfParticipant,
-  type CallController,
-  type CallControllerState,
-  type CallView,
-} from "./call-controller.ts";
+import { isCancellableCall, isSelfParticipant, type CallController, type CallControllerState, type CallView } from "./call-controller.ts";
 import { callErrorText, callStateLabel } from "./call-labels.ts";
 import { AudioLevelMeter } from "./call-popout.tsx";
 
@@ -73,14 +67,7 @@ export function CallStageTopbar({
     <header className="call-stage-topbar">
       <div className="call-stage-identity-group">
         <div className="call-stage-identity">
-          {peerId && (
-            <ConversationAvatar
-              connection={connection}
-              account={account}
-              username={peerId}
-              name={peerName}
-            />
-          )}
+          {peerId && <ConversationAvatar connection={connection} account={account} username={peerId} name={peerName} />}
           <h2 className="call-stage-name">{peerName}</h2>
           <span className="call-stage-meta">
             <span className="call-live-dot" aria-hidden="true" />
@@ -128,34 +115,20 @@ export function CallStageTopbar({
               }}
             >
               <Icon name="people" />
-              <span className="call-glass-count">
-                {Math.max(1, joinedParticipants.length)}
-              </span>
+              <span className="call-glass-count">{Math.max(1, joinedParticipants.length)}</span>
             </button>
             {rosterOpen &&
               rosterPopoverStyle &&
               createPortal(
-                <div
-                  ref={rosterPopoverRef}
-                  className="call-roster-popover"
-                  role="dialog"
-                  aria-label={t("calls.participants")}
-                  style={rosterPopoverStyle}
-                >
+                <div ref={rosterPopoverRef} className="call-roster-popover" role="dialog" aria-label={t("calls.participants")} style={rosterPopoverStyle}>
                   <div className="call-popover-head">
                     <strong>{t("calls.participants")}</strong>
-                    <Button
-                      icon="close"
-                      label={t("calls.close")}
-                      onClick={() => setRosterOpen(false)}
-                    />
+                    <Button icon="close" label={t("calls.close")} onClick={() => setRosterOpen(false)} />
                   </div>
                   <ul className="call-roster-list">
                     <li className="call-roster-row">
                       <span>{t("calls.you")}</span>
-                      <span className="call-roster-status">
-                        {callState.localMuted ? t("calls.muted") : t("calls.microphoneOn")}
-                      </span>
+                      <span className="call-roster-status">{callState.localMuted ? t("calls.muted") : t("calls.microphoneOn")}</span>
                     </li>
                     {joinedParticipants
                       .filter((p) => !isSelfParticipant(p, ownUsername))
@@ -191,19 +164,11 @@ export function CallStageTopbar({
           >
             <Icon name="message-square" />
             <span className="call-glass-label">{t("calls.inCallChat")}</span>
-            {chatUnread && !splitChatOpen && (
-              <span className="call-unread-pip" aria-hidden="true" />
-            )}
+            {chatUnread && !splitChatOpen && <span className="call-unread-pip" aria-hidden="true" />}
           </button>
         )}
 
-        <button
-          type="button"
-          className="call-glass-btn"
-          aria-label={t("calls.popOut")}
-          title={t("calls.popOut")}
-          onClick={popOut}
-        >
+        <button type="button" className="call-glass-btn" aria-label={t("calls.popOut")} title={t("calls.popOut")} onClick={popOut}>
           <Icon name="pip" />
           <span className="call-glass-label">{t("calls.popOut")}</span>
         </button>
@@ -232,14 +197,7 @@ export function CallStageNotices({
   callState: CallControllerState;
   resolveName: (id: string) => string;
 }) {
-  if (
-    !(
-      callState.capWarning ||
-      callState.mediaWarning ||
-      callState.lastError ||
-      callState.invitationResults
-    )
-  ) {
+  if (!(callState.capWarning || callState.mediaWarning || callState.lastError || callState.invitationResults)) {
     return null;
   }
   return (
@@ -275,10 +233,7 @@ export function CallStageNotices({
           <NoticeTitle>{t("calls.invitationResultsTitle")}</NoticeTitle>
           <NoticeDescription>
             {callState.invitationResults.results
-              .map(
-                (item) =>
-                  `${resolveName(item.contactId)}: ${item.status}${item.verificationRequired ? ` (${t("calls.verificationRequired")})` : ""}`,
-              )
+              .map((item) => `${resolveName(item.contactId)}: ${item.status}${item.verificationRequired ? ` (${t("calls.verificationRequired")})` : ""}`)
               .join(" · ")}
           </NoticeDescription>
           <NoticeAction>
@@ -383,27 +338,15 @@ export function CallStageDock({
           {devicesOpen &&
             devicesPopoverStyle &&
             createPortal(
-              <div
-                ref={devicesPopoverRef}
-                className="call-devices-popover"
-                role="dialog"
-                aria-label={t("calls.audioVideoDevices")}
-                style={devicesPopoverStyle}
-              >
+              <div ref={devicesPopoverRef} className="call-devices-popover" role="dialog" aria-label={t("calls.audioVideoDevices")} style={devicesPopoverStyle}>
                 <div className="call-device-meters">
                   <div>
                     <span>{t("calls.microphone")}</span>
-                    <AudioLevelMeter
-                      level={callState.levels.micLevel}
-                      label={t("calls.microphoneLevel")}
-                    />
+                    <AudioLevelMeter level={callState.levels.micLevel} label={t("calls.microphoneLevel")} />
                   </div>
                   <div>
                     <span>{t("calls.speaker")}</span>
-                    <AudioLevelMeter
-                      level={callState.levels.speakerLevel}
-                      label={t("calls.speakerLevel")}
-                    />
+                    <AudioLevelMeter level={callState.levels.speakerLevel} label={t("calls.speakerLevel")} />
                   </div>
                 </div>
                 <label className="call-device-field">
@@ -411,9 +354,7 @@ export function CallStageDock({
                   <select
                     aria-label={t("calls.microphone")}
                     value={callState.selectedDevices.inputDeviceId ?? ""}
-                    onChange={(e) =>
-                      void controller.selectDevices({ inputDeviceId: e.target.value || undefined })
-                    }
+                    onChange={(e) => void controller.selectDevices({ inputDeviceId: e.target.value || undefined })}
                   >
                     <option value="">{t("calls.systemDefault")}</option>
                     {callState.devices.audioInputs.map((d) => (

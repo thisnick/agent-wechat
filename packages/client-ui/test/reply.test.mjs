@@ -11,10 +11,8 @@ const message = {
   body: "Hello",
 };
 test("reply eligibility matches native supported types and preserves full unsigned identities", () => {
-  for (const type of [1, 3, 34, 43, 47])
-    assert.equal(canReply({ ...message, type }), true);
-  for (const appMessageType of [1, 3, 4, 5, 6, 8, 19, 57, 87])
-    assert.equal(canReply({ ...message, type: 49, appMessageType }), true);
+  for (const type of [1, 3, 34, 43, 47]) assert.equal(canReply({ ...message, type }), true);
+  for (const appMessageType of [1, 3, 4, 5, 6, 8, 19, 57, 87]) assert.equal(canReply({ ...message, type: 49, appMessageType }), true);
   for (const change of [
     { type: 48 },
     { type: 42, body: null },
@@ -41,25 +39,15 @@ test("reply eligibility matches native supported types and preserves full unsign
       appMessageType: 51,
       link: { title: "Channels post" },
     }),
-    true
+    true,
   );
   assert.equal(canReply({ ...message, type: 49, appMessageType: 51 }), false);
   assert.equal(canReply({ ...message, type: 49, appMessageType: 74 }), false);
-  assert.equal(
-    canReply({ ...message, type: 49, appMessageType: 1, body: "" }),
-    false
-  );
+  assert.equal(canReply({ ...message, type: 49, appMessageType: 1, body: "" }), false);
 });
 test("stored reply references carry only exact identities, never caller-supplied quote content", () => {
   const reference = { messageId: "m", serverId: message.serverId };
   assert.equal(validQuoteReference(reference), true);
-  for (const value of [
-    null,
-    [],
-    {},
-    { ...reference, content: "forged XML" },
-    { ...reference, serverId: 12 },
-    { ...reference, serverId: "0" },
-  ])
+  for (const value of [null, [], {}, { ...reference, content: "forged XML" }, { ...reference, serverId: 12 }, { ...reference, serverId: "0" }])
     assert.equal(validQuoteReference(value), false);
 });

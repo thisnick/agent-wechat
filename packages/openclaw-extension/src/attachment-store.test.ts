@@ -43,24 +43,59 @@ test("managed attachment rejects encoded data above the configured limit", async
 
 test("binary managed storage keeps the selected view without a base64 representation", async () => {
   const bytes = new Uint8Array([99, 1, 2, 3, 99]).subarray(1, 4);
-  const result = await saveManagedAttachmentBytes({ bytes, mime: "application/octet-stream", filename: "view.bin", maxBytes: 3,
-    saveMediaBuffer: async buffer => { assert.deepEqual(buffer, Buffer.from([1, 2, 3])); assert.equal(buffer.buffer, bytes.buffer); return { path: "/managed/view.bin" }; } });
-  assert.equal(result.size, 3); assert.equal(result.sha256, createHash("sha256").update(bytes).digest("hex"));
+  const result = await saveManagedAttachmentBytes({
+    bytes,
+    mime: "application/octet-stream",
+    filename: "view.bin",
+    maxBytes: 3,
+    saveMediaBuffer: async (buffer) => {
+      assert.deepEqual(buffer, Buffer.from([1, 2, 3]));
+      assert.equal(buffer.buffer, bytes.buffer);
+      return { path: "/managed/view.bin" };
+    },
+  });
+  assert.equal(result.size, 3);
+  assert.equal(result.sha256, createHash("sha256").update(bytes).digest("hex"));
 });
 
 test("stream storage validates length and digest before publishing and closes rejected sources", async () => {
-  const content = new Uint8Array([1, 2, 3, 4]), sha256 = createHash("sha256").update(content).digest("hex");
+  const content = new Uint8Array([1, 2, 3, 4]),
+    sha256 = createHash("sha256").update(content).digest("hex");
   for (const mode of ["valid", "digest", "short", "overflow", "cancel"] as const) {
-    let published = 0, closed = false, guards = 0;
-    const run = saveVerifiedManagedAttachmentStream({ stream: (async function* () { try { yield content.subarray(0, 2); yield content.subarray(2); } finally { closed = true; } })(),
-      mime: "application/octet-stream", filename: "stream.bin", maxBytes: 512 * 1024 * 1024, expectedBytes: mode === "short" ? 5 : mode === "overflow" ? 3 : 4,
-      expectedSha256: mode === "digest" ? "0".repeat(64) : sha256, assertCurrent: () => { if (mode === "cancel" && ++guards > 1) throw Error("source recalled"); },
+    let published = 0,
+      closed = false,
+      guards = 0;
+    const run = saveVerifiedManagedAttachmentStream({
+      stream: (async function* () {
+        try {
+          yield content.subarray(0, 2);
+          yield content.subarray(2);
+        } finally {
+          closed = true;
+        }
+      })(),
+      mime: "application/octet-stream",
+      filename: "stream.bin",
+      maxBytes: 512 * 1024 * 1024,
+      expectedBytes: mode === "short" ? 5 : mode === "overflow" ? 3 : 4,
+      expectedSha256: mode === "digest" ? "0".repeat(64) : sha256,
+      assertCurrent: () => {
+        if (mode === "cancel" && ++guards > 1) throw Error("source recalled");
+      },
       saveMediaStream: async (stream, _mime, _subdir, max, _filename, _hint, options) => {
-        assert.equal(max, 512 * 1024 * 1024); assert.equal(options.durable, true);
-        for await (const _chunk of stream) { /* consume into the simulated private temporary file */ }
-        options.assertCommitAllowed(); published++; return { path: "/managed/stream.bin", size: 4 };
-      } });
-    if (mode === "valid") assert.equal((await run).sha256, sha256); else await assert.rejects(run, /integrity|exceeds|recalled/);
-    assert.equal(published, mode === "valid" ? 1 : 0); assert.equal(closed, true);
+        assert.equal(max, 512 * 1024 * 1024);
+        assert.equal(options.durable, true);
+        for await (const _chunk of stream) {
+          /* consume into the simulated private temporary file */
+        }
+        options.assertCommitAllowed();
+        published++;
+        return { path: "/managed/stream.bin", size: 4 };
+      },
+    });
+    if (mode === "valid") assert.equal((await run).sha256, sha256);
+    else await assert.rejects(run, /integrity|exceeds|recalled/);
+    assert.equal(published, mode === "valid" ? 1 : 0);
+    assert.equal(closed, true);
   }
 });

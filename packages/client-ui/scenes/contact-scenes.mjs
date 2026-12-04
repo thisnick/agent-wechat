@@ -4,16 +4,23 @@ import { FIXED_TIME, row, standardWorld } from "./shared.mjs";
 
 export const contactScenes = [
   {
-    name: "omni-progressive-search", route: "contacts",
+    name: "omni-progressive-search",
+    route: "contacts",
     description: "Contacts opens prefiltered; fast contact results remain usable while message search is pending or fails.",
-    viewports: ["desktop", "compact"], setup: standardWorld, target: () => ({ account: ACCOUNT.id }),
+    viewports: ["desktop", "compact"],
+    setup: standardWorld,
+    target: () => ({ account: ACCOUNT.id }),
     prepare: prepareContactScenes,
-    ready: async ({ page, expect }) => { await expect(row(page, "Mei Chen")).toBeVisible(); },
+    ready: async ({ page, expect }) => {
+      await expect(row(page, "Mei Chen")).toBeVisible();
+    },
     actions: async ({ page, expect }) => {
       let release;
-      const gate = new Promise(resolve => { release = resolve; });
+      const gate = new Promise((resolve) => {
+        release = resolve;
+      });
       let messageStarted = false;
-      await page.route("**/v1/accounts/*/messages?*", async route => {
+      await page.route("**/v1/accounts/*/messages?*", async (route) => {
         messageStarted = true;
         await gate;
         await route.fulfill({ status: 503, json: { error: { code: "unavailable" } } });
@@ -26,27 +33,42 @@ export const contactScenes = [
       try {
         await expect.poll(() => messageStarted).toBe(true);
         await expect(search.locator("[cmdk-item]").filter({ hasText: "Mei Chen" })).toBeVisible();
-      } finally { release(); }
+      } finally {
+        release();
+      }
       await expect(search.getByRole("alert")).toBeVisible();
       await expect(search.locator("[cmdk-item]").filter({ hasText: "Mei Chen" })).toBeVisible();
     },
   },
-  ...["friend-requests", "friend-request-review", "omni-search", "omni-message-search", "add-contact"].map(name => ({
+  ...["friend-requests", "friend-request-review", "omni-search", "omni-message-search", "add-contact"].map((name) => ({
     name,
     route: name.startsWith("friend-request") ? "friend-requests" : "contacts",
-    description: ({ "friend-requests": "Incoming and sent request history with an actionable Contacts badge.", "friend-request-review": "The shared contact card with request history, privacy choices, acceptance and local-history deletion.", "omni-search": "One search surface for saved contacts, groups, messages and request history.", "omni-message-search": "Message search limits long snippets to two lines while keeping the conversation name, original timestamp and View action visible.", "add-contact": "The shared contact card with a greeting and privacy choices before sending a friend request." })[name],
+    description: {
+      "friend-requests": "Incoming and sent request history with an actionable Contacts badge.",
+      "friend-request-review": "The shared contact card with request history, privacy choices, acceptance and local-history deletion.",
+      "omni-search": "One search surface for saved contacts, groups, messages and request history.",
+      "omni-message-search":
+        "Message search limits long snippets to two lines while keeping the conversation name, original timestamp and View action visible.",
+      "add-contact": "The shared contact card with a greeting and privacy choices before sending a friend request.",
+    }[name],
     viewports: name === "omni-message-search" ? ["desktop", "compact"] : ["desktop", "narrow", "compact"],
     setup: standardWorld,
     prepare: async ({ page }) => {
       await prepareContactScenes({ page });
-      if (name === "omni-message-search") await page.route("**/v1/accounts/*/messages?*", async route => {
-        const response = await route.fetch();
-        const body = await response.json();
-        body.items = body.items.map(message => message.body === "I booked the place near the station" ? {
-          ...message, body: message.body + ". " + "We can meet there before we walk to the cafe and discuss the weekend plans together. ".repeat(8),
-        } : message);
-        await route.fulfill({ response, json: body });
-      });
+      if (name === "omni-message-search")
+        await page.route("**/v1/accounts/*/messages?*", async (route) => {
+          const response = await route.fetch();
+          const body = await response.json();
+          body.items = body.items.map((message) =>
+            message.body === "I booked the place near the station"
+              ? {
+                  ...message,
+                  body: message.body + ". " + "We can meet there before we walk to the cafe and discuss the weekend plans together. ".repeat(8),
+                }
+              : message,
+          );
+          await route.fulfill({ response, json: body });
+        });
     },
     target: () => ({ account: ACCOUNT.id }),
     ready: async ({ page, expect }) => {
@@ -80,18 +102,26 @@ export const contactScenes = [
       }
     },
   })),
-  ...[true, false].map(known => ({
+  ...[true, false].map((known) => ({
     name: known ? "existing-contact-search" : "contact-search-without-reference",
     route: "contacts",
-    description: known ? "A server match without a verification ticket opens the saved contact with Message." : "A server match without request material offers View and cannot send a friend request.",
+    description: known
+      ? "A server match without a verification ticket opens the saved contact with Message."
+      : "A server match without request material offers View and cannot send a friend request.",
     viewports: ["desktop", "compact"],
     setup: standardWorld,
     target: () => ({ account: ACCOUNT.id }),
     prepare: async ({ page }) => {
       await prepareContactScenes({ page });
-      await page.route("**/v1/accounts/*/search/contacts", route => route.fulfill({ json: { displayName: "mei.example", recipientRef: null, expiresAt: 1700001400, source: "wechat", request: null, contactId: known ? "sim_mei" : null } }));
+      await page.route("**/v1/accounts/*/search/contacts", (route) =>
+        route.fulfill({
+          json: { displayName: "mei.example", recipientRef: null, expiresAt: 1700001400, source: "wechat", request: null, contactId: known ? "sim_mei" : null },
+        }),
+      );
     },
-    ready: async ({ page, expect }) => { await expect(row(page, "Mei Chen")).toBeVisible(); },
+    ready: async ({ page, expect }) => {
+      await expect(row(page, "Mei Chen")).toBeVisible();
+    },
     actions: async ({ page, expect }) => {
       await page.locator(".search-trigger").focus();
       await page.getByRole("dialog", { name: "Search everything" }).getByRole("button", { name: "Other people", exact: true }).click();
@@ -139,9 +169,22 @@ export const contactScenes = [
           },
         ],
       };
-      await page.route("**/v1/accounts/*/search/contacts", route => route.fulfill({ json: { displayName: "avery.example", recipientRef: "scene-only-reference", expiresAt: 1700001400, source: "wechat", request: sent ? sentRow : null, contactId: null } }));
-      await page.route("**/v1/accounts/*/contact-mutations/by-idempotency-key?*", route => route.fulfill({ status: 404, json: { error: { code: "not_found" } } }));
-      await page.route("**/v1/accounts/*/contact-requests", async route => {
+      await page.route("**/v1/accounts/*/search/contacts", (route) =>
+        route.fulfill({
+          json: {
+            displayName: "avery.example",
+            recipientRef: "scene-only-reference",
+            expiresAt: 1700001400,
+            source: "wechat",
+            request: sent ? sentRow : null,
+            contactId: null,
+          },
+        }),
+      );
+      await page.route("**/v1/accounts/*/contact-mutations/by-idempotency-key?*", (route) =>
+        route.fulfill({ status: 404, json: { error: { code: "not_found" } } }),
+      );
+      await page.route("**/v1/accounts/*/contact-requests", async (route) => {
         if (route.request().method() !== "POST") {
           return route.fulfill({
             json: {
@@ -177,7 +220,9 @@ export const contactScenes = [
         });
       });
     },
-    ready: async ({ page, expect }) => { await expect(row(page, "Mei Chen")).toBeVisible(); },
+    ready: async ({ page, expect }) => {
+      await expect(row(page, "Mei Chen")).toBeVisible();
+    },
     actions: async ({ page, expect }) => {
       await page.locator(".search-trigger").focus();
       await page.getByRole("dialog", { name: "Search everything" }).getByRole("button", { name: "Other people", exact: true }).click();
@@ -201,37 +246,60 @@ export const contactScenes = [
       await expect(page.getByRole("dialog", { name: "Contact details" })).toBeVisible();
     },
   },
-  ...["omni-section-pagination", "omni-pagination-query-change"].map(name => ({
-    name, route: "contacts",
-    description: "Each search section loads its own cursor, keeps earlier results on retry, deduplicates pages and shows message timestamps; query changes discard late pages.",
-    viewports: ["desktop", "compact"], setup: standardWorld, target: () => ({ account: ACCOUNT.id }),
+  ...["omni-section-pagination", "omni-pagination-query-change"].map((name) => ({
+    name,
+    route: "contacts",
+    description:
+      "Each search section loads its own cursor, keeps earlier results on retry, deduplicates pages and shows message timestamps; query changes discard late pages.",
+    viewports: ["desktop", "compact"],
+    setup: standardWorld,
+    target: () => ({ account: ACCOUNT.id }),
     prepare: prepareContactScenes,
-    ready: async ({ page, expect }) => { await expect(row(page, "Mei Chen")).toBeVisible(); },
+    ready: async ({ page, expect }) => {
+      await expect(row(page, "Mei Chen")).toBeVisible();
+    },
     actions: async ({ page, expect }) => {
       const reads = [];
       let releaseMessages, releaseStale;
-      const messageGate = new Promise(resolve => { releaseMessages = resolve; });
-      const staleGate = new Promise(resolve => { releaseStale = resolve; });
-      let groupRetries = 0, messagePages = 0, stalePages = 0;
+      const messageGate = new Promise((resolve) => {
+        releaseMessages = resolve;
+      });
+      const staleGate = new Promise((resolve) => {
+        releaseStale = resolve;
+      });
+      let groupRetries = 0,
+        messagePages = 0,
+        stalePages = 0;
       const person = (id, relation, displayName) => ({ id, username: id, displayName, relation });
       const message = (id, body, createdAt) => ({ id, accountId: ACCOUNT.id, threadId: "sim_mei", body, createdAt, serverId: "123" });
-      await page.route(/\/v1\/accounts\/[^/]+\/(contacts|groups|messages)\?.*/, async route => {
-        const url = new URL(route.request().url()), query = url.searchParams.get("query"), cursor = url.searchParams.get("cursor");
+      await page.route(/\/v1\/accounts\/[^/]+\/(contacts|groups|messages)\?.*/, async (route) => {
+        const url = new URL(route.request().url()),
+          query = url.searchParams.get("query"),
+          cursor = url.searchParams.get("cursor");
         if (query !== "needle" && query !== "fresh") return route.continue();
-        const resource = url.pathname.split("/").at(-1), relation = url.searchParams.get("relation");
+        const resource = url.pathname.split("/").at(-1),
+          relation = url.searchParams.get("relation");
         reads.push({ resource, relation, cursor, query });
-        let items = [], nextCursor = null;
+        let items = [],
+          nextCursor = null;
         if (query === "fresh") {
           if (resource === "messages") items = [message("fresh", "Fresh query result", null)];
         } else if (resource === "contacts" && relation === "friend") {
           items = [person("friend-one", "friend", "Needle Friend One")];
-          if (cursor) { expect(cursor).toBe("friends-next"); items.push(person("friend-two", "friend", "Needle Friend Two")); }
-          else nextCursor = "friends-next";
+          if (cursor) {
+            expect(cursor).toBe("friends-next");
+            items.push(person("friend-two", "friend", "Needle Friend Two"));
+          } else nextCursor = "friends-next";
         } else if (resource === "contacts" && relation === "non_contact") {
           items = [person("other-one", "non_contact", "Needle Person One")];
         } else if (resource === "contacts" && relation === "unknown") {
-          if (cursor) { expect(cursor).toBe("unknown-next"); items = [person("other-three", "unknown", "Needle Person Three")]; }
-          else { items = [person("other-two", "unknown", "Needle Person Two")]; nextCursor = "unknown-next"; }
+          if (cursor) {
+            expect(cursor).toBe("unknown-next");
+            items = [person("other-three", "unknown", "Needle Person Three")];
+          } else {
+            items = [person("other-two", "unknown", "Needle Person Two")];
+            nextCursor = "unknown-next";
+          }
         } else if (resource === "groups") {
           items = [{ id: "needle-one@chatroom", displayName: "Needle Group One" }];
           if (cursor) {
@@ -243,7 +311,11 @@ export const contactScenes = [
           if (cursor === "messages-next") {
             messagePages++;
             await messageGate;
-            items = [message("message-one", "First message match", "2023-11-14T20:03:00Z"), message("message-two", "Second message match", "1700000000"), message("message-no-time", "Message with no timestamp", null)];
+            items = [
+              message("message-one", "First message match", "2023-11-14T20:03:00Z"),
+              message("message-two", "Second message match", "1700000000"),
+              message("message-no-time", "Message with no timestamp", null),
+            ];
             nextCursor = "messages-third";
           } else if (cursor === "messages-third") {
             stalePages++;
@@ -251,7 +323,8 @@ export const contactScenes = [
             items = [message("stale", "Stale page must disappear", null)];
           } else {
             expect(cursor).toBeNull();
-            items = [message("message-one", "First message match", "2023-11-14T20:03:00Z")]; nextCursor = "messages-next";
+            items = [message("message-one", "First message match", "2023-11-14T20:03:00Z")];
+            nextCursor = "messages-next";
           }
         }
         await route.fulfill({ json: { items, nextCursor } });
@@ -262,18 +335,21 @@ export const contactScenes = [
         await expect(search.getByRole("button", { name: "Friends", exact: true })).toHaveAttribute("aria-pressed", "true");
         await search.getByRole("button", { name: "All", exact: true }).click();
         await search.getByRole("combobox").fill("needle");
-        const section = label => search.getByRole("group", { name: label, exact: true });
-        const friends = section("Friends"), groups = section("Groups"), messages = section("Messages"), others = section("Other people");
+        const section = (label) => search.getByRole("group", { name: label, exact: true });
+        const friends = section("Friends"),
+          groups = section("Groups"),
+          messages = section("Messages"),
+          others = section("Other people");
         await expect(friends.locator("[cmdk-item]")).toHaveCount(1);
         await expect(groups.locator("[cmdk-item]")).toHaveCount(1);
         await expect(others.locator("[cmdk-item]")).toHaveCount(2);
         await expect(messages.locator("time")).toHaveAttribute("datetime", "2023-11-14T20:03:00.000Z");
         await expect(messages.locator("time")).toHaveText(/Nov 14, 2023.*8:03 PM/);
-        const otherReads = reads.filter(read => read.resource !== "contacts").length;
+        const otherReads = reads.filter((read) => read.resource !== "contacts").length;
         await friends.getByRole("button", { name: "Load more Friends", exact: true }).click();
         await expect(friends.locator("[cmdk-item]")).toHaveCount(2);
         await expect(friends.getByRole("button", { name: "Load more Friends", exact: true })).toHaveCount(0);
-        expect(reads.filter(read => read.resource !== "contacts").length).toBe(otherReads);
+        expect(reads.filter((read) => read.resource !== "contacts").length).toBe(otherReads);
         await others.getByRole("button", { name: "Load more Other people", exact: true }).click();
         await expect(others.locator("[cmdk-item]")).toHaveCount(3);
         await groups.getByRole("button", { name: "Load more Groups", exact: true }).click();
@@ -289,7 +365,10 @@ export const contactScenes = [
         await expect(friends.locator("[cmdk-item]")).toHaveCount(2);
         releaseMessages();
         await expect(messages.locator("[cmdk-item]")).toHaveCount(3);
-        await expect(messages.locator("[cmdk-item]").filter({ hasText: "Second message match" }).locator("time")).toHaveAttribute("datetime", "2023-11-14T22:13:20.000Z");
+        await expect(messages.locator("[cmdk-item]").filter({ hasText: "Second message match" }).locator("time")).toHaveAttribute(
+          "datetime",
+          "2023-11-14T22:13:20.000Z",
+        );
         await expect(messages.locator("[cmdk-item]").filter({ hasText: "Message with no timestamp" }).locator("time")).toHaveCount(0);
         expect(messagePages).toBe(1);
         if (name === "omni-pagination-query-change") {
@@ -300,18 +379,25 @@ export const contactScenes = [
           releaseStale();
           await expect(search.locator("[cmdk-item]").filter({ hasText: "Stale page must disappear" })).toHaveCount(0);
           await expect(search.locator("[cmdk-item]").filter({ hasText: "First message match" })).toHaveCount(0);
-          expect(reads.filter(read => read.query === "fresh").every(read => read.cursor === null)).toBe(true);
+          expect(reads.filter((read) => read.query === "fresh").every((read) => read.cursor === null)).toBe(true);
         }
-      } finally { releaseMessages(); releaseStale(); }
+      } finally {
+        releaseMessages();
+        releaseStale();
+      }
     },
   })),
-  ...["contact-search-saved-only", "contact-search-other-people"].map(name => ({
-    name, route: "contacts",
-    description: "Empty search shows saved contacts; typing adds a separate Other people section with clear source/membership labels and a separate WeChat discovery result.",
-    viewports: ["desktop", "compact"], setup: standardWorld, target: () => ({ account: ACCOUNT.id }),
+  ...["contact-search-saved-only", "contact-search-other-people"].map((name) => ({
+    name,
+    route: "contacts",
+    description:
+      "Empty search shows saved contacts; typing adds a separate Other people section with clear source/membership labels and a separate WeChat discovery result.",
+    viewports: ["desktop", "compact"],
+    setup: standardWorld,
+    target: () => ({ account: ACCOUNT.id }),
     prepare: async ({ page }) => {
       await prepareContactScenes({ page });
-      await page.route(/\/v1\/accounts\/[^/]+\/contacts(?:\?.*)?$/, async route => {
+      await page.route(/\/v1\/accounts\/[^/]+\/contacts(?:\?.*)?$/, async (route) => {
         const response = await route.fetch();
         const body = await response.json();
         const url = new URL(route.request().url());
@@ -322,16 +408,18 @@ export const contactScenes = [
         if (relation === "unknown") body.items = query === "Mei" ? [unknown] : [];
         else if (relation === "non_contact") body.items = query === "Mei" ? [nonContact] : [];
         else {
-          body.items = body.items.map(row => row.id === "sim_mei" ? unknown : row);
+          body.items = body.items.map((row) => (row.id === "sim_mei" ? unknown : row));
           body.items.push(nonContact);
         }
         await route.fulfill({ response, json: body });
       });
     },
-    ready: async ({ page, expect }) => { await expect(row(page, "Daniel Park")).toBeVisible(); },
+    ready: async ({ page, expect }) => {
+      await expect(row(page, "Daniel Park")).toBeVisible();
+    },
     actions: async ({ page, expect }) => {
       const reads = [];
-      page.on("request", request => {
+      page.on("request", (request) => {
         const url = new URL(request.url());
         if (/\/contacts$/.test(url.pathname)) reads.push(url);
       });
@@ -344,7 +432,7 @@ export const contactScenes = [
         await expect(search.locator("[cmdk-item]").filter({ hasText: "Mei Rivera" })).toHaveCount(0);
       }
       expect(reads.length).toBeGreaterThan(0);
-      expect(reads.every(url => url.searchParams.get("relation") === "friend")).toBe(true);
+      expect(reads.every((url) => url.searchParams.get("relation") === "friend")).toBe(true);
       await search.getByRole("combobox").fill("Mei");
       const otherPeople = search.getByRole("group", { name: "Other people", exact: true });
       const unknown = otherPeople.locator("[cmdk-item]").filter({ hasText: "Mei Chen" });
@@ -353,7 +441,7 @@ export const contactScenes = [
       await expect(nonContact).toContainText("Not friends yet");
       await expect(unknown.getByRole("button", { name: "Message", exact: true })).toHaveCount(0);
       await expect(nonContact.getByRole("button", { name: "Message", exact: true })).toHaveCount(0);
-      expect(new Set(reads.map(url => url.searchParams.get("relation")))).toEqual(new Set(["friend", "non_contact", "unknown"]));
+      expect(new Set(reads.map((url) => url.searchParams.get("relation")))).toEqual(new Set(["friend", "non_contact", "unknown"]));
       await unknown.getByRole("button", { name: "Details for Mei Chen", exact: true }).click();
       const cachedCard = page.getByRole("dialog", { name: "Contact details" });
       await expect(cachedCard.getByRole("button", { name: "Add contact", exact: true })).toBeVisible();
@@ -381,24 +469,31 @@ export const contactScenes = [
       await expect(card.locator(".contact-detail-identity p")).toHaveCount(0);
     },
   })),
-  ...["unknown-contact", "unknown-contact-add", "non-contact"].map(name => ({
-    name, route: "info",
-    description: "A cached person opens from conversation details; confirmed non-contacts say Not friends yet, unknown membership has no label, and Add contact opens request review without submitting.",
-    viewports: ["desktop", "compact"], setup: standardWorld,
+  ...["unknown-contact", "unknown-contact-add", "non-contact"].map((name) => ({
+    name,
+    route: "info",
+    description:
+      "A cached person opens from conversation details; confirmed non-contacts say Not friends yet, unknown membership has no label, and Add contact opens request review without submitting.",
+    viewports: ["desktop", "compact"],
+    setup: standardWorld,
     target: () => ({ account: ACCOUNT.id, thread: "sim_mei" }),
     prepare: async ({ page }) => {
       await prepareContactScenes({ page });
-      await page.route(/\/v1\/accounts\/[^/]+\/contacts(?:\?.*)?$/, async route => {
+      await page.route(/\/v1\/accounts\/[^/]+\/contacts(?:\?.*)?$/, async (route) => {
         const response = await route.fetch();
         const body = await response.json();
-        body.items = body.items.map(row => row.id === "sim_mei" ? { ...row, relation: name === "non-contact" ? "non_contact" : "unknown" } : row);
+        body.items = body.items.map((row) => (row.id === "sim_mei" ? { ...row, relation: name === "non-contact" ? "non_contact" : "unknown" } : row));
         await route.fulfill({ response, json: body });
       });
     },
-    ready: async ({ page, expect }) => { await expect(page.getByRole("complementary", { name: "Conversation details" })).toBeVisible(); },
+    ready: async ({ page, expect }) => {
+      await expect(page.getByRole("complementary", { name: "Conversation details" })).toBeVisible();
+    },
     actions: async ({ page, expect }) => {
-      let submits = 0, lookups = 0, privacyReads = 0;
-      page.on("request", request => {
+      let submits = 0,
+        lookups = 0,
+        privacyReads = 0;
+      page.on("request", (request) => {
         const path = new URL(request.url()).pathname;
         if (path.endsWith("/contact-requests") && request.method() === "POST") submits++;
         if (path.endsWith("/search/contacts")) lookups++;
@@ -427,13 +522,16 @@ export const contactScenes = [
     },
   })),
   {
-    name: "contact-privacy-cached", route: "contacts",
+    name: "contact-privacy-cached",
+    route: "contacts",
     description: "Contact details reopen with prefetched canonical privacy and no per-contact lookup.",
-    viewports: ["desktop", "compact"], setup: standardWorld, target: () => ({ account: ACCOUNT.id }),
+    viewports: ["desktop", "compact"],
+    setup: standardWorld,
+    target: () => ({ account: ACCOUNT.id }),
     coveredBy: "contact-details",
     prepare: async ({ page }) => {
       await prepareContactScenes({ page });
-      await page.route(/\/v1\/accounts\/[^/]+\/contacts\?/, async route => {
+      await page.route(/\/v1\/accounts\/[^/]+\/contacts\?/, async (route) => {
         const response = await route.fetch();
         const payload = await response.json();
         for (const item of payload.items ?? []) {
@@ -445,10 +543,15 @@ export const contactScenes = [
         return route.fulfill({ response, json: payload });
       });
     },
-    ready: async ({ page, expect }) => { await expect(row(page, "Mei Chen")).toBeVisible(); },
+    ready: async ({ page, expect }) => {
+      await expect(row(page, "Mei Chen")).toBeVisible();
+    },
     actions: async ({ page, expect }) => {
       let points = 0;
-      await page.route("**/v1/accounts/*/contacts/sim_mei", route => { points++; return route.abort(); });
+      await page.route("**/v1/accounts/*/contacts/sim_mei", (route) => {
+        points++;
+        return route.abort();
+      });
       const trigger = page.getByRole("button", { name: "Details for Mei Chen", exact: true });
       const dialog = page.getByRole("dialog", { name: "Contact details" });
       for (let i = 0; i < 2; i++) {
@@ -460,13 +563,34 @@ export const contactScenes = [
       expect(points).toBe(0);
     },
   },
-  ...["contact-details", "contact-details-search", "contact-privacy-unavailable", "contact-privacy-refresh", "contact-privacy-retry", "contact-privacy-syncing"].map(name => ({
-    name, route: "contacts",
-    description: ({ "contact-details": "A saved contact card reached from the contact list by its keyboard-accessible Details action.", "contact-details-search": "Saved-contact search offers separate Message and Details actions; Details opens the shared card.", "contact-privacy-unavailable": "A contact card omits privacy controls when the hub has no settings.", "contact-privacy-refresh": "Refreshing a contact updates the displayed name and privacy together.", "contact-privacy-retry": "An uncertain privacy save locks edits and retries only the same inspected intent.", "contact-privacy-syncing": "One accepted PATCH waits through pending canonical GETs before showing saved settings, without another mutation." })[name],
+  ...[
+    "contact-details",
+    "contact-details-search",
+    "contact-privacy-unavailable",
+    "contact-privacy-refresh",
+    "contact-privacy-retry",
+    "contact-privacy-syncing",
+  ].map((name) => ({
+    name,
+    route: "contacts",
+    description: {
+      "contact-details": "A saved contact card reached from the contact list by its keyboard-accessible Details action.",
+      "contact-details-search": "Saved-contact search offers separate Message and Details actions; Details opens the shared card.",
+      "contact-privacy-unavailable": "A contact card omits privacy controls when the hub has no settings.",
+      "contact-privacy-refresh": "Refreshing a contact updates the displayed name and privacy together.",
+      "contact-privacy-retry": "An uncertain privacy save locks edits and retries only the same inspected intent.",
+      "contact-privacy-syncing": "One accepted PATCH waits through pending canonical GETs before showing saved settings, without another mutation.",
+    }[name],
     viewports: name === "contact-privacy-retry" ? ["desktop"] : ["desktop", "compact"],
     // The same contact card as these scenes, with only switch states or a focus ring changed.
-    coveredBy: { "contact-details-search": "contact-details", "contact-privacy-refresh": "contact-details", "contact-privacy-retry": "contact-privacy-saved", "contact-privacy-syncing": "contact-privacy-saved" }[name],
-    setup: standardWorld, target: () => ({ account: ACCOUNT.id }),
+    coveredBy: {
+      "contact-details-search": "contact-details",
+      "contact-privacy-refresh": "contact-details",
+      "contact-privacy-retry": "contact-privacy-saved",
+      "contact-privacy-syncing": "contact-privacy-saved",
+    }[name],
+    setup: standardWorld,
+    target: () => ({ account: ACCOUNT.id }),
     prepare: async ({ page }) => {
       await prepareContactScenes({ page });
       let privacy = { chatsOnly: false, hideMyPosts: false, hideTheirPosts: true };
@@ -474,15 +598,28 @@ export const contactScenes = [
       let readbackReads = 0;
       let refreshed = false;
       const canRefresh = name === "contact-privacy-refresh";
-      await page.route("**/v1/accounts/*/contacts/sim_mei/refresh", route => {
+      await page.route("**/v1/accounts/*/contacts/sim_mei/refresh", (route) => {
         if (!canRefresh || route.request().method() !== "POST") throw Error("Unexpected contact refresh");
-        return route.fulfill({ status: 202, json: { id: "scene-contact-refresh", accountId: ACCOUNT.id, kind: "metadata", state: "running", createdAt: FIXED_TIME, updatedAt: FIXED_TIME } });
+        return route.fulfill({
+          status: 202,
+          json: { id: "scene-contact-refresh", accountId: ACCOUNT.id, kind: "metadata", state: "running", createdAt: FIXED_TIME, updatedAt: FIXED_TIME },
+        });
       });
-      await page.route("**/v1/accounts/*/operations/scene-contact-refresh", route => {
+      await page.route("**/v1/accounts/*/operations/scene-contact-refresh", (route) => {
         refreshed = true;
-        return route.fulfill({ json: { id: "scene-contact-refresh", accountId: ACCOUNT.id, kind: "metadata", state: "succeeded", result: { recordCount: 1 }, createdAt: FIXED_TIME, updatedAt: FIXED_TIME } });
+        return route.fulfill({
+          json: {
+            id: "scene-contact-refresh",
+            accountId: ACCOUNT.id,
+            kind: "metadata",
+            state: "succeeded",
+            result: { recordCount: 1 },
+            createdAt: FIXED_TIME,
+            updatedAt: FIXED_TIME,
+          },
+        });
       });
-      await page.route(/\/v1\/accounts\/[^/]+\/contacts\?/, async route => {
+      await page.route(/\/v1\/accounts\/[^/]+\/contacts\?/, async (route) => {
         const response = await route.fetch();
         const payload = await response.json();
         for (const item of payload.items ?? []) {
@@ -498,13 +635,13 @@ export const contactScenes = [
         }
         return route.fulfill({ response, json: payload });
       });
-      await page.route("**/v1/accounts/*/contacts/sim_mei", async route => {
+      await page.route("**/v1/accounts/*/contacts/sim_mei", async (route) => {
         if (route.request().method() === "GET") {
           const contact = { id: "sim_mei", username: "sim_mei", relation: "friend" };
           if (name === "contact-privacy-unavailable" || (canRefresh && !refreshed)) return route.fulfill({ json: contact });
           if (name === "contact-privacy-syncing" && attempts.length) {
             if (++readbackReads === 1) return route.fulfill({ json: { ...contact, privacyPending: true } });
-            await new Promise(resolve => setTimeout(resolve, 600));
+            await new Promise((resolve) => setTimeout(resolve, 600));
           }
           return route.fulfill({ json: { ...contact, privacy, privacyVersion: attempts.length ? "scene-privacy-v2" : "scene-privacy-v1" } });
         }
@@ -512,16 +649,37 @@ export const contactScenes = [
         if (name === "contact-privacy-unavailable") throw Error("Unavailable privacy must not submit a contact change");
         const body = route.request().postDataJSON();
         const expectedHide = name !== "contact-privacy-syncing";
-        if (body.expectedVersion !== "scene-privacy-v1" || body.privacy.chatsOnly !== false || body.privacy.hideMyPosts !== expectedHide || body.privacy.hideTheirPosts !== expectedHide) throw Error("Privacy submission lost the selected settings or source version");
+        if (
+          body.expectedVersion !== "scene-privacy-v1" ||
+          body.privacy.chatsOnly !== false ||
+          body.privacy.hideMyPosts !== expectedHide ||
+          body.privacy.hideTheirPosts !== expectedHide
+        )
+          throw Error("Privacy submission lost the selected settings or source version");
         attempts.push({ key: route.request().headers()["idempotency-key"], body: route.request().postData() });
         if (name === "contact-privacy-retry" && attempts.length === 1) return route.abort("failed");
         if (attempts.length > 1 && JSON.stringify(attempts[0]) !== JSON.stringify(attempts[1])) throw Error("Privacy retry changed its original intent");
         privacy = body.privacy;
-        return route.fulfill({ status: 202, json: { id: "scene-privacy", accountId: ACCOUNT.id, kind: "contact_mutation", state: "succeeded", result: { action: "update_privacy" }, createdAt: FIXED_TIME, updatedAt: FIXED_TIME } });
+        return route.fulfill({
+          status: 202,
+          json: {
+            id: "scene-privacy",
+            accountId: ACCOUNT.id,
+            kind: "contact_mutation",
+            state: "succeeded",
+            result: { action: "update_privacy" },
+            createdAt: FIXED_TIME,
+            updatedAt: FIXED_TIME,
+          },
+        });
       });
-      await page.route("**/v1/accounts/*/contact-mutations/by-idempotency-key?*", route => route.fulfill({ status: 404, json: { error: { code: "not_found" } } }));
+      await page.route("**/v1/accounts/*/contact-mutations/by-idempotency-key?*", (route) =>
+        route.fulfill({ status: 404, json: { error: { code: "not_found" } } }),
+      );
     },
-    ready: async ({ page, expect }) => { await expect(row(page, "Mei Chen")).toBeVisible(); },
+    ready: async ({ page, expect }) => {
+      await expect(row(page, "Mei Chen")).toBeVisible();
+    },
     actions: async ({ page, expect }) => {
       if (name === "contact-details-search") {
         await page.locator(".search-trigger").focus();
@@ -556,7 +714,9 @@ export const contactScenes = [
       await expect(dialog.getByRole("button", { name: "Save privacy", exact: true })).toHaveCount(0);
       if (name === "contact-privacy-retry" || name === "contact-privacy-syncing") {
         let patchCount = 0;
-        page.on("request", request => { if (request.method() === "PATCH" && new URL(request.url()).pathname.endsWith("/contacts/sim_mei")) patchCount++; });
+        page.on("request", (request) => {
+          if (request.method() === "PATCH" && new URL(request.url()).pathname.endsWith("/contacts/sim_mei")) patchCount++;
+        });
         const status = dialog.locator(".contact-privacy-fields .contact-save-status");
         if (name === "contact-privacy-syncing") {
           // Autosaves without a button; the controls stay usable while it saves.
@@ -593,23 +753,29 @@ export const contactScenes = [
     },
   })),
   {
-    name: "contact-remark-saved", route: "contacts",
-    description: "A remark saves through the simulator with the inspected version, shows while WeChat confirms it, then names the contact above their nickname and WeChat ID.",
-    viewports: ["desktop", "compact"], setup: standardWorld, target: () => ({ account: ACCOUNT.id }),
+    name: "contact-remark-saved",
+    route: "contacts",
+    description:
+      "A remark saves through the simulator with the inspected version, shows while WeChat confirms it, then names the contact above their nickname and WeChat ID.",
+    viewports: ["desktop", "compact"],
+    setup: standardWorld,
+    target: () => ({ account: ACCOUNT.id }),
     prepare: async ({ page }) => {
       await prepareContactScenes({ page });
       // The simulator has no custom WeChat IDs; give the friend one to show.
-      await page.route(/\/v1\/accounts\/[^/]+\/contacts\?/, async route => {
+      await page.route(/\/v1\/accounts\/[^/]+\/contacts\?/, async (route) => {
         const response = await route.fetch();
         const payload = await response.json();
         for (const item of payload.items ?? []) if (item.id === "sim_mei") item.alias = "mei.chen";
         return route.fulfill({ response, json: payload });
       });
     },
-    ready: async ({ page, expect }) => { await expect(row(page, "Mei Chen")).toBeVisible(); },
+    ready: async ({ page, expect }) => {
+      await expect(row(page, "Mei Chen")).toBeVisible();
+    },
     actions: async ({ page, expect }) => {
       const patches = [];
-      page.on("request", request => {
+      page.on("request", (request) => {
         if (request.method() === "PATCH" && new URL(request.url()).pathname.endsWith("/contacts/sim_mei")) patches.push(request.postDataJSON());
       });
       const details = page.getByRole("button", { name: "Details for Mei Chen", exact: true });
@@ -647,14 +813,19 @@ export const contactScenes = [
     },
   },
   {
-    name: "contact-privacy-saved", route: "contacts",
+    name: "contact-privacy-saved",
+    route: "contacts",
     description: "Moments selections survive Chats Only and save through the simulator with the original privacy version, without a status banner.",
-    viewports: ["desktop", "compact"], setup: standardWorld, target: () => ({ account: ACCOUNT.id }),
+    viewports: ["desktop", "compact"],
+    setup: standardWorld,
+    target: () => ({ account: ACCOUNT.id }),
     prepare: prepareContactScenes,
-    ready: async ({ page, expect }) => { await expect(row(page, "Mei Chen")).toBeVisible(); },
+    ready: async ({ page, expect }) => {
+      await expect(row(page, "Mei Chen")).toBeVisible();
+    },
     actions: async ({ page, expect }) => {
       const patches = [];
-      page.on("request", request => {
+      page.on("request", (request) => {
         if (request.method() === "PATCH" && new URL(request.url()).pathname.endsWith("/contacts/sim_mei")) patches.push(request.postDataJSON());
       });
       const details = page.getByRole("button", { name: "Details for Mei Chen", exact: true });
@@ -684,7 +855,7 @@ export const contactScenes = [
       await expect(dialog.getByRole("switch", { name: "Hide Their Posts", exact: true })).not.toBeChecked();
       await expect(dialog.locator(".contact-change-status")).toHaveCount(0);
       await expect(dialog.getByRole("alert")).toHaveCount(0);
-      expect(patches.map(patch => patch.privacy)).toEqual([
+      expect(patches.map((patch) => patch.privacy)).toEqual([
         { chatsOnly: false, hideMyPosts: true, hideTheirPosts: false },
         { chatsOnly: true, hideMyPosts: true, hideTheirPosts: false },
         { chatsOnly: false, hideMyPosts: true, hideTheirPosts: false },
@@ -692,9 +863,12 @@ export const contactScenes = [
     },
   },
   {
-    name: "friend-request-privacy-accept", route: "friend-requests",
+    name: "friend-request-privacy-accept",
+    route: "friend-requests",
     description: "Acceptance submits the selected privacy settings together with the exact request version.",
-    viewports: ["desktop", "compact"], setup: standardWorld, target: () => ({ account: ACCOUNT.id }),
+    viewports: ["desktop", "compact"],
+    setup: standardWorld,
+    target: () => ({ account: ACCOUNT.id }),
     prepare: async ({ page }) => {
       await prepareContactScenes({ page });
       let accepted = false;
@@ -703,24 +877,39 @@ export const contactScenes = [
         route.fulfill({
           json: {
             items: requestSceneRows.map((r) =>
-              r.id === "fr_scene_casey" && accepted
-                ? { ...r, isContact: true, actionable: false, version: "scene-accepted-v2" }
-                : r,
+              r.id === "fr_scene_casey" && accepted ? { ...r, isContact: true, actionable: false, version: "scene-accepted-v2" } : r,
             ),
             nextCursor: null,
             pendingIncomingCount: accepted ? 0 : 1,
           },
         }),
       );
-      await page.route("**/v1/accounts/*/contacts/sim_casey", route => route.fulfill({ json: { privacy: selected, privacyVersion: "scene-privacy-v1" } }));
-      await page.route("**/v1/accounts/*/contact-requests/fr_scene_casey/accept", route => {
+      await page.route("**/v1/accounts/*/contacts/sim_casey", (route) => route.fulfill({ json: { privacy: selected, privacyVersion: "scene-privacy-v1" } }));
+      await page.route("**/v1/accounts/*/contact-requests/fr_scene_casey/accept", (route) => {
         const body = route.request().postDataJSON();
-        if (body.expectedVersion !== "scene-incoming-v1" || JSON.stringify(body.privacy) !== JSON.stringify({ chatsOnly: true, hideMyPosts: true, hideTheirPosts: false })) throw Error("Acceptance omitted the chosen privacy or current version");
+        if (
+          body.expectedVersion !== "scene-incoming-v1" ||
+          JSON.stringify(body.privacy) !== JSON.stringify({ chatsOnly: true, hideMyPosts: true, hideTheirPosts: false })
+        )
+          throw Error("Acceptance omitted the chosen privacy or current version");
         accepted = true;
-        return route.fulfill({ status: 202, json: { id: "scene-accept", accountId: ACCOUNT.id, kind: "contact_mutation", state: "succeeded", result: { action: "accept_request" }, createdAt: FIXED_TIME, updatedAt: FIXED_TIME } });
+        return route.fulfill({
+          status: 202,
+          json: {
+            id: "scene-accept",
+            accountId: ACCOUNT.id,
+            kind: "contact_mutation",
+            state: "succeeded",
+            result: { action: "accept_request" },
+            createdAt: FIXED_TIME,
+            updatedAt: FIXED_TIME,
+          },
+        });
       });
     },
-    ready: async ({ page, expect }) => { await expect(page.getByText("Casey Morgan", { exact: true })).toBeVisible(); },
+    ready: async ({ page, expect }) => {
+      await expect(page.getByText("Casey Morgan", { exact: true })).toBeVisible();
+    },
     actions: async ({ page, expect }) => {
       await page.getByRole("button", { name: "Review request", exact: true }).click();
       const dialog = page.getByRole("dialog", { name: "Contact details" });
@@ -735,11 +924,16 @@ export const contactScenes = [
     },
   },
   {
-    name: "contact-details-sidebar", route: "info",
+    name: "contact-details-sidebar",
+    route: "info",
     description: "A direct-conversation sidebar opens the same contact card and its checked privacy/removal actions.",
-    viewports: ["desktop"], setup: standardWorld, target: () => ({ account: ACCOUNT.id, thread: "sim_mei" }),
+    viewports: ["desktop"],
+    setup: standardWorld,
+    target: () => ({ account: ACCOUNT.id, thread: "sim_mei" }),
     prepare: prepareContactScenes,
-    ready: async ({ page, expect }) => { await expect(page.getByRole("complementary", { name: "Conversation details" })).toBeVisible(); },
+    ready: async ({ page, expect }) => {
+      await expect(page.getByRole("complementary", { name: "Conversation details" })).toBeVisible();
+    },
     actions: async ({ page, expect }) => {
       await page.getByRole("complementary", { name: "Conversation details" }).getByRole("button", { name: "Details", exact: true }).click();
       const dialog = page.getByRole("dialog", { name: "Contact details" });
@@ -752,26 +946,48 @@ export const contactScenes = [
     },
   },
   {
-    name: "contact-details-remove", route: "contacts",
+    name: "contact-details-remove",
+    route: "contacts",
     description: "Remove contact opens a distinct confirmation that preserves chat history and recovers an uncertain result with the original key.",
-    viewports: ["desktop", "compact"], setup: standardWorld, target: () => ({ account: ACCOUNT.id }),
+    viewports: ["desktop", "compact"],
+    setup: standardWorld,
+    target: () => ({ account: ACCOUNT.id }),
     prepare: async ({ page }) => {
       await prepareContactScenes({ page });
-      await page.route("**/v1/accounts/*/contacts/sim_mei", route => route.fulfill({ json: { privacy: { chatsOnly: false, hideMyPosts: false, hideTheirPosts: false }, privacyVersion: "scene-privacy-v1" } }));
-      await page.route("**/v1/accounts/*/contact-mutations/by-idempotency-key?*", route => route.fulfill({ status: 404, json: { error: { code: "not_found" } } }));
+      await page.route("**/v1/accounts/*/contacts/sim_mei", (route) =>
+        route.fulfill({ json: { privacy: { chatsOnly: false, hideMyPosts: false, hideTheirPosts: false }, privacyVersion: "scene-privacy-v1" } }),
+      );
+      await page.route("**/v1/accounts/*/contact-mutations/by-idempotency-key?*", (route) =>
+        route.fulfill({ status: 404, json: { error: { code: "not_found" } } }),
+      );
       const attempts = [];
-      await page.route("**/v1/accounts/*/contacts/sim_mei", route => {
+      await page.route("**/v1/accounts/*/contacts/sim_mei", (route) => {
         if (route.request().method() !== "DELETE") return route.fallback();
         attempts.push({ key: route.request().headers()["idempotency-key"], body: route.request().postData() });
         if (attempts.length === 1) return route.abort("failed");
-        if (attempts.length !== 2 || JSON.stringify(attempts[0]) !== JSON.stringify(attempts[1])) throw Error("Remove contact retry changed the original intent");
-        return route.fulfill({ status: 202, json: { id: "scene-remove", accountId: ACCOUNT.id, kind: "contact_mutation", state: "succeeded", result: { action: "remove_contact" }, createdAt: FIXED_TIME, updatedAt: FIXED_TIME } });
+        if (attempts.length !== 2 || JSON.stringify(attempts[0]) !== JSON.stringify(attempts[1]))
+          throw Error("Remove contact retry changed the original intent");
+        return route.fulfill({
+          status: 202,
+          json: {
+            id: "scene-remove",
+            accountId: ACCOUNT.id,
+            kind: "contact_mutation",
+            state: "succeeded",
+            result: { action: "remove_contact" },
+            createdAt: FIXED_TIME,
+            updatedAt: FIXED_TIME,
+          },
+        });
       });
     },
-    ready: async ({ page, expect }) => { await expect(row(page, "Mei Chen")).toBeVisible(); },
+    ready: async ({ page, expect }) => {
+      await expect(row(page, "Mei Chen")).toBeVisible();
+    },
     actions: async ({ page, expect }) => {
       const details = page.getByRole("button", { name: "Details for Mei Chen", exact: true });
-      await details.focus(); await details.press("Enter");
+      await details.focus();
+      await details.press("Enter");
       const card = page.getByRole("dialog", { name: "Contact details" });
       await card.locator(".contact-more summary").click();
       await card.getByRole("button", { name: "Remove contact", exact: true }).click();
@@ -787,22 +1003,39 @@ export const contactScenes = [
     },
   },
   {
-    name: "friend-request-delete-history", route: "friend-requests",
+    name: "friend-request-delete-history",
+    route: "friend-requests",
     description: "Delete local history removes the request conversation without presenting it as a server decline.",
-    viewports: ["desktop"], setup: standardWorld, target: () => ({ account: ACCOUNT.id }),
+    viewports: ["desktop"],
+    setup: standardWorld,
+    target: () => ({ account: ACCOUNT.id }),
     prepare: async ({ page }) => {
       await prepareContactScenes({ page });
-      await page.route("**/v1/accounts/*/contact-requests/fr_scene_casey", route => {
-        if (route.request().method() !== "DELETE" || route.request().postDataJSON().expectedVersion !== "scene-incoming-v1") throw Error("History deletion lost its request version");
-        return route.fulfill({ status: 202, json: { id: "scene-delete", accountId: ACCOUNT.id, kind: "contact_mutation", state: "succeeded", result: { action: "delete_request" }, createdAt: FIXED_TIME, updatedAt: FIXED_TIME } });
+      await page.route("**/v1/accounts/*/contact-requests/fr_scene_casey", (route) => {
+        if (route.request().method() !== "DELETE" || route.request().postDataJSON().expectedVersion !== "scene-incoming-v1")
+          throw Error("History deletion lost its request version");
+        return route.fulfill({
+          status: 202,
+          json: {
+            id: "scene-delete",
+            accountId: ACCOUNT.id,
+            kind: "contact_mutation",
+            state: "succeeded",
+            result: { action: "delete_request" },
+            createdAt: FIXED_TIME,
+            updatedAt: FIXED_TIME,
+          },
+        });
       });
     },
-    ready: async ({ page, expect }) => { await expect(page.getByText("Casey Morgan", { exact: true })).toBeVisible(); },
+    ready: async ({ page, expect }) => {
+      await expect(page.getByText("Casey Morgan", { exact: true })).toBeVisible();
+    },
     actions: async ({ page, expect }) => {
       await page.getByRole("button", { name: "Review request", exact: true }).click();
       const card = page.getByRole("dialog", { name: "Contact details" });
       await card.locator(".contact-more summary").click();
-      page.once("dialog", async confirmation => {
+      page.once("dialog", async (confirmation) => {
         expect(confirmation.message()).toContain("This does not decline the request on WeChat.");
         await confirmation.accept();
       });

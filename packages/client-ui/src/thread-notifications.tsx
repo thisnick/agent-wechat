@@ -3,15 +3,7 @@ import type { Connection } from "./connection.ts";
 import { t } from "./i18n.ts";
 import { PinFeedback } from "./thread-pinning.tsx";
 import { Icon } from "./ui.tsx";
-export function ThreadNotifications({
-  connection,
-  account,
-  threadId,
-}: {
-  connection: Connection;
-  account: string;
-  threadId: string;
-}) {
+export function ThreadNotifications({ connection, account, threadId }: { connection: Connection; account: string; threadId: string }) {
   const model = connection.threadMuting(account, threadId);
   const state = useSyncExternalStore(model.subscribe, model.snapshot);
   if (!state.supported) return null;
@@ -22,11 +14,7 @@ export function ThreadNotifications({
         <button
           className="group-toggle"
           role={known ? "switch" : undefined}
-          aria-label={
-            known
-              ? t("threadNotifications.muteNotifications")
-              : t("threadNotifications.notificationStateUnavailable")
-          }
+          aria-label={known ? t("threadNotifications.muteNotifications") : t("threadNotifications.notificationStateUnavailable")}
           aria-checked={known ? state.muted! : undefined}
           aria-busy={state.busy}
           disabled={state.disabled}
@@ -34,12 +22,7 @@ export function ThreadNotifications({
         >
           <span>{t("threadNotifications.muteNotifications")}</span>
           {state.saving && <span className="pin-spinner" aria-hidden="true" />}
-          <span
-            className={`toggle-track ${state.muted ? "on" : ""} ${
-              known ? "" : "unknown"
-            }`}
-            aria-hidden="true"
-          >
+          <span className={`toggle-track ${state.muted ? "on" : ""} ${known ? "" : "unknown"}`} aria-hidden="true">
             {known ? <i /> : <span>−</span>}
           </span>
         </button>

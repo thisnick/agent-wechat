@@ -1,11 +1,4 @@
-import {
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import type { NativeThread } from "@agent-wechat/shared";
 import type { Connection } from "./connection.ts";
@@ -66,57 +59,28 @@ export function ConversationRow({
     const row = frame.current.getBoundingClientRect();
     const { width, height } = card.current.getBoundingClientRect();
     const right = row.right + 8;
-    card.current.style.left = `${Math.max(
-      8,
-      Math.min(
-        right + width <= innerWidth - 8 ? right : row.left - width - 8,
-        innerWidth - width - 8,
-      ),
-    )}px`;
-    card.current.style.top = `${Math.max(
-      8,
-      Math.min(row.top, innerHeight - height - 8),
-    )}px`;
+    card.current.style.left = `${Math.max(8, Math.min(right + width <= innerWidth - 8 ? right : row.left - width - 8, innerWidth - width - 8))}px`;
+    card.current.style.top = `${Math.max(8, Math.min(row.top, innerHeight - height - 8))}px`;
   }, [info, thread]);
   const menuId = useId();
-  const focused = frame.current?.contains(document.activeElement)
-    ? (document.activeElement as HTMLElement)
-    : null;
+  const focused = frame.current?.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null;
   useLayoutEffect(() => {
-    if (focused?.isConnected && document.activeElement === document.body)
-      focused.focus({ preventScroll: true });
+    if (focused?.isConnected && document.activeElement === document.body) focused.focus({ preventScroll: true });
   });
   const close = (restore = false) => {
     setOpen(false);
-    if (restore)
-      (trigger.current?.disabled
-        ? frame.current?.querySelector<HTMLButtonElement>(".chat-row")
-        : trigger.current
-      )?.focus({ preventScroll: true });
+    if (restore) (trigger.current?.disabled ? frame.current?.querySelector<HTMLButtonElement>(".chat-row") : trigger.current)?.focus({ preventScroll: true });
   };
   useLayoutEffect(() => {
     if (!open) return;
-    const items = menu.current?.querySelectorAll<HTMLElement>(
-      '[role="menuitem"]:not(:disabled)',
-    );
+    const items = menu.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)');
     (items?.[0] ?? menu.current)?.focus();
     const dismiss = (event: PointerEvent) => {
-      if (
-        !menu.current?.contains(event.target as Node) &&
-        !trigger.current?.contains(event.target as Node)
-      )
-        close();
+      if (!menu.current?.contains(event.target as Node) && !trigger.current?.contains(event.target as Node)) close();
     };
     const scrolled = (event: Event) => {
       const target = event.target;
-      if (
-        event.type === "resize" ||
-        target === document ||
-        (target instanceof Element &&
-          frame.current &&
-          target.contains(frame.current))
-      )
-        close(true);
+      if (event.type === "resize" || target === document || (target instanceof Element && frame.current && target.contains(frame.current))) close(true);
     };
     document.addEventListener("pointerdown", dismiss);
     window.addEventListener("resize", scrolled);
@@ -135,9 +99,7 @@ export function ConversationRow({
         event.type === "resize" ||
         event.type === "pointerdown" ||
         target === document ||
-        (target instanceof Element &&
-          frame.current &&
-          target.contains(frame.current))
+        (target instanceof Element && frame.current && target.contains(frame.current))
       )
         hideInfo();
     };
@@ -157,19 +119,11 @@ export function ConversationRow({
   }, [info]);
   const anchor = trigger.current?.getBoundingClientRect();
   const displayedPin = pin.preview ?? pin.pinned;
-  const label = displayedPin
-    ? t("conversationRow.unpinChat")
-    : t("conversationRow.pinChat");
-  const muteLabel = mute.muted
-    ? t("conversationRow.unmuteNotifications")
-    : t("conversationRow.muteNotifications");
-  const accountName = connection.session
-    .snapshot()
-    .accounts.find((item) => item.id === account)?.alias;
+  const label = displayedPin ? t("conversationRow.unpinChat") : t("conversationRow.pinChat");
+  const muteLabel = mute.muted ? t("conversationRow.unmuteNotifications") : t("conversationRow.muteNotifications");
+  const accountName = connection.session.snapshot().accounts.find((item) => item.id === account)?.alias;
   const value = thread.lastMessage?.createdAt;
-  const date = value
-    ? new Date(/^\d+$/.test(value) ? Number(value) * 1000 : value)
-    : null;
+  const date = value ? new Date(/^\d+$/.test(value) ? Number(value) * 1000 : value) : null;
   const lastActivity = date && Number.isFinite(date.getTime()) ? date : null;
   return (
     <div className="thread-list-item" data-thread-id={thread.id}>
@@ -197,10 +151,7 @@ export function ConversationRow({
             event.preventDefault();
             hideInfo();
           }
-          if (
-            event.key === "ContextMenu" ||
-            (event.shiftKey && event.key === "F10")
-          ) {
+          if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
             event.preventDefault();
             hideInfo();
             setOpen(true);
@@ -213,42 +164,27 @@ export function ConversationRow({
           aria-current={selected ? "true" : undefined}
           aria-describedby={info ? infoId : undefined}
         >
-          <ConversationAvatar
-            connection={connection}
-            account={account}
-            username={thread.id}
-            name={name}
-            members={thread.avatarMembers}
-          />
+          <ConversationAvatar connection={connection} account={account} username={thread.id} name={name} members={thread.avatarMembers} />
           <div className="chat-copy">
             <div className="chat-top">
               <span className="chat-name">{name}</span>
               {liveCall && (
                 <span className="thread-call-pill">
                   <span className="call-live-dot" aria-hidden="true" />
-                  {liveCall === "active"
-                    ? t("calls.liveBadge")
-                    : t("calls.joinBadge")}
+                  {liveCall === "active" ? t("calls.liveBadge") : t("calls.joinBadge")}
                 </span>
               )}
             </div>
             <div className="preview-row">
               <span className="preview">{threadPreview(thread)}</span>
-              {!!thread.unreadCount && (
-                <span className="count">{thread.unreadCount}</span>
-              )}
+              {!!thread.unreadCount && <span className="count">{thread.unreadCount}</span>}
             </div>
           </div>
         </button>
         <span
           className="thread-row-status"
           aria-label={
-            [
-              thread.pinned === true ? t("conversationRow.pinned2") : "",
-              thread.muted === true
-                ? t("conversationRow.notificationsMuted")
-                : "",
-            ]
+            [thread.pinned === true ? t("conversationRow.pinned2") : "", thread.muted === true ? t("conversationRow.notificationsMuted") : ""]
               .filter(Boolean)
               .join(", ") || undefined
           }
@@ -264,19 +200,9 @@ export function ConversationRow({
           <button
             ref={trigger}
             className="thread-row-pin icon-btn"
-            aria-label={
-              pin.pinned === null
-                ? t("conversationRow.pinStateUnavailable")
-                : label
-            }
+            aria-label={pin.pinned === null ? t("conversationRow.pinStateUnavailable") : label}
             aria-pressed={displayedPin ?? undefined}
-            title={
-              !pin.supported
-                ? t("conversationRow.pinningIsnTSupportedChat")
-                : pin.pinned === null
-                ? t("conversationRow.pinStateUnavailable")
-                : label
-            }
+            title={!pin.supported ? t("conversationRow.pinningIsnTSupportedChat") : pin.pinned === null ? t("conversationRow.pinStateUnavailable") : label}
             disabled={!pin.supported || pin.pinned === null}
             aria-disabled={pin.disabled}
             onClick={() => {
@@ -284,29 +210,18 @@ export function ConversationRow({
               void model.toggle();
             }}
           >
-            {pin.saving ? (
-              <span
-                className="pin-spinner"
-                aria-label={t("conversationRow.savingPin")}
-              />
-            ) : (
-              <Icon name={displayedPin ? "unpin" : "pin"} />
-            )}
+            {pin.saving ? <span className="pin-spinner" aria-label={t("conversationRow.savingPin")} /> : <Icon name={displayedPin ? "unpin" : "pin"} />}
           </button>
           <button
             className="thread-row-mute icon-btn"
-            aria-label={
-              mute.muted === null
-                ? t("conversationRow.notificationStateUnavailable")
-                : muteLabel
-            }
+            aria-label={mute.muted === null ? t("conversationRow.notificationStateUnavailable") : muteLabel}
             aria-pressed={mute.muted ?? undefined}
             title={
               !mute.supported
                 ? t("conversationRow.notificationsArenTSupportedChat")
                 : mute.muted === null
-                ? t("conversationRow.notificationStateUnavailable")
-                : muteLabel
+                  ? t("conversationRow.notificationStateUnavailable")
+                  : muteLabel
             }
             disabled={!mute.supported || mute.muted === null}
             aria-disabled={mute.disabled}
@@ -316,10 +231,7 @@ export function ConversationRow({
             }}
           >
             {mute.saving ? (
-              <span
-                className="pin-spinner"
-                aria-label={t("conversationRow.savingNotifications")}
-              />
+              <span className="pin-spinner" aria-label={t("conversationRow.savingNotifications")} />
             ) : (
               <Icon name={mute.muted ? "bell" : "bell-off"} />
             )}
@@ -355,25 +267,14 @@ export function ConversationRow({
             <div className="thread-info-meta">
               <Icon name={thread.kind === "group" ? "people" : "chat"} />
               <span>
-                {[
-                  accountName,
-                  thread.kind === "group"
-                    ? t("conversationRow.groupChat")
-                    : t("conversationRow.directChat"),
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
+                {[accountName, thread.kind === "group" ? t("conversationRow.groupChat") : t("conversationRow.directChat")].filter(Boolean).join(" · ")}
               </span>
             </div>
             {(!!thread.unreadCount || thread.muted === true) && (
               <div className="thread-info-meta">
                 {[
-                  thread.unreadCount
-                    ? t("conversationRow.unread", { unreadCount: thread.unreadCount })
-                    : "",
-                  thread.muted === true
-                    ? t("conversationRow.notificationsMuted")
-                    : "",
+                  thread.unreadCount ? t("conversationRow.unread", { unreadCount: thread.unreadCount }) : "",
+                  thread.muted === true ? t("conversationRow.notificationsMuted") : "",
                 ]
                   .filter(Boolean)
                   .join(" · ")}
@@ -393,56 +294,29 @@ export function ConversationRow({
             aria-label={t("conversationRow.actions", { name })}
             className="thread-row-menu"
             style={{
-              top: Math.max(
-                8,
-                Math.min((anchor?.bottom ?? 8) + 4, innerHeight - 155),
-              ),
-              left: Math.max(
-                8,
-                Math.min((anchor?.right ?? 8) - 180, innerWidth - 188),
-              ),
+              top: Math.max(8, Math.min((anchor?.bottom ?? 8) + 4, innerHeight - 155)),
+              left: Math.max(8, Math.min((anchor?.right ?? 8) - 180, innerWidth - 188)),
             }}
             onKeyDown={(event) => {
-              const items = [
-                ...event.currentTarget.querySelectorAll<HTMLButtonElement>(
-                  '[role="menuitem"]:not(:disabled)',
-                ),
-              ];
-              const index = items.indexOf(
-                document.activeElement as HTMLButtonElement,
-              );
+              const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')];
+              const index = items.indexOf(document.activeElement as HTMLButtonElement);
               if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
                 event.preventDefault();
                 const next =
                   event.key === "Home"
                     ? 0
                     : event.key === "End"
-                    ? items.length - 1
-                    : (index +
-                        (event.key === "ArrowDown" ? 1 : -1) +
-                        items.length) %
-                      items.length;
+                      ? items.length - 1
+                      : (index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
                 items[next]?.focus();
               } else if (event.key === "Escape") {
                 event.preventDefault();
                 event.stopPropagation();
                 close(true);
               } else if (event.key === "Tab") close(true);
-              else if (
-                event.key.length === 1 &&
-                event.key.trim() &&
-                !event.ctrlKey &&
-                !event.altKey &&
-                !event.metaKey
-              ) {
-                const next = [
-                  ...items.slice(index + 1),
-                  ...items.slice(0, index + 1),
-                ].find((item) =>
-                  item.textContent
-                    ?.trim()
-                    .toLowerCase()
-                    .startsWith(event.key.toLowerCase()),
+              else if (event.key.length === 1 && event.key.trim() && !event.ctrlKey && !event.altKey && !event.metaKey) {
+                const next = [...items.slice(index + 1), ...items.slice(0, index + 1)].find((item) =>
+                  item.textContent?.trim().toLowerCase().startsWith(event.key.toLowerCase()),
                 );
                 if (next) {
                   event.preventDefault();
@@ -455,11 +329,7 @@ export function ConversationRow({
               role="menuitem"
               disabled={pin.disabled}
               title={
-                !pin.supported
-                  ? t("conversationRow.pinningIsnTSupportedChat")
-                  : pin.pinned === null
-                  ? t("conversationRow.pinStateUnavailable")
-                  : undefined
+                !pin.supported ? t("conversationRow.pinningIsnTSupportedChat") : pin.pinned === null ? t("conversationRow.pinStateUnavailable") : undefined
               }
               onClick={() => {
                 close(true);
@@ -490,9 +360,7 @@ export function ConversationRow({
                 }}
               >
                 <Icon name="refresh" />
-                {mute.uncertain
-                  ? t("conversationRow.checkNotificationStatus")
-                  : t("conversationRow.refreshNotificationState")}
+                {mute.uncertain ? t("conversationRow.checkNotificationStatus") : t("conversationRow.refreshNotificationState")}
               </button>
             )}
             {(pin.uncertain || pin.error) && (
@@ -505,9 +373,7 @@ export function ConversationRow({
                 }}
               >
                 <Icon name="refresh" />
-                {pin.uncertain
-                  ? t("conversationRow.checkStatus")
-                  : t("conversationRow.refresh")}
+                {pin.uncertain ? t("conversationRow.checkStatus") : t("conversationRow.refresh")}
               </button>
             )}
             {pin.pinned === null && !pin.error && !pin.uncertain && (

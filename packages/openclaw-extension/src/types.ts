@@ -56,37 +56,30 @@ export type ResolvedWeChatAccount = {
 };
 
 function normalizeDmPolicy(policy: unknown): WeChatDmPolicy {
-  return policy === "allowlist" || policy === "open" || policy === "disabled"
-    ? policy
-    : "disabled";
+  return policy === "allowlist" || policy === "open" || policy === "disabled" ? policy : "disabled";
 }
 
 function normalizeGroupPolicy(policy: unknown): WeChatGroupPolicy {
-  return policy === "open" || policy === "disabled" || policy === "allowlist"
-    ? policy
-    : "disabled";
+  return policy === "open" || policy === "disabled" || policy === "allowlist" ? policy : "disabled";
 }
 
 // Defaults
 export const DEFAULT_MEDIA_MAX_MB = 50;
 export const DEFAULT_ACCOUNT_ID = "default";
 
-export function resolveWeChatAccount(
-  cfg: Record<string, unknown>,
-  accountId?: string,
-): ResolvedWeChatAccount | null {
-  const wechat = (cfg as { channels?: { "agent-wechat"?: WeChatConfig } })
-    .channels?.["agent-wechat"];
+export function resolveWeChatAccount(cfg: Record<string, unknown>, accountId?: string): ResolvedWeChatAccount | null {
+  const wechat = (cfg as { channels?: { "agent-wechat"?: WeChatConfig } }).channels?.["agent-wechat"];
   const plugin = (cfg as any)?.plugins?.entries?.["agent-wechat"]?.config as Partial<WeChatConfig> | undefined;
   const requested = wechat?.backend ?? plugin?.backend;
   if ((requested && requested !== "native") || (wechat && ("serverUrl" in wechat || "token" in wechat))) {
-    throw new Error("The official-client container backend has been removed. Configure channels.agent-wechat.native with a managed or external native daemon and a token reference; preserve the stopped official profile for takeover.");
+    throw new Error(
+      "The official-client container backend has been removed. Configure channels.agent-wechat.native with a managed or external native daemon and a token reference; preserve the stopped official profile for takeover.",
+    );
   }
   const selectedNative = wechat?.native ?? plugin?.native;
   if (!selectedNative) return null;
-  const native = bindNativeSecretContext(selectedNative, cfg, wechat?.native
-    ? "channels.agent-wechat.native" : "plugins.entries.agent-wechat.config.native");
-  const serverUrl = native.mode === "external" ? native.endpoint ?? "" : `http://${native.listen ?? "127.0.0.1:6174"}`;
+  const native = bindNativeSecretContext(selectedNative, cfg, wechat?.native ? "channels.agent-wechat.native" : "plugins.entries.agent-wechat.config.native");
+  const serverUrl = native.mode === "external" ? (native.endpoint ?? "") : `http://${native.listen ?? "127.0.0.1:6174"}`;
   if (!serverUrl) return null;
 
   return {
@@ -101,10 +94,8 @@ export function resolveWeChatAccount(
     groupPolicy: normalizeGroupPolicy(wechat?.groupPolicy),
     groupAllowFrom: wechat?.groupAllowFrom ?? [],
     groups: wechat?.groups ?? {},
-    mediaMaxMb: Number.isInteger(wechat?.mediaMaxMb) && (wechat?.mediaMaxMb ?? 0) > 0 &&
-        (wechat?.mediaMaxMb ?? 0) <= 1024
-      ? wechat?.mediaMaxMb!
-      : DEFAULT_MEDIA_MAX_MB,
+    mediaMaxMb:
+      Number.isInteger(wechat?.mediaMaxMb) && (wechat?.mediaMaxMb ?? 0) > 0 && (wechat?.mediaMaxMb ?? 0) <= 1024 ? wechat?.mediaMaxMb! : DEFAULT_MEDIA_MAX_MB,
   };
 }
 

@@ -78,16 +78,8 @@ const MIN_LOCAL_VIDEO_ASPECT = 9 / 16;
 const MAX_LOCAL_VIDEO_ASPECT = 16 / 9;
 
 /** Compute bounded container orientation and CSS aspect-ratio for local camera surfaces. */
-export function localVideoFrameLayout(
-  dims: LocalVideoDimensions | null,
-): LocalVideoFrameLayout {
-  if (
-    !dims ||
-    !Number.isFinite(dims.width) ||
-    !Number.isFinite(dims.height) ||
-    dims.width <= 0 ||
-    dims.height <= 0
-  ) {
+export function localVideoFrameLayout(dims: LocalVideoDimensions | null): LocalVideoFrameLayout {
+  if (!dims || !Number.isFinite(dims.width) || !Number.isFinite(dims.height) || dims.width <= 0 || dims.height <= 0) {
     return { isPortrait: false };
   }
   const raw = dims.width / dims.height;
@@ -175,10 +167,38 @@ export interface CallSessionTransport {
   disconnect(): void;
   listDevices(): Promise<CallDevicesSnapshot>;
   startLocalPreview(cameraId?: string): Promise<LocalPreviewSurface>;
-  dialDirect(requestId: string, contactId: string, options: NativeCallDialOptions, devices: CallDeviceSelection, speakerMuted: boolean): Promise<{ callId: string }>;
-  startConference(requestId: string, groupId: string, invitees: string[], options: NativeCallDialOptions, devices: CallDeviceSelection, speakerMuted: boolean): Promise<{ callId: string }>;
-  joinConference(requestId: string, invitationId: string, invitationRevision: number, options: NativeCallJoinOptions, devices: CallDeviceSelection, speakerMuted: boolean): Promise<{ callId: string }>;
-  answer(requestId: string, callId: string, expectedRevision: number, callType: CallType, options: NativeCallAnswerOptions, devices: CallDeviceSelection, speakerMuted: boolean): Promise<void>;
+  dialDirect(
+    requestId: string,
+    contactId: string,
+    options: NativeCallDialOptions,
+    devices: CallDeviceSelection,
+    speakerMuted: boolean,
+  ): Promise<{ callId: string }>;
+  startConference(
+    requestId: string,
+    groupId: string,
+    invitees: string[],
+    options: NativeCallDialOptions,
+    devices: CallDeviceSelection,
+    speakerMuted: boolean,
+  ): Promise<{ callId: string }>;
+  joinConference(
+    requestId: string,
+    invitationId: string,
+    invitationRevision: number,
+    options: NativeCallJoinOptions,
+    devices: CallDeviceSelection,
+    speakerMuted: boolean,
+  ): Promise<{ callId: string }>;
+  answer(
+    requestId: string,
+    callId: string,
+    expectedRevision: number,
+    callType: CallType,
+    options: NativeCallAnswerOptions,
+    devices: CallDeviceSelection,
+    speakerMuted: boolean,
+  ): Promise<void>;
   /** Attach owner media once the call reaches the `connected` state. */
   attachConnectedMedia(
     callId: string,
@@ -193,11 +213,7 @@ export interface CallSessionTransport {
   setMute(requestId: string, callId: string, muted: boolean): Promise<void>;
   setCamera(requestId: string, callId: string, enabled: boolean): Promise<void>;
   /** Toggle early local self-view camera capture while dialing/ringing/connecting (never sent on wire). */
-  setPreConnectCamera?(
-    callId: string,
-    enabled: boolean,
-    devices: CallDeviceSelection,
-  ): Promise<void>;
+  setPreConnectCamera?(callId: string, enabled: boolean, devices: CallDeviceSelection): Promise<void>;
   setSpeakerMuted(muted: boolean): void;
   switchDevices(selection: CallDeviceSelection): Promise<void>;
   end(type: "call.cancel" | "call.hangup", requestId: string, callId: string, expectedRevision: number): Promise<void>;

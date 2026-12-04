@@ -1,10 +1,4 @@
-import {
-  useEffect,
-  useId,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import type { NativeMessage } from "@agent-wechat/shared";
 import type { Connection } from "./connection.ts";
@@ -22,35 +16,26 @@ import { emojiText } from "./emoji-text.ts";
 import { Button, Icon } from "./ui.tsx";
 import { waitStickerJob } from "./stickers.tsx";
 
-export function MessageActions({
-  message,
-  connection,
-}: {
-  message: NativeMessage;
-  connection: Connection;
-}) {
+export function MessageActions({ message, connection }: { message: NativeMessage; connection: Connection }) {
   const gallery = useMediaViewer();
   const composer = useReply();
   const forward = useForward();
   const presentation = messagePresentation(message);
-  const copyable =
-    ["text", "reply", "forwarded", "link", "summary"].includes(presentation) &&
-    !!message.body;
+  const copyable = ["text", "reply", "forwarded", "link", "summary"].includes(presentation) && !!message.body;
   const photo = [3, 43].includes(message.type) && !message.recall && gallery;
-  const sticker = message.type === 47 && !message.recall && connection.session.snapshot().capabilities.stickers===true;
+  const sticker = message.type === 47 && !message.recall && connection.session.snapshot().capabilities.stickers === true;
   const forwardable = !!forward?.enabled && canForwardMessage(message);
   const downloadable = !!forward?.downloadEnabled && canDownloadMessage(message);
-  const selectable =
-    !!forward && (forward.enabled || forward.downloadEnabled) && forward.canSelect(message);
-  const saveKey=useRef(crypto.randomUUID()),saveBusy=useRef(false);
+  const selectable = !!forward && (forward.enabled || forward.downloadEnabled) && forward.canSelect(message);
+  const saveKey = useRef(crypto.randomUUID()),
+    saveBusy = useRef(false);
   const [status, setStatus] = useState("");
   const [open, setOpen] = useState(false);
   const menu = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
     if (!open) return;
     const dismiss = (event: PointerEvent) => {
-      if (menu.current && !menu.current.contains(event.target as Node))
-        menu.current.open = false;
+      if (menu.current && !menu.current.contains(event.target as Node)) menu.current.open = false;
     };
     document.addEventListener("pointerdown", dismiss);
     return () => document.removeEventListener("pointerdown", dismiss);
@@ -63,30 +48,12 @@ export function MessageActions({
   if (forward?.selecting) return null;
   return (
     <>
-      <div
-        className="message-actions"
-        role="toolbar"
-        aria-label={t("messageActions.messageActions")}
-      >
+      <div className="message-actions" role="toolbar" aria-label={t("messageActions.messageActions")}>
         {composer?.enabled && canReply(message) && (
-          <Button
-            key="reply"
-            icon="reply"
-            label={t("messageActions.reply")}
-            onClick={() => composer.reply(message)}
-          />
+          <Button key="reply" icon="reply" label={t("messageActions.reply")} onClick={() => composer.reply(message)} />
         )}
-        {forwardable && (
-          <Button
-            key="forward"
-            icon="forward"
-            label={t("forward.forward")}
-            onClick={() => forward.forwardOne(message)}
-          />
-        )}
-        {canRecall(message) && (
-          <RecallButton key="recall" message={message} connection={connection} />
-        )}
+        {forwardable && <Button key="forward" icon="forward" label={t("forward.forward")} onClick={() => forward.forwardOne(message)} />}
+        {canRecall(message) && <RecallButton key="recall" message={message} connection={connection} />}
         {(copyable || photo || sticker || selectable || downloadable) && (
           <details
             key="more"
@@ -101,10 +68,7 @@ export function MessageActions({
               }
             }}
           >
-            <summary
-              aria-label={t("messageActions.moreMessageActions")}
-              title={t("messageActions.more")}
-            >
+            <summary aria-label={t("messageActions.moreMessageActions")} title={t("messageActions.more")}>
               <Icon name="more" />
             </summary>
             <div className="message-menu-items">
@@ -132,23 +96,44 @@ export function MessageActions({
                   {t("download.download")}
                 </button>
               )}
-              {sticker && <button key="save-sticker" onClick={() => {
-                if (saveBusy.current) return;
-                saveBusy.current=true;setStatus(t("stickers.saving"));
-                const client=connection.session.client,account=message.accountId;
-                void (async()=> {
-                  let asset=(await client.mediaAssets(account,message.id)).items.find(item=>item.kind==="sticker" && item.variant==="original");
-                  if (!asset) throw Error(t("stickers.originalUnavailable"));
-                  if (asset.state!=="available") {
-                    await waitStickerJob(client,account,await client.transferMedia(account,{messageId:message.id,assetId:asset.id,quality:"original"}));
-                    asset=(await client.mediaAssets(account,message.id)).items.find(item=>item.id===asset!.id);
-                  }
-                  if (!asset || asset.state!=="available") throw Error(t("stickers.originalUnavailable"));
-                  await waitStickerJob(client,account,await client.addCustomSticker(account,{source:{kind:"message",messageId:message.id,assetId:asset.id}},saveKey.current));
-                  setStatus(t("stickers.savedReceived"));
-                })().catch(error=>setStatus(error instanceof Error ? error.message : t("stickers.originalUnavailable"))).finally(()=>{saveBusy.current=false;});
-                if (menu.current) menu.current.open=false;
-              }}>{t("stickers.saveReceived")}</button>}
+              {sticker && (
+                <button
+                  key="save-sticker"
+                  onClick={() => {
+                    if (saveBusy.current) return;
+                    saveBusy.current = true;
+                    setStatus(t("stickers.saving"));
+                    const client = connection.session.client,
+                      account = message.accountId;
+                    void (async () => {
+                      let asset = (await client.mediaAssets(account, message.id)).items.find((item) => item.kind === "sticker" && item.variant === "original");
+                      if (!asset) throw Error(t("stickers.originalUnavailable"));
+                      if (asset.state !== "available") {
+                        await waitStickerJob(
+                          client,
+                          account,
+                          await client.transferMedia(account, { messageId: message.id, assetId: asset.id, quality: "original" }),
+                        );
+                        asset = (await client.mediaAssets(account, message.id)).items.find((item) => item.id === asset!.id);
+                      }
+                      if (!asset || asset.state !== "available") throw Error(t("stickers.originalUnavailable"));
+                      await waitStickerJob(
+                        client,
+                        account,
+                        await client.addCustomSticker(account, { source: { kind: "message", messageId: message.id, assetId: asset.id } }, saveKey.current),
+                      );
+                      setStatus(t("stickers.savedReceived"));
+                    })()
+                      .catch((error) => setStatus(error instanceof Error ? error.message : t("stickers.originalUnavailable")))
+                      .finally(() => {
+                        saveBusy.current = false;
+                      });
+                    if (menu.current) menu.current.open = false;
+                  }}
+                >
+                  {t("stickers.saveReceived")}
+                </button>
+              )}
               {copyable && (
                 <button
                   key="copy-text"
@@ -156,9 +141,7 @@ export function MessageActions({
                     void navigator.clipboard
                       .writeText(message.body!)
                       .then(() => setStatus(t("messageActions.copied")))
-                      .catch(() =>
-                        setStatus(t("messageActions.couldnTCopyText")),
-                      );
+                      .catch(() => setStatus(t("messageActions.couldnTCopyText")));
                     if (menu.current) menu.current.open = false;
                   }}
                 >
@@ -173,9 +156,7 @@ export function MessageActions({
                     if (menu.current) menu.current.open = false;
                   }}
                 >
-                  {message.type === 43
-                    ? t("messageActions.openVideo")
-                    : t("messageActions.openPhoto")}
+                  {message.type === 43 ? t("messageActions.openVideo") : t("messageActions.openPhoto")}
                 </button>
               )}
             </div>
@@ -191,32 +172,14 @@ export function MessageActions({
   );
 }
 
-function RecallButton({
-  message,
-  connection,
-}: {
-  message: NativeMessage;
-  connection: Connection;
-}) {
+function RecallButton({ message, connection }: { message: NativeMessage; connection: Connection }) {
   const model = connection.messageRecall(message);
   const state = useSyncExternalStore(model.subscribe, model.snapshot);
   const [confirming, setConfirming] = useState(false);
   useEffect(() => {
-    if (state.operation?.state === "succeeded")
-      void connection.session
-        .refreshMessage(message.accountId, message.id)
-        .catch(() => {});
-  }, [
-    connection.session,
-    message.accountId,
-    message.id,
-    state.operation?.state,
-  ]);
-  const label = state.busy
-    ? t("messageActions.recalling")
-    : state.uncertain
-      ? t("messageActions.checkRecall")
-      : t("messageActions.recall");
+    if (state.operation?.state === "succeeded") void connection.session.refreshMessage(message.accountId, message.id).catch(() => {});
+  }, [connection.session, message.accountId, message.id, state.operation?.state]);
+  const label = state.busy ? t("messageActions.recalling") : state.uncertain ? t("messageActions.checkRecall") : t("messageActions.recall");
   return (
     <>
       <span className="recall-action">
@@ -242,9 +205,7 @@ function RecallButton({
           confirm={() => {
             setConfirming(false);
             const current = connection.session.snapshot();
-            const target = current.messages.find(
-              (item) => item.id === message.id,
-            );
+            const target = current.messages.find((item) => item.id === message.id);
             if (
               current.account === message.accountId &&
               current.selected === message.threadId &&
@@ -260,15 +221,7 @@ function RecallButton({
   );
 }
 
-function RecallConfirmation({
-  message,
-  close,
-  confirm,
-}: {
-  message: NativeMessage;
-  close: () => void;
-  confirm: () => void;
-}) {
+function RecallConfirmation({ message, close, confirm }: { message: NativeMessage; close: () => void; confirm: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useId();
   const description = useId();
@@ -278,8 +231,7 @@ function RecallConfirmation({
     target?.showModal();
     return () => {
       target?.close();
-      if (focused instanceof HTMLElement && focused.isConnected)
-        focused.focus();
+      if (focused instanceof HTMLElement && focused.isConnected) focused.focus();
     };
   }, []);
   return createPortal(
@@ -295,9 +247,7 @@ function RecallConfirmation({
     >
       <h2 id={heading}>{t("messageActions.recallMessage")}</h2>
       <p id={description}>{t("messageActions.canTUndone")}</p>
-      <blockquote className="recall-preview">
-        {emojiText(messageSummary(message, t("messageActions.you")).text).slice(0, 240)}
-      </blockquote>
+      <blockquote className="recall-preview">{emojiText(messageSummary(message, t("messageActions.you")).text).slice(0, 240)}</blockquote>
       <div className="recall-confirm-actions">
         <button className="secondary" autoFocus onClick={close}>
           {t("messageActions.cancel")}

@@ -52,7 +52,7 @@ export type RouteEntry = {
 
 /** Every route the app understands. The listing in interfaces/ui is generated from this. */
 export const routeTable: readonly RouteEntry[] = [
-  {pattern:"/{server}/{account}/contacts/requests",name:"friend-requests",description:"Incoming and sent friend-request conversations for one account."},
+  { pattern: "/{server}/{account}/contacts/requests", name: "friend-requests", description: "Incoming and sent friend-request conversations for one account." },
   {
     pattern: "/servers",
     name: "servers",

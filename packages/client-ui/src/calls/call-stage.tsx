@@ -1,13 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type CSSProperties,
-  type PointerEvent as ReactPointerEvent,
-} from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import type { CallParticipant, CallVideoTrack } from "@agent-wechat/shared";
 import type { Connection } from "../connection.ts";
 import { t } from "../i18n.ts";
@@ -61,10 +52,7 @@ export function CallStage({
   onOpenInvite: () => void;
 }) {
   const callState = useSyncExternalStore(controller.subscribe, controller.snapshot);
-  const sessionState = useSyncExternalStore(
-    connection.session.subscribe,
-    connection.session.snapshot,
-  );
+  const sessionState = useSyncExternalStore(connection.session.subscribe, connection.session.snapshot);
 
   const stageRef = useRef<HTMLElement>(null);
   const selfViewRef = useRef<HTMLDivElement>(null);
@@ -91,11 +79,9 @@ export function CallStage({
 
   const isFullscreen = callState.presentationMode === "fullscreen";
   const isConference = call.kind === "conference";
-  const isPreConnected =
-    call.state === "dialing" || call.state === "ringing" || call.state === "connecting";
+  const isPreConnected = call.state === "dialing" || call.state === "ringing" || call.state === "connecting";
   const isPreConnectedVideo = !isConference && call.callType === "video" && isPreConnected;
-  const canToggleCamera =
-    call.ownedByThisClient && (call.state === "connected" || isPreConnected);
+  const canToggleCamera = call.ownedByThisClient && (call.state === "connected" || isPreConnected);
 
   const popOutMode = call.callType === "voice" && !isConference ? "strip" : "pip";
 
@@ -115,8 +101,7 @@ export function CallStage({
 
   // Move keyboard focus into the full-app stage on mount and restore it cleanly on pop-out or hang-up.
   useEffect(() => {
-    const previousFocus =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     stageRef.current?.focus({ preventScroll: true });
     return () => {
       queueMicrotask(() => {
@@ -124,9 +109,7 @@ export function CallStage({
         if (active && active !== document.body && active !== document.documentElement) {
           return;
         }
-        const popoutTarget = document.querySelector<HTMLElement>(
-          ".call-return-chip, .call-pip-card, .call-voice-strip button",
-        );
+        const popoutTarget = document.querySelector<HTMLElement>(".call-return-chip, .call-pip-card, .call-voice-strip button");
         if (popoutTarget) {
           popoutTarget.focus({ preventScroll: true });
         } else if (previousFocus?.isConnected && previousFocus.offsetParent !== null) {
@@ -287,18 +270,10 @@ export function CallStage({
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target as Node | null;
       if (!target) return;
-      if (
-        devicesOpen &&
-        !devicesAnchorRef.current?.contains(target) &&
-        !devicesPopoverRef.current?.contains(target)
-      ) {
+      if (devicesOpen && !devicesAnchorRef.current?.contains(target) && !devicesPopoverRef.current?.contains(target)) {
         setDevicesOpen(false);
       }
-      if (
-        rosterOpen &&
-        !rosterAnchorRef.current?.contains(target) &&
-        !rosterPopoverRef.current?.contains(target)
-      ) {
+      if (rosterOpen && !rosterAnchorRef.current?.contains(target) && !rosterPopoverRef.current?.contains(target)) {
         setRosterOpen(false);
       }
     };
@@ -321,11 +296,7 @@ export function CallStage({
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.repeat || event.isComposing) return;
-      if (
-        document.querySelector(
-          'dialog[open], [role="dialog"][aria-modal="true"], .overlay-backdrop, [cmdk-dialog]',
-        )
-      ) {
+      if (document.querySelector('dialog[open], [role="dialog"][aria-modal="true"], .overlay-backdrop, [cmdk-dialog]')) {
         return;
       }
       const target = event.target as HTMLElement | null;
@@ -335,8 +306,7 @@ export function CallStage({
         !event.metaKey &&
         !event.altKey &&
         target &&
-        ((devicesOpen && devicesPopoverRef.current?.contains(target)) ||
-          (rosterOpen && rosterPopoverRef.current?.contains(target)))
+        ((devicesOpen && devicesPopoverRef.current?.contains(target)) || (rosterOpen && rosterPopoverRef.current?.contains(target)))
       ) {
         event.preventDefault();
         if (devicesOpen) {
@@ -349,12 +319,7 @@ export function CallStage({
         return;
       }
       const tag = target?.tagName;
-      if (
-        tag === "INPUT" ||
-        tag === "TEXTAREA" ||
-        tag === "SELECT" ||
-        target?.isContentEditable
-      ) {
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target?.isContentEditable) {
         return;
       }
       if (event.ctrlKey || event.metaKey || event.altKey) return;
@@ -362,10 +327,7 @@ export function CallStage({
       wakeChrome();
       const key = event.key.toLowerCase();
       if (event.key === "Escape") {
-        if (
-          target?.closest(".sticker-tray, details.message-menu[open]") ||
-          document.querySelector(".sticker-tray, details.message-menu[open]")
-        ) {
+        if (target?.closest(".sticker-tray, details.message-menu[open]") || document.querySelector(".sticker-tray, details.message-menu[open]")) {
           return;
         }
         event.preventDefault();
@@ -416,10 +378,7 @@ export function CallStage({
   ]);
 
   const videoReceiveTracks = useMemo(
-    () =>
-      callState.tracks.filter(
-        (tr): tr is CallVideoTrack => tr.media === "video" && tr.direction === "receive",
-      ),
+    () => callState.tracks.filter((tr): tr is CallVideoTrack => tr.media === "video" && tr.direction === "receive"),
     [callState.tracks],
   );
 
@@ -441,18 +400,12 @@ export function CallStage({
     return map;
   }, [videoReceiveTracks]);
 
-  const ownUsername =
-    sessionState.accounts.find((item) => item.id === account)?.ownUsername ?? null;
-  const joinedParticipants: CallParticipant[] = useMemo(
-    () => (call.participants ?? []).filter((p) => p.membership !== "left"),
-    [call.participants],
-  );
+  const ownUsername = sessionState.accounts.find((item) => item.id === account)?.ownUsername ?? null;
+  const joinedParticipants: CallParticipant[] = useMemo(() => (call.participants ?? []).filter((p) => p.membership !== "left"), [call.participants]);
   const visibleParticipants = joinedParticipants.slice(0, 9);
 
-  const singleRemoteVideo = !isConference ? videoReceiveTracks[0] ?? null : null;
-  const hasSingleRemoteFrame = Boolean(
-    singleRemoteVideo && callState.remoteTrackFrames[singleRemoteVideo.id],
-  );
+  const singleRemoteVideo = !isConference ? (videoReceiveTracks[0] ?? null) : null;
+  const hasSingleRemoteFrame = Boolean(singleRemoteVideo && callState.remoteTrackFrames[singleRemoteVideo.id]);
   useEffect(() => {
     if (!hasSingleRemoteFrame) setRemoteDims(null);
   }, [hasSingleRemoteFrame, singleRemoteVideo?.id]);
@@ -497,14 +450,9 @@ export function CallStage({
     [controller],
   );
 
-  const showLocalVideo =
-    call.callType === "video" &&
-    callState.localCamera &&
-    (Boolean(callState.localStream) || hasLocalJpeg);
+  const showLocalVideo = call.callType === "video" && callState.localCamera && (Boolean(callState.localStream) || hasLocalJpeg);
   const showRingingFullStageSelfView = isPreConnectedVideo && showLocalVideo;
-  const hasSelfTile =
-    isConference &&
-    visibleParticipants.some((participant) => isSelfParticipant(participant, ownUsername));
+  const hasSelfTile = isConference && visibleParticipants.some((participant) => isSelfParticipant(participant, ownUsername));
   const showCornerSelfView = showLocalVideo && !hasSelfTile && !showRingingFullStageSelfView;
 
   useEffect(() => {
@@ -523,17 +471,10 @@ export function CallStage({
     selfHeight,
     stageSize.width,
     stageSize.height,
-    selfSize.isCompact
-      ? { top: 52, right: 12, bottom: 68, left: 12 }
-      : { top: 62, right: 16, bottom: 82, left: 16 },
+    selfSize.isCompact ? { top: 52, right: 12, bottom: 68, left: 12 } : { top: 62, right: 16, bottom: 82, left: 16 },
   );
   const portraitFrame = remoteAspect.isPortrait
-    ? computePortraitStageFrame(
-        stageSize.width,
-        stageSize.height,
-        remoteAspect.ratio,
-        stageSize.width <= 720 ? 10 : 18,
-      )
+    ? computePortraitStageFrame(stageSize.width, stageSize.height, remoteAspect.ratio, stageSize.width <= 720 ? 10 : 18)
     : null;
 
   const selfDragRef = useRef<{
@@ -571,14 +512,8 @@ export function CallStage({
     if (!drag || drag.id !== event.pointerId) return;
     const elW = selfViewRef.current?.offsetWidth ?? selfWidth;
     const elH = selfViewRef.current?.offsetHeight ?? selfHeight;
-    const nextLeft = Math.max(
-      10,
-      Math.min(stageSize.width - elW - 10, event.clientX - drag.stageLeft - drag.offsetX),
-    );
-    const nextTop = Math.max(
-      52,
-      Math.min(stageSize.height - elH - 72, event.clientY - drag.stageTop - drag.offsetY),
-    );
+    const nextLeft = Math.max(10, Math.min(stageSize.width - elW - 10, event.clientX - drag.stageLeft - drag.offsetX));
+    const nextTop = Math.max(52, Math.min(stageSize.height - elH - 72, event.clientY - drag.stageTop - drag.offsetY));
     if (!drag.moved && Math.hypot(nextLeft - drag.latestLeft, nextTop - drag.latestTop) > 4) {
       drag.moved = true;
     }
@@ -596,12 +531,7 @@ export function CallStage({
     if (drag.moved) {
       const elW = selfViewRef.current?.offsetWidth ?? selfWidth;
       const elH = selfViewRef.current?.offsetHeight ?? selfHeight;
-      const next = snapToNearestCorner(
-        drag.latestLeft + elW / 2,
-        drag.latestTop + elH / 2,
-        stageSize.width,
-        stageSize.height,
-      );
+      const next = snapToNearestCorner(drag.latestLeft + elW / 2, drag.latestTop + elH / 2, stageSize.width, stageSize.height);
       setSelfCorner(next);
       saveCorner("self", next);
     }
@@ -742,18 +672,12 @@ export function CallStage({
           >
             <Icon name="close" />
           </button>
-          <span className="call-self-label">
-            {callState.localMuted ? `${t("calls.you")} · ${t("calls.muted")}` : t("calls.you")}
-          </span>
+          <span className="call-self-label">{callState.localMuted ? `${t("calls.you")} · ${t("calls.muted")}` : t("calls.you")}</span>
         </div>
       )}
 
       {showCornerSelfView && selfHidden && (
-        <button
-          type="button"
-          className="call-self-restore"
-          onClick={() => setSelfHidden(false)}
-        >
+        <button type="button" className="call-self-restore" onClick={() => setSelfHidden(false)}>
           <Icon name="eye" />
           <span>{t("calls.showSelfView")}</span>
         </button>

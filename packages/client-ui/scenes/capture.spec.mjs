@@ -124,7 +124,9 @@ for (const scene of scenes) {
         if (scene.start) {
           await page.goto(`${ui.origin}/${formatRoute({ name: scene.start, server: stack.hub.serverId, ...scene.target(world) })}`);
           await page.waitForFunction(() => !!document.querySelector(".shell, .onboarding-shell") && !document.body.innerText.includes("Opening AgentWechat"));
-          await page.evaluate((hash) => { location.hash = hash; }, formatRoute(route));
+          await page.evaluate((hash) => {
+            location.hash = hash;
+          }, formatRoute(route));
         } else {
           await page.goto(`${ui.origin}/${formatRoute(route)}`);
         }

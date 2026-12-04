@@ -1,11 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import type {
-  DownloadQuality,
-  MessageDownload,
-  MessageDownloadItem,
-  MessageDownloadPreview,
-  NativeMessage,
-} from "@agent-wechat/shared";
+import type { DownloadQuality, MessageDownload, MessageDownloadItem, MessageDownloadPreview, NativeMessage } from "@agent-wechat/shared";
 import { ComposerHelp } from "./composer-help.tsx";
 import type { Connection } from "./connection.ts";
 import { desktop, saveDesktopDownload } from "./desktop.ts";
@@ -71,15 +65,7 @@ function itemSizeText(item: MessageDownloadItem): string {
   return item.sizeKnown ? "" : t("download.sizeUnknown");
 }
 
-function DownloadItemsList({
-  items,
-  phase,
-  heading,
-}: {
-  items: MessageDownloadItem[];
-  phase: Phase;
-  heading: string;
-}) {
+function DownloadItemsList({ items, phase, heading }: { items: MessageDownloadItem[]; phase: Phase; heading: string }) {
   return (
     <div className="download-list-wrap">
       <div className="download-list-heading">{heading}</div>
@@ -90,18 +76,12 @@ function DownloadItemsList({
           return (
             <li key={item.messageId} className="download-file-row">
               <div className="download-file-main">
-                <span className="download-file-name">
-                  {item.archivePath ?? formatDownloadKind(item.kind)}
-                </span>
+                <span className="download-file-name">{item.archivePath ?? formatDownloadKind(item.kind)}</span>
                 {detail && <span className="download-file-detail">{detail}</span>}
               </div>
               <div className="download-file-meta">
                 {sizeText && <span className="download-file-size">{sizeText}</span>}
-                {showItemPill(item, phase) && (
-                  <span className={pillClass(item)}>
-                    {formatDownloadItemState(item.state)}
-                  </span>
-                )}
+                {showItemPill(item, phase) && <span className={pillClass(item)}>{formatDownloadItemState(item.state)}</span>}
               </div>
             </li>
           );
@@ -111,22 +91,10 @@ function DownloadItemsList({
   );
 }
 
-function DownloadProgressCard({
-  phase,
-  bundle,
-}: {
-  phase: Phase;
-  bundle: MessageDownload;
-}) {
+function DownloadProgressCard({ phase, bundle }: { phase: Phase; bundle: MessageDownload }) {
   const knownTotal = bundle.totalBytes;
-  const pct =
-    knownTotal && knownTotal > 0
-      ? Math.min(100, Math.round((bundle.completedBytes / knownTotal) * 100))
-      : null;
-  const heading =
-    phase === "saving"
-      ? t("download.savingHeading")
-      : t("download.preparingHeading");
+  const pct = knownTotal && knownTotal > 0 ? Math.min(100, Math.round((bundle.completedBytes / knownTotal) * 100)) : null;
+  const heading = phase === "saving" ? t("download.savingHeading") : t("download.preparingHeading");
   const counter =
     knownTotal !== null
       ? t("download.progressBytes", {
@@ -143,10 +111,7 @@ function DownloadProgressCard({
         <span>{pct !== null ? `${pct}%` : ""}</span>
       </div>
       <div className="download-progress-track">
-        <div
-          className={`download-progress-fill${pct === null ? " is-indeterminate" : ""}`}
-          style={pct !== null ? { width: `${pct}%` } : undefined}
-        />
+        <div className={`download-progress-fill${pct === null ? " is-indeterminate" : ""}`} style={pct !== null ? { width: `${pct}%` } : undefined} />
       </div>
       <span className="download-muted-text">{counter}</span>
     </div>
@@ -184,9 +149,7 @@ export function DownloadMessagesDialog({
     const id = activeBundleId.current;
     activeBundleId.current = null;
     if (id) {
-      void connection.session.client
-        .cancelMessageDownload(account, id)
-        .catch(() => {});
+      void connection.session.client.cancelMessageDownload(account, id).catch(() => {});
     }
   }
 
@@ -198,9 +161,7 @@ export function DownloadMessagesDialog({
       const id = activeBundleId.current;
       activeBundleId.current = null;
       if (id) {
-        void connection.session.client
-          .cancelMessageDownload(account, id)
-          .catch(() => {});
+        void connection.session.client.cancelMessageDownload(account, id).catch(() => {});
       }
       if (dialog?.open) dialog.close();
     };
@@ -211,11 +172,7 @@ export function DownloadMessagesDialog({
     setLoadingPreview(true);
     setError("");
     void connection.session.client
-      .previewMessageDownload(
-        account,
-        { messageIds, sourceThreadId, quality },
-        controller.signal,
-      )
+      .previewMessageDownload(account, { messageIds, sourceThreadId, quality }, controller.signal)
       .then((next) => {
         if (!controller.signal.aborted) {
           setPreview(next);
@@ -236,18 +193,8 @@ export function DownloadMessagesDialog({
     try {
       const saved =
         desktop && connection.desktopId
-          ? await saveDesktopDownload(
-              connection.desktopId,
-              account,
-              ready.id,
-              ready.suggestedFilename,
-            )
-          : await saveWebDownloadStream(
-              connection.session.client,
-              account,
-              ready,
-              signal,
-            );
+          ? await saveDesktopDownload(connection.desktopId, account, ready.id, ready.suggestedFilename)
+          : await saveWebDownloadStream(connection.session.client, account, ready, signal);
       if (signal.aborted) return;
       if (!saved) {
         setPhase("ready");
@@ -275,15 +222,9 @@ export function DownloadMessagesDialog({
     setPhase("preparing");
     setError("");
     try {
-      const created = await connection.session.client.createMessageDownload(
-        account,
-        { messageIds, sourceThreadId, quality },
-        controller.signal,
-      );
+      const created = await connection.session.client.createMessageDownload(account, { messageIds, sourceThreadId, quality }, controller.signal);
       if (controller.signal.aborted) {
-        void connection.session.client
-          .cancelMessageDownload(account, created.id)
-          .catch(() => {});
+        void connection.session.client.cancelMessageDownload(account, created.id).catch(() => {});
         return;
       }
       activeBundleId.current = created.id;
@@ -323,69 +264,40 @@ export function DownloadMessagesDialog({
   const single = messages.length === 1;
   const activeSummary = bundle?.summary ?? preview?.summary ?? null;
   const activeItems = bundle?.items ?? preview?.items ?? [];
-  const packaging =
-    bundle?.packaging ?? preview?.packaging ?? (single ? "single_file" : "zip");
-  const hasQualityItems =
-    preview?.items.some((item) => item.kind === "image" || item.kind === "video") ??
-    false;
-  const upgradeNote = preview
-    ? formatOriginalUpgradeNote(preview.originalUpgrade)
-    : "";
+  const packaging = bundle?.packaging ?? preview?.packaging ?? (single ? "single_file" : "zip");
+  const hasQualityItems = preview?.items.some((item) => item.kind === "image" || item.kind === "video") ?? false;
+  const upgradeNote = preview ? formatOriginalUpgradeNote(preview.originalUpgrade) : "";
   const listHeading = activeSummary
     ? [
         t("download.itemsHeading", { count: activeItems.length }),
-        bundle?.contentBytes != null
-          ? formatBytes(bundle.contentBytes)
-          : formatDownloadSizeEstimate(activeSummary),
-        ...(activeSummary.fetchCount > 0
-          ? [t("download.fetchCount", { count: activeSummary.fetchCount })]
-          : []),
+        bundle?.contentBytes != null ? formatBytes(bundle.contentBytes) : formatDownloadSizeEstimate(activeSummary),
+        ...(activeSummary.fetchCount > 0 ? [t("download.fetchCount", { count: activeSummary.fetchCount })] : []),
       ].join(" · ")
     : t("download.itemsHeading", { count: activeItems.length });
-  const canStart =
-    !loadingPreview &&
-    (phase === "ready" ||
-      (phase === "preview" && !!preview && preview.summary.includedItems > 0));
-  const primaryLabel =
-    phase === "ready"
-      ? t("download.saveAgain")
-      : packaging === "single_file"
-        ? t("download.startSingle")
-        : t("download.startZip");
+  const canStart = !loadingPreview && (phase === "ready" || (phase === "preview" && !!preview && preview.summary.includedItems > 0));
+  const primaryLabel = phase === "ready" ? t("download.saveAgain") : packaging === "single_file" ? t("download.startSingle") : t("download.startZip");
 
   return (
     <dialog
       ref={dialogRef}
       className="contact-request-dialog download-dialog"
-      aria-label={
-        single ? t("download.dialogTitleSingle") : t("download.dialogTitle")
-      }
+      aria-label={single ? t("download.dialogTitleSingle") : t("download.dialogTitle")}
       onCancel={(event) => {
         event.preventDefault();
         cancelAndClose();
       }}
     >
       <div className="contact-request-heading">
-        <h2>
-          {single ? t("download.dialogTitleSingle") : t("download.dialogTitle")}
-        </h2>
-        <button
-          type="button"
-          aria-label={t("contactsUi.close")}
-          onClick={cancelAndClose}
-        >
+        <h2>{single ? t("download.dialogTitleSingle") : t("download.dialogTitle")}</h2>
+        <button type="button" aria-label={t("contactsUi.close")} onClick={cancelAndClose}>
           <Icon name="close" />
         </button>
       </div>
 
-      {loadingPreview && !preview && (
-        <p className="download-muted-text">{t("download.loadingPreview")}</p>
-      )}
+      {loadingPreview && !preview && <p className="download-muted-text">{t("download.loadingPreview")}</p>}
 
       {preview && phase === "preview" && hasQualityItems && (
-        <div
-          className={`download-quality-row${loadingPreview ? " is-disabled" : ""}`}
-        >
+        <div className={`download-quality-row${loadingPreview ? " is-disabled" : ""}`}>
           <div className="download-quality-control">
             <input
               id={qualityId}
@@ -393,72 +305,53 @@ export function DownloadMessagesDialog({
               className="download-quality-toggle"
               checked={quality === "original"}
               disabled={loadingPreview}
-              onChange={(event) =>
-                setQuality(event.target.checked ? "original" : "standard")
-              }
+              onChange={(event) => setQuality(event.target.checked ? "original" : "standard")}
             />
             <label htmlFor={qualityId} className="download-quality-title">
               {t("download.originalsTitle")}
             </label>
-            <ComposerHelp
-              label={t("download.originalsInfoLabel")}
-              icon="info"
-              className="download-hint"
-            >
+            <ComposerHelp label={t("download.originalsInfoLabel")} icon="info" className="download-hint">
               {t("download.originalsFallbackNote")}
             </ComposerHelp>
           </div>
-          {upgradeNote && (
-            <span className="download-quality-delta">{upgradeNote}</span>
-          )}
+          {upgradeNote && <span className="download-quality-delta">{upgradeNote}</span>}
         </div>
       )}
 
-      {(phase === "preparing" || phase === "saving") && bundle && (
-        <DownloadProgressCard phase={phase} bundle={bundle} />
-      )}
+      {(phase === "preparing" || phase === "saving") && bundle && <DownloadProgressCard phase={phase} bundle={bundle} />}
 
-      {activeItems.length > 0 && (
-        <DownloadItemsList
-          items={activeItems}
-          phase={phase}
-          heading={listHeading}
-        />
-      )}
+      {activeItems.length > 0 && <DownloadItemsList items={activeItems} phase={phase} heading={listHeading} />}
 
-      {activeSummary &&
-        (activeSummary.fallbackItems > 0 ||
-          activeSummary.skippedItems > 0 ||
-          activeSummary.unknownSizeCount > 0) && (
-          <div className="download-notes">
-            {activeSummary.fallbackItems > 0 && (
-              <div className="download-note">
-                <Icon name="info" />
-                <span>
-                  {t("download.fallbackNotice", {
-                    count: activeSummary.fallbackItems,
-                  })}
-                </span>
-              </div>
-            )}
-            {activeSummary.skippedItems > 0 && (
-              <div className="download-note is-warn">
-                <Icon name="alert" />
-                <span>
-                  {t("download.skippedNotice", {
-                    count: activeSummary.skippedItems,
-                  })}
-                </span>
-              </div>
-            )}
-            {activeSummary.unknownSizeCount > 0 && (
-              <div className="download-note">
-                <Icon name="info" />
-                <span>{t("download.unknownSizeNotice")}</span>
-              </div>
-            )}
-          </div>
-        )}
+      {activeSummary && (activeSummary.fallbackItems > 0 || activeSummary.skippedItems > 0 || activeSummary.unknownSizeCount > 0) && (
+        <div className="download-notes">
+          {activeSummary.fallbackItems > 0 && (
+            <div className="download-note">
+              <Icon name="info" />
+              <span>
+                {t("download.fallbackNotice", {
+                  count: activeSummary.fallbackItems,
+                })}
+              </span>
+            </div>
+          )}
+          {activeSummary.skippedItems > 0 && (
+            <div className="download-note is-warn">
+              <Icon name="alert" />
+              <span>
+                {t("download.skippedNotice", {
+                  count: activeSummary.skippedItems,
+                })}
+              </span>
+            </div>
+          )}
+          {activeSummary.unknownSizeCount > 0 && (
+            <div className="download-note">
+              <Icon name="info" />
+              <span>{t("download.unknownSizeNotice")}</span>
+            </div>
+          )}
+        </div>
+      )}
 
       {preview && preview.summary.includedItems === 0 && !error && (
         <p className="download-error" role="alert">
@@ -476,12 +369,7 @@ export function DownloadMessagesDialog({
         <button type="button" onClick={cancelAndClose}>
           {t("contactsUi.cancel")}
         </button>
-        <button
-          type="button"
-          className="download-primary-btn"
-          disabled={!canStart}
-          onClick={() => void startDownload()}
-        >
+        <button type="button" className="download-primary-btn" disabled={!canStart} onClick={() => void startDownload()}>
           <Icon name="download" />
           {primaryLabel}
         </button>

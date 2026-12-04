@@ -1,18 +1,12 @@
 import type { OpenClawConfig } from "openclaw/plugin-sdk/core";
-import {
-  buildChannelKeyCandidates,
-  resolveChannelEntryMatchWithFallback,
-} from "openclaw/plugin-sdk/channel-targets";
+import { buildChannelKeyCandidates, resolveChannelEntryMatchWithFallback } from "openclaw/plugin-sdk/channel-targets";
 import type {
   ChannelIngressRouteDescriptor,
   ResolveStableChannelMessageIngressParams,
   ResolvedChannelMessageIngress,
   StableChannelIngressIdentityParams,
 } from "openclaw/plugin-sdk/channel-ingress-runtime";
-import {
-  resolveAllowlistProviderRuntimeGroupPolicy,
-  resolveDefaultGroupPolicy,
-} from "openclaw/plugin-sdk/runtime-group-policy";
+import { resolveAllowlistProviderRuntimeGroupPolicy, resolveDefaultGroupPolicy } from "openclaw/plugin-sdk/runtime-group-policy";
 import type { ResolvedWeChatAccount, WeChatDmPolicy, WeChatGroupPolicy } from "./types.js";
 
 type WeChatGroupEntry = NonNullable<ResolvedWeChatAccount["groups"]>[string];
@@ -44,9 +38,7 @@ export type WeChatPolicyContext = {
 };
 
 /** Same signature as the runtime's `channel.inbound.ingress.resolveStable` and the SDK helper. */
-export type WeChatIngressResolver = (
-  params: ResolveStableChannelMessageIngressParams,
-) => Promise<ResolvedChannelMessageIngress>;
+export type WeChatIngressResolver = (params: ResolveStableChannelMessageIngressParams) => Promise<ResolvedChannelMessageIngress>;
 
 const INVISIBLE_TEXT_RE = /[\u200b-\u200f\u202a-\u202e\u2060-\u206f]/g;
 const WECHAT_MENTION_START_RE = /^[@＠]/u;
@@ -105,10 +97,7 @@ function findCommandTokenStart(input: string): number {
   return (match.index ?? 0) + (startsWithSpace ? 1 : 0);
 }
 
-export function normalizeWeChatCommandBody(
-  raw: string,
-  params?: { isGroup?: boolean; wasMentioned?: boolean },
-): string {
+export function normalizeWeChatCommandBody(raw: string, params?: { isGroup?: boolean; wasMentioned?: boolean }): string {
   const trimmed = raw.replace(INVISIBLE_TEXT_RE, "").trim();
   if (!trimmed) {
     return "";
@@ -147,10 +136,7 @@ export function normalizeWeChatCommandBody(
   return trimmed;
 }
 
-function resolveGroupEntry(params: {
-  account: ResolvedWeChatAccount;
-  chatId: string;
-}): {
+function resolveGroupEntry(params: { account: ResolvedWeChatAccount; chatId: string }): {
   groupEntry?: WeChatGroupEntry;
   wildcardEntry?: WeChatGroupEntry;
 } {
@@ -169,19 +155,14 @@ function resolveGroupEntry(params: {
   };
 }
 
-export function resolveWeChatPolicyContext(params: {
-  account: ResolvedWeChatAccount;
-  cfg: OpenClawConfig;
-  chatId: string;
-}): WeChatPolicyContext {
+export function resolveWeChatPolicyContext(params: { account: ResolvedWeChatAccount; cfg: OpenClawConfig; chatId: string }): WeChatPolicyContext {
   const { groupEntry, wildcardEntry } = resolveGroupEntry({
     account: params.account,
     chatId: params.chatId,
   });
 
   const groupEnabled = firstDefined(groupEntry?.enabled, wildcardEntry?.enabled, true) !== false;
-  const requireMention =
-    firstDefined(groupEntry?.requireMention, wildcardEntry?.requireMention, true) !== false;
+  const requireMention = firstDefined(groupEntry?.requireMention, wildcardEntry?.requireMention, true) !== false;
 
   const defaultGroupPolicy = resolveDefaultGroupPolicy(params.cfg);
   const { groupPolicy: fallbackGroupPolicy } = resolveAllowlistProviderRuntimeGroupPolicy({
@@ -190,18 +171,10 @@ export function resolveWeChatPolicyContext(params: {
     defaultGroupPolicy: normalizeGroupPolicy(defaultGroupPolicy),
   });
   const groupPolicy =
-    normalizeGroupPolicy(
-      firstDefined(
-        groupEntry?.groupPolicy,
-        wildcardEntry?.groupPolicy,
-        params.account.groupPolicy,
-        defaultGroupPolicy,
-      ),
-    ) ?? fallbackGroupPolicy;
+    normalizeGroupPolicy(firstDefined(groupEntry?.groupPolicy, wildcardEntry?.groupPolicy, params.account.groupPolicy, defaultGroupPolicy)) ??
+    fallbackGroupPolicy;
 
-  const groupSenderAllowFrom = normalizeWeChatAllowFrom(
-    firstDefined(groupEntry?.allowFrom, wildcardEntry?.allowFrom),
-  );
+  const groupSenderAllowFrom = normalizeWeChatAllowFrom(firstDefined(groupEntry?.allowFrom, wildcardEntry?.allowFrom));
 
   const dmPolicy = normalizeDmPolicy(params.account.dmPolicy);
   const allowFrom = normalizeWeChatAllowFrom(params.account.allowFrom);
@@ -285,9 +258,7 @@ export function resolveWeChatIngress(params: {
     groupPolicy: policy.groupPolicy,
     policy: {
       groupAllowFromFallbackToAllowFrom: policy.groupAllowFromFallbackToAllowFrom,
-      ...(mention
-        ? { activation: { requireMention: policy.requireMention, allowTextCommands: mention.allowTextCommands } }
-        : {}),
+      ...(mention ? { activation: { requireMention: policy.requireMention, allowTextCommands: mention.allowTextCommands } } : {}),
     },
     allowFrom: policy.allowFrom,
     groupAllowFrom,

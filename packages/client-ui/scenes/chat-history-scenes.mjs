@@ -47,7 +47,8 @@ export const chatHistoryScenes = [
   {
     name: "chat-history-viewer",
     route: "chat",
-    description: "The chat history viewer: each forwarded message with its sender and time, an image and video thumbnail, a file to download and a nested history.",
+    description:
+      "The chat history viewer: each forwarded message with its sender and time, an image and video thumbnail, a file to download and a nested history.",
     viewports: ["desktop", "narrow"],
     setup: chatHistoryWorld,
     target: (world) => ({ account: ACCOUNT.id, thread: world.mei }),

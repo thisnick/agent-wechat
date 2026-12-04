@@ -121,11 +121,7 @@ test("a receipt for another message is rejected and needs_review is never retrie
   t.after(() => mismatch.close());
   await mismatch.recall();
   assert.equal(mismatch.snapshot().operation, null);
-  const uncertain = new MessageRecall(
-    { recallMessage: async () => operation("needs_review") },
-    message,
-    storage(),
-  );
+  const uncertain = new MessageRecall({ recallMessage: async () => operation("needs_review") }, message, storage());
   t.after(() => uncertain.close());
   await uncertain.recall();
   assert.match(uncertain.snapshot().error, /couldn’t be confirmed/);

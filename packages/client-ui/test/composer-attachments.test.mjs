@@ -47,11 +47,7 @@ test("attachment classification uses supported MIME types, then extensions when 
 });
 
 test("mixed batches retain every file with its detected type and enforce size/capability limits before staging", () => {
-  const files = [
-    new File(["image"], "a.png"),
-    new File(["video"], "b.mp4"),
-    new File(["document"], "c.pdf"),
-  ];
+  const files = [new File(["image"], "a.png"), new File(["video"], "b.mp4"), new File(["document"], "c.pdf")];
   const result = reviewAttachments(files, ["image", "video", "file"]);
   assert.deepEqual(
     result.map((item) => item.kind),
@@ -62,14 +58,8 @@ test("mixed batches retain every file with its detected type and enforce size/ca
     files,
   );
   assert.throws(() => reviewAttachments([], ["file"]), /Choose a file/);
-  assert.throws(
-    () => reviewAttachments(Array(11).fill(files[0]), ["image"]),
-    /up to 10/,
-  );
-  assert.throws(
-    () => reviewAttachments([new File([], "empty.txt")], ["file"]),
-    /nonempty/,
-  );
+  assert.throws(() => reviewAttachments(Array(11).fill(files[0]), ["image"]), /up to 10/);
+  assert.throws(() => reviewAttachments([new File([], "empty.txt")], ["file"]), /nonempty/);
   assert.throws(
     () =>
       reviewAttachments(
@@ -84,10 +74,7 @@ test("mixed batches retain every file with its detected type and enforce size/ca
       ),
     /file source limit is 512 MiB/,
   );
-  assert.throws(
-    () => reviewAttachments(files, ["file"]),
-    /doesn't support image/,
-  );
+  assert.throws(() => reviewAttachments(files, ["file"]), /doesn't support image/);
   assert.equal(
     reviewAttachments(
       [
@@ -114,45 +101,25 @@ test("source bounds follow kind and hub capabilities, including 80 MiB native fi
     },
   };
   const native = accountAttachmentLimits(capabilities);
-  const review = (name, size, limits = native) =>
-    reviewAttachments(
-      [{ name, size, type: "" }],
-      ["file", "video", "image"],
-      limits,
-    );
+  const review = (name, size, limits = native) => reviewAttachments([{ name, size, type: "" }], ["file", "video", "image"], limits);
   assert.equal(review("large.bin", 80 * MiB)[0].kind, "file");
   assert.equal(review("limit.bin", 512 * MiB)[0].kind, "file");
   assert.equal(review("clip.mov", 50 * MiB)[0].kind, "video");
-  assert.throws(
-    () => review("clip.mov", 80 * MiB),
-    /video source limit is 50 MiB/,
-  );
+  assert.throws(() => review("clip.mov", 80 * MiB), /video source limit is 50 MiB/);
   const current = accountAttachmentLimits({
     ...capabilities,
     mediaSendMaxBytes: { ...capabilities.mediaSendMaxBytes, video: 512 * MiB },
   });
   assert.equal(attachmentSourceLimit("video"), 512 * MiB);
   assert.equal(review("clip.mov", 512 * MiB, current)[0].kind, "video");
-  assert.throws(
-    () => review("clip.mov", 512 * MiB + 1, current),
-    /video source limit is 512 MiB/,
-  );
-  assert.throws(
-    () => review("photo.jpg", 80 * MiB),
-    /image source limit is just under 25 MiB/,
-  );
+  assert.throws(() => review("clip.mov", 512 * MiB + 1, current), /video source limit is 512 MiB/);
+  assert.throws(() => review("photo.jpg", 80 * MiB), /image source limit is just under 25 MiB/);
   const simulator = accountAttachmentLimits({
     mediaUploadMaxBytes: 25 * MiB - 17,
     mediaSendMaxBytes: { file: 25 * MiB - 17 },
   });
-  assert.throws(
-    () => review("large.bin", 80 * MiB, simulator),
-    /file source limit is just under 25 MiB/,
-  );
-  assert.equal(
-    accountAttachmentLimits({}).file,
-    attachmentSourceLimit("image"),
-  );
+  assert.throws(() => review("large.bin", 80 * MiB, simulator), /file source limit is just under 25 MiB/);
+  assert.equal(accountAttachmentLimits({}).file, attachmentSourceLimit("image"));
   assert.equal(
     accountAttachmentLimits({
       mediaUploadMaxBytes: 0,
@@ -160,11 +127,7 @@ test("source bounds follow kind and hub capabilities, including 80 MiB native fi
     }).file,
     attachmentSourceLimit("image"),
   );
-  assert.equal(
-    accountAttachmentLimits({ ...capabilities, mediaUploadMaxBytes: 64 * MiB })
-      .file,
-    64 * MiB,
-  );
+  assert.equal(accountAttachmentLimits({ ...capabilities, mediaUploadMaxBytes: 64 * MiB }).file, 64 * MiB);
 });
 
 const data = (files = [], types = ["Files"]) => ({
@@ -196,11 +159,7 @@ function binding(t) {
     remove,
     fire(name, transfer) {
       const event = new Event(name, { bubbles: true, cancelable: true });
-      Object.defineProperty(
-        event,
-        name === "paste" ? "clipboardData" : "dataTransfer",
-        { value: transfer },
-      );
+      Object.defineProperty(event, name === "paste" ? "clipboardData" : "dataTransfer", { value: transfer });
       root.dispatchEvent(event);
       return event;
     },
@@ -250,10 +209,7 @@ test("protected drag data shows a drop target; nested drag leaves, dropping and 
   handler.fire("dragenter", protectedData);
   handler.window.dispatchEvent(new Event("blur"));
   assert.equal(handler.hover.at(-1), false);
-  assert.equal(
-    handler.fire("drop", data([], ["text/plain"])).defaultPrevented,
-    false,
-  );
+  assert.equal(handler.fire("drop", data([], ["text/plain"])).defaultPrevented, false);
 });
 
 test("unmounting a composer removes its file handlers before another chat can receive files", (t) => {

@@ -4,7 +4,11 @@
 import { routeTable } from "../src/routes.ts";
 import { scenes, viewports } from "./scenes.mjs";
 
-const oneLine = (text) => String(text ?? "").split(/\s+/).filter(Boolean).join(" ");
+const oneLine = (text) =>
+  String(text ?? "")
+    .split(/\s+/)
+    .filter(Boolean)
+    .join(" ");
 
 /** Returns a description of every problem found in `list`; an empty array means the scenes are valid. */
 export function sceneProblems(list = scenes) {
