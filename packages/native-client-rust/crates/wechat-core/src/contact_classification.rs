@@ -88,6 +88,19 @@ mod tests {
         assert!(!contains(GH_EXCLUSIONS, "gh_synthetic-not-in-any-table"));
     }
 
+    /// The tables are keyed by SHA-256 of the exact username. These built-in service
+    /// account names are public; a table regenerated with another key derivation
+    /// (another hash, changed case, added whitespace) would stop matching them.
+    #[test]
+    fn known_service_accounts_are_found_by_their_exact_name() {
+        for name in ["mphelper", "readerapp", "qqsafe"] {
+            assert!(classified_account(name), "{name}");
+            assert_eq!(deleted_contact_local_type(name), 4);
+        }
+        assert!(!classified_account("MPHELPER"));
+        assert!(!classified_account("mphelper "));
+    }
+
     #[test]
     fn prefixes_and_fixed_names_classify_without_a_table_entry() {
         assert!(!classified_account(""));
