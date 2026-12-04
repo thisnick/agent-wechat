@@ -145,6 +145,14 @@ export function NoticeDescription({ children }: { children: ReactNode }) {
 export function NoticeAction({ children }: { children: ReactNode }) {
   return <div className="notice-action">{children}</div>;
 }
+export function ErrorNotice({ children }: { children: ReactNode }) {
+  return (
+    <div className="connection-error" role="alert">
+      <Icon name="help" />
+      <span>{children}</span>
+    </div>
+  );
+}
 export function Logo() {
   return (
     <svg viewBox="0 0 32 32" aria-hidden="true">
