@@ -28,6 +28,8 @@ use wechat_calls::audio::AudioFormat;
 mod ingress;
 #[path = "service/output.rs"]
 mod output;
+#[path = "service/ticket.rs"]
+mod ticket;
 
 type BackendFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
 #[derive(Clone, Copy, Debug)]
@@ -1589,30 +1591,6 @@ impl CallService {
                 })
             && self.backend.authority(&authority.account_id).as_ref() == Some(authority)
     }
-    fn ticket_current(&self, s: &State, ticket: &Ticket) -> bool {
-        let Some(call) = s.call.as_ref().filter(|call| {
-            call.identity == ticket.identity()
-                && &call.authority == ticket.authority()
-                && !call.revoked
-                && !call.cancellation_requested
-                && matches!(
-                    call.state,
-                    CallState::Dialing
-                        | CallState::Ringing
-                        | CallState::Connecting
-                        | CallState::Connected
-                )
-        }) else {
-            return false;
-        };
-        let Some(owner) = call.owner.as_ref().and_then(|owner| s.clients.get(owner)) else {
-            return false;
-        };
-        owner.control
-            && !owner.events.is_closed()
-            && owner.authority == call.authority
-            && self.backend.authority(&call.authority.account_id).as_ref() == Some(&call.authority)
-    }
     fn cancel_pending_start(
         &self,
         s: &mut State,
@@ -1637,7 +1615,8 @@ impl CallService {
         if call.revision != revision {
             return Err(error(CallErrorCode::Stale));
         }
-        if !call.cancellation_requested {
+        // As for Hangup, there is nothing to cancel once the actor is ending.
+        if !call.cancellation_requested && call.state != CallState::Ending {
             call.cancellation_requested = true;
             call.state = CallState::Ending;
             call.revision = call
@@ -2587,12 +2566,15 @@ impl CallService {
 
     fn outcome(&self, ticket: &Ticket, outcome: BackendOutcome) -> Result<()> {
         let mut s = self.lock()?;
-        let outcome =
-            if !matches!(outcome, BackendOutcome::Ended) && !self.ticket_current(&s, ticket) {
-                BackendOutcome::Uncertain
-            } else {
-                outcome
-            };
+        let late = matches!(outcome, BackendOutcome::Admitted) && self.ticket_ending(&s, ticket);
+        let outcome = if !matches!(outcome, BackendOutcome::Ended)
+            && !late
+            && !self.ticket_current(&s, ticket)
+        {
+            BackendOutcome::Uncertain
+        } else {
+            outcome
+        };
         let phase = match outcome {
             BackendOutcome::Admitted => Some(if ticket.operation() == Operation::Dial {
                 Phase::Dialing
@@ -2614,10 +2596,12 @@ impl CallService {
         s.ownership.result(ticket, phase)?;
         let mut changed = false;
         if let Some(c) = s.call.as_mut().filter(|c| c.identity == ticket.identity()) {
-            // Media readiness (`connected()`) can legitimately race ahead of the
-            // actor's `Admitted` callback for the same ticket; never regress
-            // `Connected` back to `Ringing`/`Connecting`.
-            if matches!(outcome, BackendOutcome::Admitted) && c.state == CallState::Connected {
+            // Media readiness (`connected()`) and the actor's `ending()` can
+            // legitimately race ahead of its `Admitted` callback for the same
+            // ticket; never regress `Connected` or `Ending`.
+            if matches!(outcome, BackendOutcome::Admitted)
+                && matches!(c.state, CallState::Connected | CallState::Ending)
+            {
                 return Ok(());
             }
             if matches!(outcome, BackendOutcome::Connected) && !c.peer.ends_with("@chatroom") {
