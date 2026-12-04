@@ -124,13 +124,17 @@ pub(crate) fn parse_control(message: &AddMessage) -> Option<PaymentControl> {
 
 /// The row the official client saves for a transfer notice.
 pub(crate) fn notice_row(text: &str) -> Option<String> {
-    (!text.trim().is_empty() && text.len() <= MAX_NOTICE_BYTES && notice_text(text).is_some())
-        .then(|| {
-            format!(
-                "<?xml version=\"1.0\"?>\n<sysmsg type=\"paymsg\"><content><![CDATA[{}]]></content></sysmsg>",
-                text.replace("]]>", "]]]]><![CDATA[>")
-            )
-        })
+    (!text.trim().is_empty() && text.len() <= MAX_NOTICE_BYTES && notice_text(text).is_some()).then(
+        || {
+            let mut w = crate::xml_writer::XmlWriter::new();
+            w.decl_1_0();
+            w.raw("\n");
+            w.element("sysmsg", &[("type", "paymsg")], |w| {
+                w.cdata_element("content", text);
+            });
+            w.into_string()
+        },
+    )
 }
 /// A notice's plain text, without the link and icon tags WeChat puts in notices.
 fn notice_text(text: &str) -> Option<String> {

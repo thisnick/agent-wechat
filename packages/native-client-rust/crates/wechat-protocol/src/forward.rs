@@ -2,7 +2,7 @@
 //! - Static location pins (type `48`) over CGI `522` (`/cgi-bin/micromsg-bin/newsendmsg`).
 //! - Preserved application messages (type `49` subtypes) and combine-and-forward chat
 //!   history records (type `49` / subtype `19`) over CGI `222` (`/cgi-bin/micromsg-bin/sendappmsg`).
-use crate::{protobuf as p, wire::base_request, AccountState};
+use crate::{protobuf as p, wire::base_request, xml::XmlWriter, AccountState};
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
@@ -40,43 +40,6 @@ fn hex32(value: &str) -> Result<String> {
         "Invalid hex digest"
     );
     Ok(value.to_ascii_lowercase())
-}
-
-fn escape_xml(value: &str, out: &mut String) {
-    for ch in value.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&apos;"),
-            '\n' | '\r' | '\t' => out.push(ch),
-            c if c.is_control() || matches!(c, '\u{fffe}' | '\u{ffff}') => {}
-            c => out.push(c),
-        }
-    }
-}
-
-fn push_tag(out: &mut String, name: &str, value: &str) {
-    out.push('<');
-    out.push_str(name);
-    out.push('>');
-    escape_xml(value, out);
-    out.push_str("</");
-    out.push_str(name);
-    out.push('>');
-}
-
-fn push_cdata(out: &mut String, value: &str) {
-    out.push_str("<![CDATA[");
-    let mut rest = value;
-    while let Some(idx) = rest.find("]]>") {
-        out.push_str(&rest[..idx]);
-        out.push_str("]]]]><![CDATA[>");
-        rest = &rest[idx + 3..];
-    }
-    out.push_str(rest);
-    out.push_str("]]>");
 }
 
 fn parse_xml_strict(xml: &str, max_bytes: usize) -> Result<roxmltree::Document<'_>> {
@@ -287,9 +250,10 @@ pub fn forward_app_msg_xml(sender: &str, raw_xml: &str) -> Result<(u32, String)>
     ensure!(!disabled, "forward_disabled");
 
     let appmsg_slice = trimmed.get(appmsg.range()).context("invalid_forward_xml")?;
-    let mut out = String::with_capacity(appmsg_slice.len() + sender.len() + 32);
-    out.push_str(appmsg_slice);
-    push_tag(&mut out, "fromusername", sender);
+    let mut w = XmlWriter::with_capacity(appmsg_slice.len() + sender.len() + 32);
+    w.raw(appmsg_slice);
+    w.text_element("fromusername", sender);
+    let out = w.into_string();
     ensure!(
         out.len() <= MAX_FORWARD_APP_MSG_XML_BYTES,
         "forward_payload_too_large"
@@ -416,7 +380,7 @@ pub struct CombineRecordPayload {
     pub items: Vec<RecordDataItem>,
 }
 
-fn validate_preserved_child_xml(xml: &str) -> Result<&str> {
+fn write_preserved_child_xml(w: &mut XmlWriter, xml: &str) -> Result<()> {
     let trimmed = xml.trim();
     let doc = parse_xml_strict(trimmed, MAX_FORWARD_APP_MSG_XML_BYTES / 2)?;
     let root = doc.root_element();
@@ -433,10 +397,205 @@ fn validate_preserved_child_xml(xml: &str) -> Result<&str> {
             ),
         "invalid_forward_xml"
     );
-    trimmed.get(root.range()).context("invalid_forward_xml")
+    w.write_roxml_without_cdata(root, MAX_FORWARD_APP_MSG_XML_BYTES, "invalid_forward_xml")
 }
 
-#[expect(clippy::too_many_lines)]
+fn write_record_source(w: &mut XmlWriter, item: &RecordDataItem) -> Result<()> {
+    if item.from_user.is_none() && item.real_chat_name.is_none() && item.source_name.is_empty() {
+        return Ok(());
+    }
+    w.try_element("dataitemsource", &[], |w| {
+        if let Some(from) = item.from_user.as_deref().filter(|s| !s.is_empty()) {
+            ensure!(valid_identity(from, 256), "invalid_combine_record_item");
+            w.text_element("fromusr", from);
+        }
+        if let Some(room) = item.real_chat_name.as_deref().filter(|s| !s.is_empty()) {
+            ensure!(valid_identity(room, 256), "invalid_combine_record_item");
+            w.text_element("realchatname", room);
+        }
+        if !item.source_name.is_empty() {
+            w.text_element("sourcename", &item.source_name);
+        }
+        Ok(())
+    })
+}
+
+fn write_location_item(w: &mut XmlWriter, loc: &RecordLocationItem) -> Result<()> {
+    w.try_element("locitem", &[], |w| {
+        w.text_element("lng", &loc.lng);
+        w.text_element("lat", &loc.lat);
+        if let Some(scale) = loc.scale {
+            w.text_element("scale", &scale.to_string());
+        }
+        if let Some(label) = loc.label.as_deref().filter(|s| !s.is_empty()) {
+            ensure!(
+                valid_text(label, 4096, false),
+                "invalid_combine_record_item"
+            );
+            w.text_element("label", label);
+        }
+        if let Some(poiname) = loc.poiname.as_deref().filter(|s| !s.is_empty()) {
+            ensure!(
+                valid_text(poiname, 4096, false),
+                "invalid_combine_record_item"
+            );
+            w.text_element("poiname", poiname);
+        }
+        if let Some(poiid) = loc.poiid.as_deref().filter(|s| !s.is_empty()) {
+            ensure!(
+                valid_text(poiid, 1024, false),
+                "invalid_combine_record_item"
+            );
+            w.text_element("poiid", poiid);
+        }
+        Ok(())
+    })
+}
+
+fn write_web_url_item(w: &mut XmlWriter, web: &RecordWebUrlItem) -> Result<()> {
+    w.try_element("weburlitem", &[], |w| {
+        w.text_element("pagetitle", &web.page_title);
+        w.text_element("pagedesc", &web.page_desc);
+        w.text_element("clean_url", &web.clean_url);
+        if let Some(thumb) = web.page_thumb_url.as_deref().filter(|s| !s.is_empty()) {
+            ensure!(
+                valid_text(thumb, 8192, false),
+                "invalid_combine_record_item"
+            );
+            w.text_element("pagethumb_url", thumb);
+        }
+        Ok(())
+    })
+}
+
+fn write_refer_msg_item(w: &mut XmlWriter, refer: &RecordReferMsgItem) {
+    w.element("refermsgitem", &[], |w| {
+        w.text_element("content", &refer.content);
+        w.text_element("svrid", &refer.svrid);
+        w.text_element("displayname", &refer.display_name);
+        w.text_element("type", &refer.msg_type.to_string());
+    });
+}
+
+fn write_opt_text(
+    w: &mut XmlWriter,
+    tag: &str,
+    value: Option<&str>,
+    max: usize,
+    allow_multiline: bool,
+) -> Result<()> {
+    if let Some(v) = value.filter(|s| !s.is_empty()) {
+        ensure!(
+            valid_text(v, max, allow_multiline),
+            "invalid_combine_record_item"
+        );
+        w.text_element(tag, v);
+    }
+    Ok(())
+}
+
+fn write_record_item(w: &mut XmlWriter, item: &RecordDataItem) -> Result<()> {
+    ensure!(
+        item.datatype > 0
+            && !item.data_id.is_empty()
+            && item.data_id.len() <= 128
+            && item
+                .data_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+            && valid_text(&item.source_name, 512, false)
+            && valid_text(&item.source_time, 64, false),
+        "invalid_combine_record_item"
+    );
+    let datatype = item.datatype.to_string();
+    w.try_element(
+        "dataitem",
+        &[("datatype", datatype.as_str()), ("dataid", &item.data_id)],
+        |w| {
+            if !item.source_name.is_empty() {
+                w.text_element("sourcename", &item.source_name);
+            }
+            if !item.source_time.is_empty() {
+                w.text_element("sourcetime", &item.source_time);
+            }
+            write_opt_text(w, "datatitle", item.data_title.as_deref(), 16 * 1024, true)?;
+            write_opt_text(w, "datadesc", item.data_desc.as_deref(), 64 * 1024, true)?;
+            write_opt_text(w, "datafmt", item.data_fmt.as_deref(), 64, false)?;
+            write_opt_text(w, "link", item.link.as_deref(), 8192, false)?;
+            write_opt_text(w, "cdndataurl", item.cdn_data_url.as_deref(), 8192, false)?;
+            write_opt_text(w, "cdndatakey", item.cdn_data_key.as_deref(), 128, false)?;
+            write_opt_text(w, "cdnthumburl", item.cdn_thumb_url.as_deref(), 8192, false)?;
+            write_opt_text(w, "cdnthumbkey", item.cdn_thumb_key.as_deref(), 128, false)?;
+            if let Some(size) = item.data_size {
+                w.text_element("datasize", &size.to_string());
+            }
+            if let Some(size) = item.thumb_size {
+                w.text_element("thumbsize", &size.to_string());
+            }
+            if let Some(md5) = item.full_md5.as_deref().filter(|s| !s.is_empty()) {
+                w.text_element("fullmd5", &hex32(md5)?);
+            }
+            if let Some(ver) = item.cdn_encry_ver {
+                w.text_element("cdnencryver", &ver.to_string());
+            }
+            if let Some(duration) = item.duration {
+                w.text_element("duration", &duration.to_string());
+            }
+            write_opt_text(
+                w,
+                "srcMsgLocalid",
+                item.src_msg_local_id.as_deref(),
+                64,
+                false,
+            )?;
+            if item.src_msg_create_time > 0 {
+                w.text_element("srcMsgCreateTime", &item.src_msg_create_time.to_string());
+            }
+            write_opt_text(
+                w,
+                "fromnewmsgid",
+                item.from_new_msg_id.as_deref(),
+                64,
+                false,
+            )?;
+            write_record_source(w, item)?;
+            if let Some(loc) = &item.location {
+                write_location_item(w, loc)?;
+            }
+            if let Some(web) = &item.web_url {
+                write_web_url_item(w, web)?;
+            }
+            if let Some(refer) = &item.refer_msg {
+                write_refer_msg_item(w, refer);
+            }
+            if let Some(nested) = item.nested_record_xml.as_deref().filter(|s| !s.is_empty()) {
+                let trimmed = nested.trim();
+                let doc = parse_xml_strict(trimmed, MAX_FORWARD_APP_MSG_XML_BYTES / 2)?;
+                let root = doc.root_element();
+                ensure!(
+                    root.has_tag_name("recordinfo") && root.tag_name().namespace().is_none(),
+                    "invalid_combine_record_item"
+                );
+                w.try_element("recordxml", &[], |w| {
+                    w.write_roxml_without_cdata(
+                        root,
+                        MAX_FORWARD_APP_MSG_XML_BYTES,
+                        "invalid_combine_record_item",
+                    )
+                })?;
+            }
+            if let Some(extra) = item
+                .preserved_child_xml
+                .as_deref()
+                .filter(|s| !s.is_empty())
+            {
+                write_preserved_child_xml(w, extra)?;
+            }
+            Ok(())
+        },
+    )
+}
+
 fn serialize_record_info(payload: &CombineRecordPayload) -> Result<String> {
     ensure!(
         !payload.items.is_empty() && payload.items.len() <= MAX_COMBINE_FORWARD_ITEMS,
@@ -448,212 +607,28 @@ fn serialize_record_info(payload: &CombineRecordPayload) -> Result<String> {
             && valid_text(&payload.description, 4096, true),
         "invalid_combine_record_header"
     );
-    let mut out = String::with_capacity(512 + payload.items.len() * 256);
-    out.push_str("<recordinfo>");
-    push_tag(&mut out, "fromscene", "0");
-    push_tag(
-        &mut out,
-        "favcreatetime",
-        &payload.fav_create_time.to_string(),
-    );
-    push_tag(
-        &mut out,
-        "isChatRoom",
-        if payload.is_chat_room { "1" } else { "0" },
-    );
-    push_tag(&mut out, "title", &payload.title);
-    push_tag(&mut out, "desc", &payload.description);
-    out.push_str(&format!("<datalist count=\"{}\">", payload.items.len()));
-    for item in &payload.items {
-        ensure!(
-            item.datatype > 0
-                && !item.data_id.is_empty()
-                && item.data_id.len() <= 128
-                && item
-                    .data_id
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-                && valid_text(&item.source_name, 512, false)
-                && valid_text(&item.source_time, 64, false),
-            "invalid_combine_record_item"
-        );
-        out.push_str("<dataitem datatype=\"");
-        out.push_str(&item.datatype.to_string());
-        out.push_str("\" dataid=\"");
-        escape_xml(&item.data_id, &mut out);
-        out.push_str("\">");
-        if !item.source_name.is_empty() {
-            push_tag(&mut out, "sourcename", &item.source_name);
-        }
-        if !item.source_time.is_empty() {
-            push_tag(&mut out, "sourcetime", &item.source_time);
-        }
-        if let Some(title) = item.data_title.as_deref().filter(|s| !s.is_empty()) {
-            ensure!(
-                valid_text(title, 16 * 1024, true),
-                "invalid_combine_record_item"
-            );
-            push_tag(&mut out, "datatitle", title);
-        }
-        if let Some(desc) = item.data_desc.as_deref().filter(|s| !s.is_empty()) {
-            ensure!(
-                valid_text(desc, 64 * 1024, true),
-                "invalid_combine_record_item"
-            );
-            push_tag(&mut out, "datadesc", desc);
-        }
-        if let Some(fmt) = item.data_fmt.as_deref().filter(|s| !s.is_empty()) {
-            ensure!(valid_text(fmt, 64, false), "invalid_combine_record_item");
-            push_tag(&mut out, "datafmt", fmt);
-        }
-        if let Some(link) = item.link.as_deref().filter(|s| !s.is_empty()) {
-            ensure!(valid_text(link, 8192, false), "invalid_combine_record_item");
-            push_tag(&mut out, "link", link);
-        }
-        if let Some(v) = item.cdn_data_url.as_deref().filter(|s| !s.is_empty()) {
-            ensure!(valid_text(v, 8192, false), "invalid_combine_record_item");
-            push_tag(&mut out, "cdndataurl", v);
-        }
-        if let Some(v) = item.cdn_data_key.as_deref().filter(|s| !s.is_empty()) {
-            ensure!(valid_text(v, 128, false), "invalid_combine_record_item");
-            push_tag(&mut out, "cdndatakey", v);
-        }
-        if let Some(v) = item.cdn_thumb_url.as_deref().filter(|s| !s.is_empty()) {
-            ensure!(valid_text(v, 8192, false), "invalid_combine_record_item");
-            push_tag(&mut out, "cdnthumburl", v);
-        }
-        if let Some(v) = item.cdn_thumb_key.as_deref().filter(|s| !s.is_empty()) {
-            ensure!(valid_text(v, 128, false), "invalid_combine_record_item");
-            push_tag(&mut out, "cdnthumbkey", v);
-        }
-        if let Some(size) = item.data_size {
-            push_tag(&mut out, "datasize", &size.to_string());
-        }
-        if let Some(size) = item.thumb_size {
-            push_tag(&mut out, "thumbsize", &size.to_string());
-        }
-        if let Some(md5) = item.full_md5.as_deref().filter(|s| !s.is_empty()) {
-            let md5 = hex32(md5)?;
-            push_tag(&mut out, "fullmd5", &md5);
-        }
-        if let Some(ver) = item.cdn_encry_ver {
-            push_tag(&mut out, "cdnencryver", &ver.to_string());
-        }
-        if let Some(duration) = item.duration {
-            push_tag(&mut out, "duration", &duration.to_string());
-        }
-        if let Some(local_id) = item.src_msg_local_id.as_deref().filter(|s| !s.is_empty()) {
-            ensure!(
-                valid_text(local_id, 64, false),
-                "invalid_combine_record_item"
-            );
-            push_tag(&mut out, "srcMsgLocalid", local_id);
-        }
-        if item.src_msg_create_time > 0 {
-            push_tag(
-                &mut out,
-                "srcMsgCreateTime",
-                &item.src_msg_create_time.to_string(),
-            );
-        }
-        if let Some(svr_id) = item.from_new_msg_id.as_deref().filter(|s| !s.is_empty()) {
-            ensure!(valid_text(svr_id, 64, false), "invalid_combine_record_item");
-            push_tag(&mut out, "fromnewmsgid", svr_id);
-        }
-        if item.from_user.is_some() || item.real_chat_name.is_some() || !item.source_name.is_empty()
-        {
-            out.push_str("<dataitemsource>");
-            if let Some(from) = item.from_user.as_deref().filter(|s| !s.is_empty()) {
-                ensure!(valid_identity(from, 256), "invalid_combine_record_item");
-                push_tag(&mut out, "fromusr", from);
-            }
-            if let Some(room) = item.real_chat_name.as_deref().filter(|s| !s.is_empty()) {
-                ensure!(valid_identity(room, 256), "invalid_combine_record_item");
-                push_tag(&mut out, "realchatname", room);
-            }
-            if !item.source_name.is_empty() {
-                push_tag(&mut out, "sourcename", &item.source_name);
-            }
-            out.push_str("</dataitemsource>");
-        }
-        if let Some(loc) = &item.location {
-            out.push_str("<locitem>");
-            push_tag(&mut out, "lng", &loc.lng);
-            push_tag(&mut out, "lat", &loc.lat);
-            if let Some(scale) = loc.scale {
-                push_tag(&mut out, "scale", &scale.to_string());
-            }
-            if let Some(label) = loc.label.as_deref().filter(|s| !s.is_empty()) {
+    let fav_create_time = payload.fav_create_time.to_string();
+    let is_chat_room = if payload.is_chat_room { "1" } else { "0" };
+    let count = payload.items.len().to_string();
+    let mut w = XmlWriter::with_capacity(512 + payload.items.len() * 256);
+    w.try_element("recordinfo", &[], |w| {
+        w.text_element("fromscene", "0");
+        w.text_element("favcreatetime", &fav_create_time);
+        w.text_element("isChatRoom", is_chat_room);
+        w.text_element("title", &payload.title);
+        w.text_element("desc", &payload.description);
+        w.try_element("datalist", &[("count", count.as_str())], |w| {
+            for item in &payload.items {
+                write_record_item(w, item)?;
                 ensure!(
-                    valid_text(label, 4096, false),
-                    "invalid_combine_record_item"
+                    w.len() <= MAX_FORWARD_APP_MSG_XML_BYTES,
+                    "forward_payload_too_large"
                 );
-                push_tag(&mut out, "label", label);
             }
-            if let Some(poiname) = loc.poiname.as_deref().filter(|s| !s.is_empty()) {
-                ensure!(
-                    valid_text(poiname, 4096, false),
-                    "invalid_combine_record_item"
-                );
-                push_tag(&mut out, "poiname", poiname);
-            }
-            if let Some(poiid) = loc.poiid.as_deref().filter(|s| !s.is_empty()) {
-                ensure!(
-                    valid_text(poiid, 1024, false),
-                    "invalid_combine_record_item"
-                );
-                push_tag(&mut out, "poiid", poiid);
-            }
-            out.push_str("</locitem>");
-        }
-        if let Some(web) = &item.web_url {
-            out.push_str("<weburlitem>");
-            push_tag(&mut out, "pagetitle", &web.page_title);
-            push_tag(&mut out, "pagedesc", &web.page_desc);
-            push_tag(&mut out, "clean_url", &web.clean_url);
-            if let Some(thumb) = web.page_thumb_url.as_deref().filter(|s| !s.is_empty()) {
-                ensure!(
-                    valid_text(thumb, 8192, false),
-                    "invalid_combine_record_item"
-                );
-                push_tag(&mut out, "pagethumb_url", thumb);
-            }
-            out.push_str("</weburlitem>");
-        }
-        if let Some(refer) = &item.refer_msg {
-            out.push_str("<refermsgitem>");
-            push_tag(&mut out, "content", &refer.content);
-            push_tag(&mut out, "svrid", &refer.svrid);
-            push_tag(&mut out, "displayname", &refer.display_name);
-            push_tag(&mut out, "type", &refer.msg_type.to_string());
-            out.push_str("</refermsgitem>");
-        }
-        if let Some(nested) = item.nested_record_xml.as_deref().filter(|s| !s.is_empty()) {
-            let trimmed = nested.trim();
-            let doc = parse_xml_strict(trimmed, MAX_FORWARD_APP_MSG_XML_BYTES / 2)?;
-            let root = doc.root_element();
-            ensure!(
-                root.has_tag_name("recordinfo") && root.tag_name().namespace().is_none(),
-                "invalid_combine_record_item"
-            );
-            let element = trimmed
-                .get(root.range())
-                .context("invalid_combine_record_item")?;
-            out.push_str("<recordxml>");
-            out.push_str(element);
-            out.push_str("</recordxml>");
-        }
-        if let Some(extra) = item
-            .preserved_child_xml
-            .as_deref()
-            .filter(|s| !s.is_empty())
-        {
-            let valid = validate_preserved_child_xml(extra)?;
-            out.push_str(valid);
-        }
-        out.push_str("</dataitem>");
-    }
-    out.push_str("</datalist></recordinfo>");
+            Ok(())
+        })
+    })?;
+    let out = w.into_string();
     ensure!(
         out.len() <= MAX_FORWARD_APP_MSG_XML_BYTES,
         "forward_payload_too_large"
@@ -666,18 +641,20 @@ fn serialize_record_info(payload: &CombineRecordPayload) -> Result<String> {
 pub fn combine_record_xml(sender: &str, payload: &CombineRecordPayload) -> Result<String> {
     ensure!(valid_identity(sender, 256), "invalid_forward_sender");
     let record_info = serialize_record_info(payload)?;
-    let mut out = String::with_capacity(record_info.len() + 256);
-    out.push_str("<appmsg appid=\"\" sdkver=\"0\">");
-    push_tag(&mut out, "title", &payload.title);
-    push_tag(&mut out, "des", &payload.description);
-    push_tag(&mut out, "action", "view");
-    push_tag(&mut out, "type", "19");
-    push_tag(&mut out, "showtype", "0");
-    out.push_str("<recorditem>");
-    push_cdata(&mut out, &record_info);
-    out.push_str("</recorditem>");
-    out.push_str("</appmsg>");
-    push_tag(&mut out, "fromusername", sender);
+    let mut w = XmlWriter::with_capacity(record_info.len() + 256);
+    w.element("appmsg", &[("appid", ""), ("sdkver", "0")], |w| {
+        w.text_element("title", &payload.title);
+        w.text_element("des", &payload.description);
+        w.text_element("action", "view");
+        w.text_element("type", "19");
+        w.text_element("showtype", "0");
+        // Encode `<recorditem>` as XML-escaped PCDATA rather than CDATA so no
+        // nested `]]>` sequence can ever trigger split-CDATA sections that the
+        // server re-indents or clients truncate.
+        w.text_element("recorditem", &record_info);
+    });
+    w.text_element("fromusername", sender);
+    let out = w.into_string();
     ensure!(
         out.len() <= MAX_FORWARD_APP_MSG_XML_BYTES,
         "forward_payload_too_large"
@@ -791,10 +768,10 @@ mod tests {
     }
 
     #[test]
-    fn combine_record_xml_serializes_items_and_splits_cdata_safely() {
+    fn combine_record_xml_encodes_recorditem_without_cdata_and_round_trips_metacharacters() {
         let payload = CombineRecordPayload {
-            title: "Chat History for Alice and Bob".into(),
-            description: "Alice: Hello ]]> world\nBob: [Location]".into(),
+            title: "Chat History for Alice & Bob".into(),
+            description: "Alice: Hello ]]> <world> \"'&\nBob: [Location]".into(),
             is_chat_room: false,
             fav_create_time: 1_700_000_000,
             items: vec![
@@ -805,7 +782,7 @@ mod tests {
                     source_time: "2026-12-01 10:00:00".into(),
                     from_user: Some("wxid_alice".into()),
                     src_msg_create_time: 1_700_000_000,
-                    data_desc: Some("Hello ]]> world".into()),
+                    data_desc: Some("Hello ]]> <world> \"'&".into()),
                     ..Default::default()
                 },
                 RecordDataItem {
@@ -830,11 +807,14 @@ mod tests {
             ],
         };
         let wire = combine_record_xml("wxid_sender", &payload).unwrap();
+        assert!(!wire.contains("<![CDATA["));
+        assert!(!wire.contains("]]>"));
         let wrapped = format!("<msg>{wire}</msg>");
         let doc = roxmltree::Document::parse(&wrapped).unwrap();
         let appmsg = xml_child(doc.root_element(), "appmsg").unwrap();
         assert_eq!(xml_direct_text(xml_child(appmsg, "type").unwrap()), "19");
         let record_text = xml_direct_text(xml_child(appmsg, "recorditem").unwrap());
+        assert!(!record_text.contains("<![CDATA["));
         let inner = roxmltree::Document::parse(&record_text).unwrap();
         assert_eq!(inner.root_element().tag_name().name(), "recordinfo");
         let list = xml_child(inner.root_element(), "datalist").unwrap();
@@ -846,11 +826,277 @@ mod tests {
         assert_eq!(items.len(), 2);
         assert_eq!(
             xml_direct_text(xml_child(items[0], "datadesc").unwrap()),
-            "Hello ]]> world"
+            "Hello ]]> <world> \"'&"
         );
         assert_eq!(items[1].attribute("datatype"), Some("6"));
         let loc = xml_child(items[1], "locitem").unwrap();
         assert_eq!(xml_direct_text(xml_child(loc, "lat").unwrap()), "37.7749");
+    }
+
+    #[test]
+    fn combine_record_xml_strips_inner_cdata_from_finder_feed_and_preserves_subsequent_items() {
+        let thumb_url = "https://finder.example.invalid/thumb?token=abc&encfilekey=123&size=720";
+        let ext_json = r#"{"feed_source":"synthetic","tags":["a&b","c<d"]}"#;
+        let finder_feed = format!(
+            concat!(
+                "<finderFeed>",
+                "<objectId><![CDATA[1000000000000000001]]></objectId>",
+                "<objectNonceId><![CDATA[9999999_0_1_2]]></objectNonceId>",
+                "<feedType><![CDATA[4]]></feedType>",
+                "<nickname><![CDATA[Synthetic <Channel> & Co]]></nickname>",
+                "<username><![CDATA[v2_synthetic@finder]]></username>",
+                "<avatar><![CDATA[https://finder.example.invalid/avatar?a=1&b=2]]></avatar>",
+                "<desc><![CDATA[Video caption with ]]]]><![CDATA[> and & symbols]]></desc>",
+                "<mediaCount><![CDATA[1]]></mediaCount>",
+                "<localId><![CDATA[0]]></localId>",
+                "<mediaList><media>",
+                "<thumbUrl><![CDATA[{thumb_url}]]></thumbUrl>",
+                "<url><![CDATA[https://finder.example.invalid/video?x=1&y=2]]></url>",
+                "<mediaType><![CDATA[4]]></mediaType>",
+                "<width><![CDATA[720]]></width>",
+                "<height><![CDATA[1280]]></height>",
+                "</media></mediaList>",
+                "<finderShareExtInfo><![CDATA[{ext_json}]]></finderShareExtInfo>",
+                "<bizUsername><![CDATA[]]></bizUsername>",
+                "</finderFeed>"
+            ),
+            thumb_url = thumb_url,
+            ext_json = ext_json,
+        );
+        let payload = CombineRecordPayload {
+            title: "Chat History for Alice and Bob".into(),
+            description: "Alice: Text 1\nAlice: Text 2\nAlice: [Channels]\nAlice: Text 4".into(),
+            is_chat_room: false,
+            fav_create_time: 1_700_000_000,
+            items: vec![
+                RecordDataItem {
+                    datatype: 1,
+                    data_id: "00000000000000000000000000000001".into(),
+                    source_name: "Alice".into(),
+                    source_time: "2026-12-01 10:00:00".into(),
+                    from_user: Some("wxid_alice".into()),
+                    src_msg_create_time: 1_700_000_001,
+                    data_desc: Some("Text 1".into()),
+                    ..Default::default()
+                },
+                RecordDataItem {
+                    datatype: 1,
+                    data_id: "00000000000000000000000000000002".into(),
+                    source_name: "Alice".into(),
+                    source_time: "2026-12-01 10:00:01".into(),
+                    from_user: Some("wxid_alice".into()),
+                    src_msg_create_time: 1_700_000_002,
+                    data_desc: Some("Text 2".into()),
+                    ..Default::default()
+                },
+                RecordDataItem {
+                    datatype: 22,
+                    data_id: "00000000000000000000000000000003".into(),
+                    source_name: "Alice".into(),
+                    source_time: "2026-12-01 10:00:02".into(),
+                    from_user: Some("wxid_alice".into()),
+                    src_msg_create_time: 1_700_000_003,
+                    data_title: Some("Synthetic Channels Post".into()),
+                    preserved_child_xml: Some(finder_feed),
+                    ..Default::default()
+                },
+                RecordDataItem {
+                    datatype: 1,
+                    data_id: "00000000000000000000000000000004".into(),
+                    source_name: "Alice".into(),
+                    source_time: "2026-12-01 10:00:03".into(),
+                    from_user: Some("wxid_alice".into()),
+                    src_msg_create_time: 1_700_000_004,
+                    data_desc: Some("Text 4 after Channels".into()),
+                    ..Default::default()
+                },
+            ],
+        };
+
+        let wire = combine_record_xml("wxid_sender", &payload).unwrap();
+        assert!(
+            !wire.contains("<![CDATA["),
+            "outer wire XML must not use CDATA"
+        );
+        assert!(!wire.contains("]]>"), "outer wire XML must not contain ]]>");
+
+        let wrapped = format!("<msg>{wire}</msg>");
+        let doc = roxmltree::Document::parse(&wrapped).unwrap();
+        let appmsg = xml_child(doc.root_element(), "appmsg").unwrap();
+        let record_text = xml_direct_text(xml_child(appmsg, "recorditem").unwrap());
+        assert!(
+            !record_text.contains("<![CDATA["),
+            "decoded <recordinfo> must not contain nested CDATA"
+        );
+        assert!(
+            !record_text.contains("]]>"),
+            "decoded <recordinfo> must escape ]]> sequences"
+        );
+
+        let inner = roxmltree::Document::parse(&record_text).unwrap();
+        let list = xml_child(inner.root_element(), "datalist").unwrap();
+        assert_eq!(list.attribute("count"), Some("4"));
+        let items: Vec<_> = list
+            .children()
+            .filter(|n| n.has_tag_name("dataitem"))
+            .collect();
+        assert_eq!(items.len(), 4);
+        assert_eq!(
+            xml_direct_text(xml_child(items[0], "datadesc").unwrap()),
+            "Text 1"
+        );
+        assert_eq!(
+            xml_direct_text(xml_child(items[1], "datadesc").unwrap()),
+            "Text 2"
+        );
+        let feed = xml_child(items[2], "finderFeed").unwrap();
+        assert_eq!(
+            xml_direct_text(xml_child(feed, "nickname").unwrap()),
+            "Synthetic <Channel> & Co"
+        );
+        assert_eq!(
+            xml_direct_text(xml_child(feed, "desc").unwrap()),
+            "Video caption with ]]> and & symbols"
+        );
+        assert_eq!(
+            xml_direct_text(xml_child(feed, "finderShareExtInfo").unwrap()),
+            ext_json
+        );
+        let media_list = xml_child(feed, "mediaList").unwrap();
+        let media = xml_child(media_list, "media").unwrap();
+        assert_eq!(
+            xml_direct_text(xml_child(media, "thumbUrl").unwrap()),
+            thumb_url
+        );
+        assert_eq!(
+            xml_direct_text(xml_child(items[3], "datadesc").unwrap()),
+            "Text 4 after Channels"
+        );
+    }
+
+    #[test]
+    fn combine_record_xml_strips_cdata_from_finder_live_and_nested_record_xml() {
+        let nested_record = concat!(
+            "<recordinfo><title><![CDATA[Inner & History]]></title>",
+            "<datalist count=\"1\"><dataitem datatype=\"1\" dataid=\"inner1\">",
+            "<sourcename><![CDATA[Bob]]></sourcename>",
+            "<datadesc><![CDATA[Nested text with & and ]]]]><![CDATA[>]]></datadesc>",
+            "</dataitem></datalist></recordinfo>"
+        );
+        let finder_live = concat!(
+            "<finderLive>",
+            "<finderObjectId><![CDATA[2000000000000000002]]></finderObjectId>",
+            "<nickname><![CDATA[Live & Host]]></nickname>",
+            "<coverUrl><![CDATA[https://live.example.invalid/c?a=1&b=2]]></coverUrl>",
+            "</finderLive>"
+        );
+        let payload = CombineRecordPayload {
+            title: "Nested History".into(),
+            description: "Alice: [Chat History]\nBob: [Live]".into(),
+            is_chat_room: true,
+            fav_create_time: 1_700_000_100,
+            items: vec![
+                RecordDataItem {
+                    datatype: 17,
+                    data_id: "00000000000000000000000000000010".into(),
+                    source_name: "Alice".into(),
+                    source_time: "2026-12-01 10:05:00".into(),
+                    nested_record_xml: Some(nested_record.into()),
+                    ..Default::default()
+                },
+                RecordDataItem {
+                    datatype: 23,
+                    data_id: "00000000000000000000000000000011".into(),
+                    source_name: "Bob".into(),
+                    source_time: "2026-12-01 10:06:00".into(),
+                    preserved_child_xml: Some(finder_live.into()),
+                    ..Default::default()
+                },
+            ],
+        };
+
+        let wire = combine_record_xml("wxid_sender", &payload).unwrap();
+        assert!(!wire.contains("<![CDATA["));
+        assert!(!wire.contains("]]>"));
+
+        let wrapped = format!("<msg>{wire}</msg>");
+        let doc = roxmltree::Document::parse(&wrapped).unwrap();
+        let appmsg = xml_child(doc.root_element(), "appmsg").unwrap();
+        let record_text = xml_direct_text(xml_child(appmsg, "recorditem").unwrap());
+        assert!(!record_text.contains("<![CDATA["));
+
+        let inner = roxmltree::Document::parse(&record_text).unwrap();
+        let list = xml_child(inner.root_element(), "datalist").unwrap();
+        let items: Vec<_> = list
+            .children()
+            .filter(|n| n.has_tag_name("dataitem"))
+            .collect();
+        assert_eq!(items.len(), 2);
+        let nested_root =
+            xml_child(xml_child(items[0], "recordxml").unwrap(), "recordinfo").unwrap();
+        assert_eq!(
+            xml_direct_text(xml_child(nested_root, "title").unwrap()),
+            "Inner & History"
+        );
+        let nested_item = xml_child(nested_root, "datalist")
+            .and_then(|d| xml_child(d, "dataitem"))
+            .unwrap();
+        assert_eq!(
+            xml_direct_text(xml_child(nested_item, "datadesc").unwrap()),
+            "Nested text with & and ]]>"
+        );
+        let live = xml_child(items[1], "finderLive").unwrap();
+        assert_eq!(
+            xml_direct_text(xml_child(live, "coverUrl").unwrap()),
+            "https://live.example.invalid/c?a=1&b=2"
+        );
+    }
+
+    #[test]
+    fn combine_record_xml_rejects_namespaced_fragments_and_enforces_escaped_size_bound() {
+        let bad_ns = CombineRecordPayload {
+            title: "Bad NS".into(),
+            description: "desc".into(),
+            is_chat_room: false,
+            fav_create_time: 1_700_000_000,
+            items: vec![RecordDataItem {
+                datatype: 22,
+                data_id: "00000000000000000000000000000020".into(),
+                source_name: "Alice".into(),
+                source_time: "2026-12-01 10:00:00".into(),
+                preserved_child_xml: Some(
+                    r#"<finderFeed><ns:bad xmlns:ns="urn:test">x</ns:bad></finderFeed>"#.into(),
+                ),
+                ..Default::default()
+            }],
+        };
+        assert!(combine_record_xml("wxid_sender", &bad_ns).is_err());
+
+        // Each `&` expands to `&amp;` inside `<recordinfo>` and `&amp;amp;` inside `<recorditem>`.
+        let dense_items: Vec<RecordDataItem> = (0..10)
+            .map(|i| RecordDataItem {
+                datatype: 1,
+                data_id: format!("id_{i:02}"),
+                source_name: "Alice".into(),
+                source_time: "2026-12-01 10:00:00".into(),
+                data_desc: Some("&".repeat(8000)),
+                ..Default::default()
+            })
+            .collect();
+        let oversized = CombineRecordPayload {
+            title: "Oversized Escaped".into(),
+            description: "desc".into(),
+            is_chat_room: false,
+            fav_create_time: 1_700_000_000,
+            items: dense_items,
+        };
+        assert!(serialize_record_info(&oversized).is_ok());
+        assert_eq!(
+            combine_record_xml("wxid_sender", &oversized)
+                .unwrap_err()
+                .to_string(),
+            "forward_payload_too_large"
+        );
     }
 
     #[test]

@@ -47,6 +47,7 @@ experimental-calls = []
 [dependencies]
 wechat-media = { path = "../wechat-media", version = "=3.10.0" }
 anyhow.workspace = true
+quick-xml.workspace = true
 roxmltree = "0.21"
 serde.workspace = true
 serde_json.workspace = true

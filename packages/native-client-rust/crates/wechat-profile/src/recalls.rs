@@ -5,7 +5,51 @@ use crate::{
     writer::{find_database, open_write},
     *,
 };
+use quick_xml::{
+    events::{BytesEnd, BytesStart, BytesText, Event},
+    Writer,
+};
 use rusqlite::params;
+
+fn build_recall_xml(notice: &str, revoked_at: i64) -> String {
+    let mut writer = Writer::new(Vec::new());
+    let mut sysmsg = BytesStart::new("sysmsg");
+    sysmsg.push_attribute(("type", "revokemsg"));
+    writer
+        .write_event(Event::Start(sysmsg))
+        .expect("in-memory XML write cannot fail");
+    writer
+        .write_event(Event::Start(BytesStart::new("revokemsg")))
+        .expect("in-memory XML write cannot fail");
+    writer
+        .write_event(Event::Start(BytesStart::new("content")))
+        .expect("in-memory XML write cannot fail");
+    // Preserve carriage returns through XML 1.0 end-of-line normalization.
+    let escaped = quick_xml::escape::escape(notice).replace('\r', "&#13;");
+    writer
+        .write_event(Event::Text(BytesText::from_escaped(&escaped)))
+        .expect("in-memory XML write cannot fail");
+    writer
+        .write_event(Event::End(BytesEnd::new("content")))
+        .expect("in-memory XML write cannot fail");
+    writer
+        .write_event(Event::Start(BytesStart::new("revoketime")))
+        .expect("in-memory XML write cannot fail");
+    let revoked_at = revoked_at.to_string();
+    writer
+        .write_event(Event::Text(BytesText::new(&revoked_at)))
+        .expect("in-memory XML write cannot fail");
+    writer
+        .write_event(Event::End(BytesEnd::new("revoketime")))
+        .expect("in-memory XML write cannot fail");
+    writer
+        .write_event(Event::End(BytesEnd::new("revokemsg")))
+        .expect("in-memory XML write cannot fail");
+    writer
+        .write_event(Event::End(BytesEnd::new("sysmsg")))
+        .expect("in-memory XML write cannot fail");
+    String::from_utf8(writer.into_inner()).expect("quick-xml produces valid UTF-8")
+}
 
 /// Replace the live row while preserving its source/server identity and ordering.
 /// Media cache files and unknown official files have independent lifetimes.
@@ -79,12 +123,7 @@ pub fn apply_recall_projection_with_notice(
     // The caller retains the operation receipt for recovery. Clean search in
     // its own transaction before clearing this row; either phase can be replayed.
     remove_recalled_search(location, keys, peer, server_id, &source, created, options)?;
-    let escaped = notice
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('\r', "&#13;");
-    let xml=format!("<sysmsg type=\"revokemsg\"><revokemsg><content>{escaped}</content><revoketime>{}</revoketime></revokemsg></sysmsg>",recalled_at.unwrap_or(0));
+    let xml = build_recall_xml(notice, recalled_at.unwrap_or(0));
     let tx = messages.transaction()?;
     tx.execute(
         "INSERT INTO Name2Id(user_name,is_session) VALUES('',0) ON CONFLICT(user_name) DO NOTHING",
@@ -105,4 +144,18 @@ pub fn apply_recall_projection_with_notice(
     tx.execute("UPDATE SessionTable SET summary=?4,last_msg_type=10000,last_msg_sub_type=0,last_msg_sender='',last_sender_display_name='' WHERE username=?1 AND last_msg_locald_id=?2 AND last_timestamp=?3",params![peer,local,created,notice])?;
     tx.commit()?;
     Ok(Some(source))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::build_recall_xml;
+
+    #[test]
+    fn recall_xml_escapes_markup_and_preserves_carriage_returns() {
+        let xml = build_recall_xml("Line 1\r\n<notice> & \"quote\" 's'", 1_700_000_000);
+        assert_eq!(
+            xml,
+            "<sysmsg type=\"revokemsg\"><revokemsg><content>Line 1&#13;\n&lt;notice&gt; &amp; &quot;quote&quot; &apos;s&apos;</content><revoketime>1700000000</revoketime></revokemsg></sysmsg>"
+        );
+    }
 }

@@ -33,6 +33,7 @@ sha2.workspace = true
 md-5 = "0.10"
 base64.workspace = true
 openssl.workspace = true
+quick-xml.workspace = true
 roxmltree = "0.21"
 image = { version = "0.25", default-features = false, features = ["png"] }
 

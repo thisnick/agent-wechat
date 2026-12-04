@@ -1,6 +1,6 @@
 //! Quoted app-message metadata. Callers resolve the selected message and persist
 //! this reference and the final XML before submitting a send attempt.
-use crate::{protobuf as p, wire::base_request, AccountState};
+use crate::{protobuf as p, wire::base_request, xml::XmlWriter, AccountState};
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 
@@ -61,25 +61,6 @@ impl QuoteReference {
     }
 }
 
-fn tag(out: &mut String, name: &str, value: &str) {
-    out.push('<');
-    out.push_str(name);
-    out.push('>');
-    for character in value.chars() {
-        match character {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&apos;"),
-            _ => out.push(character),
-        }
-    }
-    out.push_str("</");
-    out.push_str(name);
-    out.push('>');
-}
-
 /// Build an appmsg fragment, followed by fromusername, as required by the
 /// app-message carrier. Embedded source XML remains text inside content.
 pub fn quote_xml(sender: &str, text: &str, reference: &QuoteReference) -> Result<String> {
@@ -88,35 +69,40 @@ pub fn quote_xml(sender: &str, text: &str, reference: &QuoteReference) -> Result
         identity(sender, false) && !text.trim().is_empty() && valid_text(text, 16 * 1024, false),
         "invalid_quote_request"
     );
-    let mut out = String::from("<appmsg appid=\"\" sdkver=\"0\">");
-    for (name, value) in [
-        ("title", text),
-        ("des", ""),
-        ("action", ""),
-        ("type", "57"),
-        ("showtype", "0"),
-        ("url", ""),
-        ("lowurl", ""),
-    ] {
-        tag(&mut out, name, value);
-    }
-    out.push_str("<refermsg>");
-    tag(&mut out, "type", &reference.message_type.to_string());
-    tag(&mut out, "svrid", &reference.server_id);
-    tag(&mut out, "fromusr", &reference.from_user);
-    tag(&mut out, "chatusr", &reference.chat_user);
-    tag(&mut out, "displayname", &reference.display_name);
-    tag(&mut out, "content", &reference.content);
-    tag(&mut out, "createtime", &reference.created_at.to_string());
-    if let Some(source) = reference
-        .msg_source
-        .as_deref()
-        .filter(|value| !value.is_empty())
-    {
-        tag(&mut out, "msgsource", source);
-    }
-    out.push_str("</refermsg></appmsg>");
-    tag(&mut out, "fromusername", sender);
+    let message_type = reference.message_type.to_string();
+    let created_at = reference.created_at.to_string();
+    let mut w = XmlWriter::new();
+    w.element("appmsg", &[("appid", ""), ("sdkver", "0")], |w| {
+        for (name, value) in [
+            ("title", text),
+            ("des", ""),
+            ("action", ""),
+            ("type", "57"),
+            ("showtype", "0"),
+            ("url", ""),
+            ("lowurl", ""),
+        ] {
+            w.text_element(name, value);
+        }
+        w.element("refermsg", &[], |w| {
+            w.text_element("type", &message_type);
+            w.text_element("svrid", &reference.server_id);
+            w.text_element("fromusr", &reference.from_user);
+            w.text_element("chatusr", &reference.chat_user);
+            w.text_element("displayname", &reference.display_name);
+            w.text_element("content", &reference.content);
+            w.text_element("createtime", &created_at);
+            if let Some(source) = reference
+                .msg_source
+                .as_deref()
+                .filter(|value| !value.is_empty())
+            {
+                w.text_element("msgsource", source);
+            }
+        });
+    });
+    w.text_element("fromusername", sender);
+    let out = w.into_string();
     ensure!(out.len() <= MAX_QUOTE_XML_BYTES, "invalid_quote_request");
     Ok(out)
 }
