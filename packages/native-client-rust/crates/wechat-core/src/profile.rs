@@ -277,8 +277,8 @@ impl Core {
         self.ensure_message_not_recalled(account, id)?;
         Ok(result)
     }
-    pub fn avatar(&self, account: &str, username: &str) -> Result<wechat_profile::CachedBytes> {
-        Ok(self.profile_reader_owned(account)?.avatar(username)?)
+    pub(crate) fn avatar(&self, account: &str, id: &str) -> Result<wechat_profile::CachedBytes> {
+        Ok(self.profile_reader_owned(account)?.avatar(id)?)
     }
 
     /// Enrich a normalized contact-card message summary with local relationship match,
@@ -364,7 +364,7 @@ impl Core {
 
     /// Return the avatar image for a stored contact-card message, proxying and caching
     /// the card's advertised avatar URL server-side when not already cached locally.
-    pub async fn message_card_avatar(
+    pub(crate) async fn message_card_avatar(
         self: &Arc<Self>,
         account: &str,
         id: &str,

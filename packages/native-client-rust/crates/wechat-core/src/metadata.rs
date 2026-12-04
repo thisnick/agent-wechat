@@ -479,7 +479,7 @@ impl Core {
         }
         Ok(())
     }
-    pub fn start_metadata(
+    pub(crate) fn start_metadata(
         self: &Arc<Self>,
         account: &str,
         action: MetadataAction,

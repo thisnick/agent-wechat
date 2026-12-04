@@ -59,7 +59,7 @@ payloads! {
     "TokenRequest" => crate::TokenRequest,
     "CreateAccountRequest" => crate::CreateAccountRequest,
     "UpdateAccountRequest" => crate::actions::UpdateAccountRequest,
-    "ContactLookupRequest" => crate::ContactLookupRequest,
+    "ContactLookupRequest" => crate::contacts::ContactLookupRequest,
     "EventAckRequest" => crate::EventAckRequest,
     "PageQuery" => crate::PageQuery,
     "QrQuery" => crate::QrQuery,
