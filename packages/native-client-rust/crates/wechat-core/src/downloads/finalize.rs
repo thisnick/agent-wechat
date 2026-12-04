@@ -66,7 +66,7 @@ pub(crate) fn build_initial_bundle(
         DownloadBundleState::Failed
     };
     let reason = if state == DownloadBundleState::Failed {
-        Some("no_downloadable_items".into())
+        Some(DownloadBundleReason::NoDownloadableItems)
     } else {
         None
     };
@@ -132,11 +132,11 @@ pub(crate) fn finalize_ready_bundle(
             continue;
         }
         let Some(asset_id) = rt.item.asset_id.clone() else {
-            mark_item_failed(rt, "media_asset_not_found");
+            mark_item_failed(rt, DownloadItemReason::MediaUnavailable);
             continue;
         };
         if let Err(reason) = verify_ready_asset(core, account, &asset_id, rt) {
-            mark_item_failed(rt, &reason);
+            mark_item_failed(rt, reason);
         }
     }
     refresh_media_archive_paths(plan, runtime);
@@ -162,7 +162,7 @@ pub(crate) fn finalize_ready_bundle(
             public.state = DownloadBundleState::Failed;
             public.content_bytes = None;
             public.content_type = None;
-            public.reason = Some("no_downloadable_items".into());
+            public.reason = Some(DownloadBundleReason::NoDownloadableItems);
             Ok(None)
         }
     }
@@ -173,14 +173,14 @@ fn verify_ready_asset(
     account: &str,
     asset_id: &str,
     rt: &mut RuntimeItem,
-) -> std::result::Result<(), String> {
+) -> std::result::Result<(), DownloadItemReason> {
     if let Ok(latest) = core.media_asset(account, asset_id) {
         rt.use_preview = should_use_wxgf_preview(&latest);
     }
     if rt.use_preview {
         let content = core
             .media_preview_content(account, asset_id)
-            .map_err(|_| "media_preview_unavailable".to_owned())?;
+            .map_err(|_| DownloadItemReason::MediaUnavailable)?;
         let len = content.bytes.len() as u64;
         rt.verified_crc32 = Some(crc32fast::hash(&content.bytes));
         rt.verified_sha256 = Some(content.sha256);
@@ -193,9 +193,9 @@ fn verify_ready_asset(
     }
     let stream = core
         .media_content_stream(account, asset_id, |_, _| None)
-        .map_err(|_| "media_not_available".to_owned())?;
+        .map_err(|_| DownloadItemReason::MediaUnavailable)?;
     let crc = compute_stream_crc32(stream.body, stream.byte_length)
-        .map_err(|_| "media_integrity_failed".to_owned())?;
+        .map_err(|_| DownloadItemReason::MediaIntegrityFailed)?;
     rt.verified_crc32 = Some(crc);
     rt.verified_sha256 = Some(stream.sha256);
     rt.verified_mime = Some(stream.content_type);
@@ -206,10 +206,10 @@ fn verify_ready_asset(
     Ok(())
 }
 
-fn mark_item_failed(rt: &mut RuntimeItem, reason: &str) {
+fn mark_item_failed(rt: &mut RuntimeItem, reason: DownloadItemReason) {
     rt.item.state = DownloadItemState::Failed;
     rt.item.archive_path = None;
-    rt.item.reason = Some(reason.to_owned());
+    rt.item.reason = Some(reason);
     rt.settled = true;
 }
 

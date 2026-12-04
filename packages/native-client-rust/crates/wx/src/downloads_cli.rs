@@ -1,5 +1,5 @@
 //! CLI commands and streaming output writers for multi-select message downloads.
-use super::{encode, Remote};
+use super::{client_actions, encode, Remote};
 use anyhow::{bail, ensure, Context, Result};
 use clap::{Args, Subcommand};
 use futures_util::StreamExt;
@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use std::{
     io::Write,
     path::{Path, PathBuf},
-    time::{Duration, Instant},
+    time::Duration,
 };
 use wechat_core::{
     downloads::extract_zip_file_to_new_dir, DownloadBundleState, DownloadPackaging,
@@ -97,14 +97,20 @@ pub(crate) async fn run_download(r: &Remote, args: DownloadArgs) -> Result<Value
     }
 
     let raw = r.post(&r.path("downloads")?, body).await?;
-    let mut bundle: MessageDownload = serde_json::from_value(raw)?;
+    let initial: MessageDownload = serde_json::from_value(raw)?;
     if args.detach {
-        return Ok(serde_json::to_value(bundle)?);
+        return Ok(serde_json::to_value(initial)?);
     }
 
-    bundle = wait_download_bundle(r, bundle, args.wait).await?;
+    let mut waited =
+        client_actions::wait_resource(r, serde_json::to_value(&initial)?, "downloads", args.wait)
+            .await?;
+    let bundle: MessageDownload = serde_json::from_value(waited.clone())?;
     if bundle.state != DownloadBundleState::Ready {
-        return Ok(serde_json::to_value(bundle)?);
+        if bundle.state == DownloadBundleState::Preparing && waited["clientInterrupted"] != true {
+            waited["clientWaitExpired"] = json!(true);
+        }
+        return Ok(waited);
     }
     let saved_path = save_ready_bundle(r, &bundle, args.output, &args.format).await?;
     let _ = r
@@ -166,22 +172,6 @@ pub(crate) async fn run_downloads_action(r: &Remote, action: DownloadsAction) ->
             Ok(out)
         }
     }
-}
-
-async fn wait_download_bundle(
-    r: &Remote,
-    mut bundle: MessageDownload,
-    wait_seconds: u64,
-) -> Result<MessageDownload> {
-    let deadline = Instant::now() + Duration::from_secs(wait_seconds);
-    while bundle.state == DownloadBundleState::Preparing && Instant::now() < deadline {
-        tokio::time::sleep(Duration::from_millis(250)).await;
-        let raw = r
-            .get(&r.path(&format!("downloads/{}", encode(&bundle.id)))?)
-            .await?;
-        bundle = serde_json::from_value(raw)?;
-    }
-    Ok(bundle)
 }
 
 async fn save_ready_bundle(

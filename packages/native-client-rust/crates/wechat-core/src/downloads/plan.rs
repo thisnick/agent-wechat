@@ -72,7 +72,7 @@ pub(crate) struct PlannedMessage {
     /// Ordered remaining candidates; index 0 is the active attempt.
     pub candidates: Vec<AssetCandidate>,
     pub initial_state: DownloadItemState,
-    pub initial_reason: Option<String>,
+    pub initial_reason: Option<DownloadItemReason>,
     pub archive_path: Option<String>,
 }
 
@@ -122,14 +122,35 @@ fn load_and_validate_messages(
     own: Option<&str>,
     request: &MessageDownloadRequest,
 ) -> std::result::Result<LoadedMessages, DownloadError> {
-    let mut raw_messages = Vec::with_capacity(request.message_ids.len());
-    let mut threads = BTreeSet::new();
-    for (req_idx, opaque_id) in request.message_ids.iter().enumerate() {
+    let mut parsed_ids = Vec::with_capacity(request.message_ids.len());
+    let mut seen_sources = BTreeSet::new();
+    for opaque_id in &request.message_ids {
         let source_id =
             crate::source_message_id(opaque_id).map_err(|_| DownloadError::InvalidRequest)?;
-        let msg = reader
-            .message(&source_id, own)
-            .map_err(|_| DownloadError::MessageNotFound)?;
+        if !seen_sources.insert(source_id.clone()) {
+            return Err(DownloadError::InvalidRequest);
+        }
+        parsed_ids.push((opaque_id.clone(), source_id));
+    }
+    let sources: Vec<wechat_profile::SourceMessageId> =
+        parsed_ids.iter().map(|(_, s)| s.clone()).collect();
+    let loaded = reader
+        .messages_by_ids(&sources, own)
+        .map_err(|err| match err {
+            wechat_profile::ProfileError::InvalidQuery => DownloadError::InvalidRequest,
+            other => DownloadError::Internal(other.to_string()),
+        })?;
+    let mut by_source: BTreeMap<wechat_profile::SourceMessageId, wechat_profile::Message> = loaded
+        .into_iter()
+        .map(|msg| (msg.id.clone(), msg))
+        .collect();
+
+    let mut raw_messages = Vec::with_capacity(parsed_ids.len());
+    let mut threads = BTreeSet::new();
+    for (req_idx, (opaque_id, source_id)) in parsed_ids.into_iter().enumerate() {
+        let msg = by_source
+            .remove(&source_id)
+            .ok_or(DownloadError::MessageNotFound)?;
         let peer = msg
             .peer
             .as_deref()
@@ -158,7 +179,7 @@ fn load_and_validate_messages(
             return Err(DownloadError::UnsupportedMessage);
         }
         threads.insert(peer);
-        raw_messages.push((req_idx, opaque_id.clone(), msg));
+        raw_messages.push((req_idx, opaque_id, msg));
     }
     raw_messages.sort_by_key(|(idx, _, m)| (m.create_time, *idx));
     Ok((raw_messages, threads))
@@ -474,7 +495,7 @@ fn planned_item_preview(
             completed_bytes: 0,
             asset_id: None,
             job_id: None,
-            reason: msg.initial_reason.clone(),
+            reason: msg.initial_reason,
         }
     }
 }

@@ -2542,9 +2542,11 @@ items: Array<MessageForwardItemOutcome>, };
 export type DownloadQuality = "original" | "standard";
 export type DownloadPackaging = "single_file" | "zip";
 export type DownloadBundleState = "preparing" | "ready" | "failed" | "cancelled";
+export type DownloadBundleReason = "no_downloadable_items" | "download_finalize_failed";
 export type DownloadItemKind = "text" | "image" | "video" | "file" | "voice" | "sticker";
 export type DownloadVariant = "text" | "original" | "standard" | "normal" | "thumbnail" | "encoded";
 export type DownloadItemState = "ready" | "needs_fetch" | "queued" | "downloading" | "fallback_ready" | "skipped" | "failed" | "cancelled";
+export type DownloadItemReason = "media_expired" | "media_not_cached" | "media_disconnected" | "unsupported_media" | "media_unavailable" | "media_transfer_failed" | "media_integrity_failed" | "media_cancelled";
 export type DownloadFallbackReason = "original_not_offered" | "original_expired" | "original_failed" | "original_not_cached" | "standard_unavailable";
 export type MessageDownloadRequest = {
 /**
@@ -2619,7 +2621,7 @@ jobId: string | null,
 /**
  * Machine-readable reason when skipped or failed, or null otherwise.
  */
-reason: string | null, };
+reason: DownloadItemReason | null, };
 export type MessageDownloadSummary = {
 /**
  * Total selected messages inspected.
@@ -2751,7 +2753,7 @@ items: Array<MessageDownloadItem>,
 /**
  * Machine-readable error code when `state` is `failed`, or null otherwise.
  */
-reason: string | null,
+reason: DownloadBundleReason | null,
 /**
  * When the download bundle was created, as an RFC 3339 timestamp.
  */

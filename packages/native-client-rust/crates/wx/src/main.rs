@@ -34,6 +34,7 @@ mod profile_export;
 mod service;
 mod settings;
 mod stickers_cli;
+mod wait;
 use messages_send_args::MessageSendArgs;
 use outcome::{failure, set_exit};
 use output::Output;

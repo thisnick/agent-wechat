@@ -166,7 +166,7 @@ fn video_never_falls_back_to_jpeg_thumbnail() {
     let (viable, state, reason) = select_viable_candidates(req, chain, false, false);
     assert!(viable.is_empty());
     assert_eq!(state, DownloadItemState::Skipped);
-    assert_eq!(reason.as_deref(), Some("media_expired"));
+    assert_eq!(reason, Some(DownloadItemReason::MediaExpired));
 }
 
 #[test]
@@ -260,7 +260,26 @@ fn cached_only_and_disconnected_preserve_reasons_and_skip_uncached() {
     let (viable_d, state_d, reason_d) = select_viable_candidates(req_d, chain_d, false, true);
     assert!(viable_d.is_empty());
     assert_eq!(state_d, DownloadItemState::Skipped);
-    assert_eq!(reason_d.as_deref(), Some("media_disconnected"));
+    assert_eq!(reason_d, Some(DownloadItemReason::MediaDisconnected));
+
+    // Unsupported media maps cleanly to typed DownloadItemReason::UnsupportedMedia.
+    let unsupported_file = fake_asset(
+        "f_unsup",
+        MediaKind::File,
+        MediaVariant::Original,
+        "unsupported",
+        None,
+        None,
+    );
+    let (req_u, chain_u) = build_candidate_chain(
+        DownloadItemKind::File,
+        DownloadQuality::Original,
+        &[unsupported_file],
+    );
+    let (viable_u, state_u, reason_u) = select_viable_candidates(req_u, chain_u, false, false);
+    assert!(viable_u.is_empty());
+    assert_eq!(state_u, DownloadItemState::Skipped);
+    assert_eq!(reason_u, Some(DownloadItemReason::UnsupportedMedia));
 }
 
 #[test]

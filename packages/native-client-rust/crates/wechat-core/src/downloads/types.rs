@@ -132,6 +132,76 @@ impl DownloadFallbackReason {
     }
 }
 
+/// Machine-readable reason explaining why a download item was skipped or failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DownloadItemReason {
+    /// Media is expired on WeChat.
+    MediaExpired,
+    /// `cachedOnly` prevented fetching uncached media.
+    MediaNotCached,
+    /// Account is disconnected or network transfers are suspended.
+    MediaDisconnected,
+    /// Media attachment kind or encoding is not supported for download.
+    UnsupportedMedia,
+    /// Media bytes or metadata are currently unavailable.
+    MediaUnavailable,
+    /// Starting or completing the media transfer failed.
+    MediaTransferFailed,
+    /// Cached bytes failed integrity verification or could not be opened.
+    MediaIntegrityFailed,
+    /// Media transfer was cancelled before finishing.
+    MediaCancelled,
+}
+
+impl DownloadItemReason {
+    /// Stable snake_case identifier matching the serialized API enum.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::MediaExpired => "media_expired",
+            Self::MediaNotCached => "media_not_cached",
+            Self::MediaDisconnected => "media_disconnected",
+            Self::UnsupportedMedia => "unsupported_media",
+            Self::MediaUnavailable => "media_unavailable",
+            Self::MediaTransferFailed => "media_transfer_failed",
+            Self::MediaIntegrityFailed => "media_integrity_failed",
+            Self::MediaCancelled => "media_cancelled",
+        }
+    }
+
+    /// Maps an asset or transfer job's state and optional machine reason to a typed item reason.
+    pub(crate) fn from_media_state_and_reason(state: &str, reason: Option<&str>) -> Self {
+        match reason {
+            Some("media_expired") => Self::MediaExpired,
+            Some("media_not_cached") => Self::MediaNotCached,
+            Some("media_disconnected") => Self::MediaDisconnected,
+            Some("unsupported_media" | "unsupported_media_variant") => Self::UnsupportedMedia,
+            Some("media_integrity_failed") => Self::MediaIntegrityFailed,
+            Some("media_cancelled") => Self::MediaCancelled,
+            Some("media_transfer_failed" | "media_transfer_start_failed") => {
+                Self::MediaTransferFailed
+            }
+            _ => match state {
+                "expired" => Self::MediaExpired,
+                "unsupported" => Self::UnsupportedMedia,
+                "cancelled" => Self::MediaCancelled,
+                "failed" => Self::MediaTransferFailed,
+                _ => Self::MediaUnavailable,
+            },
+        }
+    }
+}
+
+/// Machine-readable error code explaining why a download bundle ended in `failed`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DownloadBundleReason {
+    /// None of the selected messages had a downloadable copy.
+    NoDownloadableItems,
+    /// Finalizing or verifying the ready bundle failed.
+    DownloadFinalizeFailed,
+}
+
 /// Request to preview or start downloading one or more stored messages.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -198,7 +268,7 @@ pub struct MessageDownloadItem {
     /// Active or finished media transfer job ID when a transfer was started.
     pub job_id: Option<String>,
     /// Machine-readable reason when skipped or failed, or null otherwise.
-    pub reason: Option<String>,
+    pub reason: Option<DownloadItemReason>,
 }
 
 /// Aggregate item and size totals for a download preview or active bundle.
@@ -292,7 +362,7 @@ pub struct MessageDownload {
     /// Ordered per-message progress and resolution records.
     pub items: Vec<MessageDownloadItem>,
     /// Machine-readable error code when `state` is `failed`, or null otherwise.
-    pub reason: Option<String>,
+    pub reason: Option<DownloadBundleReason>,
     /// When the download bundle was created, as an RFC 3339 timestamp.
     pub created_at: String,
     /// When the download bundle last changed, as an RFC 3339 timestamp.

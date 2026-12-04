@@ -25,7 +25,7 @@ pub use zip_stream::extract_zip_file_to_new_dir;
 use crate::Core;
 use finalize::{build_initial_bundle, finalize_ready_bundle, open_finalized_content};
 use plan::{build_download_plan, plan_to_preview};
-use registry::{current_logout_epoch, lock_registry, BundleRecord};
+use registry::{current_download_fence, lock_registry, BundleRecord};
 use std::{
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -56,9 +56,9 @@ impl Core {
     ) -> std::result::Result<MessageDownload, DownloadError> {
         let core = self.clone();
         let acc = account.to_owned();
-        let (plan, logout_epoch, public, mut runtime, finalized) =
+        let (plan, fence, public, mut runtime, finalized) =
             tokio::task::spawn_blocking(move || {
-                let logout_epoch = current_logout_epoch(&core, &acc)?;
+                let fence = current_download_fence(&core, &acc)?;
                 let plan = build_download_plan(&core, &acc, &request, allow_media)?;
                 let id = format!("dl_{}", uuid::Uuid::new_v4().simple());
                 let (mut public, mut runtime) = build_initial_bundle(&acc, &id, &plan);
@@ -68,7 +68,7 @@ impl Core {
                 } else {
                     None
                 };
-                Ok::<_, DownloadError>((plan, logout_epoch, public, runtime, finalized))
+                Ok::<_, DownloadError>((plan, fence, public, runtime, finalized))
             })
             .await
             .map_err(|_| DownloadError::Internal("download_worker_join_failed".into()))??;
@@ -78,11 +78,11 @@ impl Core {
         let cancel = Arc::new(AtomicBool::new(false));
         let record = BundleRecord {
             plan: plan.clone(),
-            logout_epoch: logout_epoch.clone(),
+            fence: fence.clone(),
             public: public.clone(),
             finalized,
             cancel: cancel.clone(),
-            started_jobs: Vec::new(),
+            owned_jobs: Vec::new(),
             last_touched: Instant::now(),
         };
         {
@@ -96,7 +96,7 @@ impl Core {
                 id,
                 plan,
                 std::mem::take(&mut runtime),
-                logout_epoch,
+                fence,
                 cancel,
             );
         }
@@ -110,10 +110,10 @@ impl Core {
         id: &str,
         allow_media: bool,
     ) -> std::result::Result<MessageDownload, DownloadError> {
-        let epoch = current_logout_epoch(self, account)?;
+        let fence = current_download_fence(self, account)?;
         let mut reg = lock_registry(self)?;
         let rec = reg.get_mut(account, id).ok_or(DownloadError::NotFound)?;
-        if rec.logout_epoch != epoch {
+        if rec.fence != fence {
             let _ = reg.remove(account, id);
             return Err(DownloadError::NotFound);
         }
@@ -130,11 +130,11 @@ impl Core {
         id: &str,
         allow_media: bool,
     ) -> std::result::Result<MessageDownloadContent, DownloadError> {
-        let epoch = current_logout_epoch(self, account)?;
+        let fence = current_download_fence(self, account)?;
         let finalized = {
             let mut reg = lock_registry(self)?;
             let rec = reg.get_mut(account, id).ok_or(DownloadError::NotFound)?;
-            if rec.logout_epoch != epoch {
+            if rec.fence != fence {
                 let _ = reg.remove(account, id);
                 return Err(DownloadError::NotFound);
             }
@@ -156,11 +156,11 @@ impl Core {
         id: &str,
         allow_media: bool,
     ) -> std::result::Result<MessageDownload, DownloadError> {
-        let epoch = current_logout_epoch(self, account)?;
+        let fence = current_download_fence(self, account)?;
         let removed = {
             let mut reg = lock_registry(self)?;
             let rec = reg.get_mut(account, id).ok_or(DownloadError::NotFound)?;
-            if rec.logout_epoch != epoch {
+            if rec.fence != fence {
                 let _ = reg.remove(account, id);
                 return Err(DownloadError::NotFound);
             }
@@ -170,7 +170,7 @@ impl Core {
             reg.remove(account, id).ok_or(DownloadError::NotFound)?
         };
         removed.cancel.store(true, Ordering::Release);
-        for job_id in &removed.started_jobs {
+        for job_id in &removed.owned_jobs {
             let _ = self.cancel_media_job(account, job_id);
         }
         let mut public = removed.public;

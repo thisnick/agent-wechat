@@ -10,6 +10,7 @@ import type { Connection } from "./connection.ts";
 import { desktop, saveDesktopDownload } from "./desktop.ts";
 import {
   formatBytes,
+  formatDownloadBundleReason,
   formatDownloadItemState,
   formatDownloadKind,
   formatDownloadSizeEstimate,
@@ -17,11 +18,12 @@ import {
   formatDownloadVariant,
   formatFallbackReason,
   formatOriginalUpgradeNote,
+  readableDownloadError,
+  readableSaveError,
   saveWebDownloadStream,
   waitDownloadBundle,
 } from "./download-helpers.ts";
 import { t } from "./i18n.ts";
-import { readableError } from "./session.ts";
 import { Icon } from "./ui.tsx";
 import "./download-messages.css";
 
@@ -204,7 +206,7 @@ export function DownloadMessagesDialog({
       })
       .catch((err) => {
         if (controller.signal.aborted) return;
-        setError(readableError(err));
+        setError(readableDownloadError(err));
         setLoadingPreview(false);
       });
     return () => controller.abort();
@@ -239,11 +241,7 @@ export function DownloadMessagesDialog({
     } catch (err) {
       if (signal.aborted) return;
       setPhase("ready");
-      setError(
-        err instanceof Error && err.message
-          ? err.message
-          : t("download.saveFailed"),
-      );
+      setError(readableSaveError(err));
     }
   }
 
@@ -284,11 +282,7 @@ export function DownloadMessagesDialog({
         releaseActiveBundle();
         setBundle(null);
         setPhase("preview");
-        setError(
-          settled.reason === "no_downloadable_items"
-            ? t("download.nothingDownloadable")
-            : t("download.failed"),
-        );
+        setError(formatDownloadBundleReason(settled.reason));
         return;
       }
       setBundle(settled);
@@ -298,7 +292,7 @@ export function DownloadMessagesDialog({
       releaseActiveBundle();
       setBundle(null);
       setPhase("preview");
-      setError(readableError(err));
+      setError(readableDownloadError(err));
     }
   }
 

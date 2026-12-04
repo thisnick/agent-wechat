@@ -416,14 +416,14 @@ response MessageDownload.items[].fallbackReason | string, required, nullable, va
 response MessageDownload.items[].jobId | string, required, nullable | Active or finished media transfer job ID when a transfer was started.
 response MessageDownload.items[].kind | string, required, values text|image|video|file|voice|sticker | Logical message kind.
 response MessageDownload.items[].messageId | string, required | Opaque local message ID.
-response MessageDownload.items[].reason | string, required, nullable | Machine-readable reason when skipped or failed, or null otherwise.
+response MessageDownload.items[].reason | string, required, nullable, values media_expired|media_not_cached|media_disconnected|unsupported_media|media_unavailable|media_transfer_failed|media_integrity_failed|media_cancelled | Machine-readable reason when skipped or failed, or null otherwise.
 response MessageDownload.items[].requestedVariant | string, required, values text|original|standard|normal|thumbnail|encoded | Variant requested under the chosen quality policy.
 response MessageDownload.items[].resolvedVariant | string, required, nullable, values text|original|standard|normal|thumbnail|encoded | Variant actually selected or used, or null when no downloadable copy exists.
 response MessageDownload.items[].sizeKnown | boolean, required | True when `estimatedBytes` is known; false when the size is unknown until retrieved.
 response MessageDownload.items[].state | string, required, values ready|needs_fetch|queued|downloading|fallback_ready|skipped|failed|cancelled | Current state of this item.
 response MessageDownload.packaging | string, required, values single_file|zip | Output packaging (`single_file` or `zip`).
 response MessageDownload.quality | string, required, values original|standard | Requested quality policy.
-response MessageDownload.reason | string, required, nullable | Machine-readable error code when `state` is `failed`, or null otherwise.
+response MessageDownload.reason | string, required, nullable, values no_downloadable_items|download_finalize_failed | Machine-readable error code when `state` is `failed`, or null otherwise.
 response MessageDownload.state | string, required, values preparing|ready|failed|cancelled | Current bundle lifecycle state.
 response MessageDownload.suggestedFilename | string, required | Suggested filename for saving the downloaded response.
 response MessageDownload.summary | object, required | Aggregate item and byte summary.
@@ -451,7 +451,7 @@ response MessageDownloadPreview.items[].fallbackReason | string, required, nulla
 response MessageDownloadPreview.items[].jobId | string, required, nullable | Active or finished media transfer job ID when a transfer was started.
 response MessageDownloadPreview.items[].kind | string, required, values text|image|video|file|voice|sticker | Logical message kind.
 response MessageDownloadPreview.items[].messageId | string, required | Opaque local message ID.
-response MessageDownloadPreview.items[].reason | string, required, nullable | Machine-readable reason when skipped or failed, or null otherwise.
+response MessageDownloadPreview.items[].reason | string, required, nullable, values media_expired|media_not_cached|media_disconnected|unsupported_media|media_unavailable|media_transfer_failed|media_integrity_failed|media_cancelled | Machine-readable reason when skipped or failed, or null otherwise.
 response MessageDownloadPreview.items[].requestedVariant | string, required, values text|original|standard|normal|thumbnail|encoded | Variant requested under the chosen quality policy.
 response MessageDownloadPreview.items[].resolvedVariant | string, required, nullable, values text|original|standard|normal|thumbnail|encoded | Variant actually selected or used, or null when no downloadable copy exists.
 response MessageDownloadPreview.items[].sizeKnown | boolean, required | True when `estimatedBytes` is known; false when the size is unknown until retrieved.

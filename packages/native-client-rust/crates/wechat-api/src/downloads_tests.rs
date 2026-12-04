@@ -219,16 +219,17 @@ async fn download_routes_stream_single_file_zip_and_cleanup() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(err["error"]["code"], "invalid_download_request");
 
-    let (status, missing_acct) = send_json(
-        app.clone(),
-        "POST",
-        "/v1/accounts/missing/downloads/preview",
-        Some(OWNER),
-        Some(json!({ "messageIds": [text1] })),
-    )
-    .await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-    assert_eq!(missing_acct["error"]["code"], "account_not_found");
+    for (method, uri) in [
+        ("POST", "/v1/accounts/missing/downloads/preview"),
+        ("GET", "/v1/accounts/missing/downloads/dl_1"),
+        ("DELETE", "/v1/accounts/missing/downloads/dl_1"),
+        ("GET", "/v1/accounts/missing/downloads/dl_1/content"),
+    ] {
+        let body = (method == "POST").then(|| json!({ "messageIds": [text1] }));
+        let (status, missing_acct) = send_json(app.clone(), method, uri, Some(OWNER), body).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{method} {uri}");
+        assert_eq!(missing_acct["error"]["code"], "account_not_found");
+    }
 
     let (status, _) = send_json(
         app.clone(),

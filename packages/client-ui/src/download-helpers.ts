@@ -1,7 +1,10 @@
 import {
+  NativeApiError,
   isDownloadableMessage,
+  type DownloadBundleReason,
   type DownloadFallbackReason,
   type DownloadItemKind,
+  type DownloadItemReason,
   type DownloadItemState,
   type DownloadOriginalUpgrade,
   type DownloadVariant,
@@ -12,6 +15,7 @@ import {
 } from "@agent-wechat/shared";
 import { canForwardMessage } from "./forward-helpers.ts";
 import { t } from "./i18n.ts";
+import { readableError } from "./session.ts";
 
 export const MAX_SELECTED_MESSAGES = 100;
 
@@ -168,8 +172,8 @@ export function formatFallbackReason(reason: DownloadFallbackReason): string {
   }
 }
 
-/** Localized explanation of a skip or failure reason code. */
-export function formatDownloadSkipReason(reason: string | null): string {
+/** Localized explanation of a typed item skip or failure reason. */
+export function formatDownloadSkipReason(reason: DownloadItemReason | null): string {
   switch (reason) {
     case "media_expired":
       return t("download.reasonExpired");
@@ -177,11 +181,58 @@ export function formatDownloadSkipReason(reason: string | null): string {
       return t("download.reasonNotCached");
     case "media_disconnected":
       return t("download.reasonDisconnected");
-    case "unsupported_download_message_type":
+    case "unsupported_media":
       return t("download.reasonUnsupported");
-    default:
+    case "media_transfer_failed":
+      return t("download.reasonTransferFailed");
+    case "media_integrity_failed":
+      return t("download.reasonIntegrityFailed");
+    case "media_cancelled":
+      return t("download.reasonCancelled");
+    case "media_unavailable":
+    case null:
       return t("download.reasonUnavailable");
   }
+}
+
+/** Localized explanation of a bundle-level failure reason. */
+export function formatDownloadBundleReason(reason: DownloadBundleReason | null): string {
+  switch (reason) {
+    case "no_downloadable_items":
+      return t("download.nothingDownloadable");
+    case "download_finalize_failed":
+    case null:
+      return t("download.failed");
+  }
+}
+
+/** Maps daemon download API errors to localized download-specific messages. */
+export function readableDownloadError(error: unknown): string {
+  if (error instanceof NativeApiError) {
+    const mapped: Record<string, string> = {
+      message_recalled: t("download.errorRecalled"),
+      invalid_download_request: t("download.errorInvalidRequest"),
+      download_source_thread_mismatch: t("download.errorSourceMismatch"),
+      unsupported_download_message_type: t("download.errorUnsupportedType"),
+      download_not_found: t("download.errorNotFound"),
+      download_not_ready: t("download.errorNotReady"),
+      media_disconnected: t("download.errorDisconnected"),
+      media_integrity_failed: t("download.errorIntegrityFailed"),
+      message_not_found: t("download.errorMessageNotFound"),
+      forbidden: t("download.errorMediaScope"),
+    };
+    const match = mapped[error.code];
+    if (match) return match;
+  }
+  return readableError(error);
+}
+
+/** Localized error for saving a ready download bundle on web or desktop. */
+export function readableSaveError(error: unknown): string {
+  if (error instanceof NativeApiError) {
+    return readableDownloadError(error);
+  }
+  return t("download.saveFailed");
 }
 
 function defaultPause(ms: number, signal?: AbortSignal): Promise<void> {

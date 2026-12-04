@@ -6,7 +6,7 @@ use super::{
     },
     finalize::{aggregate_progress, finalize_ready_bundle},
     plan::{summarize_items, DownloadPlan, PlannedMessage},
-    registry::{current_logout_epoch, lock_registry, RuntimeItem},
+    registry::{current_download_fence, lock_registry, DownloadFence, RuntimeItem},
     types::*,
 };
 use crate::{Core, MediaTransferRequest, MediaVariant};
@@ -21,6 +21,12 @@ use std::{
 const MAX_CONCURRENT_TRANSFERS: usize = 3;
 const POLL_INTERVAL: Duration = Duration::from_millis(120);
 
+enum StartOutcome {
+    Started,
+    QueueFull,
+    Failed,
+}
+
 /// Spawns the background retrieval task for a bundle with uncached media items.
 pub(crate) fn spawn_bundle_worker(
     core: Arc<Core>,
@@ -28,30 +34,21 @@ pub(crate) fn spawn_bundle_worker(
     bundle_id: String,
     plan: DownloadPlan,
     mut runtime: Vec<RuntimeItem>,
-    logout_epoch: Option<Vec<u8>>,
+    fence: DownloadFence,
     cancel: Arc<AtomicBool>,
 ) {
     tokio::spawn(async move {
-        run_bundle_worker(
-            core,
-            account,
-            bundle_id,
-            plan,
-            &mut runtime,
-            logout_epoch,
-            cancel,
-        )
-        .await;
+        run_bundle_worker(core, account, bundle_id, plan, &mut runtime, fence, cancel).await;
     });
 }
 
-async fn check_worker_status(core: &Arc<Core>, account: &str) -> (Option<Option<Vec<u8>>>, bool) {
+async fn check_worker_status(core: &Arc<Core>, account: &str) -> (Option<DownloadFence>, bool) {
     let core_c = core.clone();
     let acc_c = account.to_owned();
     tokio::task::spawn_blocking(move || {
-        let epoch = current_logout_epoch(&core_c, &acc_c).ok();
+        let fence = current_download_fence(&core_c, &acc_c).ok();
         let suspended = core_c.media_network_suspended(&acc_c).unwrap_or(false);
-        (epoch, suspended)
+        (fence, suspended)
     })
     .await
     .unwrap_or((None, true))
@@ -63,30 +60,31 @@ async fn run_bundle_worker(
     bundle_id: String,
     plan: DownloadPlan,
     runtime: &mut [RuntimeItem],
-    logout_epoch: Option<Vec<u8>>,
+    fence: DownloadFence,
     cancel: Arc<AtomicBool>,
 ) {
-    let mut started_jobs: Vec<String> = Vec::new();
+    let mut owned_jobs: Vec<String> = Vec::new();
     loop {
-        let (live_epoch, network_suspended) = check_worker_status(&core, &account).await;
+        let (live_fence, network_suspended) = check_worker_status(&core, &account).await;
         if cancel.load(Ordering::Acquire)
             || core.stopping.load(Ordering::Acquire)
-            || live_epoch != Some(logout_epoch.clone())
+            || live_fence.as_ref() != Some(&fence)
         {
-            cancel_started_jobs(&core, &account, &started_jobs).await;
+            cancel_owned_jobs(&core, &account, &owned_jobs).await;
             mark_bundle_cancelled(&core, &account, &bundle_id, runtime);
             return;
         }
 
         if network_suspended {
-            cancel_started_jobs(&core, &account, &started_jobs).await;
-            started_jobs.clear();
+            cancel_owned_jobs(&core, &account, &owned_jobs).await;
+            owned_jobs.clear();
             settle_disconnected_items(&core, &account, &plan, runtime).await;
-            sync_bundle_progress(&core, &account, &bundle_id, runtime, &started_jobs);
+            sync_bundle_progress(&core, &account, &bundle_id, runtime, &owned_jobs);
             break;
         }
 
         let mut active_count = runtime.iter().filter(|r| r.active_job.is_some()).count();
+        let mut queue_full = false;
         for (msg, rt) in plan.messages.iter().zip(runtime.iter_mut()) {
             if active_count >= MAX_CONCURRENT_TRANSFERS {
                 break;
@@ -94,30 +92,35 @@ async fn run_bundle_worker(
             if rt.settled || rt.active_job.is_some() {
                 continue;
             }
-            if start_item_candidate(&core, &account, msg, rt, &mut started_jobs).await {
-                active_count += 1;
+            match start_item_candidate(&core, &account, msg, rt, &mut owned_jobs).await {
+                StartOutcome::Started => active_count += 1,
+                StartOutcome::QueueFull => {
+                    queue_full = true;
+                    break;
+                }
+                StartOutcome::Failed => {}
             }
         }
 
         let any_running = poll_active_jobs(&core, &account, &plan, runtime).await;
-        sync_bundle_progress(&core, &account, &bundle_id, runtime, &started_jobs);
+        sync_bundle_progress(&core, &account, &bundle_id, runtime, &owned_jobs);
 
         if runtime.iter().all(|r| r.settled) {
             break;
         }
-        if any_running || runtime.iter().any(|r| r.active_job.is_some()) {
+        if any_running || queue_full || runtime.iter().any(|r| r.active_job.is_some()) {
             tokio::time::sleep(POLL_INTERVAL).await;
         } else {
             tokio::task::yield_now().await;
         }
     }
 
-    let (live_epoch, _) = check_worker_status(&core, &account).await;
+    let (live_fence, _) = check_worker_status(&core, &account).await;
     if cancel.load(Ordering::Acquire)
         || core.stopping.load(Ordering::Acquire)
-        || live_epoch != Some(logout_epoch)
+        || live_fence.as_ref() != Some(&fence)
     {
-        cancel_started_jobs(&core, &account, &started_jobs).await;
+        cancel_owned_jobs(&core, &account, &owned_jobs).await;
         mark_bundle_cancelled(&core, &account, &bundle_id, runtime);
         return;
     }
@@ -140,7 +143,15 @@ async fn poll_active_jobs(
         let acc_c = account.to_owned();
         let job_res = tokio::task::spawn_blocking(move || core_c.media_job(&acc_c, &job_id)).await;
         let Ok(Ok(job)) = job_res else {
-            advance_or_fail_item(core, account, msg, rt, "media_transfer_failed", false).await;
+            advance_or_fail_item(
+                core,
+                account,
+                msg,
+                rt,
+                DownloadItemReason::MediaTransferFailed,
+                false,
+            )
+            .await;
             continue;
         };
         rt.item.completed_bytes = job.completed_bytes;
@@ -162,8 +173,9 @@ async fn poll_active_jobs(
             }
             other => {
                 let expired = is_terminal_unavailable_state(other);
-                let reason = job.reason.unwrap_or_else(|| format!("media_{other}"));
-                advance_or_fail_item(core, account, msg, rt, &reason, expired).await;
+                let reason =
+                    DownloadItemReason::from_media_state_and_reason(other, job.reason.as_deref());
+                advance_or_fail_item(core, account, msg, rt, reason, expired).await;
             }
         }
     }
@@ -222,7 +234,7 @@ async fn settle_disconnected_items(
             rt.item.state = DownloadItemState::Skipped;
             rt.item.resolved_variant = None;
             rt.item.archive_path = None;
-            rt.item.reason = Some("media_disconnected".into());
+            rt.item.reason = Some(DownloadItemReason::MediaDisconnected);
             rt.settled = true;
         }
     }
@@ -269,7 +281,7 @@ async fn finalize_in_blocking_pool(
         }
         _ => {
             rec.public.state = DownloadBundleState::Failed;
-            rec.public.reason = Some("download_finalize_failed".into());
+            rec.public.reason = Some(DownloadBundleReason::DownloadFinalizeFailed);
             rec.public.updated_at = chrono::Utc::now().to_rfc3339();
         }
     }
@@ -280,13 +292,26 @@ async fn start_item_candidate(
     account: &str,
     msg: &PlannedMessage,
     rt: &mut RuntimeItem,
-    started_jobs: &mut Vec<String>,
-) -> bool {
+    owned_jobs: &mut Vec<String>,
+) -> StartOutcome {
     let Some(cand) = msg.candidates.get(rt.candidate_idx).cloned() else {
         rt.item.state = DownloadItemState::Skipped;
         rt.item.archive_path = None;
+        rt.item.reason = Some(DownloadItemReason::MediaUnavailable);
         rt.settled = true;
-        return false;
+        return StartOutcome::Failed;
+    };
+    let Ok(guard) = core.lock_account(account).await else {
+        advance_or_fail_item(
+            core,
+            account,
+            msg,
+            rt,
+            DownloadItemReason::MediaTransferFailed,
+            false,
+        )
+        .await;
+        return StartOutcome::Failed;
     };
     let asset_id = cand.asset.id.clone();
     let quality = download_variant_to_media(cand.variant).unwrap_or(MediaVariant::Best);
@@ -294,7 +319,8 @@ async fn start_item_candidate(
     let core_c = core.clone();
     let acc_c = account.to_owned();
     let start_res = tokio::task::spawn_blocking(move || {
-        let job = core_c.start_media_transfer(
+        let _guard = guard;
+        let (job, created) = core_c.start_media_transfer_owned(
             &acc_c,
             MediaTransferRequest {
                 message_id: msg_id,
@@ -303,18 +329,22 @@ async fn start_item_candidate(
             },
         )?;
         if matches!(job.state.as_str(), "failed" | "cancelled") && job.retryable {
-            core_c.retry_media_job(&acc_c, &job.id)
+            core_c.retry_media_job(&acc_c, &job.id).map(|j| (j, true))
         } else {
-            Ok(job)
+            Ok((job, created))
         }
     })
     .await;
 
     match start_res {
-        Ok(Ok(job)) => {
-            if matches!(job.state.as_str(), "queued" | "running") && !started_jobs.contains(&job.id)
+        Ok(Ok((job, owned))) => {
+            // Only record jobs this bundle created or retried so cancel/evict never aborts
+            // a shared in-flight transfer started by a forward, auto-download, or API caller.
+            if owned
+                && matches!(job.state.as_str(), "queued" | "running")
+                && !owned_jobs.contains(&job.id)
             {
-                started_jobs.push(job.id.clone());
+                owned_jobs.push(job.id.clone());
             }
             rt.item.job_id = Some(job.id.clone());
             rt.item.asset_id = Some(cand.asset.id.clone());
@@ -323,12 +353,27 @@ async fn start_item_candidate(
             rt.use_preview = cand.use_preview;
             rt.active_job = Some(job.id);
             rt.item.state = DownloadItemState::Downloading;
-            true
+            StartOutcome::Started
+        }
+        Ok(Err(err))
+            if err
+                .downcast_ref::<wechat_store::MediaQueueFullError>()
+                .is_some() =>
+        {
+            rt.item.state = DownloadItemState::Queued;
+            StartOutcome::QueueFull
         }
         _ => {
-            advance_or_fail_item(core, account, msg, rt, "media_transfer_start_failed", false)
-                .await;
-            false
+            advance_or_fail_item(
+                core,
+                account,
+                msg,
+                rt,
+                DownloadItemReason::MediaTransferFailed,
+                false,
+            )
+            .await;
+            StartOutcome::Failed
         }
     }
 }
@@ -341,7 +386,15 @@ async fn finish_downloaded_item(
 ) {
     rt.active_job = None;
     let Some(asset_id) = rt.item.asset_id.clone() else {
-        advance_or_fail_item(core, account, msg, rt, "media_asset_not_found", false).await;
+        advance_or_fail_item(
+            core,
+            account,
+            msg,
+            rt,
+            DownloadItemReason::MediaUnavailable,
+            false,
+        )
+        .await;
         return;
     };
     let core_c = core.clone();
@@ -349,13 +402,22 @@ async fn finish_downloaded_item(
     let asset_res =
         tokio::task::spawn_blocking(move || core_c.media_asset(&acc_c, &asset_id)).await;
     let Ok(Ok(asset)) = asset_res else {
-        advance_or_fail_item(core, account, msg, rt, "media_asset_not_found", false).await;
+        advance_or_fail_item(
+            core,
+            account,
+            msg,
+            rt,
+            DownloadItemReason::MediaUnavailable,
+            false,
+        )
+        .await;
         return;
     };
     if asset.state != "available" {
         let expired = is_terminal_unavailable_state(&asset.state);
-        let reason = asset.reason.unwrap_or_else(|| "media_not_available".into());
-        advance_or_fail_item(core, account, msg, rt, &reason, expired).await;
+        let reason =
+            DownloadItemReason::from_media_state_and_reason(&asset.state, asset.reason.as_deref());
+        advance_or_fail_item(core, account, msg, rt, reason, expired).await;
         return;
     }
     let use_preview = should_use_wxgf_preview(&asset);
@@ -378,11 +440,11 @@ async fn advance_or_fail_item(
     account: &str,
     msg: &PlannedMessage,
     rt: &mut RuntimeItem,
-    failure_reason: &str,
+    failure_reason: DownloadItemReason,
     was_expired: bool,
 ) {
     rt.active_job = None;
-    let mut last_reason = failure_reason.to_owned();
+    let mut last_reason = failure_reason;
     let mut last_expired = was_expired;
     let mut prev_variant = msg.candidates.get(rt.candidate_idx).map(|c| c.variant);
     let mut next_idx = rt.candidate_idx + 1;
@@ -402,9 +464,10 @@ async fn advance_or_fail_item(
         if let Ok(Ok(asset)) = refreshed {
             if is_terminal_unavailable_state(&asset.state) {
                 last_expired = true;
-                last_reason = asset
-                    .reason
-                    .unwrap_or_else(|| format!("media_{}", asset.state));
+                last_reason = DownloadItemReason::from_media_state_and_reason(
+                    &asset.state,
+                    asset.reason.as_deref(),
+                );
                 prev_variant = Some(next_cand.variant);
                 next_idx += 1;
                 continue;
@@ -460,7 +523,7 @@ fn sync_bundle_progress(
     account: &str,
     bundle_id: &str,
     runtime: &[RuntimeItem],
-    started_jobs: &[String],
+    owned_jobs: &[String],
 ) {
     let Ok(mut reg) = lock_registry(core) else {
         return;
@@ -475,10 +538,10 @@ fn sync_bundle_progress(
     rec.public.completed_bytes = completed_bytes;
     rec.public.total_bytes = total_bytes;
     rec.public.updated_at = chrono::Utc::now().to_rfc3339();
-    rec.started_jobs = started_jobs.to_vec();
+    rec.owned_jobs = owned_jobs.to_vec();
 }
 
-async fn cancel_started_jobs(core: &Arc<Core>, account: &str, job_ids: &[String]) {
+async fn cancel_owned_jobs(core: &Arc<Core>, account: &str, job_ids: &[String]) {
     for job_id in job_ids {
         let core_c = core.clone();
         let acc_c = account.to_owned();

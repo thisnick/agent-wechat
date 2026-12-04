@@ -4,7 +4,7 @@ use anyhow::{bail, Result};
 use sha2::{Digest, Sha256};
 use std::{
     io::Read,
-    sync::{Arc, Mutex},
+    sync::{Arc, Condvar, Mutex},
     time::Duration,
 };
 use wechat_protocol::{
@@ -41,6 +41,7 @@ struct MockDownloadUpstream {
     original_bytes: Vec<u8>,
     standard_bytes: Vec<u8>,
     requested_qualities: Mutex<Vec<MediaQuality>>,
+    gate: Option<Arc<(Mutex<bool>, Condvar)>>,
 }
 
 struct MockCdn(Arc<MockDownloadUpstream>);
@@ -70,6 +71,13 @@ impl MediaTransport for MockCdn {
             .lock()
             .unwrap()
             .push(descriptor.quality);
+        if let Some(gate) = &self.0.gate {
+            let (lock, cvar) = &**gate;
+            let mut open = lock.lock().unwrap();
+            while !*open {
+                open = cvar.wait(open).unwrap();
+            }
+        }
         if descriptor.quality == MediaQuality::Original && self.0.fail_original {
             bail!("cdn_404_original_unavailable");
         }
@@ -123,6 +131,19 @@ fn test_core(
     Vec<u8>,
     Vec<u8>,
 ) {
+    test_core_with_gate(fail_original, None)
+}
+
+fn test_core_with_gate(
+    fail_original: bool,
+    gate: Option<Arc<(Mutex<bool>, Condvar)>>,
+) -> (
+    tempfile::TempDir,
+    Arc<Core>,
+    Arc<MockDownloadUpstream>,
+    Vec<u8>,
+    Vec<u8>,
+) {
     let tmp = tempfile::tempdir().unwrap();
     let store = Arc::new(Store::open(&tmp.path().join("data")).unwrap());
     let orig = png_bytes([220, 40, 40]);
@@ -132,6 +153,7 @@ fn test_core(
         original_bytes: orig.clone(),
         standard_bytes: std_img.clone(),
         requested_qualities: Mutex::new(Vec::new()),
+        gate,
     });
     let core = Core::with_upstream(store.clone(), None, Arc::new(upstream.clone())).unwrap();
     core.create_account("one").unwrap();
@@ -562,5 +584,141 @@ async fn disconnected_account_skips_uncached_media_without_hanging() {
         .find(|i| i.message_id == img_id)
         .unwrap();
     assert_eq!(skipped.state, DownloadItemState::Skipped);
-    assert_eq!(skipped.reason.as_deref(), Some("media_disconnected"));
+    assert_eq!(skipped.reason, Some(DownloadItemReason::MediaDisconnected));
+}
+
+#[tokio::test]
+async fn pre_existing_shared_job_survives_bundle_cancel() {
+    let gate = Arc::new((Mutex::new(false), Condvar::new()));
+    let (_tmp, core, _up, orig_bytes, std_bytes) = test_core_with_gate(false, Some(gate.clone()));
+    let img_id = seed_image_message(&core, "peer_e", orig_bytes.len(), std_bytes.len(), "95001");
+
+    // Pre-existing transfer owned by another consumer (e.g. forward / auto-download / API).
+    let shared_job = core
+        .start_media_transfer(
+            "one",
+            crate::MediaTransferRequest {
+                message_id: img_id.clone(),
+                asset_id: None,
+                quality: crate::MediaVariant::Original,
+            },
+        )
+        .unwrap();
+
+    let bundle = core
+        .create_message_download_with_scope(
+            "one",
+            MessageDownloadRequest {
+                message_ids: vec![img_id],
+                source_thread_id: Some("peer_e".into()),
+                quality: Some(DownloadQuality::Original),
+                cached_only: None,
+            },
+            true,
+        )
+        .await
+        .unwrap();
+
+    // Wait until the bundle worker observes and attaches to the shared job.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let state = core
+            .message_download_with_scope("one", &bundle.id, true)
+            .unwrap();
+        if state.items[0].job_id.as_deref() == Some(shared_job.id.as_str()) {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    // Cancelling the download bundle must NOT cancel the shared job.
+    let cancelled = core
+        .cancel_message_download_with_scope("one", &bundle.id, true)
+        .unwrap();
+    assert_eq!(cancelled.state, DownloadBundleState::Cancelled);
+    tokio::time::sleep(Duration::from_millis(160)).await;
+    let job_after = core.media_job("one", &shared_job.id).unwrap();
+    assert!(
+        !job_after.cancel_requested && job_after.state != "cancelled",
+        "shared job should survive bundle cancel: {job_after:?}"
+    );
+
+    // Release gate and confirm the shared job completes cleanly.
+    {
+        let (lock, cvar) = &*gate;
+        *lock.lock().unwrap() = true;
+        cvar.notify_all();
+    }
+    let finish_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let done = core.media_job("one", &shared_job.id).unwrap();
+        if done.state == "available" {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < finish_deadline,
+            "shared job did not complete: {done:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test]
+async fn queue_full_keeps_item_queued_and_recovers_original_when_slot_opens() {
+    let (_tmp, core, _up, orig_bytes, std_bytes) = test_core(false);
+    let img_id = seed_image_message(&core, "peer_f", orig_bytes.len(), std_bytes.len(), "96001");
+
+    // Fill the account's 100-job queue with unrelated queued jobs.
+    let dummy_hash = "0".repeat(64);
+    for i in 0..100 {
+        let id = format!("dummy_job_{i}");
+        let key = format!("download:dummy_asset_{i}");
+        let _ = core
+            .store
+            .create_media_job(
+                "one",
+                &id,
+                &key,
+                &dummy_hash,
+                "download",
+                &serde_json::json!({"assetId": format!("dummy_asset_{i}"), "completedBytes": 0}),
+                b"",
+            )
+            .unwrap();
+    }
+
+    let bundle = core
+        .create_message_download_with_scope(
+            "one",
+            MessageDownloadRequest {
+                message_ids: vec![img_id],
+                source_thread_id: Some("peer_f".into()),
+                quality: Some(DownloadQuality::Original),
+                cached_only: None,
+            },
+            true,
+        )
+        .await
+        .unwrap();
+
+    // Wait across multiple worker poll ticks and assert the item stays Queued (no premature fallback).
+    tokio::time::sleep(Duration::from_millis(320)).await;
+    let mid = core
+        .message_download_with_scope("one", &bundle.id, true)
+        .unwrap();
+    assert_eq!(mid.state, DownloadBundleState::Preparing);
+    assert_eq!(mid.items[0].state, DownloadItemState::Queued);
+    assert_eq!(mid.items[0].fallback_reason, None);
+
+    // Free a queue slot; the bundle should immediately acquire the original copy.
+    core.store.cancel_media_job("one", "dummy_job_0").unwrap();
+    let ready = wait_ready(&core, &bundle.id).await;
+    assert_eq!(ready.state, DownloadBundleState::Ready);
+    assert_eq!(ready.items[0].state, DownloadItemState::Ready);
+    assert_eq!(
+        ready.items[0].resolved_variant,
+        Some(DownloadVariant::Original)
+    );
+    assert_eq!(ready.items[0].fallback_reason, None);
 }

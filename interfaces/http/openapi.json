@@ -1308,6 +1308,21 @@
           }
         ]
       },
+      "DownloadBundleReason": {
+        "description": "Machine-readable error code explaining why a download bundle ended in `failed`.",
+        "oneOf": [
+          {
+            "const": "no_downloadable_items",
+            "description": "None of the selected messages had a downloadable copy.",
+            "type": "string"
+          },
+          {
+            "const": "download_finalize_failed",
+            "description": "Finalizing or verifying the ready bundle failed.",
+            "type": "string"
+          }
+        ]
+      },
       "DownloadBundleState": {
         "description": "Lifecycle state of an ephemeral download bundle.",
         "oneOf": [
@@ -1394,6 +1409,51 @@
           {
             "const": "sticker",
             "description": "Sticker attachment.",
+            "type": "string"
+          }
+        ]
+      },
+      "DownloadItemReason": {
+        "description": "Machine-readable reason explaining why a download item was skipped or failed.",
+        "oneOf": [
+          {
+            "const": "media_expired",
+            "description": "Media is expired on WeChat.",
+            "type": "string"
+          },
+          {
+            "const": "media_not_cached",
+            "description": "`cachedOnly` prevented fetching uncached media.",
+            "type": "string"
+          },
+          {
+            "const": "media_disconnected",
+            "description": "Account is disconnected or network transfers are suspended.",
+            "type": "string"
+          },
+          {
+            "const": "unsupported_media",
+            "description": "Media attachment kind or encoding is not supported for download.",
+            "type": "string"
+          },
+          {
+            "const": "media_unavailable",
+            "description": "Media bytes or metadata are currently unavailable.",
+            "type": "string"
+          },
+          {
+            "const": "media_transfer_failed",
+            "description": "Starting or completing the media transfer failed.",
+            "type": "string"
+          },
+          {
+            "const": "media_integrity_failed",
+            "description": "Cached bytes failed integrity verification or could not be opened.",
+            "type": "string"
+          },
+          {
+            "const": "media_cancelled",
+            "description": "Media transfer was cancelled before finishing.",
             "type": "string"
           }
         ]
@@ -2373,11 +2433,15 @@
             "description": "Requested quality policy."
           },
           "reason": {
-            "description": "Machine-readable error code when `state` is `failed`, or null otherwise.",
-            "type": [
-              "string",
-              "null"
-            ]
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DownloadBundleReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Machine-readable error code when `state` is `failed`, or null otherwise."
           },
           "state": {
             "$ref": "#/components/schemas/DownloadBundleState",
@@ -2493,11 +2557,15 @@
             "type": "string"
           },
           "reason": {
-            "description": "Machine-readable reason when skipped or failed, or null otherwise.",
-            "type": [
-              "string",
-              "null"
-            ]
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DownloadItemReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Machine-readable reason when skipped or failed, or null otherwise."
           },
           "requestedVariant": {
             "$ref": "#/components/schemas/DownloadVariant",

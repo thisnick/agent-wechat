@@ -1,13 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { WECHAT_MESSAGE_TYPE } from "@agent-wechat/shared";
+import { NativeApiError, WECHAT_MESSAGE_TYPE } from "@agent-wechat/shared";
 import {
   canSelectMessage,
   formatBytes,
+  formatDownloadBundleReason,
   formatDownloadKind,
   formatDownloadSizeEstimate,
+  formatDownloadSkipReason,
   formatFallbackReason,
   formatOriginalUpgradeNote,
+  readableDownloadError,
+  readableSaveError,
   waitDownloadBundle,
 } from "../src/download-helpers.ts";
 
@@ -124,6 +128,31 @@ test("formatBytes and formatDownloadSizeEstimate explicitly show Unknown sizes",
   assert.equal(
     formatFallbackReason("standard_unavailable"),
     "Standard copy unavailable",
+  );
+  assert.equal(formatDownloadSkipReason("unsupported_media"), "Unsupported message");
+  assert.equal(
+    formatDownloadSkipReason("media_integrity_failed"),
+    "File verification failed",
+  );
+  assert.equal(
+    formatDownloadBundleReason("no_downloadable_items"),
+    "None of the selected messages can be downloaded.",
+  );
+  assert.equal(
+    readableDownloadError(new NativeApiError(409, "message_recalled", false)),
+    "One or more selected messages were recalled and cannot be downloaded.",
+  );
+  assert.equal(
+    readableDownloadError(new NativeApiError(403, "forbidden", false)),
+    "Your access key does not allow downloading media attachments.",
+  );
+  assert.equal(
+    readableSaveError("desktop io error"),
+    "Could not save the download to disk.",
+  );
+  assert.equal(
+    readableSaveError(new Error("raw internal error")),
+    "Could not save the download to disk.",
   );
 });
 

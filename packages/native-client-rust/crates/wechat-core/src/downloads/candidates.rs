@@ -277,7 +277,11 @@ pub(crate) fn select_viable_candidates(
     chain: Vec<AssetCandidate>,
     cached_only: bool,
     network_suspended: bool,
-) -> (Vec<AssetCandidate>, DownloadItemState, Option<String>) {
+) -> (
+    Vec<AssetCandidate>,
+    DownloadItemState,
+    Option<DownloadItemReason>,
+) {
     let local_only = cached_only || network_suspended;
     if local_only {
         let had_retrievable_original = requested == DownloadVariant::Original
@@ -301,11 +305,11 @@ pub(crate) fn select_viable_candidates(
             return (vec![chosen], state, None);
         }
         let skip_reason = if !had_retrievable_any {
-            terminal_reason.unwrap_or_else(|| "media_unavailable".into())
+            terminal_reason.unwrap_or(DownloadItemReason::MediaUnavailable)
         } else if network_suspended && !cached_only {
-            "media_disconnected".into()
+            DownloadItemReason::MediaDisconnected
         } else {
-            "media_not_cached".into()
+            DownloadItemReason::MediaNotCached
         };
         return (Vec::new(), DownloadItemState::Skipped, Some(skip_reason));
     }
@@ -331,22 +335,21 @@ pub(crate) fn select_viable_candidates(
         (
             Vec::new(),
             DownloadItemState::Skipped,
-            Some(first_reason.unwrap_or_else(|| "media_unavailable".into())),
+            Some(first_reason.unwrap_or(DownloadItemReason::MediaUnavailable)),
         )
     }
 }
 
-fn first_terminal_reason(chain: &[AssetCandidate]) -> Option<String> {
+fn first_terminal_reason(chain: &[AssetCandidate]) -> Option<DownloadItemReason> {
     chain.first().and_then(|c| {
-        c.asset.reason.clone().or_else(|| {
-            if c.asset.state == "expired" {
-                Some("media_expired".into())
-            } else if c.asset.state == "unsupported" {
-                Some("unsupported_media".into())
-            } else {
-                None
-            }
-        })
+        if c.asset.reason.is_some() || is_terminal_unavailable_state(&c.asset.state) {
+            Some(DownloadItemReason::from_media_state_and_reason(
+                &c.asset.state,
+                c.asset.reason.as_deref(),
+            ))
+        } else {
+            None
+        }
     })
 }
 

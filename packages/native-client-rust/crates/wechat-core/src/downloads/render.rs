@@ -32,7 +32,7 @@ struct ManifestItem<'a> {
     state: DownloadItemState,
     byte_length: Option<u64>,
     sha256: Option<&'a str>,
-    reason: Option<&'a str>,
+    reason: Option<DownloadItemReason>,
 }
 
 pub(crate) fn render_text_message(view: &NormalizedMessageView) -> String {
@@ -151,7 +151,7 @@ pub(crate) fn render_messages_txt(
                     }
                 }
                 _ => {
-                    let reason = item.reason.as_deref().unwrap_or("unavailable");
+                    let reason = item.reason.map_or("unavailable", |r| r.as_str());
                     out.push_str(&format!("[{label} -> skipped ({reason})]\n"));
                 }
             }
@@ -190,7 +190,7 @@ pub(crate) fn render_manifest_json(
                 state: item.state,
                 byte_length: item.actual_bytes,
                 sha256: sha.as_deref(),
-                reason: item.reason.as_deref(),
+                reason: item.reason,
             })
             .collect(),
     };

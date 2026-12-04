@@ -19,13 +19,20 @@ pub(crate) struct DownloadRegistry {
     bundles: BTreeMap<(String, String), BundleRecord>,
 }
 
+/// Session fence invalidating ephemeral bundles on logout or credential generation change.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct DownloadFence {
+    pub logout_epoch: Option<Vec<u8>>,
+    pub authorization: Option<[u8; 32]>,
+}
+
 pub(crate) struct BundleRecord {
     pub plan: DownloadPlan,
-    pub logout_epoch: Option<Vec<u8>>,
+    pub fence: DownloadFence,
     pub public: MessageDownload,
     pub finalized: Option<FinalizedBundle>,
     pub cancel: Arc<AtomicBool>,
-    pub started_jobs: Vec<String>,
+    pub owned_jobs: Vec<String>,
     pub last_touched: Instant,
 }
 
@@ -153,11 +160,23 @@ pub(crate) fn lock_registry(
         .map_err(|_| DownloadError::Internal("download_registry_unavailable".into()))
 }
 
-pub(crate) fn current_logout_epoch(
+pub(crate) fn current_download_fence(
     core: &Core,
     account: &str,
-) -> std::result::Result<Option<Vec<u8>>, DownloadError> {
+) -> std::result::Result<DownloadFence, DownloadError> {
     core.store
+        .account(account)
+        .map_err(|_| DownloadError::AccountNotFound)?;
+    let logout_epoch = core
+        .store
         .runtime(account, "logout-epoch")
-        .map_err(|e| DownloadError::Internal(e.to_string()))
+        .map_err(|e| DownloadError::Internal(e.to_string()))?;
+    let authorization = core
+        .account_state(account)
+        .ok()
+        .and_then(|state| crate::authorization(&state).ok());
+    Ok(DownloadFence {
+        logout_epoch,
+        authorization,
+    })
 }

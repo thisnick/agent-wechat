@@ -69,6 +69,18 @@ use std::{
 
 pub struct Lease(Vec<File>);
 
+/// Returned when an account already has 100 queued or running media jobs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MediaQueueFullError;
+
+impl std::fmt::Display for MediaQueueFullError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("media_queue_full")
+    }
+}
+
+impl std::error::Error for MediaQueueFullError {}
+
 /// Reject overlapping source/control roots before a caller initializes the store.
 pub fn validate_source_placement(data_dir: &Path, source: &Path) -> Result<()> {
     let source = fs::canonicalize(source)?;

@@ -300,3 +300,87 @@ async fn run_download_handles_dry_run_zip_dir_extract_no_clobber_and_cleanup() {
 
     server.abort();
 }
+
+#[tokio::test]
+async fn run_download_marks_wait_expired_and_exits_7_without_writing_file() {
+    let mut preparing = mock_bundle(DownloadPackaging::Zip, "slow.zip", 1024);
+    preparing.state = DownloadBundleState::Preparing;
+    preparing.content_bytes = None;
+    preparing.content_type = None;
+    let preview = MessageDownloadPreview {
+        suggested_filename: "slow.zip".into(),
+        packaging: DownloadPackaging::Zip,
+        quality: DownloadQuality::Original,
+        includes_text_file: false,
+        summary: preparing.summary.clone(),
+        original_upgrade: DownloadOriginalUpgrade {
+            upgradable_count: 0,
+            additional_bytes: 0,
+            unknown_size_count: 0,
+        },
+        items: preparing.items.clone(),
+    };
+    let delete_count = Arc::new(AtomicUsize::new(0));
+    let (base, server) = start_mock_server(MockServerState {
+        preview,
+        bundle: preparing,
+        content: Vec::new(),
+        content_type: "application/zip".into(),
+        delete_count: delete_count.clone(),
+    })
+    .await;
+
+    let remote = Remote::from_parts(
+        reqwest::Client::new(),
+        reqwest::Url::parse(&base).unwrap(),
+        "test-token",
+        Some("one".into()),
+    );
+    let tmp = tempfile::tempdir().unwrap();
+    let out_path = tmp.path().join("never-written.zip");
+
+    let expired = run_download(
+        &remote,
+        DownloadArgs {
+            message_ids: vec!["m1".into()],
+            from: None,
+            standard: false,
+            cached_only: false,
+            dry_run: false,
+            format: "zip".into(),
+            output: Some(out_path.clone()),
+            detach: false,
+            wait: 1,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(expired["state"], "preparing");
+    assert_eq!(expired["clientWaitExpired"], true);
+    assert_eq!(crate::outcome::result_exit(&expired), 7);
+    assert!(!out_path.exists());
+    assert_eq!(delete_count.load(Ordering::SeqCst), 0);
+
+    // --wait 0 without --detach also marks wait expired instead of exiting 0 with no file.
+    let zero_wait = run_download(
+        &remote,
+        DownloadArgs {
+            message_ids: vec!["m1".into()],
+            from: None,
+            standard: false,
+            cached_only: false,
+            dry_run: false,
+            format: "zip".into(),
+            output: Some(out_path.clone()),
+            detach: false,
+            wait: 0,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(zero_wait["clientWaitExpired"], true);
+    assert_eq!(crate::outcome::result_exit(&zero_wait), 7);
+    assert!(!out_path.exists());
+
+    server.abort();
+}
