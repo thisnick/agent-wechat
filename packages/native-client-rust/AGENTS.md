@@ -15,7 +15,7 @@ table, and the "Uses" column lists the ones it depends on today.
 | `wechat-protocol` | WeChat transport, authentication and wire codecs. No storage | platform (not on wasm), media | yes |
 | `wechat-profile` | Reading and writing official-format profiles. See its own `AGENTS.md` | platform, media | yes |
 | `wechat-store` | Our own data: the account registry and each account's sidecar (pending work, receipts, idempotency, recovery). Its migrations are here | platform, media | no |
-| `wechat-calls` | Call session and audio/video building blocks. No devices, no storage | protocol (optional, on by default) | yes |
+| `wechat-calls` | Call session and audio/video building blocks. No devices, no storage | protocol (optional, on by default, not on wasm) | yes |
 | `wechat-call-contracts` | Messages and binary framing of the calls WebSocket | calls | no |
 | `wechat-audio` | Microphone and speaker devices | none | no |
 | `wechat-call-client` | Client side of a call for `wx` and the desktop app: WebSocket, audio and camera capture, mixing, decoding | calls, call-contracts, audio | no |
