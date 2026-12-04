@@ -20,9 +20,11 @@ mod connection;
 mod daemon;
 mod doctor;
 mod doctor_discovery;
+mod downloads_cli;
 mod events;
 mod feedback;
 mod login;
+mod messages_send_args;
 mod outcome;
 mod output;
 mod parent_watch;
@@ -32,6 +34,8 @@ mod profile_export;
 mod service;
 mod settings;
 mod stickers_cli;
+mod wait;
+use messages_send_args::MessageSendArgs;
 use outcome::{failure, set_exit};
 use output::Output;
 
@@ -1032,6 +1036,13 @@ enum MessageCommand {
         )]
         wait: u64,
     },
+    /// Download one or more stored messages as a raw file, ZIP archive or extracted directory.
+    Download(Box<downloads_cli::DownloadArgs>),
+    /// Inspect, save or cancel an ephemeral message download bundle.
+    Downloads {
+        #[command(subcommand)]
+        command: downloads_cli::DownloadsAction,
+    },
     /// Show an outgoing send by ID.
     SendStatus {
         /// Send ID printed by wx messages send.
@@ -1047,68 +1058,6 @@ enum MessageCommand {
     },
     /// Fetch new messages for the selected account.
     Sync,
-}
-#[derive(Args)]
-struct MessageSendArgs {
-    /// Chat ID to send to, from wx chats list.
-    thread: String,
-    /// Send this URL as a shared link card; --title is required.
-    #[arg(long, group = "payload", requires = "title")]
-    share: Option<String>,
-    /// Title shown on the shared link card.
-    #[arg(long, requires = "share")]
-    title: Option<String>,
-    /// Description shown on the shared link card.
-    #[arg(long, requires = "share")]
-    description: Option<String>,
-    /// Thumbnail image URL shown on the shared link card.
-    #[arg(long, requires = "share")]
-    thumbnail_url: Option<String>,
-    /// Send a contact card for a contact ID, Official Account ID, or "self".
-    #[arg(long, group = "payload", value_name = "CONTACT_ID")]
-    contact_card: Option<String>,
-    /// Send this text message.
-    #[arg(long, group = "payload")]
-    text: Option<String>,
-    /// Quote a stored message in this chat; also supply its exact server ID.
-    #[arg(long, requires_all = ["text", "quote_server_id"], conflicts_with_all = ["share", "contact_card", "image", "file", "video", "voice"])]
-    quote_message_id: Option<String>,
-    /// Exact server ID of the quoted message; use it with --quote-message-id.
-    #[arg(long, requires_all = ["text", "quote_message_id"], conflicts_with_all = ["share", "contact_card", "image", "file", "video", "voice"])]
-    quote_server_id: Option<String>,
-    /// Mention a group member by account ID; repeat for multiple members.
-    #[arg(long, requires = "text", conflicts_with_all = ["mention_all", "share", "contact_card", "image", "file", "video", "voice"])]
-    mention: Vec<String>,
-    /// Mention all group members (WeChat enforces the account's permissions).
-    #[arg(long, requires = "text", conflicts_with_all = ["mention", "share", "contact_card", "image", "file", "video", "voice"])]
-    mention_all: bool,
-    /// Send this image file.
-    #[arg(long, group = "payload")]
-    image: Option<PathBuf>,
-    /// Send this file as an attachment.
-    #[arg(long, group = "payload")]
-    file: Option<PathBuf>,
-    /// Send this MP4 video file.
-    #[arg(long, group = "payload")]
-    video: Option<PathBuf>,
-    /// Prepare normal playback, or include the unchanged original video too.
-    #[arg(long, requires = "video", value_parser = ["normal", "original"])]
-    video_quality: Option<String>,
-    /// Send a compressed image (default), or include its full-resolution original.
-    #[arg(long, requires = "image", value_parser = ["standard", "original"])]
-    image_quality: Option<String>,
-    /// Send this audio file as a voice message.
-    #[arg(long, group = "payload")]
-    voice: Option<PathBuf>,
-    /// Reuse this key when retrying so the daemon applies the request only once.
-    #[arg(long)]
-    idempotency_key: Option<String>,
-    /// Return as soon as the work is queued instead of waiting for it.
-    #[arg(long)]
-    detach: bool,
-    /// Seconds to wait for the send to finish (up to 3600 for attachments, 900 otherwise).
-    #[arg(long, default_value_t = 30, conflicts_with = "detach")]
-    wait: u64,
 }
 #[derive(Subcommand)]
 enum SendAction {
@@ -3038,6 +2987,10 @@ async fn run(cli: Cli) -> Result<()> {
                     wait,
                 )
                 .await?
+            }
+            MessageCommand::Download(args) => downloads_cli::run_download(&r, *args).await?,
+            MessageCommand::Downloads { command } => {
+                downloads_cli::run_downloads_action(&r, command).await?
             }
             MessageCommand::SendStatus { id } => {
                 r.get(&r.path(&format!("sends/{}", encode(&id)))?).await?

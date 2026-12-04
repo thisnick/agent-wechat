@@ -38,6 +38,7 @@ pub(super) fn routes() -> Router<App> {
         )
         .api_route("/v1/accounts/{a}/contact-sync", post(sync_contacts))
         .api_route("/v1/accounts/{a}/group-sync", post(sync_groups))
+        .merge(downloads::routes())
 }
 async fn recall_message(
     State(app): State<App>,
@@ -143,13 +144,69 @@ async fn capabilities(
     c.require(Some(&a), "read")?;
     app.core.store.account(&a)?;
     if app.core.upstream_kind() == wechat_core::upstream::UpstreamKind::Simulator {
-        return Ok(Json(
-            json!({"nativeRuntime":true,"upstream":"simulator","officialBinaryRequired":false,"stickers":false,"contactCardSend":true,"messageForward":true,"textMentions":true,"inlineTextMentions":true,"quotedTextSend":true,"quotedTextSendScopes":["read","send"],"quotedTextSendLiveValidated":false,"mediaUploadMaxBytes":wechat_core::MediaKind::Image.max_source_bytes(),"mediaSendMaxBytes":{"file":wechat_core::MediaKind::Image.max_source_bytes(),"image":wechat_core::MediaKind::Image.max_source_bytes(),"voice":wechat_core::MediaKind::Image.max_source_bytes(),"video":wechat_core::MediaKind::Image.max_source_bytes()},"groupMutations":["create","rename","leave","add_members","remove_members","my_name","clear_announcement"],"groupMutationScope":"admin","groupCreateMinSelectedMembers":2,"groupMutationMaxSelectedMembers":40,"threadNotificationTargets":["direct","group"],"threadPinningTargets":["direct","group"],"threadPinningScope":"admin","incomingGroupUpdates":"partial","mediaKinds":["image","file","video","voice"],"downloadQualities":["best","thumbnail","standard","original","normal","encoded"],"logout":true,"savedDeviceLogin":true,"profileKeysConfigured":app.core.store.keys_file(&a)?.is_some()}),
-        ));
+        return Ok(Json(json!({
+            "nativeRuntime": true,
+            "upstream": "simulator",
+            "officialBinaryRequired": false,
+            "stickers": false,
+            "contactCardSend": true,
+            "messageForward": true,
+            "messageDownload": true,
+            "textMentions": true,
+            "inlineTextMentions": true,
+            "quotedTextSend": true,
+            "quotedTextSendScopes": ["read", "send"],
+            "quotedTextSendLiveValidated": false,
+            "mediaUploadMaxBytes": wechat_core::MediaKind::Image.max_source_bytes(),
+            "mediaSendMaxBytes": {
+                "file": wechat_core::MediaKind::Image.max_source_bytes(),
+                "image": wechat_core::MediaKind::Image.max_source_bytes(),
+                "voice": wechat_core::MediaKind::Image.max_source_bytes(),
+                "video": wechat_core::MediaKind::Image.max_source_bytes(),
+            },
+            "groupMutations": ["create", "rename", "leave", "add_members", "remove_members", "my_name", "clear_announcement"],
+            "groupMutationScope": "admin",
+            "groupCreateMinSelectedMembers": 2,
+            "groupMutationMaxSelectedMembers": 40,
+            "threadNotificationTargets": ["direct", "group"],
+            "threadPinningTargets": ["direct", "group"],
+            "threadPinningScope": "admin",
+            "incomingGroupUpdates": "partial",
+            "mediaKinds": ["image", "file", "video", "voice"],
+            "downloadQualities": ["best", "thumbnail", "standard", "original", "normal", "encoded"],
+            "logout": true,
+            "savedDeviceLogin": true,
+            "profileKeysConfigured": app.core.store.keys_file(&a)?.is_some(),
+        })));
     }
-    Ok(Json(
-        json!({"nativeRuntime":true,"officialBinaryRequired":false,"stickers":true,"contactCardSend":true,"messageForward":true,"textMentions":true,"inlineTextMentions":true,"quotedTextSend":true,"quotedTextSendScopes":["read","send"],"quotedTextSendLiveValidated":false,"mediaUploadMaxBytes":wechat_core::MAX_SOURCE_BYTES,"mediaSendMaxBytes":media_send_max_bytes(),"mediaKinds":["image","file","video","voice"],"downloadQualities":["best","thumbnail","standard","original","normal","encoded"],"logout":true,"savedDeviceLogin":true,"profileKeysConfigured":app.core.store.keys_file(&a)?.is_some(),"groupMutations":["create","rename","leave","add_members","remove_members","my_name","clear_announcement"],"groupMutationScope":"admin","groupCreateMinSelectedMembers":2,"groupMutationMaxSelectedMembers":40,"threadNotificationTargets":["direct","group"],"threadPinningTargets":["direct","group"],"threadPinningScope":"admin","incomingGroupUpdates":"partial"}),
-    ))
+    Ok(Json(json!({
+        "nativeRuntime": true,
+        "officialBinaryRequired": false,
+        "stickers": true,
+        "contactCardSend": true,
+        "messageForward": true,
+        "messageDownload": true,
+        "textMentions": true,
+        "inlineTextMentions": true,
+        "quotedTextSend": true,
+        "quotedTextSendScopes": ["read", "send"],
+        "quotedTextSendLiveValidated": false,
+        "mediaUploadMaxBytes": wechat_core::MAX_SOURCE_BYTES,
+        "mediaSendMaxBytes": media_send_max_bytes(),
+        "mediaKinds": ["image", "file", "video", "voice"],
+        "downloadQualities": ["best", "thumbnail", "standard", "original", "normal", "encoded"],
+        "logout": true,
+        "savedDeviceLogin": true,
+        "profileKeysConfigured": app.core.store.keys_file(&a)?.is_some(),
+        "groupMutations": ["create", "rename", "leave", "add_members", "remove_members", "my_name", "clear_announcement"],
+        "groupMutationScope": "admin",
+        "groupCreateMinSelectedMembers": 2,
+        "groupMutationMaxSelectedMembers": 40,
+        "threadNotificationTargets": ["direct", "group"],
+        "threadPinningTargets": ["direct", "group"],
+        "threadPinningScope": "admin",
+        "incomingGroupUpdates": "partial",
+    })))
 }
 fn media_send_max_bytes() -> Value {
     use wechat_core::MediaKind;

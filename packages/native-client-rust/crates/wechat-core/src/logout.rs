@@ -103,6 +103,7 @@ impl Core {
             if !created {
                 return Ok(op);
             }
+            self.clear_ephemeral_account_caches(account);
             if let Some(login) = cancels.get(&format!("login-active:{account}")) {
                 login.store(true, Ordering::SeqCst);
             }

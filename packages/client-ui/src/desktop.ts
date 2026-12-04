@@ -402,3 +402,22 @@ export async function saveDesktopFile(blob: Blob, name: string): Promise<void> {
     await invoke("http_cancel", { id });
   }
 }
+
+/**
+ * Streams a ready message download directly from the active desktop hub into a
+ * user-chosen file without buffering the download bytes in WebView memory.
+ * Returns `true` when saved and `false` if the user cancelled the Save dialog.
+ */
+export async function saveDesktopDownload(
+  connectionId: string,
+  account: string,
+  downloadId: string,
+  name: string,
+): Promise<boolean> {
+  const path = `/v1/accounts/${encodeURIComponent(account)}/downloads/${encodeURIComponent(downloadId)}/content`;
+  return invoke<boolean>("desktop_save_download", {
+    connectionId,
+    path,
+    name,
+  });
+}

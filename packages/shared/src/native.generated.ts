@@ -2539,6 +2539,233 @@ reviewExpired?: boolean,
  * Ordered per-step outcomes matching each outgoing message and optional trailing note.
  */
 items: Array<MessageForwardItemOutcome>, };
+export type DownloadQuality = "original" | "standard";
+export type DownloadPackaging = "single_file" | "zip";
+export type DownloadBundleState = "preparing" | "ready" | "failed" | "cancelled";
+export type DownloadBundleReason = "no_downloadable_items" | "download_finalize_failed";
+export type DownloadItemKind = "text" | "image" | "video" | "file" | "voice" | "sticker";
+export type DownloadVariant = "text" | "original" | "standard" | "normal" | "thumbnail" | "encoded";
+export type DownloadItemState = "ready" | "needs_fetch" | "queued" | "downloading" | "fallback_ready" | "skipped" | "failed" | "cancelled";
+export type DownloadItemReason = "media_expired" | "media_not_cached" | "media_disconnected" | "unsupported_media" | "media_unavailable" | "media_transfer_failed" | "media_integrity_failed" | "media_cancelled";
+export type DownloadFallbackReason = "original_not_offered" | "original_expired" | "original_failed" | "original_not_cached" | "standard_unavailable";
+export type MessageDownloadRequest = {
+/**
+ * Ordered, unique opaque local message IDs to download (1..=100).
+ */
+messageIds: Array<string>,
+/**
+ * Optional source chat ID guard. When provided, every referenced message must belong to this chat.
+ */
+sourceThreadId?: string,
+/**
+ * Preferred quality (`original` by default, with automatic fallback; or `standard`).
+ */
+quality?: DownloadQuality,
+/**
+ * When true, never start WeChat media transfers; use only rendered text and already-cached bytes.
+ */
+cachedOnly?: boolean, };
+export type MessageDownloadItem = {
+/**
+ * Opaque local message ID.
+ */
+messageId: string,
+/**
+ * Logical message kind.
+ */
+kind: DownloadItemKind,
+/**
+ * Entry path inside the ZIP archive (or raw filename for single-file downloads), or null when skipped/failed.
+ */
+archivePath: string | null,
+/**
+ * Variant requested under the chosen quality policy.
+ */
+requestedVariant: DownloadVariant,
+/**
+ * Variant actually selected or used, or null when no downloadable copy exists.
+ */
+resolvedVariant: DownloadVariant | null,
+/**
+ * Why a fallback variant was chosen, or null when the requested variant was used.
+ */
+fallbackReason: DownloadFallbackReason | null,
+/**
+ * Current state of this item.
+ */
+state: DownloadItemState,
+/**
+ * Known or advertised size in bytes, or null when the sender omitted size metadata.
+ */
+estimatedBytes: number | null,
+/**
+ * True when `estimatedBytes` is known; false when the size is unknown until retrieved.
+ */
+sizeKnown: boolean,
+/**
+ * Exact verified size in bytes once ready, or null until ready.
+ */
+actualBytes: number | null,
+/**
+ * Bytes transferred so far for this item.
+ */
+completedBytes: number,
+/**
+ * Media asset ID backing this item when it is a media attachment.
+ */
+assetId: string | null,
+/**
+ * Active or finished media transfer job ID when a transfer was started.
+ */
+jobId: string | null,
+/**
+ * Machine-readable reason when skipped or failed, or null otherwise.
+ */
+reason: DownloadItemReason | null, };
+export type MessageDownloadSummary = {
+/**
+ * Total selected messages inspected.
+ */
+totalItems: number,
+/**
+ * Number of items that will be or were included in the download.
+ */
+includedItems: number,
+/**
+ * Number of items skipped because they are expired, unsupported, or uncached under `cachedOnly`.
+ */
+skippedItems: number,
+/**
+ * Number of items that failed retrieval with no usable fallback.
+ */
+failedItems: number,
+/**
+ * Number of items using a fallback variant instead of the requested variant.
+ */
+fallbackItems: number,
+/**
+ * Sum of bytes already cached locally (plus rendered text).
+ */
+cachedBytes: number,
+/**
+ * Sum of known advertised bytes that must be retrieved from WeChat.
+ */
+fetchBytes: number,
+/**
+ * Number of included items whose size is unknown until retrieved.
+ */
+unknownSizeCount: number,
+/**
+ * Number of items that require a WeChat media transfer.
+ */
+fetchCount: number, };
+export type DownloadOriginalUpgrade = {
+/**
+ * Number of selected items that offer a higher-quality original copy.
+ */
+upgradableCount: number,
+/**
+ * Additional known bytes required by choosing `original` over `standard`.
+ */
+additionalBytes: number,
+/**
+ * Number of upgradable originals whose advertised size is unknown.
+ */
+unknownSizeCount: number, };
+export type MessageDownloadPreview = {
+/**
+ * Suggested filename for the downloaded file or ZIP archive.
+ */
+suggestedFilename: string,
+/**
+ * Whether this download will stream one raw file or a ZIP archive.
+ */
+packaging: DownloadPackaging,
+/**
+ * Effective quality policy used to build this preview.
+ */
+quality: DownloadQuality,
+/**
+ * Whether `messages.txt` will be included when `packaging` is `zip`.
+ */
+includesTextFile: boolean,
+/**
+ * Aggregate counts and estimated byte totals.
+ */
+summary: MessageDownloadSummary,
+/**
+ * Precomputed upgrade delta for toggling original files on or off.
+ */
+originalUpgrade: DownloadOriginalUpgrade,
+/**
+ * Ordered per-message preview items in chronological order.
+ */
+items: Array<MessageDownloadItem>, };
+export type MessageDownload = {
+/**
+ * Opaque ephemeral download bundle ID.
+ */
+id: string,
+/**
+ * ID of the account this download belongs to.
+ */
+accountId: string,
+/**
+ * Current bundle lifecycle state.
+ */
+state: DownloadBundleState,
+/**
+ * Output packaging (`single_file` or `zip`).
+ */
+packaging: DownloadPackaging,
+/**
+ * Requested quality policy.
+ */
+quality: DownloadQuality,
+/**
+ * Suggested filename for saving the downloaded response.
+ */
+suggestedFilename: string,
+/**
+ * Exact byte length of `/content` once `state` is `ready`, or null beforehand.
+ */
+contentBytes: number | null,
+/**
+ * MIME type of `/content` once `state` is `ready`, or null beforehand.
+ */
+contentType: string | null,
+/**
+ * Aggregate bytes ready or transferred so far across all included items.
+ */
+completedBytes: number,
+/**
+ * Aggregate known total bytes across included items, or null if any included item size is unknown.
+ */
+totalBytes: number | null,
+/**
+ * Aggregate item and byte summary.
+ */
+summary: MessageDownloadSummary,
+/**
+ * Ordered per-message progress and resolution records.
+ */
+items: Array<MessageDownloadItem>,
+/**
+ * Machine-readable error code when `state` is `failed`, or null otherwise.
+ */
+reason: DownloadBundleReason | null,
+/**
+ * When the download bundle was created, as an RFC 3339 timestamp.
+ */
+createdAt: string,
+/**
+ * When the download bundle last changed, as an RFC 3339 timestamp.
+ */
+updatedAt: string,
+/**
+ * When this ephemeral bundle expires if unused, as an RFC 3339 timestamp.
+ */
+expiresAt: string, };
 export type NativeRecallRequest = {
 /**
  * The message's `serverId`, copied as a string. The recall is refused if it does not match the

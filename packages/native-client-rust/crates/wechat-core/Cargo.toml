@@ -42,12 +42,12 @@ zeroize.workspace = true
 tempfile.workspace = true
 ts-rs = "10"
 jpeg-decoder = { version = "0.3.2", default-features = false }
+crc32fast = "1"
+flate2 = "1"
 
 [dev-dependencies]
 rusqlite.workspace = true
 zstd = "0.13"
-
-crc32fast = "1"
 
 [dependencies.wechat-calls]
 path = "../wechat-calls"

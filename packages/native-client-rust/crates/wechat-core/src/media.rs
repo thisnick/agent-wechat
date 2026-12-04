@@ -1329,6 +1329,13 @@ impl Core {
         account: &str,
         request: MediaTransferRequest,
     ) -> Result<MediaJob> {
+        Ok(self.start_media_transfer_owned(account, request)?.0)
+    }
+    pub(crate) fn start_media_transfer_owned(
+        self: &Arc<Self>,
+        account: &str,
+        request: MediaTransferRequest,
+    ) -> Result<(MediaJob, bool)> {
         if let Some(id) = &request.asset_id {
             let captured = self.media_asset(account, id)?;
             ensure!(
@@ -1420,7 +1427,7 @@ impl Core {
             row.phase = "completed".into();
             row.data["completedBytes"] = asset.byte_length.into();
             let saved = self.store.save_media_job(account, &row)?;
-            return Ok(public_job(account, &saved));
+            return Ok((public_job(account, &saved), created));
         }
         if created {
             let mut metadata = asset;
@@ -1438,7 +1445,7 @@ impl Core {
         if row.state == "queued" {
             self.spawn_media_worker(account, &row.id);
         }
-        Ok(public_job(account, &row))
+        Ok((public_job(account, &row), created))
     }
     pub fn send_media(
         self: &Arc<Self>,
@@ -1653,17 +1660,6 @@ impl Core {
                 "/v1/accounts/{account}/media/{asset_id}/content?representation=preview"
             ),
         })
-    }
-    pub(super) fn media_network_suspended(&self, account: &str) -> Result<bool> {
-        let disconnected =
-            self.store.runtime(account, "desired")?.as_deref() == Some(b"disconnected");
-        let auto_disabled = self.store.runtime(account, "auto-connect")?.as_deref() == Some(b"0")
-            && self
-                .store
-                .runtime(account, "validated-generation")?
-                .as_deref()
-                != Some(self.ownership_generation.as_bytes());
-        Ok(disconnected || auto_disabled)
     }
     async fn run_media_worker(self: Arc<Self>, account: &str, id: &str) -> Result<()> {
         let kind = self.store.media_job(account, id)?.kind;

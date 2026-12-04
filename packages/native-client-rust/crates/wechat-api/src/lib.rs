@@ -1,11 +1,11 @@
 //! Authenticated, account-scoped native daemon API.
 mod actions;
-
 mod calls;
 #[cfg(test)]
 mod calls_interface_tests;
 mod contact_requests;
 pub mod contracts;
+mod downloads;
 mod error_map;
 mod forwards;
 mod groups;

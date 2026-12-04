@@ -6,7 +6,40 @@ export * from "./native-calls.ts";
 import type { NativeContactSearch, NativeContactRequestPage, NativeContactRequest, NativeContactRequestSend, NativeContactRequestAccept, NativeContactUpdate, TextMentions } from "./native.generated.js";
 export type NativeTextSendOptions = { quote?: QuoteSendReference; mentions?: TextMentions };
 export type NativeTextMentionOptions = NativeTextSendOptions & { mentions: TextMentions };
-import type { AccountSettings, NativeAccountRemoval, NativeUploadRelease, OfficialProfileRequest, OfficialProfileSelection, LoginRequest, QrRefresh, NativeTombstone, NativeMessage, QuoteSendReference, NativeThread, NativeContact, NativeGroup, NativeGroupMember, NativePage, NativeOperation, NativeSendIntent, ShareSendRequest, ContactCardSendRequest, MessageForwardRequest, NativeEvent, NativeIdentity, NativeStatus, MediaAsset, MediaJob, NativeMediaJobRetryRequest, MediaTransferRequest, MediaSendRequest, OwnedMediaSource } from "./native.generated.js";
+import type {
+  AccountSettings,
+  ContactCardSendRequest,
+  LoginRequest,
+  MediaAsset,
+  MediaJob,
+  MediaSendRequest,
+  MediaTransferRequest,
+  MessageDownload,
+  MessageDownloadPreview,
+  MessageDownloadRequest,
+  MessageForwardRequest,
+  NativeAccountRemoval,
+  NativeContact,
+  NativeEvent,
+  NativeGroup,
+  NativeGroupMember,
+  NativeIdentity,
+  NativeMediaJobRetryRequest,
+  NativeMessage,
+  NativeOperation,
+  NativePage,
+  NativeSendIntent,
+  NativeStatus,
+  NativeThread,
+  NativeTombstone,
+  NativeUploadRelease,
+  OfficialProfileRequest,
+  OfficialProfileSelection,
+  OwnedMediaSource,
+  QrRefresh,
+  QuoteSendReference,
+  ShareSendRequest,
+} from "./native.generated.js";
 export type * from "./native.generated.js";
 export { NATIVE_MAX_SOURCE_BYTES, NATIVE_MAX_ORDINARY_SOURCE_BYTES, NATIVE_MAX_VIDEO_SOURCE_BYTES } from "./native.generated.ts";
 import { NATIVE_MAX_SOURCE_BYTES } from "./native.generated.ts";
@@ -30,6 +63,15 @@ export type NativeClientOptions = { baseUrl: string; token: string; fetch?: type
 export type NativeMediaContentOptions = { maxBytes?: number; range?: string; representation?: "original" | "preview"; signal?: AbortSignal };
 export type NativeMediaContentMetadata = { contentType: string; etag: string | null; contentRange: string | null; sourceSha256: string | null; status: number };
 export type NativeMediaContentStream = NativeMediaContentMetadata & { stream: AsyncIterable<Uint8Array>; cancel: () => Promise<void> };
+/** Metadata and once-consumable byte stream for a ready message download bundle. */
+export type NativeDownloadContentStream = {
+  stream: AsyncIterable<Uint8Array>;
+  cancel: () => Promise<void>;
+  contentType: string;
+  contentDisposition: string | null;
+  contentLength: number | null;
+  status: number;
+};
 export class NativeApiError extends Error {
   readonly status: number;
   readonly code: string;
@@ -352,6 +394,132 @@ export class NativeWeChatClient {
   forwardByKey(accountId: string, key: string, signal?: AbortSignal): Promise<NativeOperation> {
     if (typeof key !== "string" || !key || key.length > 200 || /[\u0000-\u001f\u007f]/.test(key)) throw new Error("Invalid idempotency key");
     return this.request(`v1/accounts/${id(accountId)}/forwards/by-idempotency-key?${new URLSearchParams({ key })}`, { signal });
+  }
+  /** Preview files, fallbacks and estimated sizes for a multi-select message download without starting transfers. */
+  previewMessageDownload(
+    accountId: string,
+    input: MessageDownloadRequest,
+    signal?: AbortSignal,
+  ): Promise<MessageDownloadPreview> {
+    return this.request(`v1/accounts/${id(accountId)}/downloads/preview`, {
+      method: "POST",
+      body: JSON.stringify(input),
+      signal,
+    });
+  }
+  /** Start an ephemeral download bundle for one or more stored messages. */
+  createMessageDownload(
+    accountId: string,
+    input: MessageDownloadRequest,
+    signal?: AbortSignal,
+  ): Promise<MessageDownload> {
+    return this.request(`v1/accounts/${id(accountId)}/downloads`, {
+      method: "POST",
+      body: JSON.stringify(input),
+      signal,
+    });
+  }
+  /** Inspect the live progress and resolved items of an ephemeral download bundle. */
+  messageDownload(
+    accountId: string,
+    downloadId: string,
+    signal?: AbortSignal,
+  ): Promise<MessageDownload> {
+    return this.request(
+      `v1/accounts/${id(accountId)}/downloads/${id(downloadId)}`,
+      { signal },
+    );
+  }
+  /** Cancel an in-progress download bundle or release a ready bundle's ephemeral metadata. */
+  cancelMessageDownload(
+    accountId: string,
+    downloadId: string,
+    signal?: AbortSignal,
+  ): Promise<MessageDownload> {
+    return this.request(
+      `v1/accounts/${id(accountId)}/downloads/${id(downloadId)}`,
+      { method: "DELETE", signal },
+    );
+  }
+  /** Stream a ready download bundle's raw file or ZIP archive in bounded chunks. */
+  async messageDownloadContentStream(
+    accountId: string,
+    downloadId: string,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<NativeDownloadContentStream> {
+    const cancellation = new AbortController();
+    const signal = options.signal
+      ? AbortSignal.any([options.signal, cancellation.signal])
+      : cancellation.signal;
+    const response = await this.response(
+      `v1/accounts/${id(accountId)}/downloads/${id(downloadId)}/content`,
+      { signal },
+      false,
+      this.mediaTimeoutMs,
+    );
+    const rawLength = response.headers.get("content-length");
+    if (rawLength && !/^\d+$/.test(rawLength)) {
+      await response.body?.cancel();
+      throw new Error("Invalid download content length");
+    }
+    const contentLength = rawLength ? Number(rawLength) : null;
+    if (!response.body && contentLength && contentLength > 0) {
+      throw new Error("Download response length mismatch");
+    }
+    let activeReader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    const iterate = async function* () {
+      cancellation.signal.throwIfAborted();
+      options.signal?.throwIfAborted();
+      const reader = response.body?.getReader();
+      if (!reader) return;
+      activeReader = reader;
+      let received = 0;
+      try {
+        while (true) {
+          cancellation.signal.throwIfAborted();
+          options.signal?.throwIfAborted();
+          const { value, done } = await reader.read();
+          cancellation.signal.throwIfAborted();
+          options.signal?.throwIfAborted();
+          if (done) break;
+          received += value.byteLength;
+          if (contentLength !== null && received > contentLength) {
+            throw new Error("Download response exceeded declared length");
+          }
+          yield value;
+        }
+        if (contentLength !== null && received !== contentLength) {
+          throw new Error("Download response ended early");
+        }
+      } finally {
+        await reader.cancel().catch(() => {});
+        reader.releaseLock();
+        activeReader = undefined;
+      }
+    };
+    let claimed = false;
+    const stream: AsyncIterable<Uint8Array> = {
+      [Symbol.asyncIterator]() {
+        if (claimed) throw new Error("Download stream was already consumed");
+        claimed = true;
+        return iterate();
+      },
+    };
+    return {
+      stream,
+      cancel: async () => {
+        cancellation.abort();
+        await (activeReader
+          ? activeReader.cancel()
+          : response.body?.cancel()
+        )?.catch(() => {});
+      },
+      contentType:
+        response.headers.get("content-type") ?? "application/octet-stream",
+      contentDisposition: response.headers.get("content-disposition"),
+      contentLength,
+      status: response.status,
+    };
   }
   sendByKey(accountId: string, key: string): Promise<NativeSendIntent | MediaJob> { if (!key || key.length > 200) throw new Error("Invalid idempotency key"); return this.request(`v1/accounts/${id(accountId)}/sends/by-idempotency-key?key=${encodeURIComponent(key)}`); }
   cancelSend(accountId: string, sendId: string): Promise<NativeSendIntent | MediaJob> { return this.request(`v1/accounts/${id(accountId)}/sends/${id(sendId)}/cancel`, { method: "POST", body: "{}" }); }

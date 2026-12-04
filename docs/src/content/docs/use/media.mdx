@@ -128,6 +128,38 @@ Start a download for one attachment of a message with `POST /v1/accounts/{accoun
 
 A WeChat Channels post card has two attachments: a cover image and the post's video. The video downloads only when you ask for it, with `--quality normal` in the CLI, for example `wx messages media filehelper MESSAGE_ID --quality normal --output ./post.mp4`. Each request asks WeChat for a fresh copy, so a deleted or private post fails with `channels_post_unavailable`. A downloaded video stays in the daemon's own media files. If that file is removed, the next request downloads it again.
 
+## Download multiple messages
+
+Download up to 100 selected messages at once — including photos, videos, files, voice notes, stickers, text messages, links, locations and contact cards. A single selected message saves as the raw file; two or more messages stream as a ZIP archive containing `messages.txt` (when text messages are selected), numbered attachments, and `manifest.json`. Original files are requested by default and fall back automatically to the best available copy if an original is missing or expired.
+
+<Tabs syncKey="client">
+<TabItem label="App">
+
+1. Open a message's **More** menu and select **Select** to enter multi-select mode, or click **Download** on one message.
+2. Check up to 100 messages, then select **Download** in the selection bar.
+3. Review the estimated size, toggle **Original files when available** if you prefer smaller copies, and select **Download ZIP** (or **Download file** for one message).
+
+</TabItem>
+<TabItem label="CLI">
+
+```bash
+wx messages download MSG_ID_1 MSG_ID_2 --output ./chat-export.zip --wait 3600
+```
+
+Add `--dry-run` to inspect sizes and fallbacks without downloading, `--standard` to prefer smaller copies, `--cached-only` to use only files already on the daemon, or `--format dir --output ./export-dir` to unpack a ZIP into a new folder. See the [`wx messages` reference](/reference/cli/messages/) for every option.
+
+</TabItem>
+<TabItem label="HTTP API">
+
+1. Preview the selection with `POST /v1/accounts/{account}/downloads/preview`.
+2. Start preparing missing attachments with `POST /v1/accounts/{account}/downloads`, then poll `GET /v1/accounts/{account}/downloads/{id}` until `state` is `ready`.
+3. Stream the raw file or ZIP from `GET /v1/accounts/{account}/downloads/{id}/content`, then release the bundle with `DELETE /v1/accounts/{account}/downloads/{id}`.
+
+See the [HTTP messages reference](/reference/http/messages/) for the request and response fields.
+
+</TabItem>
+</Tabs>
+
 <Aside title="Good to know">
 - **Gateways and proxies.** Their own timeouts also apply. After a lost response, inspect the job for the same idempotency key instead of sending again. See [Sends and recovery](/how-it-works/sends/).
 - **Sent is not opened.** `accepted` means WeChat accepted the message. It doesn't confirm the recipient has opened it.

@@ -506,7 +506,7 @@ fn stream_response(
 /// ahead of the client. A read error ends the body with an error, which cuts
 /// the connection, so a client never gets a complete response with bytes that
 /// failed a check.
-fn streaming_body(mut body: Box<dyn std::io::Read + Send>) -> axum::body::Body {
+pub(super) fn streaming_body(mut body: Box<dyn std::io::Read + Send>) -> axum::body::Body {
     const STEP: usize = 256 * 1024;
     let (sender, mut receiver) =
         tokio::sync::mpsc::channel::<std::io::Result<axum::body::Bytes>>(4);

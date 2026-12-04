@@ -508,7 +508,7 @@ impl Store {
                 crate::retention::ensure_key_live(&tx, crate::retention::SEND_KEY, send)?;
             }
             let queued:u32=tx.query_row("SELECT count(*) FROM media_jobs WHERE state IN ('queued','running')",[],|r|r.get(0))?;
-            if queued>=100 { bail!("media_queue_full"); }
+            if queued>=100 { return Err(crate::MediaQueueFullError.into()); }
             let now=chrono::Utc::now().to_rfc3339();
             tx.execute("INSERT INTO media_jobs VALUES(?1,?2,?3,?4,'queued','queued',0,0,0,NULL,?5,?6,?7,?7)",params![id,key,hash,kind,serde_json::to_string(data)?,payload,now])?;
             let row=read_job(&tx,id)?;
@@ -690,7 +690,7 @@ impl Store {
             let tx=db.transaction()?;let row=read_job(&tx,id)?;
             if !row.retryable || !matches!(row.state.as_str(),"failed"|"cancelled") || row.attempts>=3 || matches!(row.phase.as_str(),"reserving"|"uploading"|"submitting"|"rejected") {bail!("media_job_not_retryable");}
             let queued:u32=tx.query_row("SELECT count(*) FROM media_jobs WHERE state IN ('queued','running')",[],|r|r.get(0))?;
-            if queued>=100 {bail!("media_queue_full");}
+            if queued>=100 {return Err(crate::MediaQueueFullError.into());}
             tx.execute("UPDATE media_jobs SET state='queued',cancel_requested=0,error_code=NULL,retryable=0,updated_at=?2 WHERE id=?1",params![id,chrono::Utc::now().to_rfc3339()])?;
             let row=read_job(&tx,id)?;job_event(&tx,account,&row)?;
             tx.commit()?;Ok(row)
@@ -728,7 +728,7 @@ impl Store {
                 || value("desired")?.as_deref()!=Some(b"connected")
                 || value("validated-generation")?.as_deref()!=Some(retry.ownership_generation.as_bytes()) {bail!("authorization_generation_changed");}
             let queued:u32=tx.query_row("SELECT count(*) FROM media_jobs WHERE state IN ('queued','running')",[],|r|r.get(0))?;
-            if queued>=100 {bail!("media_queue_full");}
+            if queued>=100 {return Err(crate::MediaQueueFullError.into());}
             let mut data=old.data.clone();
             data["result"]["completedUploadReuse"]=json!({"requestedAt":chrono::Utc::now().to_rfc3339(),"previousReason":old.error_code});
             tx.execute("UPDATE media_jobs SET state='queued',cancel_requested=0,error_code=NULL,retryable=0,data_json=?2,payload=?3,updated_at=?4 WHERE id=?1",params![old.id,serde_json::to_string(&data)?,retry.payload,chrono::Utc::now().to_rfc3339()])?;

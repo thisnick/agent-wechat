@@ -384,38 +384,7 @@ pub async fn resource(r: &Remote, kind: &str, command: ResourceAction) -> Result
         }
     }
 }
-pub async fn wait_resource(r: &Remote, mut value: Value, kind: &str, wait: u64) -> Result<Value> {
-    let max_wait = if kind == "jobs" { 3600 } else { 900 };
-    if wait > max_wait {
-        bail!("wait must be at most{max_wait}seconds");
-    }
-    if wait == 0 {
-        return Ok(value);
-    }
-    let deadline = std::time::Instant::now() + Duration::from_secs(wait);
-    while matches!(
-        value["state"].as_str(),
-        Some("queued" | "running" | "preparing" | "uploading" | "submitting")
-    ) {
-        if std::time::Instant::now() >= deadline {
-            value["clientWaitExpired"] = json!(true);
-            return Ok(value);
-        }
-        tokio::select! {_=tokio::signal::ctrl_c()=>{set_exit(130);value["clientInterrupted"]=json!(true);return Ok(value);},_=tokio::time::sleep(Duration::from_millis(250))=>{}}
-        let id = value["id"].as_str().context("resource identity missing")?;
-        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
-        let request_path = r.path(&format!("{kind}/{}", encode(id)))?;
-        let next = tokio::select! {_=tokio::signal::ctrl_c()=>{set_exit(130);value["clientInterrupted"]=json!(true);return Ok(value);},next=tokio::time::timeout(remaining,r.get(&request_path))=>next};
-        match next {
-            Ok(result) => value = result?,
-            Err(_) => {
-                value["clientWaitExpired"] = json!(true);
-                return Ok(value);
-            }
-        }
-    }
-    Ok(value)
-}
+pub use crate::wait::wait_resource;
 pub(super) fn write_replace(path: &Path, value: &Value) -> Result<()> {
     let parent = path.parent().context("invalid receipt path")?;
     let mut output = wechat_platform::private_tempfile_in(parent, ".wx-receipt-")?;

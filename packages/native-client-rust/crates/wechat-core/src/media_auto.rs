@@ -137,7 +137,13 @@ impl Core {
                     admitted += 1;
                 }
                 Ok(None) => self.store.clear_runtime(account, &key)?,
-                Err(error) if error.to_string() == "media_queue_full" => break,
+                Err(error)
+                    if error
+                        .downcast_ref::<wechat_store::MediaQueueFullError>()
+                        .is_some() =>
+                {
+                    break
+                }
                 Err(_) => {
                     pending.attempts = pending.attempts.saturating_add(1);
                     if pending.attempts >= 3 {
@@ -156,6 +162,18 @@ impl Core {
             }
         }
         Ok(admitted)
+    }
+
+    pub(crate) fn media_network_suspended(&self, account: &str) -> Result<bool> {
+        let disconnected =
+            self.store.runtime(account, "desired")?.as_deref() == Some(b"disconnected");
+        let auto_disabled = self.store.runtime(account, "auto-connect")?.as_deref() == Some(b"0")
+            && self
+                .store
+                .runtime(account, "validated-generation")?
+                .as_deref()
+                != Some(self.ownership_generation.as_bytes());
+        Ok(disconnected || auto_disabled)
     }
 
     pub(crate) fn start_received_media_worker(self: &Arc<Self>, account: &str) {
