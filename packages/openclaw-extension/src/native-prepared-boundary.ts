@@ -64,7 +64,6 @@ export function trackNativePreparedInput(manifest: NativeDispatchManifest, recor
   prune(); if (!enabled || pending.size >= 1024) return;
   pending.set(manifest.runId, { manifest, record, expires: Date.now() + 15 * 60 * 1000 });
 }
-export const trackNativePreparedText = trackNativePreparedInput;
 /** Forget pending proofs after custody invalidation, including quoted assets. */
 export function invalidateNativePreparedInputs(accountId: string, messageIds: readonly string[]): void {
   const ids = new Set(messageIds);

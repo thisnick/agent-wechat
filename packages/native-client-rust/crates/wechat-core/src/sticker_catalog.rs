@@ -99,15 +99,6 @@ impl Core {
             coverage: "account_added".into(),
         })
     }
-    /// Read an available-feed page with a bounded opaque continuation. Requires
-    /// the account writer gate for authenticated transport/cursor persistence.
-    pub fn browse_sticker_packs(
-        &self,
-        account: &str,
-        cursor: Option<&str>,
-    ) -> Result<StickerPackList> {
-        self.browse_sticker_packs_guarded(account, cursor, None)
-    }
     pub(crate) fn browse_sticker_packs_guarded(
         &self,
         account: &str,
@@ -211,10 +202,6 @@ impl Core {
             coverage: "available_feed".into(),
         })
     }
-    /// Read current detail metadata without establishing membership or acquiring media.
-    pub fn sticker_pack_detail(&self, account: &str, pack: &str) -> Result<StickerPack> {
-        self.sticker_pack_detail_guarded(account, pack, None)
-    }
     pub(crate) fn sticker_pack_detail_guarded(
         &self,
         account: &str,
@@ -248,16 +235,6 @@ impl Core {
         self.pack_media_state(account, &mut item, Some(&ids));
         self.advertise_pack_previews(account, &mut item, &detail.summary)?;
         Ok(item)
-    }
-    /// Read the complete supplied item list and official locale captions. No
-    /// media fetch or membership change is started; URLs never enter the result.
-    pub fn sticker_pack_stickers(
-        &self,
-        account: &str,
-        pack: &str,
-        language: &str,
-    ) -> Result<StickerPackStickers> {
-        self.sticker_pack_stickers_guarded(account, pack, language, None)
     }
     pub(crate) fn sticker_pack_stickers_guarded(
         &self,

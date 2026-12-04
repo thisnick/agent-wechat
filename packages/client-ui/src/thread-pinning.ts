@@ -282,9 +282,6 @@ export class ThreadPreference<K extends Field> {
   }
 }
 
-export type PinState = PreferenceState<"pinned">;
-export const confirmedPin = (operation?: NativeOperation) =>
-  confirmedPreference(operation, "pinned");
 type PreferenceArgs = [
   session: HubSession,
   mutations: GroupMutations,

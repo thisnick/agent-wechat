@@ -32,29 +32,6 @@ const MIME_BY_FORMAT: Record<string, string> = {
   txt: "text/plain",
 };
 
-export function attachmentKindForMessageType(baseType: number): AttachmentKind | undefined {
-  if (baseType === 3) return "image";
-  if (baseType === 34) return "audio";
-  if (baseType === 43) return "video";
-  if (baseType === 49) return "file";
-  return undefined;
-}
-
-export function mediaRequestQuality(baseType: number): "best" | "full" {
-  return baseType === 3 ? "best" : "full";
-}
-
-export function attachmentKindForResult(
-  result: { type: string },
-  fallback: AttachmentKind,
-): AttachmentKind {
-  if (result.type === "image" || result.type === "emoji") return "image";
-  if (result.type === "voice") return "audio";
-  if (result.type === "video") return "video";
-  if (result.type === "file") return "file";
-  return fallback;
-}
-
 export function mediaMime(format: string, kind: AttachmentKind): string {
   const normalized = format.toLowerCase().replace(/^\./, "");
   return MIME_BY_FORMAT[normalized] ?? (
@@ -71,23 +48,6 @@ function appendReference(body: string, reference: string): string {
 
 function safeDisplayName(name: string): string {
   return name.replace(/[\r\n\0]/g, " ").trim() || "attachment";
-}
-
-export function attachmentFallbackFilename(
-  kind: AttachmentKind,
-  localId: number,
-  originalBody = "",
-): string {
-  if (kind === "file" && originalBody && !originalBody.trimStart().startsWith("<")) {
-    return safeDisplayName(originalBody);
-  }
-  const extension = kind === "image" ? "jpg" : kind === "audio" ? "mp3" : kind === "video" ? "mp4" : "bin";
-  return `message-${localId}.${extension}`;
-}
-
-export function attachmentSourceBody(originalBody: string, kind: AttachmentKind | undefined): string {
-  if (!kind || kind === "file") return originalBody;
-  return originalBody.trimStart().startsWith("<") ? "" : originalBody;
 }
 
 /**

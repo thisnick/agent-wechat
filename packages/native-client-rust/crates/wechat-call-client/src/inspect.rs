@@ -356,14 +356,6 @@ impl AudioTrackAnalyzer {
         }
     }
 
-    pub fn frames(&self) -> u64 {
-        self.frames
-    }
-
-    pub fn rms_db(&self) -> f64 {
-        self.recent_rms_db
-    }
-
     pub fn report(&self, now: Instant) -> AudioTrackReport {
         let duration_ms = if self.sample_rate > 0 {
             self.samples * 1_000 / u64::from(self.sample_rate)
@@ -1409,34 +1401,6 @@ impl CallMediaInspector {
     ) {
         if let Some(track) = self.video_receive.get_mut(&track_id) {
             track.observe_decoded(frame, now);
-        }
-    }
-
-    pub fn total_rx_audio_frames(&self, track_id: Option<u32>) -> u64 {
-        match track_id {
-            Some(id) => self.audio_receive.get(&id).map_or(0, |t| t.frames()),
-            None => self.audio_receive.values().map(|t| t.frames()).sum(),
-        }
-    }
-
-    pub fn max_rx_audio_rms_db(&self, track_id: Option<u32>) -> f64 {
-        match track_id {
-            Some(id) => self
-                .audio_receive
-                .get(&id)
-                .map_or(LEVEL_FLOOR_DB, |t| t.rms_db()),
-            None => self
-                .audio_receive
-                .values()
-                .map(|t| t.rms_db())
-                .fold(LEVEL_FLOOR_DB, f64::max),
-        }
-    }
-
-    pub fn total_rx_video_frames(&self, track_id: Option<u32>) -> u64 {
-        match track_id {
-            Some(id) => self.video_receive.get(&id).map_or(0, |t| t.frames()),
-            None => self.video_receive.values().map(|t| t.frames()).sum(),
         }
     }
 

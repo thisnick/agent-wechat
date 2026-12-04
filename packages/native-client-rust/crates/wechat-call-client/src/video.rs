@@ -766,15 +766,7 @@ pub struct LocalVideoCapture {
 
 impl LocalVideoCapture {
     pub fn start(source: &CameraSource, format: CallVideoFormat) -> Result<Self> {
-        Self::start_with_ffmpeg(source, format, None)
-    }
-
-    pub fn start_with_ffmpeg(
-        source: &CameraSource,
-        format: CallVideoFormat,
-        override_ffmpeg: Option<&Path>,
-    ) -> Result<Self> {
-        Self::start_inner(source, format, override_ffmpeg, videotoolbox_enabled())
+        Self::start_inner(source, format, None, videotoolbox_enabled())
     }
 
     fn start_inner(
@@ -817,25 +809,6 @@ impl LocalVideoCapture {
             wait_for_keyframe: false,
             started_at,
         })
-    }
-
-    /// Start a standalone MJPEG camera capture for local pre-call preview.
-    pub fn start_preview(
-        source: &CameraSource,
-        max_width: u16,
-        max_height: u16,
-        max_fps: u8,
-        override_ffmpeg: Option<&Path>,
-    ) -> Result<Self> {
-        let format = CallVideoFormat {
-            codec: CallVideoCodec::Jpeg,
-            mode: CallVideoMode::Transcoded,
-            max_width,
-            max_height,
-            max_fps,
-            bitrate_kbps: None,
-        };
-        Self::start_with_ffmpeg(source, format, override_ffmpeg)
     }
 
     /// Await the freshest available captured frame without fixed-interval polling.
