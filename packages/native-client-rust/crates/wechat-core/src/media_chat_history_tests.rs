@@ -165,6 +165,42 @@ async fn chat_history_items_list_and_download_their_own_attachments() {
     assert_eq!(again.state, "available");
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_item_download_does_not_retry_after_the_job_was_cancelled() {
+    let (tmp, core, upstream, received) = fixture();
+    let message = insert_chat_history(&tmp);
+    let image = core
+        .chat_history_item_assets_locked("one", &message, "0")
+        .await
+        .unwrap();
+    upstream
+        .refusals
+        .lock()
+        .unwrap()
+        .push(MediaQuality::Original);
+    let job = core
+        .start_chat_history_item_transfer(
+            "one",
+            "0",
+            MediaTransferRequest {
+                message_id: message.clone(),
+                asset_id: Some(image[0].id.clone()),
+                quality: MediaVariant::Original,
+            },
+        )
+        .unwrap();
+    // The first request is in flight; the job is cancelled before the CDN refuses it.
+    assert_eq!(received.recv().unwrap(), "synthetic-image");
+    core.cancel_media_job("one", &job.id).unwrap();
+    release(&upstream);
+    assert_eq!(wait_for_job(&core, &job.id).await, "cancelled");
+    // No second request: the retry checks the job before asking the CDN again.
+    assert_eq!(
+        *upstream.qualities.lock().unwrap(),
+        [MediaQuality::Original]
+    );
+}
+
 #[test]
 fn item_plans_follow_the_official_file_types() {
     use crate::chat_history::ItemMedia;

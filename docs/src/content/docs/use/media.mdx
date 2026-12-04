@@ -150,7 +150,7 @@ Read the item IDs from the message's `chatHistory`. List an item's copies with `
 </TabItem>
 </Tabs>
 
-An item's image offers its original and thumbnail; a video its normal copy and thumbnail; a file the file itself. These copies are kept in the daemon's own media files and are not written into the official profile. They are not downloaded automatically.
+An item's image offers its original and thumbnail; a video its normal copy and thumbnail; a file the file itself. When the CDN refuses an item image's original, the daemon fetches its standard copy instead, and the asset's `actualVariant` says which copy was saved. These copies are kept in the daemon's own media files and are not written into the official profile. They are not downloaded automatically.
 
 ## Download multiple messages
 
