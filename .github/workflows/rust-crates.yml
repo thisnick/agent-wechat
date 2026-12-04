@@ -89,7 +89,7 @@ jobs:
           RELEASE_VERSION: ${{ inputs.version }}
       - name: Build public examples from the libraries
         run: |
-          if cargo tree --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-protocol --no-default-features --features pure-rust-crypto | grep -i openssl; then
+          if cargo tree --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-protocol | grep -i openssl; then
             echo "Unexpected OpenSSL dependency in wechat-protocol" >&2
             exit 1
           fi

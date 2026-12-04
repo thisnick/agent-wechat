@@ -188,6 +188,9 @@ jobs:
             packages+=(--exclude wechat-simulator)
           fi
           cargo test --workspace "${packages[@]}" --locked
+          # On its own, so a dependency feature that only another workspace
+          # crate turns on is not masked.
+          cargo test --locked -p wechat-protocol
       # Workspace default-feature tests above already cover the native codec and
       # audio libraries. Keep the virtual-device and portable-target checks here
       # instead of scheduling another Linux runner for the same unit tests.
