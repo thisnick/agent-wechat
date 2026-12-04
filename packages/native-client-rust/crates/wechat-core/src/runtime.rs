@@ -803,6 +803,7 @@ impl Core {
         self.persist_state(account, &state, false)?;
 
         self.fence_call_authority(account);
+        self.clear_ephemeral_account_caches(account);
         self.store.clear_runtime(account, "validated-generation")?;
         self.store
             .put_runtime(account, "desired", b"disconnected")?;
@@ -861,6 +862,7 @@ impl Core {
     pub fn disconnect(&self, account: &str) -> Result<()> {
         self.stop_native_account(account);
         self.fence_call_authority(account);
+        self.clear_ephemeral_account_caches(account);
         self.store.clear_runtime(account, "validated-generation")?;
         if let Ok(map) = self.cancels.lock() {
             if let Some(cancel) = map.get(&format!("login-active:{account}")) {
@@ -878,7 +880,6 @@ impl Core {
     }
     pub fn logout_local(&self, account: &str) -> Result<()> {
         self.sticker_metadata.invalidate_account(account);
-        self.clear_ephemeral_account_caches(account);
         self.disconnect(account)?;
         let stamp = now();
         let mut op = Operation {

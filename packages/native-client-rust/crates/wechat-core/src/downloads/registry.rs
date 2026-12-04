@@ -19,13 +19,11 @@ pub(crate) struct DownloadRegistry {
     bundles: BTreeMap<(String, String), BundleRecord>,
 }
 
-/// Session fence invalidating ephemeral bundles on sign-out or ownership-generation changes,
-/// while surviving ordinary in-session key renewals (`renew_session`).
+/// Session fence invalidating ephemeral bundles when `logout-epoch` advances,
+/// while surviving routine in-session key renewals and reconnect validation writes.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct DownloadFence {
     pub logout_epoch: Option<Vec<u8>>,
-    pub logged_out: bool,
-    pub validated_generation: Option<Vec<u8>>,
 }
 
 pub(crate) struct BundleRecord {
@@ -173,18 +171,5 @@ pub(crate) fn current_download_fence(
         .store
         .runtime(account, "logout-epoch")
         .map_err(|e| DownloadError::Internal(e.to_string()))?;
-    let logged_out = core
-        .store
-        .runtime(account, "logged-out")
-        .map_err(|e| DownloadError::Internal(e.to_string()))?
-        .is_some();
-    let validated_generation = core
-        .store
-        .runtime(account, "validated-generation")
-        .map_err(|e| DownloadError::Internal(e.to_string()))?;
-    Ok(DownloadFence {
-        logout_epoch,
-        logged_out,
-        validated_generation,
-    })
+    Ok(DownloadFence { logout_epoch })
 }

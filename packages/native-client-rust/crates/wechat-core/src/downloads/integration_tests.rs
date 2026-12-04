@@ -806,12 +806,45 @@ async fn session_renewal_mid_download_does_not_cancel_bundle() {
     content.body.read_to_end(&mut bytes).unwrap();
     assert_eq!(bytes, orig_bytes);
 
-    // Changing ownership validation generation invalidates the ready bundle.
+    // A bundle created with a stale validated-generation (e.g. after daemon restart before
+    // the first sync/heartbeat) must remain valid after heartbeat writes the current generation.
     core.store
-        .put_runtime("one", "validated-generation", b"other-owner")
+        .put_runtime("one", "validated-generation", b"previous-process-gen")
         .unwrap();
+    let stale_bundle = core
+        .create_message_download_with_scope(
+            "one",
+            MessageDownloadRequest {
+                message_ids: vec![seed_image_message(
+                    &core,
+                    "peer_g",
+                    orig_bytes.len(),
+                    std_bytes.len(),
+                    "97002",
+                )],
+                source_thread_id: Some("peer_g".into()),
+                quality: Some(DownloadQuality::Original),
+                cached_only: None,
+            },
+            true,
+        )
+        .await
+        .unwrap();
+    core.store
+        .mark_validated_if_active("one", &core.ownership_generation)
+        .unwrap();
+    let stale_ready = wait_ready(&core, &stale_bundle.id).await;
+    assert_eq!(stale_ready.state, DownloadBundleState::Ready);
+
+    // Explicit disconnect clears previously created bundles.
+    core.disconnect("one").unwrap();
     assert_eq!(
         core.message_download_with_scope("one", &ready.id, true)
+            .unwrap_err(),
+        DownloadError::NotFound
+    );
+    assert_eq!(
+        core.message_download_with_scope("one", &stale_ready.id, true)
             .unwrap_err(),
         DownloadError::NotFound
     );
