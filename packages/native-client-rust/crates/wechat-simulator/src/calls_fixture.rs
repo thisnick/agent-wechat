@@ -647,6 +647,7 @@ async fn input_line(reader: &mut (impl AsyncBufRead + Unpin)) -> Result<Option<S
     }
 }
 
+#[expect(clippy::too_many_lines)]
 async fn control(
     core: &Arc<Core>,
     backend: &Backend,

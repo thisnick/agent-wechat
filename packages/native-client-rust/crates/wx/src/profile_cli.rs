@@ -257,6 +257,7 @@ fn parse_handle(input: &str, name: &str, generation: &str) -> Result<SourceMessa
     }
     Ok(serde_json::from_value(value["source"].clone())?)
 }
+#[expect(clippy::too_many_lines)]
 pub fn run(
     mut config: settings::File,
     selected: Option<&str>,

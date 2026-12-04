@@ -756,6 +756,7 @@ pub async fn send(
 }
 
 #[allow(clippy::too_many_arguments)] // Mirrors one command's mutually exclusive payload flags.
+#[expect(clippy::too_many_lines)]
 pub async fn send_with_replay_status(
     r: &Remote,
     config: &settings::File,

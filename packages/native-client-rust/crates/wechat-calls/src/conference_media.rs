@@ -215,6 +215,7 @@ impl ConferenceReceiver {
 
     /// Consume one conference relay packet and return decoded audio, reassembled video
     /// and keyframe-request signals.
+    #[expect(clippy::too_many_lines)]
     pub fn consume_media(
         &mut self,
         epoch: MediaEpoch,

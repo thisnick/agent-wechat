@@ -436,6 +436,7 @@ fn validate_preserved_child_xml(xml: &str) -> Result<&str> {
     trimmed.get(root.range()).context("invalid_forward_xml")
 }
 
+#[expect(clippy::too_many_lines)]
 fn serialize_record_info(payload: &CombineRecordPayload) -> Result<String> {
     ensure!(
         !payload.items.is_empty() && payload.items.len() <= MAX_COMBINE_FORWARD_ITEMS,

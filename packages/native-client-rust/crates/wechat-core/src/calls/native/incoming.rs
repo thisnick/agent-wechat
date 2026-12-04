@@ -30,6 +30,7 @@ fn known_invitation(note: &IncomingNotification) -> bool {
         && note.control.conference.unknown_fields.is_empty()
 }
 
+#[expect(clippy::too_many_lines)]
 pub(super) async fn prepare(
     inner: Arc<Inner>,
     request: IncomingRequest,
@@ -315,6 +316,7 @@ impl Actor {
             ignored_cancellations: 0,
         })
     }
+    #[expect(clippy::too_many_lines)]
     fn run(mut self) -> Result<()> {
         if self.drain_commands()? {
             return Ok(());

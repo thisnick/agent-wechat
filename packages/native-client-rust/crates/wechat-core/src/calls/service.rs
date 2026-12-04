@@ -1746,6 +1746,7 @@ impl CallService {
         }
         Ok((identity, generation))
     }
+    #[expect(clippy::too_many_lines)]
     pub async fn command(self: &Arc<Self>, client: &str, command: CallCommand) -> Result<()> {
         if self.shutdown_state.load(Ordering::Acquire) != 0 {
             return Err(error(CallErrorCode::Closed));
@@ -1917,6 +1918,7 @@ impl CallService {
         }
         Ok(())
     }
+    #[expect(clippy::too_many_lines)]
     fn prepare(&self, client: &str, command: CallCommand) -> Result<Prepared> {
         let request_id = command.request_id().to_owned();
         let mut s = self.lock()?;
@@ -2944,6 +2946,7 @@ impl CallService {
     /// Attach a media socket with a negotiated call protocol version and optional
     /// cross-stream A/V sync configuration.
     #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_lines)]
     pub async fn attach_media_with_options(
         &self,
         account: &str,

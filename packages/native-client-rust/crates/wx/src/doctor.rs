@@ -243,6 +243,7 @@ pub(crate) async fn run_cli(
 }
 
 /// Core diagnostic routine, separated from printing so unit tests can inspect structured reports.
+#[expect(clippy::too_many_lines)]
 pub(crate) async fn diagnose(
     overrides: &Overrides,
     env: &Environment,
@@ -419,6 +420,7 @@ pub(crate) async fn diagnose(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_lines)]
 async fn inspect_folder(
     config: &ServerConfig,
     source: DataDirSource,
@@ -1214,6 +1216,7 @@ fn check_multiple_owners(
     }
 }
 
+#[expect(clippy::too_many_lines)]
 fn evaluate_db_inspection(
     check_id: &str,
     redacted_role: &str,
@@ -2151,6 +2154,7 @@ fn read_official_profiles_readonly(data_dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+#[expect(clippy::too_many_lines)]
 fn check_official_profiles(
     data_dir: &Path,
     accounts: &[wechat_store::Account],
@@ -2429,6 +2433,7 @@ fn short_tool_ver(line: &str) -> String {
     }
 }
 
+#[expect(clippy::too_many_lines)]
 async fn check_running_daemon(
     data_dir: &Path,
     token_file: &Path,

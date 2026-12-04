@@ -194,6 +194,7 @@ fn feedback_prints_repository_and_prefilled_issue_url_without_daemon() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[expect(clippy::too_many_lines)]
 async fn send_counting_gating_and_unexpected_error_reporting_work_end_to_end() {
     let temp = tempfile::tempdir().unwrap();
     let home = temp.path().join("home");

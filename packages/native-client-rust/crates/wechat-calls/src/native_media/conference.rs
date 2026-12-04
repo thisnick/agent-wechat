@@ -107,6 +107,7 @@ pub fn run_conference_media<H: ConferenceMediaHost>(
 }
 
 /// Run conference audio + optional video media transport over the negotiated relay.
+#[expect(clippy::too_many_lines)]
 pub fn run_conference_media_with_video<H: ConferenceMediaHost>(
     host: &H,
     selected: SelectedRelay,

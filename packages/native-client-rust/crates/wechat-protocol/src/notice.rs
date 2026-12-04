@@ -3,6 +3,7 @@
 use crate::crypto::md5;
 use anyhow::{ensure, Result};
 
+#[expect(clippy::too_many_lines)]
 pub fn from_md5_hex(hex: &str) -> Result<u32> {
     ensure!(
         hex.len() == 32

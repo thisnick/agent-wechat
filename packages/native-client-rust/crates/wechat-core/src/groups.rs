@@ -226,6 +226,7 @@ impl Core {
         })
         .await
     }
+    #[expect(clippy::too_many_lines)]
     fn admit_group(
         &self,
         account: &str,
@@ -419,6 +420,7 @@ impl Core {
             )?,
         )
     }
+    #[expect(clippy::too_many_lines)]
     fn execute_group<F>(&self, account: &str, id: &str, mut remote: F) -> Result<Operation>
     where
         F: FnMut(&mut AccountState, &GroupRpc) -> Result<Vec<u8>>,
@@ -637,6 +639,7 @@ impl Core {
             "group_outcome_unknown",
         )
     }
+    #[expect(clippy::too_many_lines)]
     fn project_group_receipts(
         &self,
         op: &Operation,

@@ -52,6 +52,7 @@ pub fn run_direct_media_with_video<H: DirectMediaHost>(
 
 /// Run direct voice + optional video transport, reusing a ringing [`PreconnectedRelay`]
 /// when its room/member/connection/endpoint matches the admitted `Join` relay.
+#[expect(clippy::too_many_lines)]
 pub fn run_direct_media_with_preconnected_relay<H: DirectMediaHost>(
     host: &H,
     options: DirectMediaOptions,
@@ -1087,6 +1088,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::too_many_lines)]
     fn early_handshake_bwe_flagged_idr_burst_is_drained_opened_and_reassembled() {
         use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
         use std::sync::{
@@ -1326,6 +1328,7 @@ mod tests {
     }
 
     /// Whether a video call whose peer sends nothing sends P2S before the peer idle timeout.
+    #[expect(clippy::too_many_lines)]
     fn reports_p2s_without_video(wants_peer_video: bool) -> bool {
         use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
         use std::sync::{
@@ -1513,6 +1516,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::too_many_lines)]
     fn preconnected_relay_delivers_buffered_seq0_idr_without_second_checkin() {
         use super::super::preconnect_relay;
         use std::net::{Ipv4Addr, SocketAddr, UdpSocket};

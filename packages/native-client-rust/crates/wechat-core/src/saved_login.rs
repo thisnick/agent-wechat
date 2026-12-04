@@ -581,6 +581,7 @@ mod tests {
         (record, sealed)
     }
     #[test]
+    #[expect(clippy::too_many_lines)]
     fn saved_login_encrypted_profile_restart_generation_and_fences() {
         use md5::{Digest as _, Md5};
         let d = tempfile::tempdir().unwrap();

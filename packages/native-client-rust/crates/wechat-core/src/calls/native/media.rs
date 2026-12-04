@@ -994,6 +994,7 @@ fn prepare_rx_video_frame_at(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_lines)]
 fn process_rx_video_frame(
     is_conference: bool,
     target_format: CallVideoFormat,
@@ -1372,6 +1373,7 @@ impl MonotonicWireTimestamp {
 
 /// Spawn the outbound video pass-through/transcoder adapter thread feeding `DirectVideoTx`
 /// into the WeChat UDP media loop.
+#[expect(clippy::too_many_lines)]
 pub(super) fn spawn_video_tx_bridge(
     worker: Arc<Worker>,
     send_format: CallVideoFormat,

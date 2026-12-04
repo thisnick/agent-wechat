@@ -144,6 +144,7 @@ impl Engine {
             requests: Mutex::default(),
         })
     }
+    #[expect(clippy::too_many_lines)]
     pub(crate) fn request(&self, request: Request) -> Result<Value> {
         *self
             .requests
@@ -640,6 +641,7 @@ impl Engine {
             }
         }
     }
+    #[expect(clippy::too_many_lines)]
     pub fn control(&self, control: Control) -> Result<Value> {
         let mut db = self
             .db

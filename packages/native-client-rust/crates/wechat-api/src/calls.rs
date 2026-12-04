@@ -587,6 +587,7 @@ async fn control_socket(socket: WebSocket, app: App, claims: Claims, account: St
     let _ = send(&mut sink, Message::Close(None)).await;
 }
 
+#[expect(clippy::too_many_lines)]
 async fn media_socket(socket: WebSocket, app: App, claims: Claims, account: String, call: String) {
     let Ok(service) = app.core.call_service(&account) else {
         return;

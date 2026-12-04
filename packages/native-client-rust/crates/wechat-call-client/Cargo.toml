@@ -6,6 +6,9 @@ license.workspace = true
 publish = false
 description = "Shared native call WebSocket transport, audio/video capture, mixing and decode foundation for wx CLI and desktop"
 
+[lints]
+workspace = true
+
 [dependencies]
 anyhow.workspace = true
 futures-util = "0.3"

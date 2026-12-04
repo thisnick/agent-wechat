@@ -310,6 +310,7 @@ pub(crate) fn require_single_message_shard(location: &ProfileLocation) -> Result
 /// not allocate new chats/maps, infer sort collisions, update FTS or project
 /// unknown media/system commands. A partial error may follow a committed message
 /// transaction; recover by retrying the same durable input.
+#[expect(clippy::too_many_lines)]
 pub fn apply_incoming_text(
     location: &ProfileLocation,
     keys: &KeyFile,

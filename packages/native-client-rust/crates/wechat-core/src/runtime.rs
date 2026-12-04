@@ -1064,6 +1064,7 @@ impl Core {
         next.updated_at = now();
         self.store.save_operation(&next)
     }
+    #[expect(clippy::too_many_lines)]
     async fn login_worker(
         self: &Arc<Self>,
         op: Operation,
@@ -1892,6 +1893,7 @@ impl Core {
         }
         Ok(intent)
     }
+    #[expect(clippy::too_many_lines)]
     async fn perform_send(self: &Arc<Self>, account: &str, id: &str) -> Result<()> {
         let send_guard = self.text_send_gate(account)?.lock_owned().await;
         let guard = self.lock_account(account).await?;
@@ -3540,6 +3542,7 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    #[expect(clippy::too_many_lines)]
     async fn contact_card_send_resolves_contacts_forwards_cards_and_proxies_avatar() {
         use wechat_protocol::protobuf as p;
         struct CardUpstream {
@@ -3754,6 +3757,7 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    #[expect(clippy::too_many_lines)]
     async fn forward_messages_executes_separate_and_combine_with_idempotency_and_guards() {
         use wechat_protocol::protobuf as p;
 
@@ -4406,6 +4410,7 @@ pub(crate) mod tests {
         assert!(core.save_state("one", &wrong).is_err());
     }
     #[tokio::test]
+    #[expect(clippy::too_many_lines)]
     async fn durable_batch_projects_before_event_and_exact_read_cas_preserves_other_state() {
         use wechat_protocol::{
             protobuf as p,
@@ -4735,6 +4740,7 @@ pub(crate) mod tests {
         );
     }
     #[tokio::test]
+    #[expect(clippy::too_many_lines)]
     async fn all_mentions_require_current_owner_or_admin_and_recheck_before_submission() {
         use wechat_profile::{GroupProjection, NativeRosterPatch, RawFields, SqlValue};
         struct NoSend;
@@ -4902,6 +4908,7 @@ pub(crate) mod tests {
         assert_eq!(core.store.send("one", &owner.id).unwrap().state, "accepted");
     }
     #[tokio::test]
+    #[expect(clippy::too_many_lines)]
     async fn queued_mentions_keep_frozen_wire_material_when_current_names_exceed_text_limits() {
         use wechat_profile::{ContactProjection, GroupProjection, RawFields, SqlValue};
         type Captured = Arc<Mutex<Vec<(String, String)>>>;
@@ -5077,6 +5084,7 @@ pub(crate) mod tests {
                 && !source.contains("Long shared name")));
     }
     #[tokio::test]
+    #[expect(clippy::too_many_lines)]
     async fn mentioned_text_and_quotes_freeze_names_replay_and_project_official_source() {
         use wechat_profile::{ContactProjection, GroupProjection, RawFields, SqlValue};
         let temp = tempfile::tempdir().unwrap();
@@ -5523,6 +5531,7 @@ pub(crate) mod tests {
         );
     }
     #[tokio::test]
+    #[expect(clippy::too_many_lines)]
     async fn quote_intents_bind_source_identity_and_reuse_sealed_material_for_replay_and_projection(
     ) {
         use wechat_protocol::protobuf as p;

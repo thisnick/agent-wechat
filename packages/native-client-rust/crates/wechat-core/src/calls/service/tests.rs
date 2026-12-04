@@ -1331,6 +1331,7 @@ async fn conference_creation_and_later_invitation_keep_admission_outcomes_separa
 }
 
 #[tokio::test]
+#[expect(clippy::too_many_lines)]
 async fn video_negotiation_camera_control_and_binary_frames_work_independently_of_audio() {
     let (backend, mut attempts) = FakeBackend::new();
     backend.video_enabled.store(true, Ordering::Release);
@@ -1637,6 +1638,7 @@ async fn video_negotiation_camera_control_and_binary_frames_work_independently_o
 }
 
 #[tokio::test]
+#[expect(clippy::too_many_lines)]
 async fn attach_media_replays_pre_attach_video_gop_and_requests_keyframe_on_gap() {
     let (backend, mut attempts) = FakeBackend::new();
     backend.video_enabled.store(true, Ordering::Release);
@@ -2139,6 +2141,7 @@ async fn clear_video_drops_queued_synced_frames_keeps_camera_on_and_requests_key
 }
 
 #[tokio::test]
+#[expect(clippy::too_many_lines)]
 async fn shared_clock_single_long_gop_overflow_drops_until_next_keyframe() {
     let (backend, mut attempts) = FakeBackend::new();
     backend.video_enabled.store(true, Ordering::Release);

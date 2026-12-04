@@ -13,6 +13,9 @@ categories = ["multimedia::audio", "network-programming"]
 include = ["src/**", "examples/**", "README.md", "LICENSE", "NOTICE.md", "LICENSE-OPUS", "LICENSE-OPUSIC"]
 publish = ["crates-io"]
 
+[lints]
+workspace = true
+
 [package.metadata.docs.rs]
 targets = ["x86_64-unknown-linux-gnu"]
 

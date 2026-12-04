@@ -586,6 +586,7 @@ pub fn apply_media_resource_variants(
     apply_media_resource_set(location, keys, input, options, true)
 }
 #[allow(clippy::collapsible_else_if)]
+#[expect(clippy::too_many_lines)]
 fn apply_media_resource_set(
     location: &ProfileLocation,
     keys: &KeyFile,

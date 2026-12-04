@@ -13,6 +13,9 @@ keywords = ["wechat", "protocol", "profile"]
 categories = ["network-programming"]
 include = ["src/**", "tests/**", "examples/**", "README.md", "LICENSE", "NOTICE", "build.rs", "fixtures/**", "vendor/silk/**"]
 
+[lints]
+workspace = true
+
 [dependencies]
 libc.workspace = true
 tempfile.workspace = true

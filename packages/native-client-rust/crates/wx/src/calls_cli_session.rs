@@ -754,6 +754,7 @@ pub(crate) async fn run_with_daemon(
 }
 
 /// Entrypoint for local-IPC session commands that require no daemon flags or token.
+#[expect(clippy::too_many_lines)]
 pub(crate) async fn run_local(command: SessionCommand, json: bool) -> Result<()> {
     let output = Output::new(json);
     match command {
@@ -1303,6 +1304,7 @@ fn session_process_alive(meta: &SessionMetadata) -> bool {
     }
 }
 
+#[expect(clippy::too_many_lines)]
 async fn start_detached(
     spawn: &SessionSpawnContext,
     mut options: SessionRunOptions,
@@ -2391,6 +2393,7 @@ fn ipc_err(id: Option<&Value>, code: &str, message: impl Into<String>) -> Value 
     obj
 }
 
+#[expect(clippy::too_many_lines)]
 async fn run_foreground(
     remote: &Remote,
     options: SessionRunOptions,
@@ -3481,6 +3484,7 @@ struct CommandContext<'a> {
     rec_jobs: &'a mut RecordingJobs,
 }
 
+#[expect(clippy::too_many_lines)]
 async fn handle_engine_command(
     ctx: CommandContext<'_>,
     request: Value,
@@ -4928,6 +4932,7 @@ async fn rollback_failed_hangup(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_lines)]
 async fn handle_control_event(
     event: &CallEvent,
     control: &mut Control,
@@ -5429,6 +5434,7 @@ fn finalize_active_call(
 // IPC server connection handler & concurrent `wait` / `events.follow`
 // ---------------------------------------------------------------------------
 
+#[expect(clippy::too_many_lines)]
 async fn handle_ipc_stream<R, W>(
     reader: R,
     mut writer: W,
@@ -5623,6 +5629,7 @@ fn matches_media_entry(args: &SessionWaitArgs, entry: &(String, MediaInspectionR
     args.call_id.as_deref().is_none_or(|id| id == entry.0) && args.matches_media(&entry.1)
 }
 
+#[expect(clippy::too_many_lines)]
 async fn run_wait_request(bus: &Arc<SharedEventBus>, request: &Value) -> Result<Value> {
     let _waiter = bus.enter_waiter();
     let args: SessionWaitArgs =
@@ -5924,6 +5931,7 @@ mod tests {
         ws.on_upgrade(move |socket| handle_mock_control(socket, state))
     }
 
+    #[expect(clippy::too_many_lines)]
     async fn handle_mock_control(mut socket: WebSocket, state: MockDaemonState) {
         let _ = socket.recv().await; // call.hello
         let hello = CallEvent::Hello {
@@ -6246,6 +6254,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(clippy::too_many_lines)]
     async fn session_end_to_end_ipc_dial_tone_fft_video_snapshot_record_and_hangup() {
         let state = MockDaemonState::default();
         let router = Router::new()

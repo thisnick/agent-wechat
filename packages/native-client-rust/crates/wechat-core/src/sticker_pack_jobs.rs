@@ -264,6 +264,7 @@ impl Core {
         }
         self.project_sticker_packs(account, records)
     }
+    #[expect(clippy::too_many_lines)]
     pub(super) fn perform_sticker_pack_job(
         &self,
         account: &str,

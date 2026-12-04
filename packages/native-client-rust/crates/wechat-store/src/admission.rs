@@ -626,6 +626,7 @@ fn hex_encode(bytes: &[u8]) -> String {
 ///
 /// Never opens any file for writing, never takes `owner.lock`, never invokes SQLite
 /// (so no `-shm` is created or modified), and never creates or removes scratch directories.
+#[expect(clippy::too_many_lines)]
 pub fn inspect_readonly(path: &Path, supported_schema_version: i64) -> DatabaseInspection {
     let mut members = Vec::new();
     let mut family_map = BTreeMap::new();

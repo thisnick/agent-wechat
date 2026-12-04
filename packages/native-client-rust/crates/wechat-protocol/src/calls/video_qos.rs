@@ -485,6 +485,7 @@ impl VideoP2sAccumulator {
 
     /// Close the current telemetry window at `now_ms`, advance window anchors and return
     /// a [`VideoP2sReport`] ready for [`crate::calls::video_packet::encode_p2s_report`].
+    #[expect(clippy::too_many_lines)]
     pub fn snapshot(
         &mut self,
         remote_member: u16,

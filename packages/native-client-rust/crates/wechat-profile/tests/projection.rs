@@ -1088,6 +1088,7 @@ fn sparse_contact_and_native_roster_updates_preserve_opaque_fields_and_only_remo
 }
 
 #[test]
+#[expect(clippy::too_many_lines)]
 fn roster_patch_clears_omitted_fields_while_preserving_unchanged_delta_members_and_extensions() {
     let d = fixture();
     let loc = ProfileLocation::new(d.path().join("account")).unwrap();

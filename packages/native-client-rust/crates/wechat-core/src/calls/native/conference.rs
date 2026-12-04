@@ -305,6 +305,7 @@ fn invitation_results(
         .collect()
 }
 
+#[expect(clippy::too_many_lines)]
 pub(super) fn run(
     transport: &FencedTransport,
     mut state: AccountState,

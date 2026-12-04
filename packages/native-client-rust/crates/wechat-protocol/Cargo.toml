@@ -13,6 +13,9 @@ keywords = ["wechat", "protocol", "profile"]
 categories = ["network-programming"]
 include = ["src/**", "tests/**", "examples/**", "README.md", "LICENSE", "NOTICE", "build.rs", "fixtures/**", "vendor/silk/**"]
 
+[lints]
+workspace = true
+
 [features]
 default = ["voice-silk", "openssl-crypto"]
 # Compile the bundled C SILK voice codec (`silk::encode` and `silk::decode`).

@@ -150,6 +150,7 @@ pub async fn watch(
 }
 /// Follow the event stream, passing each event to `emit`. A broken pipe from
 /// `emit` ends the watch successfully.
+#[expect(clippy::too_many_lines)]
 async fn watch_with(
     r: &Remote,
     explicit_cursor: Option<String>,

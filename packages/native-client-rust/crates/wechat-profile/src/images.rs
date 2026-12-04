@@ -193,6 +193,7 @@ impl ProfileReader {
     /// exact resource join (type 65537, including server-transcoded JPEG
     /// copies) or the XML content MD5. A filename suffix alone is not a quality
     /// proof.
+    #[expect(clippy::too_many_lines)]
     pub fn cached_image(&self, id: &SourceMessageId, quality: ImageQuality) -> Result<CachedImage> {
         if !crate::schema::message_table(&id.table) {
             return Err(ProfileError::InvalidQuery);

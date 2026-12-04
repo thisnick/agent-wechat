@@ -861,6 +861,7 @@ impl ProfileReader {
         Ok(result)
     }
 
+    #[expect(clippy::too_many_lines)]
     pub fn messages(&self, q: &MessageQuery) -> Result<Page<Message>> {
         let n = limit(q.limit)?;
         if let Some(chat) = &q.chat {

@@ -667,6 +667,7 @@ pub(crate) fn var_out(mut n: u64, out: &mut Vec<u8>) {
     }
     out.push(n as u8)
 }
+#[expect(clippy::too_many_lines)]
 pub fn apply_message_projection(
     location: &ProfileLocation,
     keys: &KeyFile,

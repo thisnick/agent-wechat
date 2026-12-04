@@ -319,6 +319,7 @@ impl Core {
             order,
         )
     }
+    #[expect(clippy::too_many_lines)]
     pub(super) fn perform_saved_sticker_job(
         &self,
         account: &str,

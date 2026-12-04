@@ -136,6 +136,7 @@ fn member_reply(username: &str, remove: bool, status: u64) -> Result<Vec<u8>> {
     }
     p::message(&fields)
 }
+#[expect(clippy::too_many_lines)]
 pub(super) fn mutate(db: &mut Connection, session: &Session, rpc: &GroupRpc) -> Result<Vec<u8>> {
     check_session(db, session)?;
     let fields = p::decode(&rpc.body)?;

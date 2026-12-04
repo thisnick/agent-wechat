@@ -585,6 +585,7 @@ impl Core {
         };
         Ok(matches!(local_type, Some(0..=4)))
     }
+    #[expect(clippy::too_many_lines)]
     fn apply_sync_command_once(
         &self,
         account: &str,
@@ -2113,6 +2114,7 @@ mod encrypted_roundtrip {
         );
     }
     #[test]
+    #[expect(clippy::too_many_lines)]
     fn supported_status_controls_recover_blocked_batch_without_session_mutation() {
         use base64::Engine;
         let temporary = tempfile::tempdir().unwrap();
@@ -2458,6 +2460,7 @@ mod encrypted_roundtrip {
     }
 
     #[tokio::test]
+    #[expect(clippy::too_many_lines)]
     async fn reordered_unread_columns_recover_message_only_commit_and_exact_read_once() {
         use base64::Engine;
         let temporary = tempfile::tempdir().unwrap();
@@ -3175,6 +3178,7 @@ mod encrypted_roundtrip {
         );
     }
 
+    #[expect(clippy::too_many_lines)]
     fn partial_read_fixture(
         operation: u32,
         ordinary_peer: &str,
@@ -3435,6 +3439,7 @@ mod encrypted_roundtrip {
         );
     }
     #[test]
+    #[expect(clippy::too_many_lines)]
     fn encrypted_all_families_new_groups_outgoing_u64_and_replay_have_durable_rows_before_events() {
         let temporary = tempfile::tempdir().unwrap();
         let store = Arc::new(Store::open(&temporary.path().join("data")).unwrap());
@@ -3862,6 +3867,7 @@ impl Core {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_lines)]
     pub(crate) fn project_accepted_media_source(
         &self,
         account: &str,
