@@ -160,7 +160,7 @@
     "longLines": 2
   },
   "packages/native-client-rust/crates/wechat-core/src/sync_projection.rs": {
-    "lines": 4077,
+    "lines": 3307,
     "longLines": 1
   },
   "packages/native-client-rust/crates/wechat-profile/examples/apply_text_fixture.rs": {
@@ -304,7 +304,7 @@
     "longLines": 1
   },
   "packages/native-client-rust/crates/wx/src/calls_cli_session.rs": {
-    "lines": 7005,
+    "lines": 5870,
     "longLines": 0
   },
   "packages/native-client-rust/crates/wx/src/client_actions.rs": {
