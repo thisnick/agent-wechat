@@ -908,6 +908,29 @@ export const scenes = [
     },
   },
   {
+    name: "dm-avatar-card",
+    route: "chat",
+    description: "Clicking the other person's avatar in a direct message opens their contact card without opening Conversation details.",
+    viewports: ["desktop"],
+    coveredBy: "group-member-card",
+    setup: standardWorld,
+    target: (world) => ({ account: ACCOUNT.id, thread: world.mei }),
+    ready: async ({ page, expect }) => {
+      await expect(page.getByText("Are we still on for lunch tomorrow?")).toBeVisible();
+      await expect(page.getByRole("complementary", { name: "Conversation details" })).toHaveCount(0);
+    },
+    actions: async ({ page, expect }) => {
+      const conversation = page.getByRole("region", { name: "Conversation" });
+      await expect(conversation.getByRole("button", { name: "Open contact card for You", exact: true })).toHaveCount(0);
+      await conversation.getByRole("button", { name: "Open contact card for Mei Chen", exact: true }).first().click();
+      const card = page.getByRole("dialog", { name: "Contact details" });
+      await expect(card).toBeVisible();
+      await expect(card.getByRole("heading", { name: "Mei Chen", exact: true })).toBeVisible();
+      await expect(card.getByRole("textbox", { name: "Remark" })).toBeVisible();
+      await expect(card.getByRole("button", { name: "Message", exact: true })).toBeVisible();
+    },
+  },
+  {
     name: "omni-progressive-search", route: "contacts",
     description: "Contacts opens prefiltered; fast contact results remain usable while message search is pending or fails.",
     viewports: ["desktop", "compact"], setup: standardWorld, target: () => ({ account: ACCOUNT.id }),

@@ -807,6 +807,18 @@ export function ContactDetailDialog({
     (savedContact?.relation === "friend" ? resolvedContactId : null) ??
     (cardContactId && !savedContact ? cardContactId : null) ??
     (request?.isContact ? request.peerId : null);
+  const contactClassification =
+    savedContact?.classification ??
+    (contact
+      ? snap.threads.find((row) => row.id === contact.id)?.classification
+      : undefined);
+  const contactIsOfficial = Boolean(
+    contact &&
+      isOfficialAccountContact({
+        id: contact.id,
+        classification: contactClassification,
+      }),
+  );
   const relationshipLabel = friendId || removal
     ? t("contactsUi.saved")
     : cardIsSelf
@@ -817,9 +829,11 @@ export function ContactDetailDialog({
           : contactCardLabel(cardSummary.cardKind)
         : request
           ? requestLabel(request)
-          : savedContact?.relation === "non_contact"
-            ? t("contactsUi.notFriendsYet")
-            : null;
+          : contactIsOfficial
+            ? contactCardLabel("official_account")
+            : savedContact?.relation === "non_contact"
+              ? t("contactsUi.notFriendsYet")
+              : null;
   const peer = contact?.id ?? cardContactId ?? friendId ?? removal?.id ?? request?.peerId;
   const [contactRefreshing, setContactRefreshing] = useState(false);
   // Friend edits (remark and privacy) autosave through their own queries and mutations.
@@ -1283,9 +1297,11 @@ export function ContactDetailDialog({
       {card && !cardIsSelf && !friendId && cardSummary?.cardKind === "personal" && !loadingCardDetail && !cardRecipientRef && !receipt && (
         <p>{t("contactsUi.cardAddUnavailable")}</p>
       )}
-      {card && !cardIsSelf && !friendId && cardSummary?.cardKind === "official_account" && (
-        <p>{t("contactsUi.officialAccountFollowNote")}</p>
-      )}
+      {!friendId &&
+        ((card && !cardIsSelf && cardSummary?.cardKind === "official_account") ||
+          contactIsOfficial) && (
+          <p>{t("contactsUi.officialAccountFollowNote")}</p>
+        )}
       {card && !cardIsSelf && !friendId && (cardSummary?.cardKind === "wecom" || cardSummary?.cardKind === "customer_support") && (
         <p>{t("contactsUi.wecomCardNote")}</p>
       )}
@@ -1441,7 +1457,7 @@ export function ContactDetailDialog({
             {t("contactsUi.addContact")}
           </button>
         )}
-        {contact && !friendId && !receipt && (
+        {contact && !friendId && !contactIsOfficial && !receipt && (
           <button className="contact-primary-action" disabled={busy || loadingMemberDetail} onClick={() => void findForRequest()}>
             <Icon name="user-plus" />
             {t("contactsUi.addContact")}

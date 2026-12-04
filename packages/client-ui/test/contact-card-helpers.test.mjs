@@ -3,12 +3,12 @@ import assert from "node:assert/strict";
 import { NativeApiError } from "@agent-wechat/shared";
 import {
   ContactCardSendError,
-  canOpenMessageSenderCard,
   contactCardSubline,
   contactToCardSummary,
   isOfficialAccountContact,
   isShareableContact,
   isShareableContactId,
+  messageSenderCardTarget,
   shareCardAttemptKey,
   shouldResetContactCardSendKey,
   waitContactCardSend,
@@ -354,33 +354,106 @@ test("CardAvatarCache clears stale URLs, ref-counts LRU eviction, aborts infligh
   releaseE();
 });
 
-test("canOpenMessageSenderCard allows only incoming non-self member avatars in group chats", () => {
-  assert.equal(
-    canOpenMessageSenderCard(
+test("messageSenderCardTarget supports incoming non-self avatars in both DM and group chats", () => {
+  assert.deepEqual(
+    messageSenderCardTarget(
       { threadId: "room@chatroom", senderId: "wxid_alice", direction: "incoming" },
       "wxid_self",
     ),
-    true,
+    { senderId: "wxid_alice", groupId: "room@chatroom" },
   );
-  assert.equal(
-    canOpenMessageSenderCard(
+  assert.deepEqual(
+    messageSenderCardTarget(
       { threadId: "room@im.chatroom", senderId: "member@openim", direction: "incoming" },
       "wxid_self",
     ),
-    true,
+    { senderId: "member@openim", groupId: "room@im.chatroom" },
   );
-  for (const denied of [
-    { threadId: "wxid_alice", senderId: "wxid_alice", direction: "incoming" },
-    { threadId: "room@chatroom", senderId: "wxid_self", direction: "outgoing" },
-    { threadId: "room@chatroom", senderId: "wxid_alice", direction: null },
-    { threadId: "room@chatroom", senderId: "wxid_alice", direction: undefined },
-    { threadId: "room@chatroom", senderId: "wxid_self", direction: "incoming" },
-    { threadId: "room@chatroom", senderId: "filehelper", direction: "incoming" },
-    { threadId: "room@chatroom", senderId: "room@chatroom", direction: "incoming" },
-    { threadId: "room@chatroom", senderId: "other@im.chatroom", direction: "incoming" },
-    { threadId: "room@chatroom", senderId: null, direction: "incoming" },
-    { threadId: "room@chatroom", senderId: "   ", direction: "incoming" },
+  assert.deepEqual(
+    messageSenderCardTarget(
+      { threadId: "team@qy_g", senderId: "member@qy_u", direction: "incoming" },
+      "wxid_self",
+    ),
+    { senderId: "member@qy_u", groupId: "team@qy_g" },
+  );
+  assert.deepEqual(
+    messageSenderCardTarget(
+      { threadId: "custom_group", senderId: "wxid_alice", direction: "incoming" },
+      "wxid_self",
+      { kind: "group" },
+    ),
+    { senderId: "wxid_alice", groupId: "custom_group" },
+  );
+  // Direct chat incoming message resolves senderId without a groupId.
+  assert.deepEqual(
+    messageSenderCardTarget(
+      { threadId: "wxid_alice", senderId: "wxid_alice", direction: "incoming" },
+      "wxid_self",
+      { kind: "direct" },
+    ),
+    { senderId: "wxid_alice" },
+  );
+  // Direct chat incoming message with omitted senderId falls back to threadId.
+  assert.deepEqual(
+    messageSenderCardTarget(
+      { threadId: "wxid_alice", senderId: null, direction: "incoming" },
+      "wxid_self",
+      { kind: "direct" },
+    ),
+    { senderId: "wxid_alice" },
+  );
+  assert.deepEqual(
+    messageSenderCardTarget(
+      { threadId: "wxid_alice", senderId: "   ", direction: "incoming" },
+      "wxid_self",
+    ),
+    { senderId: "wxid_alice" },
+  );
+  // Whitespace around ownUsername is still treated as self.
+  assert.equal(
+    messageSenderCardTarget(
+      { threadId: "wxid_alice", senderId: "wxid_self", direction: "incoming" },
+      "  wxid_self  ",
+      { kind: "direct" },
+    ),
+    null,
+  );
+  for (const [denied, thread] of [
+    [{ threadId: "wxid_alice", senderId: "wxid_self", direction: "outgoing" }, { kind: "direct" }],
+    [{ threadId: "wxid_alice", senderId: "wxid_alice", direction: null }, { kind: "direct" }],
+    [{ threadId: "wxid_alice", senderId: "wxid_self", direction: "incoming" }, { kind: "direct" }],
+    [{ threadId: "wxid_self", senderId: null, direction: "incoming" }, { kind: "direct" }],
+    [{ threadId: "filehelper", senderId: "filehelper", direction: "incoming" }, { kind: "system" }],
+    [{ threadId: "filehelper", senderId: null, direction: "incoming" }, undefined],
+    [{ threadId: "weixin", senderId: "weixin", direction: "incoming" }, { kind: "system" }],
+    [{ threadId: "weixin", senderId: null, direction: "incoming" }, undefined],
+    [
+      { threadId: "notification_messages", senderId: "notification_messages", direction: "incoming" },
+      { kind: "direct", classification: { category: "system", namespace: "wechat" } },
+    ],
+    [{ threadId: "   ", senderId: "   ", direction: "incoming" }, undefined],
+    [{ threadId: "room@chatroom", senderId: "wxid_self", direction: "outgoing" }, undefined],
+    [{ threadId: "room@chatroom", senderId: "wxid_alice", direction: null }, undefined],
+    [{ threadId: "room@chatroom", senderId: "wxid_alice", direction: undefined }, undefined],
+    [{ threadId: "room@chatroom", senderId: "wxid_self", direction: "incoming" }, undefined],
+    [{ threadId: "room@chatroom", senderId: "filehelper", direction: "incoming" }, undefined],
+    [{ threadId: "room@chatroom", senderId: "weixin", direction: "incoming" }, undefined],
+    [{ threadId: "room@chatroom", senderId: "room@chatroom", direction: "incoming" }, undefined],
+    [{ threadId: "room@chatroom", senderId: "other@im.chatroom", direction: "incoming" }, undefined],
+    [{ threadId: "room@chatroom", senderId: "team@qy_g", direction: "incoming" }, undefined],
+    [{ threadId: "team@qy_g", senderId: null, direction: "incoming" }, undefined],
+    [{ threadId: "custom_group", senderId: null, direction: "incoming" }, { kind: "group" }],
+    [
+      { threadId: "custom_group", senderId: null, direction: "incoming" },
+      { kind: "direct", classification: { category: "group", namespace: "wechat" } },
+    ],
+    [{ threadId: "room@chatroom", senderId: null, direction: "incoming" }, undefined],
+    [{ threadId: "room@chatroom", senderId: "   ", direction: "incoming" }, undefined],
   ]) {
-    assert.equal(canOpenMessageSenderCard(denied, "wxid_self"), false, JSON.stringify(denied));
+    assert.equal(
+      messageSenderCardTarget(denied, "wxid_self", thread),
+      null,
+      JSON.stringify({ denied, thread }),
+    );
   }
 });
