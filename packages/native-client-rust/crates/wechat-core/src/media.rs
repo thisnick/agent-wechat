@@ -1660,21 +1660,6 @@ impl Core {
         // the pre-transfer AccountState over that newly accepted state.
         self.account_state(account)
     }
-    fn complete_file_cdn_upload(
-        &self,
-        account: &str,
-        id: &str,
-        plan: &mut SendPlan,
-        uploaded: UploadedMedia,
-        fence: Option<&MediaAuthorizationFence>,
-    ) -> Result<Option<wechat_protocol::AccountState>> {
-        // Completion metadata survives a late cancellation or authorization fence.
-        plan.uploaded_file = Some(uploaded);
-        self.save_send_plan(account, id, plan)?;
-        fence
-            .map(|fence| self.resume_media_state(account, id, fence))
-            .transpose()
-    }
     fn fail_media_job(&self, account: &str, id: &str, code: &str) -> Result<()> {
         let mut row = self.store.media_job(account, id)?;
         if matches!(
@@ -2674,7 +2659,9 @@ impl Core {
                 modern_file,
                 &mut state,
             )?,
-            MediaKind::Image => self.upload_send_image(job, &mut plan, &*cdn)?,
+            MediaKind::Image => {
+                self.upload_send_image(job, permit.as_deref_mut(), &mut plan, &*cdn, &mut state)?
+            }
             MediaKind::Video => {
                 self.upload_send_video(job, permit.as_deref_mut(), &mut plan, &*cdn, &mut state)?
             }
@@ -4363,7 +4350,7 @@ mod tests {
             .unwrap();
         assert!(core.store.claim_media_job("one", id).unwrap());
     }
-    fn saved_plan(core: &Core, id: &str) -> SendPlan {
+    pub(super) fn saved_plan(core: &Core, id: &str) -> SendPlan {
         let row = core.store.media_job("one", id).unwrap();
         serde_json::from_slice(
             &core
