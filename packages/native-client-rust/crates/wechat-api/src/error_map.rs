@@ -1,8 +1,13 @@
 //! Maps an error raised below the API to its public code and HTTP status.
 //!
-//! The stages run in order and the first match wins. Codes are still matched
-//! by the error's text; the order and every entry are part of the public HTTP
-//! behaviour, so change them only with a test that shows the new mapping.
+//! The stages run in order and the first match wins. The order and every
+//! entry are part of the public HTTP behaviour, so change them only with a
+//! test that shows the new mapping.
+//!
+//! These tables match codes by the error's text, which `AGENTS.md` ("Code
+//! health", Errors) asks new code not to do. They record the errors that
+//! already work this way; they are not the pattern for a new one. A new error
+//! gets a type that `classify` downcasts, as it does for `ProfileError`.
 
 use axum::http::StatusCode;
 
@@ -144,7 +149,8 @@ const BY_MESSAGE_AFTER_PROFILE: &[(&str, StatusCode)] = &[
 
 /// The lowercased message contains the needle. The broad needles at the end
 /// (`unsupported`, `not supported`, `invalid`) catch errors with no code of
-/// their own; a new error should get an exact entry above instead.
+/// their own. Don't add a needle for a new error: give it a type and map it by
+/// downcast, as `ProfileError` is mapped in `classify`.
 const BY_SUBSTRING: &[(&str, StatusCode, &str)] = &[
     (
         "media_identity_unavailable",
