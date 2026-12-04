@@ -539,6 +539,7 @@ mod tests {
                     .split_once('-')
                     .unwrap();
                 let start: usize = start.parse()?;
+                ensure!(start < self.body.len(), "range outside the object");
                 let end = end.parse::<usize>()?.min(self.body.len() - 1);
                 let slice = self.body[start..=end].to_vec();
                 let mut response = crate::transport::HttpResponse {
@@ -1014,21 +1015,18 @@ mod tests {
             true,
         );
 
-        let cases: [(Alter, &str); 6] = [
-            // A whole-body status on a continuation chunk.
+        let cases: [(Alter, &str); 4] = [
+            // A whole-body status on a continuation chunk. A whole body needs neither range
+            // nor length, so the rest of the object arriving this way is wrong only in when.
             (
                 |index, response| {
                     if index == 1 {
                         response.status = 200;
+                        response.headers.retain(|(name, _)| {
+                            !name.eq_ignore_ascii_case("content-range")
+                                && !name.eq_ignore_ascii_case("content-length")
+                        });
                     }
-                    Ok(())
-                },
-                "media_integrity_failed",
-            ),
-            // A whole-body status whose range covers only part of the object.
-            (
-                |_, response| {
-                    response.status = 200;
                     Ok(())
                 },
                 "media_integrity_failed",
@@ -1038,20 +1036,6 @@ mod tests {
                 |_, response| {
                     let length = response.body.len() + 16;
                     set_header(response, "Content-Length", length.to_string());
-                    Ok(())
-                },
-                "media_integrity_failed",
-            ),
-            // A whole-body response whose length differs from its range.
-            (
-                |_, response| {
-                    let (_, total) = range_of(response);
-                    response.status = 200;
-                    set_header(
-                        response,
-                        "Content-Range",
-                        format!("bytes 0-{}/{total}", total - 1),
-                    );
                     Ok(())
                 },
                 "media_integrity_failed",
@@ -1116,5 +1100,109 @@ mod tests {
         assert_eq!(downloaded.bytes, plain);
         // 37 bytes, 19 bytes, then the rest in two chunks.
         assert_eq!(http.requests.load(std::sync::atomic::Ordering::Acquire), 4);
+    }
+
+    #[tokio::test]
+    async fn async_tp_media_checks_whole_body_framing_a_changed_total_and_the_advertised_size() {
+        const SOURCE: &str = "https://wwfile.work.weixin.qq.com/cgi-bin/download?f=synthetic";
+        let key = [0x44u8; 16];
+        // One chunk holds this object, so a whole-body answer carries the full range and
+        // every byte: each case below is wrong only in the field it changes.
+        let plain = vec![0x5a; 1000];
+        let ciphertext = encrypt_ecb(&plain, &key);
+        let descriptor = synthetic_descriptor(
+            SOURCE,
+            &key,
+            MediaQuality::File,
+            Some(plain.len() as u64),
+            Some(hex::encode(crate::crypto::md5(&plain))),
+            true,
+        );
+        let whole_body: Alter = |_, response| {
+            response.status = 200;
+            Ok(())
+        };
+        let downloaded = fetch_altered(&descriptor, &ciphertext, whole_body)
+            .await
+            .unwrap();
+        assert_eq!(downloaded.bytes, plain);
+
+        let cases: [Alter; 3] = [
+            // A whole-body status whose range starts after the first byte.
+            |_, response| {
+                let (_, total) = range_of(response);
+                response.status = 200;
+                let range = format!("bytes 16-{}/{total}", total - 1);
+                set_header(response, "Content-Range", range);
+                Ok(())
+            },
+            // A whole-body status whose range ends before the last byte.
+            |_, response| {
+                let (_, total) = range_of(response);
+                response.status = 200;
+                let range = format!("bytes 0-{}/{total}", total - 17);
+                set_header(response, "Content-Range", range);
+                Ok(())
+            },
+            // A whole-body response whose length differs from its range.
+            |_, response| {
+                response.status = 200;
+                let length = response.body.len() + 16;
+                set_header(response, "Content-Length", length.to_string());
+                Ok(())
+            },
+        ];
+        for (index, alter) in cases.into_iter().enumerate() {
+            let error = fetch_altered(&descriptor, &ciphertext, alter)
+                .await
+                .err()
+                .unwrap();
+            assert_eq!(error.to_string(), "media_integrity_failed", "case {index}");
+        }
+
+        // The second chunk reports a different total from the first. No size is advertised,
+        // so only the comparison between the two chunks can refuse it.
+        let two_chunks = encrypt_ecb(&vec![0x5a; TP_CHUNK_BYTES + 1234], &key);
+        let unsized_descriptor =
+            synthetic_descriptor(SOURCE, &key, MediaQuality::File, None, None, false);
+        let unchanged: Alter = |_, _| Ok(());
+        assert!(fetch_altered(&unsized_descriptor, &two_chunks, unchanged)
+            .await
+            .is_ok());
+        let changed_total: Alter = |index, response| {
+            if index == 1 {
+                let (start, total) = range_of(response);
+                let end = start + response.body.len() - 1;
+                let range = format!("bytes {start}-{end}/{}", total + 16);
+                set_header(response, "Content-Range", range);
+            }
+            Ok(())
+        };
+        let error = fetch_altered(&unsized_descriptor, &two_chunks, changed_total)
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(error.to_string(), "media_integrity_failed");
+
+        // An advertised size over the quality's limit is refused before any request.
+        for (quality, limit) in [
+            (MediaQuality::File, MAX_CDN_TRANSFER_BYTES),
+            (MediaQuality::Video, MAX_VIDEO_DOWNLOAD_BYTES),
+            (MediaQuality::LargeFile, MAX_LARGE_FILE_BYTES),
+        ] {
+            let oversized =
+                synthetic_descriptor(SOURCE, &key, quality, Some(limit as u64 + 1), None, false);
+            let http = AlteredRangedHttp {
+                body: ciphertext.clone(),
+                requests: std::sync::atomic::AtomicUsize::new(0),
+                alter: unchanged,
+            };
+            let error = fetch_tp_media_async(&oversized, &http, &Epoch, |_, _| Ok(()))
+                .await
+                .err()
+                .unwrap();
+            assert_eq!(error.to_string(), "tp_media_size_limit", "{quality:?}");
+            assert_eq!(http.requests.load(std::sync::atomic::Ordering::Acquire), 0);
+        }
     }
 }

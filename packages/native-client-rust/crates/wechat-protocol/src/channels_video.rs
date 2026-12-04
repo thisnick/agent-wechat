@@ -700,4 +700,102 @@ mod tests {
         assert_eq!(failure.check, "empty");
         assert_eq!(error.to_string(), "channels_integrity_failed");
     }
+
+    /// Answers every request with one response and counts the requests.
+    struct CountingHttp {
+        response: crate::transport::HttpResponse,
+        requests: AtomicU64,
+    }
+    impl HttpTransport for CountingHttp {
+        fn send<'a>(
+            &'a self,
+            _req: HttpRequest,
+        ) -> crate::transport::TransportFuture<'a, Result<crate::transport::HttpResponse>> {
+            self.requests.fetch_add(1, Ordering::AcqRel);
+            let response = self.response.clone();
+            Box::pin(async move { Ok(response) })
+        }
+    }
+
+    #[tokio::test]
+    async fn async_channels_video_rejects_a_bad_status_an_error_number_and_sizes_over_the_cap() {
+        const SOURCE: &str = "http://wxapp.tc.qq.com/251/20302/stodownload?encfilekey=a";
+        let header = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+        // Each response is otherwise acceptable, so only the named field can refuse it:
+        // (status, headers, body, advertised size, byte cap, expected error).
+        let cases = [
+            // A redirect is not followed.
+            (
+                302,
+                vec![header("Location", "https://finder.video.qq.com/x")],
+                vec![],
+                Some(16),
+                usize::MAX,
+                "CDN HTTP status 302",
+            ),
+            (
+                403,
+                vec![],
+                vec![],
+                Some(16),
+                usize::MAX,
+                "CDN HTTP status 403",
+            ),
+            (
+                200,
+                vec![header("X-ErrNo", "-5103144"), header("Content-Length", "4")],
+                b"abcd".to_vec(),
+                None,
+                usize::MAX,
+                "channels_download_failed",
+            ),
+            // The declared length is over the cap although the bytes sent are not.
+            (
+                200,
+                vec![
+                    header("Content-Type", "video/mp4"),
+                    header("Content-Length", "64"),
+                ],
+                vec![1; 16],
+                Some(32),
+                32,
+                "channels_media_too_large",
+            ),
+        ];
+        for (status, headers, body, advertised, cap, expected) in cases {
+            let http = CountingHttp {
+                response: crate::transport::HttpResponse {
+                    status,
+                    headers,
+                    body,
+                },
+                requests: AtomicU64::new(0),
+            };
+            let info = media(SOURCE, "&token=t", 1, advertised);
+            let error = fetch_channels_video_async(&info, cap, &http, |_, _| Ok(()))
+                .await
+                .unwrap_err();
+            assert_eq!(error.to_string(), expected, "status {status}");
+            assert_eq!(http.requests.load(Ordering::Acquire), 1, "status {status}");
+        }
+
+        // An advertised size over the cap is refused before any request, whichever field has it.
+        let http = CountingHttp {
+            response: crate::transport::HttpResponse {
+                status: 200,
+                headers: vec![header("Content-Type", "video/mp4")],
+                body: vec![7; 16],
+            },
+            requests: AtomicU64::new(0),
+        };
+        let mut by_cdn_size = media(SOURCE, "&token=t", 1, None);
+        by_cdn_size.cdn_file_size = Some(100);
+        for info in [media(SOURCE, "&token=t", 1, Some(100)), by_cdn_size] {
+            let error = fetch_channels_video_async(&info, 99, &http, |_, _| Ok(()))
+                .await
+                .unwrap_err();
+            assert_eq!(error.to_string(), "channels_media_too_large");
+        }
+        assert_eq!(http.requests.load(Ordering::Acquire), 0);
+    }
 }

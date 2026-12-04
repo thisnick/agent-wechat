@@ -3886,22 +3886,40 @@ mod tests {
                     }
                 )
                 .is_err());
-            assert!(client()
+            // The claimed size is over every limit but the video one, so only a video
+            // transfer goes on to ranges outside the fixture, which hold no bytes.
+            let (mut requests, mut outside) = (0, 0);
+            let error = client()
                 .download_with_transport(
                     &descriptor,
                     |_, _| Ok(()),
                     |_, fields| {
-                        // The claimed size puts later ranges outside the fixture.
-                        ensure!(
-                            (integer(fields, "rangestart")? as usize) < ciphertext.len(),
-                            "range outside the object"
-                        );
-                        let mut reply = download_reply(fields, &descriptor, &ciphertext);
+                        requests += 1;
+                        let start = integer(fields, "rangestart")?;
+                        let mut reply = if (start as usize) < ciphertext.len() {
+                            download_reply(fields, &descriptor, &ciphertext)
+                        } else {
+                            outside += 1;
+                            let mut reply = CdnFields::new();
+                            put(&mut reply, "seq", integer(fields, "seq")?);
+                            put(&mut reply, "retcode", 0);
+                            put(&mut reply, "rangestart", start);
+                            put(&mut reply, "rangeend", start - 1);
+                            reply.insert("filedata".into(), vec![]);
+                            reply
+                        };
                         put(&mut reply, "totalsize", MAX_CDN_TRANSFER_BYTES + 32);
                         Ok(reply)
-                    }
+                    },
                 )
-                .is_err());
+                .err()
+                .unwrap();
+            assert_eq!(error.to_string(), "Inconsistent CDN range response");
+            if quality == MediaQuality::Video {
+                assert!(requests > 2 && outside > 0, "{requests} {outside}");
+            } else {
+                assert_eq!((requests, outside), (1, 0), "{quality:?}");
+            }
         }
         assert!(unpack_cdn(&vec![0; MAX_CDN_BODY + 1]).is_err());
     }
