@@ -1,7 +1,7 @@
 ---
 title: 发送与下载附件
 description: 发送文件、图片、视频和语音消息，查看各类限制，并下载你收到的内容。
-sourceHash: "46c2da88208e"
+sourceHash: "3e2a24e74ebd"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -128,6 +128,30 @@ wx messages media filehelper MESSAGE_ID --output ./saved.pdf --wait 3600
 </Tabs>
 
 微信视频号卡片包含两个附件：封面图片和帖子视频。视频只会在你请求时下载，在 CLI 中使用 `--quality normal`，例如 `wx messages media filehelper MESSAGE_ID --quality normal --output ./post.mp4`。每次请求都会向微信重新获取副本，因此已删除或设为私密的帖子会失败，并返回 `channels_post_unavailable`。已下载的视频会保存在 Daemon 自己的媒体文件中。若该文件被删除，下次请求时会重新下载。
+
+### 合并转发的聊天记录内部 \{#inside-a-forwarded-chat-history}
+
+合并转发的聊天记录中的图片、视频和文件属于其中的各个条目，而不属于消息本身。每个条目都有一个 ID，即它在各层中的位置，例如 `1` 或 `3_0`。`wx messages get` 会列出这些条目。传入 ID 即可下载该条目的副本：
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx messages get filehelper MESSAGE_ID
+wx messages media filehelper MESSAGE_ID --item 3_0 --output ./q3.pdf
+```
+
+不带 `--item` 时，命令会列出包含图片、视频或文件的条目。
+
+</TabItem>
+<TabItem label="HTTP API">
+
+从消息的 `chatHistory` 中读取条目 ID。使用 `GET /v1/accounts/{account}/messages/{id}/items/{itemId}/media` 列出条目的副本，并使用 `POST …/items/{itemId}/media-transfers` 启动下载。若直接对消息本身请求 `GET /v1/accounts/{account}/messages/{id}/media`，则会返回 409 `chat_history_item_required`。
+
+</TabItem>
+</Tabs>
+
+条目中的图片提供原图和缩略图；视频提供普通副本和缩略图；文件则提供文件本身。当 CDN 拒绝提供条目图片的原图时，Daemon 会改为获取其标准副本，资源的 `actualVariant` 会说明保存的是哪个副本。这些副本保存在 Daemon 自己的媒体文件中，不会写入官方 Profile。它们不会被自动下载。
 
 ## 批量下载消息 \{#download-multiple-messages}
 
