@@ -126,7 +126,11 @@ test("native media remains pending and unread while durable transfer is queued",
 });
 test("a pending video's raw message XML never reaches the attachment body", async () => {
   const video = { ...message, type: 43, body: '<msg><videomsg cdnvideourl="private" /></msg>' } as NativeMessage;
-  const client = { mediaAssets: async () => ({ items: [asset({ kind: "video", state: "pending", contentType: "video/mp4", filename: "clip.mp4" })] }), transferMedia: async () => ({ id: "job", state: "queued" }) } as unknown as NativeWeChatClient;
+  const pending = asset({ kind: "video", state: "pending", contentType: "video/mp4", filename: "clip.mp4" });
+  const client = {
+    mediaAssets: async () => ({ items: [pending] }),
+    transferMedia: async () => ({ id: "job", state: "queued" }),
+  } as unknown as NativeWeChatClient;
   const result = await prepareNativeAttachment({ client, account, message: video, core: {}, waitMs: 0 });
   assert.equal(result.pending, true);
   assert.equal(result.body, "[video pending]");

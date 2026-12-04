@@ -448,8 +448,8 @@
     "longLines": 1
   },
   "packages/openclaw-extension/src/native-media.test.ts": {
-    "lines": 834,
-    "longLines": 7
+    "lines": 838,
+    "longLines": 6
   },
   "packages/openclaw-extension/src/native-media.ts": {
     "lines": 454,
