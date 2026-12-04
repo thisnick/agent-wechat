@@ -1,4 +1,5 @@
-//! Every error code, in alphabetical order. Add a code here before raising it.
+//! Every error code, sorted by the bytes of its text (`ErrorCode::of` searches
+//! the list). Add a code here before raising it.
 
 use crate::ErrorCode;
 
@@ -218,6 +219,7 @@ codes! {
     MEDIA_PROBE_FAILED = "media_probe_failed",
     MEDIA_PROBE_OUTPUT_LIMIT = "media_probe_output_limit",
     MEDIA_QUEUE_FULL = "media_queue_full",
+    MEDIA_RESULT_MISSING = "media_result_missing",
     MEDIA_RETRY_ADMISSION_STOPPED = "media_retry_admission_stopped",
     MEDIA_SERVER_ID_MISSING = "media_server_id_missing",
     MEDIA_SOURCE_CHANGED = "media_source_changed",

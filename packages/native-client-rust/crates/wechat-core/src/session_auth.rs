@@ -9,10 +9,7 @@ pub(crate) struct SessionFence {
 }
 
 pub(crate) fn authentication_required(error: &anyhow::Error) -> bool {
-    auth_rejected(error)
-        || error
-            .chain()
-            .any(|cause| cause.to_string() == "auth_required")
+    auth_rejected(error) || codes::AUTH_REQUIRED.is_in(error)
 }
 
 impl Core {

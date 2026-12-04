@@ -85,11 +85,13 @@ fn pending_publication(result: Result<Value>) -> Result<Value> {
     match result {
         Err(error)
             if matches!(
-                error.to_string().as_str(),
-                "authorization_generation_changed"
-                    | "saved_login_generation_changed"
-                    | "saved_login_acceptance_unproven"
-                    | "auth_required"
+                wechat_error::ErrorCode::of(&error),
+                Some(
+                    codes::AUTHORIZATION_GENERATION_CHANGED
+                        | codes::SAVED_LOGIN_GENERATION_CHANGED
+                        | codes::SAVED_LOGIN_ACCEPTANCE_UNPROVEN
+                        | codes::AUTH_REQUIRED
+                )
             ) =>
         {
             Ok(json!({"state":"pending","reason":"authorization_generation_changed"}))
@@ -110,7 +112,7 @@ fn pending_publication(result: Result<Value>) -> Result<Value> {
         {
             Ok(json!({"state":"pending","reason":"saved_login_profile_changed"}))
         }
-        Err(error) if error.to_string() == "saved_login_store_unsupported" => {
+        Err(error) if codes::SAVED_LOGIN_STORE_UNSUPPORTED.is(&error) => {
             Ok(json!({"state":"pending","reason":"saved_login_store_unsupported"}))
         }
         result => result,

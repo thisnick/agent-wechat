@@ -178,7 +178,9 @@ pub(crate) fn contact_relation(contact: &wechat_profile::Contact) -> &'static st
 
 #[path = "contact_privacy.rs"]
 mod privacy;
-use privacy::{canonical_privacy, ordinary_privacy_contact, ContactPrivacySnapshot};
+use privacy::{
+    canonical_privacy, ordinary_privacy_contact, privacy_hold_code, ContactPrivacySnapshot,
+};
 
 impl Core {
     /// Read relationship privacy and an account-bound version from the official contact row.
@@ -708,12 +710,7 @@ impl Core {
                 })
                 .await;
                 if let Err(error) = result {
-                    let code = match error.to_string().as_str() {
-                        "stale_contact_privacy" => Some("stale_contact_privacy"),
-                        "contact_privacy_unresolved" => Some("contact_privacy_unresolved"),
-                        "contact_privacy_pending" => Some("contact_privacy_pending"),
-                        _ => None,
-                    };
+                    let code = privacy_hold_code(&error);
                     if let Ok(guard) = core.lock_account(&account).await {
                         let _ = blocking(move || {
                             let _guard = guard;

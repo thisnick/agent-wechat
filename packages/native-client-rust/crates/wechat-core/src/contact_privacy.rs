@@ -57,3 +57,17 @@ pub(super) fn ordinary_privacy_contact(contact: &wechat_profile::Contact, own: &
     );
     Ok(())
 }
+
+/// The code to record on a contact change that is held because the contact's
+/// privacy state is stale, unresolved or still pending; `None` for any other
+/// error.
+pub(super) fn privacy_hold_code(error: &anyhow::Error) -> Option<&'static str> {
+    match wechat_error::ErrorCode::of(error) {
+        Some(
+            code @ (codes::STALE_CONTACT_PRIVACY
+            | codes::CONTACT_PRIVACY_UNRESOLVED
+            | codes::CONTACT_PRIVACY_PENDING),
+        ) => Some(code.as_str()),
+        _ => None,
+    }
+}

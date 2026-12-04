@@ -53,7 +53,7 @@ impl Core {
         let assets = match self.media_assets(account, message) {
             Ok(assets) => assets,
             Err(error) => {
-                if error.to_string() != "unsupported_application_media" {
+                if !codes::UNSUPPORTED_APPLICATION_MEDIA.is(&error) {
                     self.store.append_event_once(
                         account,
                         &format!("auto-media-unavailable:{message}"),

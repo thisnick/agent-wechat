@@ -5,6 +5,7 @@ use crate::{
     calls::notifications::IncomingNotification,
 };
 use wechat_calls::session::{ConferenceCreateTarget, ConferenceSession, ConferenceTarget};
+use wechat_error::codes;
 use wechat_protocol::calls::incoming::{ConferenceJoinContext, NotificationPayload};
 
 mod receive;
@@ -75,16 +76,20 @@ fn failure_code(error: &anyhow::Error) -> &'static str {
         let code = match cause.to_string().as_str() {
             "Call authority changed during host operation" => "authority_changed",
             "Call account lineage changed" => "lineage_changed",
-            "session_superseded" => "session_superseded",
-            "auth_required" => "auth_required",
+            text if text == codes::SESSION_SUPERSEDED.as_str() => {
+                codes::SESSION_SUPERSEDED.as_str()
+            }
+            text if text == codes::AUTH_REQUIRED.as_str() => codes::AUTH_REQUIRED.as_str(),
             "Call accepted policy changed" => "policy_changed",
             "Current call state not accepted" => "current_state_unaccepted",
             "Unexpected call host state change" => "host_state_changed",
             "Call account changed beyond its cookie" => "concurrent_state_changed",
             "Call accepted credentials changed" => "credentials_changed",
             "Selected call host route unsupported" => "host_route_unsupported",
-            "invalid_call_action" => "journal_route_rejected",
-            "call_needs_review" => "cleanup_blocked_by_uncertain_action",
+            text if text == codes::INVALID_CALL_ACTION.as_str() => "journal_route_rejected",
+            text if text == codes::CALL_NEEDS_REVIEW.as_str() => {
+                "cleanup_blocked_by_uncertain_action"
+            }
             "Conference entry no longer current" => "entry_expired",
             "Call control request was not submitted" => "admission_revoked",
             "Call host outcome unknown" => "host_outcome_unknown",

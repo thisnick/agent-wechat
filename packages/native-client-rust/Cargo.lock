@@ -3254,6 +3254,7 @@ dependencies = [
  "ts-rs",
  "wechat-calls",
  "wechat-core",
+ "wechat-error",
  "wechat-platform",
  "wechat-profile",
  "wechat-store",

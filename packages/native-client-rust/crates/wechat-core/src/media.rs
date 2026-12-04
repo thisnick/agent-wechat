@@ -553,12 +553,10 @@ impl Core {
                 Ok((length, sha256))
             })
             .map_err(|error| {
-                match error
-                    .chain()
-                    .find(|cause| cause.to_string() == "source_size_limit")
-                {
-                    Some(_) => anyhow::anyhow!(codes::SOURCE_SIZE_LIMIT),
-                    None => error,
+                if codes::SOURCE_SIZE_LIMIT.is_in(&error) {
+                    anyhow::anyhow!(codes::SOURCE_SIZE_LIMIT)
+                } else {
+                    error
                 }
             })
     }
@@ -2363,16 +2361,15 @@ impl Core {
                             }
                             Err(error) => {
                                 let fatal = is_media_auth_rejected(&error)
-                                    || error.chain().any(|cause| {
-                                        matches!(
-                                            cause.to_string().as_str(),
-                                            "media_cancelled"
-                                                | "media_worker_stopping"
-                                                | "media_disconnected"
-                                                | "auth_required"
-                                                | "media_authorization_changed"
-                                        )
-                                    });
+                                    || [
+                                        codes::MEDIA_CANCELLED,
+                                        codes::MEDIA_WORKER_STOPPING,
+                                        codes::MEDIA_DISCONNECTED,
+                                        codes::AUTH_REQUIRED,
+                                        codes::MEDIA_AUTHORIZATION_CHANGED,
+                                    ]
+                                    .iter()
+                                    .any(|code| code.is_in(&error));
                                 if fatal {
                                     return Err(error);
                                 }
@@ -2439,16 +2436,15 @@ impl Core {
                             }
                             Err(error) => {
                                 let already_classified = service_diagnostic(&error).is_some()
-                                    || error.chain().any(|cause| {
-                                        matches!(
-                                            cause.to_string().as_str(),
-                                            "media_cancelled"
-                                                | "media_worker_stopping"
-                                                | "media_disconnected"
-                                                | "auth_required"
-                                                | "media_authorization_changed"
-                                        )
-                                    });
+                                    || [
+                                        codes::MEDIA_CANCELLED,
+                                        codes::MEDIA_WORKER_STOPPING,
+                                        codes::MEDIA_DISCONNECTED,
+                                        codes::AUTH_REQUIRED,
+                                        codes::MEDIA_AUTHORIZATION_CHANGED,
+                                    ]
+                                    .iter()
+                                    .any(|code| code.is_in(&error));
                                 if already_classified {
                                     return Err(error);
                                 }
