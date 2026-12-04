@@ -287,20 +287,20 @@ async fn item_assets(
     State(app): State<App>,
     Extension(c): Extension<Claims>,
     Path((a, id, item)): Path<(String, String, String)>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<contracts::NativeMediaAssets>> {
     c.require(Some(&a), "media")?;
-    let assets = app
+    let items = app
         .core
         .chat_history_item_assets_locked(&a, &id, &item)
         .await?;
-    Ok(Json(json!({"items": assets})))
+    Ok(Json(contracts::NativeMediaAssets { items }))
 }
 async fn item_transfer(
     State(app): State<App>,
     Extension(c): Extension<Claims>,
     Path((a, id, item)): Path<(String, String, String)>,
     Json(input): Json<MediaTransferRequest>,
-) -> ApiResult<(StatusCode, Json<Value>)> {
+) -> ApiResult<(StatusCode, Json<wechat_core::media_types::MediaJob>)> {
     c.require(Some(&a), "media")?;
     if id != input.message_id {
         return Err(ApiError(
@@ -314,10 +314,7 @@ async fn item_transfer(
         app.core.start_chat_history_item_transfer(&a, &item, input)
     })
     .await?;
-    Ok((
-        StatusCode::ACCEPTED,
-        Json(serde_json::to_value(job).map_err(anyhow::Error::from)?),
-    ))
+    Ok((StatusCode::ACCEPTED, Json(job)))
 }
 async fn asset(
     State(app): State<App>,

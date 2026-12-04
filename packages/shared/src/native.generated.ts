@@ -3153,6 +3153,11 @@ assets: Array<MediaAsset>,
  * Error code when this message's attachments could not be listed, otherwise null.
  */
 error: string | null, };
+export type NativeMediaAssets = {
+/**
+ * Each copy, with whether its bytes are available. Empty when there is no attachment.
+ */
+items: Array<MediaAsset>, };
 export type NativeMediaBatch = {
 /**
  * One entry for each requested message.

@@ -871,7 +871,7 @@ pub(crate) const ROUTES: &[Route] = &[
         summary: "List the copies of a message's attachment and whether each file is available. A forwarded chat history answers 409 `chat_history_item_required`: its attachments belong to its items.",
     },
     Route {method:"GET",path:"/v1/accounts/{a}/messages/{id}/items/{item}/media",id:"listChatHistoryItemMedia",tag:"media",scope:Scope::One("media"),idempotency:Idempotency::No,
-        request:Body::None,query:Body::None,response:Body::Untyped,status:200,sdk:&[("response","MediaAsset")],
+        request:Body::None,query:Body::None,response:Body::Type("NativeMediaAssets"),status:200,sdk:&[("response","NativeMediaAssets")],
         summary:"List the copies of one forwarded chat-history item's image, video or file, using an item ID from the message's `chatHistory`, and whether each file is available. Other items list nothing."},
     Route {
         method: "POST",
@@ -902,7 +902,7 @@ pub(crate) const ROUTES: &[Route] = &[
         summary: "Start downloading one media file of a message. Poll the returned job.",
     },
     Route {method:"POST",path:"/v1/accounts/{a}/messages/{id}/items/{item}/media-transfers",id:"startChatHistoryItemMediaTransfer",tag:"media",scope:Scope::One("media"),
-        idempotency:Idempotency::No,request:Body::Type("MediaTransferRequest"),query:Body::None,response:Body::Untyped,status:202,
+        idempotency:Idempotency::No,request:Body::Type("MediaTransferRequest"),query:Body::None,response:Body::Type("MediaJob"),status:202,
         sdk:&[("request","MediaTransferRequest"),("response","MediaJob")],
         summary:"Start downloading one copy of a forwarded chat-history item's image, video or file. Poll the returned job."},
     Route {

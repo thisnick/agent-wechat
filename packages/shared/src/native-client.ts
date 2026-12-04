@@ -11,6 +11,7 @@ import type {
   ContactCardSendRequest,
   LoginRequest,
   MediaAsset,
+  NativeMediaAssets,
   MediaJob,
   MediaSendRequest,
   MediaTransferRequest,
@@ -637,7 +638,7 @@ export class NativeWeChatClient {
   }
   transferMedia(accountId: string, input: MediaTransferRequest): Promise<MediaJob> { return this.request(`v1/accounts/${id(accountId)}/messages/${id(input.messageId)}/media-transfers`, { method: "POST", body: JSON.stringify(input) }); }
   /** The copies of one forwarded chat-history item's image, video or file (item IDs come from the message's `chatHistory`). */
-  chatHistoryItemMedia(accountId: string, messageId: string, itemId: string, signal?: AbortSignal): Promise<{ items: MediaAsset[] }> {
+  chatHistoryItemMedia(accountId: string, messageId: string, itemId: string, signal?: AbortSignal): Promise<NativeMediaAssets> {
     return this.request(`v1/accounts/${id(accountId)}/messages/${id(messageId)}/items/${id(itemId)}/media`, { signal });
   }
   /** Start downloading one copy of a forwarded chat-history item's attachment. */

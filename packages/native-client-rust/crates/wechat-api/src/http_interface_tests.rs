@@ -98,6 +98,7 @@ payloads! {
     "NativeOperation" => crate::contracts::NativeOperation,
     "NativeReadRequest" => crate::contracts::NativeReadRequest,
     "NativeMediaBatchRequest" => crate::contracts::NativeMediaBatchRequest,
+    "NativeMediaAssets" => crate::contracts::NativeMediaAssets,
     "NativeMediaBatch" => crate::contracts::NativeMediaBatch,
     "NativeMediaJobRetryRequest" => crate::contracts::NativeMediaJobRetryRequest,
     "NativeMediaWritebackRequest" => crate::contracts::NativeMediaWritebackRequest,

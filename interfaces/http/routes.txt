@@ -773,6 +773,37 @@ response NativeGroupPage.items[]<NativeTombstone>.id | string, required | ID of 
 response NativeGroupPage.items[]<NativeTombstone>.version | string, required | Fingerprint of the saved profile data in which the resource is missing, the same value as `sourceGeneration` on the page.
 response NativeGroupPage.nextCursor | string, required, nullable | Pass it as `cursor` with the same query to get the next page. Null on the last page.
 response NativeGroupPage.sourceGeneration | string, required | Fingerprint of the saved profile data the page was read from. It changes when the profile files change.
+response NativeMediaAssets | object | The copies of one attachment, such as a forwarded chat-history item's image.
+response NativeMediaAssets.items | array of object, required | Each copy, with whether its bytes are available. Empty when there is no attachment.
+response NativeMediaAssets.items[] | object | One copy of a message's attachment, and whether its bytes have been downloaded and checked.
+response NativeMediaAssets.items[].accountId | string, required | ID of the account the attachment belongs to.
+response NativeMediaAssets.items[].actualVariant | string, required, nullable, values best|thumbnail|standard|original|normal|encoded | Which copy the cached bytes really are, once checked. Null until bytes are cached.
+response NativeMediaAssets.items[].advertisedByteLength | integer, nullable, min 0, format uint64 | Size in bytes the sender advertised, which can differ from the checked size. Omitted when the sender gave none, which does not mean the file is empty.
+response NativeMediaAssets.items[].animationFrames | integer, required, nullable, min 0, format uint32 | Number of frames when the attachment is an animated image. Null otherwise.
+response NativeMediaAssets.items[].autoDownloadAllowed | boolean, nullable | True when the account's current download setting allows this copy to be downloaded automatically.
+response NativeMediaAssets.items[].byteLength | integer, required, nullable, min 0, format uint64 | Size in bytes of the cached bytes that were checked. Null until they are cached.
+response NativeMediaAssets.items[].contentType | string, required, nullable | MIME type of the cached bytes. Null until they are cached.
+response NativeMediaAssets.items[].contentUrl | string, required, nullable | Path on the daemon to fetch the cached bytes from. Null until the attachment is available.
+response NativeMediaAssets.items[].expiresAt | integer, required, nullable, min 0, format uint64 | When WeChat's copy expires, as Unix time in seconds. Null when WeChat gave no expiry.
+response NativeMediaAssets.items[].filename | string, required, nullable | File name of the attachment, when it has one. Null otherwise.
+response NativeMediaAssets.items[].id | string, required | Attachment ID, used to fetch or request this copy.
+response NativeMediaAssets.items[].itemId | string, nullable | ID of the chat-history item the attachment belongs to, when the message is a forwarded chat history (see `chatHistory` on the message). Omitted for other attachments.
+response NativeMediaAssets.items[].jobId | string, required, nullable | ID of the job downloading or sending this attachment. Null when there is none.
+response NativeMediaAssets.items[].kind | string, required, values image|file|video|voice|sticker | What kind of attachment this is.
+response NativeMediaAssets.items[].messageId | string, required, nullable | ID of the message the attachment belongs to. Null when it is not tied to a message.
+response NativeMediaAssets.items[].officialWriteback | string, required | Whether the downloaded copy was also saved into the official profile's own media folders: `complete`, `pending`, `blocked`, or `unsupported` for media that is never saved there.
+response NativeMediaAssets.items[].preview | object, nullable | A separately hashed still image. Its bytes never replace the source asset.
+response NativeMediaAssets.items[].preview.byteLength | integer, required, min 0, format uint64 | Size of the preview in bytes.
+response NativeMediaAssets.items[].preview.contentType | string, required | MIME type of the preview.
+response NativeMediaAssets.items[].preview.contentUrl | string, required | Path on the daemon to fetch the preview from.
+response NativeMediaAssets.items[].preview.filename | string, required | File name of the preview.
+response NativeMediaAssets.items[].preview.sha256 | string, required | SHA-256 of the preview bytes, as lowercase hex.
+response NativeMediaAssets.items[].preview.sourceSha256 | string, required | SHA-256 of the original image bytes this preview was made from.
+response NativeMediaAssets.items[].reason | string, required, nullable | Machine-readable code explaining the state, such as `media_expired`. Null when there is nothing to explain.
+response NativeMediaAssets.items[].retryable | boolean, required | True when asking for the download again can still succeed. A failed image, voice note or sticker is retryable: a new transfer request starts a fresh download.
+response NativeMediaAssets.items[].sha256 | string, required, nullable | SHA-256 of the cached bytes, as lowercase hex. Null until they are cached.
+response NativeMediaAssets.items[].state | string, required | `pending` (not downloaded yet, or its download is queued or running), `available` (downloaded and checked), `failed` or `cancelled` (its last download ended without bytes), `expired` (WeChat no longer has it) or `unsupported`.
+response NativeMediaAssets.items[].variant | string, required, values best|thumbnail|standard|original|normal|encoded | Which copy this is, as advertised by the message.
 response NativeMediaBatch | object | Attachments of several messages.
 response NativeMediaBatch.items | array of object, required | One entry for each requested message.
 response NativeMediaBatch.items[] | object | The attachments found for one message.
@@ -1716,7 +1747,7 @@ route GET /v1/accounts/{a}/messages | scope read, query PageQuery, response Nati
 route GET /v1/accounts/{a}/messages/{id} | scope read, response NativeMessage, sdk response NativeMessage | Show one saved message.
 route GET /v1/accounts/{a}/messages/{id}/card-avatar | scope media, response image/* | Get the avatar picture for a saved contact-card message, proxying and caching the advertised avatar URL when not stored locally.
 route GET /v1/accounts/{a}/messages/{id}/image | scope media, query MediaQuery, response image/* | Get a saved image message at the requested quality.
-route GET /v1/accounts/{a}/messages/{id}/items/{item}/media | scope media, response untyped, sdk response MediaAsset | List the copies of one forwarded chat-history item's image, video or file, using an item ID from the message's `chatHistory`, and whether each file is available. Other items list nothing.
+route GET /v1/accounts/{a}/messages/{id}/items/{item}/media | scope media, response NativeMediaAssets, sdk response NativeMediaAssets | List the copies of one forwarded chat-history item's image, video or file, using an item ID from the message's `chatHistory`, and whether each file is available. Other items list nothing.
 route GET /v1/accounts/{a}/messages/{id}/media | scope media, response untyped, sdk response MediaAsset | List the copies of a message's attachment and whether each file is available. A forwarded chat history answers 409 `chat_history_item_required`: its attachments belong to its items.
 route GET /v1/accounts/{a}/operations/{id} | scope varies, response NativeOperation, sdk response NativeOperation | Show the state and result of a background operation. Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall needs send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.
 route GET /v1/accounts/{a}/operations/{id}/qr | scope login, query QrQuery, response image/png | Get the current QR code of a login operation as a PNG image.
@@ -1772,7 +1803,7 @@ route POST /v1/accounts/{a}/jobs/{id}/retry-completed-upload | scope send, reque
 route POST /v1/accounts/{a}/logout | scope login, idempotency key required, response untyped, status 202, sdk response NativeOperation | Sign the account out of WeChat. Poll the returned operation.
 route POST /v1/accounts/{a}/media-writeback/repair | scope media, request NativeMediaWritebackRequest, response untyped, status 202, sdk response NativeOperation | Start repairing saved media records from bytes the daemon already holds. It never resends or downloads.
 route POST /v1/accounts/{a}/media/lookup | scope media, request NativeMediaBatchRequest, response untyped, sdk response NativeMediaBatch | List the media of up to 40 messages in one request, without downloading anything.
-route POST /v1/accounts/{a}/messages/{id}/items/{item}/media-transfers | scope media, request MediaTransferRequest, response untyped, status 202, sdk request MediaTransferRequest, sdk response MediaJob | Start downloading one copy of a forwarded chat-history item's image, video or file. Poll the returned job.
+route POST /v1/accounts/{a}/messages/{id}/items/{item}/media-transfers | scope media, request MediaTransferRequest, response MediaJob, status 202, sdk request MediaTransferRequest, sdk response MediaJob | Start downloading one copy of a forwarded chat-history item's image, video or file. Poll the returned job.
 route POST /v1/accounts/{a}/messages/{id}/media-transfers | scope media, request MediaTransferRequest, response untyped, status 202, sdk request MediaTransferRequest, sdk response MediaJob | Start downloading one media file of a message. Poll the returned job.
 route POST /v1/accounts/{a}/messages/{id}/recall | scope send, idempotency key required, request NativeRecallRequest, response NativeOperation, status 202, sdk response NativeOperation | Recall a message you sent, identified by its exact server ID. Poll the returned operation.
 route POST /v1/accounts/{a}/projection/recover | scope admin, response untyped | Repair the account profile from records the daemon already holds. It never resends messages or starts transfers.

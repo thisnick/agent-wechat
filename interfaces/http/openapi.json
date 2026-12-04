@@ -4572,6 +4572,22 @@
         ],
         "type": "object"
       },
+      "NativeMediaAssets": {
+        "description": "The copies of one attachment, such as a forwarded chat-history item's image.",
+        "properties": {
+          "items": {
+            "description": "Each copy, with whether its bytes are available. Empty when there is no attachment.",
+            "items": {
+              "$ref": "#/components/schemas/MediaAsset"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "NativeMediaBatch": {
         "description": "Attachments of several messages.",
         "properties": {
@@ -11812,8 +11828,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {},
-                "x-agent-wechat-untyped": true
+                "schema": {
+                  "$ref": "#/components/schemas/NativeMediaAssets"
+                }
               }
             },
             "description": "Success."
@@ -11838,7 +11855,7 @@
         ],
         "x-agent-wechat-sdk-response": [
           {
-            "$ref": "#/components/schemas/MediaAsset"
+            "$ref": "#/components/schemas/NativeMediaAssets"
           }
         ]
       }
@@ -11889,8 +11906,9 @@
           "202": {
             "content": {
               "application/json": {
-                "schema": {},
-                "x-agent-wechat-untyped": true
+                "schema": {
+                  "$ref": "#/components/schemas/MediaJob"
+                }
               }
             },
             "description": "Accepted. The work continues in the background."

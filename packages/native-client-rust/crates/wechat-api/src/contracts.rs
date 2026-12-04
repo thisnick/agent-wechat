@@ -276,6 +276,13 @@ pub struct NativeMediaBatchItem {
     /// Error code when this message's attachments could not be listed, otherwise null.
     pub error: Option<String>,
 }
+/// The copies of one attachment, such as a forwarded chat-history item's image.
+#[derive(Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeMediaAssets {
+    /// Each copy, with whether its bytes are available. Empty when there is no attachment.
+    pub items: Vec<wechat_core::media_types::MediaAsset>,
+}
 /// Attachments of several messages.
 #[derive(Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -913,6 +920,7 @@ pub fn typescript() -> String {
         wechat_core::media_types::MediaAsset::decl(),
         NativeMediaBatchRequest::decl(),
         NativeMediaBatchItem::decl(),
+        NativeMediaAssets::decl(),
         NativeMediaBatch::decl(),
         wechat_core::media_types::MediaJob::decl(),
         wechat_store::OwnedMediaSource::decl(),
