@@ -11,9 +11,9 @@
 //! - One process writes a data directory's registry. [`Store::open`] takes
 //!   `owner.lock` exclusively and holds it while the store is open, and read
 //!   snapshots open the registry read-only.
-//! - In that process, every registry statement runs on the one connection
-//!   that [`Store::registry`] hands out, under the mutex that also holds the
-//!   copy.
+//! - In that process, every registry write runs on the one connection that
+//!   [`Store::registry`] hands out, under the mutex that also holds the copy.
+//!   Read snapshots open their own read-only connections and keep no copy.
 //! - Only `Store::register` adds a row to `accounts`, and only
 //!   `Store::unregister` changes one, by setting `removed_at`. Nothing
 //!   deletes a row, or changes its storage mode, profile path or schema
