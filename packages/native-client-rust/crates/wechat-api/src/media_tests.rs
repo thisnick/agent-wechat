@@ -890,3 +890,26 @@ async fn a_job_route_checks_the_scope_its_kind_needs() {
         assert_eq!(reply.status, StatusCode::FORBIDDEN, "{method} {tail}");
     }
 }
+
+/// Retrying a finished upload is refused before it is admitted: while the
+/// daemon stops as unavailable, so it can be sent again after a restart, and
+/// while the account is disconnected as a conflict with its current state.
+#[tokio::test]
+async fn a_completed_upload_retry_reports_why_it_was_refused() {
+    let uri = "/v1/accounts/one/jobs/missing/retry-completed-upload";
+    let body = || json_body(&json!({"reuseCompletedUpload": true}));
+
+    let (_temp, core, app) = setup();
+    core.store
+        .put_runtime("one", "desired", b"disconnected")
+        .unwrap();
+    let reply = owner(&app, "POST", uri, body()).await;
+    assert_eq!(
+        reply.line(),
+        r#"409 {"error":{"code":"media_disconnected"}}"#
+    );
+
+    core.shutdown();
+    let reply = owner(&app, "POST", uri, body()).await;
+    assert_eq!(reply.line(), r#"503 {"error":{"code":"service_stopping"}}"#);
+}

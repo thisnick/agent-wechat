@@ -4,7 +4,7 @@
 
 Report more API errors with their own code and a matching HTTP status instead of `500 operation_failed` (#965). Each of these is returned directly to the request that caused it:
 
-- `503 service_stopping`: a group change, contact change, recall or forward sent while the daemon is shutting down. Nothing was admitted; send it again once the daemon is back.
+- `503 service_stopping`: a group change, contact change, recall, forward or retry of a finished upload sent while the daemon is shutting down. Nothing was admitted; send it again once the daemon is back.
 - `503 session_superseded` and `503 push_session_superseded`: the account's sign-in or connection changed while a live WeChat read ran (contact lookup and search, group member lookup, the sticker pack feed and pack contents). The same request can be sent again.
 - `503 authorization_generation_changed`, `409 media_disconnected` and `409 completed_upload_retry_not_admitted`: answers to `POST /jobs/{id}/retry-completed-upload` when the sign-in changed during the retry, the account is disconnected, or the job cannot reuse its finished upload.
 - `409 read_notification_boundary_unavailable`: marking a chat read when it has no saved message with a server ID to mark read through.

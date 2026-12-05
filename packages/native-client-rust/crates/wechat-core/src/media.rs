@@ -811,10 +811,10 @@ impl Core {
         Ok(public_job(&account, &row))
     }
     fn queue_completed_upload_reuse(&self, account: &str, id: &str) -> Result<MediaJobRecord> {
-        ensure!(
-            !self.media_network_suspended(account)? && !self.stopping.load(Ordering::Acquire),
-            codes::MEDIA_DISCONNECTED
-        );
+        let stopping = self.stopping.load(Ordering::Acquire);
+        ensure!(!stopping, codes::SERVICE_STOPPING);
+        let suspended = self.media_network_suspended(account)?;
+        ensure!(!suspended, codes::MEDIA_DISCONNECTED);
         let expected = self.store.media_job(account, id)?;
         ensure!(
             expected.kind == "send"
