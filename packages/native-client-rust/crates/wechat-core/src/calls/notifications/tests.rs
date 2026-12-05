@@ -218,6 +218,16 @@ fn batch(room: u64, cancel: bool, room_type: u64, callee: &str) -> SyncBatch {
 }
 fn batch_member(room: u64, cancel: bool, room_type: u64, callee: &str, member: u32) -> SyncBatch {
     let now = chrono::Utc::now().timestamp() as u64;
+    batch_created(room, cancel, room_type, callee, member, now)
+}
+fn batch_created(
+    room: u64,
+    cancel: bool,
+    room_type: u64,
+    callee: &str,
+    member: u32,
+    created_at: u64,
+) -> SyncBatch {
     let inner = if cancel {
         p::message(&[
             p::uint(1, room),
@@ -261,7 +271,7 @@ fn batch_member(room: u64, cancel: bool, room_type: u64, callee: &str, member: u
         p::uint(6, 0),
         p::uint(7, 0),
         p::bytes(8, &p::buffer(&[])),
-        p::uint(9, now),
+        p::uint(9, created_at),
         p::uint(12, room * 2 + u64::from(cancel)),
     ])
     .unwrap();
@@ -315,6 +325,112 @@ async fn offered(f: &Fixture) -> CallOffer {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     panic!("offer deadline");
+}
+
+#[test]
+fn invitations_ring_and_go_stale_like_the_official_clients() {
+    assert_eq!(ring_limit(false), Duration::from_secs(58));
+    assert_eq!(ring_limit(true), Duration::from_secs(45));
+    // More than 60 seconds old is stale; up to five seconds ahead is skew.
+    assert!(fresh_invitation(1_000, 1_060));
+    assert!(!fresh_invitation(1_000, 1_061));
+    assert!(fresh_invitation(1_005, 1_000));
+    assert!(!fresh_invitation(1_006, 1_000));
+}
+
+#[tokio::test]
+async fn invite_older_than_sixty_seconds_is_dropped_and_a_younger_one_offered() {
+    let f = Fixture::new();
+    f.live();
+    let _observer = f.client(false).await;
+    let service = f.core.call_service("one").unwrap();
+    // Ages are read just before staging and kept well clear of the 60-second
+    // boundary, so a slow runner cannot move either invitation across it.
+    let now = || chrono::Utc::now().timestamp() as u64;
+    f.stage(batch_created(43, false, 2, "synthetic_self", 0, now() - 70));
+    let snapshot = service.current("one", "fixture").await.unwrap();
+    assert!(snapshot.current_pending_offer.is_none());
+    // An invitation sent 50 seconds ago is still fresh and is offered.
+    f.stage(batch_created(44, false, 2, "synthetic_self", 0, now() - 50));
+    let snapshot = service.current("one", "fixture").await.unwrap();
+    let pending = snapshot.current_pending_offer.unwrap();
+    assert_eq!(pending.phase, CallPendingPhase::WaitingForReady);
+}
+
+#[tokio::test]
+async fn ring_decision_keeps_an_accepted_answer_ahead_of_the_ring_limit() {
+    let mut f = Fixture::new();
+    f.live();
+    let mut owner = f.client(true).await;
+    assert_eq!(
+        ready(&f, &mut owner, CallReadyScope::All).await,
+        CallCommandStatus::Accepted
+    );
+    f.stage(batch(46, false, 2, "synthetic_self"));
+    let attempt = tokio::time::timeout(Duration::from_secs(1), f.attempts.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let authority = attempt.request.authority.clone();
+    let identity = attempt.request.identity.clone();
+    attempt.reply.send(IncomingPreparation::Acked).unwrap();
+    let offer = offered(&f).await;
+    let service = f.core.call_service("one").unwrap();
+    assert_eq!(
+        service.incoming_ring(&authority, &identity),
+        IncomingRing::Ringing
+    );
+    // The broker accepts the Answer under its lock; the limit then passes
+    // before the actor has seen that Answer. The actor must wait for it.
+    let answer = CallCommand::Answer {
+        request_id: "answer".into(),
+        call_id: offer.call_id.clone(),
+        expected_revision: offer.revision,
+        camera_enabled: None,
+        muted: None,
+    };
+    service.command(&owner.client_id, answer).await.unwrap();
+    service.expire_incoming(&offer.call_id);
+    assert_eq!(
+        service.incoming_ring(&authority, &identity),
+        IncomingRing::Claimed
+    );
+}
+
+#[tokio::test]
+async fn ring_decision_ends_an_unanswered_offer_at_its_ring_limit() {
+    let mut f = Fixture::new();
+    f.live();
+    let mut owner = f.client(true).await;
+    ready(&f, &mut owner, CallReadyScope::All).await;
+    f.stage(batch(47, false, 2, "synthetic_self"));
+    let attempt = tokio::time::timeout(Duration::from_secs(1), f.attempts.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let authority = attempt.request.authority.clone();
+    let identity = attempt.request.identity.clone();
+    attempt.reply.send(IncomingPreparation::Acked).unwrap();
+    let offer = offered(&f).await;
+    let service = f.core.call_service("one").unwrap();
+    service.expire_incoming(&offer.call_id);
+    // One reading decides: no Answer can be accepted any more either.
+    assert_eq!(
+        service.incoming_ring(&authority, &identity),
+        IncomingRing::Expired
+    );
+    let answer = CallCommand::Answer {
+        request_id: "late".into(),
+        call_id: offer.call_id.clone(),
+        expected_revision: offer.revision,
+        camera_enabled: None,
+        muted: None,
+    };
+    service.command(&owner.client_id, answer).await.unwrap();
+    assert_eq!(
+        service.incoming_ring(&authority, &identity),
+        IncomingRing::Expired
+    );
 }
 
 #[tokio::test]

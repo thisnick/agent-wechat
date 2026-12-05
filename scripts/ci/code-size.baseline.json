@@ -44,23 +44,15 @@
     "longLines": 0
   },
   "packages/native-client-rust/crates/wechat-calls/src/session.rs": {
-    "lines": 3394,
+    "lines": 3375,
     "longLines": 0
   },
   "packages/native-client-rust/crates/wechat-calls/src/session/conference.rs": {
     "lines": 2140,
     "longLines": 0
   },
-  "packages/native-client-rust/crates/wechat-calls/src/session/incoming.rs": {
-    "lines": 1784,
-    "longLines": 0
-  },
   "packages/native-client-rust/crates/wechat-core/src/calls/native.rs": {
-    "lines": 2322,
-    "longLines": 0
-  },
-  "packages/native-client-rust/crates/wechat-core/src/calls/native/incoming/tests.rs": {
-    "lines": 1700,
+    "lines": 2267,
     "longLines": 0
   },
   "packages/native-client-rust/crates/wechat-core/src/calls/native/incoming/tests/media_loopback.rs": {

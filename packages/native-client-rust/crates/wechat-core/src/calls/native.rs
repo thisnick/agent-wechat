@@ -36,7 +36,7 @@ use std::{
 };
 use tokio::sync::{oneshot, Notify};
 use wechat_calls::session::{
-    independent_video_parameters, CallLiveSyncInterrupted, CallRpcNotSubmitted,
+    independent_video_parameters, CallLiveSyncInterrupted, CallRpcNotSubmitted, CancelReason,
     NativePersonalSession, PersonalPhase, PersonalTransport, SyncProgress, TaskIds,
     UnsupportedCallMedia, VoiceParameters,
 };
@@ -67,8 +67,10 @@ use wechat_protocol::protobuf as p;
 #[cfg(not(test))]
 use wechat_protocol::NativeOptions;
 
+mod admission;
 mod conference;
 mod incoming;
+use admission::{admission_open, live_sync_interrupt, ControlAdmission};
 mod media;
 use wechat_calls::native_media::{
     preconnect_relay, PreconnectedRelay, SubmissionGate as SendAdmission,
@@ -961,24 +963,6 @@ async fn stop_inner(
     worker.wait().await
 }
 
-#[derive(Clone)]
-enum ControlAdmission {
-    Owner(BackendSink),
-    Incoming(crate::calls::notifications::IncomingGuard),
-    Terminal(BackendSink),
-}
-impl ControlAdmission {
-    fn nonterminal_current(&self) -> bool {
-        match self {
-            Self::Owner(sink) => sink.is_current(),
-            Self::Incoming(guard) => guard.is_current(),
-            Self::Terminal(_) => false,
-        }
-    }
-    fn terminal_current(&self) -> bool {
-        matches!(self, Self::Terminal(sink) if sink.is_terminal_current())
-    }
-}
 #[cfg(test)]
 trait TestCallIo: Send + Sync {
     fn park_incoming_sync(&self) -> bool {
@@ -1021,18 +1005,11 @@ impl FencedTransport {
             worker.has_direct_commands() || worker.initial_camera_off_due()
         })
     }
-    /// Resolves when an answer is queued for a ringing incoming call.
+    /// Resolves when an answer is queued for a ringing incoming call, or it needs the actor.
     fn incoming_interrupt(&self) -> Result<impl std::future::Future<Output = ()> + Send + 'static> {
-        let mailbox = self
-            .worker
-            .incoming
-            .clone()
-            .context("Incoming mailbox missing")?;
-        Ok(async move {
-            mailbox.answer_queued.notified().await;
-            // Let a reply that is already ready win, as it did before.
-            tokio::task::yield_now().await;
-        })
+        let (mailbox, core) = (self.worker.incoming.clone(), self.core.clone());
+        let mailbox = mailbox.context("Incoming mailbox missing")?;
+        Ok(mailbox.interrupted(core, self.worker.clone()))
     }
     #[cfg(test)]
     fn wait_for_interrupt<T>(
@@ -1072,46 +1049,6 @@ impl FencedTransport {
     fn admits(&self, teardown: bool, rejecting: bool) -> bool {
         admission_open(&self.worker, &self.admission, teardown, rejecting)
     }
-}
-
-/// Resolves when the worker stops, loses authority, or (once joined) has
-/// `pending` commands to send, checked every 20 ms. It yields once before
-/// resolving so a live-sync reply that is already ready still wins.
-async fn live_sync_interrupt(worker: Arc<Worker>, pending: fn(&Worker) -> bool) {
-    let mut stop_check = tokio::time::interval(Duration::from_millis(20));
-    loop {
-        stop_check.tick().await;
-        if !worker.current()
-            || worker.stop.load(Ordering::Acquire)
-            || (worker.joined_commands_ready.load(Ordering::Acquire) && pending(&worker))
-        {
-            tokio::task::yield_now().await;
-            return;
-        }
-    }
-}
-
-/// Whether a call request may still be submitted under `admission`.
-fn admission_open(
-    worker: &Worker,
-    admission: &ControlAdmission,
-    teardown: bool,
-    rejecting: bool,
-) -> bool {
-    if teardown {
-        return true;
-    }
-    if worker
-        .incoming
-        .as_ref()
-        .is_some_and(|mailbox| mailbox.cancellation_pending())
-    {
-        return false;
-    }
-    if rejecting {
-        return admission.terminal_current();
-    }
-    admission.nonterminal_current() && worker.authorized()
 }
 impl FencedTransport {
     /// Operational evidence is independent of account-state adoption. In
@@ -1815,6 +1752,8 @@ fn run_control(
     } else {
         CallMediaMode::Voice
     };
+    // As the official client, ring from when the Invite is submitted.
+    let ringing_end = Instant::now() + inner.config.ring_timeout;
     let invite_started = timing.then(Instant::now);
     let invited = session.invite_with_mode(
         &transport,
@@ -1854,8 +1793,7 @@ fn run_control(
         let _ = runtime.block_on(sink.peer_status(code));
     }
     let preconnect = start_caller_preconnect(worker, &session, &state, auth, &sink);
-    let ringing_end = Instant::now() + inner.config.ring_timeout;
-
+    let mut unanswered = false;
     while !worker.stop.load(Ordering::Acquire) {
         ensure!(worker.authorized(), "Call authority revoked");
         match session.media_ready(&state, auth) {
@@ -1867,7 +1805,8 @@ fn run_control(
             }
             Err(error) => return Err(error),
         }
-        if Instant::now() >= ringing_end || !worker.authorized() {
+        unanswered = Instant::now() >= ringing_end;
+        if unanswered || !worker.authorized() {
             worker.stop.store(true, Ordering::Release);
             break;
         }
@@ -1921,7 +1860,13 @@ fn run_control(
                 session.finish_remote(&transport, &mut state, auth, tasks.next()?, false),
             )
         } else if session.phase() == PersonalPhase::Ringing {
-            session.cancel(&transport, &mut state, auth, tasks.next()?)
+            // The official ring timeout (InviteTimeout) cancels as no response.
+            let reason = if unanswered {
+                CancelReason::NoResponse
+            } else {
+                CancelReason::Local
+            };
+            session.cancel_with_reason(&transport, &mut state, auth, tasks.next()?, reason)
         } else if session.phase() == PersonalPhase::Joined {
             inner.invalidate_app_session_on_error(
                 account,

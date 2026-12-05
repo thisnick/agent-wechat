@@ -6,6 +6,9 @@ use super::*;
 use std::time::Duration;
 use wechat_protocol::calls::incoming::NotificationPayload;
 
+#[path = "incoming_ring.rs"]
+mod incoming_ring;
+
 pub(super) struct IncomingCancel {
     identity: CallIdentity,
     note: Arc<IncomingNotification>,

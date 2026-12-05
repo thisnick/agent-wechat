@@ -3,15 +3,14 @@
 //! only a synthetic host and a localhost UDP peer, without external transport.
 use super::*;
 use crate::{call_types::*, calls::service::ControlConnection, Store};
-use base64::{engine::general_purpose::STANDARD, Engine};
-use std::{collections::BTreeMap, sync::Condvar};
-use wechat_protocol::{
-    calls::app_frame::TaskFrame,
-    wire::{SyncBatch, SyncCommand},
-    AuthSnapshot, DeviceProfile,
-};
+use std::sync::Condvar;
+use wechat_protocol::{calls::app_frame::TaskFrame, AuthSnapshot, DeviceProfile};
 
 mod media_loopback;
+mod notifications;
+mod replies;
+mod ring_timeout;
+use replies::*;
 
 #[derive(Clone, Copy)]
 struct ReadyMedia {
@@ -45,6 +44,8 @@ enum Case {
     HoldJoinReply,
     LostOwnerExit,
     UnsupportedJoinMedia,
+    /// Hold the ring-timeout Exit just before handoff.
+    HoldTimeoutExit,
 }
 #[derive(Default)]
 struct Gate {
@@ -81,7 +82,7 @@ struct Host {
     sync_held: AtomicBool,
     hold_acked_poll: AtomicBool,
     reject_poll_gate: Gate,
-    exit_members: Mutex<Vec<u32>>,
+    exits: Mutex<Vec<[u64; 3]>>, // member, reason and talk_fail of each Exit
     join_av_statuses: Mutex<Vec<u64>>,
     switch_av_statuses: Mutex<Vec<u64>>,
 }
@@ -95,7 +96,7 @@ impl Host {
             sync_held: AtomicBool::new(false),
             hold_acked_poll: AtomicBool::new(false),
             reject_poll_gate: Gate::default(),
-            exit_members: Mutex::new(vec![]),
+            exits: Mutex::new(vec![]),
             join_av_statuses: Mutex::new(vec![]),
             switch_av_statuses: Mutex::new(vec![]),
             gate: Gate::default(),
@@ -173,7 +174,8 @@ impl TestCallIo for Host {
         if route == CallHostRoute::Transfer
             && ((command == Some(3361)
                 && matches!(self.case, Case::HoldJoin | Case::HoldJoinAndPoll))
-                || (command == Some(3095) && matches!(self.case, Case::HoldReject)))
+                || (command == Some(3095) && matches!(self.case, Case::HoldReject))
+                || (command == Some(3380) && matches!(self.case, Case::HoldTimeoutExit)))
         {
             self.gate.wait()?;
         }
@@ -216,10 +218,11 @@ impl TestCallIo for Host {
             let clear = wechat_protocol::calls::app_frame::lz4_decode(&frame.payload, 64 * 1024)?;
             let cloud = p::decode(&clear)?;
             let exit = p::decode(p::data(&cloud, 2)?)?;
-            self.exit_members
+            let [member, reason, talk_fail] = [5, 6, 8].map(|n| p::scalar(&exit, n));
+            self.exits
                 .lock()
                 .unwrap()
-                .push(u32::try_from(p::scalar(&exit, 5)?)?);
+                .push([member?, reason?, talk_fail?]);
             if matches!(self.case, Case::LostOwnerExit) {
                 bail!("Synthetic missing Exit receipt");
             }
@@ -257,10 +260,11 @@ impl TestCallIo for Host {
                     3197,
                     &p::message(&[p::uint(1, ROOM), p::uint(2, ROOM_KEY), p::uint(3, 3)])?,
                 )),
-                Some(3380) => Ok(wrapped_reply(
-                    3380,
-                    &p::message(&[p::uint(1, ROOM), p::uint(2, ROOM_KEY), p::uint(3, 3)])?,
-                )),
+                Some(3380) => {
+                    let member = self.exits.lock().unwrap().last().map_or(3, |exit| exit[0]);
+                    let reply = [p::uint(1, ROOM), p::uint(2, ROOM_KEY), p::uint(3, member)];
+                    Ok(wrapped_reply(3380, &p::message(&reply)?))
+                }
                 Some(3095) if matches!(self.case, Case::LostReject) => {
                     bail!("Synthetic missing Reject receipt")
                 }
@@ -274,175 +278,6 @@ impl TestCallIo for Host {
         }
     }
 }
-fn host_reply(body: &[u8]) -> Vec<u8> {
-    p::message(&[p::bytes(1, &[8, 0]), p::bytes(2, body)]).unwrap()
-}
-fn auth_reply() -> Vec<u8> {
-    let auth = p::message(&[p::bytes(9, b"synthetic-server"), p::uint(11, 1)]).unwrap();
-    let unify = p::message(&[p::bytes(2, &auth), p::bytes(3, &p::uint(1, 17))]).unwrap();
-    host_reply(&p::message(&[p::bytes(1, &[8, 0]), p::bytes(2, &unify)]).unwrap())
-}
-fn member(name: &str, openid: &[u8], id: u16, status: u32) -> Vec<u8> {
-    p::message(&[
-        p::bytes(1, openid),
-        p::uint(2, u64::from(id)),
-        p::uint(3, u64::from(status)),
-        p::bytes(7, name.as_bytes()),
-    ])
-    .unwrap()
-}
-fn members(sequence: u32, own_member: u16, own_status: u32) -> Vec<u8> {
-    p::message(&[
-        p::uint(1, u64::from(sequence)),
-        p::bytes(2, &member(OWN, b"self-open", own_member, own_status)),
-        p::bytes(2, &member(PEER, b"peer-open", PEER_MEMBER, 1)),
-    ])
-    .unwrap()
-}
-fn ack_reply_with_media(
-    own_member: u16,
-    own_status: u32,
-    preconnect_media: Option<ReadyMedia>,
-) -> Vec<u8> {
-    let strategy = if let Some(media) = preconnect_media {
-        let address = p::message(&[
-            p::bytes(1, media.endpoint.ip().to_string().as_bytes()),
-            p::uint(2, u64::from(media.endpoint.port())),
-        ])
-        .unwrap();
-        let mut strategy_fields = vec![
-            p::uint(14, 0),
-            p::bytes(
-                15,
-                &p::message(&[p::uint(1, 1), p::bytes(4, &address)]).unwrap(),
-            ),
-        ];
-        if media.merge_mode {
-            strategy_fields.push(p::uint(16, 1));
-        }
-        p::message(&strategy_fields).unwrap()
-    } else {
-        p::uint(14, 0)
-    };
-    // AckRsp6 is MemList(seq1/member2), unlike LiveSync's item10 payload.
-    host_reply(&p::bytes(
-        1,
-        &p::message(&[
-            p::uint(1, ROOM),
-            p::uint(2, ROOM_KEY),
-            p::uint(3, u64::from(own_member)),
-            p::uint(4, 99),
-            p::bytes(5, b"ack-cursor"),
-            p::bytes(
-                6,
-                &if own_status == 3 {
-                    p::message(&[p::uint(1, 0), p::bytes(3, b"")]).unwrap()
-                } else {
-                    members(1, own_member, own_status)
-                },
-            ),
-            p::bytes(7, &strategy),
-        ])
-        .unwrap(),
-    ))
-}
-fn wrapped_reply(command: u32, body: &[u8]) -> Vec<u8> {
-    let frame = TaskFrame {
-        command,
-        integers: BTreeMap::from([
-            (4, 0),
-            (7, 0),
-            (8, 0),
-            (21, 0),
-            (22, 17),
-            (23, 0),
-            (25, 0),
-            (26, 0),
-        ]),
-        strings: BTreeMap::new(),
-        payload: p::message(&[p::bytes(1, &[8, 0]), p::uint(2, 17), p::bytes(3, body)]).unwrap(),
-    }
-    .encode()
-    .unwrap();
-    host_reply(&p::message(&[p::uint(1, 0), p::bytes(2, &frame)]).unwrap())
-}
-fn join_reply_with_media(
-    own_member: u16,
-    media: Option<ReadyMedia>,
-    video_mode: bool,
-    unsupported_media: bool,
-) -> Vec<u8> {
-    let format = (u64::from(media.map_or(2, |media| media.frames_per_packet)) << 8) | 6;
-    let engine = p::message(&[
-        p::uint(5, if unsupported_media { 99 } else { 17 }),
-        p::uint(6, format),
-        p::uint(7, 0x800000),
-    ])
-    .unwrap();
-    let channel = p::message(&[p::uint(1, 2), p::uint(2, 3)]).unwrap();
-    let capabilities = p::message(&[
-        p::uint(1, 1),
-        p::bytes(
-            2,
-            &p::message(&[p::bytes(1, &engine), p::bytes(2, &channel)]).unwrap(),
-        ),
-    ])
-    .unwrap();
-    let endpoint = media.map_or_else(
-        || SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 6000)),
-        |media| media.endpoint,
-    );
-    let address = p::message(&[
-        p::bytes(1, endpoint.ip().to_string().as_bytes()),
-        p::uint(2, u64::from(endpoint.port())),
-    ])
-    .unwrap();
-    let mut strategy_fields = vec![
-        p::bytes(10, &media.map_or([7; 32], |media| media.key)),
-        p::bytes(13, &capabilities),
-        p::uint(14, 0),
-        p::bytes(
-            15,
-            &p::message(&[p::uint(1, 1), p::bytes(4, &address)]).unwrap(),
-        ),
-    ];
-    if media.is_some_and(|m| m.merge_mode) {
-        strategy_fields.push(p::uint(16, 1));
-    }
-    let strategy = p::message(&strategy_fields).unwrap();
-    // Only the dedicated localhost fixture supplies a ready media endpoint,
-    // except UnsupportedJoinMedia which sets av_status=1 so Join reaches
-    // profile_for_mode and fails with UnsupportedCallMedia before media starts.
-    let av_status = u64::from(media.is_some() || unsupported_media);
-    let av = p::message(&[
-        p::uint(3, 1),
-        p::bytes(
-            4,
-            &p::message(&[p::uint(1, u64::from(own_member)), p::uint(2, av_status)]).unwrap(),
-        ),
-        p::bytes(
-            4,
-            &p::message(&[p::uint(1, u64::from(PEER_MEMBER)), p::uint(2, av_status)]).unwrap(),
-        ),
-    ])
-    .unwrap();
-    wrapped_reply(
-        3361,
-        &p::message(&[
-            p::uint(1, ROOM),
-            p::uint(2, ROOM_KEY),
-            p::uint(3, u64::from(own_member)),
-            p::bytes(4, &strategy),
-            p::uint(8, if video_mode { 1 } else { 2 }),
-            p::bytes(9, &av),
-            p::uint(11, 99),
-            p::bytes(12, b"join-cursor"),
-            p::bytes(13, &members(2, own_member, 1)),
-        ])
-        .unwrap(),
-    )
-}
-
 struct Fixture {
     _temp: tempfile::TempDir,
     core: Arc<Core>,
@@ -505,91 +340,6 @@ impl Fixture {
             backend,
             host,
         }
-    }
-    fn batch(&self, cancel: bool, member: u32) -> SyncBatch {
-        let now = chrono::Utc::now().timestamp() as u64;
-        let inner = if cancel {
-            p::message(&[
-                p::uint(1, ROOM),
-                p::uint(2, ROOM_KEY),
-                p::uint(3, u64::from(member)),
-                p::uint(4, 2),
-            ])
-            .unwrap()
-        } else {
-            p::message(&[
-                p::uint(1, ROOM),
-                p::uint(2, ROOM_KEY),
-                p::uint(3, 0),
-                p::uint(4, if self.host.video_mode { 1 } else { 2 }),
-                p::bytes(5, b"peer-open"),
-                p::bytes(6, b"self-open"),
-                p::bytes(7, PEER.as_bytes()),
-                p::bytes(8, OWN.as_bytes()),
-                p::bytes(10, b"wechat"),
-                p::bytes(11, b"voip-2p"),
-            ])
-            .unwrap()
-        };
-        let conference =
-            p::message(&[p::uint(1, if cancel { 3 } else { 2 }), p::bytes(2, &inner)]).unwrap();
-        let mut carrier = vec![p::bytes(if cancel { 2 } else { 6 }, &conference)];
-        if !cancel {
-            // An invitation can leave caller membership for the ACK and
-            // retain additional carrier data outside the conference envelope.
-            carrier.extend([p::bytes(8, b"opaque"), p::uint(9, 1), p::uint(10, 0)]);
-        }
-        let carrier = p::message(&carrier).unwrap();
-        let child = if cancel { "cancel" } else { "invite" };
-        let xml = format!(
-            "<sysmsg type='ilinkvoip'><voipmt><{child}>{}</{child}></voipmt></sysmsg>",
-            STANDARD.encode(carrier)
-        );
-        let payload = p::message(&[
-            p::uint(1, 1),
-            p::bytes(2, &p::bytes(1, b"synthetic-system")),
-            p::bytes(3, &p::bytes(1, OWN.as_bytes())),
-            p::uint(4, 10002),
-            p::bytes(5, &p::bytes(1, xml.as_bytes())),
-            p::uint(6, 0),
-            p::uint(7, 0),
-            p::bytes(8, &p::buffer(&[])),
-            p::uint(9, now),
-            p::uint(12, 100 + u64::from(cancel) * 10 + u64::from(member)),
-        ])
-        .unwrap();
-        SyncBatch {
-            code: 0,
-            flags: 0,
-            cursor: vec![u8::from(cancel), member as u8],
-            commands: vec![SyncCommand { id: 5, payload }],
-            continuation: false,
-        }
-    }
-    fn stage(&self, cancel: bool, member: u32) {
-        self.core
-            .commit_sync_batch("one", self.batch(cancel, member), "synthetic", "synthetic")
-            .unwrap();
-    }
-    fn cancellation(&self, member: u32) -> Arc<IncomingNotification> {
-        let batch = self.batch(true, member);
-        let raw = batch.commands[0].payload.clone();
-        let message = wechat_protocol::wire::decode_add_message(&raw, OWN).unwrap();
-        let control = crate::calls::incoming::decode_system_control(&message)
-            .unwrap()
-            .unwrap();
-        Arc::new(IncomingNotification {
-            lease: self.core.cached_call_authority("one").unwrap(),
-            receipt_id: format!("synthetic-cancel-{member}"),
-            source_created_at: u64::from(message.created_at),
-            received_at_unix_ms: unix_ms().unwrap(),
-            own_username: OWN.into(),
-            caller_username: PEER.into(),
-            original_message: raw.into(),
-            control,
-            core: Arc::downgrade(&self.core),
-            header_from: message.from,
-        })
     }
     async fn client(&self) -> ControlConnection {
         let mut client = self
@@ -1483,8 +1233,8 @@ async fn held_join_reply_change(case: Case, change: JoinReplyChange) {
         usize::from(cleanup)
     );
     assert_eq!(
-        f.host.exit_members.lock().unwrap().as_slice(),
-        if cleanup { &[3][..] } else { &[][..] }
+        f.host.exits.lock().unwrap().as_slice(),
+        if cleanup { &[[3, 1, 1]][..] } else { &[][..] }
     );
     assert_eq!(
         worker.metrics.rx_delivered_frames.load(Ordering::Acquire),

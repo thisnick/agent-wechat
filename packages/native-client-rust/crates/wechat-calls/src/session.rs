@@ -57,11 +57,12 @@ impl std::fmt::Display for UnsupportedCallMedia {
 }
 impl std::error::Error for UnsupportedCallMedia {}
 
+mod cancel;
 mod incoming;
 mod termination;
 pub use incoming::{IncomingPhase, NativeIncomingSession};
 pub use termination::{LocalStopReason, RemoteTermination};
-pub use wechat_protocol::calls::personal::RemoteExitReason;
+pub use wechat_protocol::calls::personal::{CancelReason, RemoteExitReason};
 
 type AvSnapshot = BTreeMap<u16, (u32, Option<Vec<u8>>)>;
 
@@ -1068,8 +1069,8 @@ impl NativePersonalSession {
         }
         Ok(())
     }
-    /// Cancel the original unanswered personal invitation once. This selected
-    /// client owns one original pending peer; no unrelated recipients are added.
+    /// Cancel the original unanswered personal invitation once as a manual
+    /// cancel (wire reason 1). See [`Self::cancel_with_reason`].
     pub fn cancel(
         &mut self,
         client: &impl PersonalTransport,
@@ -1077,59 +1078,8 @@ impl NativePersonalSession {
         current: AppAuthority,
         tasks: TaskIds,
     ) -> Result<()> {
-        self.check(state, current)?;
-        ensure!(
-            self.phase == PersonalPhase::Ringing,
-            "Personal invitation no longer cancellable"
-        );
-        self.reserve(tasks)?;
-        self.phase = PersonalPhase::Ending;
-        let result = (|| {
-            let control = self
-                .control
-                .as_ref()
-                .ok_or_else(|| anyhow::anyhow!("Missing allocated control"))?;
-            let room = control.identity;
-            let ControlOrigin::Outgoing { invite_id } = control.origin else {
-                bail!("Incoming calls cannot use caller Cancel")
-            };
-            ensure!(
-                control.peer_joined == Some(false)
-                    && control.invitation_pending
-                    && !control.pending_recipients.is_empty(),
-                "Pending invitation provenance missing or already joined"
-            );
-            let request = personal::cancel(
-                &self.parameters.inputs(),
-                room.room,
-                room.room_key,
-                invite_id,
-                &control.pending_recipients,
-                personal::CancelReason::Local,
-                tasks.sdk,
-            )?;
-            let body = self.host(
-                client,
-                state,
-                CallHostRoute::Cancel,
-                request.body(),
-                tasks.host,
-            )?;
-            let outer = fields(&body)?;
-            let cancelled = fields(data(&outer, 1)?)?;
-            ensure!(
-                number(&cancelled, 1, None)? == room.room
-                    && number(&cancelled, 2, None)? == room.room_key,
-                "Personal cancellation room mismatch"
-            );
-            Ok(())
-        })();
-        self.phase = if result.is_ok() {
-            PersonalPhase::Finished
-        } else {
-            PersonalPhase::Uncertain
-        };
-        result
+        let reason = personal::CancelReason::Local;
+        self.cancel_with_reason(client, state, current, tasks, reason)
     }
     /// Complete one source-classified remote termination. This is separate from
     /// local Hangup: the peer may already be absent or nonjoined. The embedding
@@ -1867,7 +1817,7 @@ mod tests {
                     } else if command == 3095 {
                         assert_eq!(reason, 1);
                     } else {
-                        assert!([1, 5, 6, 7].contains(&reason));
+                        assert!([1, 4, 5, 6, 7].contains(&reason));
                     }
                 }
             }
@@ -2840,6 +2790,7 @@ mod tests {
                 assert_eq!(number(&inner, 3, None)?, 7);
                 assert_eq!(number(&inner, 4, None)?, 9);
                 assert_eq!(number(&inner, 5, None)?, 123);
+                assert_eq!(number(&inner, 6, None)?, 1);
                 assert_eq!(data(&outer, 4)?, b"peer");
                 self.0.call_rpc(state, route, request)
             }
@@ -2994,6 +2945,36 @@ mod tests {
             )
             .unwrap();
         session
+    }
+    #[test]
+    fn ring_timeout_cancel_sends_the_no_response_reason() {
+        let cancel = host_reply(&p::bytes(
+            1,
+            &p::message(&[p::uint(1, 7), p::uint(2, 9)]).unwrap(),
+        ));
+        let transport = RecordingTransport {
+            inner: FakeTransport(std::cell::RefCell::new(std::collections::VecDeque::from([
+                (CallHostRoute::AppAuth, auth_reply()),
+                (CallHostRoute::Invite, invite_reply()),
+                (CallHostRoute::Cancel, cancel),
+            ]))),
+            requests: Default::default(),
+        };
+        let mut state = state();
+        let mut session = caller_with(&transport, &mut state);
+        let (tasks, reason) = (TaskIds { sdk: 2, host: 3 }, CancelReason::NoResponse);
+        session
+            .cancel_with_reason(&transport, &mut state, authority(), tasks, reason)
+            .unwrap();
+        assert_eq!(session.phase(), PersonalPhase::Finished);
+        let requests = transport.requests.borrow();
+        let (route, request) = requests.last().unwrap();
+        assert_eq!(*route, CallHostRoute::Cancel);
+        let common = CommonRequest::decode(request).unwrap();
+        let outer = fields(common.body.as_deref().unwrap()).unwrap();
+        let inner = fields(data(&outer, 1).unwrap()).unwrap();
+        assert_eq!(number(&inner, 6, None).unwrap(), 2);
+        assert!(transport.inner.0.borrow().is_empty());
     }
     pub(super) fn recorded_exit_reason(request: &[u8]) -> u64 {
         let common = CommonRequest::decode(request).unwrap();

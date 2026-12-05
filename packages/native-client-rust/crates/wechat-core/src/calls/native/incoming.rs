@@ -501,14 +501,12 @@ impl Actor {
                     })?;
                 }
             } else {
-                // No controller owns an unanswered offer. Neither local expiry
-                // nor disappearing listeners grants a user Reject operation.
-                ensure!(
-                    self.worker.authorized()
-                        && self.request.guard.is_current()
-                        && !self.worker.stop.load(Ordering::Acquire),
-                    "Unowned incoming admission expired"
-                );
+                // No controller owns this offer yet; see unanswered.rs.
+                match self.unanswered()? {
+                    Unanswered::Poll => {}
+                    Unanswered::Wait => continue,
+                    Unanswered::Ended => return Ok(()),
+                }
             }
             let poll = if first_poll && self.phase() == IncomingPhase::Acknowledged {
                 let timeout =
@@ -560,22 +558,6 @@ impl Actor {
                 .as_ref()
                 .is_some_and(BackendSink::has_accepted_end)
     }
-    fn awaiting_reject(&self) -> bool {
-        self.phase() == IncomingPhase::Acknowledged
-            && self.worker.authorized()
-            && self.worker.authorized()
-            && !self.worker.stop.load(Ordering::Acquire)
-            && !self.mailbox.cancellation_pending()
-            && self
-                .core
-                .call_service(&self.worker.lease.authority().account_id)
-                .is_ok_and(|service| {
-                    service.pending_incoming_reject(
-                        self.worker.lease.authority(),
-                        &self.worker.identity,
-                    )
-                })
-    }
     fn register_member(&self) -> Result<()> {
         let room = self
             .session
@@ -626,6 +608,9 @@ impl Actor {
                 // source phase proved it inapplicable (for example after Join).
                 // Its task remains spent; the next normal poll gets a new task.
                 return Ok(false);
+            }
+            if let Some(terminal) = self.unanswered_after_unsent_poll()? {
+                return Ok(terminal);
             }
         }
         let progress = result?;
@@ -1161,7 +1146,7 @@ pub(super) enum Command {
 }
 pub(super) struct Mailbox {
     send: SyncSender<Command>,
-    pub(super) answer_queued: Notify,
+    answer_queued: Notify,
     pending_cancellations: AtomicU32,
     room: u64,
     room_key: u64,
@@ -1308,6 +1293,9 @@ pub(super) async fn cancel(
         }),
     }
 }
+
+mod unanswered;
+use unanswered::Unanswered;
 
 #[cfg(test)]
 mod tests;

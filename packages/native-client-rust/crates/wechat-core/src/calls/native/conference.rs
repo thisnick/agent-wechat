@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     call_types::{CallConferenceInvitation, CallInvitationStatus, CallParticipant},
-    calls::notifications::IncomingNotification,
+    calls::notifications::{IncomingNotification, INVITE_RETENTION},
 };
 use wechat_calls::session::{ConferenceCreateTarget, ConferenceSession, ConferenceTarget};
 use wechat_error::codes;
@@ -49,7 +49,11 @@ pub(super) struct Pending {
     invitation_id: String,
     context: ConferenceJoinContext,
     note: Arc<IncomingNotification>,
+    /// End of the ring limit: the invitation can be joined until then.
     expires: Instant,
+    /// The locator is kept until then, after the ring limit, so a redelivered
+    /// copy that is still fresh cannot become a new invitation.
+    retained: Instant,
     withdrawn: AtomicBool,
     spent: AtomicBool,
 }
@@ -133,9 +137,10 @@ pub(super) fn observe(inner: &Inner, note: Arc<IncomingNotification>, ttl: Durat
     let Ok(mut pending) = inner.conferences.lock() else {
         return;
     };
-    // Keep withdrawn/spent locators until their original deadline. A delayed
-    // retransmission cannot give that same room a new invitation identity.
-    pending.retain(|_, item| item.note.lease.current() && Instant::now() < item.expires);
+    // Keep withdrawn, spent and expired locators for as long as a copy of the
+    // invitation could still arrive fresh. A delayed retransmission cannot give
+    // that same room a new invitation identity.
+    pending.retain(|_, item| item.note.lease.current() && Instant::now() < item.retained);
     match &note.control.payload {
         NotificationPayload::Invite(_) => {
             let Ok(context) = note.control.carrier.conference_join_context() else {
@@ -165,6 +170,7 @@ pub(super) fn observe(inner: &Inner, note: Arc<IncomingNotification>, ttl: Durat
                 context,
                 note,
                 expires: Instant::now() + ttl.min(Duration::from_secs(60)),
+                retained: Instant::now() + ttl.max(INVITE_RETENTION),
                 withdrawn: AtomicBool::new(false),
                 spent: AtomicBool::new(false),
             });
@@ -934,6 +940,24 @@ mod tests {
         assert!(!entry.current());
         assert!(claim_current(&f.backend.inner, "test@chatroom", two.lease.authority()).is_some());
         assert!(f.backend.inner.active.lock().unwrap().is_none());
+    }
+    #[tokio::test]
+    async fn redelivered_invitation_after_its_ring_limit_is_not_offered_again() {
+        let f = Fixture::new();
+        let note = f.note("one", 42, false, "first");
+        let authority = note.lease.authority().clone();
+        // A one-nanosecond limit stands in for the 45 seconds having passed. The
+        // copy below is still fresh, so its locator must still be known.
+        observe(&f.backend.inner, note, Duration::from_nanos(1));
+        assert!(invitations(&f.backend.inner, &authority).is_empty());
+        let copy = f.note("one", 42, false, "redelivered");
+        observe(&f.backend.inner, copy, Duration::from_secs(45));
+        assert!(invitations(&f.backend.inner, &authority).is_empty());
+        assert!(claim_current(&f.backend.inner, "test@chatroom", &authority).is_none());
+        // Another room in the same group is still a new invitation.
+        let next = f.note("one", 43, false, "next-room");
+        observe(&f.backend.inner, next, Duration::from_secs(45));
+        assert_eq!(invitations(&f.backend.inner, &authority).len(), 1);
     }
     #[tokio::test]
     async fn expired_or_foreign_core_invitation_cannot_arm_entry() {

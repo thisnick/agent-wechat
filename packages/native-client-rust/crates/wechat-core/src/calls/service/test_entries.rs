@@ -1,5 +1,6 @@
-//! Shorter forms of the service's entry points, and one inspector
-//! (`video_send_track`), for this crate's tests only. Clients reach each
+//! Shorter forms of the service's entry points, one inspector
+//! (`video_send_track`) and one clock stand-in (`expire_incoming`), for this
+//! crate's tests only. Clients reach each
 //! operation through its one full form: `connect_with_protocol`,
 //! `offer_with_type`, `attach_media_with_options`, `start_media_track` and
 //! `submit_pcm_at`.
@@ -83,5 +84,12 @@ impl CallService {
         bytes: &[u8],
     ) -> Result<usize> {
         self.submit_pcm_at(id, track, generation, 0, bytes).await
+    }
+    /// Let an incoming offer's ring limit pass now, as if its time had run out,
+    /// so tests drive the limit instead of waiting on a short real one.
+    pub(crate) fn expire_incoming(&self, call_id: &str) {
+        let mut s = self.lock().unwrap();
+        let entry = s.incoming.entries.get_mut(call_id).expect("incoming entry");
+        entry.expires = Instant::now();
     }
 }
