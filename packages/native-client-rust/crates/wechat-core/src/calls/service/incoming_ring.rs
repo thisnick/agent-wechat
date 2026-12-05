@@ -53,10 +53,13 @@ impl CallService {
         if entry.cancelled
             || call.cancellation_requested
             || !matches!(call.state, CallState::Ringing | CallState::Offered)
-            || !Self::ready_for(&s, identity.call_id(), &entry.note)
         {
             return IncomingRing::Revoked;
         }
-        IncomingRing::Ringing
+        if Self::ready_for(&s, identity.call_id(), &entry.note) {
+            IncomingRing::Ringing
+        } else {
+            IncomingRing::Unready
+        }
     }
 }

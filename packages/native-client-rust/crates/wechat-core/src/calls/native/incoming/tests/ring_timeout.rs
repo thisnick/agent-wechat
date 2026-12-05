@@ -244,3 +244,34 @@ async fn accepted_answer_that_is_never_delivered_ends_without_an_exit() {
     assert!(f.transfers().is_empty());
     assert!(f.host.exits.lock().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn brief_listener_gap_during_the_pre_answer_poll_keeps_the_offer() {
+    let f = Fixture::new(Case::ParkIncomingSync);
+    let mut client = f.client().await;
+    f.ring();
+    let offer = f.offer().await;
+    f.entered().await;
+    // The listener drops readiness for several of the poll's 20 ms checks and
+    // comes back before the poll returns, as a reconnecting WebSocket would.
+    set_ready(&f, &mut client, false).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    set_ready(&f, &mut client, true).await;
+    f.expire(&offer);
+    assert!(matches!(f.ended().await, BackendOutcome::Ended));
+    assert_eq!(f.host.exits.lock().unwrap().as_slice(), [[0, 4, 1]]);
+}
+
+async fn set_ready(f: &Fixture, client: &mut ControlConnection, ready: bool) {
+    let id = format!("ready-{ready}");
+    let command = CallCommand::Ready {
+        request_id: id.clone(),
+        ready,
+        format: CallAudioFormat::default(),
+        video: None,
+        scope: ready.then_some(CallReadyScope::All),
+    };
+    let service = f.core.call_service("one").unwrap();
+    service.command(&client.client_id, command).await.unwrap();
+    assert_eq!(result(client, &id).await, CallCommandStatus::Accepted);
+}

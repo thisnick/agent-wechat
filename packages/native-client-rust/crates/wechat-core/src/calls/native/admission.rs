@@ -9,7 +9,7 @@ pub(super) enum ControlAdmission {
     Terminal(BackendSink),
 }
 impl ControlAdmission {
-    pub(super) fn nonterminal_current(&self) -> bool {
+    fn nonterminal_current(&self) -> bool {
         match self {
             Self::Owner(sink) => sink.is_current(),
             Self::Incoming(guard) => guard.is_current(),

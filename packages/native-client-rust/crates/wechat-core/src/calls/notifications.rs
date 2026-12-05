@@ -141,13 +141,16 @@ pub enum IncomingPreparation {
 pub enum IncomingRing {
     /// Nobody owns it, its ring limit has not passed and a listener is ready.
     Ringing,
+    /// As `Ringing`, but no listener is ready right now. Readiness is checked
+    /// only between polls, so a brief reconnect does not end the offer.
+    Unready,
     /// An owner's accepted Answer or Reject can still reach the actor, so the
     /// ring limit no longer applies.
     Claimed,
     /// Nobody owns it and its ring limit has passed.
     Expired,
-    /// It is no longer this actor's to ring: the listener left, it was revoked,
-    /// or an owner's action can no longer arrive.
+    /// It is no longer this actor's to ring: it was cancelled or revoked, or an
+    /// owner's action can no longer arrive.
     Revoked,
 }
 

@@ -20,22 +20,16 @@ pub(super) enum Unanswered {
 
 impl Actor {
     /// Decide once, from the service's single reading, what an unanswered offer
-    /// does before its next poll. Listeners that leave, or a stop request,
-    /// before the ring limit grant neither a Reject nor an Exit.
+    /// does before its next poll. This is also where readiness is checked:
+    /// listeners that are gone between polls grant neither a Reject nor an Exit,
+    /// and neither does a stop request before the ring limit.
     pub(super) fn unanswered(&mut self) -> Result<Unanswered> {
         ensure!(
             self.worker.authorized(),
             "Incoming account authority revoked"
         );
-        let authority = self.worker.lease.authority();
-        let ring = self
-            .core
-            .call_service(&authority.account_id)
-            .map_or(IncomingRing::Revoked, |service| {
-                service.incoming_ring(authority, &self.worker.identity)
-            });
         let stopping = self.worker.stop.load(Ordering::Acquire);
-        match ring {
+        match ring_state(&self.core, &self.worker) {
             IncomingRing::Ringing if !stopping => Ok(Unanswered::Poll),
             IncomingRing::Claimed if !stopping => Ok(if self.wait_for_commands(CLAIM_WAIT)? {
                 Unanswered::Ended
@@ -43,9 +37,10 @@ impl Actor {
                 Unanswered::Wait
             }),
             IncomingRing::Expired => self.accept_timeout(),
-            IncomingRing::Ringing | IncomingRing::Claimed | IncomingRing::Revoked => {
-                bail!("Unowned incoming admission expired")
-            }
+            IncomingRing::Ringing
+            | IncomingRing::Unready
+            | IncomingRing::Claimed
+            | IncomingRing::Revoked => bail!("Unowned incoming admission expired"),
         }
     }
     /// A poll was refused before submission. If the offer's admission lapsed at
@@ -109,21 +104,39 @@ impl Actor {
     }
 }
 
+/// The service's decision for this actor's offer.
+fn ring_state(core: &Arc<Core>, worker: &Worker) -> IncomingRing {
+    let authority = worker.lease.authority();
+    core.call_service(&authority.account_id)
+        .map_or(IncomingRing::Revoked, |service| {
+            service.incoming_ring(authority, &worker.identity)
+        })
+}
+
 impl Mailbox {
-    /// Resolves when an answer is queued for this ringing offer, or when its
-    /// admission stops being current (checked every 20 ms), for example at the
-    /// ring limit, so a pre-answer poll returns in time for Join or for the
-    /// ring-timeout Exit. It yields once so a reply that is already ready wins.
+    /// Resolves when an answer is queued for this ringing offer, or when the
+    /// offer needs the actor before the poll returns (checked every 20 ms): its
+    /// ring limit passed, an owner claimed it, it was cancelled or revoked, or a
+    /// stop was requested. A listener that is briefly not ready does not
+    /// interrupt the poll; that is checked between polls. It yields once so a
+    /// reply that is already ready wins.
     pub(in crate::calls::native) async fn interrupted(
         self: Arc<Self>,
-        admission: ControlAdmission,
+        core: Weak<Core>,
+        worker: Arc<Worker>,
     ) {
         let mut check = tokio::time::interval(Duration::from_millis(20));
         loop {
             tokio::select! {
                 () = self.answer_queued.notified() => break,
                 _ = check.tick() => {
-                    if !admission.nonterminal_current() {
+                    let quiet = worker.authorized()
+                        && !worker.stop.load(Ordering::Acquire)
+                        && core.upgrade().is_some_and(|core| matches!(
+                            ring_state(&core, &worker),
+                            IncomingRing::Ringing | IncomingRing::Unready
+                        ));
+                    if !quiet {
                         break;
                     }
                 }
