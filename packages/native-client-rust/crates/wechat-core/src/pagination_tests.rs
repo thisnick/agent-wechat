@@ -826,3 +826,27 @@ fn contacts_groups_and_members_sort_alphabetically_with_pinyin_and_stable_cursor
         vec!["u_02", "u_06", "u_05", "u_03", "u_04", "u_01"]
     );
 }
+
+#[test]
+fn an_unknown_catalog_item_is_the_declared_not_found_code() {
+    let temp = tempfile::tempdir().unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(temp.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let profile = temp.path().join("fixture");
+    let (_, keys, _) = wechat_profile::initialize_profile(&profile, &[42u8; 32]).unwrap();
+    let store = Arc::new(wechat_store::Store::open(&temp.path().join("data")).unwrap());
+    store.attach("a", &profile, true).unwrap();
+    let key_path = temp.path().join("keys.json");
+    keys.write_new(&key_path).unwrap();
+    store.set_keys_file("a", &key_path).unwrap();
+    let core = Core::new(store, None).unwrap();
+    for kind in ["threads", "contacts", "groups"] {
+        let error = core.catalog_item("a", kind, "nobody").unwrap_err();
+        // `GET /threads/{id}`, `/contacts/{id}` and `/groups/{id}` report this
+        // as 404 not_found from the code itself, not from the "no rows" text.
+        assert!(wechat_error::codes::NOT_FOUND.is(&error), "{kind}: {error}");
+    }
+}
