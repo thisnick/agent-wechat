@@ -51,27 +51,11 @@ impl Output {
     }
 
     /// One message. A chat history's items print as a tree with their item IDs instead of as
-    /// nested fields, and a Group Note's entries as a numbered list.
+    /// nested fields, and a Group Note's entries as a numbered list under its fields.
     pub(crate) fn message(self, value: &Value) -> Result<()> {
-        if let Some(list) = value
-            .get("summary")
-            .filter(|_| !self.json)
-            .and_then(group_note_entries)
-        {
+        if let Some(text) = (!self.json).then(|| group_note_details(value)).flatten() {
             super::outcome::record(value);
-            // The list and the summary's other fields replace `body`, the note's whole text,
-            // unless the summary holds only the first entries of a longer note.
-            let mut rest = value.clone();
-            let complete = rest["summary"]["entries"]
-                .as_array()
-                .is_some_and(|entries| entries.len() < wechat_core::GROUP_NOTE_MAX_ENTRIES);
-            if let (true, Some(fields)) = (complete, rest.as_object_mut()) {
-                fields.remove("body");
-            }
-            if let Some(summary) = rest["summary"].as_object_mut() {
-                summary.remove("entries");
-            }
-            print!("{}{list}", details(&rest));
+            print!("{text}");
             return Ok(());
         }
         let Some(tree) = value
@@ -242,6 +226,17 @@ pub(crate) fn chat_history_tree(history: &Value) -> Option<String> {
 
 /// A Group Note's entries as numbered lines with who added each and when. None for any other
 /// summary.
+/// A Group Note's fields, then its entries as a numbered list. `body` always stays: it holds the
+/// note's whole text, and the parsed entries can leave out a part the parser couldn't read.
+fn group_note_details(value: &Value) -> Option<String> {
+    let list = value.get("summary").and_then(group_note_entries)?;
+    let mut rest = value.clone();
+    if let Some(summary) = rest["summary"].as_object_mut() {
+        summary.remove("entries");
+    }
+    Some(format!("{}{list}", details(&rest)))
+}
+
 pub(crate) fn group_note_entries(summary: &Value) -> Option<String> {
     let wechat_core::MessageSummary::GroupNote { entries, .. } =
         serde_json::from_value(summary.clone()).ok()?
@@ -521,6 +516,17 @@ mod tests {
         assert_eq!(message_row(&unsized_notice)[1], "[File uploading] q3.pdf");
         let file = serde_json::json!({"type":49,"appMessageType":6,"body":null});
         assert_eq!(message_row(&file)[1], "[File]");
+    }
+
+    #[test]
+    fn group_note_details_keep_the_body_when_an_entry_is_missing() {
+        // The parser skipped the second entry, so only the body still has it.
+        let value = serde_json::json!({"id":"m1","body":"Lunch\n\n1. Daniel ramen\n2. Alex dumplings",
+            "summary":{"kind":"group_note","noteId":"1_2","title":"Lunch","entries":[{"text":"Daniel ramen"}]}});
+        let text = group_note_details(&value).unwrap();
+        assert!(text.contains("Alex dumplings"), "{text}");
+        assert!(text.ends_with("Entries:\n  1. Daniel ramen\n"), "{text}");
+        assert!(group_note_details(&serde_json::json!({"body":"hi"})).is_none());
     }
 
     #[test]
