@@ -91,8 +91,7 @@ impl Core {
             self.store.runtime(account, "logged-out")?.is_none(),
             codes::AUTH_REQUIRED
         );
-        let state = self.state_unfenced(account)?;
-        self.check_state_profile(account, &state)?;
+        let state = self.checked_saved_state(account)?;
         let persistence = Arc::new(PersistAccount {
             store: self.store.clone(),
             shared: Arc::downgrade(&self.shared),

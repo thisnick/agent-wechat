@@ -407,7 +407,36 @@ impl Core {
         let binding = self
             .identity_binding(account)?
             .context(codes::PROFILE_IDENTITY_UNAVAILABLE)?;
-        let identity = self.read_bound_identity(account, &binding)?;
+        let records = self.profile_records(account)?;
+        let identity = Self::read_identity_with(&records, &binding)?;
+        self.prepare_official_keys_with(account, state, &identity, &records)?;
+        Ok(())
+    }
+    /// `prepare_official_profile_keys` for a check that already read the
+    /// account's identity and records. True when it saved a new key file.
+    pub(super) fn prepare_selected_profile_keys(
+        &self,
+        account: &str,
+        state: &AccountState,
+        identity: &wechat_profile::ProfileIdentity,
+        records: &crate::profile::ProfileRecords,
+    ) -> Result<bool> {
+        if self
+            .store
+            .runtime(account, "official-profile-selected")?
+            .is_none()
+        {
+            return Ok(false);
+        }
+        self.prepare_official_keys_with(account, state, identity, records)
+    }
+    fn prepare_official_keys_with(
+        &self,
+        account: &str,
+        state: &AccountState,
+        identity: &wechat_profile::ProfileIdentity,
+        records: &crate::profile::ProfileRecords,
+    ) -> Result<bool> {
         if identity.username != state.own_username || identity.uin != state.uin {
             bail!(codes::ACCOUNT_IDENTITY_MISMATCH);
         }
@@ -417,11 +446,10 @@ impl Core {
         if state.database_password.len() != 32 {
             bail!(codes::PROFILE_DATABASE_PASSWORD_REQUIRED);
         }
-        let home = self.store.account(account)?.profile_path;
         let directory =
             wechat_profile::official_account_directory(&identity.username, identity.uin)?;
-        let location = ProfileLocation::new(home.join("xwechat_files").join(directory))?;
-        if let Some(path) = self.store.keys_file(account)? {
+        let location = ProfileLocation::new(records.root.join("xwechat_files").join(directory))?;
+        if let Some(path) = &records.keys {
             let cached = wechat_profile::KeyFile::load(path)?;
             let storage = location.root().join("db_storage");
             let mut actual = Vec::new();
@@ -445,7 +473,7 @@ impl Core {
                 }
             }
             if !missing {
-                return Ok(());
+                return Ok(false);
             }
         }
         let mut keys = wechat_profile::keys_from_password(
@@ -473,7 +501,7 @@ impl Core {
             ));
         keys.write_new(&target)?;
         self.store.set_keys_file(account, &target)?;
-        Ok(())
+        Ok(true)
     }
     pub(super) fn finish_official_profile_login(
         &self,

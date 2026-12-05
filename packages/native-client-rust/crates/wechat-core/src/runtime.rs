@@ -633,30 +633,6 @@ impl Core {
             .clone();
         Ok(gate.lock_owned().await)
     }
-    fn state_unfenced(&self, account: &str) -> Result<AccountState> {
-        let encrypted = self
-            .store
-            .runtime(account, "account-state")?
-            .context(codes::AUTH_REQUIRED)?;
-        let plain = self
-            .vault
-            .open_record(account, "account-state", &encrypted)?;
-        let state: AccountState = serde_json::from_slice(&plain)
-            .map_err(|_| anyhow::anyhow!("invalid protected account state"))?;
-        self.upstream.validate_state(&state)?;
-        Ok(state)
-    }
-    pub fn account_state(&self, account: &str) -> Result<AccountState> {
-        if self.store.runtime(account, "logged-out")?.is_some() {
-            bail!(codes::AUTH_REQUIRED);
-        }
-        let state = match self.native_account_snapshot(account)? {
-            Some(state) => state,
-            None => self.state_unfenced(account)?,
-        };
-        self.check_state_profile(account, &state)?;
-        Ok(state)
-    }
     pub(crate) fn save_state(&self, account: &str, state: &AccountState) -> Result<()> {
         self.persist_state(account, state, true)
     }
@@ -2421,37 +2397,6 @@ impl Core {
             )?,
         )?;
         self.store.retry_blocked(account)
-    }
-    fn verify_profile_identity(&self, account: &str, binding: &IdentityBinding) -> Result<()> {
-        let identity = self.read_bound_identity(account, binding)?;
-        if let Ok(state) = self.state_unfenced(account) {
-            if identity.username != state.own_username || identity.uin != state.uin {
-                bail!(codes::ACCOUNT_IDENTITY_MISMATCH);
-            }
-            self.check_state_profile(account, &state)?;
-        }
-        Ok(())
-    }
-    pub(crate) fn write_options(
-        &self,
-        account: &str,
-        intent: &str,
-    ) -> Result<wechat_profile::WriteOptions> {
-        let encrypted = self
-            .store
-            .runtime(account, "profile-write-binding")?
-            .context(codes::PROFILE_WRITES_NOT_ENABLED)?;
-        let binding: IdentityBinding = serde_json::from_slice(&self.vault.open_record(
-            account,
-            "profile-write-binding",
-            &encrypted,
-        )?)?;
-        self.verify_profile_identity(account, &binding)?;
-        Ok(wechat_profile::WriteOptions {
-            exclusive_ownership_confirmed: true,
-            allow_plaintext: false,
-            durable_intent_id: intent.into(),
-        })
     }
     #[cfg(test)]
     async fn mark_through(

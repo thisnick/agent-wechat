@@ -1,5 +1,6 @@
 //! An existing operating profile determines the permitted native account.
 use super::*;
+use crate::profile::ProfileRecords;
 use std::{io::Read, path::Path};
 use wechat_error::codes;
 
@@ -20,7 +21,105 @@ pub(super) fn password_admission_error(error: wechat_profile::ProfileError) -> a
     anyhow::Error::new(error).context(code)
 }
 
+/// What a caller already read in the same check, so `check_state_profile_with`
+/// doesn't read it again.
+#[derive(Default, Clone, Copy)]
+pub(super) struct AlreadyRead<'a> {
+    pub(super) records: Option<&'a ProfileRecords>,
+    /// The sealed `account-state` the checked state was opened from.
+    pub(super) stored_state: Option<&'a [u8]>,
+    /// An identity read through this binding.
+    pub(super) identity: Option<(&'a IdentityBinding, &'a wechat_profile::ProfileIdentity)>,
+}
+
+fn same_binding(a: &IdentityBinding, b: &IdentityBinding) -> bool {
+    a.relative == b.relative && a.format_key == b.format_key
+}
+
 impl Core {
+    /// Opens a sealed `account-state` read from the store.
+    fn open_account_state(&self, account: &str, sealed: &[u8]) -> Result<AccountState> {
+        let plain = self.vault.open_record(account, "account-state", sealed)?;
+        let state: AccountState = serde_json::from_slice(&plain)
+            .map_err(|_| anyhow::anyhow!("invalid protected account state"))?;
+        self.upstream.validate_state(&state)?;
+        Ok(state)
+    }
+    /// The sealed saved login.
+    fn sealed_account_state(&self, account: &str) -> Result<Vec<u8>> {
+        let sealed = self.store.runtime(account, "account-state")?;
+        sealed.context(codes::AUTH_REQUIRED)
+    }
+    pub(super) fn state_unfenced(&self, account: &str) -> Result<AccountState> {
+        self.open_account_state(account, &self.sealed_account_state(account)?)
+    }
+    /// The saved login, checked against the profile. The check reuses the
+    /// sealed state read here instead of reading it again.
+    pub(super) fn checked_saved_state(&self, account: &str) -> Result<AccountState> {
+        let sealed = self.sealed_account_state(account)?;
+        let state = self.open_account_state(account, &sealed)?;
+        let already = AlreadyRead {
+            stored_state: Some(&sealed),
+            ..AlreadyRead::default()
+        };
+        self.check_state_profile_with(account, &state, already)?;
+        Ok(state)
+    }
+    pub fn account_state(&self, account: &str) -> Result<AccountState> {
+        if self.store.runtime(account, "logged-out")?.is_some() {
+            bail!(codes::AUTH_REQUIRED);
+        }
+        if let Some(state) = self.native_account_snapshot(account)? {
+            self.check_state_profile(account, &state)?;
+            return Ok(state);
+        }
+        self.checked_saved_state(account)
+    }
+    pub(super) fn verify_profile_identity(
+        &self,
+        account: &str,
+        binding: &IdentityBinding,
+    ) -> Result<()> {
+        let records = self.profile_records(account)?;
+        let identity = Self::read_identity_with(&records, binding)?;
+        // As before, a missing or unreadable saved login skips the comparison.
+        let Some(sealed) = self.store.runtime(account, "account-state").ok().flatten() else {
+            return Ok(());
+        };
+        let Ok(state) = self.open_account_state(account, &sealed) else {
+            return Ok(());
+        };
+        if identity.username != state.own_username || identity.uin != state.uin {
+            bail!(codes::ACCOUNT_IDENTITY_MISMATCH);
+        }
+        let already = AlreadyRead {
+            records: Some(&records),
+            stored_state: Some(&sealed),
+            identity: Some((binding, &identity)),
+        };
+        self.check_state_profile_with(account, &state, already)
+    }
+    pub(crate) fn write_options(
+        &self,
+        account: &str,
+        intent: &str,
+    ) -> Result<wechat_profile::WriteOptions> {
+        let encrypted = self
+            .store
+            .runtime(account, "profile-write-binding")?
+            .context(codes::PROFILE_WRITES_NOT_ENABLED)?;
+        let binding: IdentityBinding = serde_json::from_slice(&self.vault.open_record(
+            account,
+            "profile-write-binding",
+            &encrypted,
+        )?)?;
+        self.verify_profile_identity(account, &binding)?;
+        Ok(wechat_profile::WriteOptions {
+            exclusive_ownership_confirmed: true,
+            allow_plaintext: false,
+            durable_intent_id: intent.into(),
+        })
+    }
     /// Local history keeps its account identity after network logout or forgetting.
     pub(crate) fn profile_identity(
         &self,
@@ -63,13 +162,19 @@ impl Core {
         account: &str,
         binding: &IdentityBinding,
     ) -> Result<wechat_profile::ProfileIdentity> {
-        let root = self.store.account(account)?.profile_path;
+        Self::read_identity_with(&self.profile_records(account)?, binding)
+    }
+    pub(super) fn read_identity_with(
+        records: &ProfileRecords,
+        binding: &IdentityBinding,
+    ) -> Result<wechat_profile::ProfileIdentity> {
+        let root = &records.root;
         let path = root.join(&binding.relative);
         if Path::new(&binding.relative).is_absolute() || std::fs::canonicalize(&path)? != path {
             bail!("invalid profile identity path");
         }
         let read = |p: &Path, max: u64| -> Result<Vec<u8>> {
-            if !p.starts_with(&root) || std::fs::canonicalize(p)? != p {
+            if !p.starts_with(root) || std::fs::canonicalize(p)? != p {
                 bail!("invalid profile identity path");
             }
             let f = wechat_platform::OpenOptions::new()
@@ -99,7 +204,7 @@ impl Core {
         )?;
         // The directory alone is never identity proof. It must agree with the
         // independently decoded MMKV account, and later the authenticated keys.
-        if let Some(keys) = self.store.keys_file(account)? {
+        if let Some(keys) = &records.keys {
             let keys = wechat_profile::KeyFile::load(keys)?;
             let expected =
                 wechat_profile::official_account_directory(&identity.username, identity.uin)?;
@@ -191,13 +296,38 @@ impl Core {
         }
     }
     pub(super) fn check_state_profile(&self, account: &str, state: &AccountState) -> Result<()> {
+        self.check_state_profile_with(account, state, AlreadyRead::default())
+    }
+    /// Checks `state` against the profile, reading each store record once
+    /// and not again what `already` holds.
+    pub(super) fn check_state_profile_with(
+        &self,
+        account: &str,
+        state: &AccountState,
+        already: AlreadyRead<'_>,
+    ) -> Result<()> {
         let Some(binding) = self.identity_binding(account)? else {
             if self.populated_profile(account)? {
                 bail!(codes::PROFILE_IDENTITY_UNAVAILABLE);
             }
             return Ok(());
         };
-        let identity = self.read_bound_identity(account, &binding)?;
+        let read_records;
+        let records = match already.records {
+            Some(records) => records,
+            None => {
+                read_records = self.profile_records(account)?;
+                &read_records
+            }
+        };
+        let read_identity;
+        let identity = match already.identity {
+            Some((read_with, identity)) if same_binding(read_with, &binding) => identity,
+            _ => {
+                read_identity = Self::read_identity_with(records, &binding)?;
+                &read_identity
+            }
+        };
         if identity.username != state.own_username || identity.uin != state.uin {
             bail!(codes::ACCOUNT_IDENTITY_MISMATCH);
         }
@@ -205,34 +335,49 @@ impl Core {
             bail!(codes::ACCOUNT_DEVICE_MISMATCH);
         }
         if !state.database_password.is_empty() {
+            let read_state;
+            let stored = match already.stored_state {
+                Some(stored) => Some(stored),
+                None => {
+                    read_state = self.store.runtime(account, "account-state")?;
+                    read_state.as_deref()
+                }
+            };
             // A stock-client handoff may add empty subsystem/ordinal databases.
             // Extend only an already accepted matching password generation; an
             // imported, unvalidated credential does not authorize cache repair.
-            if let Some(cipher) = self.store.runtime(account, "account-state")? {
-                let accepted = format!("{:x}", Sha256::digest(&cipher));
+            let mut saved_keys = false;
+            if let Some(cipher) = stored {
+                let accepted = format!("{:x}", Sha256::digest(cipher));
                 if self
                     .store
                     .runtime(account, "saved-login-accepted-state-generation")?
                     .as_deref()
                     == Some(accepted.as_bytes())
                 {
-                    let known = self.state_unfenced(account)?;
+                    let known = self.open_account_state(account, cipher)?;
                     if known.uin == state.uin
                         && known.own_username == state.own_username
                         && known.device.device_id == state.device.device_id
                         && known.database_password == state.database_password
                     {
-                        self.prepare_official_profile_keys(account, state)?;
+                        saved_keys =
+                            self.prepare_selected_profile_keys(account, state, identity, records)?;
                     }
                 }
             }
-            let (location, keys) = self.profile_location_keys(account)?;
+            // Preparing the keys may have saved a new key file.
+            let reread_records;
+            let records = if saved_keys {
+                reread_records = self.profile_records(account)?;
+                &reread_records
+            } else {
+                records
+            };
+            let (location, keys) = Self::profile_location_with(records)?;
             let mut stamp = Sha256::new();
             stamp.update(&state.database_password);
-            let key_path = self
-                .store
-                .keys_file(account)?
-                .context(codes::PROFILE_KEYS_MISSING)?;
+            let key_path = records.keys.as_ref().context(codes::PROFILE_KEYS_MISSING)?;
             let mut key_file = std::fs::File::open(key_path)?;
             let mut encoded = Vec::new();
             key_file
@@ -312,3 +457,7 @@ pub(super) fn database_files(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "identity_tests.rs"]
+mod tests;

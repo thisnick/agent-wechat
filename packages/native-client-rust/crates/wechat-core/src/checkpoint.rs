@@ -60,8 +60,9 @@ impl Core {
         let Some(binding) = self.identity_binding(account)? else {
             return Ok(());
         };
-        let identity = self.read_bound_identity(account, &binding)?;
-        let (location, _) = self.profile_location_keys(account)?;
+        let records = self.profile_records(account)?;
+        let identity = Self::read_identity_with(&records, &binding)?;
+        let (location, _) = Self::profile_location_with(&records)?;
         self.ensure_account_sync_store(account, &identity, &location)?;
         let path = wechat_profile::account_sync_store_path(&location, &identity)?;
         let options = self.write_options(account, "cursor-publication")?;
