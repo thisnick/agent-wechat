@@ -224,8 +224,6 @@ pub(crate) fn chat_history_tree(history: &Value) -> Option<String> {
     Some(out)
 }
 
-/// A Group Note's entries as numbered lines with who added each and when. None for any other
-/// summary.
 /// A Group Note's fields, then its entries as a numbered list. `body` always stays: it holds the
 /// note's whole text, and the parsed entries can leave out a part the parser couldn't read.
 fn group_note_details(value: &Value) -> Option<String> {
@@ -237,6 +235,8 @@ fn group_note_details(value: &Value) -> Option<String> {
     Some(format!("{}{list}", details(&rest)))
 }
 
+/// A Group Note's entries as numbered lines with who added each and when. None for any other
+/// summary.
 pub(crate) fn group_note_entries(summary: &Value) -> Option<String> {
     let wechat_core::MessageSummary::GroupNote { entries, .. } =
         serde_json::from_value(summary.clone()).ok()?
