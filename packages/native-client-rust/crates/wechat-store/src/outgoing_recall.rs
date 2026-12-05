@@ -574,12 +574,9 @@ mod tests {
         assert_eq!(store.pending_message_recalls("a").unwrap(), 2);
         assert_eq!(store.accepted_message_recalls("a").unwrap().len(), 1);
     }
-    #[test]
-    fn v005_upgrade_preserves_existing_markers_and_runtime() {
-        let (_temporary, store) = fixture();
-        store
-            .record_recall("a", "peer", "10", None, None, None, "synthetic")
-            .unwrap();
+    /// Turns account `a`'s sidecar back into a version 5 one, through the
+    /// store's own connection.
+    fn downgrade_to_v005(store: &Store) {
         store
             .control("a", |db| {
                 db.execute_batch(
@@ -588,11 +585,45 @@ mod tests {
                 Ok(())
             })
             .unwrap();
+    }
+    fn schema_version(store: &Store) -> i64 {
+        let version = |db: &mut Connection| -> Result<i64> {
+            Ok(db.pragma_query_value(None, "user_version", |r| r.get(0))?)
+        };
+        store.control("a", version).unwrap()
+    }
+    #[test]
+    fn v005_upgrade_preserves_existing_markers_and_runtime() {
+        let (temporary, store) = fixture();
+        store
+            .record_recall("a", "peer", "10", None, None, None, "synthetic")
+            .unwrap();
+        downgrade_to_v005(&store);
+        // A cached connection is not checked again (only opening one
+        // migrates), so open the store again, as an upgrade would.
+        drop(store);
+        let store = Store::open_existing(&temporary.path().join("data")).unwrap();
+        assert_eq!(schema_version(&store), ACCOUNT_SCHEMA_VERSION);
         assert!(store.recall_marker("a", "peer", "10").unwrap().is_some());
         assert_eq!(
             store.runtime("a", "account-state").unwrap().unwrap(),
             b"cipher"
         );
+        create(&store, "a", "after-upgrade", "key", "one");
+        assert!(claim(&store, "a", "after-upgrade"));
+    }
+    #[test]
+    fn a_downgraded_sidecar_is_migrated_once_its_connection_is_dropped() {
+        let (_temporary, store) = fixture();
+        downgrade_to_v005(&store);
+        // A call that fails with a transaction open drops the cached
+        // connection, so the next call opens the sidecar again.
+        let failed = store.control("a", |db| -> Result<()> {
+            db.execute_batch("BEGIN")?;
+            bail!("left a transaction open")
+        });
+        assert_eq!(failed.unwrap_err().to_string(), "left a transaction open");
+        assert_eq!(schema_version(&store), ACCOUNT_SCHEMA_VERSION);
         create(&store, "a", "after-upgrade", "key", "one");
         assert!(claim(&store, "a", "after-upgrade"));
     }

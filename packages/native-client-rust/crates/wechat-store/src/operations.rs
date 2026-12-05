@@ -264,21 +264,12 @@ impl Store {
             None
         };
         let mut db = match cached {
-            Some(mut db) => {
-                let prepared = (|| -> Result<()> {
-                    let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
-                    if version != ACCOUNT_SCHEMA_VERSION {
-                        Self::prepare_account(&mut db)?;
-                    }
-                    Ok(())
-                })();
-                if let Err(error) = prepared {
-                    admitted.remove(&path);
-                    Self::close_without_checkpoint(db);
-                    return Err(error);
-                }
-                db
-            }
+            // The connection was prepared when it was opened. Only
+            // `prepare_account` changes the schema version, and any change to
+            // the file family since this connection's last call, from another
+            // process or connection, would have failed the admission check
+            // above and opened it again, so its schema is still current.
+            Some(db) => db,
             None => {
                 crate::admission::open_prepared(
                     &path,
