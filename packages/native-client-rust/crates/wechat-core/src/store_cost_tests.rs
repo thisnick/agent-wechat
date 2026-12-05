@@ -140,3 +140,150 @@ fn one_group_metadata_refresh_costs_a_fixed_number_of_writes_and_no_opens() {
     let work = core.store.counts().since(&before);
     assert_cost(&work, 0, 7);
 }
+
+/// The store work of receiving one batch of `count` texts, each from a
+/// different contact, after a first batch.
+fn receive_texts(count: u32) -> StoreCounts {
+    let (_directory, core) = sync_fixture();
+    let first = add(1, "peer", "synthetic_self", b"First text", 100, 100);
+    core.commit_sync_batch("one", batch(1, vec![first]), "fixture", "fixture")
+        .unwrap();
+    let texts = (0..count)
+        .map(|index| {
+            let peer = format!("peer-{index}");
+            let id = 200 + index;
+            add(1, &peer, "synthetic_self", b"Counted text", id.into(), id)
+        })
+        .collect();
+    let before = core.store.counts();
+    core.commit_sync_batch("one", batch(2, texts), "fixture", "fixture")
+        .unwrap();
+    core.store.counts().since(&before)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn receiving_twice_the_texts_costs_at_most_twice_the_statements() {
+    let five = receive_texts(5);
+    let ten = receive_texts(10);
+    let (at_five, at_ten) = (five.statement_count(), ten.statement_count());
+    // At most twice plus a constant; the constant is zero because twice the
+    // smaller batch already counts its fixed per-batch work twice.
+    assert!(
+        at_ten <= 2 * at_five,
+        "5 texts ran {at_five} statements and 10 ran {at_ten}; 5: {}; 10: {}",
+        five.describe(),
+        ten.describe()
+    );
+}
+
+/// Marks the account's push connection healthy, so worker passes leave
+/// heartbeats and sync to it.
+fn connect_push(core: &Core) {
+    core.push_health
+        .lock()
+        .unwrap()
+        .insert("one".into(), Arc::new(AtomicBool::new(true)));
+}
+
+/// Runs the account's worker passes for `seconds` of virtual time, as its
+/// worker loop would with nothing waking it, and returns each pass's store
+/// work. Only the schedule's clock is virtual: work that checks the wall
+/// clock, such as a retry delay, sees almost no time pass.
+async fn worker_passes(core: &Arc<Core>, seconds: u64) -> Vec<StoreCounts> {
+    let start = Instant::now();
+    let elapsed = std::sync::atomic::AtomicU64::new(0);
+    let now = || start + Duration::from_secs(elapsed.load(Ordering::Relaxed));
+    let mut schedule = super::super::worker_loop::WorkerSchedule::default();
+    let mut passes = Vec::new();
+    while elapsed.load(Ordering::Relaxed) < seconds {
+        let before = core.store.counts();
+        let pass = core.worker_pass("one", &mut schedule, &now);
+        assert!(tokio::time::timeout(DEADLINE, pass).await.unwrap());
+        passes.push(core.store.counts().since(&before));
+        elapsed.fetch_add(schedule.delay, Ordering::Relaxed);
+    }
+    passes
+}
+
+/// Each pass's statements, with the labels of the first pass that differs
+/// from the one before it.
+fn describe_passes(passes: &[StoreCounts]) -> String {
+    let counts: Vec<u64> = passes.iter().map(StoreCounts::statement_count).collect();
+    let changed = passes.windows(2).position(|pair| pair[0] != pair[1]);
+    let detail = changed.map_or(String::new(), |index| {
+        let (a, b) = (&passes[index], &passes[index + 1]);
+        format!(
+            "; pass {index}: {}; pass {}: {}",
+            a.describe(),
+            index + 1,
+            b.describe()
+        )
+    });
+    format!("statements per pass {counts:?}{detail}")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_idle_hour_of_worker_passes_opens_and_writes_nothing() {
+    let (_directory, core) = sync_fixture();
+    connect_push(&core);
+    let passes = worker_passes(&core, 3600).await;
+    // A healthy push connection leaves heartbeats to it, so the loop
+    // ticks every five seconds and none of the ticks is a heartbeat.
+    assert_eq!(passes.len(), 720);
+    for (index, pass) in passes.iter().enumerate().skip(1) {
+        let described = pass.describe();
+        assert!(pass.opens.is_empty(), "pass {index} opened: {described}");
+        let writes = pass.write_transaction_count();
+        assert_eq!(writes, 0, "pass {index} wrote: {described}");
+    }
+    let described = describe_passes(&passes[1..]);
+    assert!(
+        passes[1..].windows(2).all(|pair| pair[0] == pair[1]),
+        "idle passes do the same work each time: {described}"
+    );
+    // Finding (#960): an idle pass should run no statements at all, apart
+    // from labelled heartbeats. Today each one reads the store 217 times,
+    // mostly runtime notes, each read also checking the account in
+    // registry.sqlite. Lower this number as those reads go away.
+    assert_eq!(passes[1].statement_count(), 217, "{described}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_held_command_adds_no_store_work_to_later_worker_passes() {
+    let (_held_directory, held) = sync_fixture();
+    connect_push(&held);
+    // A location the projection can't parse holds its batch (see
+    // `each_replay_reports_the_batch_it_left_held`).
+    let location = b"<msg><location x='NaN' y='1'/></msg>";
+    let command = add(48, "peer", "synthetic_self", location, 47, 105);
+    let _ = held.commit_sync_batch("one", batch(1, vec![command]), "fixture", "fixture");
+    assert_eq!(held.store.pending_sync_count("one").unwrap(), 1);
+    let (_idle_directory, idle) = sync_fixture();
+    connect_push(&idle);
+    let with_held = worker_passes(&held, 30).await;
+    let without = worker_passes(&idle, 30).await;
+    assert_eq!(with_held.len(), 6);
+    // After the first pass the held command is left alone: every pass does
+    // the same work, writes nothing, and runs no more statements than an
+    // idle pass of an account with nothing held. (Statements are not zero;
+    // see the idle test's finding.)
+    let described = describe_passes(&with_held[1..]);
+    assert!(
+        with_held[1..].windows(2).all(|pair| pair[0] == pair[1]),
+        "passes with the held command do the same work each time: {described}"
+    );
+    for (index, pass) in with_held.iter().enumerate().skip(1) {
+        let baseline = &without[index];
+        assert!(
+            pass.opens.is_empty() && pass.write_transaction_count() == 0,
+            "pass {index} with the held command opened or wrote: {}",
+            pass.describe()
+        );
+        assert!(
+            pass.statement_count() <= baseline.statement_count(),
+            "pass {index} with the held command: {}; without it: {}",
+            pass.describe(),
+            baseline.describe()
+        );
+    }
+}
