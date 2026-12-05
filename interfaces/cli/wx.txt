@@ -261,12 +261,12 @@ wx calls session video --dir | takes <DIR> | Explicit private session directory 
 wx calls session video --session | takes <SESSION>, default default | Named session to target (defaults to "default")
 wx calls session video <SOURCE> | position 1, required | Outgoing video source specification
 wx calls session wait | - | Block until a matching call event or media threshold is observed, or fail on timeout
-wx calls session wait --after | takes <AFTER>, default 0 | Only consider events with sequence number strictly greater than this value
+wx calls session wait --after | takes <AFTER>, default 0 | Only consider events with sequence number strictly greater than this value; 0 counts every buffered event, earlier calls' too
 wx calls session wait --audio-frames | takes <AUDIO_FRAMES> | Wait until received audio frame count reaches at least this value
 wx calls session wait --call-id | takes <CALL_ID> | Restrict matching to events for this call ID
 wx calls session wait --camera | takes <CAMERA>, values true|false | Match participant.updated events where cameraEnabled equals this value
-wx calls session wait --control-kind | takes <CONTROL_KIND>, values microphone|camera | Match call.control events with this control kind (microphone or camera)
-wx calls session wait --control-value | takes <CONTROL_VALUE>, values true|false | Match call.control events with this muted/enabled boolean value
+wx calls session wait --control-kind | takes <CONTROL_KIND>, values microphone|camera | Match reports of this control (microphone or camera); in a conference, give --control-value too
+wx calls session wait --control-value | takes <CONTROL_VALUE>, values true|false | Match a control with this value: true means a muted microphone or a camera that is on
 wx calls session wait --dir | takes <DIR> | Explicit private session directory instead of the default runtime directory
 wx calls session wait --dominant-hz | takes <DOMINANT_HZ> | Wait until received audio dominant tone frequency is within --hz-tolerance of this Hz value
 wx calls session wait --event | takes <EVENTS>, repeatable | Match events whose type equals one of these values (repeatable)
@@ -279,7 +279,7 @@ wx calls session wait --participant | takes <PARTICIPANT> | Match participant.up
 wx calls session wait --participant-status | takes <PARTICIPANT_STATUS>, values undefined|joined|invited|acknowledged|left|cancelled|busy|rejected|no_response|unknown | Match participant.updated events with this status kind
 wx calls session wait --peer-status | takes <PEER_STATUSES>, repeatable, values undefined|joined|invited|acknowledged|left|cancelled|busy|rejected|no_response|unknown | Match call.peer_status events reaching one of these kinds (repeatable)
 wx calls session wait --session | takes <SESSION>, default default | Named session to target (defaults to "default")
-wx calls session wait --state | takes <STATES>, repeatable, values offered|dialing|ringing|connecting|connected|ending|ended|uncertain | Match call.state events reaching one of these states (repeatable)
+wx calls session wait --state | takes <STATES>, repeatable, values offered|dialing|ringing|connecting|connected|ending|ended|uncertain | Match call.state events reaching one of these states (repeatable); offered also matches call.offered
 wx calls session wait --timeout | takes <TIMEOUT>, default 30 | Seconds to wait before failing with a timeout error
 wx calls session wait --track | takes <TRACK> | Restrict --audio-frames, --min-rms-db, --dominant-hz, or --video-frames to this track ID
 wx calls session wait --video-frames | takes <VIDEO_FRAMES> | Wait until received video frame count reaches at least this value

@@ -179,6 +179,11 @@ pub(crate) enum SessionCommand {
         follow: bool,
     },
     /// Block until a matching call event or media threshold is observed, or fail on timeout.
+    ///
+    /// Events the session buffered before the wait started count too,
+    /// including those of earlier calls in the session, unless --after or
+    /// --call-id rules them out. For a second call in one session, pass
+    /// --call-id.
     Wait(Box<SessionWaitArgs>),
     /// Enable or disable readiness for incoming offers and conference invitations.
     Ready {
@@ -1926,8 +1931,8 @@ mod session_loop;
 #[path = "calls_cli_session_wait.rs"]
 mod wait_filter;
 use control_events::handle_control_event;
-pub(crate) use wait_filter::SessionWaitArgs;
 use wait_filter::matches_media_entry;
+pub(crate) use wait_filter::SessionWaitArgs;
 
 struct CommandContext<'a> {
     options: &'a SessionRunOptions,
@@ -2427,8 +2432,8 @@ mod tests {
     use wechat_core::{
         call_types::{
             CallCapabilities, CallControl, CallKind, CallMembership, CallParticipant,
-            CallParticipantStatus, CallVideoFormat, CallVideoMode, CallView, CallsAvailability,
-            CALL_PROTOCOL_VERSION,
+            CallParticipantStatus, CallParticipantStatusKind, CallVideoFormat, CallVideoMode,
+            CallView, CallsAvailability, CALL_PROTOCOL_VERSION,
         },
         calls::pcm_envelope::{encode_pcm_chunk, encode_video, MediaHeader, FLAG_KEYFRAME},
     };
@@ -3003,10 +3008,19 @@ mod tests {
         match parsed.cmd {
             SessionCommand::Wait(args) => {
                 assert_eq!(args.min_rms_db, Some(-35.5));
-                assert_eq!(args.states, vec!["offered"]);
-                assert_eq!(args.peer_statuses, vec!["invited", "cancelled"]);
-                assert_eq!(args.participant_status.as_deref(), Some("undefined"));
-                assert_eq!(args.membership.as_deref(), Some("unknown"));
+                assert_eq!(args.states, vec![CallState::Offered]);
+                assert_eq!(
+                    args.peer_statuses,
+                    vec![
+                        CallParticipantStatusKind::Invited,
+                        CallParticipantStatusKind::Cancelled
+                    ]
+                );
+                assert_eq!(
+                    args.participant_status,
+                    Some(CallParticipantStatusKind::Undefined)
+                );
+                assert_eq!(args.membership, Some(CallMembership::Unknown));
             }
             _ => panic!("expected wait command"),
         }
@@ -3019,10 +3033,20 @@ mod tests {
     #[tokio::test]
     async fn wait_preserves_buffered_event_for_later_media_and_enforces_call_id() {
         let bus = SharedEventBus::new(None, None).unwrap();
-        let ev_seq = bus.emit(json!({
-            "type": "call.state",
-            "call": { "callId": "call-2", "state": "connected" }
-        }));
+        let ev_seq = bus.emit_call_event(&CallEvent::State {
+            call: CallView {
+                call_id: "call-2".into(),
+                revision: 2,
+                kind: CallKind::Direct,
+                call_type: CallType::Voice,
+                direction: CallDirection::Outgoing,
+                state: CallState::Connected,
+                owned_by_this_client: true,
+                group_id: None,
+                participants: vec![],
+                controls: vec![],
+            },
+        });
         assert_eq!(ev_seq, 1);
 
         // Publish stale/other-call media first; a combined wait for call-2 must not match it,
