@@ -177,8 +177,9 @@ fn ring_limit(conference: bool) -> Duration {
 }
 /// How long a received invitation's locator is kept, separately from its ring
 /// limit, so that a redelivered copy that is still fresh is recognised: the
-/// freshness window plus the five seconds of clock skew allowed below.
-pub(super) const INVITE_RETENTION: Duration = Duration::from_secs(STALE_INVITE_SECONDS + 5);
+/// freshness window, the five seconds of clock skew allowed below, one second
+/// for whole-second rounding and some margin.
+pub(super) const INVITE_RETENTION: Duration = Duration::from_secs(STALE_INVITE_SECONDS + 10);
 /// Whether an invitation created at `source` (server seconds) may still ring at
 /// `now`. It allows five seconds of clock skew into the future.
 fn fresh_invitation(source: u64, now: u64) -> bool {
