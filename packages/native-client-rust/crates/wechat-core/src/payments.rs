@@ -185,6 +185,11 @@ enum PaymentFields {
     Transfer(TransferFields),
     RedPacket(RedPacketFields),
 }
+/// The message type of an app message (`appmsg`), the only kind that
+/// carries a payment.
+const APP_MESSAGE_TYPE: i32 = 49;
+/// A payment found in a message by `Core::payment_in`.
+pub(crate) struct PaymentMessage(PaymentFields);
 fn payment_fields(body: &str) -> Option<PaymentFields> {
     if !body.contains("<wcpayinfo") {
         return None;
@@ -372,6 +377,15 @@ fn recorded<T>(result: Result<T>) -> Result<Option<T>> {
 }
 
 impl Core {
+    /// The payment an app message carries, for `record_payment_message`.
+    /// Other messages carry none.
+    pub(crate) fn payment_in(message: &AddMessage, body: &[u8]) -> Option<PaymentMessage> {
+        if message.message_type != APP_MESSAGE_TYPE {
+            return None;
+        }
+        let fields = std::str::from_utf8(body).ok().and_then(payment_fields)?;
+        Some(PaymentMessage(fields))
+    }
     /// Save a projected transfer or red packet message's initial status.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn record_payment_message(
@@ -379,17 +393,12 @@ impl Core {
         account: &str,
         message: &AddMessage,
         sender: &str,
-        body: &[u8],
+        payment: PaymentMessage,
         own: &str,
         receipt: &str,
         origin: &str,
     ) -> Result<()> {
-        if message.message_type != 49 {
-            return Ok(());
-        }
-        let Some(fields) = std::str::from_utf8(body).ok().and_then(payment_fields) else {
-            return Ok(());
-        };
+        let PaymentMessage(fields) = payment;
         let saved =
             recorded(self.save_payment_message(account, message, sender, fields, own, receipt))?;
         if let Some(Some((saved, server))) = saved {

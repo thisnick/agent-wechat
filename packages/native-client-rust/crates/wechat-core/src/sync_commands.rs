@@ -8,6 +8,9 @@ use wechat_profile::{KeyFile, ProfileLocation, SourceMessageId, WriteOptions};
 use wechat_protocol::ContactRecord;
 use wechat_store::RecallMarker;
 
+#[path = "message_commit.rs"]
+mod message_commit;
+
 /// The command being applied, its receipt and where it came from.
 #[derive(Clone, Copy)]
 pub(super) struct SyncStep<'a> {
@@ -957,10 +960,7 @@ impl Core {
         row: &StoredRow,
     ) -> Result<()> {
         let SyncStep {
-            account,
-            receipt,
-            origin,
-            ..
+            account, receipt, ..
         } = step;
         let ProfileTarget {
             location,
@@ -986,9 +986,7 @@ impl Core {
             options,
         )?;
         let id = crate::message_id(source)?;
-        self.store.append_event_once(account,&format!("message:{id}"),"message.committed",&json!({"messageId":id,"threadId":message.peer,"origin":origin,"direction":if message.outgoing{"outgoing"}else{"incoming"}}))?;
-        self.store.put_runtime(account, receipt, b"1")?;
-        Ok(())
+        self.commit_message(step, message, &id)
     }
 
     /// Update the session, queue follow-up work and announce a saved message.
@@ -1002,10 +1000,7 @@ impl Core {
         download_media: bool,
     ) -> Result<()> {
         let SyncStep {
-            account,
-            receipt,
-            origin,
-            ..
+            account, origin, ..
         } = step;
         let ProfileTarget {
             location,
@@ -1017,7 +1012,6 @@ impl Core {
             sender,
             body,
             voice: incoming_voice,
-            state,
             ..
         } = incoming;
         let StoredRow {
@@ -1106,24 +1100,12 @@ impl Core {
         {
             self.queue_received_media(account, &id)?;
         }
-        if !defer_commit {
-            self.store.append_event_once(account,&format!("message:{id}"),"message.committed",&json!({"messageId":id,"threadId":message.peer,"origin":origin,"direction":if message.outgoing{"outgoing"}else{"incoming"}}))?;
-            if voice_stream_updated {
-                let version = crate::media::digest(&message.content);
-                self.store.append_event_once(account,&format!("voice-updated:{id}:{version}"),"message.updated",&json!({"messageId":id,"threadId":message.peer,"origin":origin,"direction":if message.outgoing{"outgoing"}else{"incoming"}}))?;
-            }
-        }
-        self.record_payment_message(
-            account,
-            message,
-            sender,
-            body,
-            &state.own_username,
-            receipt,
-            origin,
-        )?;
-        self.store.put_runtime(account, receipt, b"1")?;
-        Ok(())
+        let announcement = message_commit::Announcement {
+            id: &id,
+            deferred: defer_commit,
+            voice_updated: voice_stream_updated,
+        };
+        self.announce_and_settle(step, incoming, announcement)
     }
 
     /// Whether a streaming voice message's `message.committed` waits for its

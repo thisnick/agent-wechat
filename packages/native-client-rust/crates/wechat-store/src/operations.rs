@@ -846,47 +846,6 @@ impl Store {
         let rows=q.query_map([stream],|r|Ok((r.get(0)?,r.get(1)?)))?;Ok(rows.collect::<rusqlite::Result<_>>()?)
     })
     }
-    pub fn append_event_once(
-        &self,
-        id: &str,
-        key: &str,
-        kind: &str,
-        data: &Value,
-    ) -> Result<Option<Event>> {
-        self.control(id, |db| {
-            let tx = db.transaction()?;
-            let receipt = format!("event:{key}");
-            let exists: i64 = tx.query_row(
-                "SELECT count(*) FROM runtime WHERE key=?1",
-                [&receipt],
-                |r| r.get(0),
-            )?;
-            if exists != 0 {
-                return Ok(None);
-            }
-            let seq: i64 =
-                tx.query_row("SELECT COALESCE(MAX(sequence),0)+1 FROM events", [], |r| {
-                    r.get(0)
-                })?;
-            let now = chrono::Utc::now().to_rfc3339();
-            tx.execute(
-                "INSERT INTO events VALUES(?1,?2,?3,?4)",
-                params![seq, kind, serde_json::to_string(data)?, now],
-            )?;
-            tx.execute(
-                "INSERT INTO runtime VALUES(?1,?2)",
-                params![receipt, seq.to_string().as_bytes()],
-            )?;
-            crate::trim_events(&tx)?;
-            tx.commit()?;
-            Ok(Some(Event {
-                cursor: seq.to_string(),
-                kind: kind.into(),
-                data: data.clone(),
-                created_at: now,
-            }))
-        })
-    }
     pub fn read_version(&self, id: &str, thread: &str) -> Result<String> {
         let key = format!("read-version:{thread}");
         Ok(self

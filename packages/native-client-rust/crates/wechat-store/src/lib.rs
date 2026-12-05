@@ -12,6 +12,7 @@ mod checkpoint;
 mod contact_mutations;
 pub mod copy;
 mod event_counts;
+mod event_receipts;
 pub use event_counts::{counts_since, describe_counts, EventCounts};
 mod group_mutations;
 pub use contact_mutations::*;
