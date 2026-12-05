@@ -951,21 +951,6 @@ fn ensure_private_session_dir(dir: &Path) -> Result<()> {
     ensure_private_dir_exact(dir)
 }
 
-#[cfg(unix)]
-fn allocate_ipc_socket_path(session_dir: &Path) -> Result<PathBuf> {
-    let direct = session_dir.join("s.sock");
-    // macOS sockaddr_un.sun_path is 104 bytes (103 chars + NUL); keep margin for safety.
-    if direct.as_os_str().len() <= 96 {
-        return Ok(direct);
-    }
-    use sha2::{Digest, Sha256};
-    let hash = Sha256::digest(session_dir.as_os_str().as_encoded_bytes());
-    let hex: String = hash[..8].iter().map(|b| format!("{b:02x}")).collect();
-    let base = std::env::temp_dir().join(format!("wx-{}", wechat_platform::user_key()));
-    ensure_private_dir_exact(&base)?;
-    Ok(base.join(format!("{hex}.sock")))
-}
-
 struct TempFileGuard(Option<PathBuf>);
 
 impl TempFileGuard {
@@ -2033,13 +2018,13 @@ async fn run_foreground(
 
     let session_dir = resolve_session_dir(&options.name, options.dir.as_deref())?;
     ensure_private_session_dir(&session_dir)?;
-    let lock_file = session_loop::lock_session_dir(&options.name, &session_dir)?;
+    let lock_file = session_lifecycle::lock_session_dir(&options.name, &session_dir)?;
 
     let (mut control, hello, audio_format) =
-        session_loop::connect_control(remote, &session_dir).await?;
+        session_lifecycle::connect_control(remote, &session_dir).await?;
     let mut audio_io = CallAudioIo::open(audio_source, audio_sink, audio_format).await?;
 
-    let (mut stdio_queue, mut stdio_writer_task) = session_loop::start_stdio_writer(stdio);
+    let (mut stdio_queue, mut stdio_writer_task) = session_lifecycle::start_stdio_writer(stdio);
     let bus = SharedEventBus::new(Some(&session_dir.join("events.jsonl")), stdio_queue.clone())?;
 
     let (cmd_tx, cmd_rx) = mpsc::channel::<EngineCommand>(128);
@@ -2047,14 +2032,14 @@ async fn run_foreground(
 
     // Prepare local IPC listener unless disabled.
     let mut ipc = if no_ipc {
-        session_loop::SessionIpc::default()
+        session_lifecycle::SessionIpc::default()
     } else {
-        session_loop::start_ipc_listener(&session_dir, &bus, &cmd_tx, &shutdown_rx).await?
+        session_lifecycle::start_ipc_listener(&session_dir, &bus, &cmd_tx, &shutdown_rx).await?
     };
 
     let account = remote.account()?.to_owned();
     let endpoint_str = remote.base.to_string();
-    let pid = session_loop::write_session_metadata(
+    let pid = session_lifecycle::write_session_metadata(
         &options.name,
         &session_dir,
         &account,
@@ -2080,7 +2065,7 @@ async fn run_foreground(
     // Spawn stdin NDJSON command reader when `--stdio` is enabled.
     let mut stdio_task = stdio.then(|| {
         let out_queue = stdio_queue.clone().expect("stdio stdout queue");
-        tokio::spawn(session_loop::stdio_reader(
+        tokio::spawn(session_lifecycle::stdio_reader(
             cmd_tx.clone(),
             bus.clone(),
             out_queue,
@@ -2095,7 +2080,7 @@ async fn run_foreground(
 
     // If `--ready` was set at startup, advertise readiness right away.
     if options.ready {
-        session_loop::advertise_initial_ready(
+        session_lifecycle::advertise_initial_ready(
             &mut control,
             &bus,
             receive_codec,
@@ -2133,8 +2118,8 @@ async fn run_foreground(
     .await?;
 
     // Clean teardown: hang up active owned call if requested, drain background recordings, close sockets.
-    session_loop::end_active_call(&mut control, &mut state, stop.hangup, &bus).await;
-    session_loop::drain_recordings(&mut state, &mut wakeups.rec_done_rx, &bus).await;
+    session_lifecycle::end_active_call(&mut control, &mut state, stop.hangup, &bus).await;
+    session_lifecycle::drain_recordings(&mut state, &mut wakeups.rec_done_rx, &bus).await;
     let final_recording = state.last_recording.clone();
 
     let _ = audio_io.stop().await;
@@ -2244,6 +2229,8 @@ mod control_events;
 mod ipc_server;
 #[path = "calls_cli_session_local.rs"]
 mod local_commands;
+#[path = "calls_cli_session_lifecycle.rs"]
+mod session_lifecycle;
 #[path = "calls_cli_session_loop.rs"]
 mod session_loop;
 use control_events::handle_control_event;

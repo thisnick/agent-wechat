@@ -33,6 +33,8 @@ use wechat_protocol::calls::{
 };
 #[path = "direct_loop.rs"]
 mod media_loop;
+#[path = "direct_video_trace.rs"]
+mod video_trace;
 
 pub fn run_direct_media<H: DirectMediaHost>(
     host: &H,
@@ -176,7 +178,7 @@ pub fn run_direct_media_with_preconnected_relay<H: DirectMediaHost>(
         p2s_live: false,
         p2s_seq: 1,
         last_peer_activity: Instant::now(),
-        trace: media_loop::DirectVideoTrace::new(Instant::now()),
+        trace: video_trace::DirectVideoTrace::new(Instant::now()),
         rx_trace: RxTrace::from_env(),
         rudp_acks: RudpAckTracker::default(),
     };

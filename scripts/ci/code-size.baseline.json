@@ -256,7 +256,7 @@
     "longLines": 1
   },
   "packages/native-client-rust/crates/wx/src/calls_cli_session.rs": {
-    "lines": 3917,
+    "lines": 3904,
     "longLines": 0
   },
   "packages/native-client-rust/crates/wx/src/client_actions.rs": {

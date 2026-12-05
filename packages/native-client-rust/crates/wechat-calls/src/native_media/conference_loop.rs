@@ -742,7 +742,7 @@ impl<H: ConferenceMediaHost> ConferenceLoop<'_, H> {
                     // is retried by the member's retransmission.
                     let sent = matches!(
                         self.host
-                            .submit(&link.socket, self.selected.endpoint, &datagram, &[],),
+                            .submit(&link.socket, self.selected.endpoint, &datagram, &[]),
                         Ok(true)
                     );
                     if self.video_trace && sent && self.trace.rudp_acks < 16 {
