@@ -1,5 +1,24 @@
 # @agent-wechat/client-ui
 
+## 0.13.0-beta.0
+
+### Minor Changes
+
+- [#943](https://github.com/thisnick/agent-wechat/pull/943) [`a490d89`](https://github.com/thisnick/agent-wechat/commit/a490d89469fe3ca6c99021f787453bef4de58009) Thanks [@thisnick](https://github.com/thisnick)! - Client UI: show a forwarded chat history (Combine and Forward) as a card with its title and first lines, and open it in a viewer that lists each forwarded message with its sender and time. Images and videos show their thumbnails and open full size, files offer the usual Download action, links open their address, a nested chat history opens on its own screen with a way back, and other items show a labeled row. Unavailable, expired and failed copies say so plainly. The simulator's `receive_media` control takes `kind: "chat_history"` to deliver one with downloadable item media.
+
+- [#921](https://github.com/thisnick/agent-wechat/pull/921) [`a0095b4`](https://github.com/thisnick/agent-wechat/commit/a0095b45b84fbc5ffc1efbc921690a1876cb81b5) Thanks [@thisnick](https://github.com/thisnick)! - Add multi-select message download across the native daemon, HTTP API, `wx` CLI, shared SDK, Tauri desktop app, and client UI.
+
+  - Daemon & HTTP API: add ephemeral `/v1/accounts/{account}/downloads/preview`, `/downloads`, `/downloads/{id}`, and `/downloads/{id}/content` routes (with `capabilities.messageDownload: true`) that keep zero state in `control.sqlite`, default to `original` quality with automatic fallback to the best available copy, stream single-item selections as raw files, and stream multi-item selections as ZIP archives (`messages.txt`, `manifest.json`, and numbered media files) in constant memory.
+  - CLI: add `wx messages download` (`--dry-run`, `--standard`, `--cached-only`, `--format zip|dir`, `--output`, `--detach`, `--wait`) and `wx messages downloads <get|save|cancel>`.
+  - Desktop & Client UI: generalize multi-select to allow selecting downloadable messages including voice notes and WeCom cards, add a Download button and Preview/Progress dialog (showing estimated or unknown sizes, original-file toggle ON by default, and automatic fallback notices), and stream ready downloads directly from the desktop hub to disk without buffering bytes in WebView memory.
+
+### Patch Changes
+
+- [#901](https://github.com/thisnick/agent-wechat/pull/901) [`2d013c9`](https://github.com/thisnick/agent-wechat/commit/2d013c9714de9324d208178e29c2dd37ae180f3d) Thanks [@thisnick](https://github.com/thisnick)! - Client UI: let clicking the other person's avatar on incoming direct-message bubbles open their contact card, matching group chat avatar behavior (excluding system threads such as `filehelper` and own outgoing messages).
+
+- Updated dependencies [[`2f80e18`](https://github.com/thisnick/agent-wechat/commit/2f80e18e696f1c9524199a718d86c7236976214a), [`5e9989d`](https://github.com/thisnick/agent-wechat/commit/5e9989d6079bda7ddc9ae07a4bdfae5a1599b8ff), [`a0095b4`](https://github.com/thisnick/agent-wechat/commit/a0095b45b84fbc5ffc1efbc921690a1876cb81b5)]:
+  - @agent-wechat/shared@3.3.0-beta.0
+
 ## 0.12.0
 
 ### Minor Changes

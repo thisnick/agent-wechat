@@ -1,5 +1,23 @@
 # @agent-wechat/shared
 
+## 3.3.0-beta.0
+
+### Minor Changes
+
+- [#943](https://github.com/thisnick/agent-wechat/pull/943) [`2f80e18`](https://github.com/thisnick/agent-wechat/commit/2f80e18e696f1c9524199a718d86c7236976214a) Thanks [@thisnick](https://github.com/thisnick)! - Download the images, videos and files inside a forwarded chat history (#828). Each item that carries one has its own media routes: `GET /v1/accounts/{account}/messages/{id}/items/{itemId}/media` lists its copies and `POST …/items/{itemId}/media-transfers` downloads one, using the item IDs from the message's `chatHistory`. Media assets of an item carry `itemId`. The CDN file types follow the official client: an image's original asks for file type 1 and, when the CDN answers -5103017, once more for 2, kept as the standard copy; a thumbnail asks for its `thumbfiletype` when that is 1–3 (else 1), then 3; a video 4; a file 5 up to 25 MiB and 7 above. The copies are kept in the daemon's media files only (`officialWriteback: unsupported`) and are not downloaded automatically.
+
+  `GET /v1/accounts/{account}/messages/{id}/media` on a forwarded chat history now answers 409 `chat_history_item_required` instead of `unsupported_application_media`. `wx messages media` takes `--item <ID>`; without it, a chat history's message lists the items to choose from. The SDK adds `chatHistoryItemMedia` and `transferChatHistoryItemMedia`.
+
+- [#943](https://github.com/thisnick/agent-wechat/pull/943) [`5e9989d`](https://github.com/thisnick/agent-wechat/commit/5e9989d6079bda7ddc9ae07a4bdfae5a1599b8ff) Thanks [@thisnick](https://github.com/thisnick)! - Show the messages inside a forwarded chat history as items (#828). A Combine and Forward message (`49/19`, or an expanded `49/40` stub) now carries `chatHistory`: its title, a `truncated` flag, and one item per forwarded message with an `id`, `kind`, `dataType`, sender name and ID, send time, title, text, file extension, advertised size, video length, link URL, and the items of a nested history. An item's ID is its position at each level joined by underscores, as the official client numbers them (`3_0` is the first message of the history nested as item `3`) and stays the same for the message. `wx messages get` prints the items as a tree with their IDs.
+
+  The message's `body` text now labels items that have no text: `[Image]`, `[Video]`, `[File] report.pdf`, `[Sticker]` and so on instead of `[media]`, and a file shows its name after `[File]`.
+
+- [#921](https://github.com/thisnick/agent-wechat/pull/921) [`a0095b4`](https://github.com/thisnick/agent-wechat/commit/a0095b45b84fbc5ffc1efbc921690a1876cb81b5) Thanks [@thisnick](https://github.com/thisnick)! - Add multi-select message download across the native daemon, HTTP API, `wx` CLI, shared SDK, Tauri desktop app, and client UI.
+
+  - Daemon & HTTP API: add ephemeral `/v1/accounts/{account}/downloads/preview`, `/downloads`, `/downloads/{id}`, and `/downloads/{id}/content` routes (with `capabilities.messageDownload: true`) that keep zero state in `control.sqlite`, default to `original` quality with automatic fallback to the best available copy, stream single-item selections as raw files, and stream multi-item selections as ZIP archives (`messages.txt`, `manifest.json`, and numbered media files) in constant memory.
+  - CLI: add `wx messages download` (`--dry-run`, `--standard`, `--cached-only`, `--format zip|dir`, `--output`, `--detach`, `--wait`) and `wx messages downloads <get|save|cancel>`.
+  - Desktop & Client UI: generalize multi-select to allow selecting downloadable messages including voice notes and WeCom cards, add a Download button and Preview/Progress dialog (showing estimated or unknown sizes, original-file toggle ON by default, and automatic fallback notices), and stream ready downloads directly from the desktop hub to disk without buffering bytes in WebView memory.
+
 ## 3.2.0
 
 ### Minor Changes
