@@ -15,3 +15,16 @@ export function patRecallRemaining(message: NativeMessage, now = Date.now()): nu
 export function patRecallClosed(message: NativeMessage, now = Date.now()): boolean {
   return isPatMessage(message) && patRecallRemaining(message, now) === 0;
 }
+
+/**
+ * Who "Pat" on this message's avatar pats: its sender, this account for our own message, or
+ * the peer of a direct chat when no sender is stored. Empty in a group (`@chatroom` or
+ * `@im.chatroom`) without a known sender, so the group itself is never offered.
+ */
+export function patTargetOf(message: Pick<NativeMessage, "senderId" | "direction" | "threadId">, ownUsername: string | null | undefined): string {
+  const sender = message.senderId?.trim();
+  if (sender) return sender;
+  if (message.direction === "outgoing") return ownUsername ?? "";
+  const group = message.threadId.endsWith("@chatroom") || message.threadId.endsWith("@im.chatroom");
+  return group ? "" : message.threadId;
+}

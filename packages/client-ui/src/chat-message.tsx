@@ -17,6 +17,7 @@ import { messagePresentation, recallText, textMessageLink } from "./message-pres
 import { MessageSummaryCard } from "./message-summary.tsx";
 import { messageDate as date, messageTime as time } from "./message-time.ts";
 import { PatLine } from "./pat-line.tsx";
+import { patTargetOf } from "./pats.ts";
 import { PendingMessage, type PendingStatus } from "./pending-send.tsx";
 import { quotedText } from "./quote-preview.ts";
 import { QuotedReply } from "./quoted-reply.tsx";
@@ -239,7 +240,7 @@ export function Message({
   const senderName = own ? t("main.you") : name(trimmedSenderId || m.threadId);
   const avatar = <HubAvatar connection={connection} account={m.accountId} username={trimmedSenderId || (!own ? m.threadId : null)} name={senderName} />;
   const senderCardTarget = onOpenSenderCard ? messageSenderCardTarget(m, ownUsername, thread) : null;
-  const patTarget = trimmedSenderId || (own ? ownUsername : m.threadId.endsWith("@chatroom") ? "" : m.threadId) || "";
+  const patTarget = patTargetOf(m, ownUsername);
   return (
     <article
       ref={article}
