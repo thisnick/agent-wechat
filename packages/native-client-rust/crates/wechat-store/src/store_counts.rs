@@ -10,8 +10,18 @@
 //! (`sqlite3_trace_v2` with `SQLITE_TRACE_PROFILE`), which SQLite calls each
 //! time a statement on a counted connection finishes. It sees every statement,
 //! whichever rusqlite call ran it (`execute_batch`, `pragma_update`, `BEGIN`
-//! and `COMMIT` included), and changes nothing about what runs. It does not
-//! see:
+//! and `COMMIT` included), and changes nothing about what runs.
+//!
+//! A transaction is followed from the statement that begins it to the one
+//! that ends it. SQLite's commit and rollback hooks say whether it took the
+//! write lock and how it ended: SQLite calls the commit hook only when a
+//! transaction that took the write lock commits, and the rollback hook when
+//! one is rolled back in full. So a write statement that fails counts as a
+//! rollback, and a `BEGIN IMMEDIATE` that could not take the lock, or DDL
+//! that turns out to change nothing (`CREATE TABLE IF NOT EXISTS` on a table
+//! that exists), counts as no transaction at all.
+//!
+//! The counts do not see:
 //!
 //! - connections the store did not open through [`Counted::attach`], such as
 //!   the official profile's databases in `wechat-profile`;
@@ -19,8 +29,20 @@
 //!   trigger and the inside of `VACUUM`;
 //! - a statement that is prepared but never stepped.
 //!
-//! A statement that SQLite reprepares and reruns after another connection
-//! changed the schema is counted twice.
+//! They are inexact in these cases:
+//!
+//! - `ROLLBACK TO` a savepoint nested inside a transaction undoes some of its
+//!   rows, which still count as changed if the transaction commits. Rolling
+//!   back to the savepoint that began the transaction, as rusqlite does when
+//!   a `Savepoint` is dropped, is recognised: the transaction counts as
+//!   rolled back unless a row changes after that. SQLite writes the restored
+//!   pages again when the savepoint is released, so pages can't tell, and
+//!   DDL alone after such a rollback is not seen.
+//! - A statement that SQLite reprepares and reruns after another connection
+//!   changed the schema counts twice, and its first run counts as a rollback
+//!   if it had taken the write lock.
+//! - Setting rusqlite's own commit or rollback hook on a counted connection
+//!   would replace these hooks and stop the transaction counts.
 use crate::{event_counts::EventCounts, Store};
 use rusqlite::{ffi, Connection};
 use std::{
@@ -133,14 +155,17 @@ pub struct StoreCounts {
     /// Transactions that ended, under the label of the statement that began
     /// them.
     pub transactions: BTreeMap<TransactionLabel, u64>,
-    /// Rows those transactions inserted, updated or deleted, triggers
-    /// included.
+    /// Rows that committed transactions inserted, updated or deleted,
+    /// triggers included.
     pub rows_changed: BTreeMap<Label, u64>,
     /// Write transactions that committed without changing a row or writing a
     /// page: they took the write lock without needing it.
     pub empty_writes: BTreeMap<Label, u64>,
     /// Transactions rolled back, by `ROLLBACK` or after an error.
     pub rollbacks: BTreeMap<Label, u64>,
+    /// Transactions still open when their connection closed, which SQLite
+    /// rolls back. A read snapshot's transaction ends this way.
+    pub abandoned: BTreeMap<Label, u64>,
 }
 
 impl StoreCounts {
@@ -155,6 +180,7 @@ impl StoreCounts {
             rows_changed: since(&self.rows_changed, &before.rows_changed),
             empty_writes: since(&self.empty_writes, &before.empty_writes),
             rollbacks: since(&self.rollbacks, &before.rollbacks),
+            abandoned: since(&self.abandoned, &before.abandoned),
         }
     }
 
@@ -200,6 +226,7 @@ impl StoreCounts {
             ("rows changed", describe(&self.rows_changed)),
             ("empty write transactions", describe(&self.empty_writes)),
             ("rollbacks", describe(&self.rollbacks)),
+            ("abandoned transactions", describe(&self.abandoned)),
             ("statements", describe(&self.statements)),
         ];
         parts
@@ -221,6 +248,16 @@ pub(crate) struct Counters {
     rows_changed: EventCounts<Label>,
     empty_writes: EventCounts<Label>,
     rollbacks: EventCounts<Label>,
+    abandoned: EventCounts<Label>,
+}
+
+/// How a transaction ended.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Outcome {
+    Committed,
+    RolledBack,
+    /// Still open when its connection closed.
+    Abandoned,
 }
 
 impl Counters {
@@ -233,18 +270,23 @@ impl Counters {
             rows_changed: self.rows_changed.snapshot(),
             empty_writes: self.empty_writes.snapshot(),
             rollbacks: self.rollbacks.snapshot(),
+            abandoned: self.abandoned.snapshot(),
         }
     }
 
-    fn ended(&self, label: Label, kind: TransactionKind, change: Change, committed: bool) {
+    fn ended(&self, label: Label, kind: TransactionKind, change: Change, outcome: Outcome) {
         self.transactions.record(TransactionLabel { label, kind });
-        if let Ok(rows @ 1..) = u64::try_from(change.rows) {
-            self.rows_changed.add(label, rows);
-        }
-        if !committed {
-            self.rollbacks.record(label);
-        } else if kind.writes() && change.rows == 0 && !change.pages {
-            self.empty_writes.record(label);
+        match outcome {
+            Outcome::Committed => {
+                if let Ok(rows @ 1..) = u64::try_from(change.rows) {
+                    self.rows_changed.add(label, rows);
+                }
+                if kind.writes() && change.is_empty() {
+                    self.empty_writes.record(label);
+                }
+            }
+            Outcome::RolledBack => self.rollbacks.record(label),
+            Outcome::Abandoned => self.abandoned.record(label),
         }
     }
 }
@@ -326,17 +368,20 @@ impl Counted {
             let handle = db.handle();
             let trace = Box::new(ConnectionTrace {
                 counted: self.clone(),
+                handle,
                 state: Mutex::new(TraceState::new(progress(handle))),
             });
             let context = Box::into_raw(trace).cast::<c_void>();
             // SQLite owns `context` from here and passes it to `release`
             // once: when the connection closes, or at once if it could not
-            // store it.
+            // store it. `release` removes the trace and hooks first.
             let stored =
                 ffi::sqlite3_set_clientdata(handle, CLIENT_DATA.as_ptr(), context, Some(release));
             if stored == ffi::SQLITE_OK {
                 let event = ffi::SQLITE_TRACE_PROFILE as c_uint;
                 ffi::sqlite3_trace_v2(handle, event, Some(profiled), context);
+                ffi::sqlite3_commit_hook(handle, Some(committed), context);
+                ffi::sqlite3_rollback_hook(handle, Some(rolled_back), context);
             }
         }
     }
@@ -373,6 +418,12 @@ struct Change {
     pages: bool,
 }
 
+impl Change {
+    fn is_empty(self) -> bool {
+        self.rows == 0 && !self.pages
+    }
+}
+
 impl std::ops::AddAssign for Change {
     fn add_assign(&mut self, other: Self) {
         self.rows += other.rows;
@@ -384,6 +435,8 @@ impl std::ops::AddAssign for Change {
 /// when the connection closes.
 struct ConnectionTrace {
     counted: Counted,
+    /// The connection, for `release` to remove the trace and hooks.
+    handle: *mut ffi::sqlite3,
     state: Mutex<TraceState>,
 }
 
@@ -391,11 +444,22 @@ struct TraceState {
     /// The connection's progress when the previous statement finished.
     last: Progress,
     open: Option<OpenTransaction>,
+    /// Set by the commit hook while the current statement runs: a
+    /// transaction that took the write lock committed.
+    committed: bool,
+    /// Set by the rollback hook while the current statement runs: a
+    /// transaction was rolled back in full.
+    rolled_back: bool,
 }
 
 impl TraceState {
     fn new(last: Progress) -> Self {
-        Self { last, open: None }
+        Self {
+            last,
+            open: None,
+            committed: false,
+            rolled_back: false,
+        }
     }
 }
 
@@ -405,15 +469,44 @@ struct OpenTransaction {
     immediate: bool,
     wrote: bool,
     change: Change,
+    /// The savepoint that began the transaction, if a `SAVEPOINT` did.
+    savepoint: Option<Vec<u8>>,
+    /// Everything was rolled back to that savepoint, and `change` counts
+    /// from there.
+    undone: bool,
+}
+
+impl OpenTransaction {
+    fn began(label: Label, statement: &Finished<'_>, change: Change) -> Self {
+        let mut words = words(statement.sql);
+        let savepoint = match words.next() {
+            Some(word) if word.eq_ignore_ascii_case(b"SAVEPOINT") => words.next(),
+            _ => None,
+        };
+        Self {
+            label,
+            immediate: begins_immediately(statement.sql),
+            wrote: statement.write_lock,
+            change,
+            savepoint: savepoint.map(<[u8]>::to_vec),
+            undone: false,
+        }
+    }
+
+    fn kind(&self) -> TransactionKind {
+        if self.immediate {
+            TransactionKind::Immediate
+        } else if self.wrote {
+            TransactionKind::DeferredWrite
+        } else {
+            TransactionKind::DeferredRead
+        }
+    }
 }
 
 /// What SQLite reports about a statement that just finished.
 struct Finished<'a> {
     sql: &'a [u8],
-    /// `sqlite3_stmt_readonly`: false for any statement that may write the
-    /// database, even when it changes no row. A `PRAGMA` that only reads a
-    /// setting such as `journal_mode` reports false too.
-    readonly: bool,
     /// `sqlite3_txn_state` is `SQLITE_TXN_WRITE`: the connection holds the
     /// write lock in an open transaction after the statement.
     write_lock: bool,
@@ -424,64 +517,82 @@ struct Finished<'a> {
 }
 
 impl ConnectionTrace {
+    fn state(&self) -> std::sync::MutexGuard<'_, TraceState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn finished(&self, statement: Finished<'_>) {
         let label = self.counted.label();
         let counters = &self.counted.counters;
         counters.statements.record(label);
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut state = self.state();
         let change = Change {
             rows: statement.progress.rows - state.last.rows,
             pages: statement.progress.pages != state.last.pages,
         };
         state.last = statement.progress;
-        match state.open.take() {
-            // SQLite ran the statement as a transaction of its own, which has
-            // ended. A `PRAGMA` that may write counts as a write only if it
-            // changed something, since reading a setting reports it too.
-            None if statement.autocommit => {
-                let pragma = first_word_is(statement.sql, &["PRAGMA"]);
-                if !statement.readonly && (!pragma || change.rows != 0 || change.pages) {
-                    counters.ended(label, TransactionKind::Autocommit, change, true);
-                }
+        let committed = std::mem::take(&mut state.committed);
+        let rolled_back = std::mem::take(&mut state.rolled_back);
+        let Some(mut open) = state.open.take() else {
+            if !statement.autocommit {
+                // `BEGIN` or an outermost `SAVEPOINT` opened a transaction.
+                state.open = Some(OpenTransaction::began(label, &statement, change));
+            } else if rolled_back {
+                // A write outside a transaction failed after taking the lock.
+                let kind = TransactionKind::Autocommit;
+                counters.ended(label, kind, change, Outcome::RolledBack);
+            } else if committed {
+                let kind = TransactionKind::Autocommit;
+                counters.ended(label, kind, change, Outcome::Committed);
             }
-            // `BEGIN` or an outermost `SAVEPOINT` opened a transaction.
-            None => {
-                state.open = Some(OpenTransaction {
-                    label,
-                    immediate: begins_immediately(statement.sql),
-                    wrote: statement.write_lock,
-                    change,
-                });
-            }
-            Some(mut open) => {
-                open.wrote |= statement.write_lock;
-                open.change += change;
-                if !statement.autocommit {
-                    state.open = Some(open);
-                    return;
-                }
-                // `COMMIT`, `END`, `RELEASE` or `ROLLBACK` ended it, or an
-                // error rolled it back.
-                let kind = if open.immediate {
-                    TransactionKind::Immediate
-                } else if open.wrote {
-                    TransactionKind::DeferredWrite
-                } else {
-                    TransactionKind::DeferredRead
-                };
-                let committed = first_word_is(statement.sql, &["COMMIT", "END", "RELEASE"]);
-                counters.ended(open.label, kind, open.change, committed);
-            }
+            return;
+        };
+        open.wrote |= statement.write_lock || committed;
+        let savepoint = open.savepoint.as_deref();
+        if savepoint.is_some_and(|name| rolls_back_to(statement.sql, name)) {
+            // Rolling back to the savepoint that began the transaction undoes
+            // all of it so far.
+            open.change = Change::default();
+            open.undone = true;
+        } else {
+            open.change += change;
         }
+        if !statement.autocommit {
+            state.open = Some(open);
+            return;
+        }
+        // `COMMIT`, `END`, `RELEASE` or `ROLLBACK` ended it, or an error
+        // rolled it back. A savepoint that was rolled back and then released
+        // with no row changed since committed nothing.
+        let ends = first_word_is(statement.sql, &["COMMIT", "END", "RELEASE"]);
+        let outcome = if rolled_back || !ends || (open.undone && open.change.rows == 0) {
+            Outcome::RolledBack
+        } else {
+            Outcome::Committed
+        };
+        counters.ended(open.label, open.kind(), open.change, outcome);
+    }
+
+    /// The connection is closing: count its close, and its transaction if
+    /// one is still open.
+    fn closed(&self) {
+        let counters = &self.counted.counters;
+        if let Some(open) = self.state().open.take() {
+            counters.ended(open.label, open.kind(), open.change, Outcome::Abandoned);
+        }
+        counters.closes.record(self.counted.label());
     }
 }
 
-fn first_word_is(sql: &[u8], words: &[&str]) -> bool {
-    let first = sql
-        .split(|byte| byte.is_ascii_whitespace() || *byte == b';')
-        .find(|word| !word.is_empty());
-    first.is_some_and(|first| {
-        words
+/// The words of a statement, split at whitespace and semicolons.
+fn words(sql: &[u8]) -> impl Iterator<Item = &[u8]> {
+    sql.split(|byte| byte.is_ascii_whitespace() || *byte == b';')
+        .filter(|word| !word.is_empty())
+}
+
+fn first_word_is(sql: &[u8], candidates: &[&str]) -> bool {
+    words(sql).next().is_some_and(|first| {
+        candidates
             .iter()
             .any(|word| first.eq_ignore_ascii_case(word.as_bytes()))
     })
@@ -489,15 +600,36 @@ fn first_word_is(sql: &[u8], words: &[&str]) -> bool {
 
 /// `BEGIN IMMEDIATE` or `BEGIN EXCLUSIVE`, in any case.
 fn begins_immediately(sql: &[u8]) -> bool {
-    let mut words = sql
-        .split(|byte| byte.is_ascii_whitespace() || *byte == b';')
-        .filter(|word| !word.is_empty());
+    let mut words = words(sql);
     words
         .next()
         .is_some_and(|word| word.eq_ignore_ascii_case(b"BEGIN"))
         && words.next().is_some_and(|word| {
             word.eq_ignore_ascii_case(b"IMMEDIATE") || word.eq_ignore_ascii_case(b"EXCLUSIVE")
         })
+}
+
+/// `ROLLBACK [TRANSACTION] TO [SAVEPOINT] savepoint`, in any case.
+fn rolls_back_to(sql: &[u8], savepoint: &[u8]) -> bool {
+    let mut words = words(sql);
+    if !words
+        .next()
+        .is_some_and(|word| word.eq_ignore_ascii_case(b"ROLLBACK"))
+    {
+        return false;
+    }
+    let mut word = words.next();
+    if word.is_some_and(|word| word.eq_ignore_ascii_case(b"TRANSACTION")) {
+        word = words.next();
+    }
+    if !word.is_some_and(|word| word.eq_ignore_ascii_case(b"TO")) {
+        return false;
+    }
+    let mut word = words.next();
+    if word.is_some_and(|word| word.eq_ignore_ascii_case(b"SAVEPOINT")) {
+        word = words.next();
+    }
+    word.is_some_and(|word| word.eq_ignore_ascii_case(savepoint))
 }
 
 /// Called by SQLite with `SQLITE_TRACE_PROFILE` each time a statement on a
@@ -513,8 +645,9 @@ unsafe extern "C" fn profiled(
     }
     // SAFETY: `context` is the `ConnectionTrace` that `attach` stored as this
     // connection's client data. SQLite frees it only when the connection
-    // closes, and rusqlite closes with `sqlite3_close`, which refuses while
-    // any statement is left, so no statement finishes after it is freed.
+    // closes, through `release`, which removes this trace first; and
+    // rusqlite closes with `sqlite3_close`, which refuses while any
+    // statement is left.
     let trace = unsafe { &*context.cast::<ConnectionTrace>() };
     let statement = statement.cast::<ffi::sqlite3_stmt>();
     // SAFETY: SQLite keeps the statement, its SQL text and its connection
@@ -528,7 +661,6 @@ unsafe extern "C" fn profiled(
             } else {
                 CStr::from_ptr(sql).to_bytes()
             },
-            readonly: ffi::sqlite3_stmt_readonly(statement) != 0,
             write_lock: ffi::sqlite3_txn_state(handle, std::ptr::null()) == ffi::SQLITE_TXN_WRITE,
             autocommit: ffi::sqlite3_get_autocommit(handle) != 0,
             progress: progress(handle),
@@ -539,16 +671,40 @@ unsafe extern "C" fn profiled(
     0
 }
 
+/// Called by SQLite, while a statement runs, when a transaction that took
+/// the write lock commits.
+unsafe extern "C" fn committed(context: *mut c_void) -> c_int {
+    // SAFETY: as in `profiled`; `release` removes this hook first.
+    let trace = unsafe { &*context.cast::<ConnectionTrace>() };
+    let _ = catch_unwind(AssertUnwindSafe(|| trace.state().committed = true));
+    // Zero lets the commit go ahead.
+    0
+}
+
+/// Called by SQLite, while a statement runs, when a transaction is rolled
+/// back in full.
+unsafe extern "C" fn rolled_back(context: *mut c_void) {
+    // SAFETY: as in `profiled`; `release` removes this hook first.
+    let trace = unsafe { &*context.cast::<ConnectionTrace>() };
+    let _ = catch_unwind(AssertUnwindSafe(|| trace.state().rolled_back = true));
+}
+
 /// Called by SQLite once with a counted connection's client data, when the
 /// connection closes.
 unsafe extern "C" fn release(context: *mut c_void) {
     // SAFETY: `context` came from `Box::into_raw` in `attach`, and SQLite
     // passes it here once.
     let trace = unsafe { Box::from_raw(context.cast::<ConnectionTrace>()) };
-    let _ = catch_unwind(AssertUnwindSafe(|| {
-        let counted = &trace.counted;
-        counted.counters.closes.record(counted.label());
-    }));
+    // SAFETY: SQLite frees client data while closing, with the handle still
+    // open. It rolls back an open transaction after that, which would call
+    // the rollback hook with this state freed, so remove the hooks first.
+    unsafe {
+        let none = std::ptr::null_mut();
+        ffi::sqlite3_trace_v2(trace.handle, 0, None, none);
+        ffi::sqlite3_commit_hook(trace.handle, None, none);
+        ffi::sqlite3_rollback_hook(trace.handle, None, none);
+    }
+    let _ = catch_unwind(AssertUnwindSafe(|| trace.closed()));
 }
 
 #[cfg(test)]

@@ -45,8 +45,8 @@ fn each_transaction_is_counted_by_kind_with_its_rows() {
     };
     let before = counters.snapshot();
     let call = scope(caller);
-    // Reading pragmas runs statements but no write, although SQLite reports
-    // `PRAGMA journal_mode` as a statement that may write.
+    // Reading pragmas runs statements but takes no write lock, although
+    // SQLite reports `PRAGMA journal_mode` as a statement that may write.
     let _: String = db
         .pragma_query_value(None, "journal_mode", |r| r.get(0))
         .unwrap();
@@ -99,10 +99,11 @@ fn each_transaction_is_counted_by_kind_with_its_rows() {
         (kind(label, TransactionKind::Autocommit), 2),
     ]);
     assert_eq!(counted.transactions, expected, "{described}");
-    // Two, one and one inserted, one updated; the rolled-back row counts too.
+    // Two, one and one inserted and one updated; the rolled-back row does
+    // not count.
     assert_eq!(
         counted.rows_changed,
-        BTreeMap::from([(label, 5)]),
+        BTreeMap::from([(label, 4)]),
         "{described}"
     );
     // The empty BEGIN IMMEDIATE, the UPDATE and the DELETE that matched nothing.
@@ -183,6 +184,8 @@ fn a_store_reuses_its_control_connection_and_counts_read_snapshots() {
         "every statement is labelled with the store method that ran it: {described}"
     );
 
+    // The first read snapshot also switches both databases to WAL.
+    drop(store.read_snapshot("one").unwrap());
     let before = store.counts();
     let snapshot = store.read_snapshot("one").unwrap();
     assert!(snapshot.runtime("one", "value").unwrap().is_some());
@@ -196,6 +199,120 @@ fn a_store_reuses_its_control_connection_and_counts_read_snapshots() {
     assert!(counted.opens.keys().all(from_this_file), "{described}");
     assert_eq!(counted.closes.values().sum::<u64>(), 2, "{described}");
     assert_eq!(counted.write_transaction_count(), 0, "{described}");
+    // Each pinned connection's read transaction is still open when the
+    // snapshot is dropped.
+    assert_eq!(counted.abandoned.values().sum::<u64>(), 2, "{described}");
+    assert!(counted.rollbacks.is_empty(), "{described}");
+}
+
+#[test]
+fn failed_writes_and_writes_that_change_nothing_are_told_apart() {
+    let directory = tempfile::tempdir().unwrap();
+    let (counters, db) = counted_database(&directory);
+    let caller = Location::caller();
+    let label = Label {
+        database: Database::Control,
+        caller: Some(caller),
+    };
+    // Another connection holds the write lock while the counted one tries
+    // to take it.
+    let holder = Connection::open(directory.path().join("counted.sqlite")).unwrap();
+    db.busy_timeout(std::time::Duration::ZERO).unwrap();
+    let before = counters.snapshot();
+    let call = scope(caller);
+    db.execute("INSERT INTO t(id, v) VALUES(1, 'a')", [])
+        .unwrap();
+    // A constraint error after the write lock was taken rolls back.
+    assert!(db
+        .execute("INSERT INTO t(id, v) VALUES(1, 'b')", [])
+        .is_err());
+    // DDL that finds nothing to do takes no write lock.
+    db.execute_batch("CREATE TABLE IF NOT EXISTS t(id INTEGER PRIMARY KEY, v TEXT)")
+        .unwrap();
+    db.execute_batch("DROP TABLE IF EXISTS missing").unwrap();
+    holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+    // Neither of these gets the write lock, so neither is a transaction.
+    assert!(db.execute_batch("BEGIN IMMEDIATE").is_err());
+    assert!(db
+        .execute("INSERT INTO t(id, v) VALUES(2, 'c')", [])
+        .is_err());
+    holder.execute_batch("COMMIT").unwrap();
+    drop(call);
+    let counted = counters.snapshot().since(&before);
+    let described = counted.describe();
+    assert_eq!(counted.statement_count(), 6, "{described}");
+    let expected = BTreeMap::from([(kind(label, TransactionKind::Autocommit), 2)]);
+    assert_eq!(counted.transactions, expected, "{described}");
+    assert_eq!(
+        counted.rows_changed,
+        BTreeMap::from([(label, 1)]),
+        "{described}"
+    );
+    assert_eq!(
+        counted.rollbacks,
+        BTreeMap::from([(label, 1)]),
+        "{described}"
+    );
+    assert!(counted.empty_writes.is_empty(), "{described}");
+}
+
+#[test]
+fn a_dropped_savepoint_and_a_transaction_open_at_close_commit_nothing() {
+    let directory = tempfile::tempdir().unwrap();
+    let (counters, mut db) = counted_database(&directory);
+    let caller = Location::caller();
+    let label = Label {
+        database: Database::Control,
+        caller: Some(caller),
+    };
+    let before = counters.snapshot();
+    let call = scope(caller);
+    // Dropping a savepoint rolls back to it, then releases it.
+    let savepoint = db.savepoint().unwrap();
+    savepoint
+        .execute("INSERT INTO t(v) VALUES('undone')", [])
+        .unwrap();
+    drop(savepoint);
+    // A savepoint rolled back and then changed again commits the change.
+    let mut savepoint = db.savepoint().unwrap();
+    savepoint
+        .execute("INSERT INTO t(v) VALUES('undone')", [])
+        .unwrap();
+    savepoint.rollback().unwrap();
+    savepoint
+        .execute("INSERT INTO t(v) VALUES('kept')", [])
+        .unwrap();
+    savepoint.commit().unwrap();
+    // A read transaction left open is rolled back when the connection closes.
+    db.execute_batch("BEGIN").unwrap();
+    db.query_row("SELECT count(*) FROM t", [], |r| r.get::<_, i64>(0))
+        .unwrap();
+    drop(db);
+    drop(call);
+    let counted = counters.snapshot().since(&before);
+    let described = counted.describe();
+    let expected = BTreeMap::from([
+        (kind(label, TransactionKind::DeferredRead), 1),
+        (kind(label, TransactionKind::DeferredWrite), 2),
+    ]);
+    assert_eq!(counted.transactions, expected, "{described}");
+    assert_eq!(
+        counted.rollbacks,
+        BTreeMap::from([(label, 1)]),
+        "{described}"
+    );
+    assert_eq!(
+        counted.rows_changed,
+        BTreeMap::from([(label, 1)]),
+        "{described}"
+    );
+    assert_eq!(
+        counted.abandoned,
+        BTreeMap::from([(label, 1)]),
+        "{described}"
+    );
+    assert!(counted.empty_writes.is_empty(), "{described}");
+    assert_eq!(counted.closes, BTreeMap::from([(label, 1)]), "{described}");
 }
 
 #[test]
@@ -209,4 +326,12 @@ fn transaction_statements_are_recognised_by_their_first_words() {
     assert!(first_word_is(b"\n release _rusqlite_sp", &["RELEASE"]));
     assert!(!first_word_is(b"ROLLBACK", &["COMMIT", "END", "RELEASE"]));
     assert!(!first_word_is(b"", &["COMMIT"]));
+    assert!(rolls_back_to(b"ROLLBACK TO _rusqlite_sp", b"_rusqlite_sp"));
+    assert!(rolls_back_to(
+        b"rollback transaction to savepoint sp;",
+        b"SP"
+    ));
+    assert!(!rolls_back_to(b"ROLLBACK TO other", b"sp"));
+    assert!(!rolls_back_to(b"ROLLBACK", b"sp"));
+    assert!(!rolls_back_to(b"RELEASE sp", b"sp"));
 }
