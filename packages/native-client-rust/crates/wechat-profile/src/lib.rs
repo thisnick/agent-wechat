@@ -43,6 +43,8 @@ pub use big_xml::*;
 mod contact_requests;
 pub use contact_requests::*;
 mod dat;
+mod file_uploads;
+pub use file_uploads::*;
 mod images;
 mod initialize;
 mod keys;
