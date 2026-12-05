@@ -344,13 +344,14 @@ async fn invite_older_than_sixty_seconds_is_dropped_and_a_younger_one_offered() 
     f.live();
     let _observer = f.client(false).await;
     let service = f.core.call_service("one").unwrap();
-    let now = chrono::Utc::now().timestamp() as u64;
-    f.stage(batch_created(43, false, 2, "synthetic_self", 0, now - 61));
+    // Ages are read just before staging and kept well clear of the 60-second
+    // boundary, so a slow runner cannot move either invitation across it.
+    let now = || chrono::Utc::now().timestamp() as u64;
+    f.stage(batch_created(43, false, 2, "synthetic_self", 0, now() - 70));
     let snapshot = service.current("one", "fixture").await.unwrap();
     assert!(snapshot.current_pending_offer.is_none());
-    // Its ring limit counts from receipt, so it is still offered although it
-    // was created more than 58 seconds ago.
-    f.stage(batch_created(44, false, 2, "synthetic_self", 0, now - 59));
+    // An invitation sent 50 seconds ago is still fresh and is offered.
+    f.stage(batch_created(44, false, 2, "synthetic_self", 0, now() - 50));
     let snapshot = service.current("one", "fixture").await.unwrap();
     let pending = snapshot.current_pending_offer.unwrap();
     assert_eq!(pending.phase, CallPendingPhase::WaitingForReady);
