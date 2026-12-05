@@ -310,6 +310,9 @@ pub(crate) fn parse_contact_card_detail(kind: i64, content: &str) -> Option<Pars
     })
 }
 
+/// App-message subtype of a Channels account card (`49/50`).
+pub(crate) const CHANNELS_CARD_SUBTYPE: i32 = 50;
+
 /// A Channels account card (`49/50`) from its app message's `<findernamecard>`. A Channels
 /// account is not a WeChat contact: the card has no friend-request ticket or contact match.
 pub(crate) fn parse_channels_card(app: roxmltree::Node<'_, '_>) -> Option<ParsedContactCard> {
@@ -368,7 +371,7 @@ pub(crate) fn parse_message_card_detail(kind: i64, content: &str) -> Option<Pars
     let root = doc.root_element();
     let app = (root.tag_name().name() == "msg" && root.tag_name().namespace().is_none())
         .then(|| child(root, "appmsg"))??;
-    (leaf(child(app, "type")?)?.trim() == "50")
+    (leaf(child(app, "type")?)?.trim().parse::<i32>().ok()? == CHANNELS_CARD_SUBTYPE)
         .then(|| parse_channels_card(app))
         .flatten()
 }

@@ -5,12 +5,17 @@
 //! as escaped XML. Its ranges (`tt` title, `ex` example, `tl` additional text and each entry's
 //! `r`) are `offset-length` spans of the `<title>` text in UTF-16 code units, and `0-0` means
 //! the part is absent. `sid` is shared by every copy of one note: each new entry posts a new
-//! message that repeats the whole list.
+//! message that repeats the whole list. A part or entry that can't be read is left out rather
+//! than losing the whole note.
 use crate::quotes::{child, leaf};
 use crate::{GroupNoteEntry, MessageSummary};
 
+/// App-message subtype of a Group Note.
+pub(crate) const SUBTYPE: i32 = 53;
 /// The most entries a summary carries.
-pub(crate) const MAX_ENTRIES: usize = 200;
+pub const MAX_ENTRIES: usize = 200;
+/// The longest `<title>` read for a note: it holds the whole list.
+pub(crate) const MAX_TITLE_BYTES: usize = 128 * 1024;
 const MAX_SOLITAIRE_BYTES: usize = 256 * 1024;
 const MAX_TEXT_BYTES: usize = 16 * 1024;
 
@@ -104,7 +109,7 @@ pub(crate) fn read(app: roxmltree::Node<'_, '_>, title: Option<&str>) -> Option<
         xml,
         roxmltree::ParsingOptions {
             allow_dtd: false,
-            nodes_limit: 16384,
+            nodes_limit: 65536,
             ..Default::default()
         },
     )
@@ -114,18 +119,22 @@ pub(crate) fn read(app: roxmltree::Node<'_, '_>, title: Option<&str>) -> Option<
         return None;
     }
     let units: Vec<u16> = title.unwrap_or_default().encode_utf16().collect();
-    let part = |name: &str| match child(root, name) {
-        None => Some(None),
-        Some(node) => span(&units, &leaf(node)?),
+    // A missing or unreadable range leaves its part out.
+    let part = |name: &str| {
+        child(root, name)
+            .and_then(leaf)
+            .and_then(|range| span(&units, &range))
+            .flatten()
     };
-    let (title, format, extra) = (part("tt")?, part("ex")?, part("tl")?);
+    let (title, format, extra) = (part("tt"), part("ex"), part("tl"));
     let note_id = account_id(&leaf(child(root, "sid")?)?)?;
-    let entries = child(root, "content")?
-        .children()
+    let entries = child(root, "content")
+        .into_iter()
+        .flat_map(|content| content.children())
         .filter(|node| node.is_element() && node.tag_name().name() == "i")
+        .filter_map(|item| entry(item, &units))
         .take(MAX_ENTRIES)
-        .map(|item| entry(item, &units))
-        .collect::<Option<Vec<_>>>()?;
+        .collect();
     Some(StoredNote {
         note_id,
         author: child(root, "au").and_then(leaf),

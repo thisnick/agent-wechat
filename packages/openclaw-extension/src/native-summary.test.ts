@@ -13,8 +13,9 @@ test("a Group Note reaches the model as its whole text", () => {
   const body = "Weekend lunch\nname - dish\n\n1. Daniel ramen\n2. Mei dumplings";
   assert.equal(isKnownNativeSummary(summary), true);
   assert.equal(formatNativeSummary(summary, body), `[Group Note]\n${body}`);
-  // Without a body, the title and entries still read in order.
-  assert.equal(formatNativeSummary(summary), "[Group Note]\nWeekend lunch\n1. Daniel ramen\n2. Mei dumplings");
+  // Without a body, the note reads as official clients lay it out.
+  assert.equal(formatNativeSummary(summary), `[Group Note]\n${body}`);
+  assert.equal(formatNativeSummary({ ...summary, extra: "Reply by Friday" }), `[Group Note]\n${body}\n\nReply by Friday`);
   assert.equal(summaryQuoteLabel(summary), "Group Note");
 });
 

@@ -240,6 +240,8 @@ pub(super) fn receive(
 ) -> Result<()> {
     validate_destination(db, account, peer)?;
     let envelope = group_envelope(db, account, peer, sender)?;
+    let app_fixture =
+        serde_json::from_value::<app_message_fixtures::Fixture>(Value::String(kind.into())).ok();
     ensure!(
         [
             "image",
@@ -250,25 +252,16 @@ pub(super) fn receive(
             "chat_history",
             "file_upload_notice",
             "uploaded_file",
-            "group_note",
-            "group_note_joined",
-            "channels_card",
         ]
-        .contains(&kind),
+        .contains(&kind)
+            || app_fixture.is_some(),
         "unsupported_simulator_media"
     );
     seed(db, account)?;
     let tx = db.transaction()?;
     let image = image_bytes()?;
-    let author = sender.unwrap_or(peer);
-    let (message_type, xml, voice) = if kind.starts_with("group_note") {
-        (
-            49,
-            app_message_fixtures::group_note_xml(author, kind == "group_note_joined"),
-            None,
-        )
-    } else if kind == "channels_card" {
-        (49, app_message_fixtures::channels_card_xml(author), None)
+    let (message_type, xml, voice) = if let Some(fixture) = app_fixture {
+        (49, fixture.xml(sender.unwrap_or(peer)), None)
     } else if kind == "chat_history" {
         (
             49,

@@ -26,7 +26,9 @@ export const WECHAT_APP_SUBTYPE = {
   FILE: 6,
   STICKER: 8,
   CHAT_HISTORY: 19,
+  CHANNELS_CARD: 50,
   CHANNELS_VIDEO: 51,
+  GROUP_NOTE: 53,
   QUOTE_REPLY: 57,
   /** The notice a sender's client posts while it uploads a file. */
   FILE_UPLOAD_NOTICE: 74,

@@ -166,8 +166,9 @@ export function formatNativeSummary(summary: MessageSummary, fallback?: string |
       return `[Group announcement]\n${summary.text}`;
     case "group_note": {
       // The body is the note's whole text: title, example line, numbered entries and extra text.
-      const text =
-        fallback?.trim() || [summary.title?.trim(), ...summary.entries.map((entry, index) => `${index + 1}. ${entry.text}`)].filter(Boolean).join("\n");
+      const head = [summary.title?.trim(), summary.format?.trim()].filter(Boolean).join("\n");
+      const entries = summary.entries.map((entry, index) => `${index + 1}. ${entry.text}`).join("\n");
+      const text = fallback?.trim() || [head, entries, summary.extra?.trim()].filter(Boolean).join("\n\n");
       return `[Group Note]\n${text}`;
     }
     default:

@@ -59,9 +59,13 @@ impl Output {
             .and_then(group_note_entries)
         {
             super::outcome::record(value);
-            // The list and the summary's other fields replace `body`, the note's whole text.
+            // The list and the summary's other fields replace `body`, the note's whole text,
+            // unless the summary holds only the first entries of a longer note.
             let mut rest = value.clone();
-            if let Some(fields) = rest.as_object_mut() {
+            let complete = rest["summary"]["entries"]
+                .as_array()
+                .is_some_and(|entries| entries.len() < wechat_core::GROUP_NOTE_MAX_ENTRIES);
+            if let (true, Some(fields)) = (complete, rest.as_object_mut()) {
                 fields.remove("body");
             }
             if let Some(summary) = rest["summary"].as_object_mut() {

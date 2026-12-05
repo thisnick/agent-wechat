@@ -3,12 +3,35 @@
 //! `<title>`, with its `solitaire_info` ranges in UTF-16 code units, and the Channels account in
 //! `<findernamecard>`. The values are made up.
 
+/// An app message `receive_media` can deliver, by its `kind`.
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Fixture {
+    /// The first copy of a Group Note.
+    GroupNote,
+    /// The next copy of the same note, with a second entry.
+    GroupNoteJoined,
+    /// A Channels contact card.
+    ChannelsCard,
+}
+
+impl Fixture {
+    /// The message XML, as `sender` sends it.
+    pub(super) fn xml(self, sender: &str) -> String {
+        match self {
+            Self::GroupNote => group_note_xml(sender, false),
+            Self::GroupNoteJoined => group_note_xml(sender, true),
+            Self::ChannelsCard => channels_card_xml(sender),
+        }
+    }
+}
+
 /// Note ID every fixture copy shares, so a join builds on the newest copy.
 const NOTE_ID: &str = "1796400000000_4321";
 
 /// One copy of the "Weekend lunch" note that `sender` started. `joined` is the next copy, with
 /// a second entry by the same member: each entry posts the whole list again.
-pub(super) fn group_note_xml(sender: &str, joined: bool) -> String {
+fn group_note_xml(sender: &str, joined: bool) -> String {
     // "Weekend lunch" 0..13, "name - dish" 14..25, "Daniel ramen" 30..42,
     // "Daniel dumplings" 46..62.
     let mut title = String::from("Weekend lunch\nname - dish\n\n1. Daniel ramen");
@@ -32,7 +55,7 @@ pub(super) fn group_note_xml(sender: &str, joined: bool) -> String {
 }
 
 /// A Channels account card. The avatar URL names no real image, so clients show the fallback.
-pub(super) fn channels_card_xml(sender: &str) -> String {
+fn channels_card_xml(sender: &str) -> String {
     format!(
         "<msg><appmsg appid=\"\" sdkver=\"0\"><title></title><des></des><type>50</type><url></url><appattach><totallen>0</totallen></appattach><extinfo></extinfo><findernamecard><username>v2_simulator_studio@finder</username><avatar>https://wx.qlogo.cn/finderhead/ver_1/simulator/132</avatar><nickname>Studio Acoustic</nickname><auth_job>Music creator</auth_job><auth_icon>1</auth_icon></findernamecard></appmsg><fromusername>{sender}</fromusername></msg>"
     )

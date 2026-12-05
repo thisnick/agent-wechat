@@ -26,6 +26,7 @@ mod forwarded;
 mod group_handle;
 mod group_notes;
 pub use group_handle::GroupAccount;
+pub use group_notes::MAX_ENTRIES as GROUP_NOTE_MAX_ENTRIES;
 mod loop_counts;
 pub use loop_counts::{LoopGuard, LoopKind, LoopSnapshot};
 mod links;
