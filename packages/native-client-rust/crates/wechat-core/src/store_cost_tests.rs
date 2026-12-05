@@ -170,9 +170,9 @@ async fn receiving_twice_the_texts_costs_at_most_twice_the_statements() {
     // The rule: at most twice plus a constant. The constant is zero because
     // twice the smaller batch already counts its fixed per-batch work twice.
     assert!(at_ten <= 2 * at_five, "{described}");
-    // Today's numbers, so a change shows in the diff: 120 statements per
+    // Today's numbers, so a change shows in the diff: 92 statements per
     // added text.
-    assert_eq!((at_five, at_ten), (872, 1472), "{described}");
+    assert_eq!((at_five, at_ten), (663, 1123), "{described}");
 }
 
 /// Marks the account's push connection healthy, so worker passes leave
@@ -248,11 +248,11 @@ async fn an_idle_hour_of_worker_passes_opens_and_writes_nothing() {
     assert_eq!(passes.len(), 720);
     assert_passes_repeat_without_writes(&passes);
     // Finding (#960): an idle pass should run no statements at all, apart
-    // from labelled heartbeats. Today each one reads the store 172 times,
+    // from labelled heartbeats. Today each one reads the store 127 times,
     // mostly runtime notes, each read also checking the account in
     // registry.sqlite. Lower this number as those reads go away.
     let described = describe_passes(&passes[..2]);
-    assert_eq!(passes[0].statement_count(), 172, "{described}");
+    assert_eq!(passes[0].statement_count(), 127, "{described}");
 }
 
 /// Answers every polling heartbeat with a 30-second interval and nothing
@@ -304,9 +304,9 @@ async fn an_idle_hour_without_push_writes_only_for_heartbeats() {
     assert_eq!(heartbeat.write_transaction_count(), 3, "{described}");
     assert_eq!(heartbeat.empty_write_count(), 0, "{described}");
     assert_eq!(heartbeat.rollbacks.values().sum::<u64>(), 1, "{described}");
-    // Finding (#960), as for push: 382 statements per heartbeat, mostly
+    // Finding (#960), as for push: 288 statements per heartbeat, mostly
     // runtime reads.
-    assert_eq!(heartbeat.statement_count(), 382, "{described}");
+    assert_eq!(heartbeat.statement_count(), 288, "{described}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -323,10 +323,10 @@ async fn a_held_command_adds_no_store_work_to_later_worker_passes() {
     assert_eq!(passes.len(), 6);
     // The held command is left alone from the first pass on.
     assert_passes_repeat_without_writes(&passes);
-    // 107 statements, below the 172 of an idle pass with nothing held,
+    // 78 statements, below the 127 of an idle pass with nothing held,
     // because a pending batch skips publishing the profile checkpoint. Any
     // work on the held command would raise this number. (It is not zero;
     // see the idle test's finding.)
     let described = describe_passes(&passes[..2]);
-    assert_eq!(passes[0].statement_count(), 107, "{described}");
+    assert_eq!(passes[0].statement_count(), 78, "{described}");
 }
