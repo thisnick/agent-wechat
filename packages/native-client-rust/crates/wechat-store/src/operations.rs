@@ -154,12 +154,6 @@ impl Store {
         let db = self.registry()?;
         Ok(db.execute("UPDATE access_tokens SET revoked=1 WHERE id=?1", [id])? > 0)
     }
-    pub fn account(&self, id: &str) -> Result<Account> {
-        self.accounts()?
-            .into_iter()
-            .find(|a| a.id == id)
-            .context("account not found")
-    }
     pub fn create_account(&self, id: &str) -> Result<Account> {
         self.create_account_with_alias(id, None)
     }
@@ -238,10 +232,10 @@ impl Store {
             let db = guard.as_mut().context("store is closed")?;
             return f(db);
         }
-        self.account(id)?;
         // Serialize sidecar operations through the store lock as well as SQLite.
         let guard = self.registry()?;
-        // Recheck after taking the registry lock: a removal may have raced admission.
+        // Check under the registry lock, which `remove_account` holds from its
+        // pending-work check to its commit, so a removal can't race this call.
         Self::require_registered(&guard, id)?;
         let path = self.account_dir(id)?.join("agent/control.sqlite");
         let m = fs::symlink_metadata(&path)?;

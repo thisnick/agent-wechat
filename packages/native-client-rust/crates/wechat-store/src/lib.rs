@@ -443,20 +443,30 @@ impl Store {
         }
         Ok(())
     }
+    fn account_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Account> {
+        Ok(Account {
+            id: r.get(0)?,
+            storage_mode: r.get(1)?,
+            profile_path: PathBuf::from(r.get::<_, String>(2)?),
+            schema_compatibility: r.get(3)?,
+        })
+    }
     pub fn accounts(&self) -> Result<Vec<Account>> {
         let db = self.registry()?;
         let mut q = db.prepare(
             "SELECT id,storage_mode,profile_path,schema_compatibility FROM accounts WHERE removed_at IS NULL ORDER BY id",
         )?;
-        let rows = q.query_map([], |r| {
-            Ok(Account {
-                id: r.get(0)?,
-                storage_mode: r.get(1)?,
-                profile_path: PathBuf::from(r.get::<_, String>(2)?),
-                schema_compatibility: r.get(3)?,
-            })
-        })?;
+        let rows = q.query_map([], Self::account_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+    /// One active account, looked up by its ID.
+    pub fn account(&self, id: &str) -> Result<Account> {
+        use rusqlite::OptionalExtension;
+        let db = self.registry()?;
+        let sql = "SELECT id,storage_mode,profile_path,schema_compatibility FROM accounts \
+             WHERE id=?1 AND removed_at IS NULL";
+        let account = db.query_row(sql, [id], Self::account_row).optional()?;
+        account.context("account not found")
     }
     fn account_dir(&self, id: &str) -> Result<PathBuf> {
         if id.is_empty()

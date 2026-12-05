@@ -112,4 +112,25 @@ mod tests {
         assert!(a.storage_usage("one").unwrap().file_bytes > 0);
         assert_eq!(store.event_boundary("one").unwrap(), "1");
     }
+    #[test]
+    fn readers_look_up_accounts_in_their_pinned_registry() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(&tmp.path().join("data")).unwrap());
+        store.create_account("one").unwrap();
+        store.put_runtime("one", "value", b"old").unwrap();
+        let reader = store.read_snapshot("one").unwrap();
+        store.create_account("two").unwrap();
+        // Unregister it as `remove_account` would, leaving its files alone.
+        let removed = "UPDATE accounts SET removed_at=1 WHERE id='one'";
+        store.registry().unwrap().execute(removed, []).unwrap();
+        assert!(store.account("one").is_err());
+        // The reader still sees the registry as it was when it was taken.
+        assert_eq!(reader.account("one").unwrap().id, "one");
+        let missing = reader.account("two").unwrap_err();
+        assert_eq!(missing.to_string(), "account not found");
+        assert_eq!(
+            reader.runtime("one", "value").unwrap().as_deref(),
+            Some(b"old".as_slice())
+        );
+    }
 }
