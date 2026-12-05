@@ -263,7 +263,7 @@ fn queue(core: &Core, n: usize) -> String {
         },
     )
 }
-fn queue_download(
+pub(super) fn queue_download(
     core: &Core,
     n: usize,
     kind: &str,

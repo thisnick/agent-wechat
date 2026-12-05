@@ -1,11 +1,14 @@
-//! An image send releases the account while its upload and readback bytes move,
-//! and rechecks authorization after each transfer, as file and video sends do.
+//! Image, file and video sends and media downloads release the account lock
+//! while their bytes move. An image send rechecks authorization after each
+//! transfer, as file and video sends do.
+use super::super::concurrency_tests::queue_download;
 use super::super::tests::{accepted_media_state, file_plan, saved_plan};
 use super::*;
+use crate::account_lock::describe_acquisitions;
 use crate::upstream::{media::MediaTransport, Upstream, UpstreamKind};
 use std::sync::{
     atomic::{AtomicBool, AtomicUsize},
-    mpsc, Condvar, Mutex,
+    mpsc, Condvar, Mutex, OnceLock, Weak,
 };
 use wechat_protocol::media::{DownloadedMedia, PreparedUpload};
 use wechat_protocol::media_send::{MediaSendResult, SendStatus};
@@ -28,10 +31,15 @@ enum Change {
     Logout,
 }
 
-/// A CDN that keeps one image transfer open until the test releases it, and
-/// an upstream that accepts the message.
+/// A CDN that tries the account lock from inside every transfer and can keep
+/// one transfer open until the test releases it, and an upstream that accepts
+/// the message.
 struct HeldCdn {
-    hold: Hold,
+    /// The core whose account lock each transfer tries.
+    core: OnceLock<Weak<Core>>,
+    /// Who held the account lock when a transfer tried it.
+    lock_held: Mutex<Vec<String>>,
+    hold: Option<Hold>,
     started: mpsc::Sender<Hold>,
     held: AtomicBool,
     released: (Mutex<bool>, Condvar),
@@ -43,9 +51,21 @@ struct HeldCdn {
     submitted: Mutex<Vec<Vec<u8>>>,
 }
 impl HeldCdn {
-    /// Wait for the test's release if this is the first transfer it holds.
+    /// Try the account lock as another task would, and note who holds it if it
+    /// is taken. Then wait for the test's release if this is the first
+    /// transfer it holds.
+    fn transfer(&self, transfer: Hold, call: &str) -> Result<()> {
+        let core = self.core.get().and_then(Weak::upgrade).expect("core");
+        if let Some(holder) = core.account_lock_holder("one") {
+            self.lock_held
+                .lock()
+                .unwrap()
+                .push(format!("account lock taken during {call}: {holder}"));
+        }
+        self.wait(transfer)
+    }
     fn wait(&self, transfer: Hold) -> Result<()> {
-        if transfer != self.hold || self.held.swap(true, Ordering::SeqCst) {
+        if self.hold != Some(transfer) || self.held.swap(true, Ordering::SeqCst) {
             return Ok(());
         }
         self.started.send(transfer)?;
@@ -90,7 +110,7 @@ impl MediaTransport for HeldTransport {
         _: crate::upstream::media::Progress<'_>,
     ) -> Result<DownloadedMedia> {
         self.0.downloads.fetch_add(1, Ordering::SeqCst);
-        self.0.wait(Hold::Readback)?;
+        self.0.transfer(Hold::Readback, "download")?;
         Ok(DownloadedMedia {
             md5: "0".repeat(32),
             sha256: digest(&self.0.stored),
@@ -106,7 +126,9 @@ impl MediaTransport for HeldTransport {
         _: &PreparedUpload,
         _: crate::upstream::media::Progress<'_>,
     ) -> Result<UploadedMedia> {
-        bail!("unexpected upload")
+        self.0.uploads.fetch_add(1, Ordering::SeqCst);
+        self.0.transfer(Hold::Upload, "upload")?;
+        Ok(self.0.uploaded(MediaQuality::File, "file"))
     }
     fn upload_image(
         &self,
@@ -114,7 +136,7 @@ impl MediaTransport for HeldTransport {
         _: crate::upstream::media::Progress<'_>,
     ) -> Result<UploadedImage> {
         self.0.uploads.fetch_add(1, Ordering::SeqCst);
-        self.0.wait(Hold::Upload)?;
+        self.0.transfer(Hold::Upload, "upload_image")?;
         Ok(UploadedImage {
             original: Some(self.0.uploaded(MediaQuality::Original, "original")),
             standard: self.0.uploaded(MediaQuality::Standard, "standard"),
@@ -126,7 +148,13 @@ impl MediaTransport for HeldTransport {
         _: &PreparedVideoUpload,
         _: crate::upstream::media::Progress<'_>,
     ) -> Result<UploadedVideo> {
-        bail!("unexpected upload")
+        self.0.uploads.fetch_add(1, Ordering::SeqCst);
+        self.0.transfer(Hold::Upload, "upload_video")?;
+        Ok(UploadedVideo {
+            video: self.0.uploaded(MediaQuality::Video, "video"),
+            thumbnail: self.0.uploaded(MediaQuality::Thumbnail, "video-thumbnail"),
+            original: None,
+        })
     }
 }
 impl Upstream for Arc<HeldCdn> {
@@ -156,13 +184,53 @@ impl Upstream for Arc<HeldCdn> {
 }
 
 fn png(size: u32) -> Vec<u8> {
+    picture(size, image::ImageFormat::Png)
+}
+fn picture(size: u32, format: image::ImageFormat) -> Vec<u8> {
     let mut out = std::io::Cursor::new(Vec::new());
     image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(size, size, |x, y| {
         image::Rgb([(x * 7) as u8, (y * 11) as u8, ((x ^ y) * 13) as u8])
     }))
-    .write_to(&mut out, image::ImageFormat::Png)
+    .write_to(&mut out, format)
     .unwrap();
     out.into_inner()
+}
+
+/// A connected account whose CDN holds `hold` open, if given.
+fn connected(
+    hold: Option<Hold>,
+) -> (
+    tempfile::TempDir,
+    Arc<Core>,
+    Arc<HeldCdn>,
+    mpsc::Receiver<Hold>,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(wechat_store::Store::open(&dir.path().join("data")).unwrap());
+    store.create_account("one").unwrap();
+    let (started, starts) = mpsc::channel();
+    let cdn = Arc::new(HeldCdn {
+        core: OnceLock::new(),
+        lock_held: Mutex::new(vec![]),
+        hold,
+        started,
+        held: AtomicBool::new(false),
+        released: (Mutex::new(false), Condvar::new()),
+        stored: png(2),
+        uploads: AtomicUsize::new(0),
+        downloads: AtomicUsize::new(0),
+        submitted: Mutex::new(vec![]),
+    });
+    let core = Core::with_upstream(store, None, Arc::new(cdn.clone())).unwrap();
+    assert!(cdn.core.set(Arc::downgrade(&core)).is_ok());
+    core.save_state("one", &accepted_media_state()).unwrap();
+    core.store
+        .put_runtime("one", "desired", b"connected")
+        .unwrap();
+    core.store
+        .mark_validated_if_active("one", &core.ownership_generation)
+        .unwrap();
+    (dir, core, cdn, starts)
 }
 
 /// A queued image send on a connected account whose CDN holds `hold` open.
@@ -175,35 +243,44 @@ fn image_send(
     mpsc::Receiver<Hold>,
     String,
 ) {
-    let dir = tempfile::tempdir().unwrap();
-    let store = Arc::new(wechat_store::Store::open(&dir.path().join("data")).unwrap());
-    store.create_account("one").unwrap();
-    let (started, starts) = mpsc::channel();
-    let cdn = Arc::new(HeldCdn {
-        hold,
-        started,
-        held: AtomicBool::new(false),
-        released: (Mutex::new(false), Condvar::new()),
-        stored: png(2),
-        uploads: AtomicUsize::new(0),
-        downloads: AtomicUsize::new(0),
-        submitted: Mutex::new(vec![]),
-    });
-    let core = Core::with_upstream(store, None, Arc::new(cdn.clone())).unwrap();
-    core.save_state("one", &accepted_media_state()).unwrap();
-    core.store
-        .put_runtime("one", "desired", b"connected")
-        .unwrap();
-    core.store
-        .mark_validated_if_active("one", &core.ownership_generation)
-        .unwrap();
-    let source = core
-        .upload_source("one", "photo.png", "image/png", &png(64))
-        .unwrap();
+    media_send(MediaKind::Image, Some(hold))
+}
+
+/// A queued send of `kind` on a connected account whose CDN holds `hold` open,
+/// if given. A video is sent as uploaded, with its own thumbnail.
+fn media_send(
+    kind: MediaKind,
+    hold: Option<Hold>,
+) -> (
+    tempfile::TempDir,
+    Arc<Core>,
+    Arc<HeldCdn>,
+    mpsc::Receiver<Hold>,
+    String,
+) {
+    let (dir, core, cdn, starts) = connected(hold);
+    let (name, mime, bytes) = match kind {
+        MediaKind::Image => ("photo.png", "image/png", png(64)),
+        MediaKind::Video => (
+            "clip.mp4",
+            "video/mp4",
+            b"\0\0\0\x18ftypisomsynthetic".to_vec(),
+        ),
+        _ => ("notes.txt", "text/plain", b"synthetic file".to_vec()),
+    };
+    let source = core.upload_source("one", name, mime, &bytes).unwrap();
     let mut plan = file_plan();
-    plan.request.kind = MediaKind::Image;
+    plan.request.kind = kind;
     plan.request.source_id = source.id;
-    let id = "image-send".to_string();
+    if kind == MediaKind::Video {
+        let thumbnail = picture(32, image::ImageFormat::Jpeg);
+        let thumbnail = core
+            .upload_source("one", "thumb.jpg", "image/jpeg", &thumbnail)
+            .unwrap();
+        plan.request.thumbnail_source_id = Some(thumbnail.id);
+        plan.request.play_seconds = Some(1);
+    }
+    let id = "media-send".to_string();
     let payload = core
         .vault
         .seal(
@@ -359,4 +436,54 @@ async fn authorization_change_during_an_image_readback_ends_the_job() {
         // No later variant is read back.
         assert_eq!(cdn.downloads.load(Ordering::SeqCst), 1, "{change:?}");
     }
+}
+
+/// No transfer found the account lock taken when it tried it.
+fn assert_lock_free(core: &Core, cdn: &HeldCdn, what: &str) {
+    let held = cdn.lock_held.lock().unwrap();
+    assert!(
+        held.is_empty(),
+        "{what}: {}; acquisitions by caller: {}",
+        held.join("; "),
+        describe_acquisitions(&core.account_lock_acquisitions())
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sends_leave_the_account_lock_free_while_their_bytes_move() {
+    // Uploads, then readbacks: a file reads its upload back, an image its three
+    // variants and a video its video and thumbnail.
+    for (kind, downloads) in [
+        (MediaKind::Image, 3),
+        (MediaKind::File, 1),
+        (MediaKind::Video, 2),
+    ] {
+        let (_dir, core, cdn, _starts, id) = media_send(kind, None);
+        core.clone().run_media_worker("one", &id).await.unwrap();
+        let row = core.store.media_job("one", &id).unwrap();
+        assert_eq!(row.state, "accepted", "{kind:?}: {:?}", row.error_code);
+        assert_eq!(cdn.uploads.load(Ordering::SeqCst), 1, "{kind:?}");
+        assert_eq!(cdn.downloads.load(Ordering::SeqCst), downloads, "{kind:?}");
+        assert_lock_free(&core, &cdn, &format!("{kind:?} send"));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn downloads_leave_the_account_lock_free_while_their_bytes_move() {
+    let (_dir, core, cdn, _starts) = connected(None);
+    let descriptor = MediaDescriptor {
+        file_id: "image-0".into(),
+        aes_key: vec![1; 16],
+        quality: MediaQuality::Standard,
+        expected_bytes: None,
+        expected_md5: None,
+        strict_size: false,
+        expires_at: None,
+    };
+    let id = queue_download(&core, 0, "image", "standard", descriptor);
+    core.clone().run_media_worker("one", &id).await.unwrap();
+    let row = core.store.media_job("one", &id).unwrap();
+    assert_eq!(row.state, "available", "{:?}", row.error_code);
+    assert_eq!(cdn.downloads.load(Ordering::SeqCst), 1);
+    assert_lock_free(&core, &cdn, "image download");
 }

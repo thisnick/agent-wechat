@@ -96,3 +96,66 @@ impl Core {
     }
 }
 
+#[cfg(test)]
+impl Core {
+    /// Every account lock acquisition so far, by caller.
+    pub(crate) fn account_lock_acquisitions(&self) -> BTreeMap<Caller, u64> {
+        self.account_lock_counts.acquisitions.snapshot()
+    }
+
+    /// The account lock acquisitions made since `before`, by caller.
+    pub(crate) fn account_lock_acquisitions_since(
+        &self,
+        before: &BTreeMap<Caller, u64>,
+    ) -> BTreeMap<Caller, u64> {
+        let mut since = self.account_lock_acquisitions();
+        since.retain(|caller, count| {
+            *count -= before.get(caller).copied().unwrap_or_default();
+            *count > 0
+        });
+        since
+    }
+
+    /// Try the account's writer lock as another task would, without touching
+    /// the store. `None` when it was free; otherwise which caller holds it
+    /// and how often that caller has taken it.
+    pub(crate) fn account_lock_holder(&self, account: &str) -> Option<String> {
+        // A lock that was never created has never been taken.
+        let mutex = self
+            .gates
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(account)
+            .cloned()?;
+        if mutex.try_lock().is_ok() {
+            return None;
+        }
+        let holder = self
+            .account_lock_counts
+            .last
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(account)
+            .copied();
+        Some(match holder {
+            Some(holder) => format!(
+                "held by {holder}, which has taken it {} time(s)",
+                self.account_lock_acquisitions()
+                    .get(holder)
+                    .copied()
+                    .unwrap_or_default()
+            ),
+            None => "held without a counted acquisition".to_owned(),
+        })
+    }
+}
+
+/// `file:line:column ×count` for each caller, for a test's failure message.
+#[cfg(test)]
+pub(crate) fn describe_acquisitions(counts: &BTreeMap<Caller, u64>) -> String {
+    counts
+        .iter()
+        .map(|(caller, count)| format!("{caller} ×{count}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}

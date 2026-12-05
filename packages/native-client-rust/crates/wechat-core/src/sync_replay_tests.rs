@@ -1,5 +1,6 @@
 use super::encrypted_roundtrip::{add, state};
 use super::*;
+use crate::account_lock::describe_acquisitions;
 use crate::account_network::AccountNetworkPermit;
 use std::sync::mpsc;
 use tokio::{sync::oneshot, time::timeout};
@@ -912,4 +913,76 @@ fn each_replay_reports_the_batch_it_left_held() {
     let events = core.store.events("one", 0, 100).unwrap();
     let blocked = events.iter().filter(|e| e.kind == "projection.blocked");
     assert_eq!(blocked.count(), 1);
+}
+
+/// A backlog is applied in chunks, and each chunk takes the account lock
+/// again, so reads and other work can run in between (#537).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sync_backlog_takes_the_account_lock_again_for_each_chunk() {
+    let (_directory, core) = fixture();
+    let chunks = 3;
+    let before = core.account_lock_acquisitions();
+    let commands = text_commands(100, chunks * SYNC_REPLAY_CHUNK_SIZE);
+    let result = replay(core.clone(), batch(1, commands), |_| Ok(()))
+        .await
+        .unwrap();
+    assert_eq!(
+        result["projection"]["projectedCommands"],
+        chunks * SYNC_REPLAY_CHUNK_SIZE
+    );
+    let taken = core.account_lock_acquisitions_since(&before);
+    let total: u64 = taken.values().sum();
+    assert!(
+        total >= chunks as u64,
+        "{chunks} chunks took the account lock {total} time(s): {}",
+        describe_acquisitions(&taken)
+    );
+}
+
+/// The reads made independent in #537 take the account lock once each, only
+/// to start their snapshot, and run their query without it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn committed_reads_take_the_account_lock_once_and_query_without_it() {
+    let (_directory, core) = fixture();
+    let text = add(1, "peer", "synthetic_self", b"Committed text", 77, 77);
+    core.commit_sync_batch("one", batch(1, vec![text]), "fixture", "fixture")
+        .unwrap();
+    let id = core.messages("one", "peer", None, None).unwrap()["items"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let before = core.account_lock_acquisitions();
+    // One read at a time: another read's snapshot would hold the lock briefly.
+    let probe = core.clone();
+    let (message, timing) = core
+        .read_timed("one", move |view| {
+            if let Some(holder) = probe.account_lock_holder("one") {
+                bail!("the message query ran with the account lock {holder}");
+            }
+            view.message("one", &id)
+        })
+        .await
+        .unwrap();
+    assert_eq!(message["body"], "Committed text");
+    assert!(timing.parallel);
+    let probe = core.clone();
+    let (_, timing) = core
+        .read_timed("one", move |view| {
+            if let Some(holder) = probe.account_lock_holder("one") {
+                bail!("the contacts query ran with the account lock {holder}");
+            }
+            view.contacts("one", &Default::default())
+        })
+        .await
+        .unwrap();
+    assert!(timing.parallel);
+    let taken = core.account_lock_acquisitions_since(&before);
+    let described = describe_acquisitions(&taken);
+    assert_eq!(taken.values().sum::<u64>(), 2, "{described}");
+    assert!(
+        taken
+            .keys()
+            .all(|caller| caller.file().ends_with("read_view.rs")),
+        "{described}"
+    );
 }
