@@ -625,7 +625,7 @@ wx messages recall --idempotency-key | takes <IDEMPOTENCY_KEY> | Reuse this key 
 wx messages recall --server-id | required, takes <SERVER_ID> | Exact server ID of the message, from wx messages list --json (serverId)
 wx messages recall --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
 wx messages recall <ID> | position 1, required | Message ID from wx messages list --json (the id field)
-wx messages send | - | Send text, a URL share, a contact card, an image, a file, a video, a voice note or a Group Note entry
+wx messages send | - | Send text, a URL share, a contact card, an image, a file, a video, a voice note, a Group Note entry or a pat
 wx messages send --contact-card | takes <CONTACT_ID> | Send a contact card for a contact ID, Official Account ID, or "self"
 wx messages send --description | takes <DESCRIPTION> | Description shown on the shared link card
 wx messages send --detach | switch | Return as soon as the work is queued instead of waiting for it
@@ -639,6 +639,8 @@ wx messages send --image | takes <IMAGE> | Send this image file
 wx messages send --image-quality | takes <IMAGE_QUALITY>, values standard|original | Send a compressed image (default), or include its full-resolution original
 wx messages send --mention | takes <MENTION>, repeatable | Mention a group member by account ID; repeat for multiple members
 wx messages send --mention-all | switch | Mention all group members (WeChat enforces the account's permissions)
+wx messages send --pat | takes <USER_ID> | Pat this member of the chat
+wx messages send --pat-message | takes <MESSAGE_ID> | Message whose sender you pat; defaults to their latest message
 wx messages send --quote-message-id | takes <QUOTE_MESSAGE_ID> | Quote a stored message in this chat; also supply its exact server ID
 wx messages send --quote-server-id | takes <QUOTE_SERVER_ID> | Exact server ID of the quoted message; use it with --quote-message-id
 wx messages send --share | takes <SHARE> | Send this URL as a shared link card; --title is required
