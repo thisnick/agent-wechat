@@ -915,30 +915,6 @@ fn each_replay_reports_the_batch_it_left_held() {
     assert_eq!(blocked.count(), 1);
 }
 
-/// A backlog is applied in chunks, and each chunk takes the account lock
-/// again, so reads and other work can run in between (#537).
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_sync_backlog_takes_the_account_lock_again_for_each_chunk() {
-    let (_directory, core) = fixture();
-    let chunks = 3;
-    let before = core.account_lock_acquisitions();
-    let commands = text_commands(100, chunks * SYNC_REPLAY_CHUNK_SIZE);
-    let result = replay(core.clone(), batch(1, commands), |_| Ok(()))
-        .await
-        .unwrap();
-    assert_eq!(
-        result["projection"]["projectedCommands"],
-        chunks * SYNC_REPLAY_CHUNK_SIZE
-    );
-    let taken = core.account_lock_acquisitions_since(&before);
-    let total: u64 = taken.values().sum();
-    assert!(
-        total >= chunks as u64,
-        "{chunks} chunks took the account lock {total} time(s): {}",
-        describe_acquisitions(&taken)
-    );
-}
-
 /// The reads made independent in #537 take the account lock once each, only
 /// to start their snapshot, and run their query without it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -986,3 +962,6 @@ async fn committed_reads_take_the_account_lock_once_and_query_without_it() {
         "{described}"
     );
 }
+
+#[path = "sync_lock_tests.rs"]
+mod lock_tests;
