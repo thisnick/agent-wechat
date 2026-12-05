@@ -332,8 +332,8 @@ pub enum MessageSummary {
         #[ts(optional)]
         title: Option<String>,
     },
-    /// Upload notice the sender's client posts while it uploads a file (type 49, subtype 74). The
-    /// file that follows replaces it: the same message ID becomes the file.
+    /// Upload notice the sender's client posts while it uploads a file (type 49, subtype 74, or
+    /// its variant 131). The file that follows replaces it: the same message ID becomes the file.
     FileUpload {
         /// Supplied filename when present.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -757,7 +757,10 @@ pub(crate) fn parse_app_notice_summary(
         17 => crate::links::text(app, "title", 16384)
             .map(|title| MessageSummary::LocationSharing { title: Some(title) }),
         // A retained notice does not establish the current transfer state.
-        crate::app_subtypes::FILE_UPLOAD_NOTICE => crate::upload_notices::notice_summary(app),
+        crate::app_subtypes::FILE_UPLOAD_NOTICE
+        | crate::app_subtypes::FILE_UPLOAD_NOTICE_VARIANT => {
+            crate::upload_notices::notice_summary(app)
+        }
         // The companion announcement field contains editor HTML. Read only
         // the plain-text field rather than exposing that document as markup.
         87 => crate::links::text(app, "textannouncement", 16384)
@@ -888,6 +891,11 @@ mod tests {
                 "<msg><appmsg><type>74</type><title>report.pdf</title></appmsg></msg>",
                 "file_upload",
                 "[File uploading] report.pdf",
+            ),
+            (
+                "<msg><appmsg><type>131</type><title>slides.key</title><appattach><totallen>4096</totallen></appattach></appmsg></msg>",
+                "file_upload",
+                "[File uploading] slides.key",
             ),
             (
                 "<msg><appmsg><type>87</type><textannouncement>Meeting at 3pm</textannouncement></appmsg></msg>",

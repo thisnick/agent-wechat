@@ -3477,7 +3477,7 @@
             "type": "object"
           },
           {
-            "description": "Upload notice the sender's client posts while it uploads a file (type 49, subtype 74). The\nfile that follows replaces it: the same message ID becomes the file.",
+            "description": "Upload notice the sender's client posts while it uploads a file (type 49, subtype 74, or\nits variant 131). The file that follows replaces it: the same message ID becomes the file.",
             "properties": {
               "filename": {
                 "description": "Supplied filename when present.",
