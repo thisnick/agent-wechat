@@ -72,7 +72,7 @@ impl Core {
     /// stop the account: they are logged and retried on the next start.
     fn convert_created_profile_to_wal(&self, account: &str) {
         let result = (|| -> Result<Value> {
-            let Ok(gate) = self.gate(account)?.try_lock_owned() else {
+            let Some(gate) = self.gate(account)?.try_lock() else {
                 bail!(codes::ACCOUNT_BUSY);
             };
             let (location, keys) = self.profile_location_keys(account)?;

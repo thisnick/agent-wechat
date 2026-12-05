@@ -201,6 +201,7 @@ pub struct CoreShared {
     pub(crate) startup_profiles_recovered: AtomicBool,
     pub(crate) media_storage_maintained: AtomicBool,
     pub(crate) gates: Mutex<BTreeMap<String, Arc<AsyncMutex<()>>>>,
+    pub(crate) account_lock_counts: Arc<crate::account_lock::AccountLockCounts>,
     text_send_gates: Mutex<BTreeMap<String, Arc<AsyncMutex<()>>>>,
     operation_gates: Mutex<OperationGates>,
     pub(crate) media_gates: Mutex<BTreeMap<String, Arc<AsyncMutex<()>>>>,
@@ -451,6 +452,7 @@ impl Core {
                 media_storage_maintained: AtomicBool::new(false),
                 ownership_generation: uuid::Uuid::new_v4().to_string(),
                 gates: Mutex::new(BTreeMap::new()),
+                account_lock_counts: Default::default(),
                 media_gates: Mutex::new(BTreeMap::new()),
                 text_send_gates: Mutex::new(BTreeMap::new()),
                 operation_gates: Mutex::new(BTreeMap::new()),
@@ -520,7 +522,7 @@ impl Core {
         let gate = self.gate(account)?;
         let _guard = gate
             .try_lock()
-            .map_err(|_| anyhow::anyhow!(codes::OPERATION_IN_PROGRESS))?;
+            .ok_or_else(|| anyhow::anyhow!(codes::OPERATION_IN_PROGRESS))?;
         let text_send_gate = self.text_send_gate(account)?;
         let _text_send = text_send_gate
             .try_lock()
@@ -604,17 +606,6 @@ impl Core {
             .map_err(|_| anyhow::anyhow!("profile ownership unavailable"))?
             .contains_key(account))
     }
-    fn gate(&self, account: &str) -> Result<Arc<AsyncMutex<()>>> {
-        self.store.account(account)?;
-        let mut gates = self
-            .gates
-            .lock()
-            .map_err(|_| anyhow::anyhow!("account manager unavailable"))?;
-        Ok(gates
-            .entry(account.into())
-            .or_insert_with(|| Arc::new(AsyncMutex::new(())))
-            .clone())
-    }
     fn text_send_gate(&self, account: &str) -> Result<Arc<AsyncMutex<()>>> {
         self.store.account(account)?;
         Ok(self
@@ -639,9 +630,6 @@ impl Core {
             .or_insert_with(|| Arc::new(AsyncMutex::new(())))
             .clone();
         Ok(gate.lock_owned().await)
-    }
-    pub async fn lock_account(&self, account: &str) -> Result<tokio::sync::OwnedMutexGuard<()>> {
-        Ok(self.gate(account)?.lock_owned().await)
     }
     /// Take this before the account lock and keep it across yields so only one
     /// task can advance the receive cursor and replay its commands.
@@ -988,7 +976,7 @@ impl Core {
             }
         }
         let gate = self.gate(account)?;
-        if gate.try_lock().is_err() {
+        if gate.try_lock().is_none() {
             bail!(codes::OPERATION_IN_PROGRESS);
         }
         let active_key = format!("login-active:{account}");
