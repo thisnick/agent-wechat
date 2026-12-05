@@ -55,6 +55,7 @@ enum wechat_protocol::AccountLifecycle | enum | MISSING DOC
 enum wechat_protocol::GroupMutation | enum | MISSING DOC
 enum wechat_protocol::LoginStatus | enum | MISSING DOC
 enum wechat_protocol::Service | #[non_exhaustive] enum | The response boundary that reported a non-zero service code.
+enum wechat_protocol::calls::audio_packet::LiveMediaError | #[non_exhaustive] enum | Why a `Live96` call failed, for the causes that callers handle differently.
 enum wechat_protocol::calls::audio_packet::TransmitScope | enum | The owner must establish a fresh media generation before authorizing sends. The legacy relay scope trades cross-direction audio nonce uniqueness for interoperability with peers that share media key material. It also permits authenticated receive nonce reuse, with bounded ciphertext replay filtering.
 enum wechat_protocol::calls::host_policy::CallHostPolicy | enum | MISSING DOC
 enum wechat_protocol::calls::host_policy::CallHostRoute | enum | Fixed host CGI/path pairs for the selected call service. Cloud operation IDs remain inside the transfer envelope, never substituted for a host CGI.
@@ -1279,6 +1280,7 @@ fn wechat_protocol::calls::audio_packet::Live96::seal_video | fn(&mut self, curr
 fn wechat_protocol::calls::audio_packet::Live96::seal_video_nack | fn(&mut self, current: wechat_protocol::calls::audio_packet::MediaEpoch, now_ms: u64, stream_id: u8, payload: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | Seal one peer-to-peer `0x06` video ARQ/NACK packet on `packed_kind = 0x60 | stream_id`. Uses the active session envelope (`Live96` with `ext_byte = 0`, or `Live98` with `ext_byte = 2` when `prefer_live98_tx` is enabled) and advances the shared video sequence counter to preserve nonce uniqueness.
 fn wechat_protocol::calls::audio_packet::Live96::seal_video_rtcp | fn(&mut self, current: wechat_protocol::calls::audio_packet::MediaEpoch, now_ms: u64, stream_id: u8, payload: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | Seal one peer-to-peer video RTCP packet (`0x66` `IRequest`). Wire byte 14 carries `0x60 | stream_id`, while the AEAD nonce uses `kind & 0x2f` and shares the video sequence counter (`GetSeqIndex` slot 12).
 fn wechat_protocol::calls::audio_packet::Live96::set_prefer_live98_tx | fn(&mut self, enabled: bool) | Opt into `Live98` (`0x98`, 21-byte header, 32-bit sequence) for outbound media packets.
+fn wechat_protocol::calls::audio_packet::LiveMediaError::closes_channel | const fn(self) -> bool | True when the channel closed itself before returning this error, so every later call on it fails with [`LiveMediaError::GenerationClosed`].
 fn wechat_protocol::calls::audio_packet::OpenedPayload::extension_byte | fn(&self) -> u8 | Header extension/data flag byte (`packet[17]` on `Live96`, `packet[19]` on `Live98`).
 fn wechat_protocol::calls::audio_packet::OpenedPayload::magic | fn(&self) -> u8 | Wire envelope magic (`0x96` for `Live96`, `0x98` for `Live98`).
 fn wechat_protocol::calls::audio_packet::OpenedPayload::payload | fn(&self) -> &[u8] | MISSING DOC
@@ -1787,6 +1789,7 @@ impl core::clone::Clone for wechat_protocol::TextSendResult | impl | -
 impl core::clone::Clone for wechat_protocol::VoiceChunk | impl | -
 impl core::clone::Clone for wechat_protocol::calls::app_session::AppAuthority | impl | -
 impl core::clone::Clone for wechat_protocol::calls::app_session::AppSession | impl | -
+impl core::clone::Clone for wechat_protocol::calls::audio_packet::LiveMediaError | impl | -
 impl core::clone::Clone for wechat_protocol::calls::audio_packet::MediaContext | impl | -
 impl core::clone::Clone for wechat_protocol::calls::audio_packet::MediaEpoch | impl | -
 impl core::clone::Clone for wechat_protocol::calls::host_policy::CallHostPolicy | impl | -
@@ -1927,6 +1930,7 @@ impl core::cmp::Eq for wechat_protocol::SessionReadReply | impl | -
 impl core::cmp::Eq for wechat_protocol::StickerId | impl | -
 impl core::cmp::Eq for wechat_protocol::StickerPackId | impl | -
 impl core::cmp::Eq for wechat_protocol::calls::app_session::AppAuthority | impl | -
+impl core::cmp::Eq for wechat_protocol::calls::audio_packet::LiveMediaError | impl | -
 impl core::cmp::Eq for wechat_protocol::calls::audio_packet::MediaContext | impl | -
 impl core::cmp::Eq for wechat_protocol::calls::audio_packet::MediaEpoch | impl | -
 impl core::cmp::Eq for wechat_protocol::calls::host_policy::CallHostPolicy | impl | -
@@ -2016,6 +2020,7 @@ impl core::cmp::PartialEq for wechat_protocol::SessionReadReply | impl | -
 impl core::cmp::PartialEq for wechat_protocol::StickerId | impl | -
 impl core::cmp::PartialEq for wechat_protocol::StickerPackId | impl | -
 impl core::cmp::PartialEq for wechat_protocol::calls::app_session::AppAuthority | impl | -
+impl core::cmp::PartialEq for wechat_protocol::calls::audio_packet::LiveMediaError | impl | -
 impl core::cmp::PartialEq for wechat_protocol::calls::audio_packet::MediaContext | impl | -
 impl core::cmp::PartialEq for wechat_protocol::calls::audio_packet::MediaEpoch | impl | -
 impl core::cmp::PartialEq for wechat_protocol::calls::host_policy::CallHostPolicy | impl | -
@@ -2114,6 +2119,7 @@ impl core::error::Error for wechat_protocol::AccountPersistenceFailed | impl | -
 impl core::error::Error for wechat_protocol::NativeRequestNotSubmitted | impl | -
 impl core::error::Error for wechat_protocol::OpenImServiceError | impl | -
 impl core::error::Error for wechat_protocol::ServiceRejected | impl | -
+impl core::error::Error for wechat_protocol::calls::audio_packet::LiveMediaError | impl | -
 impl core::error::Error for wechat_protocol::calls::host_transport::CallHostRpcError | impl | -
 impl core::error::Error for wechat_protocol::calls::host_transport::CallLiveSyncInterrupted | impl | -
 impl core::error::Error for wechat_protocol::media::ChannelsDownloadFailure | impl | -
@@ -2158,6 +2164,7 @@ impl core::fmt::Debug for wechat_protocol::StickerPackId | impl | -
 impl core::fmt::Debug for wechat_protocol::TextSendOptions | impl | -
 impl core::fmt::Debug for wechat_protocol::TextSendResult | impl | -
 impl core::fmt::Debug for wechat_protocol::calls::app_session::AppAuthority | impl | -
+impl core::fmt::Debug for wechat_protocol::calls::audio_packet::LiveMediaError | impl | -
 impl core::fmt::Debug for wechat_protocol::calls::audio_packet::MediaContext | impl | -
 impl core::fmt::Debug for wechat_protocol::calls::audio_packet::MediaEpoch | impl | -
 impl core::fmt::Debug for wechat_protocol::calls::host_policy::CallHostPolicy | impl | -
@@ -2249,6 +2256,7 @@ impl core::fmt::Display for wechat_protocol::OpenImServiceError | impl | -
 impl core::fmt::Display for wechat_protocol::ServiceRejected | impl | -
 impl core::fmt::Display for wechat_protocol::StickerId | impl | -
 impl core::fmt::Display for wechat_protocol::StickerPackId | impl | -
+impl core::fmt::Display for wechat_protocol::calls::audio_packet::LiveMediaError | impl | -
 impl core::fmt::Display for wechat_protocol::calls::host_transport::CallHostRpcError | impl | -
 impl core::fmt::Display for wechat_protocol::calls::host_transport::CallLiveSyncInterrupted | impl | -
 impl core::fmt::Display for wechat_protocol::media::ChannelsDownloadFailure | impl | -
@@ -2269,6 +2277,7 @@ impl core::marker::Copy for wechat_protocol::OpenImServiceError | impl | -
 impl core::marker::Copy for wechat_protocol::Service | impl | -
 impl core::marker::Copy for wechat_protocol::ServiceRejected | impl | -
 impl core::marker::Copy for wechat_protocol::calls::app_session::AppAuthority | impl | -
+impl core::marker::Copy for wechat_protocol::calls::audio_packet::LiveMediaError | impl | -
 impl core::marker::Copy for wechat_protocol::calls::audio_packet::MediaContext | impl | -
 impl core::marker::Copy for wechat_protocol::calls::audio_packet::MediaEpoch | impl | -
 impl core::marker::Copy for wechat_protocol::calls::host_policy::CallHostPolicy | impl | -
@@ -2333,6 +2342,7 @@ impl core::marker::StructuralPartialEq for wechat_protocol::SessionReadReply | i
 impl core::marker::StructuralPartialEq for wechat_protocol::StickerId | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::StickerPackId | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::calls::app_session::AppAuthority | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::calls::audio_packet::LiveMediaError | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::calls::audio_packet::MediaContext | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::calls::audio_packet::MediaEpoch | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::calls::host_policy::CallHostPolicy | impl | -
@@ -2913,6 +2923,13 @@ variant wechat_protocol::Service::Room | - | Group member roster.
 variant wechat_protocol::Service::SavedDeviceLogin | - | Confirmation push for a saved device.
 variant wechat_protocol::Service::Sync | - | Message sync.
 variant wechat_protocol::Service::Voice | - | Voice chunk download.
+variant wechat_protocol::calls::audio_packet::LiveMediaError::AuthenticationFailed | - | The packet's authentication tag did not verify with this channel's key.
+variant wechat_protocol::calls::audio_packet::LiveMediaError::CrossDirectionNonceReuse | - | A nonce was used by both directions, received after this channel sealed with it or sealed after the peer used it, and the transmit scope does not allow that overlap for the packet kind. The channel is now closed.
+variant wechat_protocol::calls::audio_packet::LiveMediaError::GenerationClosed | - | The channel was already closed, or the caller's `MediaEpoch` differs from the one the channel was created with. The channel is now closed.
+variant wechat_protocol::calls::audio_packet::LiveMediaError::NonceConflict | - | A receiver that does not tolerate nonce reuse authenticated a packet whose nonce it had already accepted with different ciphertext. The channel is now closed.
+variant wechat_protocol::calls::audio_packet::LiveMediaError::ProtectedMemberMismatch | - | The decrypted sender member is not this channel's peer, or the decrypted body is shorter than 3 or longer than 1484 bytes.
+variant wechat_protocol::calls::audio_packet::LiveMediaError::RoomOrMemberMismatch | - | The clear header names a different room or sender member than this channel's.
+variant wechat_protocol::calls::audio_packet::LiveMediaError::UnsupportedFamilyOrExtension | - | The packet kind and extension byte are not a combination `Live96` opens.
 variant wechat_protocol::calls::audio_packet::TransmitScope::IsolatedCompatibilityTest | { public fields } | MISSING DOC
 variant wechat_protocol::calls::audio_packet::TransmitScope::LegacyRelayAudio | { public fields } | MISSING DOC
 variant wechat_protocol::calls::audio_packet::TransmitScope::VerifiedGeneration | { public fields } | MISSING DOC
