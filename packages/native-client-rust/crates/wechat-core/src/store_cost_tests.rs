@@ -62,7 +62,7 @@ async fn receiving_one_text_costs_a_fixed_number_of_writes_and_no_opens() {
     core.commit_sync_batch("one", batch(2, vec![text]), "fixture", "fixture")
         .unwrap();
     let work = core.store.counts().since(&before);
-    assert_cost(&work, 0, 10);
+    assert_cost(&work, 0, 7);
 }
 
 /// Accepts every plain text send and says when it did.
@@ -170,9 +170,13 @@ async fn receiving_twice_the_texts_costs_at_most_twice_the_statements() {
     // The rule: at most twice plus a constant. The constant is zero because
     // twice the smaller batch already counts its fixed per-batch work twice.
     assert!(at_ten <= 2 * at_five, "{described}");
-    // Today's numbers, so a change shows in the diff: 62 statements per
+    // Today's numbers, so a change shows in the diff: 61 statements per
     // added text.
-    assert_eq!((at_five, at_ten), (471, 781), "{described}");
+    assert_eq!((at_five, at_ten), (463, 768), "{described}");
+    // And two write transactions per added text: the profile write's
+    // started marker, and the event with its receipt.
+    let writes = (five.write_transaction_count(), ten.write_transaction_count());
+    assert_eq!(writes, (15, 25), "{described}");
 }
 
 /// Marks the account's push connection healthy, so worker passes leave
