@@ -250,6 +250,20 @@
     "version": "Version {{currentVersion}}",
     "versionReady": "Version {{version}} is ready"
   },
+  "groupNote": {
+    "addEntry": "Add entry",
+    "extra": "Additional text (optional)",
+    "format": "Example (optional)",
+    "formatPlaceholder": "name - note",
+    "join": "Join",
+    "joinTitle": "Join Group Note",
+    "sendFailed": "The Group Note couldn’t be sent.",
+    "sending": "Sending…",
+    "start": "Start",
+    "startTitle": "Group Note",
+    "title": "Title",
+    "yourEntry": "Your entry"
+  },
   "groupSettings": {
     "accepted": "Accepted",
     "add": "Add",

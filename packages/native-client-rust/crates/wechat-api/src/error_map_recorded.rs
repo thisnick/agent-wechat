@@ -271,6 +271,8 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         500,
         "operation_failed",
     ),
+    (codes::GROUP_NOTE_SEND_PENDING, 409, "group_note_send_pending"),
+    (codes::GROUP_NOTE_UNAVAILABLE, 404, "group_note_unavailable"),
     (
         codes::GROUP_OPERATION_IDENTITY_CONFLICT,
         500,
@@ -368,6 +370,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     ),
     (codes::INVALID_GROUP_IDENTITY, 400, "invalid_group_identity"),
     (codes::INVALID_GROUP_METADATA, 400, "invalid_request"),
+    (
+        codes::INVALID_GROUP_NOTE_REQUEST,
+        400,
+        "invalid_group_note_request",
+    ),
     (codes::INVALID_GROUP_OPERATION, 400, "invalid_request"),
     (codes::INVALID_GROUP_SENDER_ENVELOPE, 400, "invalid_request"),
     (codes::INVALID_GROUP_SOURCE_RECEIPT, 400, "invalid_request"),

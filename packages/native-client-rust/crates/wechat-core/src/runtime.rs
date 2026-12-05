@@ -294,7 +294,7 @@ impl Default for LoginRequest {
         }
     }
 }
-#[derive(Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 struct SendPayload {
     thread_id: String,
     text: String,
@@ -309,6 +309,8 @@ struct SendPayload {
     mentions: Option<crate::mention_send::ResolvedMentions>,
     #[serde(default)]
     contact_card: Option<crate::contact_cards::ResolvedContactCardSend>,
+    #[serde(default)]
+    group_note: Option<crate::group_note_send::ResolvedGroupNoteSend>,
 }
 #[derive(Default)]
 struct SendOptions {
@@ -316,7 +318,10 @@ struct SendOptions {
     quote: Option<crate::QuoteSendReference>,
     mentions: Option<crate::TextMentions>,
     contact_card: Option<crate::contact_cards::ResolvedContactCardSend>,
+    group_note: Option<crate::group_note_send::ResolvedGroupNoteSend>,
 }
+#[path = "group_note_intent.rs"]
+mod group_note_intent;
 #[path = "recall_send_author.rs"]
 mod recall_send_author;
 struct SendReceipt {
@@ -1520,6 +1525,7 @@ impl Core {
                 || old.share.is_some()
                 || old.quote.is_some()
                 || old.mentions.is_some()
+                || old.group_note.is_some()
                 || old.contact_card.as_ref().map(|c| &c.request) != Some(&request)
             {
                 bail!(codes::IDEMPOTENCY_CONFLICT);
@@ -1690,16 +1696,19 @@ impl Core {
             quote,
             mentions,
             contact_card,
+            group_note,
         } = options;
+        let sealed_reference =
+            quote.is_some() || mentions.is_some() || contact_card.is_some() || group_note.is_some();
         let gate = self.gate(account)?;
-        let _guard = if quote.is_some() || mentions.is_some() || contact_card.is_some() {
+        let _guard = if sealed_reference {
             Some(gate.lock().await)
         } else {
             None
         };
         // A replay uses the sealed reference even if the profile row was later
         // removed or changed. It must never create a second submission.
-        if quote.is_some() || mentions.is_some() || contact_card.is_some() {
+        if sealed_reference {
             if let Ok(prior) = self.store.send_by_key(account, key) {
                 let sealed = self.store.send_payload(account, &prior.id)?;
                 let old: SendPayload = serde_json::from_slice(&self.vault.open_record(
@@ -1714,6 +1723,8 @@ impl Core {
                     || old.mentions.as_ref().map(|m| &m.request) != mentions.as_ref()
                     || old.contact_card.as_ref().map(|c| &c.request)
                         != contact_card.as_ref().map(|c| &c.request)
+                    || old.group_note.as_ref().map(|n| &n.request)
+                        != group_note.as_ref().map(|n| &n.request)
                 {
                     bail!(codes::IDEMPOTENCY_CONFLICT);
                 }
@@ -1727,7 +1738,7 @@ impl Core {
         if self.account_status(account)?["authenticated"] != true {
             bail!(codes::AUTH_REQUIRED);
         }
-        if (share.is_none() && contact_card.is_none() && text.is_empty())
+        if (share.is_none() && contact_card.is_none() && group_note.is_none() && text.is_empty())
             || text.len() > 64 * 1024
             || destination.is_empty()
             || destination.len() > 256
@@ -1766,13 +1777,15 @@ impl Core {
                 .transpose()?,
             mentions: resolved_mentions,
             contact_card,
+            group_note,
         };
         let hash = format!(
             "{:x}",
-            Sha256::digest(match (&payload.share, &payload.contact_card) {
-                (Some(share), _) => serde_json::to_vec(share)?,
-                (_, Some(card)) => serde_json::to_vec(&card.request)?,
-                (None, None) => match &quote {
+            Sha256::digest(match (&payload.share, &payload.contact_card, &payload.group_note) {
+                (Some(share), _, _) => serde_json::to_vec(share)?,
+                (_, Some(card), _) => serde_json::to_vec(&card.request)?,
+                (_, _, Some(note)) => serde_json::to_vec(&note.request)?,
+                (None, None, None) => match &quote {
                     Some(reference) => {
                         let mut input =
                             json!({"threadId":destination,"text":text,"quote":reference});
@@ -1902,6 +1915,7 @@ impl Core {
                 && payload.share.is_none()
                 && payload.mentions.is_none()
                 && payload.contact_card.is_none()
+                && payload.group_note.is_none()
                 && native.kind() == crate::upstream::UpstreamKind::Native;
             let plain_authority = if plain_text {
                 Some((
@@ -1923,7 +1937,13 @@ impl Core {
             }
             // Set by the pre-submission guard, which may run on another thread.
             let admission_revoked = Arc::new(AtomicBool::new(false));
-            let result = if let Some(quote) = &payload.quote {
+            let mut server_time = None;
+            let result = if let Some(note) = &payload.group_note {
+                Core::submit_group_note(&*native, &mut state, &payload, note).map(|(receipt, time)| {
+                    server_time = time;
+                    receipt
+                })
+            } else if let Some(quote) = &payload.quote {
                 native
                     .send_quote(
                         &mut state,
@@ -2102,13 +2122,17 @@ impl Core {
                 )?,
             };
             if updated.state == "accepted" {
-                let _ = core.project_message_send(&account, &id);
+                let _ = core.project_message_send_at(&account, &id, server_time);
             }
             Ok(())
         })
         .await
     }
     fn project_message_send(&self, account: &str, id: &str) -> Result<()> {
+        self.project_message_send_at(account, id, None)
+    }
+    /// `server_time` is the reply's create time, for a send whose own row comes from its reply.
+    fn project_message_send_at(&self, account: &str, id: &str, server_time: Option<u32>) -> Result<()> {
         let intent = self.store.send(account, id)?;
         let server = intent
             .server_id
@@ -2121,7 +2145,9 @@ impl Core {
         let payload: SendPayload =
             serde_json::from_slice(&self.vault.open_record(account, "send-payload", &sealed)?)?;
         let receipt = format!("send-projection:{id}");
-        let source = if let Some(quote) = &payload.quote {
+        let source = if let Some(note) = &payload.group_note {
+            self.project_group_note(account, &payload, note, server, &receipt, server_time)?
+        } else if let Some(quote) = &payload.quote {
             self.project_accepted_media_source(
                 account,
                 &payload.thread_id,

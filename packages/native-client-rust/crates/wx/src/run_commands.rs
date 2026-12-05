@@ -5,6 +5,9 @@ use super::run_startup::Session;
 use super::*;
 use reqwest::Method;
 
+#[path = "group_note_cli.rs"]
+mod group_note_cli;
+
 pub(crate) async fn calls(
     session: Session,
     command: Option<calls_cli::CallsCommand>,
@@ -386,6 +389,10 @@ async fn send(
         thumbnail_url,
         contact_card,
         text,
+        group_note_title,
+        group_note_format,
+        group_note_extra,
+        group_note_join,
         quote_message_id,
         quote_server_id,
         mention,
@@ -400,6 +407,18 @@ async fn send(
         wait,
         idempotency_key,
     } = args;
+    if group_note_title.is_some() || group_note_join.is_some() {
+        let request = wechat_core::GroupNoteSendRequest::GroupNote {
+            thread_id: thread,
+            join_message_id: group_note_join,
+            title: group_note_title,
+            format: group_note_format,
+            extra: group_note_extra,
+            text: text.unwrap_or_default(),
+        };
+        let wait = if detach { 0 } else { wait };
+        return group_note_cli::send(r, settings, request, idempotency_key, wait).await;
+    }
     client_actions::send_with_replay_status(
         r,
         settings,

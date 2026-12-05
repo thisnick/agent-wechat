@@ -100,6 +100,22 @@ impl Store {
             Ok(rows)
         })
     }
+    /// Sealed payloads of this account's sends to `destination` that may not have a row in the
+    /// profile yet: queued, submitting, or accepted and not yet stored.
+    pub fn unsettled_send_payloads(&self, account: &str, destination: &str) -> Result<Vec<Vec<u8>>> {
+        self.control(account, |db| {
+            let mut statement = db.prepare(concat!(
+                "SELECT payload FROM outbox WHERE destination=?1 AND length(payload)>0 ",
+                "AND (state IN ('queued','submitting') OR (state='accepted' ",
+                "AND NOT EXISTS(SELECT 1 FROM runtime WHERE key='send-projected:'||outbox.id))) ",
+                "ORDER BY created_at,id LIMIT 100"
+            ))?;
+            let rows = statement
+                .query_map([destination], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            Ok(rows)
+        })
+    }
     pub fn finish_text_projection(&self, account: &str, id: &str, message_id: &str) -> Result<()> {
         self.control(account, |db| {
             let tx = db.transaction()?;

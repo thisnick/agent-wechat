@@ -55,6 +55,9 @@ pub(crate) struct StoredNote {
     pub(crate) extra: Option<String>,
     /// The first [`MAX_ENTRIES`] entries.
     pub(crate) entries: Vec<StoredEntry>,
+    /// Every part and entry was read, the creator is named, and there are no more entries than
+    /// `entries` holds. A join repeats the whole list, so it needs a complete note.
+    pub(crate) complete: bool,
 }
 
 /// One entry: `<u>`, `<t>` and `<c>` as written (`c` falls back to the text `r` selects).
@@ -119,29 +122,38 @@ pub(crate) fn read(app: roxmltree::Node<'_, '_>, title: Option<&str>) -> Option<
         return None;
     }
     let units: Vec<u16> = title.unwrap_or_default().encode_utf16().collect();
-    // A missing or unreadable range leaves its part out.
-    let part = |name: &str| {
-        child(root, name)
-            .and_then(leaf)
-            .and_then(|range| span(&units, &range))
-            .flatten()
+    // A missing range leaves its part out, and so does an unreadable one.
+    let mut complete = true;
+    let mut part = |name: &str| match child(root, name) {
+        None => None,
+        Some(node) => {
+            let text = leaf(node).and_then(|range| span(&units, &range));
+            complete &= text.is_some();
+            text.flatten()
+        }
     };
     let (title, format, extra) = (part("tt"), part("ex"), part("tl"));
     let note_id = account_id(&leaf(child(root, "sid")?)?)?;
-    let entries = child(root, "content")
+    let items: Vec<_> = child(root, "content")
         .into_iter()
         .flat_map(|content| content.children())
         .filter(|node| node.is_element() && node.tag_name().name() == "i")
-        .filter_map(|item| entry(item, &units))
+        .collect();
+    let entries: Vec<_> = items
+        .iter()
+        .filter_map(|item| entry(*item, &units))
         .take(MAX_ENTRIES)
         .collect();
+    let author = child(root, "au").and_then(leaf);
+    complete &= author.is_some() && child(root, "content").is_some() && entries.len() == items.len();
     Some(StoredNote {
         note_id,
-        author: child(root, "au").and_then(leaf),
+        author,
         title,
         format,
         extra,
         entries,
+        complete,
     })
 }
 

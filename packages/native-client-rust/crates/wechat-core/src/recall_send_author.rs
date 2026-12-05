@@ -75,20 +75,28 @@ impl Core {
         };
         let expected_type = if let Some(card) = &payload.contact_card {
             i64::from(card.msg_type)
-        } else if payload.share.is_some() || payload.quote.is_some() {
+        } else if payload.share.is_some() || payload.quote.is_some() || payload.group_note.is_some()
+        {
             49
         } else {
             1
         };
         let rich_kinds = usize::from(payload.share.is_some())
             + usize::from(payload.quote.is_some())
-            + usize::from(payload.contact_card.is_some());
+            + usize::from(payload.contact_card.is_some())
+            + usize::from(payload.group_note.is_some());
+        // A Group Note's row has the server's time from the reply, a moment after ours.
+        let time_matches = if payload.group_note.is_some() {
+            (0..=60).contains(&(message.create_time - i64::from(payload.created_at)))
+        } else {
+            i64::from(payload.created_at) == message.create_time
+        };
         let matches = intent.account_id == account
             && intent.state == "accepted"
             && intent.destination == thread
             && intent.server_id.as_deref() == Some(server)
             && payload.thread_id == thread
-            && i64::from(payload.created_at) == message.create_time
+            && time_matches
             && payload.client_id > 0
             && intent.client_id == payload.client_id.to_string()
             && rich_kinds <= 1
@@ -100,6 +108,10 @@ impl Core {
                 .contact_card
                 .as_ref()
                 .is_none_or(|card| card.request.destination() == thread)
+            && payload
+                .group_note
+                .as_ref()
+                .is_none_or(|note| note.request.destination() == thread)
             && (message.message_type == 10000 || message.message_type == expected_type)
             && intent
                 .local_message_id
@@ -184,6 +196,7 @@ mod tests {
             quote: None,
             mentions: None,
             contact_card: None,
+            group_note: None,
         };
         let encrypted = core
             .vault
@@ -330,6 +343,7 @@ mod tests {
                 quote: None,
                 mentions: None,
                 contact_card: None,
+                group_note: None,
             };
             let encrypted = if changed == "cipher" {
                 b"invalid ciphertext".to_vec()

@@ -386,6 +386,23 @@ pub trait Upstream: Send + Sync {
             }
         )
     }
+    /// Send one app message with AppMsg field 12 (msgsource), as a Group Note is sent, and
+    /// return the result with the server create time of an accepted message.
+    fn send_app_msg_with_source(
+        &self,
+        _state: &mut AccountState,
+        _params: &wechat_protocol::forward::AppMsgSendParams,
+        _msg_source: Option<&str>,
+    ) -> Result<(MediaSendResult, Option<u32>)> {
+        bail!(
+            "{}",
+            if self.kind() == UpstreamKind::Simulator {
+                "unsupported_simulator_operation"
+            } else {
+                "account_runtime_required"
+            }
+        )
+    }
     fn send_app_msg(
         &self,
         _state: &mut AccountState,

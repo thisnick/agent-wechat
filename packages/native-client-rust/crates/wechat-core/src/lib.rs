@@ -24,6 +24,8 @@ mod forward_handle;
 pub use forward_handle::ForwardAccount;
 mod forwarded;
 mod group_handle;
+mod group_note_send;
+pub use group_note_send::GroupNoteSendRequest;
 mod group_notes;
 pub use group_handle::GroupAccount;
 mod loop_counts;

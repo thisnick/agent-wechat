@@ -940,6 +940,9 @@ pub use push::AsyncPushConnection;
 #[path = "account_operations.rs"]
 mod operations;
 
+#[path = "account_app_msg.rs"]
+mod app_msg;
+
 async fn wait_for_poll<R, C, S>(reply: R, cancellation: C, stopped: S) -> Result<Vec<u8>>
 where
     R: Future<Output = Result<Vec<u8>>>,

@@ -415,6 +415,10 @@ impl AsyncAccountRequest {
         /// Send one shared app message.
         send_share(destination: &str, client_id: &str, created_at: u32, content: &str) -> crate::media_send::MediaSendResult);
     scoped!(
+        /// Send one app message with AppMsg field 12 (msgsource), as a Group Note is sent, and
+        /// read the server create time from the reply.
+        send_app_msg_with_source(params: &crate::forward::AppMsgSendParams, msg_source: Option<&str>) -> crate::forward::AppMsgSendReply);
+    scoped!(
         /// Send one quoted reply.
         send_quote(destination: &str, client_id: &str, created_at: u32, content: &str, source: Option<&str>) -> crate::media_send::MediaSendResult);
     scoped!(

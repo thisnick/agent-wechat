@@ -491,6 +491,17 @@ impl Upstream for SimulatorUpstream {
             client_id_matches: Some(true),
         })
     }
+    fn send_app_msg_with_source(
+        &self,
+        state: &mut AccountState,
+        params: &wechat_protocol::forward::AppMsgSendParams,
+        _msg_source: Option<&str>,
+    ) -> Result<(wechat_protocol::media_send::MediaSendResult, Option<u32>)> {
+        // The simulator stores the message at the client's time, so that is its server time.
+        let result = self.send_app_msg(state, params)?;
+        let accepted = result.status == wechat_protocol::media_send::SendStatus::ServerAccepted;
+        Ok((result, accepted.then_some(params.created_at)))
+    }
     fn push_connection(&self, state: &AccountState) -> Result<Box<dyn PushConnection>> {
         Ok(Box::new(SimulatorPush {
             upstream: self.clone(),

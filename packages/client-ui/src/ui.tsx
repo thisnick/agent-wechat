@@ -29,6 +29,7 @@ import {
   MessageSquare,
   Eye,
   Forward,
+  ListOrdered,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { languages, t, useLanguage, type LanguagePreference } from "./i18n.ts";
@@ -93,6 +94,7 @@ export function Icon({ name }: { name: string }) {
       "message-square": MessageSquare,
       eye: Eye,
       forward: Forward,
+      "list-ordered": ListOrdered,
     } as Record<string, typeof MessageSquareX>
   )[name];
   if (component) {

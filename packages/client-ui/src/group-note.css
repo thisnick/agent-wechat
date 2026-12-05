@@ -20,3 +20,80 @@
   align-items: center;
   gap: 5px;
 }
+.group-note-join {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: 600;
+  color: var(--accent-ink, var(--ink));
+  cursor: pointer;
+}
+.group-note-join:hover {
+  text-decoration: underline;
+}
+.group-note-dialog .group-note-current {
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.group-note-current .group-note-heading {
+  margin: 0 0 6px;
+  font-weight: 600;
+}
+.group-note-current ol {
+  margin: 0;
+  padding-left: 22px;
+}
+.group-note-current .group-note-extra {
+  margin: 8px 0 0;
+  color: var(--muted);
+  white-space: pre-wrap;
+}
+.group-note-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.group-note-fields label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.group-note-fields input,
+.group-note-fields textarea,
+.group-note-entry input {
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.group-note-dialog .group-note-fields textarea {
+  min-height: 60px;
+  margin: 0;
+}
+.group-note-entry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+  font-size: 13px;
+}
+.group-note-entry input {
+  flex: 1;
+}
+.group-note-error {
+  margin: 0 0 10px;
+  font-size: 12.5px;
+  color: var(--danger, #ae4141);
+}
