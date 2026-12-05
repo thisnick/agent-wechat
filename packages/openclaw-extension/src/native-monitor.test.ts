@@ -58,6 +58,17 @@ test("upload progress notices do not start model work before a final attachment"
   assert.equal(value.runs.length, 0);
   assert.equal(value.state.readPending(value.message.threadId), false);
 });
+test("upload notices, Relative Cards and transfer variants (131, 2002, 2011) never start model work", async (t) => {
+  for (const appMessageType of [131, 2002, 2011]) {
+    const value = fixture(t);
+    Object.assign(value.message, { type: 49, appMessageType, body: null, summary: undefined });
+    assert.equal(await dispatchNativeMessage(value), "ignored", String(appMessageType));
+    assert.equal(value.runs.length, 0, String(appMessageType));
+    assert.equal(value.state.readPending(value.message.threadId), false, String(appMessageType));
+    const params = { account: value.account, cfg: value.cfg, core: value.core };
+    assert.equal(await nativeMayAnswer({ ...value.message, threadId: "u" }, params), false, String(appMessageType));
+  }
+});
 test("transfers and red packets do not auto-start model work, while rich summaries reach the model", async (t) => {
   for (const [appMessageType, summary] of [
     [2000, { kind: "transfer", status: "pending", amountText: "¥0.01", isGroup: false }],

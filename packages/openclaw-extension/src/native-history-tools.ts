@@ -2,7 +2,7 @@ import type { ChannelAgentTool } from "openclaw/plugin-sdk/channel-contract";
 import type { OpenClawPluginApi, OpenClawPluginToolContext } from "openclaw/plugin-sdk/core";
 import { resolveStableChannelMessageIngress } from "openclaw/plugin-sdk/channel-ingress-runtime";
 import { imageResultFromFile } from "openclaw/plugin-sdk/channel-actions";
-import { isNativeTombstone, NativeApiError, type NativeMessage } from "@agent-wechat/shared";
+import { isNativeTombstone, NativeApiError, WECHAT_APP_SUBTYPE, WECHAT_MESSAGE_TYPE, type NativeMessage } from "@agent-wechat/shared";
 import { resolveWeChatIngress, resolveWeChatPolicyContext } from "./access-control.ts";
 import { ensureNativeHost } from "./native-host.ts";
 import { prepareNativeAttachment, type NativePrepareMediaParams } from "./native-media.ts";
@@ -62,7 +62,7 @@ function messageResult(message: NativeMessage, retrievalTool = "wechat_media", q
             ? message.summary!.kind
             : message.type === 3
               ? "image"
-              : message.type === 47
+              : message.type === 47 || (message.type === WECHAT_MESSAGE_TYPE.APP && message.appMessageType === WECHAT_APP_SUBTYPE.STICKER)
                 ? "sticker"
                 : message.type === 34
                   ? "voice"
