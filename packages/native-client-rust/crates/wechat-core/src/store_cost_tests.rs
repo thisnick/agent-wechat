@@ -175,7 +175,10 @@ async fn receiving_twice_the_texts_costs_at_most_twice_the_statements() {
     assert_eq!((at_five, at_ten), (463, 768), "{described}");
     // And two write transactions per added text: the profile write's
     // started marker, and the event with its receipt.
-    let writes = (five.write_transaction_count(), ten.write_transaction_count());
+    let writes = (
+        five.write_transaction_count(),
+        ten.write_transaction_count(),
+    );
     assert_eq!(writes, (15, 25), "{described}");
 }
 
