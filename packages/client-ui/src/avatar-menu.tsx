@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { NativeMessage } from "@agent-wechat/shared";
 import type { Connection } from "./connection.ts";
@@ -9,7 +9,11 @@ import "./pat.css";
 /**
  * Right-click (or the context-menu key) on a message's avatar: "Pat" its
  * sender, as the official client's "Tickle", and open their contact card.
- * The clicked message is the pat's reference message.
+ * The clicked message is the pat's reference message. It listens on the
+ * message's `<article>` (`container`) and opens only for that message's own
+ * avatar (`.message > .avatar` or `.message > .message-avatar-btn`), so no
+ * element is added around the avatar and a click keeps the avatar's own
+ * action. The menu and its status render in portals.
  */
 export function AvatarMenu({
   message,
@@ -19,7 +23,7 @@ export function AvatarMenu({
   connection,
   disabled,
   onViewContact,
-  children,
+  container,
 }: {
   message: NativeMessage;
   senderId: string;
@@ -29,7 +33,8 @@ export function AvatarMenu({
   /** No menu: the sender is unknown or the message was recalled. */
   disabled?: boolean;
   onViewContact?: () => void;
-  children: ReactNode;
+  /** The message's `<article>`. */
+  container: RefObject<HTMLElement | null>;
 }) {
   const [point, setPoint] = useState<{ x: number; y: number } | null>(null);
   const [status, setStatus] = useState<{ text: string; x: number; y: number } | null>(null);
@@ -66,19 +71,25 @@ export function AvatarMenu({
       setStatus({ text: t("pats.couldNotPat", { error: readableError(error) }), ...at });
     }
   };
-  const anchor = useRef<HTMLSpanElement>(null);
   useEffect(() => {
-    const element = anchor.current;
+    const element = container.current;
     if (!element || disabled) return;
-    // Listen on the wrapper so a click on the avatar keeps its own action.
+    // This message's own avatar, not one inside its body such as a contact card's.
+    const avatarOf = (target: EventTarget | null) => {
+      const hit = target instanceof Element ? target.closest(".message > .message-avatar-btn, .message > .avatar") : null;
+      return hit?.parentElement === element ? hit : null;
+    };
     const contextMenu = (event: MouseEvent) => {
+      if (!avatarOf(event.target)) return;
       event.preventDefault();
       setPoint({ x: event.clientX, y: event.clientY });
     };
     const keyDown = (event: KeyboardEvent) => {
       if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+      const avatar = avatarOf(event.target);
+      if (!avatar) return;
       event.preventDefault();
-      const box = (event.target as HTMLElement).getBoundingClientRect();
+      const box = avatar.getBoundingClientRect();
       setPoint({ x: box.right, y: box.bottom });
     };
     element.addEventListener("contextmenu", contextMenu);
@@ -87,11 +98,9 @@ export function AvatarMenu({
       element.removeEventListener("contextmenu", contextMenu);
       element.removeEventListener("keydown", keyDown);
     };
-  }, [disabled]);
-  if (disabled) return <>{children}</>;
+  }, [container, disabled]);
   return (
-    <span ref={anchor} className="avatar-menu-anchor">
-      {children}
+    <>
       {point &&
         createPortal(
           <div
@@ -138,6 +147,6 @@ export function AvatarMenu({
           </span>,
           document.body,
         )}
-    </span>
+    </>
   );
 }

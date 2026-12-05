@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { NativeMessage, NativeThread } from "@agent-wechat/shared";
 import { HubAvatar } from "./avatars.tsx";
 import { AvatarMenu } from "./avatar-menu.tsx";
@@ -209,6 +209,7 @@ export function Message({
   onOpenContactCard?: (messageId: string, summary: ContactCardSummary) => void;
 }) {
   const navigation = useConversationNavigation();
+  const article = useRef<HTMLElement>(null);
   const own = m.direction === "outgoing";
   const presentation = messagePresentation(m);
   const textLink = textMessageLink(m);
@@ -241,10 +242,24 @@ export function Message({
   const patTarget = trimmedSenderId || (own ? ownUsername : m.threadId.endsWith("@chatroom") ? "" : m.threadId) || "";
   return (
     <article
+      ref={article}
       className={`message ${own ? "own" : ""}${navigation?.target?.id === m.id ? " quote-target" : ""}`}
       data-message-id={m.id}
       data-direction={m.direction}
     >
+      {senderCardTarget ? (
+        <button
+          type="button"
+          className="message-avatar-btn"
+          aria-label={t("contactsUi.openContactCard", { name: senderName })}
+          title={t("contactsUi.openContactCard", { name: senderName })}
+          onClick={() => onOpenSenderCard!(senderCardTarget.senderId, senderCardTarget.groupId)}
+        >
+          {avatar}
+        </button>
+      ) : (
+        avatar
+      )}
       <AvatarMenu
         message={m}
         senderId={patTarget}
@@ -253,21 +268,8 @@ export function Message({
         connection={connection}
         disabled={!patTarget || presentation === "recalled"}
         onViewContact={senderCardTarget && onOpenSenderCard ? () => onOpenSenderCard(senderCardTarget.senderId, senderCardTarget.groupId) : undefined}
-      >
-        {senderCardTarget ? (
-          <button
-            type="button"
-            className="message-avatar-btn"
-            aria-label={t("contactsUi.openContactCard", { name: senderName })}
-            title={t("contactsUi.openContactCard", { name: senderName })}
-            onClick={() => onOpenSenderCard!(senderCardTarget.senderId, senderCardTarget.groupId)}
-          >
-            {avatar}
-          </button>
-        ) : (
-          avatar
-        )}
-      </AvatarMenu>
+        container={article}
+      />
       <div className="message-body">
         {!own && (
           <div className="message-meta">

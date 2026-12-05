@@ -10,9 +10,6 @@
   color: var(--muted);
   cursor: default;
 }
-.avatar-menu-anchor {
-  display: contents;
-}
 .avatar-menu-status {
   position: fixed;
   z-index: 40;
