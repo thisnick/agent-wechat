@@ -1,6 +1,6 @@
 //! Plain-text renderings of [`MessageSummary`]: the `body` fallback older clients read, the
 //! chat-list text, and the bounded copy a chat's `lastMessage` carries.
-use crate::{CallMedia, CallOutcome, MessageSummary, TransferStatus};
+use crate::{CallMedia, CallOutcome, ContactCardKind, MessageSummary, TransferStatus};
 
 fn format_call_duration(seconds: u32) -> String {
     if seconds >= 3600 {
@@ -31,6 +31,37 @@ fn call_outcome_label(outcome: CallOutcome) -> &'static str {
         CallOutcome::UnsupportedByPeer => "User can't accept calls",
         CallOutcome::Unknown => "Call",
     }
+}
+
+fn call_body(
+    media: CallMedia,
+    display_text: Option<&str>,
+    outcome: Option<CallOutcome>,
+    duration_seconds: Option<u32>,
+) -> String {
+    let header = match media {
+        CallMedia::Video => "[Video call]",
+        CallMedia::Voice => "[Voice call]",
+        CallMedia::Unknown => "[Call]",
+    };
+    if let Some(text) = display_text.filter(|s| !s.trim().is_empty()) {
+        return format!("{header}\n{text}");
+    }
+    if let Some(outcome) = outcome {
+        let label = call_outcome_label(outcome);
+        if let Some(secs) = duration_seconds
+            .filter(|s| *s > 0 && matches!(outcome, CallOutcome::Connected | CallOutcome::Ended))
+        {
+            return format!("{header}\n{label} {}", format_call_duration(secs));
+        }
+        if outcome != CallOutcome::Unknown {
+            return format!("{header}\n{label}");
+        }
+    }
+    if let Some(secs) = duration_seconds.filter(|s| *s > 0) {
+        return format!("{header}\nDuration {}", format_call_duration(secs));
+    }
+    header.to_owned()
 }
 
 fn transfer_status_label(status: TransferStatus) -> &'static str {
@@ -169,6 +200,22 @@ impl MessageSummary {
             Self::GroupAnnouncement { text } => Self::GroupAnnouncement {
                 text: bound_preview_text(text),
             },
+            // A chat preview needs the note's title, not every entry.
+            Self::GroupNote {
+                note_id,
+                title,
+                format,
+                extra,
+                author_id,
+                entries: _,
+            } => Self::GroupNote {
+                note_id: bound_preview_text(note_id),
+                title: bound_opt_preview(title),
+                format: bound_opt_preview(format),
+                extra: bound_opt_preview(extra),
+                author_id: bound_opt_preview(author_id),
+                entries: Vec::new(),
+            },
         }
     }
 
@@ -176,45 +223,28 @@ impl MessageSummary {
     pub(crate) fn fallback_body(&self) -> String {
         match self {
             Self::ContactCard {
-                nickname, username, ..
+                card_kind,
+                nickname,
+                username,
+                ..
             } => {
                 let name = nickname
                     .as_deref()
                     .filter(|s| !s.trim().is_empty())
                     .or(username.as_deref())
                     .unwrap_or("Unknown");
-                format!("[Shared contact]\n{name}")
+                if *card_kind == ContactCardKind::Channels {
+                    format!("[Channels contact card]\n{name}")
+                } else {
+                    format!("[Shared contact]\n{name}")
+                }
             }
             Self::Call {
                 media,
                 display_text,
                 outcome,
                 duration_seconds,
-            } => {
-                let header = match media {
-                    CallMedia::Video => "[Video call]",
-                    CallMedia::Voice => "[Voice call]",
-                    CallMedia::Unknown => "[Call]",
-                };
-                if let Some(text) = display_text.as_deref().filter(|s| !s.trim().is_empty()) {
-                    return format!("{header}\n{text}");
-                }
-                if let Some(outcome) = outcome {
-                    let label = call_outcome_label(*outcome);
-                    if let Some(secs) = duration_seconds.filter(|s| {
-                        *s > 0 && matches!(outcome, CallOutcome::Connected | CallOutcome::Ended)
-                    }) {
-                        return format!("{header}\n{label} {}", format_call_duration(secs));
-                    }
-                    if *outcome != CallOutcome::Unknown {
-                        return format!("{header}\n{label}");
-                    }
-                }
-                if let Some(secs) = duration_seconds.filter(|s| *s > 0) {
-                    return format!("{header}\nDuration {}", format_call_duration(secs));
-                }
-                header.to_owned()
-            }
+            } => call_body(*media, display_text.as_deref(), *outcome, *duration_seconds),
             Self::Note { title, excerpt } => {
                 let mut lines = vec!["[Note]".to_owned()];
                 if let Some(title) = title.as_deref().filter(|s| !s.trim().is_empty()) {
@@ -309,12 +339,28 @@ impl MessageSummary {
                 _ => "[File uploading]".to_owned(),
             },
             Self::GroupAnnouncement { text } => format!("[Group announcement]\n{text}"),
+            Self::GroupNote {
+                title,
+                format,
+                extra,
+                entries,
+                ..
+            } => crate::group_notes::render(
+                title.as_deref().unwrap_or_default(),
+                format.as_deref(),
+                entries.iter().map(|entry| entry.text.as_str()),
+                extra.as_deref(),
+            ),
         }
     }
 
     /// Concise English fallback for `lastMessage.text` in thread summaries.
     pub(crate) fn fallback_thread_text(&self) -> String {
         match self {
+            Self::ContactCard {
+                card_kind: ContactCardKind::Channels,
+                ..
+            } => "Channels contact card".to_owned(),
             Self::ContactCard { .. } => "Shared contact".to_owned(),
             Self::Call { media, .. } => match media {
                 CallMedia::Video => "Video call".to_owned(),
@@ -375,6 +421,10 @@ impl MessageSummary {
                 _ => "File".to_owned(),
             },
             Self::GroupAnnouncement { text } => format!("[Group announcement] {text}"),
+            Self::GroupNote { title, .. } => match title.as_deref() {
+                Some(text) if !text.trim().is_empty() => format!("[Group Note] {text}"),
+                _ => "Group Note".to_owned(),
+            },
         }
     }
 }

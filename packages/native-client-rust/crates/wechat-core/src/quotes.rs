@@ -146,7 +146,8 @@ pub(crate) fn app_message_with_context(
             )
         });
     let text = match subtype {
-        1 | 57 => title.clone(),
+        // A Group Note's text is its title, whether or not its note data parses.
+        1 | 53 | 57 => title.clone(),
         19 => forwarded_summary(app),
         _ => summary.as_ref().map(|item| item.fallback_body()),
     };
@@ -301,7 +302,7 @@ pub(crate) fn embedded_quote(app: &AppMessage, own: Option<&str>) -> Option<Valu
         app.embedded.clone()
     } else {
         card.as_ref().and_then(|card| match card.subtype {
-            1 => card.text.clone(),
+            1 | 53 => card.text.clone(),
             3..=5 | 51 => card.link.as_ref().map(|link| link.body()),
             6 | 57 => card.title.clone(),
             19 => card.text.clone(),

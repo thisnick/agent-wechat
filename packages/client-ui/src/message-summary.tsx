@@ -178,7 +178,8 @@ export function MessageSummaryCard({
           connection={connection}
           account={account}
           messageId={messageId}
-          onClick={messageId && onOpenContactCard ? () => onOpenContactCard(messageId, summary) : undefined}
+          // A Channels account is not a WeChat contact, so its card has no details to open or add.
+          onClick={messageId && onOpenContactCard && summary.cardKind !== "channels" ? () => onOpenContactCard(messageId, summary) : undefined}
         />
       );
     }

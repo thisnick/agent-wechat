@@ -22,9 +22,11 @@ export function messagePresentation(message: NativeMessage) {
   if ([10000, 10002].includes(message.type)) return "system";
   if (message.type === 1) return "text";
   if (message.type === 48 && message.location && message.body?.trim()) return "location";
+  // A Group Note is a text bubble whose text is its body, with the entry count below.
+  if (message.summary?.kind === "group_note" && message.body?.trim()) return "group_note";
   if (isKnownSummaryKind(message.summary)) return "summary";
   if (message.type === 49) {
-    if ([1, 17, 74, 87].includes(message.appMessageType ?? 0) && message.body?.trim()) return "text";
+    if ([1, 17, 53, 74, 87].includes(message.appMessageType ?? 0) && message.body?.trim()) return "text";
     if (message.appMessageType === 57 || message.quote) return "reply";
     if (message.appMessageType === 19 || (message.appMessageType === 40 && message.body?.trim())) return "forwarded";
     if (message.link) return "link";

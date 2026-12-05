@@ -25,6 +25,8 @@ WeChat client's Simplified Chinese so the app reads like WeChat.
 | voice message | 语音消息 | |
 | File Transfer | 文件传输助手 | |
 | group announcement | 群公告 | |
+| Group Note | 接龙 | A list members add entries to. "Join" (add your entry) is 参与接龙 |
+| Channels contact card | 视频号名片 | A shared Channels account |
 | my alias in this group | 我在本群的昵称 | |
 | sign in, sign out | 登录, 退出登录 | |
 | QR code | 二维码 | |

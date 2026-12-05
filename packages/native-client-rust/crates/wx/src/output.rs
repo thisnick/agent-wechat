@@ -51,8 +51,25 @@ impl Output {
     }
 
     /// One message. A chat history's items print as a tree with their item IDs instead of as
-    /// nested fields.
+    /// nested fields, and a Group Note's entries as a numbered list.
     pub(crate) fn message(self, value: &Value) -> Result<()> {
+        if let Some(list) = value
+            .get("summary")
+            .filter(|_| !self.json)
+            .and_then(group_note_entries)
+        {
+            super::outcome::record(value);
+            // The list and the summary's other fields replace `body`, the note's whole text.
+            let mut rest = value.clone();
+            if let Some(fields) = rest.as_object_mut() {
+                fields.remove("body");
+            }
+            if let Some(summary) = rest["summary"].as_object_mut() {
+                summary.remove("entries");
+            }
+            print!("{}{list}", details(&rest));
+            return Ok(());
+        }
         let Some(tree) = value
             .get("chatHistory")
             .filter(|_| !self.json)
@@ -215,6 +232,34 @@ pub(crate) fn chat_history_tree(history: &Value) -> Option<String> {
     chat_history_items(&mut out, &history.items, 1);
     if history.truncated {
         out.push_str("  Some items were left out because the history is too large.\n");
+    }
+    Some(out)
+}
+
+/// A Group Note's entries as numbered lines with who added each and when. None for any other
+/// summary.
+pub(crate) fn group_note_entries(summary: &Value) -> Option<String> {
+    let wechat_core::MessageSummary::GroupNote { entries, .. } =
+        serde_json::from_value(summary.clone()).ok()?
+    else {
+        return None;
+    };
+    let mut out = String::from("Entries:");
+    if entries.is_empty() {
+        out.push_str(" (none)");
+    }
+    out.push('\n');
+    for (index, entry) in entries.iter().enumerate() {
+        let added: Vec<String> = [entry.sender_id.as_deref(), entry.created_at.as_deref()]
+            .into_iter()
+            .flatten()
+            .map(one_line)
+            .collect();
+        out.push_str(&format!("  {}. {}", index + 1, one_line(&entry.text)));
+        if !added.is_empty() {
+            out.push_str(&format!(" ({})", added.join(", ")));
+        }
+        out.push('\n');
     }
     Some(out)
 }
@@ -472,6 +517,20 @@ mod tests {
         assert_eq!(message_row(&unsized_notice)[1], "[File uploading] q3.pdf");
         let file = serde_json::json!({"type":49,"appMessageType":6,"body":null});
         assert_eq!(message_row(&file)[1], "[File]");
+    }
+
+    #[test]
+    fn group_note_entries_print_as_a_numbered_list() {
+        let summary = serde_json::json!({"kind":"group_note","noteId":"1_2","title":"Lunch",
+            "entries":[{"senderId":"wxid_a","text":"Daniel ramen","createdAt":"2026-12-05T17:24:27+00:00"},
+                {"text":"Alex\ndumplings"}]});
+        assert_eq!(
+            group_note_entries(&summary).unwrap(),
+            "Entries:\n  1. Daniel ramen (wxid_a, 2026-12-05T17:24:27+00:00)\n  2. Alex\\ndumplings\n"
+        );
+        let preview = serde_json::json!({"kind":"group_note","noteId":"1_2","entries":[]});
+        assert_eq!(group_note_entries(&preview).unwrap(), "Entries: (none)\n");
+        assert!(group_note_entries(&serde_json::json!({"kind":"note"})).is_none());
     }
 
     #[test]

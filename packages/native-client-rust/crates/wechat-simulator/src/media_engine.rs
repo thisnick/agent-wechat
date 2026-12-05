@@ -3,6 +3,8 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use wechat_protocol::media::{
     MediaDescriptor, MediaQuality, PreparedUpload, UploadedImage, UploadedMedia, UploadedVideo,
 };
+#[path = "app_message_fixtures.rs"]
+mod app_message_fixtures;
 #[path = "chat_history_fixture.rs"]
 mod chat_history;
 
@@ -247,7 +249,10 @@ pub(super) fn receive(
             "sticker",
             "chat_history",
             "file_upload_notice",
-            "uploaded_file"
+            "uploaded_file",
+            "group_note",
+            "group_note_joined",
+            "channels_card",
         ]
         .contains(&kind),
         "unsupported_simulator_media"
@@ -255,7 +260,16 @@ pub(super) fn receive(
     seed(db, account)?;
     let tx = db.transaction()?;
     let image = image_bytes()?;
-    let (message_type, xml, voice) = if kind == "chat_history" {
+    let author = sender.unwrap_or(peer);
+    let (message_type, xml, voice) = if kind.starts_with("group_note") {
+        (
+            49,
+            app_message_fixtures::group_note_xml(author, kind == "group_note_joined"),
+            None,
+        )
+    } else if kind == "channels_card" {
+        (49, app_message_fixtures::channels_card_xml(author), None)
+    } else if kind == "chat_history" {
         (
             49,
             chat_history::message_xml(&tx, account, peer, sender.unwrap_or(peer))?,

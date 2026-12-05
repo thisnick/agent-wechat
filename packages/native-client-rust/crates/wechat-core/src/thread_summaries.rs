@@ -114,7 +114,7 @@ fn message_summary(message: &Value, sender_name: Option<&str>) -> Value {
         owned_text.as_deref().unwrap_or("Message")
     } else {
         match (kind, app) {
-            (1, _) | (49, Some(1 | 17 | 57 | 74 | 87)) => {
+            (1, _) | (49, Some(1 | 17 | 53 | 57 | 74 | 87)) => {
                 message["body"].as_str().unwrap_or("Message")
             }
             (3, _) => "Photo",

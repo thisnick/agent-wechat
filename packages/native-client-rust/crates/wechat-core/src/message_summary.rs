@@ -20,6 +20,8 @@ pub enum ContactCardKind {
     CustomerSupport,
     /// Photo Account contact card.
     PhotoAccount,
+    /// Channels (视频号) account card (type 49, subtype 50).
+    Channels,
 }
 
 /// Media type of a stored VoIP call record.
@@ -148,7 +150,7 @@ pub enum SplitBillInvolvement {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum MessageSummary {
-    /// Shared contact card (personal, Official Account, WeCom, Customer Support or Photo Account).
+    /// Shared contact card (personal, Official Account, WeCom, Customer Support, Photo Account or Channels).
     ContactCard {
         /// Category of the shared contact card.
         #[serde(rename = "cardKind")]
@@ -349,6 +351,48 @@ pub enum MessageSummary {
         /// Plain-text announcement body.
         text: String,
     },
+    /// Group Note (接龙) with its entries (type 49, subtype 53).
+    GroupNote {
+        /// Identity shared by every copy of the same Group Note in this chat.
+        #[serde(rename = "noteId")]
+        note_id: String,
+        /// Title the author gave the note. Omitted when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        title: Option<String>,
+        /// Example line for entries, such as `name - note`. Omitted when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        format: Option<String>,
+        /// Additional text after the entries. Omitted when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        extra: Option<String>,
+        /// Account ID of the member who started the note. Omitted when absent.
+        #[serde(rename = "authorId")]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        author_id: Option<String>,
+        /// Entries in order, at most 200. Empty in a chat's `lastMessage`.
+        entries: Vec<GroupNoteEntry>,
+    },
+}
+
+/// One entry of a Group Note.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+pub struct GroupNoteEntry {
+    /// Account ID of the member who added the entry. Omitted when absent.
+    #[serde(rename = "senderId")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub sender_id: Option<String>,
+    /// Entry text.
+    pub text: String,
+    /// When the entry was added, as an RFC 3339 time. Omitted when absent.
+    #[serde(rename = "createdAt")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub created_at: Option<String>,
 }
 
 pub(crate) fn strip_group_sender_prefix<'a>(
@@ -433,12 +477,12 @@ pub(crate) fn parse_call_message_summary(kind: i64, content: &str) -> Option<Mes
     crate::readonly_summaries::parse_call_message(kind, content)
 }
 
-/// Quotable extended app-message subtypes (`24`, `33`, `36`, `63`, `2000`, `2001`).
+/// Quotable extended app-message subtypes (`24`, `33`, `36`, `50`, `53`, `63`, `2000`, `2001`).
 pub(crate) fn is_supported_extended_quoted_app_subtype(subtype: i32) -> bool {
     crate::readonly_summaries::is_supported_quoted_subtype(subtype)
 }
 
-/// Extension point for additional app-message subtypes (`24`, `33`, `36`, `63`, `2000`, `2001`).
+/// Extension point for additional app-message subtypes (`24`, `33`, `36`, `50`, `53`, `63`, `2000`, `2001`).
 pub(crate) fn parse_extended_app_summary(
     app: roxmltree::Node<'_, '_>,
     subtype: i32,

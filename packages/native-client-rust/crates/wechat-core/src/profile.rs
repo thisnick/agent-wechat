@@ -409,7 +409,7 @@ impl Core {
                     raw_content,
                 );
                 let parsed =
-                    crate::contact_cards::parse_contact_card_detail(msg.message_type, stripped)
+                    crate::contact_cards::parse_message_card_detail(msg.message_type, stripped)
                         .context(codes::CONTACT_CARD_AVATAR_UNAVAILABLE)?;
 
                 // Prefer cached local avatar when the card matches a known local contact or self.

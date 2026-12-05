@@ -1,4 +1,5 @@
-//! Parser and send-request types for WeChat shared contact cards (message types `42`, `66`, and `67`).
+//! Parser and send-request types for WeChat shared contact cards (message types `42`, `66`, and `67`)
+//! and Channels account cards (`49/50`).
 //!
 //! Types `42` (personal / Official Account / Photo Account), `66` (WeCom / OpenIM),
 //! and `67` (WeCom Customer Support) share the same attribute-only `<msg .../>`
@@ -266,7 +267,9 @@ pub(crate) fn parse_contact_card_detail(kind: i64, content: &str) -> Option<Pars
             None,
             None,
         ),
-        ContactCardKind::Personal | ContactCardKind::PhotoAccount => (None, None, None),
+        ContactCardKind::Personal | ContactCardKind::PhotoAccount | ContactCardKind::Channels => {
+            (None, None, None)
+        }
     };
 
     let region = format_region(
@@ -307,6 +310,69 @@ pub(crate) fn parse_contact_card_detail(kind: i64, content: &str) -> Option<Pars
     })
 }
 
+/// A Channels account card (`49/50`) from its app message's `<findernamecard>`. A Channels
+/// account is not a WeChat contact: the card has no friend-request ticket or contact match.
+pub(crate) fn parse_channels_card(app: roxmltree::Node<'_, '_>) -> Option<ParsedContactCard> {
+    use crate::quotes::{child, leaf};
+    let card = child(app, "findernamecard")?;
+    let field = |name: &str| child(card, name).and_then(leaf);
+    let raw_username = optional_token(field("username").as_deref().map(str::trim), 512)?;
+    let nickname = optional_text(field("nickname").as_deref(), 4096, false);
+    let avatar = optional_http_url(field("avatar").as_deref().map(str::trim));
+    let verified = (field("auth_icon").as_deref().map(str::trim) == Some("1")).then_some(true);
+    let summary = MessageSummary::ContactCard {
+        card_kind: ContactCardKind::Channels,
+        nickname: nickname.clone(),
+        username: Some(raw_username.clone()),
+        alias: None,
+        organization: None,
+        verified,
+        cert_info: optional_text(field("auth_job").as_deref(), 4096, false),
+        region: None,
+        contact_id: None,
+        is_self: None,
+        avatar_available: avatar.is_some().then_some(true),
+        recipient_ref: None,
+    };
+    Some(ParsedContactCard {
+        summary,
+        card_kind: ContactCardKind::Channels,
+        raw_username,
+        nickname,
+        antispam_ticket: None,
+        small_head_url: avatar,
+        big_head_url: None,
+    })
+}
+
+/// The card a stored message carries: a contact card (`42`, `66`, `67`) or a Channels card
+/// (`49/50`). `content` has no group sender prefix.
+pub(crate) fn parse_message_card_detail(kind: i64, content: &str) -> Option<ParsedContactCard> {
+    use crate::quotes::{child, leaf};
+    if kind != 49 {
+        return parse_contact_card_detail(kind, content);
+    }
+    let upper = content.to_ascii_uppercase();
+    if content.len() > 256 * 1024 || upper.contains("<!DOCTYPE") || upper.contains("<!ENTITY") {
+        return None;
+    }
+    let doc = roxmltree::Document::parse_with_options(
+        content.trim_start(),
+        roxmltree::ParsingOptions {
+            allow_dtd: false,
+            nodes_limit: 4096,
+            ..Default::default()
+        },
+    )
+    .ok()?;
+    let root = doc.root_element();
+    let app = (root.tag_name().name() == "msg" && root.tag_name().namespace().is_none())
+        .then(|| child(root, "appmsg"))??;
+    (leaf(child(app, "type")?)?.trim() == "50")
+        .then(|| parse_channels_card(app))
+        .flatten()
+}
+
 pub(crate) fn parse_contact_card(kind: i64, content: &str) -> Option<MessageSummary> {
     parse_contact_card_detail(kind, content).map(|parsed| parsed.summary)
 }
@@ -322,6 +388,7 @@ pub(crate) fn session_summary_for_card(kind: i64, content: &str) -> String {
                 ContactCardKind::OfficialAccount => "[Official Account]",
                 ContactCardKind::Wecom => "[WeCom contact card]",
                 ContactCardKind::CustomerSupport => "[Customer Support]",
+                ContactCardKind::Channels => "[Channels contact card]",
                 ContactCardKind::Personal | ContactCardKind::PhotoAccount => "[Contact card]",
             };
             match nickname.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
@@ -707,5 +774,95 @@ mod tests {
         let unsupported = crate::quotes::embedded_quote(&quote_67, Some("self")).unwrap();
         assert_eq!(unsupported["state"], "unsupported");
         assert!(unsupported.get("embeddedSummary").is_none());
+    }
+
+    /// Shaped like the 49/50 card the official Linux client (4.1.13.26) sent in the 2026-12-05
+    /// lab samples: a tab-indented `<msg>` with `<findernamecard>` after the standard leaves.
+    /// Every value is synthetic.
+    fn channels_card(fields: &str) -> String {
+        format!(
+            "<?xml version=\"1.0\"?>\n<msg>\n\t<appmsg appid=\"\" sdkver=\"0\">\n\t\t<title />\n\t\t<des />\n\t\t<type>50</type>\n\t\t<url />\n\t\t<appattach>\n\t\t\t<totallen>0</totallen>\n\t\t\t<attachid />\n\t\t</appattach>\n\t\t<extinfo />\n\t\t<md5 />\n\t\t<findernamecard>\n{fields}\t\t</findernamecard>\n\t</appmsg>\n\t<fromusername>wxid_sender</fromusername>\n\t<scene>0</scene>\n</msg>"
+        )
+    }
+
+    const CHANNELS_FIELDS: &str = "\t\t\t<username>v2_synthetic0000@finder</username>\n\t\t\t<avatar>https://wx.qlogo.cn/finderhead/ver_1/synthetic/132</avatar>\n\t\t\t<nickname>Studio 声音 🎧</nickname>\n\t\t\t<auth_job>Music creator</auth_job>\n\t\t\t<auth_icon>1</auth_icon>\n\t\t\t<auth_icon_url>https://example.invalid/icon.png</auth_icon_url>\n";
+
+    #[test]
+    fn reads_channels_cards_from_findernamecard() {
+        let xml = channels_card(CHANNELS_FIELDS);
+        let app = crate::quotes::app_message(&xml).unwrap();
+        let summary = app.summary.expect("expected a Channels card summary");
+        assert_eq!(
+            summary,
+            MessageSummary::ContactCard {
+                card_kind: ContactCardKind::Channels,
+                nickname: Some("Studio 声音 🎧".into()),
+                username: Some("v2_synthetic0000@finder".into()),
+                alias: None,
+                organization: None,
+                verified: Some(true),
+                cert_info: Some("Music creator".into()),
+                region: None,
+                contact_id: None,
+                is_self: None,
+                avatar_available: Some(true),
+                recipient_ref: None,
+            }
+        );
+        assert_eq!(
+            app.text.as_deref(),
+            Some("[Channels contact card]\nStudio 声音 🎧")
+        );
+        assert_eq!(summary.fallback_thread_text(), "Channels contact card");
+        assert_eq!(
+            serde_json::to_value(&summary).unwrap()["cardKind"],
+            "channels"
+        );
+        // The card-avatar route reads the advertised avatar, also behind a group sender prefix.
+        let grouped = format!("wxid_sender:\n{xml}");
+        let stripped =
+            strip_card_sender_prefix(Some("room@chatroom"), Some("wxid_sender"), &grouped);
+        let detail = parse_message_card_detail(49, stripped).unwrap();
+        assert_eq!(
+            detail.small_head_url.as_deref(),
+            Some("https://wx.qlogo.cn/finderhead/ver_1/synthetic/132")
+        );
+        assert!(detail.antispam_ticket.is_none());
+        // Another app subtype is not a card.
+        assert!(
+            parse_message_card_detail(49, &xml.replace("<type>50</type>", "<type>5</type>"))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn channels_cards_without_a_username_or_with_unsafe_fields_degrade() {
+        let unverified = channels_card(
+            &CHANNELS_FIELDS
+                .replace("<auth_icon>1</auth_icon>", "<auth_icon>0</auth_icon>")
+                .replace(
+                    "https://wx.qlogo.cn/finderhead/ver_1/synthetic/132",
+                    "javascript:alert(1)",
+                ),
+        );
+        let Some(MessageSummary::ContactCard {
+            verified,
+            avatar_available,
+            ..
+        }) = crate::quotes::app_message(&unverified).unwrap().summary
+        else {
+            panic!("expected a Channels card summary");
+        };
+        assert_eq!(verified, None);
+        assert_eq!(avatar_available, None);
+
+        let anonymous = channels_card(&CHANNELS_FIELDS.replace("v2_synthetic0000@finder", ""));
+        let app = crate::quotes::app_message(&anonymous).unwrap();
+        assert!(app.summary.is_none());
+        assert!(app.text.is_none());
+        assert!(crate::quotes::app_message(&channels_card(""))
+            .unwrap()
+            .summary
+            .is_none());
     }
 }
