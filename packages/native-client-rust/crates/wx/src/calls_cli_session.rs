@@ -242,6 +242,11 @@ pub(crate) enum SessionCommand {
         call_id: Option<String>,
     },
     /// Cancel or hang up the session's active owned call and wait for terminal cleanup.
+    ///
+    /// Prints the call's state beside Ended. A call cancelled while it is still
+    /// being set up can stop at `uncertain` (Ended: No, State: uncertain) until
+    /// the service confirms the cancel; it may still end shortly after, which
+    /// `wait --state ended --call-id ID` waits for.
     Hangup {
         #[command(flatten)]
         target: SessionTargetArgs,
@@ -1384,7 +1389,7 @@ struct InFlightRecording {
     call_id: String,
     dir: PathBuf,
     stop_waiters: Vec<(u64, oneshot::Sender<Result<Value>>)>,
-    end_waiters: Vec<(bool, oneshot::Sender<Result<Value>>)>,
+    end_waiters: Vec<EndWaiter>,
 }
 
 struct FinishedRecording {
@@ -1450,7 +1455,7 @@ impl RecordingJobs {
         call_id: String,
         recorder: CallRecorder,
         stop_waiters: Vec<(u64, oneshot::Sender<Result<Value>>)>,
-        end_waiters: Vec<(bool, oneshot::Sender<Result<Value>>)>,
+        end_waiters: Vec<EndWaiter>,
     ) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
@@ -1508,14 +1513,8 @@ impl RecordingJobs {
                     })));
                 }
                 let seq = bus.current_seq();
-                for (ended, waiter) in job.end_waiters {
-                    let _ = waiter.send(Ok(json!({
-                        "callId": finished.call_id,
-                        "hadCall": true,
-                        "ended": ended,
-                        "eventSeq": seq,
-                        "recording": report,
-                    })));
+                for (end, waiter) in job.end_waiters {
+                    let _ = waiter.send(Ok(end.reply(&finished.call_id, seq, Some(&report))));
                 }
             }
             Err(err) => {
@@ -1528,14 +1527,8 @@ impl RecordingJobs {
                     let _ = reply.send(Err(anyhow!("{msg}")));
                 }
                 let seq = bus.current_seq();
-                for (ended, waiter) in job.end_waiters {
-                    let _ = waiter.send(Ok(json!({
-                        "callId": finished.call_id,
-                        "hadCall": true,
-                        "ended": ended,
-                        "eventSeq": seq,
-                        "recording": Value::Null,
-                    })));
+                for (end, waiter) in job.end_waiters {
+                    let _ = waiter.send(Ok(end.reply(&finished.call_id, seq, None)));
                 }
             }
         }
@@ -1547,14 +1540,8 @@ impl RecordingJobs {
             for (_, reply) in job.stop_waiters {
                 let _ = reply.send(Err(anyhow!("{reason}")));
             }
-            for (ended, waiter) in job.end_waiters {
-                let _ = waiter.send(Ok(json!({
-                    "callId": job.call_id,
-                    "hadCall": true,
-                    "ended": ended,
-                    "eventSeq": seq,
-                    "recording": Value::Null,
-                })));
+            for (end, waiter) in job.end_waiters {
+                let _ = waiter.send(Ok(end.reply(&job.call_id, seq, None)));
             }
         }
     }
@@ -1931,6 +1918,7 @@ mod session_loop;
 #[path = "calls_cli_session_wait.rs"]
 mod wait_filter;
 use control_events::handle_control_event;
+use session_lifecycle::{CallEnd, EndWaiter};
 use wait_filter::matches_media_entry;
 pub(crate) use wait_filter::SessionWaitArgs;
 
@@ -2270,7 +2258,7 @@ fn finalize_active_call(
     bus: &Arc<SharedEventBus>,
     last_media_report: &mut Option<MediaInspectionReport>,
     rec_jobs: &mut RecordingJobs,
-    ended: bool,
+    end: CallEnd,
 ) {
     let Some(mut call) = active_call.take() else {
         return;
@@ -2281,22 +2269,15 @@ fn finalize_active_call(
     *last_media_report = Some(final_media);
     bus.publish_media(None);
 
-    let end_waiters: Vec<(bool, oneshot::Sender<Result<Value>>)> =
-        call.end_waiters.drain(..).map(|w| (ended, w)).collect();
+    let end_waiters: Vec<EndWaiter> = call.end_waiters.drain(..).map(|w| (end, w)).collect();
     if let Some(rec) = call.inspector.take_recorder() {
         rec_jobs.spawn(call.call_id.clone(), rec, Vec::new(), end_waiters);
     } else if let Some(job) = rec_jobs.latest_for_call_mut(&call.call_id) {
         job.end_waiters.extend(end_waiters);
     } else {
         let seq = bus.current_seq();
-        for (ended, waiter) in end_waiters {
-            let _ = waiter.send(Ok(json!({
-                "callId": call.call_id,
-                "hadCall": true,
-                "ended": ended,
-                "eventSeq": seq,
-                "recording": Value::Null,
-            })));
+        for (end, waiter) in end_waiters {
+            let _ = waiter.send(Ok(end.reply(&call.call_id, seq, None)));
         }
     }
 }

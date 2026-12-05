@@ -344,8 +344,15 @@ pub(super) async fn end_active_call(
         let _ = super::super::audio::terminate_owned(control, &call.call_id).await;
     }
     drop(call.media);
-    let end_waiters: Vec<(bool, oneshot::Sender<Result<Value>>)> =
-        call.end_waiters.drain(..).map(|w| (true, w)).collect();
+    let end = CallEnd {
+        ended: true,
+        state: control
+            .call
+            .as_ref()
+            .filter(|view| view.call_id == call.call_id)
+            .map(|view| view.state),
+    };
+    let end_waiters: Vec<EndWaiter> = call.end_waiters.drain(..).map(|w| (end, w)).collect();
     if let Some(rec) = call.inspector.take_recorder() {
         state
             .rec_jobs
@@ -354,15 +361,52 @@ pub(super) async fn end_active_call(
         job.end_waiters.extend(end_waiters);
     } else {
         let seq = bus.current_seq();
-        for (ended, waiter) in end_waiters {
-            let _ = waiter.send(Ok(json!({
-                "callId": call.call_id,
-                "hadCall": true,
-                "ended": ended,
-                "eventSeq": seq,
-                "recording": state.last_recording,
-            })));
+        for (end, waiter) in end_waiters {
+            let reply = end.reply(&call.call_id, seq, state.last_recording.as_ref());
+            let _ = waiter.send(Ok(reply));
         }
+    }
+}
+
+/// What a `hangup` waiting for the owned call is told when the session lets
+/// the call go.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct CallEnd {
+    /// Whether the call ended.
+    pub(super) ended: bool,
+    /// The call's state then, when known. `uncertain` means the service has
+    /// not confirmed the end yet, as after cancelling a call still being set up.
+    pub(super) state: Option<CallState>,
+}
+
+/// A `hangup` waiting for the owned call to end, and what it will be told.
+pub(super) type EndWaiter = (CallEnd, oneshot::Sender<Result<Value>>);
+
+impl CallEnd {
+    /// The end of a call that reached `state`.
+    pub(super) fn at(state: CallState) -> Self {
+        Self {
+            ended: state == CallState::Ended,
+            state: Some(state),
+        }
+    }
+
+    /// The `hangup` reply. `state` sits beside `ended`, so a call whose end is
+    /// not confirmed yet reads `Ended: No` with `State: uncertain`.
+    pub(super) fn reply(
+        self,
+        call_id: &str,
+        event_seq: u64,
+        recording: Option<&RecordingReport>,
+    ) -> Value {
+        json!({
+            "callId": call_id,
+            "hadCall": true,
+            "ended": self.ended,
+            "state": self.state,
+            "eventSeq": event_seq,
+            "recording": recording,
+        })
     }
 }
 
@@ -397,6 +441,28 @@ pub(super) async fn drain_recordings(
                     .fail_remaining(bus, "recording worker stopped during shutdown");
                 break;
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hangup_reply_shows_an_unconfirmed_end_as_uncertain() {
+        let reply = CallEnd::at(CallState::Uncertain).reply("call-1", 7, None);
+        assert_eq!(reply["ended"], false);
+        assert_eq!(reply["state"], "uncertain");
+        let text = crate::output::details(&reply);
+        assert!(text.contains("Ended: No\n"), "{text}");
+        assert!(text.contains("State: uncertain\n"), "{text}");
+
+        let ended = CallEnd::at(CallState::Ended).reply("call-1", 9, None);
+        assert_eq!(ended["ended"], true);
+        assert_eq!(ended["state"], "ended");
+        for field in ["callId", "hadCall", "eventSeq", "recording"] {
+            assert!(ended.get(field).is_some(), "{field} stays in the reply");
         }
     }
 }
