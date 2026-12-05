@@ -21,6 +21,7 @@ import {
   since,
   total,
   validate,
+  windowPasses,
   writes,
 } from "./soak-counts.mjs";
 
@@ -28,9 +29,14 @@ const CONTROL = "control.sqlite from crates/wechat-store/src/lib.rs:290:9";
 const REGISTRY = "registry.sqlite from crates/wechat-store/src/lib.rs:350:9";
 
 // A report with the given entries; anything left out is empty.
-function report({ store = {}, accountLocks = [], loops = {} } = {}) {
+function report({ store = {}, accountLocks = [], loops = {}, loopsBefore = loops } = {}) {
   const base = empty();
-  return { store: { ...base.store, ...store }, accountLocks, loops: { ...base.loops, ...loops } };
+  return {
+    store: { ...base.store, ...store },
+    accountLocks,
+    loopsBefore: { ...base.loopsBefore, ...loopsBefore },
+    loops: { ...base.loops, ...loops },
+  };
 }
 const entry = (label, count) => ({ label, count });
 
@@ -61,6 +67,7 @@ test("since subtracts counts that only go up, label by label", () => {
   assert.deepEqual(writes(delta), [{ label: CONTROL, kind: "immediate", writes: true, count: 1 }]);
   // Passes begun subtract; loops under way and running are readings, not sums.
   assert.deepEqual(delta.loops, { started: [entry("push", 4), entry("worker", 1)], busy: [], running: [] });
+  assert.deepEqual(delta.loopsBefore, empty().loopsBefore);
   assert.equal(total(delta.store.statements), 5);
   assert.deepEqual(since(later, later), empty());
 });
@@ -105,6 +112,7 @@ test("validate fails on a renamed or mistyped field instead of summing NaN", () 
     report({ accountLocks: [entry("", 1)] }),
     report({ loops: { started: [{ loop: "push", count: 1 }] } }),
     { ...good, loops: undefined },
+    { ...good, loopsBefore: { ...good.loopsBefore, busy: [{ label: "push" }] } },
     { ...good, store: { ...good.store, snapshotOpens: undefined } },
   ];
   for (const report of broken) assert.throws(() => validate(report), /counter report unavailable/, JSON.stringify(report));
@@ -203,66 +211,113 @@ test("functionOf names the function a label's line is in", () => {
   assert.deepEqual(named([entry(CLEAR, 2)], root), [entry(`clear_runtime (${CLEAR})`, 2)]);
 });
 
+// The soak's pinned costs, and what one account and one event stream run.
+const PER_PASS = { push: 10, eventStream: 2, receivedMedia: 6, worker: 47, pushHeartbeat: 69 };
 const LIMITS = {
-  running: { push: 1, worker: 1 },
-  perPass: { push: 10, worker: 40, pushHeartbeat: 100 },
+  running: { worker: 1, push: 1, receivedMedia: 1, eventStream: 1 },
+  perPass: PER_PASS,
   heartbeatWrites: 2,
-  edgeStatements: 3,
 };
-const RUNNING = [entry("push", 1), entry("worker", 1)];
-// Counts at the start of an idle window and at its end, after `passes` and
-// `work` more.
-function window({ busy = [], passes = [], running = RUNNING, store = {} }) {
-  const start = report({ store: { statements: [entry(RUNTIME, 1000)] }, loops: { started: [entry("push", 50), entry("worker", 5)], busy, running } });
-  const end = add(start, report({ store, loops: { started: passes } }));
-  end.loops.busy = [];
-  end.loops.running = running;
+const RUNNING = Object.entries(LIMITS.running).map(([loop, count]) => entry(loop, count));
+const BASE = { push: 50, eventStream: 10, receivedMedia: 5, worker: 1, pushHeartbeat: 1 };
+const asEntries = (counts) => Object.entries(counts).map(([loop, count]) => entry(loop, count));
+
+/**
+ * The reports at the start and end of an idle window in which `passes` of each
+ * loop began and each ran its pinned statements, plus `extra` statements and
+ * `store` work. `busyBefore` passes were under way when the start was read and
+ * had already run their statements, as a push pass waiting on its poll has;
+ * `busyAfterStore` passes were under way when the start's loops were first
+ * read, ran their statements after its store counts and finished before its
+ * loops were read again.
+ */
+function idleWindow({ passes, busyBefore = { push: 1 }, busyAfterStore = {}, running = RUNNING, extra = 0, store = {} }) {
+  const started = asEntries(BASE);
+  const ran = Object.entries(passes).reduce((sum, [loop, count]) => sum + count * PER_PASS[loop], 0);
+  const late = Object.entries(busyAfterStore).reduce((sum, [loop, count]) => sum + count * PER_PASS[loop], 0);
+  const start = report({
+    loopsBefore: { started, busy: combineCounts(asEntries(busyBefore), asEntries(busyAfterStore)), running },
+    store: { statements: [entry(RUNTIME, 5000)] },
+    loops: { started, busy: asEntries(busyBefore), running },
+  });
+  const end = report({
+    store: {
+      statements: [entry(RUNTIME, 5000 + ran + late + extra)],
+      transactions: store.transactions ?? [],
+      opens: store.opens ?? [],
+      emptyWrites: store.emptyWrites ?? [],
+    },
+    loops: { started: combineCounts(started, asEntries(passes)), busy: [], running },
+  });
   return [start, end];
 }
+function combineCounts(left, right) {
+  return add(report({ loops: { started: left } }), report({ loops: { started: right } })).loops.started;
+}
 
-test("idleBudget counts the passes begun and those under way at the start", () => {
-  const [start, end] = window({ busy: [entry("push", 1)], passes: [entry("push", 100), entry("worker", 2)] });
-  assert.deepEqual(idleBudget(start, end, LIMITS.perPass), {
-    parts: [
-      { loop: "push", passes: 101, statements: 1010 },
-      { loop: "worker", passes: 2, statements: 80 },
-      { loop: "pushHeartbeat", passes: 0, statements: 0 },
-    ],
-    statements: 1090,
-  });
+test("windowPasses counts from the loops read before the start's store counts", () => {
+  // A worker pass ran its statements after the start's store counts and
+  // finished before its loops were read again: only the earlier reading has
+  // it under way.
+  const [start, end] = idleWindow({ passes: { push: 3 }, busyAfterStore: { worker: 1 } });
+  assert.deepEqual(windowPasses(start, end), [entry("push", 4), entry("worker", 1)]);
+  assert.deepEqual(idleFindings(start, end, LIMITS, root), []);
 });
 
-test("idleFindings allows each loop's reads per pass and writes only for heartbeats", () => {
-  const quiet = window({ busy: [entry("push", 1)], passes: [entry("push", 100), entry("worker", 2)], store: { statements: [entry(RUNTIME, 1093)] } });
-  // The budget and the statements that can move across the window's edges.
-  assert.deepEqual(idleFindings(...quiet, LIMITS, root), []);
-  const heartbeatWrites = [{ label: RUNTIME, kind: "deferred write", writes: true, count: 2 }];
-  // A heartbeat begun in the window, or under way when it started, may write.
-  const beat = window({ passes: [entry("pushHeartbeat", 1)], store: { transactions: heartbeatWrites } });
-  assert.deepEqual(idleFindings(...beat, LIMITS, root), []);
-  const late = window({ busy: [entry("pushHeartbeat", 1)], store: { transactions: heartbeatWrites } });
+// Window shapes the soak meets: about 10 push polls, 2 stream polls and one
+// received-media pass a second, a worker pass every 5 s and a heartbeat every
+// 30 s, with a push pass under way at the start.
+const SHAPES = {
+  "12 s on pull requests": { push: 117, eventStream: 23, receivedMedia: 12, worker: 2 },
+  "30 s nightly, no heartbeat": { push: 300, eventStream: 60, receivedMedia: 30, worker: 6 },
+  "30 s nightly, a heartbeat": { push: 300, eventStream: 60, receivedMedia: 30, worker: 6, pushHeartbeat: 1 },
+  "90 s": { push: 900, eventStream: 180, receivedMedia: 90, worker: 18, pushHeartbeat: 3 },
+  "slow runner": { push: 60, eventStream: 60, receivedMedia: 30, worker: 6 },
+};
+
+for (const [name, passes] of Object.entries(SHAPES))
+  test(`idleBudget bounds a ${name} window and catches one statement more`, () => {
+    const heartbeats = passes.pushHeartbeat ?? 0;
+    const transactions = heartbeats ? [{ label: RUNTIME, kind: "deferred write", writes: true, count: 2 * heartbeats }] : [];
+    const quiet = idleWindow({ passes, store: { transactions } });
+    const budget = idleBudget(...quiet, PER_PASS);
+    const ran = Object.entries(passes).reduce((sum, [loop, count]) => sum + count * PER_PASS[loop], 0);
+    // The push pass under way at the start ran its statements before it.
+    assert.equal(budget.statements, ran + PER_PASS.push);
+    assert.deepEqual(idleFindings(...quiet, LIMITS, root), []);
+    const busier = idleWindow({ passes, store: { transactions }, extra: PER_PASS.push + 1 });
+    assert.equal(idleFindings(...busier, LIMITS, root).length, 1);
+  });
+
+test("idleFindings allows writes only for heartbeats begun or under way", () => {
+  const writes = { transactions: [{ label: RUNTIME, kind: "deferred write", writes: true, count: 2 }] };
+  const begun = idleWindow({ passes: { push: 10, pushHeartbeat: 1 }, store: writes });
+  assert.deepEqual(idleFindings(...begun, LIMITS, root), []);
+  const late = idleWindow({ passes: { push: 10 }, busyBefore: { push: 1, pushHeartbeat: 1 }, store: writes });
   assert.deepEqual(idleFindings(...late, LIMITS, root), []);
-  const stray = window({ passes: [entry("push", 10)], store: { statements: [entry(RUNTIME, 104)], transactions: heartbeatWrites } });
+  const stray = idleWindow({ passes: { push: 10 }, store: writes, extra: 11 });
   assert.deepEqual(idleFindings(...stray, LIMITS, root), [
     `ran 2 write transactions, more than 0 for 0 heartbeats: deferred write on runtime (${RUNTIME}) ×2`,
-    `ran 104 statements, more than 103 for 10 push, 0 worker, 0 pushHeartbeat and the window's edges: runtime (${RUNTIME}) ×104`,
+    `ran 111 statements, more than 110 for 11 push, 0 eventStream, 0 receivedMedia, 0 worker, 0 pushHeartbeat: runtime (${RUNTIME}) ×111`,
   ]);
 });
 
 test("idleFindings catches a second push loop and a loop with no cost", () => {
-  const doubled = window({ running: [entry("push", 2), entry("worker", 1)], passes: [entry("push", 20), entry("eventStream", 3)] });
-  assert.deepEqual(idleFindings(...doubled, LIMITS, root), [
-    "loops running at the start differ from push ×1, worker ×1: push ×2, worker ×1",
-    "loops running at the end differ from push ×1, worker ×1: push ×2, worker ×1",
-    "ran passes of loops with no pinned cost: eventStream ×3",
+  const doubled = [entry("eventStream", 1), entry("push", 2), entry("receivedMedia", 1), entry("worker", 1)];
+  const [start, end] = idleWindow({ passes: { push: 20 }, running: doubled });
+  end.loops.started.push(entry("contactSync", 3));
+  assert.deepEqual(idleFindings(start, end, LIMITS, root), [
+    "loops running at the start differ from eventStream ×1, push ×1, receivedMedia ×1, worker ×1: push ×2, eventStream ×1, receivedMedia ×1, worker ×1",
+    "loops running at the end differ from eventStream ×1, push ×1, receivedMedia ×1, worker ×1: push ×2, eventStream ×1, receivedMedia ×1, worker ×1",
+    "ran passes of loops with no pinned cost: contactSync ×3",
   ]);
-  const stopped = window({ running: [entry("push", 1)] });
+  const stopped = idleWindow({ passes: { push: 20 }, running: [entry("push", 1)] });
   assert.equal(idleFindings(...stopped, LIMITS, root).length, 2);
 });
 
 test("idleFindings names opens and empty writes", () => {
-  const churn = window({
-    passes: [entry("pushHeartbeat", 1)],
+  const churn = idleWindow({
+    passes: { push: 10, pushHeartbeat: 1 },
     store: {
       opens: [entry(RUNTIME, 24)],
       transactions: [{ label: CLEAR, kind: "autocommit write", writes: true, count: 2 }],

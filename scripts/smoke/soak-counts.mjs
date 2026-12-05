@@ -4,7 +4,8 @@
 // changed, empty write transactions, rollbacks and abandoned transactions,
 // each by label (the database and the store call); account lock acquisitions
 // by caller; and its background loops' passes begun, passes under way and
-// loops running. They count from the hub's start and live in memory, so a
+// loops running, read both before (`loopsBefore`) and after (`loops`) the
+// store counts. They count from the hub's start and live in memory, so a
 // restart sets them back to zero.
 import { readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
@@ -20,6 +21,7 @@ export function empty() {
   return {
     store: Object.fromEntries(STORE_COUNTERS.map((name) => [name, []])),
     accountLocks: [],
+    loopsBefore: { started: [], busy: [], running: [] },
     loops: { started: [], busy: [], running: [] },
   };
 }
@@ -45,6 +47,7 @@ function combineReports(left, right, sign) {
   return {
     store: Object.fromEntries(STORE_COUNTERS.map((name) => [name, combine(left.store[name], right.store[name], sign)])),
     accountLocks: combine(left.accountLocks, right.accountLocks, sign),
+    loopsBefore: { started: [], busy: [], running: [] },
     loops: { started: combine(left.loops.started, right.loops.started, sign), busy: [], running: [] },
   };
 }
@@ -116,7 +119,7 @@ export function validate(report) {
   if (!report?.store) throw problem("store", report?.store);
   for (const name of STORE_COUNTERS) entries(`store.${name}`, report.store[name], name === "transactions");
   entries("accountLocks", report.accountLocks);
-  for (const name of ["started", ...LOOP_GAUGES]) entries(`loops.${name}`, report.loops?.[name]);
+  for (const loops of ["loopsBefore", "loops"]) for (const name of ["started", ...LOOP_GAUGES]) entries(`${loops}.${name}`, report[loops]?.[name]);
   return report;
 }
 
@@ -210,16 +213,28 @@ export function named(entries, nativeRoot) {
 }
 
 /**
+ * The passes of each loop that can have run statements in a window from the
+ * report `before` to the report `after`: those begun in it and those under way
+ * when it started. The window starts at `before`'s store counts and ends at
+ * `after`'s, so it counts passes from `before.loopsBefore`, read before the
+ * store, to `after.loops`, read after it: a pass running at either edge is in
+ * one count or the other.
+ */
+export function windowPasses(before, after) {
+  const begun = combine(after.loops.started, before.loopsBefore.started, -1);
+  return combine(begun, before.loopsBefore.busy, 1).filter((entry) => entry.count > 0);
+}
+
+/**
  * The statement budget of an idle window: each loop's pinned statements per
- * pass times its passes, those begun in the window plus those under way when
- * it started. The loops are read after the store counts, so a pass that began
- * before the window's store counts were read is one or the other.
+ * pass times its `windowPasses`. A pass under way at the start may have run
+ * its statements before it, so the budget is an upper bound.
  */
 export function idleBudget(before, after, perPass) {
-  const started = since(after, before).loops.started;
+  const passes = windowPasses(before, after);
   const parts = Object.entries(perPass).map(([loop, statements]) => {
-    const passes = countOf(started, loop) + countOf(before.loops.busy, loop);
-    return { loop, passes, statements: passes * statements };
+    const count = countOf(passes, loop);
+    return { loop, passes: count, statements: count * statements };
   });
   return { parts, statements: total(parts.map((part) => ({ count: part.statements }))) };
 }
@@ -234,36 +249,35 @@ export function idleBudget(before, after, perPass) {
  * - no connection opened;
  * - no write transaction, apart from `heartbeatWrites` per push heartbeat;
  * - no empty write transaction;
- * - no more statements than `idleBudget` allows, plus `edgeStatements` that
- *   can move across the window's edges.
+ * - no more statements than `idleBudget` allows.
  */
 export function idleFindings(before, after, limits, nativeRoot) {
   const findings = [];
   const label = (entries) => describe(named(entries, nativeRoot));
   const expected = Object.entries(limits.running).map(([loop, count]) => ({ label: loop, count }));
-  for (const [when, counts] of [
-    ["start", before],
-    ["end", after],
+  for (const [when, running] of [
+    ["start", before.loopsBefore.running],
+    ["end", after.loops.running],
   ]) {
-    const off = combine(counts.loops.running, expected, -1);
-    if (off.length > 0) findings.push(`loops running at the ${when} differ from ${describe(expected)}: ${describe(counts.loops.running)}`);
+    const off = combine(running, expected, -1);
+    if (off.length > 0) findings.push(`loops running at the ${when} differ from ${describe(expected)}: ${describe(running)}`);
   }
-  const work = since(after, before);
-  const unpriced = work.loops.started.filter((entry) => limits.perPass[entry.label] === undefined);
+  const passes = windowPasses(before, after);
+  const unpriced = passes.filter((entry) => limits.perPass[entry.label] === undefined);
   if (unpriced.length > 0) findings.push(`ran passes of loops with no pinned cost: ${describe(unpriced)}`);
+  const work = since(after, before);
   const opened = total(work.store.opens);
   if (opened > 0) findings.push(`opened ${opened} connections: ${label(work.store.opens)}`);
-  const heartbeats = countOf(work.loops.started, "pushHeartbeat") + countOf(before.loops.busy, "pushHeartbeat");
+  const heartbeats = countOf(passes, "pushHeartbeat");
   const written = writes(work);
   const allowed = heartbeats * limits.heartbeatWrites;
   if (total(written) > allowed) findings.push(`ran ${total(written)} write transactions, more than ${allowed} for ${heartbeats} heartbeats: ${label(written)}`);
   if (total(work.store.emptyWrites) > 0) findings.push(`ran ${total(work.store.emptyWrites)} empty write transactions: ${label(work.store.emptyWrites)}`);
   const statements = total(work.store.statements);
   const budget = idleBudget(before, after, limits.perPass);
-  const limit = budget.statements + limits.edgeStatements;
-  if (statements > limit) {
-    const passes = budget.parts.map((part) => `${part.passes} ${part.loop}`).join(", ");
-    findings.push(`ran ${statements} statements, more than ${limit} for ${passes} and the window's edges: ${label(work.store.statements)}`);
+  if (statements > budget.statements) {
+    const parts = budget.parts.map((part) => `${part.passes} ${part.loop}`).join(", ");
+    findings.push(`ran ${statements} statements, more than ${budget.statements} for ${parts}: ${label(work.store.statements)}`);
   }
   return findings;
 }

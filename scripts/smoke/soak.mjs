@@ -24,7 +24,7 @@
 // - connections it opens for itself (not for read snapshots, which follow the
 //   soak's own reads) and write transactions per operation stay steady from
 //   one checkpoint to the next;
-// - shutting down runs no empty write transaction;
+// - shutting down a settled hub runs no empty write transaction;
 // - over the whole run, empty write transactions come only from the known
 //   functions in LIMITS, within their caps.
 // Every failure names the store call and its count.
@@ -62,15 +62,14 @@ const LIMITS = {
   idle: {
     // One account and the soak's one event stream.
     running: { worker: 1, push: 1, receivedMedia: 1, eventStream: 1 },
-    // Statements per pass of each loop while idle, measured exactly: a push
-    // pass checks the session (10), an event stream pass reads new events (2),
-    // a received-media pass finds nothing to admit (6), a worker pass finds
-    // nothing to do (42) and a push heartbeat checks and saves the login (89).
-    perPass: { push: 10, eventStream: 2, receivedMedia: 6, worker: 42, pushHeartbeat: 89 },
-    // A connection counts a statement that finished early when its next one
-    // starts, so a few of one pass's statements can land across a window's
-    // edge. Allowed: one push pass; seen: 3.
-    edgeStatements: 10,
+    // Statements per pass of each loop while idle, each measured between two
+    // readings with no other pass of a kind but push and event stream under
+    // way: a push pass checks the session (10), an event stream pass reads new
+    // events (2), a received-media pass finds nothing to admit (6), a worker
+    // pass finds nothing to do (47) and a push heartbeat checks and saves the
+    // login (69). The budget counts a pass under way at the window's start in
+    // full, so it is an upper bound whatever the window's length.
+    perPass: { push: 10, eventStream: 2, receivedMedia: 6, worker: 47, pushHeartbeat: 69 },
     // A push heartbeat saves the network authorization and finishes its
     // publication.
     heartbeatWrites: 2,
@@ -220,9 +219,11 @@ async function beginActivity() {
 async function waitConnected() {
   await waitFor(`${account} push connected`, async () => (await a.account(account)).incomingTransport === "simulator_push", 60000);
 }
-// Stops the hub gracefully and checks the work of shutting down, from the
-// counts it prints once its store has closed.
-async function stopHub() {
+// Stops the hub gracefully and counts the work of shutting down, from the
+// counts it prints once its store has closed. With `checkShutdown`, which a
+// checkpoint passes once the idle window has shown the hub settled, shutting
+// down may run no empty write transaction.
+async function stopHub({ checkShutdown = false } = {}) {
   const before = await hubCounts();
   ledger.end(before);
   const status = await a.status();
@@ -240,7 +241,7 @@ async function stopHub() {
   console.error(
     `shutdown: ${counted.total(shutdown.store.statements)} statements, ${counted.total(counted.writes(shutdown))} write transactions, ${counted.total(shutdown.store.opens)} opens, empty writes ${counted.describe(empty)}`,
   );
-  assert.deepEqual(empty, [], "empty write transactions while shutting down");
+  if (checkShutdown) assert.deepEqual(empty, [], "empty write transactions while shutting down");
   ledger.retire(final);
 }
 async function crashHub() {
@@ -481,7 +482,7 @@ function checkIdleWork(before, after) {
   const budget = counted.idleBudget(before, after, LIMITS.idle.perPass);
   const passes = budget.parts.map((part) => `${part.passes} ${part.loop} × ${LIMITS.idle.perPass[part.loop]}`).join(" + ");
   console.error(
-    `idle work: ${statements} statements, budget ${budget.statements} (${passes}), ${counted.total(counted.writes(work))} write transactions, ${counted.total(work.store.opens)} opens, ${counted.total(work.accountLocks)} account lock acquisitions; running ${counted.describe(after.loops.running)}`,
+    `idle work: ${statements} statements, budget ${budget.statements} (${passes}), margin ${budget.statements - statements}, ${counted.total(counted.writes(work))} write transactions, ${counted.total(work.store.opens)} opens, ${counted.total(work.accountLocks)} account lock acquisitions; running ${counted.describe(after.loops.running)}`,
   );
   console.error(`  idle statements: ${counted.describe(counted.named(work.store.statements, nativeRoot), 6)}`);
   const findings = counted.idleFindings(before, after, LIMITS.idle, nativeRoot);
@@ -515,7 +516,7 @@ function checkCost(index, activity) {
 async function checkpoint(afterRound) {
   const idleMetrics = await idle();
   const activity = ledger.takeActivity();
-  await stopHub();
+  await stopHub({ checkShutdown: true });
   totals.restarts += 1;
   const hubDir = join(data, "hub");
   const agentDir = join(hubDir, "accounts", account, "agent");
@@ -594,6 +595,8 @@ try {
     await round(index);
     if ((index + 1) % checkpointEvery === 0 || index === rounds - 1) await checkpoint(index);
   }
+  // The last start's storage maintenance may still be running, so this stop
+  // only adds its counts to the run's; the checkpoints checked shutdown.
   await stopHub();
   const empty = counted.named(ledger.run.store.emptyWrites, nativeRoot);
   console.error(
