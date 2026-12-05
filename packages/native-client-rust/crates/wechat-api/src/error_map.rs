@@ -52,6 +52,9 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("invalid_sticker_source", StatusCode::BAD_REQUEST),
     ("message_not_found", StatusCode::NOT_FOUND),
     ("no_contact_change", StatusCode::BAD_REQUEST),
+    // The public code a lookup of an unknown item already reports through the
+    // "no rows" rule below, such as `GET /threads/{id}` for an unknown chat.
+    ("not_found", StatusCode::NOT_FOUND),
     ("one_contact_change_per_request", StatusCode::BAD_REQUEST),
     ("source_size_limit", StatusCode::PAYLOAD_TOO_LARGE),
     ("stale_contact_privacy", StatusCode::PRECONDITION_FAILED),

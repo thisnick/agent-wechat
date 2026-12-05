@@ -10,7 +10,7 @@ use anyhow::{Context, Result};
 use serde::Serialize;
 use std::collections::{BTreeMap, VecDeque};
 use wechat_protocol::calls::{
-    audio_packet::{self, Live96, MediaContext, MediaEpoch},
+    audio_packet::{self, Live96, LiveMediaError, MediaContext, MediaEpoch},
     relay::SelectedRelay,
     rudp::{self, RudpAckTracker},
     video_packet::{
@@ -235,15 +235,7 @@ impl ConferenceReceiver {
             Err(error) => {
                 self.report.invalid_packets += 1;
                 self.report.invalid_while_inactive += u64::from(!decode_audio);
-                let reason = match error.to_string().as_str() {
-                    "Call media authentication failed" => "authentication",
-                    "Authenticated media nonce conflict" => "same_sender_nonce_conflict",
-                    "Media generation changed or closed" => "closed_or_stale",
-                    "Media room/member mismatch" => "room_or_clear_member",
-                    "Protected media member mismatch or extent" => "protected_member",
-                    "Unsupported Live96 packet family or extension" => "family_or_extension",
-                    _ => "other",
-                };
+                let reason = invalid_reason(&error);
                 *self.report.invalid_reasons.entry(reason).or_default() += 1;
                 return Ok(out);
             }
@@ -473,6 +465,20 @@ impl Drop for ConferenceReceiver {
     }
 }
 
+/// The [`StreamReport::invalid_reasons`] key for a packet `Live96::open` refused.
+fn invalid_reason(error: &anyhow::Error) -> &'static str {
+    match error.downcast_ref::<LiveMediaError>() {
+        Some(LiveMediaError::AuthenticationFailed) => "authentication",
+        Some(LiveMediaError::NonceConflict) => "same_sender_nonce_conflict",
+        Some(LiveMediaError::GenerationClosed) => "closed_or_stale",
+        Some(LiveMediaError::RoomOrMemberMismatch) => "room_or_clear_member",
+        Some(LiveMediaError::ProtectedMemberMismatch) => "protected_member",
+        Some(LiveMediaError::UnsupportedFamilyOrExtension) => "family_or_extension",
+        // Includes a cross-direction nonce reuse and untyped failures.
+        _ => "other",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -480,6 +486,76 @@ mod tests {
         audio_packet::TransmitScope,
         video_packet::{encode_irequest, RsmVideoPacketizer, VideoWireCodec},
     };
+
+    #[test]
+    fn refused_packets_keep_their_invalid_reasons() {
+        for (cause, reason) in [
+            (LiveMediaError::AuthenticationFailed, "authentication"),
+            (LiveMediaError::NonceConflict, "same_sender_nonce_conflict"),
+            (LiveMediaError::GenerationClosed, "closed_or_stale"),
+            (LiveMediaError::RoomOrMemberMismatch, "room_or_clear_member"),
+            (LiveMediaError::ProtectedMemberMismatch, "protected_member"),
+            (
+                LiveMediaError::UnsupportedFamilyOrExtension,
+                "family_or_extension",
+            ),
+            (LiveMediaError::CrossDirectionNonceReuse, "other"),
+        ] {
+            assert_eq!(
+                invalid_reason(&anyhow::Error::new(cause)),
+                reason,
+                "{cause}"
+            );
+        }
+        let untyped = anyhow::anyhow!("Invalid call ciphertext extent");
+        assert_eq!(invalid_reason(&untyped), "other");
+    }
+
+    #[test]
+    fn corrupt_and_stale_packets_are_counted_by_reason() {
+        let selected = SelectedRelay {
+            room_id: 42,
+            room_key: 77,
+            own_member: 0,
+            connection_id: 1,
+            endpoint: "127.0.0.1:6000".parse().unwrap(),
+            media_key: zeroize::Zeroizing::new([7; 32]),
+            merge_mode: false,
+        };
+        let epoch = MediaEpoch {
+            account_generation: 1,
+            logout_epoch: 0,
+            call_generation: 1,
+            key_generation: 1,
+        };
+        let mut rx = ConferenceReceiver::new(&selected, 1, epoch).unwrap();
+        let context = MediaContext {
+            room_id: 42,
+            own_member: 1,
+            peer_member: 0,
+            connection_id: 1,
+        };
+        let mut peer_tx = Live96::new([7; 32], 77, context, epoch).unwrap();
+        let scope = TransmitScope::LegacyRelayAudio { key_generation: 1 };
+        peer_tx.authorize_transmit(epoch, scope).unwrap();
+        let probe = peer_tx.seal_probe_init(epoch, 0).unwrap();
+        let mut corrupt = probe.clone();
+        *corrupt.last_mut().unwrap() ^= 1;
+        rx.consume_media(epoch, &corrupt, 0, true).unwrap();
+        let stale = MediaEpoch {
+            call_generation: 2,
+            ..epoch
+        };
+        rx.consume_media(stale, &probe, 20, true).unwrap();
+        // The stale epoch closed the channel, so the current one is refused too.
+        rx.consume_media(epoch, &probe, 40, false).unwrap();
+        assert_eq!(
+            rx.report.invalid_reasons,
+            BTreeMap::from([("authentication", 1), ("closed_or_stale", 2)])
+        );
+        assert_eq!(rx.report.invalid_packets, 3);
+        assert_eq!(rx.report.invalid_while_inactive, 1);
+    }
 
     #[test]
     fn video_stream_id_ignores_irequest_and_nack_and_tracks_rsm_video() {

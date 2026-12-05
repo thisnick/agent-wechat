@@ -114,6 +114,7 @@ impl Core {
         if let Some(row) = self.store.find_media_job(account, &key, &hash)? {
             return Ok(public_job(account, &row));
         }
+        self.account_state(account)?;
         let fence = self.media_authorization_fence(account)?;
         self.write_options(account, "pack-admission")?;
         let id = format!("job_{}", uuid::Uuid::new_v4());

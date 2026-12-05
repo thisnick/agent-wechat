@@ -36,7 +36,7 @@ pub(super) async fn handle_control_event(
                     bus,
                     &mut state.last_media_report,
                     &mut state.rec_jobs,
-                    true,
+                    CallEnd::at(CallState::Ended),
                 );
             }
             bus.publish_media(None);
@@ -424,7 +424,7 @@ async fn apply_call_state(
                     bus,
                     &mut state.last_media_report,
                     &mut state.rec_jobs,
-                    view.state == CallState::Ended,
+                    CallEnd::at(view.state),
                 );
             }
             CallState::Ending => {

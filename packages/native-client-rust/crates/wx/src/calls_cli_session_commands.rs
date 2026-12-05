@@ -360,6 +360,7 @@ pub(super) async fn hangup(
             "callId": Value::Null,
             "hadCall": false,
             "ended": true,
+            "state": Value::Null,
             "eventSeq": before_seq,
         })));
         return;
@@ -380,7 +381,7 @@ pub(super) async fn hangup(
                 ctx.bus,
                 ctx.last_media_report,
                 ctx.rec_jobs,
-                true,
+                CallEnd::at(CallState::Ended),
             );
         }
         Some(view) if view.state == CallState::Ending => {

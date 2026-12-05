@@ -123,18 +123,24 @@ impl Core {
             })?;
             // Profile order is authoritative. Server IDs are opaque identities,
             // never an ordering key or a substitute for a message timestamp.
-            let latest = page
-                .items
-                .iter()
-                .find(|message| {
-                    message.peer.as_deref() == Some(thread.as_str())
-                        && message.server_message_id.as_deref().is_some_and(|id| {
-                            id.parse::<u64>()
-                                .is_ok_and(|n| n != 0 && n.to_string() == id)
-                        })
-                        && u32::try_from(message.create_time).is_ok_and(|time| time != 0)
-                })
-                .context(codes::READ_NOTIFICATION_BOUNDARY_UNAVAILABLE)?;
+            let latest = page.items.iter().find(|message| {
+                message.peer.as_deref() == Some(thread.as_str())
+                    && message.server_message_id.as_deref().is_some_and(|id| {
+                        id.parse::<u64>()
+                            .is_ok_and(|n| n != 0 && n.to_string() == id)
+                    })
+                    && u32::try_from(message.create_time).is_ok_and(|time| time != 0)
+            });
+            // Without a message to mark read through, the chat is not found when
+            // the profile has no session row for it either, as for the other
+            // thread routes. Messages decide first, so a chat whose session row
+            // is missing (written after its messages) can still be marked read.
+            let Some(latest) = latest else {
+                if reader.thread_exists(&thread)? {
+                    bail!(codes::READ_NOTIFICATION_BOUNDARY_UNAVAILABLE);
+                }
+                bail!(codes::NOT_FOUND);
+            };
             let through = crate::message_id(&latest.id)?;
             let mut notification = SessionReadNotification {
                 peer_username: thread.clone(),

@@ -49,6 +49,10 @@ impl Core {
             ),
             codes::INVALID_STICKER_DOWNLOAD
         );
+        // A transfer needs a signed-in account; cached bytes complete without one.
+        if asset.state != "available" {
+            self.account_state(account)?;
+        }
         let job = format!("job_{}", uuid::Uuid::new_v4());
         let (mut row, created) = self.store.create_media_job(
             account,
@@ -242,6 +246,10 @@ impl Core {
             asset.state != "unavailable" || asset.retryable,
             codes::STICKER_SOURCE_UNAVAILABLE
         );
+        // A transfer needs a signed-in account; cached bytes complete without one.
+        if asset.state != "available" {
+            self.account_state(account)?;
+        }
         let id = format!("job_{}", uuid::Uuid::new_v4());
         let (mut row, created) = self.store.create_media_job(
             account,

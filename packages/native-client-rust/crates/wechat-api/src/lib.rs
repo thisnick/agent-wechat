@@ -15,9 +15,12 @@ mod http_interface_tests;
 #[cfg(test)]
 mod http_route_table;
 mod media;
+mod read_state;
 #[cfg(test)]
 mod schema_listing;
 mod stickers;
+#[cfg(test)]
+mod test_accounts;
 use anyhow::{bail, Context, Result};
 use axum::{
     extract::{DefaultBodyLimit, Extension, Path, Query, Request, State},
@@ -712,19 +715,6 @@ async fn send_status(
     Ok(Json(value.map_err(anyhow::Error::from)?))
 }
 
-async fn read_state(
-    State(app): State<App>,
-    Extension(c): Extension<Claims>,
-    Path((a, thread)): Path<(String, String)>,
-    Json(input): Json<contracts::NativeReadRequest>,
-) -> ApiResult<Json<Value>> {
-    c.require(Some(&a), "read-state")?;
-    let result = app
-        .core
-        .mark_thread_read(&a, &thread, &input.expected_version)
-        .await?;
-    Ok(Json(result))
-}
 /// Options for reading the event log or stream.
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -975,7 +965,7 @@ pub fn router(core: Arc<Core>, token: &str) -> Router {
         .api_route("/v1/accounts/{a}/sends/{id}", get(send_status))
         .api_route(
             "/v1/accounts/{a}/threads/{thread}/read-state",
-            post(read_state),
+            post(read_state::mark_read),
         )
         .api_route("/v1/accounts/{a}/events", get(events))
         .api_route("/v1/accounts/{a}/events/stream", get(stream))

@@ -124,7 +124,7 @@ impl Core {
             .catalog_rows(account, kind, None, &reader, own.as_deref(), None)?
             .into_iter()
             .find(|r| r["id"] == id)
-            .context("no rows")?;
+            .context(codes::NOT_FOUND)?;
         if kind == "threads" {
             self.thread_summaries(
                 account,

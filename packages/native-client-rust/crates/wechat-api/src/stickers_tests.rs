@@ -24,12 +24,7 @@ fn setup() -> (tempfile::TempDir, Arc<Core>, Router) {
 
 /// Give account `one` an official profile whose Saved collection holds `SAVED`.
 fn save_one(core: &Core) {
-    let account = core.store.account("one").unwrap();
-    let (location, keys, _) =
-        wechat_profile::initialize_profile(&account.profile_path, &[42; 32]).unwrap();
-    let keyfile = core.store.root.join("accounts/one/agent/profile-keys.json");
-    keys.write_new(&keyfile).unwrap();
-    core.store.set_keys_file("one", &keyfile).unwrap();
+    let (location, keys) = crate::test_accounts::profile(core);
     wechat_profile::apply_saved_stickers(
         &location,
         &keys,
@@ -64,12 +59,27 @@ async fn send_with_key(
     body: Option<Value>,
     key: Option<&str>,
 ) -> (StatusCode, Value) {
+    send_matching(app, method, uri, body, key, None).await
+}
+
+/// Like `send_with_key`, with an `If-Match` collection revision when given.
+async fn send_matching(
+    app: Router,
+    method: &str,
+    uri: &str,
+    body: Option<Value>,
+    key: Option<&str>,
+    revision: Option<&str>,
+) -> (StatusCode, Value) {
     let mut request = Request::builder()
         .method(method)
         .uri(uri)
         .header("authorization", format!("Bearer {OWNER}"));
     if let Some(key) = key {
         request = request.header("idempotency-key", key);
+    }
+    if let Some(revision) = revision {
+        request = request.header("if-match", revision);
     }
     if body.is_some() {
         request = request.header("content-type", "application/json");
@@ -123,6 +133,8 @@ async fn saved_item_reads_canonicalize_the_id_and_reject_a_malformed_one() {
 async fn saved_original_downloads_reject_a_malformed_sticker_id() {
     let (_temp, core, app) = setup();
     save_one(&core);
+    // Signed in: an account that isn't gets 409 auth_required before the lookup.
+    crate::test_accounts::sign_in(&core);
     let uri = "/v1/accounts/one/sticker-downloads";
     // Before routing through the handle this was 404 custom_sticker_not_found.
     let (status, body) = send(
@@ -253,4 +265,139 @@ async fn a_preparation_id_with_a_control_character_is_rejected() {
         error(status, &body),
         (StatusCode::BAD_REQUEST, "invalid_request")
     );
+}
+
+/// Sign account `one` out through `POST /logout`, as a user does. Its saved
+/// credentials, and so its `account-state`, stay until they are forgotten.
+async fn sign_out(core: &Core, app: &Router) {
+    crate::test_accounts::sign_in(core);
+    let uri = "/v1/accounts/one/logout";
+    let (status, _) = send_with_key(app.clone(), "POST", uri, None, Some("sign-out")).await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    assert!(core.store.runtime("one", "logged-out").unwrap().is_some());
+    assert!(core
+        .store
+        .runtime("one", "account-state")
+        .unwrap()
+        .is_some());
+}
+
+/// Every sticker admission's request for a signed-out account, with the
+/// `If-Match` revision the Saved mutations require.
+fn sticker_admissions() -> Vec<(&'static str, String, Option<Value>, Option<String>)> {
+    use wechat_core::{
+        AddCustomStickerRequest, CustomStickerPosition, CustomStickerSource,
+        MoveCustomStickerRequest, StickerDownloadRequest, StickerSendKind, StickerSendRequest,
+        StickerSendSource, StickerSyncRequest, StickerSyncScope,
+    };
+    fn json<T: serde::Serialize>(value: &T) -> Value {
+        serde_json::to_value(value).unwrap()
+    }
+    let send = StickerSendRequest {
+        kind: StickerSendKind::Sticker,
+        thread_id: "peer".into(),
+        source: StickerSendSource::Saved {
+            sticker_id: SAVED.into(),
+        },
+    };
+    let download = |pack_id: Option<&str>, sticker_id: Option<&str>, asset_id: Option<&str>| {
+        StickerDownloadRequest {
+            asset_id: asset_id.map(Into::into),
+            sticker_id: sticker_id.map(Into::into),
+            pack_id: pack_id.map(Into::into),
+        }
+    };
+    let add = AddCustomStickerRequest {
+        source: CustomStickerSource::Prepared {
+            preparation_id: "job_unknown".into(),
+        },
+    };
+    let position = CustomStickerPosition { after_id: None };
+    let sync = |scope| StickerSyncRequest { scope };
+    let revision = Some(format!("\"{}\"", "0".repeat(64)));
+    let one = |tail: &str| format!("/v1/accounts/one/{tail}");
+    let saved = one(&format!("custom-stickers/{SAVED}"));
+    let pack = one("sticker-packs/synthetic.pack/membership");
+    vec![
+        ("POST", one("sends"), Some(json(&send)), None),
+        (
+            "POST",
+            one("sticker-downloads"),
+            Some(json(&download(Some("synthetic.pack"), None, None))),
+            None,
+        ),
+        (
+            "POST",
+            one("sticker-downloads"),
+            Some(json(&download(None, Some(SAVED), None))),
+            None,
+        ),
+        (
+            "POST",
+            one("sticker-downloads"),
+            Some(json(&download(
+                None,
+                None,
+                Some("sticker_preview_synthetic"),
+            ))),
+            None,
+        ),
+        ("POST", one("custom-stickers"), Some(json(&add)), None),
+        (
+            "PATCH",
+            saved.clone(),
+            Some(json(&MoveCustomStickerRequest { position })),
+            revision.clone(),
+        ),
+        ("DELETE", saved, None, revision),
+        ("PUT", pack.clone(), Some(json!({})), None),
+        ("DELETE", pack, None, None),
+        (
+            "POST",
+            one("sticker-syncs"),
+            Some(json(&sync(StickerSyncScope::Saved))),
+            None,
+        ),
+        (
+            "POST",
+            one("sticker-syncs"),
+            Some(json(&sync(StickerSyncScope::All))),
+            None,
+        ),
+    ]
+}
+
+#[tokio::test]
+async fn sticker_admissions_report_a_signed_out_account_as_auth_required() {
+    let (_temp, core, app) = setup();
+    save_one(&core);
+    sign_out(&core, &app).await;
+    let mut actual = vec![];
+    let mut expected = vec![];
+    for (method, uri, body, revision) in sticker_admissions() {
+        let key = Some("signed-out");
+        let preview = body
+            .clone()
+            .and_then(|body| {
+                serde_json::from_value::<wechat_core::StickerDownloadRequest>(body).ok()
+            })
+            .is_some_and(|request| request.asset_id.is_some());
+        let (status, body) =
+            send_matching(app.clone(), method, &uri, body, key, revision.as_deref()).await;
+        let (status, code) = error(status, &body);
+        actual.push(format!("{method} {uri}: {} {code}", status.as_u16()));
+        // Before, the requests that take the media fence were 500
+        // operation_failed (media_authorization_changed), and a Saved original
+        // download that needs a transfer was 202 with a job that fails later.
+        // Downloads check the sign-in only when they need a transfer, so an
+        // unknown preview asset is still not found.
+        let want = if preview {
+            "404 not_found"
+        } else {
+            "409 auth_required"
+        };
+        expected.push(format!("{method} {uri}: {want}"));
+    }
+    assert_eq!(actual, expected);
+    assert!(core.store.queued_media_jobs("one").unwrap().is_empty());
 }

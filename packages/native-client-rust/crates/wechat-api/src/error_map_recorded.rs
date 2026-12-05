@@ -579,6 +579,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     (codes::NO_CONTACT_CHANGE, 400, "no_contact_change"),
     (codes::NORMAL_VIDEO_FORMAT, 500, "operation_failed"),
     (codes::NORMAL_VIDEO_SIZE_LIMIT, 500, "operation_failed"),
+    (codes::NOT_FOUND, 404, "not_found"),
     (
         codes::OFFICIAL_PROFILE_AMBIGUOUS,
         409,
