@@ -754,7 +754,6 @@ pub(crate) async fn run_with_daemon(
 }
 
 /// Entrypoint for local-IPC session commands that require no daemon flags or token.
-#[expect(clippy::too_many_lines)]
 pub(crate) async fn run_local(command: SessionCommand, json: bool) -> Result<()> {
     let output = Output::new(json);
     match command {
@@ -773,11 +772,6 @@ pub(crate) async fn run_local(command: SessionCommand, json: bool) -> Result<()>
             let result =
                 stop_session(&session_dir, !no_hangup, Duration::from_secs(wait_secs)).await?;
             output.print(&result)
-        }
-        SessionCommand::Status { target } => {
-            let resp =
-                ipc_call(&target, json!({ "op": "status" }), Duration::from_secs(15)).await?;
-            output.print(&resp)
         }
         SessionCommand::Events {
             target,
@@ -819,268 +813,16 @@ pub(crate) async fn run_local(command: SessionCommand, json: bool) -> Result<()>
             .await?;
             output.print(&resp)
         }
-        SessionCommand::Ready { target, state } => {
-            let resp = ipc_call(
-                &target,
-                json!({ "op": "ready", "ready": state == "on" }),
-                Duration::from_secs(35),
-            )
-            .await?;
-            output.print(&resp)
-        }
-        SessionCommand::Dial {
-            target,
-            contact,
-            video,
-            muted,
-            camera_off,
-            audio,
-            video_source,
-        } => {
-            let resp = ipc_call(
-                &target,
-                json!({
-                    "op": "dial",
-                    "contact": contact,
-                    "video": video,
-                    "muted": muted,
-                    "cameraOff": camera_off,
-                    "audio": audio.map(resolve_audio_spec_path),
-                    "videoSource": video_source.map(resolve_video_spec_path),
-                }),
-                Duration::from_secs(40),
-            )
-            .await?;
-            output.print(&resp)
-        }
-        SessionCommand::Answer {
-            target,
-            call_id,
-            muted,
-            camera_off,
-            audio,
-            video_source,
-        } => {
-            let resp = ipc_call(
-                &target,
-                json!({
-                    "op": "answer",
-                    "callId": call_id,
-                    "muted": muted,
-                    "cameraOff": camera_off,
-                    "audio": audio.map(resolve_audio_spec_path),
-                    "videoSource": video_source.map(resolve_video_spec_path),
-                }),
-                Duration::from_secs(40),
-            )
-            .await?;
-            output.print(&resp)
-        }
-        SessionCommand::Reject { target, call_id } => {
-            let resp = ipc_call(
-                &target,
-                json!({ "op": "reject", "callId": call_id }),
-                Duration::from_secs(35),
-            )
-            .await?;
-            output.print(&resp)
-        }
-        SessionCommand::Hangup { target } => {
-            let resp =
-                ipc_call(&target, json!({ "op": "hangup" }), Duration::from_secs(45)).await?;
-            output.print(&resp)
-        }
-        SessionCommand::Conference { command: Some(cmd) } => match cmd {
-            SessionConferenceCommand::Start {
-                target,
-                group,
-                invitees,
-                video,
-                muted,
-                camera_off,
-                audio,
-                video_source,
-            } => {
-                let resp = ipc_call(
-                    &target,
-                    json!({
-                        "op": "conference.start",
-                        "group": group,
-                        "invitees": invitees,
-                        "video": video,
-                        "muted": muted,
-                        "cameraOff": camera_off,
-                        "audio": audio.map(resolve_audio_spec_path),
-                        "videoSource": video_source.map(resolve_video_spec_path),
-                    }),
-                    Duration::from_secs(40),
-                )
-                .await?;
-                output.print(&resp)
-            }
-            SessionConferenceCommand::Join {
-                target,
-                group,
-                invitation_id,
-                video,
-                muted,
-                camera_off,
-                audio,
-                video_source,
-            } => {
-                let resp = ipc_call(
-                    &target,
-                    json!({
-                        "op": "conference.join",
-                        "group": group,
-                        "invitationId": invitation_id,
-                        "video": video,
-                        "muted": muted,
-                        "cameraOff": camera_off,
-                        "audio": audio.map(resolve_audio_spec_path),
-                        "videoSource": video_source.map(resolve_video_spec_path),
-                    }),
-                    Duration::from_secs(40),
-                )
-                .await?;
-                output.print(&resp)
-            }
-            SessionConferenceCommand::Invite { target, contacts } => {
-                let resp = ipc_call(
-                    &target,
-                    json!({ "op": "conference.invite", "contacts": contacts }),
-                    Duration::from_secs(35),
-                )
-                .await?;
-                output.print(&resp)
-            }
-        },
-        SessionCommand::Mute { target } => {
-            let resp = ipc_call(
-                &target,
-                json!({ "op": "mute", "muted": true }),
-                Duration::from_secs(35),
-            )
-            .await?;
-            output.print(&resp)
-        }
-        SessionCommand::Unmute { target } => {
-            let resp = ipc_call(
-                &target,
-                json!({ "op": "mute", "muted": false }),
-                Duration::from_secs(35),
-            )
-            .await?;
-            output.print(&resp)
-        }
-        SessionCommand::Camera { target, state } => {
-            let resp = ipc_call(
-                &target,
-                json!({ "op": "camera", "enabled": state == "on" }),
-                Duration::from_secs(35),
-            )
-            .await?;
-            output.print(&resp)
-        }
-        SessionCommand::Watch {
-            target,
-            state,
-            track,
-        } => {
-            let resp = ipc_call(
-                &target,
-                json!({ "op": "watch", "enabled": state == "on", "track": track }),
-                Duration::from_secs(35),
-            )
-            .await?;
-            output.print(&resp)
-        }
-        SessionCommand::ClearAudio { target } => {
-            let resp = ipc_call(
-                &target,
-                json!({ "op": "clear_audio" }),
-                Duration::from_secs(35),
-            )
-            .await?;
-            output.print(&resp)
-        }
-        SessionCommand::ClearVideo { target } => {
-            let resp = ipc_call(
-                &target,
-                json!({ "op": "clear_video" }),
-                Duration::from_secs(35),
-            )
-            .await?;
-            output.print(&resp)
-        }
-        SessionCommand::Audio { target, source } => {
-            let resp = ipc_call(
-                &target,
-                json!({ "op": "audio", "source": resolve_audio_spec_path(source) }),
-                Duration::from_secs(20),
-            )
-            .await?;
-            output.print(&resp)
-        }
-        SessionCommand::Video { target, source } => {
-            let resp = ipc_call(
-                &target,
-                json!({ "op": "video", "source": resolve_video_spec_path(source) }),
-                Duration::from_secs(20),
-            )
-            .await?;
-            output.print(&resp)
-        }
-        SessionCommand::Keyframe { target, track } => {
-            let resp = ipc_call(
-                &target,
-                json!({ "op": "keyframe", "track": track }),
-                Duration::from_secs(15),
-            )
-            .await?;
-            output.print(&resp)
-        }
-        SessionCommand::Snapshot { target, track, out } => {
-            let resp = ipc_call(
-                &target,
-                json!({
-                    "op": "snapshot",
-                    "track": track,
-                    "out": out.map(|p| resolve_client_path(p).display().to_string()),
-                }),
-                Duration::from_secs(15),
-            )
-            .await?;
-            output.print(&resp)
-        }
-        SessionCommand::Record { command: Some(cmd) } => match cmd {
-            SessionRecordCommand::Start { target, out } => {
-                let resp = ipc_call(
-                    &target,
-                    json!({
-                        "op": "record.start",
-                        "dir": out.map(|p| resolve_client_path(p).display().to_string()),
-                    }),
-                    Duration::from_secs(15),
-                )
-                .await?;
-                output.print(&resp)
-            }
-            SessionRecordCommand::Stop { target } => {
-                let resp = ipc_call(
-                    &target,
-                    json!({ "op": "record.stop" }),
-                    Duration::from_secs(60),
-                )
-                .await?;
-                output.print(&resp)
-            }
-        },
         SessionCommand::Conference { command: None } | SessionCommand::Record { command: None } => {
             bail!("choose a subcommand")
         }
         SessionCommand::Start { .. } | SessionCommand::Run { .. } => {
             bail!("internal error: daemon-backed session command reached local handler")
+        }
+        forwarded => {
+            let (target, request, max_wait) = local_commands::forwarded_request(forwarded);
+            let resp = ipc_call(&target, request, max_wait).await?;
+            output.print(&resp)
         }
     }
 }
@@ -1209,21 +951,6 @@ fn ensure_private_session_dir(dir: &Path) -> Result<()> {
     ensure_private_dir_exact(dir)
 }
 
-#[cfg(unix)]
-fn allocate_ipc_socket_path(session_dir: &Path) -> Result<PathBuf> {
-    let direct = session_dir.join("s.sock");
-    // macOS sockaddr_un.sun_path is 104 bytes (103 chars + NUL); keep margin for safety.
-    if direct.as_os_str().len() <= 96 {
-        return Ok(direct);
-    }
-    use sha2::{Digest, Sha256};
-    let hash = Sha256::digest(session_dir.as_os_str().as_encoded_bytes());
-    let hex: String = hash[..8].iter().map(|b| format!("{b:02x}")).collect();
-    let base = std::env::temp_dir().join(format!("wx-{}", wechat_platform::user_key()));
-    ensure_private_dir_exact(&base)?;
-    Ok(base.join(format!("{hex}.sock")))
-}
-
 struct TempFileGuard(Option<PathBuf>);
 
 impl TempFileGuard {
@@ -1304,7 +1031,6 @@ fn session_process_alive(meta: &SessionMetadata) -> bool {
     }
 }
 
-#[expect(clippy::too_many_lines)]
 async fn start_detached(
     spawn: &SessionSpawnContext,
     mut options: SessionRunOptions,
@@ -1322,24 +1048,7 @@ async fn start_detached(
     let session_dir = resolve_session_dir(&options.name, options.dir.as_deref())?;
     ensure_private_session_dir(&session_dir)?;
 
-    // Serialize concurrent `session start` invocations for the same directory.
-    let start_lock = wechat_platform::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .mode(0o600)
-        .custom_flags(wechat_platform::NOFOLLOW)
-        .open(session_dir.join("start.lock"))?;
-    ensure!(
-        start_lock.metadata()?.is_file() && wechat_platform::private_file(&start_lock)?,
-        "session start lock must be a private owned regular file"
-    );
-    start_lock.try_lock_exclusive().with_context(|| {
-        format!(
-            "another `wx calls session start` is already starting {:?}",
-            options.name
-        )
-    })?;
+    let start_lock = local_commands::lock_session_start(&options.name, &session_dir)?;
 
     // Refuse starting a duplicate if an active session already owns this directory.
     if let Ok(Some(existing)) = read_metadata(&session_dir) {
@@ -1361,17 +1070,7 @@ async fn start_detached(
     }
 
     let log_path = session_dir.join("session.log");
-    let log_file = wechat_platform::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .custom_flags(wechat_platform::NOFOLLOW)
-        .open(&log_path)?;
-    ensure!(
-        log_file.metadata()?.is_file() && wechat_platform::private_file(&log_file)?,
-        "session log must be a private owned regular file"
-    );
+    let log_file = local_commands::open_session_log(&log_path)?;
 
     let ephemeral_token_guard =
         TempFileGuard::new(if let Some(secret) = spawn.ephemeral_token.as_deref() {
@@ -1388,43 +1087,8 @@ async fn start_detached(
         .context("API token file is unavailable for detached call session")?;
 
     let executable = std::fs::canonicalize(std::env::current_exe()?)?;
-    let mut cmd = ProcessCommand::new(&executable);
-    cmd.env_remove("AGENT_WECHAT_TOKEN");
-    cmd.arg("--server")
-        .arg(&spawn.endpoint)
-        .arg("--token-file")
-        .arg(token_file)
-        .arg("--account")
-        .arg(&spawn.account);
-    if let Some(ca) = &spawn.ca_cert_file {
-        cmd.arg("--ca-cert-file")
-            .arg(resolve_client_path(ca.clone()));
-    }
-    cmd.args(["calls", "session", "run"])
-        .arg("--name")
-        .arg(&options.name)
-        .arg("--dir")
-        .arg(&session_dir)
-        .arg("--audio")
-        .arg(&options.audio)
-        .arg("--output")
-        .arg(&options.output)
-        .arg("--video")
-        .arg(&options.video)
-        .arg("--receive-video-codec")
-        .arg(&options.receive_video_codec)
-        .arg("--snapshot-interval")
-        .arg(options.snapshot_interval.to_string())
-        .arg("--stats-interval")
-        .arg(options.stats_interval.to_string())
-        .arg("--idle-timeout")
-        .arg(options.idle_timeout.to_string());
-    if options.ready {
-        cmd.arg("--ready");
-    }
-    if let Some(rec) = &options.record_dir {
-        cmd.arg("--record-dir").arg(rec);
-    }
+    let mut cmd =
+        local_commands::session_run_command(spawn, &options, &session_dir, token_file, &executable);
     cmd.stdin(Stdio::null())
         .stdout(Stdio::from(log_file.try_clone()?))
         .stderr(Stdio::from(log_file));
@@ -1433,49 +1097,13 @@ async fn start_detached(
     let mut child = cmd.spawn().context("cannot launch call session process")?;
     let deadline = Instant::now() + Duration::from_secs(15);
     let wait_for_ready = options.ready;
-    let startup = async {
-        loop {
-            if let Some(status) = child.try_wait()? {
-                let tail = read_private_tail(&log_path, 8);
-                bail!(
-                    "call session exited before becoming ready ({status}){}",
-                    if tail.is_empty() {
-                        String::new()
-                    } else {
-                        format!(":\n{tail}")
-                    }
-                );
-            }
-            if Instant::now() >= deadline {
-                bail!("call session readiness deadline reached");
-            }
-            if let Ok(Some(meta)) = read_metadata(&session_dir) {
-                if meta.pid == child.id() {
-                    if let Ok(status) = ipc_call_dir(
-                        &session_dir,
-                        json!({ "op": "status" }),
-                        Duration::from_millis(800),
-                    )
-                    .await
-                    {
-                        if let Some(err) = status
-                            .pointer("/session/readyError")
-                            .and_then(Value::as_str)
-                        {
-                            bail!("call session readiness rejected: {err}");
-                        }
-                        if !wait_for_ready
-                            || status.pointer("/session/ready").and_then(Value::as_bool)
-                                == Some(true)
-                        {
-                            return Ok(status);
-                        }
-                    }
-                }
-            }
-            tokio::time::sleep(Duration::from_millis(75)).await;
-        }
-    }
+    let startup = local_commands::wait_for_session_startup(
+        &mut child,
+        &log_path,
+        &session_dir,
+        wait_for_ready,
+        deadline,
+    )
     .await;
 
     drop(ephemeral_token_guard);
@@ -1484,24 +1112,7 @@ async fn start_detached(
     match startup {
         Ok(status) => Output::new(json).print(&status),
         Err(error) => {
-            if child.try_wait()?.is_none() {
-                #[cfg(unix)]
-                unsafe {
-                    libc::kill(child.id() as i32, libc::SIGTERM);
-                }
-                #[cfg(windows)]
-                {
-                    let _ = child.kill();
-                }
-                for _ in 0..30 {
-                    if child.try_wait()?.is_some() {
-                        break;
-                    }
-                    tokio::time::sleep(Duration::from_millis(50)).await;
-                }
-                let _ = child.kill();
-                let _ = child.wait();
-            }
+            local_commands::stop_failed_session(&mut child).await?;
             Err(error)
         }
     }
@@ -2393,7 +2004,6 @@ fn ipc_err(id: Option<&Value>, code: &str, message: impl Into<String>) -> Value 
     obj
 }
 
-#[expect(clippy::too_many_lines)]
 async fn run_foreground(
     remote: &Remote,
     options: SessionRunOptions,
@@ -2408,163 +2018,33 @@ async fn run_foreground(
 
     let session_dir = resolve_session_dir(&options.name, options.dir.as_deref())?;
     ensure_private_session_dir(&session_dir)?;
-    let lock_file = wechat_platform::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .mode(0o600)
-        .custom_flags(wechat_platform::NOFOLLOW)
-        .open(session_dir.join("session.lock"))?;
-    if lock_file.try_lock_exclusive().is_err() {
-        bail!(
-            "call session {:?} already holds lock in {}",
-            options.name,
-            session_dir.display()
-        );
-    }
+    let lock_file = session_lifecycle::lock_session_dir(&options.name, &session_dir)?;
 
-    let (mut control, hello) = Control::connect(remote).await?;
-    // Remove any ephemeral bearer token file written by `start_detached` now that we connected.
-    let _ = fs::remove_file(session_dir.join("auth.token"));
-    if control.format != CallAudioFormat::default() {
-        control.close().await;
-        bail!("unsupported negotiated call audio format");
-    }
-    let audio_format = AudioFormat::new(
-        control.format.sample_rate,
-        control.format.channels,
-        control.format.frame_ms,
-    )?;
+    let (mut control, hello, audio_format) =
+        session_lifecycle::connect_control(remote, &session_dir).await?;
     let mut audio_io = CallAudioIo::open(audio_source, audio_sink, audio_format).await?;
 
-    let (mut stdio_queue, mut stdio_writer_task) = if stdio {
-        let queue = StdioQueue::new(STDIO_QUEUE_CAP);
-        let queue_r = queue.clone();
-        let writer = tokio::spawn(async move {
-            let mut out = tokio::io::stdout();
-            while let Some(line) = queue_r.pop_wait().await {
-                if out.write_all(line.as_bytes()).await.is_err()
-                    || out.write_all(b"\n").await.is_err()
-                    || out.flush().await.is_err()
-                {
-                    break;
-                }
-            }
-        });
-        (Some(queue), Some(writer))
-    } else {
-        (None, None)
-    };
+    let (mut stdio_queue, mut stdio_writer_task) = session_lifecycle::start_stdio_writer(stdio);
     let bus = SharedEventBus::new(Some(&session_dir.join("events.jsonl")), stdio_queue.clone())?;
 
-    let (cmd_tx, mut cmd_rx) = mpsc::channel::<EngineCommand>(128);
-    let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
+    let (cmd_tx, cmd_rx) = mpsc::channel::<EngineCommand>(128);
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
 
     // Prepare local IPC listener unless disabled.
-    #[allow(unused_mut)]
-    let mut ipc_secret: Option<String> = None;
-    #[allow(unused_mut)]
-    let mut ipc_socket_path: Option<PathBuf> = None;
-    #[allow(unused_mut)]
-    let mut ipc_port: Option<u16> = None;
-    let mut ipc_task: Option<tokio::task::JoinHandle<()>> = None;
+    let mut ipc = if no_ipc {
+        session_lifecycle::SessionIpc::default()
+    } else {
+        session_lifecycle::start_ipc_listener(&session_dir, &bus, &cmd_tx, &shutdown_rx).await?
+    };
 
-    if !no_ipc {
-        let ipc_permits = Arc::new(Semaphore::new(64));
-        #[cfg(unix)]
-        {
-            let sock_path = allocate_ipc_socket_path(&session_dir)?;
-            let _ = fs::remove_file(&sock_path);
-            let listener = tokio::net::UnixListener::bind(&sock_path).with_context(|| {
-                format!("failed to bind session IPC socket {}", sock_path.display())
-            })?;
-            wechat_platform::protect_path(&sock_path, false)?;
-            ipc_socket_path = Some(sock_path);
-            let bus_c = bus.clone();
-            let cmd_tx_c = cmd_tx.clone();
-            let mut stop_c = shutdown_rx.clone();
-            ipc_task = Some(tokio::spawn(async move {
-                loop {
-                    tokio::select! {
-                        _ = stop_c.changed() => break,
-                        accepted = listener.accept() => {
-                            let Ok((stream, _)) = accepted else { continue; };
-                            let Ok(permit) = ipc_permits.clone().try_acquire_owned() else {
-                                drop(stream);
-                                continue;
-                            };
-                            let bus_h = bus_c.clone();
-                            let cmd_h = cmd_tx_c.clone();
-                            tokio::spawn(async move {
-                                let _permit = permit;
-                                let (r, w) = stream.into_split();
-                                handle_ipc_stream(r, w, bus_h, cmd_h, None).await;
-                            });
-                        }
-                    }
-                }
-            }));
-        }
-        #[cfg(windows)]
-        {
-            let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
-            let port = listener.local_addr()?.port();
-            let secret = format!(
-                "{}{}",
-                uuid::Uuid::new_v4().simple(),
-                uuid::Uuid::new_v4().simple()
-            );
-            ipc_port = Some(port);
-            ipc_secret = Some(secret.clone());
-            let bus_c = bus.clone();
-            let cmd_tx_c = cmd_tx.clone();
-            let mut stop_c = shutdown_rx.clone();
-            ipc_task = Some(tokio::spawn(async move {
-                loop {
-                    tokio::select! {
-                        _ = stop_c.changed() => break,
-                        accepted = listener.accept() => {
-                            let Ok((stream, _)) = accepted else { continue; };
-                            let Ok(permit) = ipc_permits.clone().try_acquire_owned() else {
-                                drop(stream);
-                                continue;
-                            };
-                            let bus_h = bus_c.clone();
-                            let cmd_h = cmd_tx_c.clone();
-                            let sec = Some(secret.clone());
-                            tokio::spawn(async move {
-                                let _permit = permit;
-                                let (r, w) = stream.into_split();
-                                handle_ipc_stream(r, w, bus_h, cmd_h, sec).await;
-                            });
-                        }
-                    }
-                }
-            }));
-        }
-    }
-
-    let pid = std::process::id();
-    let (start_ticks, executable) = wechat_platform::process_identity(pid)
-        .map(|(t, e)| (Some(t), Some(e)))
-        .unwrap_or((None, None));
     let account = remote.account()?.to_owned();
     let endpoint_str = remote.base.to_string();
-    let metadata = SessionMetadata {
-        name: options.name.clone(),
-        pid,
-        start_ticks,
-        executable,
-        account: account.clone(),
-        endpoint: endpoint_str.clone(),
-        started_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
-        ipc_socket: ipc_socket_path.clone(),
-        ipc_port,
-        ipc_secret,
-    };
-    write_private_file(
-        &session_dir.join("session.json"),
-        &serde_json::to_vec_pretty(&metadata)?,
+    let pid = session_lifecycle::write_session_metadata(
+        &options.name,
+        &session_dir,
+        &account,
+        &endpoint_str,
+        &mut ipc,
     )?;
 
     bus.emit(json!({
@@ -2583,796 +2063,75 @@ async fn run_foreground(
     bus.emit_call_event(&hello);
 
     // Spawn stdin NDJSON command reader when `--stdio` is enabled.
-    let mut stdio_task = if stdio {
-        let cmd_tx_c = cmd_tx.clone();
-        let bus_c = bus.clone();
+    let mut stdio_task = stdio.then(|| {
         let out_queue = stdio_queue.clone().expect("stdio stdout queue");
-        let shutdown_c = shutdown_tx.clone();
-        Some(tokio::spawn(async move {
-            let mut lines = BufReader::new(tokio::io::stdin()).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                let trimmed = line.trim();
-                if trimmed.is_empty() {
-                    continue;
-                }
-                bus_c.touch_activity();
-                let parsed: Result<Value, _> = serde_json::from_str(trimmed);
-                let mut stop_flushed_tx: Option<oneshot::Sender<()>> = None;
-                let reply_json = match parsed {
-                    Ok(req) => {
-                        let req_id = req.get("id").cloned();
-                        let op = req.get("op").and_then(Value::as_str).unwrap_or("");
-                        let res = if op == "wait" {
-                            run_wait_request(&bus_c, &req).await
-                        } else if op == "events" {
-                            let after = req.get("after").and_then(Value::as_u64).unwrap_or(0);
-                            let limit = req
-                                .get("limit")
-                                .and_then(Value::as_u64)
-                                .unwrap_or(200)
-                                .min(4096) as usize;
-                            Ok(json!({
-                                "eventSeq": bus_c.current_seq(),
-                                "events": bus_c.events_after(after, limit),
-                            }))
-                        } else {
-                            let (tx, rx) = oneshot::channel();
-                            let flushed = if op == "stop" {
-                                let (ftx, frx) = oneshot::channel();
-                                stop_flushed_tx = Some(ftx);
-                                Some(frx)
-                            } else {
-                                None
-                            };
-                            if cmd_tx_c
-                                .send(EngineCommand {
-                                    request: req,
-                                    reply: tx,
-                                    flushed,
-                                })
-                                .await
-                                .is_err()
-                            {
-                                Err(anyhow!("session stopped"))
-                            } else {
-                                match timeout(Duration::from_secs(65), rx).await {
-                                    Ok(Ok(res)) => res,
-                                    Ok(Err(_)) => Err(anyhow!("session stopped")),
-                                    Err(_) => {
-                                        Err(anyhow!("command timed out waiting for session reply"))
-                                    }
-                                }
-                            }
-                        };
-                        match res {
-                            Ok(val) => ipc_ok(req_id.as_ref(), val),
-                            Err(err) => {
-                                let (_, code) = crate::outcome::classify(&err);
-                                ipc_err(req_id.as_ref(), &code, err.to_string())
-                            }
-                        }
-                    }
-                    Err(err) => ipc_err(None, "invalid_arguments", format!("invalid JSON: {err}")),
-                };
-                let line = serde_json::to_string(&reply_json).unwrap_or_default();
-                out_queue.push(line, StdioPriority::Reply);
-                if let Some(ftx) = stop_flushed_tx {
-                    let _ = ftx.send(());
-                    return;
-                }
-            }
-            // Stdin closed -> initiate clean shutdown.
-            let _ = shutdown_c.send(true);
-        }))
-    } else {
-        None
-    };
+        tokio::spawn(session_lifecycle::stdio_reader(
+            cmd_tx.clone(),
+            bus.clone(),
+            out_queue,
+            shutdown_tx.clone(),
+        ))
+    });
 
     // Main session state.
-    let mut desired_ready = options.ready;
-    let mut ready_scope: Option<CallReadyScope> = None;
-    let mut startup_ready_error: Option<String> = None;
-    let mut current_video_source = video_source;
-    let mut active_call: Option<ActiveSessionCall> = None;
-    let mut pending: HashMap<String, PendingRequest> = HashMap::new();
-    let mut waiting_offer: Option<WaitingPendingOffer> = None;
-    let mut last_media_report: Option<MediaInspectionReport> = None;
-    let mut last_recording: Option<RecordingReport> = None;
-    let (mut rec_jobs, mut rec_done_rx) = RecordingJobs::new();
-    let mut last_stats_emitted = Instant::now();
-    let mut last_wav_flush = Instant::now();
-    let mut stop_reason: Option<String> = None;
-    let mut stop_hangup = true;
-    let mut stop_reply: Option<oneshot::Sender<Result<Value>>> = None;
-    let mut stop_flushed: Option<oneshot::Receiver<()>> = None;
+    let (rec_jobs, rec_done_rx) = RecordingJobs::new();
+    let mut state = session_loop::SessionState::new(options.ready, video_source, rec_jobs);
+    let mut stop = session_loop::SessionStop::new();
 
     // If `--ready` was set at startup, advertise readiness right away.
     if options.ready {
-        let daemon_video =
-            control.capabilities.direct_video || control.capabilities.conference_video;
-        let video_caps = tokio::task::spawn_blocking(move || {
-            client_video_capabilities_with_receive(daemon_video, None, Some(vec![receive_codec]))
-        })
-        .await
-        .context("video capability probe failed")?;
-        let rid = request_id();
-        let before = bus.current_seq();
-        let format = control.format;
-        send_json(
-            &mut control.socket,
-            &CallCommand::Ready {
-                request_id: rid.clone(),
-                ready: true,
-                format,
-                scope: Some(CallReadyScope::All),
-                video: video_caps,
-            },
+        session_lifecycle::advertise_initial_ready(
+            &mut control,
+            &bus,
+            receive_codec,
+            &mut state.pending,
         )
         .await?;
-        pending.insert(
-            rid,
-            PendingRequest {
-                kind: PendingKind::Ready {
-                    scope: Some(CallReadyScope::All),
-                    initial: true,
-                    for_waiting_offer: false,
-                    followup: None,
-                },
-                event_seq_before: before,
-                reply: None,
-                sent_at: Instant::now(),
-            },
-        );
     }
 
-    let mut audio_tick =
-        tokio::time::interval(Duration::from_millis(u64::from(control.format.frame_ms)));
-    audio_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let mut housekeep_tick = tokio::time::interval(Duration::from_millis(100));
-    housekeep_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut wakeups = session_loop::SessionWakeups::new(
+        cmd_rx,
+        rec_done_rx,
+        shutdown_rx,
+        control.format.frame_ms,
+    )?;
 
-    #[cfg(unix)]
-    let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-
-    let loop_result: Result<()> = loop {
-        // Check if active call reached Connected and needs /media attachment.
-        if let Some(call) = active_call.as_mut() {
-            let connected = control
-                .call
-                .as_ref()
-                .is_some_and(|v| v.call_id == call.call_id && v.state == CallState::Connected);
-            if connected
-                && call.media.is_none()
-                && call.media_closed_at.is_none()
-                && !call.media_attach_failed
-                && !call.stopping
-            {
-                let ep = endpoint(remote)?;
-                let client_id = control.client_id.clone();
-                let fmt = control.format;
-                match MediaClient::attach_parts(
-                    &ep,
-                    &client_id,
-                    fmt,
-                    &call.call_id,
-                    &call.owner_token,
-                )
-                .await
-                .map_err(map_client_error)
-                {
-                    Ok(mut attached) => {
-                        if let Some(view) =
-                            control.call.as_ref().filter(|v| v.call_id == call.call_id)
-                        {
-                            let _ = attached.receive.roster(view);
-                            attached.receive_video.roster(view);
-                            call.inspector.apply_roster(view);
-                        }
-                        call.inspector.sync_send_tracks(
-                            &attached.send_track,
-                            attached.video_send_track.as_ref(),
-                        );
-                        for track in control.tracks.values() {
-                            if track.direction() == CallTrackDirection::Receive {
-                                call.inspector.upsert_receive_track(track);
-                            }
-                        }
-                        for rvt in attached.receive_video.tracks().values() {
-                            call.inspector.upsert_receive_track(&rvt.track);
-                        }
-                        audio_io.discard_capture();
-                        let send_tracks_json: Vec<Value> = std::iter::once(&attached.send_track)
-                            .chain(attached.video_send_track.iter())
-                            .filter_map(|t| serde_json::to_value(t).ok())
-                            .collect();
-                        let rx_video_tracks: Vec<Value> = attached
-                            .receive_video
-                            .tracks()
-                            .values()
-                            .filter_map(|t| serde_json::to_value(&t.track).ok())
-                            .collect();
-                        call.media = Some(attached);
-                        bus.emit(json!({
-                            "type": "media.attached",
-                            "callId": call.call_id,
-                            "sendTracks": send_tracks_json,
-                            "receiveVideoTracks": rx_video_tracks,
-                        }));
-                        // Start local video capture if camera is enabled.
-                        if call.camera_enabled && call.video_allowed {
-                            if let Err(err) = start_session_video_capture(
-                                call,
-                                &current_video_source,
-                                &mut control,
-                                &bus,
-                            )
-                            .await
-                            {
-                                bus.emit(json!({
-                                    "type": "session.error",
-                                    "message": format!("camera startup failed: {err}"),
-                                }));
-                            }
-                        }
-                    }
-                    Err(err) => {
-                        bus.emit(json!({
-                            "type": "session.error",
-                            "message": format!("media attachment failed: {err}"),
-                        }));
-                        call.media_closed_at = Some(Instant::now());
-                        call.media_closed_err = Some(err.to_string());
-                    }
-                }
-            }
-        }
-
-        // Sync tracks if media is attached.
-        if let Some(call) = active_call.as_mut() {
-            if let Some(media) = call.media.as_mut() {
-                if let Ok((audio_changed, video_changed)) =
-                    media.synchronize_tracks(&control, &call.call_id)
-                {
-                    if audio_changed {
-                        audio_io.discard_capture();
-                    }
-                    call.inspector
-                        .sync_send_tracks(&media.send_track, media.video_send_track.as_ref());
-                    if video_changed && call.camera_enabled {
-                        if let Some(cap) = call.video_capture.as_mut() {
-                            let _ = cap.request_keyframe();
-                        }
-                    }
-                }
-            }
-        }
-
-        // Handle waiting pending offer promotion if `control.offer` is now available.
-        if let Some(staged) = waiting_offer.take() {
-            if let Some(offer) = control
-                .offer
-                .as_ref()
-                .filter(|o| o.call_id == staged.call_id)
-                .cloned()
-            {
-                let is_video =
-                    offer.call_type == CallType::Video && control.capabilities.direct_video;
-                let camera_enabled =
-                    is_video && !staged.camera_off && !current_video_source.is_off();
-                let rid = request_id();
-                let cmd = CallCommand::Answer {
-                    request_id: rid.clone(),
-                    call_id: offer.call_id,
-                    expected_revision: offer.revision,
-                    camera_enabled: (offer.call_type == CallType::Video).then_some(camera_enabled),
-                    muted: staged.muted.then_some(true),
-                };
-                match send_json(&mut control.socket, &cmd).await {
-                    Ok(()) => {
-                        pending.insert(
-                            rid,
-                            PendingRequest {
-                                kind: PendingKind::Answer {
-                                    video_allowed: is_video,
-                                    muted: staged.muted,
-                                    camera_enabled,
-                                },
-                                event_seq_before: staged.event_seq_before,
-                                reply: Some(staged.reply),
-                                sent_at: Instant::now(),
-                            },
-                        );
-                    }
-                    Err(err) => {
-                        let _ = staged.reply.send(Err(err));
-                    }
-                }
-            } else if Instant::now() >= staged.deadline
-                || control
-                    .pending_offer
-                    .as_ref()
-                    .is_none_or(|o| o.call_id != staged.call_id)
-            {
-                let _ = staged.reply.send(Err(anyhow!(
-                    "offer_expired: the selected call ended or was replaced"
-                )));
-            } else {
-                waiting_offer = Some(staged);
-            }
-        }
-
-        #[cfg(unix)]
-        let term_fut = sigterm.recv();
-        #[cfg(windows)]
-        let term_fut = std::future::pending::<Option<()>>();
-
-        tokio::select! {
-            _ = tokio::signal::ctrl_c() => {
-                stop_reason = Some("sigint".into());
-                break Ok(());
-            }
-            _ = term_fut => {
-                stop_reason = Some("sigterm".into());
-                break Ok(());
-            }
-            _ = shutdown_rx.changed() => {
-                if *shutdown_rx.borrow() {
-                    stop_reason = Some("stdin_eof".into());
-                    break Ok(());
-                }
-            }
-            Some(eng_cmd) = cmd_rx.recv() => {
-                bus.touch_activity();
-                let op = eng_cmd.request.get("op").and_then(Value::as_str).unwrap_or("");
-                if op == "stop" {
-                    stop_hangup = eng_cmd.request.get("hangup").and_then(Value::as_bool).unwrap_or(true);
-                    stop_reason = Some("requested".into());
-                    stop_reply = Some(eng_cmd.reply);
-                    stop_flushed = eng_cmd.flushed;
-                    break Ok(());
-                }
-                let ctx = CommandContext {
-                    options: &options,
-                    session_dir: &session_dir,
-                    account: &account,
-                    endpoint: &endpoint_str,
-                    receive_codec,
-                    audio_format,
-                    bus: &bus,
-                    control: &mut control,
-                    audio_io: &mut audio_io,
-                    current_video_source: &mut current_video_source,
-                    desired_ready: &mut desired_ready,
-                    ready_scope: &mut ready_scope,
-                    startup_ready_error: &startup_ready_error,
-                    active_call: &mut active_call,
-                    pending: &mut pending,
-                    waiting_offer: &mut waiting_offer,
-                    last_media_report: &mut last_media_report,
-                    last_recording: &mut last_recording,
-                    rec_jobs: &mut rec_jobs,
-                };
-                handle_engine_command(ctx, eng_cmd.request, eng_cmd.reply).await;
-            }
-            Some(finished) = rec_done_rx.recv() => {
-                bus.touch_activity();
-                rec_jobs.complete(finished, &mut active_call, &bus, &mut last_recording);
-            }
-            event = control.next_event() => {
-                let event = match event {
-                    Ok(ev) => ev,
-                    Err(err) => {
-                        bus.emit(json!({
-                            "type": "session.error",
-                            "message": format!("control socket closed: {err}"),
-                        }));
-                        break Err(err);
-                    }
-                };
-                bus.touch_activity();
-                control.update(&event);
-                bus.emit_call_event(&event);
-                handle_control_event(
-                    &event,
-                    &mut control,
-                    &mut active_call,
-                    &mut audio_io,
-                    &current_video_source,
-                    &mut pending,
-                    &mut waiting_offer,
-                    &mut ready_scope,
-                    &mut startup_ready_error,
-                    desired_ready,
-                    receive_codec,
-                    &options,
-                    &session_dir,
-                    &bus,
-                    &mut last_media_report,
-                    &mut last_recording,
-                    &mut rec_jobs,
-                )
-                .await;
-            }
-            media_msg = next_active_media(&mut active_call) => {
-                let Some(call) = active_call.as_mut() else { continue; };
-                match media_msg {
-                    Ok(Message::Binary(bytes)) => {
-                        match WireMediaFrame::decode(&bytes) {
-                            Ok(wire) => {
-                                let now = Instant::now();
-                                if wire.kind == MediaPayloadKind::PcmS16le {
-                                    if let Some(media) = call.media.as_mut() {
-                                        let elapsed = media.attached_elapsed();
-                                        let inspector = &mut call.inspector;
-                                        let _ = media.receive.wire_frame(
-                                            &wire,
-                                            elapsed,
-                                            |track_id, participant_id, samples| {
-                                                inspector.observe_receive_audio(
-                                                    track_id,
-                                                    participant_id,
-                                                    samples,
-                                                    now,
-                                                );
-                                            },
-                                        );
-                                    }
-                                } else if let Some(media) = call.media.as_mut() {
-                                    let admitted = if wire.kind == MediaPayloadKind::Jpeg {
-                                        media.receive_video.binary_frame(&wire)
-                                    } else {
-                                        media
-                                            .receive_video
-                                            .tracks()
-                                            .get(&wire.header.track_id)
-                                            .is_some_and(|t| {
-                                                t.track.generation() == wire.header.generation
-                                            })
-                                    };
-                                    if admitted {
-                                        call.inspector.observe_receive_video_wire(&wire, now);
-                                    }
-                                }
-                            }
-                            Err(err) => {
-                                bus.emit(json!({
-                                    "type": "session.error",
-                                    "message": format!("invalid binary media frame: {err}"),
-                                }));
-                            }
-                        }
-                    }
-                    Ok(Message::Text(text)) => {
-                        match parse_call_event_str(&text) {
-                            Ok(Some(event)) => {
-                                bus.emit_call_event(&event);
-                                match &event {
-                                    CallEvent::TrackAdded { track, .. }
-                                    | CallEvent::TrackUpdated { track, .. }
-                                        if track.direction() == CallTrackDirection::Send =>
-                                    {
-                                        control.update(&event);
-                                    }
-                                    CallEvent::TrackAdded { call_id: id, track }
-                                    | CallEvent::TrackUpdated { call_id: id, track }
-                                        if id == &call.call_id =>
-                                    {
-                                        call.inspector.upsert_receive_track(track);
-                                        if let Some(media) = call.media.as_mut() {
-                                            media.receive_video.event(&event, &call.call_id);
-                                            if let Some(view) = control
-                                                .call
-                                                .as_ref()
-                                                .filter(|v| v.call_id == call.call_id)
-                                            {
-                                                media.receive_video.roster(view);
-                                                call.inspector.apply_roster(view);
-                                            }
-                                            let _ = media.receive.event(&event, &call.call_id);
-                                        }
-                                    }
-                                    CallEvent::TrackRemoved {
-                                        call_id: id,
-                                        track_id,
-                                        ..
-                                    } if id == &call.call_id => {
-                                        call.inspector.mark_receive_track_removed(*track_id);
-                                        if let Some(media) = call.media.as_mut() {
-                                            media.receive_video.event(&event, &call.call_id);
-                                            if media.receive.event(&event, &call.call_id).unwrap_or(false) {
-                                                let _ = audio_io.clear_playback();
-                                            }
-                                        }
-                                    }
-                                    CallEvent::VideoKeyframeRequested { .. } => {
-                                        if let Some(cap) = call.video_capture.as_mut() {
-                                            let _ = cap.request_keyframe();
-                                        }
-                                    }
-                                    CallEvent::Error { code } => {
-                                        bus.emit(json!({
-                                            "type": "session.error",
-                                            "message": format!("media error: {}", serde_json::to_value(code).unwrap_or(Value::Null)),
-                                        }));
-                                    }
-                                    _ => {}
-                                }
-                            }
-                            Ok(None) => {}
-                            Err(err) => {
-                                bus.emit(json!({
-                                    "type": "session.error",
-                                    "message": format!("media text event error: {err}"),
-                                }));
-                            }
-                        }
-                    }
-                    Ok(_) => {}
-                    Err(err) => {
-                        call.media = None;
-                        call.video_capture.take();
-                        call.media_closed_at.get_or_insert_with(Instant::now);
-                        call.media_closed_err.get_or_insert_with(|| err.to_string());
-                        bus.emit(json!({
-                            "type": "media.detached",
-                            "callId": call.call_id,
-                            "reason": err.to_string(),
-                        }));
-                    }
-                }
-            }
-            _ = audio_tick.tick() => {
-                if let Some(call) = active_call.as_mut() {
-                    if let Some(media) = call.media.as_mut() {
-                        let now = Instant::now();
-                        if let Ok((samples, finished_once)) = audio_io.next_frame(audio_format, call.muted) {
-                            if finished_once {
-                                bus.emit(json!({
-                                    "type": "media.audio_finished",
-                                    "callId": call.call_id,
-                                    "source": audio_io.input_spec().label(),
-                                }));
-                            }
-                            call.inspector.observe_send_audio(&samples, now);
-                            if let Err(err) = media.send_pcm(&samples, audio_format).await {
-                                call.media = None;
-                                call.video_capture.take();
-                                call.media_closed_at.get_or_insert_with(Instant::now);
-                                call.media_closed_err.get_or_insert_with(|| err.to_string());
-                                bus.emit(json!({
-                                    "type": "media.detached",
-                                    "callId": call.call_id,
-                                    "reason": err.to_string(),
-                                }));
-                                continue;
-                            }
-                        }
-                        if let Some(media) = call.media.as_mut() {
-                            if let Ok(frames) = media.receive.render_due(media.attached_elapsed()) {
-                                for mixed in frames {
-                                    call.inspector.observe_receive_mixed_audio(&mixed, now);
-                                    let _ = audio_io.enqueue_playback(&mixed, audio_format.sample_rate());
-                                }
-                            }
-                            let camera_pending = pending
-                                .values()
-                                .any(|p| matches!(p.kind, PendingKind::Camera { .. }));
-                            if call.camera_enabled && !camera_pending {
-                                if let Some(frame) = call.video_capture.as_mut().and_then(|c| c.try_recv()) {
-                                    call.inspector.observe_send_video(frame.bytes.len(), frame.flags, now);
-                                    if let Err(err) = media.send_video(&frame).await {
-                                        call.media = None;
-                                        call.video_capture.take();
-                                        call.media_closed_at.get_or_insert_with(Instant::now);
-                                        call.media_closed_err.get_or_insert_with(|| err.to_string());
-                                        bus.emit(json!({
-                                            "type": "media.detached",
-                                            "callId": call.call_id,
-                                            "reason": err.to_string(),
-                                        }));
-                                        continue;
-                                    }
-                                }
-                            }
-                            let decoded_ids = media.receive_video.poll_decoded_ids();
-                            for id in decoded_ids {
-                                if let Some(frame) = media
-                                    .receive_video
-                                    .tracks()
-                                    .get(&id)
-                                    .and_then(|t| t.frame.as_ref())
-                                {
-                                    call.inspector.observe_receive_video_decoded(id, frame, now);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            _ = housekeep_tick.tick() => {
-                let now = Instant::now();
-                if let Some(p) = &parent {
-                    if p.exited() {
-                        stop_reason = Some("parent_exited".into());
-                        break Ok(());
-                    }
-                }
-                // Expire timed-out pending control commands.
-                let expired: Vec<String> = pending
-                    .iter()
-                    .filter(|(_, p)| now.saturating_duration_since(p.sent_at) > COMMAND_TIMEOUT)
-                    .map(|(k, _)| k.clone())
-                    .collect();
-                for key in expired {
-                    if let Some(mut req) = pending.remove(&key) {
-                        if matches!(req.kind, PendingKind::Hangup) {
-                            if let Some(call) = active_call.as_mut() {
-                                for waiter in call.end_waiters.drain(..) {
-                                    let _ = waiter.send(Err(anyhow!(
-                                        "hangup timed out waiting for daemon confirmation"
-                                    )));
-                                }
-                            }
-                        } else if matches!(req.kind, PendingKind::Ready { for_waiting_offer: true, .. }) {
-                            if let Some(staged) = waiting_offer.take() {
-                                let _ = staged.reply.send(Err(anyhow!(
-                                    "call readiness timed out while preparing incoming offer"
-                                )));
-                            }
-                        } else if matches!(req.kind, PendingKind::Ready { initial: true, .. }) {
-                            startup_ready_error
-                                .get_or_insert_with(|| "initial call.ready timed out".into());
-                        }
-                        if let Some(reply) = req.reply.take() {
-                            let _ = reply.send(Err(anyhow!(
-                                "call command timed out; check session status before retrying"
-                            )));
-                        }
-                    }
-                }
-                if let Some(call) = active_call.as_mut() {
-                    bus.touch_activity();
-                    if call
-                        .hangup_started_at
-                        .is_some_and(|at| now.saturating_duration_since(at) > COMMAND_TIMEOUT)
-                        && !call.end_waiters.is_empty()
-                    {
-                        for waiter in call.end_waiters.drain(..) {
-                            let _ = waiter.send(Err(anyhow!(
-                                "hangup timed out waiting for terminal call.state"
-                            )));
-                        }
-                    }
-                    // Update live media watch for concurrent `wait` requests.
-                    let report = call.inspector.report(now);
-                    bus.publish_media(Some((call.call_id.clone(), report.clone())));
-                    if options.stats_interval > 0
-                        && call.media.is_some()
-                        && now.saturating_duration_since(last_stats_emitted)
-                            >= Duration::from_millis(options.stats_interval)
-                    {
-                        last_stats_emitted = now;
-                        bus.emit(json!({
-                            "type": "media.stats",
-                            "callId": call.call_id,
-                            "media": report,
-                        }));
-                    }
-                    if options.snapshot_interval > 0
-                        && call.media.is_some()
-                        && now.saturating_duration_since(call.last_snapshot_at)
-                            >= Duration::from_millis(options.snapshot_interval)
-                    {
-                        call.last_snapshot_at = now;
-                        let snap_dir = session_dir.join("snapshots");
-                        if let Ok(snaps) = call.inspector.save_snapshots(None, &snap_dir, false) {
-                            for snap in snaps {
-                                bus.emit(json!({
-                                    "type": "media.snapshot",
-                                    "callId": call.call_id,
-                                    "snapshot": snap,
-                                }));
-                            }
-                        }
-                    }
-                    if now.saturating_duration_since(last_wav_flush) >= Duration::from_secs(1) {
-                        last_wav_flush = now;
-                        call.inspector.flush_recording();
-                    }
-                    if call
-                        .media_closed_at
-                        .is_some_and(|at| now.saturating_duration_since(at) >= MEDIA_CLOSED_END_GRACE)
-                    {
-                        let err = call
-                            .media_closed_err
-                            .clone()
-                            .unwrap_or_else(|| "call media socket closed".into());
-                        bus.emit(json!({
-                            "type": "session.error",
-                            "message": err,
-                        }));
-                        call.media_closed_at = None;
-                        call.media_attach_failed = true;
-                    }
-                } else {
-                    let keep_alive = control.offer.is_some()
-                        || control.pending_offer.is_some()
-                        || !pending.is_empty()
-                        || waiting_offer.is_some()
-                        || !rec_jobs.is_empty()
-                        || bus.has_active_waiters();
-                    if keep_alive {
-                        bus.touch_activity();
-                    } else if options.idle_timeout > 0
-                        && bus.idle_for(now) >= Duration::from_secs(options.idle_timeout)
-                    {
-                        stop_reason = Some("idle_timeout".into());
-                        break Ok(());
-                    }
-                }
-            }
-        }
+    let env = session_loop::SessionEnv {
+        remote,
+        options: &options,
+        session_dir: &session_dir,
+        account: &account,
+        endpoint: &endpoint_str,
+        receive_codec,
+        audio_format,
+        bus: &bus,
+        parent: parent.as_ref(),
     };
+    let loop_result = session_loop::run_session_loop(
+        &env,
+        &mut control,
+        &mut audio_io,
+        &mut state,
+        &mut wakeups,
+        &mut stop,
+    )
+    .await?;
 
     // Clean teardown: hang up active owned call if requested, drain background recordings, close sockets.
-    if let Some(mut call) = active_call.take() {
-        call.video_capture.take();
-        if stop_hangup {
-            let _ = super::audio::terminate_owned(&mut control, &call.call_id).await;
-        }
-        drop(call.media);
-        let end_waiters: Vec<(bool, oneshot::Sender<Result<Value>>)> =
-            call.end_waiters.drain(..).map(|w| (true, w)).collect();
-        if let Some(rec) = call.inspector.take_recorder() {
-            rec_jobs.spawn(call.call_id.clone(), rec, Vec::new(), end_waiters);
-        } else if let Some(job) = rec_jobs.latest_for_call_mut(&call.call_id) {
-            job.end_waiters.extend(end_waiters);
-        } else {
-            let seq = bus.current_seq();
-            for (ended, waiter) in end_waiters {
-                let _ = waiter.send(Ok(json!({
-                    "callId": call.call_id,
-                    "hadCall": true,
-                    "ended": ended,
-                    "eventSeq": seq,
-                    "recording": last_recording,
-                })));
-            }
-        }
-    }
-
-    let drain_deadline = tokio::time::Instant::now() + SHUTDOWN_RECORDING_DRAIN_TIMEOUT;
-    while !rec_jobs.is_empty() {
-        let now = tokio::time::Instant::now();
-        if now >= drain_deadline {
-            rec_jobs.fail_remaining(
-                &bus,
-                "timed out waiting for recording finish during shutdown",
-            );
-            break;
-        }
-        match timeout(drain_deadline - now, rec_done_rx.recv()).await {
-            Ok(Some(finished)) => {
-                rec_jobs.complete(finished, &mut active_call, &bus, &mut last_recording);
-            }
-            _ => {
-                rec_jobs.fail_remaining(&bus, "recording worker stopped during shutdown");
-                break;
-            }
-        }
-    }
-    let final_recording = last_recording.clone();
+    session_lifecycle::end_active_call(&mut control, &mut state, stop.hangup, &bus).await;
+    session_lifecycle::drain_recordings(&mut state, &mut wakeups.rec_done_rx, &bus).await;
+    let final_recording = state.last_recording.clone();
 
     let _ = audio_io.stop().await;
     control.close().await;
-    let reason = stop_reason.unwrap_or_else(|| "finished".into());
+    let reason = stop.reason.unwrap_or_else(|| "finished".into());
     bus.emit(json!({
         "type": "session.stopped",
         "reason": reason,
         "recording": final_recording,
     }));
 
-    if let Some(reply) = stop_reply {
+    if let Some(reply) = stop.reply {
         let _ = reply.send(Ok(json!({
             "state": "stopped",
             "reason": reason,
@@ -3380,12 +2139,12 @@ async fn run_foreground(
             "recording": final_recording,
         })));
     }
-    if let Some(flushed) = stop_flushed {
+    if let Some(flushed) = stop.flushed {
         let _ = timeout(Duration::from_secs(2), flushed).await;
     }
 
     let _ = shutdown_tx.send(true);
-    if let Some(task) = ipc_task.take() {
+    if let Some(task) = ipc.task.take() {
         task.abort();
     }
     if let Some(task) = stdio_task.take() {
@@ -3398,7 +2157,7 @@ async fn run_foreground(
     if let Some(writer) = stdio_writer_task.take() {
         let _ = timeout(Duration::from_secs(2), writer).await;
     }
-    if let Some(sock) = ipc_socket_path {
+    if let Some(sock) = ipc.socket_path {
         let _ = fs::remove_file(sock);
     }
     let _ = fs::remove_file(session_dir.join("session.json"));
@@ -3464,6 +2223,17 @@ async fn start_session_video_capture(
 
 #[path = "calls_cli_session_commands.rs"]
 mod commands;
+#[path = "calls_cli_session_control.rs"]
+mod control_events;
+#[path = "calls_cli_session_ipc.rs"]
+mod ipc_server;
+#[path = "calls_cli_session_local.rs"]
+mod local_commands;
+#[path = "calls_cli_session_lifecycle.rs"]
+mod session_lifecycle;
+#[path = "calls_cli_session_loop.rs"]
+mod session_loop;
+use control_events::handle_control_event;
 
 struct CommandContext<'a> {
     options: &'a SessionRunOptions,
@@ -3796,469 +2566,6 @@ async fn rollback_failed_hangup(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-#[expect(clippy::too_many_lines)]
-async fn handle_control_event(
-    event: &CallEvent,
-    control: &mut Control,
-    active_call: &mut Option<ActiveSessionCall>,
-    audio_io: &mut CallAudioIo,
-    current_video_source: &CameraSource,
-    pending: &mut HashMap<String, PendingRequest>,
-    waiting_offer: &mut Option<WaitingPendingOffer>,
-    ready_scope: &mut Option<CallReadyScope>,
-    startup_ready_error: &mut Option<String>,
-    desired_ready: bool,
-    receive_codec: CallVideoCodec,
-    options: &SessionRunOptions,
-    session_dir: &Path,
-    bus: &Arc<SharedEventBus>,
-    last_media_report: &mut Option<MediaInspectionReport>,
-    _last_recording: &mut Option<RecordingReport>,
-    rec_jobs: &mut RecordingJobs,
-) {
-    match event {
-        CallEvent::CommandResult {
-            request_id: rid,
-            status,
-            call_id,
-            owner_token,
-            code,
-        } => {
-            let Some(mut req) = pending.remove(rid) else {
-                return;
-            };
-            if *status == CallCommandStatus::Error {
-                let code_str = serde_json::to_value(code)
-                    .ok()
-                    .and_then(|v| v.as_str().map(str::to_owned))
-                    .unwrap_or_else(|| "command_rejected".into());
-                match req.kind {
-                    PendingKind::Ready {
-                        initial,
-                        for_waiting_offer,
-                        ..
-                    } => {
-                        if initial {
-                            *startup_ready_error = Some(code_str.clone());
-                            bus.emit(json!({
-                                "type": "session.error",
-                                "message": format!("initial call.ready rejected: {code_str}"),
-                            }));
-                        }
-                        if for_waiting_offer {
-                            if let Some(staged) = waiting_offer.take() {
-                                let _ = staged.reply.send(Err(anyhow!(
-                                    "call readiness rejected while preparing offer: {code_str}"
-                                )));
-                            }
-                        }
-                    }
-                    PendingKind::Mute { old_muted, .. } => {
-                        if let Some(call) = active_call.as_mut() {
-                            call.muted = old_muted;
-                            audio_io.discard_capture();
-                        }
-                    }
-                    PendingKind::Camera { old_enabled, .. } => {
-                        if let Some(call) = active_call.as_mut() {
-                            call.camera_enabled = old_enabled;
-                            if !old_enabled {
-                                call.video_capture.take();
-                            } else {
-                                let _ = start_session_video_capture(
-                                    call,
-                                    current_video_source,
-                                    control,
-                                    bus,
-                                )
-                                .await;
-                            }
-                        }
-                    }
-                    PendingKind::Hangup => {
-                        if let Some(call) = active_call.as_mut() {
-                            rollback_failed_hangup(call, current_video_source, control, bus).await;
-                            for waiter in call.end_waiters.drain(..) {
-                                let _ = waiter.send(Err(anyhow!("hangup rejected: {code_str}")));
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-                if let Some(reply) = req.reply.take() {
-                    let _ = reply.send(Err(anyhow!("call command rejected: {code_str}")));
-                }
-                return;
-            }
-
-            // Accepted!
-            match req.kind {
-                PendingKind::Ready {
-                    scope: next_scope,
-                    initial,
-                    followup,
-                    ..
-                } => {
-                    *ready_scope = next_scope;
-                    if initial {
-                        *startup_ready_error = None;
-                    }
-                    if let Some(action) = followup {
-                        let _ = submit_staged_action(
-                            control,
-                            pending,
-                            *action,
-                            req.event_seq_before,
-                            req.reply.take(),
-                        )
-                        .await;
-                    } else if let Some(reply) = req.reply.take() {
-                        let _ = reply.send(Ok(json!({
-                            "ready": matches!(ready_scope, Some(CallReadyScope::All)),
-                            "eventSeq": req.event_seq_before,
-                        })));
-                    }
-                }
-                PendingKind::Dial {
-                    is_conference,
-                    video_allowed,
-                    muted,
-                    camera_enabled,
-                } => {
-                    let is_conf = is_conference;
-                    let (Some(cid), Some(token)) = (call_id.clone(), owner_token.clone()) else {
-                        if let Some(reply) = req.reply.take() {
-                            let _ = reply.send(Err(anyhow!(
-                                "call claim accepted without callId/ownerToken"
-                            )));
-                        }
-                        return;
-                    };
-                    bus.publish_media(None);
-                    let mut inspector = CallMediaInspector::new(control.format.sample_rate);
-                    if let Some(rec_root) = &options.record_dir {
-                        let rec_dir = rec_jobs.next_auto_dir(rec_root, &cid);
-                        match inspector.start_recording(rec_dir) {
-                            Ok(report) => {
-                                bus.emit(json!({
-                                    "type": "recording.started",
-                                    "callId": cid,
-                                    "recording": report,
-                                }));
-                            }
-                            Err(err) => {
-                                bus.emit(json!({
-                                    "type": "session.error",
-                                    "message": format!("failed to start recording: {err}"),
-                                }));
-                            }
-                        }
-                    }
-                    let _ = session_dir;
-                    *active_call = Some(ActiveSessionCall {
-                        call_id: cid.clone(),
-                        owner_token: token,
-                        is_conference: is_conf,
-                        video_allowed,
-                        muted,
-                        camera_enabled: video_allowed && camera_enabled,
-                        media: None,
-                        video_capture: None,
-                        media_closed_at: None,
-                        media_closed_err: None,
-                        media_attach_failed: false,
-                        inspector,
-                        last_snapshot_at: Instant::now(),
-                        stopping: false,
-                        pending_hangup: false,
-                        hangup_started_at: None,
-                        end_waiters: Vec::new(),
-                    });
-                    if let Some(reply) = req.reply.take() {
-                        let _ = reply.send(Ok(json!({
-                            "callId": cid,
-                            "isConference": is_conf,
-                            "videoAllowed": video_allowed,
-                            "muted": muted,
-                            "cameraEnabled": video_allowed && camera_enabled,
-                            "eventSeq": req.event_seq_before,
-                        })));
-                    }
-                }
-                PendingKind::Answer {
-                    video_allowed,
-                    muted,
-                    camera_enabled,
-                } => {
-                    let (Some(cid), Some(token)) = (call_id.clone(), owner_token.clone()) else {
-                        if let Some(reply) = req.reply.take() {
-                            let _ = reply.send(Err(anyhow!(
-                                "call claim accepted without callId/ownerToken"
-                            )));
-                        }
-                        return;
-                    };
-                    bus.publish_media(None);
-                    let mut inspector = CallMediaInspector::new(control.format.sample_rate);
-                    if let Some(rec_root) = &options.record_dir {
-                        let rec_dir = rec_jobs.next_auto_dir(rec_root, &cid);
-                        match inspector.start_recording(rec_dir) {
-                            Ok(report) => {
-                                bus.emit(json!({
-                                    "type": "recording.started",
-                                    "callId": cid,
-                                    "recording": report,
-                                }));
-                            }
-                            Err(err) => {
-                                bus.emit(json!({
-                                    "type": "session.error",
-                                    "message": format!("failed to start recording: {err}"),
-                                }));
-                            }
-                        }
-                    }
-                    *active_call = Some(ActiveSessionCall {
-                        call_id: cid.clone(),
-                        owner_token: token,
-                        is_conference: false,
-                        video_allowed,
-                        muted,
-                        camera_enabled: video_allowed && camera_enabled,
-                        media: None,
-                        video_capture: None,
-                        media_closed_at: None,
-                        media_closed_err: None,
-                        media_attach_failed: false,
-                        inspector,
-                        last_snapshot_at: Instant::now(),
-                        stopping: false,
-                        pending_hangup: false,
-                        hangup_started_at: None,
-                        end_waiters: Vec::new(),
-                    });
-                    if let Some(reply) = req.reply.take() {
-                        let _ = reply.send(Ok(json!({
-                            "callId": cid,
-                            "isConference": false,
-                            "videoAllowed": video_allowed,
-                            "muted": muted,
-                            "cameraEnabled": video_allowed && camera_enabled,
-                            "eventSeq": req.event_seq_before,
-                        })));
-                    }
-                }
-                PendingKind::Reject => {
-                    if let Some(reply) = req.reply.take() {
-                        let _ = reply.send(Ok(json!({
-                            "rejected": true,
-                            "eventSeq": req.event_seq_before,
-                        })));
-                    }
-                }
-                PendingKind::Hangup => {
-                    // `end_waiters` will be resolved once CallState::Ended / !busy arrives.
-                }
-                PendingKind::Mute { new_muted, .. } => {
-                    if let Some(reply) = req.reply.take() {
-                        let _ = reply.send(Ok(json!({
-                            "callId": active_call.as_ref().map(|c| c.call_id.as_str()),
-                            "muted": new_muted,
-                            "eventSeq": req.event_seq_before,
-                        })));
-                    }
-                }
-                PendingKind::Camera { new_enabled, .. } => {
-                    if let Some(reply) = req.reply.take() {
-                        let _ = reply.send(Ok(json!({
-                            "callId": active_call.as_ref().map(|c| c.call_id.as_str()),
-                            "cameraEnabled": new_enabled,
-                            "eventSeq": req.event_seq_before,
-                        })));
-                    }
-                }
-                PendingKind::Watch { enabled, track } => {
-                    if let Some(reply) = req.reply.take() {
-                        let _ = reply.send(Ok(json!({
-                            "callId": active_call.as_ref().map(|c| c.call_id.as_str()),
-                            "watching": enabled,
-                            "track": track,
-                            "eventSeq": req.event_seq_before,
-                        })));
-                    }
-                }
-                PendingKind::Invite => {
-                    if let Some(reply) = req.reply.take() {
-                        let _ = reply.send(Ok(json!({
-                            "callId": active_call.as_ref().map(|c| c.call_id.as_str()),
-                            "submitted": true,
-                            "eventSeq": req.event_seq_before,
-                        })));
-                    }
-                }
-                PendingKind::ClearAudio | PendingKind::ClearVideo => {
-                    if let Some(reply) = req.reply.take() {
-                        let _ = reply.send(Ok(json!({
-                            "callId": active_call.as_ref().map(|c| c.call_id.as_str()),
-                            "cleared": true,
-                            "eventSeq": req.event_seq_before,
-                        })));
-                    }
-                }
-            }
-        }
-        CallEvent::State { call: view } => {
-            let mut deferred_hangup_cmd: Option<CallCommand> = None;
-            if let Some(call) = active_call.as_mut().filter(|c| c.call_id == view.call_id) {
-                call.inspector.apply_roster(view);
-                if let Some(media) = call.media.as_mut() {
-                    let _ = media.receive.roster(view);
-                    media.receive_video.roster(view);
-                }
-                match view.state {
-                    CallState::Ended | CallState::Uncertain => {
-                        finalize_active_call(
-                            active_call,
-                            bus,
-                            last_media_report,
-                            rec_jobs,
-                            view.state == CallState::Ended,
-                        );
-                    }
-                    CallState::Ending => {
-                        call.pending_hangup = false;
-                        call.video_capture.take();
-                        if call.media_closed_at.is_some() {
-                            call.media_closed_at = Some(Instant::now());
-                        }
-                    }
-                    _ => {
-                        if call.pending_hangup {
-                            call.pending_hangup = false;
-                            let rid = request_id();
-                            deferred_hangup_cmd = Some(
-                                if view.direction == CallDirection::Outgoing
-                                    && matches!(view.state, CallState::Dialing | CallState::Ringing)
-                                {
-                                    CallCommand::Cancel {
-                                        request_id: rid,
-                                        call_id: call.call_id.clone(),
-                                        expected_revision: view.revision,
-                                    }
-                                } else {
-                                    CallCommand::Hangup {
-                                        request_id: rid,
-                                        call_id: call.call_id.clone(),
-                                        expected_revision: view.revision,
-                                    }
-                                },
-                            );
-                        }
-                    }
-                }
-            }
-            if let Some(cmd) = deferred_hangup_cmd {
-                let rid = cmd.request_id().to_owned();
-                let before_seq = bus.current_seq();
-                match send_json(&mut control.socket, &cmd).await {
-                    Ok(()) => {
-                        pending.insert(
-                            rid,
-                            PendingRequest {
-                                kind: PendingKind::Hangup,
-                                event_seq_before: before_seq,
-                                reply: None,
-                                sent_at: Instant::now(),
-                            },
-                        );
-                    }
-                    Err(err) => {
-                        if let Some(call) = active_call.as_mut() {
-                            rollback_failed_hangup(call, current_video_source, control, bus).await;
-                            for waiter in call.end_waiters.drain(..) {
-                                let _ = waiter.send(Err(anyhow!("{err:#}")));
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        CallEvent::Availability { availability } if !availability.busy => {
-            if active_call.is_some() {
-                finalize_active_call(active_call, bus, last_media_report, rec_jobs, true);
-            }
-            bus.publish_media(None);
-            if desired_ready
-                && !matches!(ready_scope, Some(CallReadyScope::All))
-                && !pending
-                    .values()
-                    .any(|p| matches!(p.kind, PendingKind::Ready { .. }))
-            {
-                // Restore full readiness scope once idle.
-                let before = bus.current_seq();
-                let _ = submit_ready(
-                    control,
-                    pending,
-                    true,
-                    CallReadyScope::All,
-                    receive_codec,
-                    false,
-                    false,
-                    None,
-                    before,
-                    None,
-                )
-                .await;
-            }
-        }
-        CallEvent::TrackAdded { call_id: id, track }
-        | CallEvent::TrackUpdated { call_id: id, track } => {
-            if let Some(call) = active_call.as_mut().filter(|c| &c.call_id == id) {
-                if track.direction() == CallTrackDirection::Receive {
-                    call.inspector.upsert_receive_track(track);
-                }
-                if let Some(media) = call.media.as_mut() {
-                    media.receive_video.event(event, &call.call_id);
-                    if let Some(view) = control.call.as_ref().filter(|v| v.call_id == call.call_id)
-                    {
-                        media.receive_video.roster(view);
-                        call.inspector.apply_roster(view);
-                    }
-                    let _ = media.receive.event(event, &call.call_id);
-                }
-            }
-        }
-        CallEvent::TrackRemoved {
-            call_id: id,
-            track_id,
-            ..
-        } => {
-            if let Some(call) = active_call.as_mut().filter(|c| &c.call_id == id) {
-                call.inspector.mark_receive_track_removed(*track_id);
-                if let Some(media) = call.media.as_mut() {
-                    media.receive_video.event(event, &call.call_id);
-                    if media.receive.event(event, &call.call_id).unwrap_or(false) {
-                        let _ = audio_io.clear_playback();
-                    }
-                }
-            }
-        }
-        CallEvent::ParticipantUpdated { call_id: id, .. } => {
-            if let Some(call) = active_call.as_mut().filter(|c| &c.call_id == id) {
-                if let Some(view) = control.call.as_ref().filter(|v| v.call_id == call.call_id) {
-                    call.inspector.apply_roster(view);
-                    if let Some(media) = call.media.as_mut() {
-                        let _ = media.receive.roster(view);
-                        media.receive_video.roster(view);
-                    }
-                }
-            }
-        }
-        _ => {}
-    }
-}
-
 fn finalize_active_call(
     active_call: &mut Option<ActiveSessionCall>,
     bus: &Arc<SharedEventBus>,
@@ -4299,7 +2606,6 @@ fn finalize_active_call(
 // IPC server connection handler & concurrent `wait` / `events.follow`
 // ---------------------------------------------------------------------------
 
-#[expect(clippy::too_many_lines)]
 async fn handle_ipc_stream<R, W>(
     reader: R,
     mut writer: W,
@@ -4316,162 +2622,24 @@ async fn handle_ipc_stream<R, W>(
         Ok(Ok(Some(line))) => line,
         _ => return,
     };
-    if line.len() > MAX_IPC_LINE_BYTES {
-        let msg = ipc_err(None, "invalid_arguments", "IPC request exceeds size limit");
-        let _ = writer
-            .write_all(format!("{}\n", serde_json::to_string(&msg).unwrap_or_default()).as_bytes())
-            .await;
+    let Some(req) = ipc_server::admit_request(&line, expected_secret.as_deref(), &mut writer).await
+    else {
         return;
-    }
-    let req: Value = match serde_json::from_str(&line) {
-        Ok(v) => v,
-        Err(err) => {
-            let msg = ipc_err(None, "invalid_arguments", format!("invalid JSON: {err}"));
-            let _ = writer
-                .write_all(
-                    format!("{}\n", serde_json::to_string(&msg).unwrap_or_default()).as_bytes(),
-                )
-                .await;
-            return;
-        }
     };
-    if let Some(secret) = expected_secret.as_deref() {
-        let provided = req.get("secret").and_then(Value::as_str).unwrap_or("");
-        if provided.len() != secret.len()
-            || provided
-                .bytes()
-                .zip(secret.bytes())
-                .fold(0u8, |acc, (a, b)| acc | (a ^ b))
-                != 0
-        {
-            let msg = ipc_err(None, "unauthorized", "invalid IPC secret");
-            let _ = writer
-                .write_all(
-                    format!("{}\n", serde_json::to_string(&msg).unwrap_or_default()).as_bytes(),
-                )
-                .await;
-            return;
-        }
-    }
     bus.touch_activity();
     let req_id = req.get("id").cloned();
     let op = req.get("op").and_then(Value::as_str).unwrap_or("");
     let mut peer_reader = lines.into_inner().into_inner().into_inner();
     if op == "events.follow" {
-        let _waiter = bus.enter_waiter();
-        let after = req.get("after").and_then(Value::as_u64).unwrap_or(0);
-        let mut rx = bus.subscribe();
-        let mut last_sent = after;
-        for ev in bus.events_after(after, EVENT_BUFFER_CAP) {
-            if let Some(s) = ev["seq"].as_u64() {
-                last_sent = last_sent.max(s);
-            }
-            let text = format!("{}\n", serde_json::to_string(&ev).unwrap_or_default());
-            if writer.write_all(text.as_bytes()).await.is_err() {
-                return;
-            }
-        }
-        let _ = writer.flush().await;
-        let mut eof_buf = [0u8; 64];
-        loop {
-            tokio::select! {
-                read = peer_reader.read(&mut eof_buf) => {
-                    match read {
-                        Ok(0) | Err(_) => return,
-                        Ok(_) => {}
-                    }
-                }
-                ev = rx.recv() => match ev {
-                    Ok(ev) => {
-                        let seq = ev["seq"].as_u64().unwrap_or(0);
-                        if seq <= last_sent {
-                            continue;
-                        }
-                        last_sent = seq;
-                        let stopped = ev["type"].as_str() == Some("session.stopped");
-                        let text = format!("{}\n", serde_json::to_string(&ev).unwrap_or_default());
-                        if writer.write_all(text.as_bytes()).await.is_err() {
-                            return;
-                        }
-                        let _ = writer.flush().await;
-                        if stopped {
-                            return;
-                        }
-                    }
-                    Err(broadcast::error::RecvError::Lagged(_)) => {
-                        for ev in bus.events_after(last_sent, EVENT_BUFFER_CAP) {
-                            let seq = ev["seq"].as_u64().unwrap_or(0);
-                            if seq <= last_sent {
-                                continue;
-                            }
-                            last_sent = seq;
-                            let stopped = ev["type"].as_str() == Some("session.stopped");
-                            let text = format!("{}\n", serde_json::to_string(&ev).unwrap_or_default());
-                            if writer.write_all(text.as_bytes()).await.is_err() {
-                                return;
-                            }
-                            let _ = writer.flush().await;
-                            if stopped {
-                                return;
-                            }
-                        }
-                    }
-                    Err(broadcast::error::RecvError::Closed) => return,
-                }
-            }
-        }
+        ipc_server::follow_events(&bus, &req, &mut writer, &mut peer_reader).await;
+        return;
     }
 
     let mut stop_flushed_tx: Option<oneshot::Sender<()>> = None;
-    let result = if op == "events" {
-        let after = req.get("after").and_then(Value::as_u64).unwrap_or(0);
-        let limit = req
-            .get("limit")
-            .and_then(Value::as_u64)
-            .unwrap_or(200)
-            .min(EVENT_BUFFER_CAP as u64) as usize;
-        Ok(json!({
-            "eventSeq": bus.current_seq(),
-            "events": bus.events_after(after, limit),
-        }))
-    } else if op == "wait" {
-        let mut eof_buf = [0u8; 64];
-        let wait_fut = run_wait_request(&bus, &req);
-        tokio::pin!(wait_fut);
-        loop {
-            tokio::select! {
-                res = &mut wait_fut => break res,
-                read = peer_reader.read(&mut eof_buf) => {
-                    match read {
-                        Ok(0) | Err(_) => return,
-                        Ok(_) => {}
-                    }
-                }
-            }
-        }
-    } else {
-        let (tx, rx) = oneshot::channel();
-        let flushed = if op == "stop" {
-            let (ftx, frx) = oneshot::channel();
-            stop_flushed_tx = Some(ftx);
-            Some(frx)
-        } else {
-            None
-        };
-        if cmd_tx
-            .send(EngineCommand {
-                request: req,
-                reply: tx,
-                flushed,
-            })
-            .await
-            .is_err()
-        {
-            Err(anyhow!("call session stopped"))
-        } else {
-            rx.await
-                .unwrap_or_else(|_| Err(anyhow!("call session stopped")))
-        }
+    let Some(result) =
+        ipc_server::run_request(req, &bus, &cmd_tx, &mut peer_reader, &mut stop_flushed_tx).await
+    else {
+        return;
     };
 
     let envelope = match result {
@@ -4494,7 +2662,6 @@ fn matches_media_entry(args: &SessionWaitArgs, entry: &(String, MediaInspectionR
     args.call_id.as_deref().is_none_or(|id| id == entry.0) && args.matches_media(&entry.1)
 }
 
-#[expect(clippy::too_many_lines)]
 async fn run_wait_request(bus: &Arc<SharedEventBus>, request: &Value) -> Result<Value> {
     let _waiter = bus.enter_waiter();
     let args: SessionWaitArgs =
@@ -4503,46 +2670,14 @@ async fn run_wait_request(bus: &Arc<SharedEventBus>, request: &Value) -> Result<
     let mut rx = bus.subscribe();
     let mut media_rx = bus.subscribe_media();
 
-    let wait_media_only = args.has_media_predicate() && !args.has_event_predicate();
-    let mut matched_event: Option<Value> = None;
-    let mut last_seen = args.after;
-
-    // Fast path: check already-buffered events after `args.after`.
-    if !wait_media_only {
-        for ev in bus.events_after(args.after, EVENT_BUFFER_CAP) {
-            if let Some(seq) = ev["seq"].as_u64() {
-                last_seen = last_seen.max(seq);
-            }
-            if args.matches_event(&ev) {
-                if !args.has_media_predicate() {
-                    return Ok(json!({
-                        "matched": true,
-                        "eventSeq": ev["seq"],
-                        "event": ev,
-                    }));
-                }
-                matched_event = Some(ev);
-                if let Some(entry) = media_rx.borrow().clone() {
-                    if matches_media_entry(&args, &entry) {
-                        return Ok(json!({
-                            "matched": true,
-                            "eventSeq": bus.current_seq(),
-                            "event": matched_event,
-                            "media": entry.1,
-                        }));
-                    }
-                }
-                break;
-            }
-        }
-    } else if let Some(entry) = media_rx.borrow().clone() {
-        if matches_media_entry(&args, &entry) {
-            return Ok(json!({
-                "matched": true,
-                "eventSeq": bus.current_seq(),
-                "media": entry.1,
-            }));
-        }
+    let mut wait = ipc_server::WaitMatch {
+        args: &args,
+        wait_media_only: args.has_media_predicate() && !args.has_event_predicate(),
+        matched_event: None,
+        last_seen: args.after,
+    };
+    if let Some(done) = wait.scan_buffered(bus, &media_rx) {
+        return done;
     }
 
     let deadline = tokio::time::Instant::now() + max_wait;
@@ -4550,119 +2685,16 @@ async fn run_wait_request(bus: &Arc<SharedEventBus>, request: &Value) -> Result<
     loop {
         let now = tokio::time::Instant::now();
         if now >= deadline {
-            return Err(failure(
-                3,
-                "wait_timeout",
-                &format!(
-                    "timed out after {}s waiting for matching call event (lastSeq={})",
-                    args.timeout,
-                    bus.current_seq()
-                ),
-            ));
+            return Err(wait.timeout_error(bus));
         }
         let remaining = deadline - now;
         tokio::select! {
             _ = tokio::time::sleep(remaining) => {
-                return Err(failure(
-                    3,
-                    "wait_timeout",
-                    &format!(
-                        "timed out after {}s waiting for matching call event (lastSeq={})",
-                        args.timeout,
-                        bus.current_seq()
-                    ),
-                ));
+                return Err(wait.timeout_error(bus));
             }
             ev = rx.recv() => {
-                match ev {
-                    Ok(ev) => {
-                        let seq = ev["seq"].as_u64().unwrap_or(0);
-                        if seq <= last_seen {
-                            continue;
-                        }
-                        last_seen = seq;
-                        if ev["type"].as_str() == Some("session.stopped") {
-                            if !wait_media_only && seq > args.after && args.matches_event(&ev) {
-                                return Ok(json!({
-                                    "matched": true,
-                                    "eventSeq": seq,
-                                    "event": ev,
-                                }));
-                            }
-                            return Err(failure(
-                                3,
-                                "session_stopped",
-                                "call session stopped before a matching event arrived",
-                            ));
-                        }
-                        if !wait_media_only && matched_event.is_none() && seq > args.after && args.matches_event(&ev) {
-                            if !args.has_media_predicate() {
-                                return Ok(json!({
-                                    "matched": true,
-                                    "eventSeq": seq,
-                                    "event": ev,
-                                }));
-                            }
-                            matched_event = Some(ev);
-                            if let Some(entry) = media_rx.borrow().clone() {
-                                if matches_media_entry(&args, &entry) {
-                                    return Ok(json!({
-                                        "matched": true,
-                                        "eventSeq": bus.current_seq(),
-                                        "event": matched_event,
-                                        "media": entry.1,
-                                    }));
-                                }
-                            }
-                        }
-                    }
-                    Err(broadcast::error::RecvError::Lagged(_)) => {
-                        // Re-scan the ring buffer so lagged subscribers do not miss matching events.
-                        for ev in bus.events_after(last_seen, EVENT_BUFFER_CAP) {
-                            let seq = ev["seq"].as_u64().unwrap_or(0);
-                            if seq <= last_seen {
-                                continue;
-                            }
-                            last_seen = seq;
-                            if ev["type"].as_str() == Some("session.stopped") {
-                                if !wait_media_only && args.matches_event(&ev) {
-                                    return Ok(json!({
-                                        "matched": true,
-                                        "eventSeq": seq,
-                                        "event": ev,
-                                    }));
-                                }
-                                return Err(failure(
-                                    3,
-                                    "session_stopped",
-                                    "call session stopped before a matching event arrived",
-                                ));
-                            }
-                            if !wait_media_only && matched_event.is_none() && args.matches_event(&ev) {
-                                if !args.has_media_predicate() {
-                                    return Ok(json!({
-                                        "matched": true,
-                                        "eventSeq": seq,
-                                        "event": ev,
-                                    }));
-                                }
-                                matched_event = Some(ev);
-                                if let Some(entry) = media_rx.borrow().clone() {
-                                    if matches_media_entry(&args, &entry) {
-                                        return Ok(json!({
-                                            "matched": true,
-                                            "eventSeq": bus.current_seq(),
-                                            "event": matched_event,
-                                            "media": entry.1,
-                                        }));
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    Err(broadcast::error::RecvError::Closed) => {
-                        return Err(failure(3, "session_stopped", "call session closed"));
-                    }
+                if let Some(done) = wait.on_broadcast(ev, bus, &media_rx) {
+                    return done;
                 }
             }
             changed = media_rx.changed(), if args.has_media_predicate() => {
@@ -4670,11 +2702,13 @@ async fn run_wait_request(bus: &Arc<SharedEventBus>, request: &Value) -> Result<
                     return Err(failure(3, "session_stopped", "call session closed"));
                 }
                 if let Some(entry) = media_rx.borrow().clone() {
-                    if matches_media_entry(&args, &entry) && (wait_media_only || matched_event.is_some()) {
+                    if matches_media_entry(&args, &entry)
+                        && (wait.wait_media_only || wait.matched_event.is_some())
+                    {
                         return Ok(json!({
                             "matched": true,
                             "eventSeq": bus.current_seq(),
-                            "event": matched_event,
+                            "event": wait.matched_event,
                             "media": entry.1,
                         }));
                     }

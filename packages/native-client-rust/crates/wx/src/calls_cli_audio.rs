@@ -19,6 +19,11 @@ use wechat_core::{
     calls::pcm_envelope::{MediaPayloadKind, WireMediaFrame},
 };
 
+#[path = "calls_cli_audio_call.rs"]
+mod call_loop;
+#[path = "calls_cli_audio_start.rs"]
+mod start;
+
 type Input = Lines<BufReader<Stdin>>;
 const CALL_KEYS: &str = "m + Enter    Microphone          v + Enter    Camera\n\
                         s + Enter    Speaker             i + Enter    Invite (conference)\n\
@@ -139,7 +144,6 @@ impl MonitorStaging {
     }
 }
 
-#[expect(clippy::too_many_lines)]
 pub(super) async fn run(remote: &Remote, command: CallsCommand, json: bool) -> Result<()> {
     if json {
         bail!("use calls monitor --json for passive observation; dial and answer are interactive sessions");
@@ -173,141 +177,8 @@ pub(super) async fn run(remote: &Remote, command: CallsCommand, json: bool) -> R
             )
             .await
         }
-        CallsCommand::Dial {
-            contact,
-            audio,
-            media,
-        } => {
-            let prefs = ResolvedMediaPrefs::from_outgoing(&media)?;
-            ensure!(
-                control.capabilities.direct_audio,
-                "direct calling unavailable on this daemon"
-            );
-            let call_type = if media.video {
-                ensure!(
-                    control.capabilities.direct_video,
-                    "direct video calling unavailable on this daemon"
-                );
-                CallType::Video
-            } else {
-                CallType::Voice
-            };
-            if control.availability.busy {
-                bail!("busy: the daemon already has an ongoing or unresolved call");
-            }
-            let camera_enabled = call_type == CallType::Video && !prefs.camera_off;
-            participate(
-                remote,
-                &mut control,
-                &audio,
-                Participation::Dial {
-                    contact,
-                    call_type,
-                    camera_enabled,
-                    muted: prefs.muted,
-                },
-                &prefs.camera_source,
-                &mut input,
-                &cancellation,
-            )
-            .await
-        }
-        CallsCommand::Answer {
-            call_id,
-            audio,
-            media,
-        } => {
-            let prefs = ResolvedMediaPrefs::from_incoming(&media)?;
-            let target = pin_answer(&control, call_id.as_deref())?;
-            let camera_enabled = target.call_type == CallType::Video
-                && control.capabilities.direct_video
-                && !prefs.camera_off;
-            participate(
-                remote,
-                &mut control,
-                &audio,
-                Participation::Answer {
-                    target,
-                    camera_enabled,
-                    muted: prefs.muted,
-                },
-                &prefs.camera_source,
-                &mut input,
-                &cancellation,
-            )
-            .await
-        }
-        CallsCommand::Conference {
-            command: Some(command),
-        } => {
-            if control.availability.busy {
-                bail!("busy: the account already has an ongoing or unresolved call");
-            }
-            let (action, options, source) = match command {
-                ConferenceCommand::Start {
-                    group,
-                    invitees,
-                    audio,
-                    media,
-                } => {
-                    let prefs = ResolvedMediaPrefs::from_outgoing(&media)?;
-                    ensure!(
-                        control.capabilities.conference_create
-                            && control.capabilities.conference_audio,
-                        "conference creation/audio unavailable on this daemon"
-                    );
-                    let call_type = if media.video {
-                        ensure!(
-                            control.capabilities.conference_video,
-                            "conference video unavailable on this daemon"
-                        );
-                        CallType::Video
-                    } else {
-                        CallType::Voice
-                    };
-                    let camera_enabled = call_type == CallType::Video && !prefs.camera_off;
-                    (
-                        Participation::ConferenceStart {
-                            group,
-                            invitees,
-                            call_type,
-                            camera_enabled,
-                            muted: prefs.muted,
-                        },
-                        audio,
-                        prefs.camera_source,
-                    )
-                }
-                ConferenceCommand::Join {
-                    group,
-                    audio,
-                    media,
-                } => {
-                    let prefs = ResolvedMediaPrefs::from_outgoing(&media)?;
-                    ensure!(
-                        control.capabilities.conference_join
-                            && control.capabilities.conference_audio,
-                        "conference joining/audio unavailable on this daemon"
-                    );
-                    if media.video {
-                        ensure!(
-                            control.capabilities.conference_video,
-                            "conference video unavailable on this daemon"
-                        );
-                    }
-                    let invitation = conference_invitation(&control, &group)?;
-                    let camera_enabled = media.video && !prefs.camera_off;
-                    (
-                        Participation::ConferenceJoin {
-                            invitation,
-                            camera_enabled,
-                            muted: prefs.muted,
-                        },
-                        audio,
-                        prefs.camera_source,
-                    )
-                }
-            };
+        other => {
+            let (action, options, source) = start::participation(&control, other)?;
             participate(
                 remote,
                 &mut control,
@@ -318,12 +189,6 @@ pub(super) async fn run(remote: &Remote, command: CallsCommand, json: bool) -> R
                 &cancellation,
             )
             .await
-        }
-        CallsCommand::Conference { command: None }
-        | CallsCommand::Session { .. }
-        | CallsCommand::Status
-        | CallsCommand::Devices => {
-            unreachable!("status and sessions are handled without interactive devices")
         }
     };
     control.close().await;
@@ -444,7 +309,6 @@ fn print_conference_staging(
     eprintln!("Staged join: Mic {mic} | Camera {cam}\n{controls}");
 }
 
-#[expect(clippy::too_many_lines)]
 async fn monitor(
     remote: &Remote,
     control: &mut Control,
@@ -457,217 +321,37 @@ async fn monitor(
     // it does not open or continuously capture microphone or camera while waiting.
     ready(control, true).await?;
     eprintln!("{MONITOR_WAITING}");
-    let mut shown = None;
-    let mut dismissed = None;
-    let mut renew_after_terminal = false;
-    let mut shown_invitations = Vec::new();
-    let mut staging =
-        MonitorStaging::new(prefs.muted, prefs.camera_off, prefs.camera_source.is_off());
+    let mut state = start::MonitorState {
+        shown: None,
+        dismissed: None,
+        renew_after_terminal: false,
+        shown_invitations: Vec::new(),
+        staging: MonitorStaging::new(prefs.muted, prefs.camera_off, prefs.camera_source.is_off()),
+    };
+    let env = start::MonitorEnv {
+        remote,
+        options,
+        prefs,
+        cancellation,
+    };
     loop {
-        let invitations = control
-            .conference_invitations
-            .iter()
-            .map(|i| (i.invitation_id.clone(), i.revision))
-            .collect::<Vec<_>>();
-        if invitations != shown_invitations {
-            shown_invitations = invitations;
-            if !control.conference_invitations.is_empty() {
-                staging.conference_muted = prefs.muted;
-                staging.conference_camera = false;
-                for (index, invitation) in control.conference_invitations.iter().enumerate() {
-                    eprintln!(
-                        "Conference invitation {}: {} from {}.",
-                        index + 1,
-                        super::levels::clean_label(&invitation.group_id, 64),
-                        super::levels::clean_label(&invitation.caller_id, 64),
-                    );
-                }
-                print_conference_staging(
-                    &staging,
-                    &prefs.camera_source,
-                    control.capabilities.conference_video,
-                );
-            }
-        }
-        if let Some(offer) = &control.offer {
-            let identity = (offer.call_id.clone(), offer.revision);
-            if shown.as_ref() != Some(&identity) && dismissed.as_ref() != Some(&identity) {
-                staging.reset_for_offer(
-                    offer,
-                    prefs.muted,
-                    prefs.camera_off,
-                    control.capabilities.direct_video,
-                );
-                print_offer_prompt(
-                    offer,
-                    &staging,
-                    &prefs.camera_source,
-                    control.capabilities.direct_video,
-                );
-                shown = Some(identity);
-            }
-        }
+        start::show_monitor_prompts(control, prefs, &mut state);
         tokio::select! {
             _ = cancellation.wait() => return Ok(()),
             event = control.next_event() => {
                 let event = event?;
                 control.update(&event);
-                if renew_after_terminal
+                if state.renew_after_terminal
                     && matches!(event, CallEvent::Availability { availability } if !availability.busy)
                 {
-                    renew_after_terminal = false;
+                    state.renew_after_terminal = false;
                     restore_monitor_readiness(control).await?;
                 }
             }
             line = input.next_line() => {
                 let Some(line) = line? else { return Ok(()); };
-                let trimmed = line.trim();
-                let lower = trimmed.to_ascii_lowercase();
-                if lower == "j" || lower.starts_with("j ") {
-                    let selected = lower
-                        .strip_prefix("j ")
-                        .unwrap_or("1")
-                        .parse::<usize>()
-                        .ok()
-                        .and_then(|index| index.checked_sub(1))
-                        .and_then(|index| control.conference_invitations.get(index))
-                        .cloned();
-                    if let Some(invitation) = selected {
-                        if !control.capabilities.conference_join || !control.capabilities.conference_audio {
-                            eprintln!("Conference joining/audio unavailable.");
-                            continue;
-                        }
-                        if let Err(error) = participate(
-                            remote,
-                            control,
-                            options,
-                            Participation::ConferenceJoin {
-                                invitation,
-                                camera_enabled: staging.conference_camera
-                                    && control.capabilities.conference_video,
-                                muted: staging.conference_muted,
-                            },
-                            &prefs.camera_source,
-                            input,
-                            cancellation,
-                        )
-                        .await
-                        {
-                            eprintln!("{error}");
-                        }
-                        if cancellation.is_cancelled() {
-                            return Ok(());
-                        }
-                        restore_monitor_readiness(control).await?;
-                        shown_invitations.clear();
-                        eprintln!("{MONITOR_WAITING}");
-                    } else {
-                        eprintln!("No matching current conference invitation.");
-                    }
-                    continue;
-                }
-                if matches!(lower.as_str(), "m" | "mute") {
-                    if let Some(offer) = control.offer.as_ref() {
-                        staging.toggle_direct_mic();
-                        print_offer_prompt(
-                            offer,
-                            &staging,
-                            &prefs.camera_source,
-                            control.capabilities.direct_video,
-                        );
-                    } else if !control.conference_invitations.is_empty() {
-                        staging.toggle_conference_mic();
-                        print_conference_staging(
-                            &staging,
-                            &prefs.camera_source,
-                            control.capabilities.conference_video,
-                        );
-                    } else {
-                        eprintln!("No incoming call or conference invitation to stage.");
-                    }
-                    continue;
-                }
-                if matches!(lower.as_str(), "v" | "video" | "camera") {
-                    if let Some(offer) = control.offer.as_ref() {
-                        match staging.toggle_direct_camera(offer, control.capabilities.direct_video) {
-                            Ok(_) => print_offer_prompt(
-                                offer,
-                                &staging,
-                                &prefs.camera_source,
-                                control.capabilities.direct_video,
-                            ),
-                            Err(msg) => eprintln!("{msg}"),
-                        }
-                    } else if !control.conference_invitations.is_empty() {
-                        match staging.toggle_conference_camera(control.capabilities.conference_video) {
-                            Ok(_) => print_conference_staging(
-                                &staging,
-                                &prefs.camera_source,
-                                control.capabilities.conference_video,
-                            ),
-                            Err(msg) => eprintln!("{msg}"),
-                        }
-                    } else {
-                        eprintln!("No incoming call or conference invitation to stage.");
-                    }
-                    continue;
-                }
-                let Some(offer) = control.offer.clone() else {
-                    continue;
-                };
-                match lower.as_str() {
-                    "a" | "accept" => {
-                        renew_after_terminal = true;
-                        let camera_enabled = offer.call_type == CallType::Video
-                            && control.capabilities.direct_video
-                            && staging.direct_camera;
-                        let result = participate(
-                            remote,
-                            control,
-                            options,
-                            Participation::Answer {
-                                target: offer.into(),
-                                camera_enabled,
-                                muted: staging.direct_muted,
-                            },
-                            &prefs.camera_source,
-                            input,
-                            cancellation,
-                        )
-                        .await;
-                        let completed = result.is_ok();
-                        if let Err(error) = result {
-                            if cancellation.is_cancelled() {
-                                return Err(error);
-                            }
-                            eprintln!("{error}");
-                        }
-                        if cancellation.is_cancelled() {
-                            return Ok(());
-                        }
-                        if completed || !control.availability.busy {
-                            restore_monitor_readiness(control).await?;
-                            renew_after_terminal = false;
-                        }
-                        shown = None;
-                        eprintln!("{MONITOR_WAITING}");
-                    }
-                    "d" | "dismiss" => {
-                        dismissed = Some((offer.call_id, offer.revision));
-                    }
-                    "r" | "reject" => {
-                        let result = control
-                            .command(CallCommand::Reject {
-                                request_id: request_id(),
-                                call_id: offer.call_id,
-                                expected_revision: offer.revision,
-                            })
-                            .await;
-                        if let Err(error) = result {
-                            eprintln!("{error}");
-                        }
-                    }
-                    _ => eprintln!("Choose a, m, v, d or r; Ctrl-C exits."),
+                if start::handle_monitor_line(&env, control, input, &mut state, &line).await? {
+                    return Ok(());
                 }
             }
         }
@@ -784,7 +468,6 @@ struct ActiveCallIntent {
     camera_source: super::video::CameraSource,
 }
 
-#[expect(clippy::too_many_lines)]
 async fn participate(
     remote: &Remote,
     control: &mut Control,
@@ -802,15 +485,7 @@ async fn participate(
         audio=LocalAudio::open(&device_options)=>audio?,
     };
     eprintln!("{}", audio.startup_summary);
-    let scope = match &action {
-        Participation::Dial { .. }
-        | Participation::ConferenceStart { .. }
-        | Participation::ConferenceJoin { .. } => CallReadyScope::Outgoing,
-        Participation::Answer { target, .. } => CallReadyScope::Offer {
-            call_id: target.call_id.clone(),
-            expected_revision: target.revision,
-        },
-    };
+    let scope = start::participation_scope(&action);
     let daemon_video = daemon_video_available(control);
     let video_caps =
         tokio::task::spawn_blocking(move || super::video::client_video_capabilities(daemon_video))
@@ -825,138 +500,8 @@ async fn participate(
             video: video_caps,
         })
         .await?;
-    let (command, intent) = match action {
-        Participation::Dial {
-            contact,
-            call_type,
-            camera_enabled,
-            muted,
-        } => {
-            let title = format!(
-                "Direct {} Call • {}",
-                if call_type == CallType::Video {
-                    "Video"
-                } else {
-                    "Voice"
-                },
-                super::levels::clean_label(&contact, 48)
-            );
-            let intent = ActiveCallIntent {
-                header_title: title,
-                peer_label: contact.clone(),
-                is_conference: false,
-                video_allowed: call_type == CallType::Video && control.capabilities.direct_video,
-                initial_camera: camera_enabled,
-                initial_muted: muted,
-                camera_source: camera_source.clone(),
-            };
-            let cmd = CallCommand::Dial {
-                request_id: request_id(),
-                target: CallTarget::Direct {
-                    contact_id: contact,
-                },
-                call_type,
-                camera_enabled: (call_type == CallType::Video).then_some(camera_enabled),
-                muted: muted.then_some(true),
-            };
-            (cmd, intent)
-        }
-        Participation::ConferenceStart {
-            group,
-            invitees,
-            call_type,
-            camera_enabled,
-            muted,
-        } => {
-            let title = format!(
-                "Conference {} • {}",
-                if call_type == CallType::Video {
-                    "Video"
-                } else {
-                    "Voice"
-                },
-                super::levels::clean_label(&group, 48)
-            );
-            let intent = ActiveCallIntent {
-                header_title: title,
-                peer_label: group.clone(),
-                is_conference: true,
-                video_allowed: call_type == CallType::Video
-                    && control.capabilities.conference_video,
-                initial_camera: camera_enabled,
-                initial_muted: muted,
-                camera_source: camera_source.clone(),
-            };
-            let cmd = CallCommand::Dial {
-                request_id: request_id(),
-                target: CallTarget::Conference {
-                    group_id: group,
-                    invitees,
-                },
-                call_type,
-                camera_enabled: (call_type == CallType::Video).then_some(camera_enabled),
-                muted: muted.then_some(true),
-            };
-            (cmd, intent)
-        }
-        Participation::ConferenceJoin {
-            invitation,
-            camera_enabled,
-            muted,
-        } => {
-            let title = format!(
-                "Conference • {}",
-                super::levels::clean_label(&invitation.group_id, 48)
-            );
-            let intent = ActiveCallIntent {
-                header_title: title,
-                peer_label: invitation.group_id.clone(),
-                is_conference: true,
-                video_allowed: control.capabilities.conference_video,
-                initial_camera: camera_enabled,
-                initial_muted: muted,
-                camera_source: camera_source.clone(),
-            };
-            let cmd = CallCommand::Join {
-                request_id: request_id(),
-                invitation_id: invitation.invitation_id,
-                invitation_revision: invitation.revision,
-                camera_enabled: camera_enabled.then_some(true),
-                muted: muted.then_some(true),
-            };
-            (cmd, intent)
-        }
-        Participation::Answer {
-            target,
-            camera_enabled,
-            muted,
-        } => {
-            let offer = await_exact_offer(control, &target, cancellation).await?;
-            let is_video = offer.call_type == CallType::Video;
-            let title = format!(
-                "Direct {} Call • {}",
-                if is_video { "Video" } else { "Voice" },
-                super::levels::clean_label(&offer.caller_id, 48)
-            );
-            let intent = ActiveCallIntent {
-                header_title: title,
-                peer_label: offer.caller_id.clone(),
-                is_conference: false,
-                video_allowed: is_video && control.capabilities.direct_video,
-                initial_camera: is_video && camera_enabled,
-                initial_muted: muted,
-                camera_source: camera_source.clone(),
-            };
-            let cmd = CallCommand::Answer {
-                request_id: request_id(),
-                call_id: offer.call_id,
-                expected_revision: offer.revision,
-                camera_enabled: is_video.then_some(camera_enabled),
-                muted: muted.then_some(true),
-            };
-            (cmd, intent)
-        }
-    };
+    let (command, intent) =
+        start::claim_command(control, action, camera_source, cancellation).await?;
     let claim = control.command(command).await?;
     let call_id = claim
         .call_id
@@ -1110,7 +655,6 @@ fn media_closed_grace_expired(media_closed_at: Option<Instant>, now: Instant) ->
     media_closed_at.is_some_and(|at| now.saturating_duration_since(at) >= MEDIA_CLOSED_END_GRACE)
 }
 
-#[expect(clippy::too_many_lines)]
 async fn owned_call(
     remote: &Remote,
     control: &mut Control,
@@ -1128,15 +672,11 @@ async fn owned_call(
         control.format.frame_ms,
     )?;
     let media = &mut call.media;
-    let mut muted = intent.initial_muted;
-    let mut camera_enabled = intent.initial_camera && intent.video_allowed;
-    let mut speaker_enabled = true;
-    let mut video_capture: Option<super::video::LocalVideoCapture> = None;
-    let mut media_closed_at: Option<Instant> = None;
-    let mut media_closed_err: Option<anyhow::Error> = None;
-    let mut pending = std::collections::BTreeMap::<String, (Instant, PendingKind)>::new();
-    let mut interaction = super::interaction::Interaction::new();
-    let mut device_change = DeviceChange(None);
+    let muted = intent.initial_muted;
+    let camera_enabled = intent.initial_camera && intent.video_allowed;
+    let pending = std::collections::BTreeMap::<String, (Instant, PendingKind)>::new();
+    let interaction = super::interaction::Interaction::new();
+    let device_change = DeviceChange(None);
     let mut tick = tokio::time::interval(Duration::from_millis(u64::from(control.format.frame_ms)));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut levels = super::levels::CallLevels::new();
@@ -1160,437 +700,79 @@ async fn owned_call(
     }
     let mut meter_tick = tokio::time::interval(Duration::from_millis(80));
     meter_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut ui = call_loop::CallUi {
+        levels,
+        device_change,
+        interaction,
+        pending,
+        media_closed_err: None,
+        media_closed_at: None,
+        video_capture: None,
+        speaker_enabled: true,
+        camera_enabled,
+        muted,
+    };
+    let env = call_loop::CallEnv {
+        remote,
+        call_id,
+        owner_token,
+        intent: &intent,
+        format,
+        cancellation,
+    };
     loop {
         if cancellation.is_cancelled() {
             return Ok(false);
         }
-        if let Some(view) = control.call.as_ref().filter(|view| view.call_id == call_id) {
-            levels.roster(view);
-            if let Some(media) = media {
-                media.receive.roster(view)?;
-                media.receive_video.roster(view);
-            }
-            match view.state {
-                CallState::Ended => return Ok(true),
-                CallState::Uncertain => {
-                    bail!("call outcome unknown; check calls status before retrying")
-                }
-                _ => {}
-            }
+        if let Some(ended) = call_loop::apply_call_view(control, call_id, media, &mut ui.levels)? {
+            return Ok(ended);
         }
-        while let Some((id, results)) = control.invitation_results.pop_front() {
-            if id == call_id {
-                for result in results {
-                    let state = match result.status {
-                        wechat_core::call_types::CallInvitationStatus::Submitted => {
-                            "submitted; waiting for acceptance"
-                        }
-                        wechat_core::call_types::CallInvitationStatus::Rejected => "rejected",
-                        wechat_core::call_types::CallInvitationStatus::Unknown => "unknown",
-                        wechat_core::call_types::CallInvitationStatus::Uncertain => {
-                            "outcome uncertain; do not resend"
-                        }
-                    };
-                    levels.notice(&format!(
-                        "Invitation to {}: {state}{}",
-                        super::levels::clean_label(&result.contact_id, 64),
-                        if result.verification_required {
-                            "; contact verification required"
-                        } else {
-                            ""
-                        }
-                    ));
-                }
-            }
-        }
-        if let Some(media) = media {
-            let (audio_changed, video_changed) = media.synchronize_tracks(control, call_id)?;
-            if audio_changed {
-                audio.discard_capture();
-                levels.clear_microphone();
-            }
-            if video_changed && camera_enabled {
-                if let Some(capture) = video_capture.as_mut() {
-                    let _ = capture.request_keyframe();
-                }
-            }
-        }
+        call_loop::report_invitation_results(control, call_id, &mut ui.levels);
+        call_loop::sync_call_media(control, call_id, media, audio, &mut ui)?;
         if control
             .call
             .as_ref()
             .is_some_and(|view| view.call_id == call_id && view.state == CallState::Connected)
             && media.is_none()
-            && media_closed_at.is_none()
+            && ui.media_closed_at.is_none()
         {
-            let mut attached = tokio::select! {
-                _=cancellation.wait()=>return Ok(false),
-                result=attach_media(remote,control,call_id,owner_token)=>result?,
-            };
-            attached.receive_video.set_peer_label(&intent.peer_label);
-            if let Some(view) = control.call.as_ref().filter(|view| view.call_id == call_id) {
-                attached.receive.roster(view)?;
-                attached.receive_video.roster(view);
-            }
-            let audio_sources = attached.receive.track_count();
-            let video_sources = attached.receive_video.active_track_count();
-            audio.discard_capture();
-            levels.clear_microphone();
-            *media = Some(attached);
-            let failed_start = ensure_video_capture(
-                &mut video_capture,
-                &mut camera_enabled,
-                &intent.camera_source,
-                media.as_ref(),
-                &mut levels,
-            )
-            .await;
-            if failed_start {
-                let id = request_id();
-                let _ = send_json(
-                    &mut control.socket,
-                    &CallCommand::Camera {
-                        request_id: id,
-                        call_id: call_id.into(),
-                        enabled: false,
-                    },
-                )
-                .await;
-            }
-            if video_sources > 0 || intent.video_allowed {
-                levels.notice(&format!(
-                    "Connected. Audio tracks: {audio_sources}, video tracks: {video_sources}."
-                ));
-            } else {
-                levels.notice(&format!(
-                    "Connected. Microphone and speakers active; {audio_sources} receive tracks."
-                ));
+            if let Some(ended) =
+                call_loop::attach_call_media(&env, control, media, audio, &mut ui).await?
+            {
+                return Ok(ended);
             }
         }
         tokio::select! {
             _=cancellation.wait()=>return Ok(false),
             line=input.next_line()=>{
                 let Some(line)=line? else{return Ok(false);};
-                levels.input_received();
-                let trimmed=line.trim();
-                match trimmed {
-                    "l"|"leave"|"h"|"hangup"|"q"=>return Ok(false),
-                    "m"|"mute"=>{
-                        if pending.values().any(|(_,kind)|matches!(kind,PendingKind::Mute(_))){
-                            levels.notice("A microphone request is pending; audio continues.");
-                            continue;
-                        }
-                        let old=muted;
-                        muted = !muted;
-                        audio.discard_capture();
-                        levels.microphone(&[],muted);
-                        let id=request_id();
-                        send_json(&mut control.socket,&CallCommand::Mute {request_id:id.clone(),call_id:call_id.into(),muted}).await?;
-                        pending.insert(id,(Instant::now(),PendingKind::Mute(old)));
-                        levels.notice(if muted {"Microphone muted."}else{"Microphone unmuted."});
-                    }
-                    "v"|"video"|"camera"=>{
-                        if !intent.video_allowed {
-                            levels.notice("Camera is unavailable in this voice-only call.");
-                            continue;
-                        }
-                        if intent.camera_source.is_off() {
-                            levels.notice("Camera source is set to off; start without --camera off.");
-                            continue;
-                        }
-                        if pending.values().any(|(_,kind)|matches!(kind,PendingKind::Camera(_))){
-                            levels.notice("A camera request is pending; call continues.");
-                            continue;
-                        }
-                        let old = camera_enabled;
-                        let next = !camera_enabled;
-                        camera_enabled = next;
-                        if !next {
-                            video_capture.take();
-                            levels.set_camera(Some(false));
-                        } else {
-                            levels.set_camera(Some(true));
-                            let failed = ensure_video_capture(
-                                &mut video_capture,
-                                &mut camera_enabled,
-                                &intent.camera_source,
-                                media.as_ref(),
-                                &mut levels,
-                            )
-                            .await;
-                            if failed {
-                                continue;
-                            }
-                        }
-                        let id = request_id();
-                        send_json(
-                            &mut control.socket,
-                            &CallCommand::Camera {
-                                request_id: id.clone(),
-                                call_id: call_id.into(),
-                                enabled: camera_enabled,
-                            },
-                        )
-                        .await?;
-                        pending.insert(id, (Instant::now(), PendingKind::Camera(old)));
-                        levels.notice(if camera_enabled {
-                            "Camera enabled."
-                        } else {
-                            "Camera disabled."
-                        });
-                    }
-                    "s"|"speaker"=>{
-                        speaker_enabled = !speaker_enabled;
-                        audio.playback_token=audio.playback.clear()?;
-                        levels.playback_enabled(speaker_enabled);
-                        levels.notice(if speaker_enabled {"Local speaker enabled."}else{"Local speaker disabled; participant meters still measure incoming audio."});
-                    }
-                    "p"|"participants"=>{
-                        let mut text=String::from("Participants:\n");
-                        if let Some(view)=control.call.as_ref().filter(|view|view.call_id==call_id) {
-                            for p in &view.participants {
-                                let mic = match p.microphone_enabled {Some(true)=>"on",Some(false)=>"off",None=>"unknown"};
-                                let cam = match p.camera_enabled {Some(true)=>", cam on",Some(false)=>", cam off",None=>""};
-                                text.push_str(&format!("{}: {:?}; mic {mic}{cam}\n",super::levels::clean_label(&p.contact_id,64),p.membership));
-                            }
-                        }
-                        levels.notice(text.trim_end());
-                    }
-                    "?"|"help"=>levels.notice(&format!("{CALL_KEYS}\ni searches contacts; invite CONTACT_ID [...] sends selected IDs.\nd lists devices; d input NUMBER / d output NUMBER selects one.")),
-                    _=>match interaction.line(trimmed,remote,control.call.as_ref().filter(|view|view.call_id==call_id),&AudioOptions::from(&audio.options),&mut levels) {
-                        Ok(super::interaction::UiAction::None)=>{},
-                        Ok(super::interaction::UiAction::Invite(contact_ids))=>{
-                            if !control.capabilities.conference_invite {levels.notice("Conference invitations unavailable on this daemon.");continue;}
-                            let id=request_id();
-                            send_json(&mut control.socket,&CallCommand::Invite {request_id:id.clone(),call_id:call_id.into(),contact_ids}).await?;
-                            pending.insert(id,(Instant::now(),PendingKind::Invite));
-                            levels.notice("Invitation request submitted; media continues while it completes.");
-                        }
-                        Ok(super::interaction::UiAction::Devices(options))=>{
-                            if device_change.0.is_some(){levels.notice("A device change is already preparing.");continue;}
-                            let opts = AudioDeviceOptions::from(&options);
-                            device_change.0=Some(tokio::spawn(async move{LocalAudio::open(&opts).await}));
-                            levels.notice("Preparing new devices; current audio remains active.");
-                        }
-                        Err(error)=>levels.notice(&error.to_string()),
-                    },
+                if let Some(ended) =
+                    call_loop::on_call_line(&env, control, media.as_ref(), audio, &mut ui, &line).await?
+                {
+                    return Ok(ended);
                 }
             }
-            _=interaction.completed(&mut levels)=>{},
-            replacement=device_change.completed()=>{
-                device_change.0=None;
-                match replacement {
-                    Ok(mut replacement)=>{
-                        replacement.discard_capture();
-                        let summary = replacement.startup_summary.replace('\n', "; ");
-                        let mut previous=std::mem::replace(audio,replacement);
-                        previous.request_stop();
-                        tokio::spawn(async move{let _=previous.stop().await;});
-                        levels.clear_microphone();
-                        levels.clear_speaker();
-                        levels.notice(&format!("Local audio devices changed. {summary}"));
-                    }
-                    Err(error)=>levels.notice(&format!("Device change failed; current devices retained: {error}")),
-                }
+            _=ui.interaction.completed(&mut ui.levels)=>{},
+            replacement=ui.device_change.completed()=>{
+                call_loop::on_device_change(replacement, audio, &mut ui);
             }
             event=control.next_event()=>{
                 let event=event?;
                 control.update(&event);
-                match event {
-                    CallEvent::State {call:view} if view.call_id==call_id=>{
-                        if let Some(current) = media.as_mut() {
-                            let _ = current.receive.roster(&view);
-                            current.receive_video.roster(&view);
-                        }
-                        match view.state {
-                            CallState::Ended=>{levels.notice("Call ended.");return Ok(true);},
-                            CallState::Ending=>{
-                                if media_closed_at.is_some() {
-                                    media_closed_at = Some(Instant::now());
-                                }
-                            }
-                            CallState::Uncertain=>bail!("call outcome unknown; check calls status before retrying"),
-                            _=>{}
-                        }
-                    },
-                    CallEvent::TrackAdded {..}|CallEvent::TrackUpdated {..}|CallEvent::TrackRemoved {..}=>{
-                        if let Some(current) = media.as_mut() {
-                            current.receive_video.event(&event, call_id);
-                            if let Some(view) = control.call.as_ref().filter(|v| v.call_id == call_id) {
-                                current.receive_video.roster(view);
-                            }
-                            if current.receive.event(&event, call_id)?
-                                && matches!(event, CallEvent::TrackRemoved {..})
-                            {
-                                audio.playback_token = audio.playback.clear()?;
-                                levels.clear_speaker();
-                            }
-                        }
-                    }
-                    CallEvent::Control { call_id: id, participant_id, control: peer_ctrl } if id == call_id => {
-                        match peer_ctrl {
-                            wechat_core::call_types::CallControl::Camera { enabled } => {
-                                levels.notice(&format!(
-                                    "{} turned camera {}.",
-                                    super::levels::clean_label(&participant_id, 32),
-                                    if enabled { "on" } else { "off" }
-                                ));
-                            }
-                            wechat_core::call_types::CallControl::Microphone { muted: peer_muted } => {
-                                levels.notice(&format!(
-                                    "{} {} microphone.",
-                                    super::levels::clean_label(&participant_id, 32),
-                                    if peer_muted { "muted" } else { "unmuted" }
-                                ));
-                            }
-                        }
-                    }
-                    CallEvent::Availability {availability} if !availability.busy=>return Ok(true),
-                    CallEvent::CommandResult {request_id,status,code,..}=>{
-                        if let Some((_,kind))=pending.remove(&request_id) {
-                            if status==wechat_core::call_types::CallCommandStatus::Error {
-                                match kind {
-                                    PendingKind::Mute(old)=>{muted=old;audio.discard_capture();levels.microphone(&[],muted);}
-                                    PendingKind::Camera(old)=>{
-                                        camera_enabled=old;
-                                        levels.set_camera(Some(old));
-                                        if !old {
-                                            video_capture.take();
-                                        } else {
-                                            ensure_video_capture(
-                                                &mut video_capture,
-                                                &mut camera_enabled,
-                                                &intent.camera_source,
-                                                media.as_ref(),
-                                                &mut levels,
-                                            )
-                                            .await;
-                                        }
-                                    }
-                                    PendingKind::Invite=>{}
-                                }
-                                levels.notice(&format!("Command rejected: {}",serde_json::to_value(code)?));
-                            }
-                        }
-                    }
-                    CallEvent::Error {code}=>bail!("call error: {}",serde_json::to_value(code)?),
-                    _=>{},
+                if let Some(ended) =
+                    call_loop::on_call_event(event, &env, control, media, audio, &mut ui).await?
+                {
+                    return Ok(ended);
                 }
             }
             message=next_media(media)=>{
-                let message = match message {
-                    Ok(msg) => msg,
-                    Err(error) => {
-                        // A remote hangup closes /media and emits CallState::Ended on /socket
-                        // concurrently; wait briefly for /socket to report the authoritative end.
-                        *media = None;
-                        video_capture.take();
-                        media_closed_at.get_or_insert_with(Instant::now);
-                        media_closed_err.get_or_insert(error);
-                        continue;
-                    }
-                };
-                let current=media.as_mut().context("media detached")?;
-                match message {
-                    Message::Binary(bytes)=>{
-                        let wire = WireMediaFrame::decode(&bytes)?;
-                        if wire.kind == MediaPayloadKind::PcmS16le {
-                            current.receive.wire_frame(
-                                &wire,
-                                current.attached_elapsed(),
-                                |track_id, participant_id, samples| {
-                                    levels.participant_audio(track_id, participant_id, samples);
-                                },
-                            )?;
-                        } else {
-                            let _ = current.receive_video.binary_frame(&wire);
-                        }
-                    }
-                    Message::Text(text)=>{
-                        let Some(event) = wechat_call_client::transport::parse_call_event_str(&text)? else {
-                            continue;
-                        };
-                        match &event {
-                            CallEvent::TrackAdded {track,..}|CallEvent::TrackUpdated {track,..} if track.direction()==CallTrackDirection::Send=>{
-                                control.update(&event);
-                            }
-                            CallEvent::TrackAdded {..}|CallEvent::TrackUpdated {..}|CallEvent::TrackRemoved {..}=>{
-                                current.receive_video.event(&event, call_id);
-                                if let Some(view) = control.call.as_ref().filter(|v| v.call_id == call_id) {
-                                    current.receive_video.roster(view);
-                                }
-                                if current.receive.event(&event,call_id)? && matches!(event,CallEvent::TrackRemoved {..}) {
-                                    audio.playback_token=audio.playback.clear()?;
-                                    levels.clear_speaker();
-                                }
-                            }
-                            CallEvent::VideoKeyframeRequested {..}=>{
-                                if let Some(capture) = video_capture.as_mut() {
-                                    let _ = capture.request_keyframe();
-                                }
-                            }
-                            CallEvent::Error {code}=>bail!("media error: {}",serde_json::to_value(code)?),
-                            _=>bail!("unexpected media lifecycle event"),
-                        }
-                    }
-                    _=>bail!("unexpected call media message"),
-                }
+                call_loop::on_media_message(message, &env, control, media, audio, &mut ui)?;
             }
             _=meter_tick.tick()=>{
-                if media_closed_grace_expired(media_closed_at, Instant::now()) {
-                    return Err(media_closed_err
-                        .take()
-                        .unwrap_or_else(|| anyhow::anyhow!("call media socket closed")));
-                }
-                if let Some(current) = media.as_mut() {
-                    let _ = current.receive_video.poll_decoded();
-                }
-                levels.refresh_with_video(media.as_ref().map(|m| &m.receive_video));
-                let expired=pending.iter().filter(|(_, (started,_))|started.elapsed()>Duration::from_secs(30)).map(|(id,_)|id.clone()).collect::<Vec<_>>();
-                for id in expired {
-                    pending.remove(&id);
-                    levels.notice("Command outcome uncertain; no retry was made. Check the roster/status before submitting again.");
-                }
+                call_loop::on_meter_tick(media, &mut ui)?;
             }
             _=tick.tick()=>{
-                let samples=audio.frame(format.samples_per_frame(),muted)?;
-                if let Some(current_media) = media.as_mut() {
-                    for mixed in current_media.receive.render_due(current_media.attached_elapsed())? {
-                        if speaker_enabled {
-                            let mixed=mixed.iter().map(|s|f32::from(*s)/32768.0).collect::<Vec<_>>();
-                            match audio.playback.enqueue(audio.playback_token,&mixed,format.sample_rate()) {
-                                Ok(())=>levels.speaker(&mixed),
-                                Err(AudioError::QueueFull)=>{audio.playback_token=audio.playback.clear()?;levels.clear_speaker();},
-                                Err(error)=>return Err(error.into()),
-                            }
-                        }
-                    }
-                    levels.microphone(&samples,muted);
-                    if let Err(error) = current_media.send_pcm(&samples,format).await {
-                        *media = None;
-                        video_capture.take();
-                        media_closed_at.get_or_insert_with(Instant::now);
-                        media_closed_err.get_or_insert(error);
-                        continue;
-                    }
-                    let camera_pending = pending
-                        .values()
-                        .any(|(_, kind)| matches!(kind, PendingKind::Camera(_)));
-                    if camera_enabled && !camera_pending {
-                        if let Some(frame) = video_capture.as_mut().and_then(|c| c.try_recv()) {
-                            if let Err(error) = current_media.send_video(&frame).await {
-                                *media = None;
-                                video_capture.take();
-                                media_closed_at.get_or_insert_with(Instant::now);
-                                media_closed_err.get_or_insert(error);
-                                continue;
-                            }
-                        }
-                    }
-                    if current_media.receive_video.poll_decoded() {
-                        levels.mark_video_dirty();
-                    }
-                    levels.draw_video_if_due(&current_media.receive_video);
-                }
+                call_loop::on_audio_tick(&env, media, audio, &mut ui).await?;
             }
         }
     }

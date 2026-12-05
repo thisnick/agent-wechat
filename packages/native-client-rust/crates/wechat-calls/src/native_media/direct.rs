@@ -13,13 +13,15 @@ use crate::{
 };
 use anyhow::{ensure, Result};
 use std::{
+    collections::VecDeque,
+    net::UdpSocket,
     sync::mpsc::Receiver,
     thread,
     time::{Duration, Instant},
 };
 use wechat_protocol::calls::{
     audio_packet::{self, Live96, MediaContext, TransmitScope},
-    relay::RelayEpoch,
+    relay::{RelayEpoch, SelectedRelay},
     rudp::{self, RudpAckTracker},
     video_arq::VideoArqSendCache,
     video_packet::{
@@ -29,6 +31,10 @@ use wechat_protocol::calls::{
     },
     video_qos::KeyframeRequestReason,
 };
+#[path = "direct_loop.rs"]
+mod media_loop;
+#[path = "direct_video_trace.rs"]
+mod video_trace;
 
 pub fn run_direct_media<H: DirectMediaHost>(
     host: &H,
@@ -52,7 +58,6 @@ pub fn run_direct_media_with_video<H: DirectMediaHost>(
 
 /// Run direct voice + optional video transport, reusing a ringing [`PreconnectedRelay`]
 /// when its room/member/connection/endpoint matches the admitted `Join` relay.
-#[expect(clippy::too_many_lines)]
 pub fn run_direct_media_with_preconnected_relay<H: DirectMediaHost>(
     host: &H,
     options: DirectMediaOptions,
@@ -66,7 +71,7 @@ pub fn run_direct_media_with_preconnected_relay<H: DirectMediaHost>(
         matches!(media.frames_per_packet, 1 | 2),
         "Unsupported call packet grouping"
     );
-    let clock = || u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let clock = || elapsed_ms(started);
     let epoch = options.epoch;
     let relay_epoch = RelayEpoch {
         account_generation: epoch.account_generation,
@@ -79,10 +84,127 @@ pub fn run_direct_media_with_preconnected_relay<H: DirectMediaHost>(
     let selected = media.relay;
     let endpoint = selected.endpoint;
     let video_trace = std::env::var("WX_CALL_VIDEO_TRACE").as_deref() == Ok("1");
-    let (socket, mut early_packets) = match preconnected {
-        Some(mut ready)
-            if ready.matches(&selected) && ready.age() <= MAX_PRECONNECTED_RELAY_AGE =>
-        {
+    let (socket, early_packets) = open_direct_relay(
+        host,
+        &selected,
+        relay_epoch,
+        started,
+        preconnected,
+        video_trace,
+    )?;
+    let mut channel = Live96::new(
+        *selected.media_key,
+        selected.room_key,
+        MediaContext {
+            room_id: selected.room_id,
+            own_member: selected.own_member,
+            peer_member: media.peer_member,
+            connection_id: selected.connection_id,
+        },
+        epoch,
+    )?;
+    channel.authorize_transmit(
+        epoch,
+        TransmitScope::LegacyRelayAudio {
+            key_generation: epoch.key_generation,
+        },
+    )?;
+    channel.set_prefer_live98_tx(host.prefer_live98_tx());
+    let relay_qos = Live96::new_relay_qos(
+        *selected.media_key,
+        selected.room_key,
+        selected.room_id,
+        selected.own_member,
+        selected.connection_id,
+        epoch,
+    )?;
+    let format = AudioFormat::new(16000, 1, 20)?;
+    let decoder = OpusDecoder::new(format)?;
+    let encoder = OpusEncoder::new(format, 20_000)?;
+    ensure!(host.current(), "Call stopped before transport admission");
+    // Current joined peer AV + selected codec were admitted by take_media;
+    // Ready establishes this transport. Peer speech is not a prerequisite for
+    // transmitting; actual decoded/heard audio remains a separate observation.
+    host.connected()?;
+    let probe = channel.seal_probe_init(epoch, clock())?;
+    ensure!(
+        host.submit(&socket, endpoint, &probe, &[])?,
+        "Call stopped during initial probe"
+    );
+    let encoder_generation = host.generation();
+    let pacer = FramePacer::new(format, started.elapsed());
+    let connected_ms = clock();
+    let video_enabled = media.video_enabled || video.is_some();
+    let video_rx = if video_enabled {
+        VideoStreamReceiver::new(connected_ms).with_proactive_initial_requests(6)
+    } else {
+        VideoStreamReceiver::new(connected_ms)
+    };
+    let mut state = media_loop::DirectLoop {
+        host,
+        socket: &socket,
+        audio: &audio,
+        video: video.as_ref(),
+        endpoint,
+        epoch,
+        started,
+        peer_idle_timeout: options.peer_idle_timeout,
+        own_member: selected.own_member,
+        connection_id: selected.connection_id,
+        peer_member: media.peer_member,
+        frames_per_packet: media.frames_per_packet,
+        video_enc_mask: media.video_enc_mask,
+        video_enabled,
+        video_trace,
+        early_packets,
+        buffer: [0u8; 8198],
+        channel,
+        relay_qos,
+        decoder,
+        encoder,
+        encoder_generation,
+        pacer,
+        tx_audio_buf: TxAudioJitterBuffer::<H::Frame>::new(),
+        pending: None,
+        pending_gap_slots: 0,
+        rtp_sequence: 0,
+        rtp_timestamp: 0,
+        rx_order: RtpOrder::new(),
+        rx_timeline: DirectRxAudioTimeline::new(),
+        video_rx,
+        video_tx: VideoTxPacer::new(selected.own_member, 1),
+        video_arq_cache: VideoArqSendCache::new(),
+        last_p2s_tx: None,
+        p2s_live: false,
+        p2s_seq: 1,
+        last_peer_activity: Instant::now(),
+        trace: video_trace::DirectVideoTrace::new(Instant::now()),
+        rx_trace: RxTrace::from_env(),
+        rudp_acks: RudpAckTracker::default(),
+    };
+    let media_result = state.run();
+    state.rx_trace.finish(media_result.as_ref().err());
+    state.relay_qos.close();
+    state.channel.close();
+    media_result
+}
+
+fn elapsed_ms(started: Instant) -> u64 {
+    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+/// Reuse the ringing pre-connected relay when it matches the admitted relay and
+/// is fresh enough; otherwise check in again.
+fn open_direct_relay<H: DirectMediaHost>(
+    host: &H,
+    selected: &SelectedRelay,
+    relay_epoch: RelayEpoch,
+    started: Instant,
+    preconnected: Option<PreconnectedRelay>,
+    video_trace: bool,
+) -> Result<(UdpSocket, VecDeque<Vec<u8>>)> {
+    Ok(match preconnected {
+        Some(mut ready) if ready.matches(selected) && ready.age() <= MAX_PRECONNECTED_RELAY_AGE => {
             ready.drain_early_packets();
             if video_trace {
                 eprintln!(
@@ -97,7 +219,7 @@ pub fn run_direct_media_with_preconnected_relay<H: DirectMediaHost>(
         }
         _ => {
             let (sock, early) = connect_relay_with_early(
-                &selected,
+                selected,
                 relay_epoch,
                 started,
                 || host.current(),
@@ -120,833 +242,7 @@ pub fn run_direct_media_with_preconnected_relay<H: DirectMediaHost>(
             }
             (sock, early)
         }
-    };
-    let mut buffer = [0u8; 8198];
-    let mut channel = Live96::new(
-        *selected.media_key,
-        selected.room_key,
-        MediaContext {
-            room_id: selected.room_id,
-            own_member: selected.own_member,
-            peer_member: media.peer_member,
-            connection_id: selected.connection_id,
-        },
-        epoch,
-    )?;
-    channel.authorize_transmit(
-        epoch,
-        TransmitScope::LegacyRelayAudio {
-            key_generation: epoch.key_generation,
-        },
-    )?;
-    channel.set_prefer_live98_tx(host.prefer_live98_tx());
-    let mut relay_qos = Live96::new_relay_qos(
-        *selected.media_key,
-        selected.room_key,
-        selected.room_id,
-        selected.own_member,
-        selected.connection_id,
-        epoch,
-    )?;
-    let format = AudioFormat::new(16000, 1, 20)?;
-    let mut decoder = OpusDecoder::new(format)?;
-    let mut encoder = OpusEncoder::new(format, 20_000)?;
-    ensure!(host.current(), "Call stopped before transport admission");
-    // Current joined peer AV + selected codec were admitted by take_media;
-    // Ready establishes this transport. Peer speech is not a prerequisite for
-    // transmitting; actual decoded/heard audio remains a separate observation.
-    host.connected()?;
-    let probe = channel.seal_probe_init(epoch, clock())?;
-    ensure!(
-        host.submit(&socket, endpoint, &probe, &[])?,
-        "Call stopped during initial probe"
-    );
-    let mut encoder_generation = host.generation();
-    let mut pacer = FramePacer::new(format, started.elapsed());
-    let mut tx_audio_buf = TxAudioJitterBuffer::<H::Frame>::new();
-    let mut pending: Option<(Vec<u8>, H::Frame)> = None;
-    let mut pending_gap_slots = 0u64;
-    let mut rtp_sequence = 0u32;
-    let mut rtp_timestamp = 0u64;
-    let mut rx_order = RtpOrder::new();
-    let mut rx_timeline = DirectRxAudioTimeline::new();
-    let connected_ms = clock();
-    let video_enabled = media.video_enabled || video.is_some();
-    let mut video_rx = if video_enabled {
-        VideoStreamReceiver::new(connected_ms).with_proactive_initial_requests(6)
-    } else {
-        VideoStreamReceiver::new(connected_ms)
-    };
-    let mut video_tx = VideoTxPacer::new(selected.own_member, 1);
-    // Outgoing video packets kept briefly so the peer's NACKs can be answered.
-    let mut video_arq_cache = VideoArqSendCache::new();
-    let mut trace_arq_tx = 0u64;
-    let mut last_p2s_tx: Option<Instant> = None;
-    let mut p2s_live = false;
-    let mut p2s_seq = 1u16;
-    let mut last_peer_activity = Instant::now();
-    let mut trace_last = Instant::now();
-    let mut trace_rx_pkts = 0u64;
-    let mut trace_frames_ok = 0u64;
-    let mut trace_fec_ok = 0u64;
-    let mut trace_drops = 0u64;
-    let mut trace_last_orient = 0u8;
-    let mut trace_vf_logged = false;
-    let mut trace_kf_logged = 0u32;
-    let mut trace_iframe_frames_logged = 0u32;
-    let mut trace_last_iframe_fidx: Option<u32> = None;
-    let mut trace_fec_logged = 0u32;
-    let mut trace_drop_logged = 0u32;
-    let mut trace_ingest_err_logged = 0u32;
-    let mut trace_last_s2p: Option<VideoS2pCommand> = None;
-    let mut trace_nack_tx_logged = 0u32;
-    let mut trace_rx_rtcp_logged = 0u32;
-    let mut trace_rx_video_wire_logged = false;
-    let mut trace_tx_ireq_wire_logged = 0u32;
-    let mut rx_trace = RxTrace::from_env();
-    let mut rudp_acks = RudpAckTracker::default();
-    let media_result = (|| -> Result<()> {
-        while host.current() {
-            ensure!(
-                last_peer_activity.elapsed() < options.peer_idle_timeout,
-                "Call peer activity timed out"
-            );
-            // Drain multiple ready UDP datagrams per loop tick so video bursts
-            // do not fall behind while still keeping audio pacing tight.
-            let mut drained = 0usize;
-            while drained < 64 {
-                let recv_outcome = if let Some(early) = early_packets.pop_front() {
-                    let n = early.len().min(buffer.len());
-                    buffer[..n].copy_from_slice(&early[..n]);
-                    Ok((n, endpoint))
-                } else {
-                    socket.recv_from(&mut buffer)
-                };
-                match recv_outcome {
-                    Ok((n, source)) if source == endpoint && n <= 8197 => {
-                        drained += 1;
-                        rx_trace.datagram(&buffer[..n]);
-                        let Ok((_magic, member)) =
-                            audio_packet::unverified_live_member(&buffer[..n])
-                        else {
-                            rx_trace.bad_header();
-                            continue;
-                        };
-                        if member == 0xffff {
-                            rx_trace.relay();
-                            if let Ok(Some(opened)) = relay_qos.open(epoch, &buffer[..n]) {
-                                rx_trace.relay_qos(opened.packed_kind, opened.payload());
-                                if opened.packed_kind == 0x30 {
-                                    if let Ok(s2p) = parse_s2p(opened.payload()) {
-                                        if video_trace {
-                                            for &c in &s2p.video_commands {
-                                                if trace_last_s2p != Some(c)
-                                                    || c.i_request_flag != 0
-                                                {
-                                                    trace_last_s2p = Some(c);
-                                                    eprintln!(
-                                                        "[wechat-call-video] rx s2p alg={} kbps={} fps={} res={} i_period={} rs={} ireq={} codec={} stream={}",
-                                                        c.alg,
-                                                        c.kbps,
-                                                        c.fps,
-                                                        c.resolution,
-                                                        c.i_period,
-                                                        c.rs_level,
-                                                        c.i_request_flag,
-                                                        c.codec_type,
-                                                        c.stream_id
-                                                    );
-                                                }
-                                            }
-                                        }
-                                        if s2p.video_commands.iter().any(|c| c.i_request_flag != 0)
-                                        {
-                                            host.on_peer_keyframe_requested();
-                                        }
-                                    }
-                                }
-                            }
-                            continue;
-                        }
-                        let opened = match channel.open(epoch, &buffer[..n]) {
-                            Ok(v) => {
-                                if v.is_none() {
-                                    rx_trace.open_dropped();
-                                }
-                                v
-                            }
-                            Err(e) => {
-                                rx_trace.open_error(&buffer[..n], &e);
-                                if e.to_string().contains("nonce")
-                                    || e.to_string().contains("generation")
-                                {
-                                    return Err(e);
-                                }
-                                None
-                            }
-                        };
-                        if let Some(opened) = opened {
-                            // Only a fresh, authenticated packet from the selected
-                            // peer renews liveness. Relay traffic and bad/replayed
-                            // packets do not establish that the peer is still here.
-                            last_peer_activity = Instant::now();
-                            rx_trace.opened(opened.packed_kind);
-                            if opened.packed_kind == 0x70 {
-                                if let Some(reply) =
-                                    channel.reply_to_probe(epoch, clock(), &opened)?
-                                {
-                                    host.submit(&socket, endpoint, &reply, &[])?;
-                                }
-                            } else if matches!(opened.packed_kind & 0xf0, 0x20 | 0x60) {
-                                if let Ok(kind) = classify_video_channel_payload(opened.payload()) {
-                                    let arq_response =
-                                        matches!(kind, VideoChannelPayload::ArqResponse(_));
-                                    match kind {
-                                        VideoChannelPayload::IRequest(req) => {
-                                            if video_trace && trace_rx_rtcp_logged < 32 {
-                                                trace_rx_rtcp_logged += 1;
-                                                eprintln!(
-                                                    "[wechat-call-video] rx ireq magic=0x{:02x} kind=0x{:02x} ext={} seq={} from={} stream={} target={} tstream={} ts={} raw={:02x?}",
-                                                    opened.magic(),
-                                                    opened.packed_kind,
-                                                    opened.extension_byte(),
-                                                    opened.sequence32(),
-                                                    req.local_member,
-                                                    req.local_stream_id,
-                                                    req.target_member,
-                                                    req.target_stream_id,
-                                                    req.timestamp_ms,
-                                                    opened.payload()
-                                                );
-                                            }
-                                            host.on_peer_keyframe_requested();
-                                        }
-                                        VideoChannelPayload::Nack(raw_nack) => {
-                                            let parsed = parse_video_nack(raw_nack).ok();
-                                            if let Some(nack) = parsed.as_ref().filter(|n| {
-                                                n.target_member == selected.own_member
-                                                    && video.is_some()
-                                            }) {
-                                                let now_ms = clock();
-                                                let responses =
-                                                    video_arq_cache.answer(nack, 1, now_ms);
-                                                let answered = responses.len();
-                                                for response in responses {
-                                                    // A packet already at the size limit has no room
-                                                    // for the prefix; skip it rather than end the call.
-                                                    if let Ok(datagram) = channel.seal_video(
-                                                        epoch, now_ms, 1, true, &response,
-                                                    ) {
-                                                        host.submit(
-                                                            &socket,
-                                                            endpoint,
-                                                            &datagram,
-                                                            &[],
-                                                        )?;
-                                                    }
-                                                }
-                                                trace_arq_tx += answered as u64;
-                                                if video_trace {
-                                                    eprintln!(
-                                                        "[wechat-call-video] tx arq response count={answered} total={trace_arq_tx} ranges={:?}",
-                                                        nack.ranges
-                                                    );
-                                                }
-                                            }
-                                            if video_trace && trace_rx_rtcp_logged < 32 {
-                                                trace_rx_rtcp_logged += 1;
-                                                if let Some(parsed) = parsed {
-                                                    eprintln!(
-                                                        "[wechat-call-video] rx nack magic=0x{:02x} kind=0x{:02x} ext={} seq={} format={} from={} target={} stream={} ranges={:?} raw={:02x?}",
-                                                        opened.magic(),
-                                                        opened.packed_kind,
-                                                        opened.extension_byte(),
-                                                        opened.sequence32(),
-                                                        parsed.format,
-                                                        parsed.local_member,
-                                                        parsed.target_member,
-                                                        parsed.target_stream_id,
-                                                        parsed.ranges,
-                                                        raw_nack
-                                                    );
-                                                }
-                                            }
-                                        }
-                                        VideoChannelPayload::RsmVideo(raw)
-                                        | VideoChannelPayload::ArqResponse(raw) => {
-                                            if (opened.packed_kind & 0xf0) != 0x20 {
-                                                continue;
-                                            }
-                                            if video_trace && !trace_rx_video_wire_logged {
-                                                trace_rx_video_wire_logged = true;
-                                                eprintln!(
-                                                    "[wechat-call-video] rx video_wire magic=0x{:02x} kind=0x{:02x} ext={} seq={}",
-                                                    opened.magic(),
-                                                    opened.packed_kind,
-                                                    opened.extension_byte(),
-                                                    opened.sequence32()
-                                                );
-                                            }
-                                            let now_ms = clock();
-                                            let channel_stream_id = opened.packed_kind & 0x0f;
-                                            let batch = if arq_response {
-                                                video_rx.ingest_rsm_arq_response(
-                                                    channel_stream_id,
-                                                    raw,
-                                                    now_ms,
-                                                )
-                                            } else {
-                                                video_rx.ingest_rsm(channel_stream_id, raw, now_ms)
-                                            };
-                                            trace_rx_pkts += 1;
-                                            if let Some(hdr) = batch.header {
-                                                if video_trace
-                                                    && !trace_vf_logged
-                                                    && hdr.is_virtual_frame
-                                                {
-                                                    trace_vf_logged = true;
-                                                    eprintln!(
-                                                        "[wechat-call-video] rx vf ext_byte={} stream={} hdr={:02x?}",
-                                                        opened.extension_byte(),
-                                                        channel_stream_id,
-                                                        &raw[..raw.len().min(32)]
-                                                    );
-                                                }
-                                                if video_trace
-                                                    && trace_iframe_frames_logged < 32
-                                                    && hdr.is_iframe
-                                                    && trace_last_iframe_fidx
-                                                        != Some(hdr.frame_index)
-                                                {
-                                                    trace_last_iframe_fidx = Some(hdr.frame_index);
-                                                    trace_iframe_frames_logged += 1;
-                                                    eprintln!(
-                                                        "[wechat-call-video] rx iframe_frame #{trace_iframe_frames_logged} fidx={} stream={} s={} r={} x={} g={} pkg={} f={}/{} fc={} ext_len={} bytes={} hdr={:02x?}",
-                                                        hdr.frame_index,
-                                                        channel_stream_id,
-                                                        hdr.s_per_group,
-                                                        hdr.r_per_group,
-                                                        hdr.x_groups,
-                                                        hdr.group_idx_x,
-                                                        hdr.pkg_idx_in_group,
-                                                        hdr.frame_pkt_idx,
-                                                        hdr.frame_total_pkts,
-                                                        hdr.frame_count,
-                                                        hdr.payload_offset.saturating_sub(24),
-                                                        raw.len(),
-                                                        &raw[..raw.len().min(32)]
-                                                    );
-                                                }
-                                            }
-                                            if let Some(err) = batch.ingest_error {
-                                                trace_drops += 1;
-                                                if video_trace && trace_ingest_err_logged < 12 {
-                                                    trace_ingest_err_logged += 1;
-                                                    eprintln!(
-                                                        "[wechat-call-video] rx ingest err #{trace_ingest_err_logged}: {err:#} hdr={:02x?}",
-                                                        &raw[..raw.len().min(32)]
-                                                    );
-                                                }
-                                            } else if batch.assembly_dropped
-                                                && batch.frames.is_empty()
-                                            {
-                                                trace_drops += 1;
-                                            }
-                                            for frame in batch.frames {
-                                                ensure!(
-                                                    host.current(),
-                                                    "Call authority revoked before video delivery"
-                                                );
-                                                trace_frames_ok += 1;
-                                                if frame.fec_recovered {
-                                                    trace_fec_ok += 1;
-                                                }
-                                                if frame.prior_frames_dropped {
-                                                    trace_drops += 1;
-                                                }
-                                                trace_last_orient = frame.orientation;
-                                                if video_trace
-                                                    && (trace_frames_ok <= 3
-                                                        || (frame.is_keyframe
-                                                            && trace_kf_logged < 32)
-                                                        || (frame.fec_recovered
-                                                            && trace_fec_logged < 16)
-                                                        || (frame.prior_frames_dropped
-                                                            && trace_drop_logged < 16))
-                                                {
-                                                    if frame.is_keyframe {
-                                                        trace_kf_logged =
-                                                            trace_kf_logged.saturating_add(1);
-                                                    }
-                                                    if frame.fec_recovered {
-                                                        trace_fec_logged =
-                                                            trace_fec_logged.saturating_add(1);
-                                                    }
-                                                    if frame.prior_frames_dropped {
-                                                        trace_drop_logged =
-                                                            trace_drop_logged.saturating_add(1);
-                                                    }
-                                                    eprintln!(
-                                                        "[wechat-call-video] rx frame #{trace_frames_ok} fidx={} codec={:?} stream={} kf={} cfg={} fec={} drop={} orient={} bytes={}",
-                                                        frame.frame_index,
-                                                        frame.codec,
-                                                        frame.stream_id,
-                                                        frame.is_keyframe,
-                                                        frame.has_codec_config,
-                                                        frame.fec_recovered,
-                                                        frame.prior_frames_dropped,
-                                                        frame.orientation,
-                                                        frame.payload.len()
-                                                    );
-                                                }
-                                                if frame.is_keyframe {
-                                                    // A recovery IDR (self-contained or bare, with
-                                                    // cached parameter sets prepended in media.rs)
-                                                    // satisfied any pending keyframe request from
-                                                    // earlier drops. If an initial bare IDR still
-                                                    // needs parameter sets, media.rs queues a
-                                                    // fresh local request after receive_video.
-                                                    let _ = host.take_local_keyframe_request();
-                                                }
-                                                host.receive_video(frame)?;
-                                            }
-                                            if video_trace
-                                                && trace_last.elapsed() >= Duration::from_secs(2)
-                                            {
-                                                eprintln!(
-                                                    "[wechat-call-video] rx_pkts={trace_rx_pkts} frames={trace_frames_ok} fec={trace_fec_ok} drops={trace_drops} orient={trace_last_orient}"
-                                                );
-                                                trace_last = Instant::now();
-                                            }
-                                        }
-                                    }
-                                }
-                            } else if opened.packed_kind == 0x10 {
-                                let parsed = audio_packet::parse_ordinary95(opened.payload());
-                                match &parsed {
-                                    Ok(primary) => rx_trace.audio_parsed(opened.payload(), primary),
-                                    Err(error) => rx_trace.audio_unparsed(opened.payload(), error),
-                                }
-                                if let Ok(primary) = parsed {
-                                    let primary_count = primary.primaries.len();
-                                    let admission = match rx_order.admit(
-                                        primary.last_sequence,
-                                        primary.last_timestamp,
-                                        primary_count,
-                                    ) {
-                                        Ok(admission) => Some(admission),
-                                        Err(_) => {
-                                            host.record(MediaMetric::InvalidOrder, 1);
-                                            rx_trace.order_rejected();
-                                            None
-                                        }
-                                    };
-                                    if let Some(admission) = admission {
-                                        host.record(
-                                            MediaMetric::SkippedFrames,
-                                            admission.skip as u64,
-                                        );
-                                        host.record(MediaMetric::Gaps, u64::from(admission.gap));
-                                        let offsets = rx_timeline.admit_offsets(
-                                            primary_count,
-                                            admission.skip,
-                                            admission.gap,
-                                            clock(),
-                                            Instant::now(),
-                                        );
-                                        for (packet, sample_offset) in primary
-                                            .primaries
-                                            .into_iter()
-                                            .skip(admission.skip)
-                                            .zip(offsets)
-                                        {
-                                            ensure!(
-                                                host.current(),
-                                                "Call authority revoked before decode"
-                                            );
-                                            let pcm = match decoder.decode(packet) {
-                                                Ok(pcm) => pcm,
-                                                Err(error) => {
-                                                    rx_trace.decode_error(packet, &error);
-                                                    return Err(error.into());
-                                                }
-                                            };
-                                            ensure!(
-                                                host.current(),
-                                                "Call authority revoked before audio delivery"
-                                            );
-                                            host.receive_pcm_at(sample_offset, &pcm)?;
-                                            host.record(MediaMetric::DeliveredFrames, 1);
-                                            rx_trace.pcm(&pcm);
-                                        }
-                                    }
-                                }
-                            } else if opened.packed_kind == 0x50 {
-                                // Acknowledge in-band RUDP data so the peer stops
-                                // retransmitting it; the payloads are not interpreted.
-                                if let Ok(Some(data)) = rudp::parse_rudp_data(opened.payload()) {
-                                    rx_trace.rudp_data(&data);
-                                    if let Some(acked) =
-                                        rudp_acks.record(data.stream_id, data.pkt_num)
-                                    {
-                                        // Official clients stamp RUDP packets with wall-clock
-                                        // milliseconds, as in relay check-in.
-                                        if let Ok(feedback) = rudp::encode_rudp_feedback(
-                                            super::relay::epoch_ms32(),
-                                            data.stream_id,
-                                            acked,
-                                            media.peer_member,
-                                        ) {
-                                            if let Ok(Some(datagram)) =
-                                                channel.seal_rudp(epoch, clock(), &feedback)
-                                            {
-                                                if host.submit(&socket, endpoint, &datagram, &[])? {
-                                                    rx_trace.rudp_ack(data.stream_id, acked);
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            } else {
-                                rx_trace.other_kind(opened.packed_kind, opened.payload());
-                            }
-                        }
-                    }
-                    Ok(_) => {
-                        drained += 1;
-                        rx_trace.foreign();
-                    }
-                    Err(e)
-                        if matches!(
-                            e.kind(),
-                            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                        ) =>
-                    {
-                        if drained == 0 {
-                            let sleep_ms = if video_tx.has_pending_packets() { 2 } else { 5 };
-                            thread::sleep(Duration::from_millis(sleep_ms));
-                        }
-                        break;
-                    }
-                    Err(e) => return Err(e.into()),
-                }
-            }
-            rx_trace.report();
-            let watching = host.watches_video(media.peer_member);
-            if watching != video_rx.is_watching() {
-                video_rx.set_watching(watching);
-                // Report the change at once.
-                last_p2s_tx = None;
-                if video_trace {
-                    eprintln!("[wechat-call-video] watching={watching}");
-                }
-            }
-            if video_enabled || video_rx.last_stream_id().is_some() {
-                let video_now = Instant::now();
-                let now_ms = clock();
-                let rx_stream_id = video_rx.last_stream_id().unwrap_or(1);
-                if let Some((arq_seq, ranges)) = video_rx.poll_due_nack(now_ms) {
-                    let nack = encode_video_nack(
-                        selected.own_member,
-                        media.peer_member,
-                        rx_stream_id,
-                        &ranges,
-                    );
-                    if let Ok(datagram) =
-                        channel.seal_video_nack(epoch, now_ms, rx_stream_id, &nack)
-                    {
-                        let _ = host.submit(&socket, endpoint, &datagram, &[]);
-                        if video_trace && trace_nack_tx_logged < 64 {
-                            trace_nack_tx_logged += 1;
-                            if trace_nack_tx_logged <= 4 {
-                                eprintln!(
-                                    "[wechat-call-video] tx nack #{trace_nack_tx_logged} seq={arq_seq} stream={rx_stream_id} target={} ranges={ranges:?} magic=0x{:02x} hdr={:02x?}",
-                                    media.peer_member,
-                                    datagram.first().copied().unwrap_or(0),
-                                    &datagram[..datagram.len().min(21)]
-                                );
-                            } else {
-                                eprintln!(
-                                    "[wechat-call-video] tx nack #{trace_nack_tx_logged} seq={arq_seq} stream={rx_stream_id} target={} ranges={ranges:?}",
-                                    media.peer_member
-                                );
-                            }
-                        }
-                    }
-                }
-                if let Some(member) = host.take_local_keyframe_request() {
-                    // Arm a small bounded retry budget (3 attempts at 1000 ms) so an
-                    // attach-time or client-triggered keyframe request survives single
-                    // UDP loss and alternates normal/forced escalation; cancelled
-                    // immediately once a self-contained IDR arrives.
-                    video_rx.queue_local_keyframe_request_for(member, 3);
-                }
-                for req in
-                    video_rx.poll_due_irequests(selected.own_member, media.peer_member, now_ms)
-                {
-                    let Ok(datagram) =
-                        channel.seal_video_rtcp(epoch, now_ms, req.stream_id, &req.payload)
-                    else {
-                        break;
-                    };
-                    let _ = host.submit(&socket, endpoint, &datagram, &[]);
-                    if video_trace {
-                        let base_reason = match req.reason {
-                            KeyframeRequestReason::FrameDrop => "drop",
-                            KeyframeRequestReason::LocalRequest => "local",
-                            KeyframeRequestReason::InitialSync => "initial",
-                        };
-                        if req.is_stream0_fallback {
-                            eprintln!(
-                                "[wechat-call-video] tx ireq reason={base_reason}_s0 stream=0 target={} lost_seq={} force={}",
-                                req.target_member, req.lost_point_seq, req.force
-                            );
-                        } else if trace_tx_ireq_wire_logged < 4 {
-                            trace_tx_ireq_wire_logged += 1;
-                            eprintln!(
-                                "[wechat-call-video] tx ireq reason={base_reason} stream={} target={} lost_seq={} force={} wire_hdr={:02x?} req={:02x?}",
-                                req.stream_id,
-                                req.target_member,
-                                req.lost_point_seq,
-                                req.force,
-                                &datagram[..datagram.len().min(21)],
-                                &req.payload
-                            );
-                        } else {
-                            eprintln!(
-                                "[wechat-call-video] tx ireq reason={base_reason} stream={} target={} lost_seq={} force={}",
-                                req.stream_id, req.target_member, req.lost_point_seq, req.force
-                            );
-                        }
-                    }
-                }
-                if video_enabled {
-                    let p2s_interval =
-                        Duration::from_millis(video_rx.recommended_p2s_interval_ms());
-                    // Report from the start, as official receivers do: a sender may send no
-                    // video until the receiver has reported. Once a packet shows the sender's
-                    // codec, only that codec is offered, and packets, not decoded frames, keep
-                    // reports going so P2S drives keyframe recovery while nothing decodes.
-                    let live = video_rx.has_rx_codec();
-                    if live && !p2s_live {
-                        p2s_live = true;
-                        last_p2s_tx = None;
-                    }
-                    let startup = !live && !video_rx.has_rx_media() && host.wants_peer_video();
-                    if (live || startup) && last_p2s_tx.is_none_or(|t| t.elapsed() >= p2s_interval)
-                    {
-                        let report = if live {
-                            video_rx.snapshot_p2s(
-                                media.peer_member,
-                                u32::from(selected.connection_id),
-                                P2S_CODEC_SUPPORT_H264_H265,
-                                now_ms,
-                            )
-                        } else {
-                            video_rx.startup_p2s(media.peer_member, media.video_enc_mask, now_ms)
-                        };
-                        let scene = if watching {
-                            P2S_SCENE_NORMAL
-                        } else {
-                            P2S_SCENE_FLOATING
-                        };
-                        if let Ok(p2s) = encode_p2s_report_in_scene(
-                            p2s_seq,
-                            2,
-                            selected.own_member,
-                            &report,
-                            scene,
-                        ) {
-                            let sent_seq = p2s_seq;
-                            p2s_seq = p2s_seq.wrapping_add(1);
-                            if let Ok(datagram) = channel.seal_qos_p2s(epoch, now_ms, &p2s) {
-                                let _ = host.submit(&socket, endpoint, &datagram, &[]);
-                                last_p2s_tx = Some(video_now);
-                                if video_trace
-                                    && (report.loss_pct > 0
-                                        || report.heavy_freeze_cnt > 0
-                                        || report.light_freeze_cnt > 0
-                                        || (report.recv_fps > 0 && report.play_frames == 0)
-                                        || report.recv_arq_resp_pkgs > 0
-                                        || sent_seq.is_multiple_of(2))
-                                {
-                                    eprintln!(
-                                        "[wechat-call-video] tx p2s seq={sent_seq} peer={} stream={} codec={} mask={:#x} size={} rx_kbps={} est_bw={} rx_fps={} play_fps={} loss={}%({}pkts,long={}%) arq={} freeze=L{}/{}%,H{}/{}% gap={}ms",
-                                        report.remote_member_id,
-                                        report.stream_id,
-                                        report.decode_type,
-                                        report.codec_support_mask,
-                                        report.max_size_format,
-                                        report.recv_kbps,
-                                        report.est_bw_kbps,
-                                        report.recv_fps,
-                                        report.play_fps,
-                                        report.loss_pct,
-                                        report.loss_pkts,
-                                        report.long_loss_pct,
-                                        report.recv_arq_resp_pkgs,
-                                        report.light_freeze_cnt,
-                                        report.light_freeze_time_ratio,
-                                        report.heavy_freeze_cnt,
-                                        report.heavy_freeze_time_ratio,
-                                        report.recv_data_interval_ms
-                                    );
-                                }
-                            }
-                        }
-                    }
-                }
-                if let Some(video_rx_ch) = &video {
-                    // Pace multi-packet keyframes across loop ticks to avoid UDP micro-burst loss.
-                    video_tx.drain_and_pace(
-                        video_rx_ch,
-                        host.video_generation(),
-                        now_ms,
-                        4,
-                        |bytes| video_rx.observe_tx_frame(bytes),
-                        |pkt_gen, pkt| {
-                            if !host.current() || host.video_generation() != pkt_gen {
-                                return Ok(VideoTxSendAction::StaleGeneration);
-                            }
-                            let sent_ms = clock();
-                            match channel.seal_video(epoch, sent_ms, 1, true, pkt) {
-                                Ok(datagram) => {
-                                    let _ = host.submit(&socket, endpoint, &datagram, &[])?;
-                                    video_arq_cache.record_sent(pkt, sent_ms);
-                                    Ok(VideoTxSendAction::Sent)
-                                }
-                                Err(_) => Ok(VideoTxSendAction::SequenceExhausted),
-                            }
-                        },
-                    )?;
-                }
-            }
-            let current_generation = host.generation();
-            if encoder_generation != current_generation {
-                tx_audio_buf.clear();
-                pending_gap_slots = 0;
-            }
-            synchronize_encoder_generation(
-                &mut encoder,
-                &mut encoder_generation,
-                &mut pending,
-                current_generation,
-            )?;
-            if pending
-                .as_ref()
-                .is_some_and(|(_, item)| !host.frame_current(item))
-            {
-                pending = None;
-                pending_gap_slots = 0;
-                host.record(MediaMetric::StaleFrames, 1);
-                encoder.reset()?;
-            }
-            let now = Instant::now();
-            tx_audio_buf.drain_from(
-                &audio,
-                now,
-                |item| host.frame_current(item),
-                || host.record(MediaMetric::StaleFrames, 1),
-            );
-            let skipped_before = pacer.skipped_slots();
-            if !pacer.poll(started.elapsed())? {
-                continue;
-            }
-            // Discard an unpaired half-packet only after a sustained silence gap
-            // (500 ms), preserving brief 20 ms scheduling jitter without dropping
-            // live speech frames in `frames_per_packet == 2` mode.
-            const MAX_PENDING_PAIR_GAP_SLOTS: u64 = 25;
-            let skipped_now = pacer.skipped_slots().saturating_sub(skipped_before);
-            if rtp_sequence > 0 && skipped_now > 0 {
-                if pending.is_some() {
-                    pending_gap_slots = pending_gap_slots.saturating_add(skipped_now);
-                    if pending_gap_slots >= MAX_PENDING_PAIR_GAP_SLOTS {
-                        pending = None;
-                        encoder.reset()?;
-                        rtp_timestamp =
-                            rtp_timestamp.saturating_add(pending_gap_slots.saturating_mul(320));
-                        pending_gap_slots = 0;
-                    }
-                } else {
-                    rtp_timestamp = rtp_timestamp.saturating_add(skipped_now.saturating_mul(320));
-                }
-            }
-            let item = tx_audio_buf.pop(
-                now,
-                |item| host.frame_current(item),
-                || host.record(MediaMetric::StaleFrames, 1),
-            );
-            if let Some(item) = item {
-                pending_gap_slots = 0;
-                ensure!(
-                    rtp_sequence <= u32::from(u16::MAX) && rtp_timestamp <= u64::from(u32::MAX),
-                    "Call RTP sequence exhausted"
-                );
-                synchronize_encoder_generation(
-                    &mut encoder,
-                    &mut encoder_generation,
-                    &mut pending,
-                    item.generation(),
-                )?;
-                let encoded = encoder.encode(item.samples())?;
-                let sequence = rtp_sequence as u16;
-                let timestamp = rtp_timestamp as u32;
-                rtp_sequence += 1;
-                rtp_timestamp += 320;
-                if !host.frame_current(&item) {
-                    host.record(MediaMetric::StaleFrames, 1 + u64::from(pending.is_some()));
-                    pending = None;
-                    encoder.reset()?;
-                    continue;
-                }
-                if media.frames_per_packet == 1 {
-                    let conf = audio_packet::ordinary95_single(0, sequence, timestamp, &encoded)?;
-                    let datagram = channel.seal_audio(epoch, clock(), &conf)?;
-                    if !host.submit(&socket, endpoint, &datagram, &[&item])? {
-                        encoder.reset()?;
-                    }
-                } else if let Some((first, first_item)) = pending.take() {
-                    if host.frame_current(&first_item) && host.frame_current(&item) {
-                        let conf = audio_packet::ordinary95_pair(
-                            0, sequence, timestamp, &first, &encoded,
-                        )?;
-                        let datagram = channel.seal_audio(epoch, clock(), &conf)?;
-                        if !host.submit(&socket, endpoint, &datagram, &[&first_item, &item])? {
-                            encoder.reset()?;
-                        }
-                    } else {
-                        host.record(MediaMetric::StaleFrames, 2);
-                        encoder.reset()?;
-                    }
-                } else {
-                    pending = Some((encoded, item));
-                }
-            } else {
-                if pending.is_some() {
-                    pending_gap_slots = pending_gap_slots.saturating_add(1);
-                    if pending_gap_slots >= MAX_PENDING_PAIR_GAP_SLOTS {
-                        pending = None;
-                        encoder.reset()?;
-                        if rtp_sequence > 0 {
-                            rtp_timestamp =
-                                rtp_timestamp.saturating_add(pending_gap_slots.saturating_mul(320));
-                        }
-                        pending_gap_slots = 0;
-                    }
-                } else if rtp_sequence > 0 {
-                    rtp_timestamp = rtp_timestamp.saturating_add(320);
-                }
-                if !tx_audio_buf.is_priming() {
-                    host.record(MediaMetric::InputUnderruns, 1);
-                }
-            }
-        }
-        Ok(())
-    })();
-    rx_trace.finish(media_result.as_ref().err());
-    relay_qos.close();
-    channel.close();
-    media_result
+    })
 }
 
 /// Maximum age of a ringing pre-connected UDP relay socket before post-`Join`
