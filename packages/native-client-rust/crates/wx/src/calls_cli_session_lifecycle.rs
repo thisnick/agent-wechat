@@ -352,10 +352,7 @@ pub(super) async fn end_active_call(
         .as_ref()
         .filter(|view| view.call_id == call.call_id)
         .map(|view| view.state);
-    let end = CallEnd {
-        ended: terminated || call_state == Some(CallState::Ended) || !control.availability.busy,
-        state: call_state,
-    };
+    let end = CallEnd::at_session_stop(terminated, call_state, control.availability.busy);
     let end_waiters: Vec<EndWaiter> = call.end_waiters.drain(..).map(|w| (end, w)).collect();
     if let Some(rec) = call.inspector.take_recorder() {
         state
@@ -392,6 +389,22 @@ impl CallEnd {
         Self {
             ended: state == CallState::Ended,
             state: Some(state),
+        }
+    }
+
+    /// The end reported when the session stops with the call still active.
+    /// The call ended if termination succeeded, its stored state is `ended`,
+    /// or the service is no longer busy. The stored view can lag behind the
+    /// service, so an ended call is reported as `ended`, never beside an
+    /// older state such as `connected`.
+    pub(super) fn at_session_stop(terminated: bool, state: Option<CallState>, busy: bool) -> Self {
+        if terminated || state == Some(CallState::Ended) || !busy {
+            Self::at(CallState::Ended)
+        } else {
+            Self {
+                ended: false,
+                state,
+            }
         }
     }
 
@@ -468,5 +481,29 @@ mod tests {
         for field in ["callId", "hadCall", "eventSeq", "recording"] {
             assert!(ended.get(field).is_some(), "{field} stays in the reply");
         }
+    }
+
+    #[test]
+    fn a_session_stop_reports_an_ended_call_with_the_ended_state() {
+        let stop = |terminated, state, busy| {
+            let end = CallEnd::at_session_stop(terminated, state, busy);
+            (end.ended, end.state)
+        };
+        let ended = (true, Some(CallState::Ended));
+        // Termination succeeded, or the service is no longer busy, before the
+        // stored view caught up: still reported as ended.
+        assert_eq!(stop(true, Some(CallState::Connected), true), ended);
+        assert_eq!(stop(false, Some(CallState::Ending), false), ended);
+        assert_eq!(stop(false, Some(CallState::Ended), true), ended);
+        // Not ended: the stored state is reported as it is.
+        assert_eq!(
+            stop(false, Some(CallState::Uncertain), true),
+            (false, Some(CallState::Uncertain))
+        );
+        assert_eq!(
+            stop(false, Some(CallState::Connected), true),
+            (false, Some(CallState::Connected))
+        );
+        assert_eq!(stop(false, None, true), (false, None));
     }
 }
