@@ -711,10 +711,24 @@ impl Core {
         let targets = reader.messages_by_server_id(thread, server, own.as_deref())?;
         let (source, deleting) = match targets.as_slice() {
             [target] if is_pat(target) => (target.id.clone(), true),
-            [] => match marker.message_id.as_deref().map(crate::source_message_id) {
-                Some(Ok(source)) => (source, false),
-                _ => return Ok(false),
-            },
+            [] => {
+                let Some(Ok(source)) = marker.message_id.as_deref().map(crate::source_message_id)
+                else {
+                    return Ok(false);
+                };
+                // The marker's row can survive as another message, such as an upload notice
+                // its file replaced: that is an ordinary recall. A row that is gone is a pat
+                // delete to finish only while the chat list still names it as a pat.
+                match reader
+                    .messages_by_ids(std::slice::from_ref(&source), own.as_deref())?
+                    .as_slice()
+                {
+                    [row] if is_pat(row) => (source, true),
+                    [_] => return Ok(false),
+                    _ if session_names_pat(&reader, thread, &source)? => (source, false),
+                    _ => return Ok(false),
+                }
+            }
             _ => return Ok(false),
         };
         let options = self.write_options(account, receipt)?;
@@ -798,6 +812,31 @@ impl Core {
         )?;
         Ok(())
     }
+}
+
+/// Whether the chat's session still names `source` as its last message, a pat, or as its first
+/// unread pat: what a pat delete leaves behind when its chat-list update didn't finish.
+fn session_names_pat(
+    reader: &ProfileReader,
+    thread: &str,
+    source: &SourceMessageId,
+) -> Result<bool> {
+    let query = ListQuery {
+        limit: Some(50),
+        search: Some(thread.into()),
+        ..Default::default()
+    };
+    let text = |fields: &RawFields, name: &str| match fields.get(name) {
+        Some(SqlValue::Text(value) | SqlValue::Integer(value)) => value.clone(),
+        _ => String::new(),
+    };
+    Ok(reader.threads(&query)?.items.iter().any(|session| {
+        let fields = &session.raw_fields;
+        session.username == thread
+            && ((text(fields, "last_msg_locald_id") == source.local_id
+                && text(fields, "last_msg_sub_type") == PAT_APP_SUBTYPE.to_string())
+                || text(fields, "unread_first_pat_msg_local_id") == source.local_id)
+    }))
 }
 
 #[cfg(test)]

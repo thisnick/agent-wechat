@@ -467,3 +467,59 @@ async fn own_pat_recall_is_refused_after_120_seconds() {
     assert_eq!(operation.result["status"], "not_eligible");
     assert_eq!(pat_rows(&core, "peer").len(), 1);
 }
+
+// A recall marker bound to a row that is now another message (an upload notice its file
+// replaced keeps its row) is left to the ordinary recall: the row and the chat list stay as
+// they are, and nothing fails. So is a marker naming a row that is gone but that the chat list
+// doesn't name as a pat.
+#[test]
+fn a_recall_bound_to_a_surviving_non_pat_row_is_left_to_the_ordinary_recall() {
+    let (_temporary, _store, core) = fixture();
+    core.apply_sync_command(
+        "one",
+        &add(1, "peer", OWN, b"hello", 400, 100),
+        "text",
+        "live",
+    )
+    .unwrap();
+    let [row] = rows(&core, "peer").try_into().unwrap();
+    let chat_list = |core: &Core| {
+        let fields = session(core, "peer").raw_fields;
+        (
+            field(&fields, "summary"),
+            field(&fields, "last_msg_locald_id"),
+        )
+    };
+    let before = chat_list(&core);
+    let marker = wechat_store::RecallMarker {
+        thread_id: "peer".into(),
+        // The server ID the recall named, which no stored row has.
+        server_id: "999".into(),
+        message_id: Some(crate::message_id(&row.id).unwrap()),
+        source_created_at: Some(100),
+        observed_at: "2026-12-05T00:00:00Z".into(),
+        recalled_at: Some(101),
+        origin: "live".into(),
+        projection_state: "pending".into(),
+    };
+    assert!(!core
+        .project_pat_recall("one", &marker, "recall-receipt")
+        .unwrap());
+    assert_eq!(rows(&core, "peer").len(), 1);
+    assert_eq!(chat_list(&core), before);
+
+    let gone = wechat_profile::SourceMessageId {
+        local_id: "9999".into(),
+        ..row.id.clone()
+    };
+    let marker = wechat_store::RecallMarker {
+        message_id: Some(crate::message_id(&gone).unwrap()),
+        ..marker
+    };
+    assert!(!core
+        .project_pat_recall("one", &marker, "recall-receipt-2")
+        .unwrap());
+    assert_eq!(rows(&core, "peer").len(), 1);
+    assert_eq!(chat_list(&core), before);
+}
+
