@@ -12,7 +12,7 @@ mod checkpoint;
 mod contact_mutations;
 pub mod copy;
 mod event_counts;
-pub use event_counts::EventCounts;
+pub use event_counts::{counts_since, describe_counts, EventCounts};
 mod group_mutations;
 pub use contact_mutations::*;
 mod media;
@@ -31,6 +31,8 @@ pub use runtime_keys::{audit_runtime, RuntimeAudit, MAX_RUNTIME_KEY};
 #[cfg(test)]
 mod schema_interface_tests;
 mod settings;
+mod store_counts;
+pub use store_counts::{Database, Label, StoreCounts, TransactionKind, TransactionLabel};
 pub mod vault;
 use anyhow::{bail, Context, Result};
 use fs2::FileExt;
@@ -66,6 +68,7 @@ use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
     ops::{Deref, DerefMut},
+    panic::Location,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard},
 };
@@ -192,16 +195,19 @@ pub struct Account {
 /// The `registry.sqlite` schema version after every migration.
 pub const REGISTRY_SCHEMA_VERSION: i64 = 4;
 
-pub(crate) struct RegistryGuard<'a>(MutexGuard<'a, Option<Connection>>);
+pub(crate) struct RegistryGuard<'a> {
+    db: MutexGuard<'a, Option<Connection>>,
+    _scope: store_counts::Scope,
+}
 impl Deref for RegistryGuard<'_> {
     type Target = Connection;
     fn deref(&self) -> &Connection {
-        self.0.as_ref().expect("registry connection checked open")
+        self.db.as_ref().expect("registry connection checked open")
     }
 }
 impl DerefMut for RegistryGuard<'_> {
     fn deref_mut(&mut self) -> &mut Connection {
-        self.0.as_mut().expect("registry connection checked open")
+        self.db.as_mut().expect("registry connection checked open")
     }
 }
 
@@ -213,6 +219,7 @@ pub struct Store {
     controls: Mutex<std::collections::BTreeMap<PathBuf, Connection>>,
     _lease: Arc<Lease>,
     snapshot: Option<(String, Mutex<Option<Connection>>)>,
+    counters: Arc<store_counts::Counters>,
 }
 
 impl Drop for Store {
@@ -222,7 +229,9 @@ impl Drop for Store {
 }
 
 impl Store {
+    #[track_caller]
     pub(crate) fn registry(&self) -> Result<RegistryGuard<'_>> {
+        let scope = store_counts::scope(Location::caller());
         let guard = self
             .db
             .lock()
@@ -230,7 +239,10 @@ impl Store {
         if guard.is_none() {
             bail!("store is closed");
         }
-        Ok(RegistryGuard(guard))
+        Ok(RegistryGuard {
+            db: guard,
+            _scope: scope,
+        })
     }
 
     pub(crate) fn close_without_checkpoint(db: Connection) {
@@ -275,7 +287,9 @@ impl Store {
     /// control database whose on-disk family changed externally is closed with
     /// `SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE` so its files stay untouched for admission.
     /// Safe to call more than once.
+    #[track_caller]
     pub fn close(&self) -> Result<()> {
+        let _scope = store_counts::scope(Location::caller());
         let mut first_error: Option<anyhow::Error> = None;
         let mut record = |error: anyhow::Error| {
             if first_error.is_none() {
@@ -324,10 +338,14 @@ impl Store {
         }
     }
 
+    #[track_caller]
     pub fn open(root: &Path) -> Result<Self> {
+        let _scope = store_counts::scope(Location::caller());
         Self::open_inner(root, true)
     }
+    #[track_caller]
     pub fn open_existing(root: &Path) -> Result<Self> {
+        let _scope = store_counts::scope(Location::caller());
         if !root.is_dir() || !root.join("registry.sqlite").is_file() {
             bail!("store is not initialized");
         }
@@ -351,8 +369,10 @@ impl Store {
         if !m.is_file() || !wechat_platform::private_path(&db_path)? {
             bail!("registry must be an owner-only regular file");
         }
+        let counters = Arc::<store_counts::Counters>::default();
+        let counted = store_counts::Counted::new(counters.clone(), Database::Registry);
         let (db, server_id) =
-            admission::open_prepared(&db_path, None, REGISTRY_SCHEMA_VERSION, |db| {
+            admission::open_prepared(&db_path, &counted, None, REGISTRY_SCHEMA_VERSION, |db| {
                 Self::prepare_registry(db, initialize)
             })?;
         Ok(Self {
@@ -363,6 +383,7 @@ impl Store {
             controls: Mutex::new(Default::default()),
             _lease: Arc::new(lease),
             snapshot: None,
+            counters,
         })
     }
     fn prepare_registry(db: &mut Connection, initialize: bool) -> Result<String> {
@@ -570,6 +591,7 @@ impl Store {
             .mode(0o600)
             .open(&control_path)?;
         let control = Connection::open(&control_path)?;
+        self.counted(Database::Control).attach(&control);
         control.execute_batch("CREATE TABLE copy_receipts(id INTEGER PRIMARY KEY,manifest_json TEXT NOT NULL); PRAGMA user_version=1;")?;
         if let Some(m) = manifest {
             control.execute(

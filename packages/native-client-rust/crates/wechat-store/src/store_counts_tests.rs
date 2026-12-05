@@ -1,0 +1,202 @@
+use super::*;
+
+fn kind(label: Label, kind: TransactionKind) -> TransactionLabel {
+    TransactionLabel { label, kind }
+}
+
+/// True when `label` names a store call made from this file.
+fn from_this_file(label: &Label) -> bool {
+    label
+        .caller
+        .is_some_and(|caller| caller.file().ends_with("store_counts_tests.rs"))
+}
+
+/// A file database in WAL mode, as the store keeps its own, counted as a
+/// control database.
+fn counted_database(directory: &tempfile::TempDir) -> (Arc<Counters>, Connection) {
+    let counters = Arc::<Counters>::default();
+    let db = Connection::open(directory.path().join("counted.sqlite")).unwrap();
+    Counted::new(counters.clone(), Database::Control).attach(&db);
+    db.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE t(id INTEGER PRIMARY KEY, v TEXT);")
+        .unwrap();
+    (counters, db)
+}
+
+#[test]
+fn each_transaction_is_counted_by_kind_with_its_rows() {
+    let directory = tempfile::tempdir().unwrap();
+    let (counters, mut db) = counted_database(&directory);
+    let caller = Location::caller();
+    let label = Label {
+        database: Database::Control,
+        caller: Some(caller),
+    };
+    let before = counters.snapshot();
+    let call = scope(caller);
+    // Reading pragmas runs statements but no write, although SQLite reports
+    // `PRAGMA journal_mode` as a statement that may write.
+    let _: String = db
+        .pragma_query_value(None, "journal_mode", |r| r.get(0))
+        .unwrap();
+    let _: i64 = db
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .unwrap();
+    let tx = db.transaction().unwrap();
+    tx.execute("INSERT INTO t(v) VALUES('a'),('b')", [])
+        .unwrap();
+    tx.commit().unwrap();
+    let tx = db.transaction().unwrap();
+    tx.query_row("SELECT count(*) FROM t", [], |r| r.get::<_, i64>(0))
+        .unwrap();
+    tx.commit().unwrap();
+    let behavior = rusqlite::TransactionBehavior::Immediate;
+    db.transaction_with_behavior(behavior)
+        .unwrap()
+        .commit()
+        .unwrap();
+    let tx = db.transaction().unwrap();
+    tx.execute("UPDATE t SET v='c' WHERE id=99", []).unwrap();
+    tx.commit().unwrap();
+    db.execute("INSERT INTO t(v) VALUES('d')", []).unwrap();
+    db.execute("DELETE FROM t WHERE id=99", []).unwrap();
+    db.query_row("SELECT count(*) FROM t", [], |r| r.get::<_, i64>(0))
+        .unwrap();
+    let tx = db.transaction().unwrap();
+    tx.execute("INSERT INTO t(v) VALUES('e')", []).unwrap();
+    tx.rollback().unwrap();
+    let savepoint = db.savepoint().unwrap();
+    savepoint
+        .execute("UPDATE t SET v='f' WHERE id=1", [])
+        .unwrap();
+    savepoint.commit().unwrap();
+    drop(call);
+    let counted = counters.snapshot().since(&before);
+    let described = counted.describe();
+    // Two pragmas; BEGIN, INSERT, COMMIT; BEGIN, SELECT, COMMIT; BEGIN,
+    // COMMIT; BEGIN, UPDATE, COMMIT; INSERT; DELETE; SELECT; BEGIN, INSERT,
+    // ROLLBACK; SAVEPOINT, UPDATE, RELEASE.
+    assert_eq!(
+        counted.statements,
+        BTreeMap::from([(label, 22)]),
+        "{described}"
+    );
+    let expected = BTreeMap::from([
+        (kind(label, TransactionKind::DeferredRead), 1),
+        (kind(label, TransactionKind::DeferredWrite), 4),
+        (kind(label, TransactionKind::Immediate), 1),
+        (kind(label, TransactionKind::Autocommit), 2),
+    ]);
+    assert_eq!(counted.transactions, expected, "{described}");
+    // Two, one and one inserted, one updated; the rolled-back row counts too.
+    assert_eq!(
+        counted.rows_changed,
+        BTreeMap::from([(label, 5)]),
+        "{described}"
+    );
+    // The empty BEGIN IMMEDIATE, the UPDATE and the DELETE that matched nothing.
+    assert_eq!(
+        counted.empty_writes,
+        BTreeMap::from([(label, 3)]),
+        "{described}"
+    );
+    assert_eq!(
+        counted.rollbacks,
+        BTreeMap::from([(label, 1)]),
+        "{described}"
+    );
+    assert_eq!(counted.write_transaction_count(), 7, "{described}");
+    assert!(counted.opens.is_empty() && counted.closes.is_empty());
+}
+
+#[test]
+fn opens_closes_and_statements_outside_a_store_call_are_labelled() {
+    let directory = tempfile::tempdir().unwrap();
+    let (counters, db) = counted_database(&directory);
+    let outside = Label {
+        database: Database::Control,
+        caller: None,
+    };
+    // Creating the table is a write that changes no row but writes pages, so
+    // it is not empty.
+    let counted = counters.snapshot();
+    assert_eq!(counted.opens, BTreeMap::from([(outside, 1)]));
+    assert_eq!(counted.statements, BTreeMap::from([(outside, 2)]));
+    assert_eq!(counted.empty_write_count(), 0, "{}", counted.describe());
+    let caller = Location::caller();
+    let closing = scope(caller);
+    // An inner scope does not replace the outer store call.
+    let inner = scope(Location::caller());
+    drop(db);
+    drop(inner);
+    drop(closing);
+    let label = Label {
+        database: Database::Control,
+        caller: Some(caller),
+    };
+    assert_eq!(counters.snapshot().closes, BTreeMap::from([(label, 1)]));
+    assert_eq!(
+        label.to_string(),
+        format!("control.sqlite from {caller}"),
+        "labels name the database and the store call"
+    );
+    assert_eq!(outside.to_string(), "control.sqlite outside a store call");
+}
+
+#[test]
+fn a_store_reuses_its_control_connection_and_counts_read_snapshots() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open(&directory.path().join("data")).unwrap());
+    let opens = store.counts().opens;
+    // A new registry is checked on a copy before it is opened in place.
+    assert_eq!(opens.values().sum::<u64>(), 2, "{opens:?}");
+    let (label, _) = opens.first_key_value().unwrap();
+    assert_eq!(label.database, Database::Registry);
+    assert!(from_this_file(label), "{label}");
+    store.create_account("one").unwrap();
+    store.put_runtime("one", "value", b"one").unwrap();
+    let before = store.counts();
+    for value in [b"two", b"tri"] {
+        store.put_runtime("one", "value", value).unwrap();
+        assert!(store.runtime("one", "value").unwrap().is_some());
+    }
+    let counted = store.counts().since(&before);
+    let described = counted.describe();
+    // The control connection stays open between calls (#890, #891).
+    assert_eq!(counted.opens_of(Database::Control), 0, "{described}");
+    assert!(counted.closes.is_empty(), "{described}");
+    assert_eq!(counted.write_transaction_count(), 2, "{described}");
+    assert_eq!(counted.empty_write_count(), 0, "{described}");
+    assert!(
+        counted.statements.keys().all(|label| label
+            .caller
+            .is_some_and(|c| c.file().contains("wechat-store/src/"))),
+        "every statement is labelled with the store method that ran it: {described}"
+    );
+
+    let before = store.counts();
+    let snapshot = store.read_snapshot("one").unwrap();
+    assert!(snapshot.runtime("one", "value").unwrap().is_some());
+    drop(snapshot);
+    let counted = store.counts().since(&before);
+    let described = counted.describe();
+    // A read snapshot pins its own registry and control connections.
+    for database in [Database::Registry, Database::Control] {
+        assert_eq!(counted.opens_of(database), 1, "{described}");
+    }
+    assert!(counted.opens.keys().all(from_this_file), "{described}");
+    assert_eq!(counted.closes.values().sum::<u64>(), 2, "{described}");
+    assert_eq!(counted.write_transaction_count(), 0, "{described}");
+}
+
+#[test]
+fn transaction_statements_are_recognised_by_their_first_words() {
+    assert!(begins_immediately(b"BEGIN IMMEDIATE"));
+    assert!(begins_immediately(b"  begin exclusive;"));
+    assert!(!begins_immediately(b"BEGIN DEFERRED"));
+    assert!(!begins_immediately(b"BEGIN"));
+    assert!(!begins_immediately(b"SAVEPOINT immediate"));
+    assert!(first_word_is(b"COMMIT", &["COMMIT", "END"]));
+    assert!(first_word_is(b"\n release _rusqlite_sp", &["RELEASE"]));
+    assert!(!first_word_is(b"ROLLBACK", &["COMMIT", "END", "RELEASE"]));
+    assert!(!first_word_is(b"", &["COMMIT"]));
+}

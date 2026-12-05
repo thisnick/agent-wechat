@@ -14,6 +14,7 @@
 //! whose admission went on to open the original is marked: its copy may be the
 //! only pre-open state, so only a successful admission removes it. One kept on
 //! purpose after a failed open is marked as retained and never removed.
+use crate::store_counts::Counted;
 use anyhow::{ensure, Context, Result};
 use rusqlite::{Connection, OpenFlags};
 use sha2::{Digest, Sha256};
@@ -274,15 +275,17 @@ fn sweep_scratch(parent: &Path, before_copy: bool) {
         }
     }
 }
-fn connect(path: &Path) -> Result<Connection> {
+fn connect(path: &Path, counted: &Counted) -> Result<Connection> {
     // Never create a missing original after admission, and never follow a final
     // link that appeared between validation and SQLite's own open.
-    Ok(Connection::open_with_flags(
+    let db = Connection::open_with_flags(
         path,
         OpenFlags::SQLITE_OPEN_READ_WRITE
             | OpenFlags::SQLITE_OPEN_NO_MUTEX
             | OpenFlags::SQLITE_OPEN_NOFOLLOW,
-    )?)
+    )?;
+    counted.attach(&db);
+    Ok(db)
 }
 fn check(db: &Connection) -> Result<()> {
     let mut query = db.prepare("PRAGMA quick_check")?;
@@ -335,6 +338,7 @@ pub(crate) fn reclaim_companions(path: &Path) -> Result<()> {
 
 pub(crate) fn open_prepared<T>(
     path: &Path,
+    counted: &Counted,
     cache: Option<&AdmissionCache>,
     current: i64,
     prepare: impl Fn(&mut Connection) -> Result<T>,
@@ -361,7 +365,7 @@ pub(crate) fn open_prepared<T>(
         .transpose()?
         .unwrap_or(false)
     {
-        let mut db = connect(path)?;
+        let mut db = connect(path, counted)?;
         let value = prepare(&mut db)?;
         if !default_owner_ok {
             let _ = reclaim_companions(path);
@@ -372,7 +376,7 @@ pub(crate) fn open_prepared<T>(
     let family = Family::read(path)?;
     let parent = path.parent().context("database needs a parent")?;
     if family.settled(current)? {
-        let mut db = connect(path)?;
+        let mut db = connect(path, counted)?;
         check(&db).map_err(|error| {
             anyhow::anyhow!(
                 "cannot validate {}: {error}; existing database and companions preserved",
@@ -417,7 +421,7 @@ pub(crate) fn open_prepared<T>(
     })()
     .map_err(space_hint(path, needed))?;
     let validate = || -> Result<()> {
-        let mut db = connect(&probe)?;
+        let mut db = connect(&probe, counted)?;
         check(&db)?;
         prepare(&mut db)?;
         check(&db)?;
@@ -456,7 +460,7 @@ pub(crate) fn open_prepared<T>(
         .open(scratch.path().join(OPENING))?;
     wechat_platform::sync_dir(scratch.path())?;
     let opened = (|| -> Result<(Connection, T)> {
-        let mut db = connect(path)?;
+        let mut db = connect(path, counted)?;
         let value = prepare(&mut db)?;
         if !default_owner_ok {
             let _ = reclaim_companions(path);
@@ -954,6 +958,10 @@ mod tests {
     use super::*;
     use std::cell::Cell;
 
+    fn counted() -> Counted {
+        Counted::new(Default::default(), crate::Database::Control)
+    }
+
     fn database(directory: &Path, version: i64) -> PathBuf {
         let _ = wechat_platform::use_current_user_default_owner();
         let directory = fs::canonicalize(directory).unwrap();
@@ -992,7 +1000,7 @@ mod tests {
     /// opened in place, twice when a copy was validated first.
     fn open(path: &Path, current: i64) -> Result<usize> {
         let runs = Cell::new(0);
-        let (db, ()) = open_prepared(path, None, current, |db| {
+        let (db, ()) = open_prepared(path, &counted(), None, current, |db| {
             runs.set(runs.get() + 1);
             db.pragma_update(None, "user_version", current)?;
             Ok(())
@@ -1045,7 +1053,7 @@ mod tests {
         bytes[page..page + 64].fill(0xff);
         private(&path, &bytes);
         assert!(Family::read(&path).unwrap().settled(4).unwrap());
-        let error = open_prepared(&path, None, 4, |_| Ok(()))
+        let error = open_prepared(&path, &counted(), None, 4, |_| Ok(()))
             .err()
             .unwrap()
             .to_string();
@@ -1090,7 +1098,7 @@ mod tests {
         // The opening marker is written before the original is opened.
         fs::remove_file(&wal).unwrap();
         let runs = Cell::new(0);
-        open_prepared(&path, None, 5, |db| {
+        open_prepared(&path, &counted(), None, 5, |db| {
             runs.set(runs.get() + 1);
             let marked = scratch(temp.path())
                 .iter()
@@ -1149,10 +1157,12 @@ mod tests {
         fs::write(temp.path().join(format!("{SCRATCH}file")), b"").unwrap();
 
         // A refused open in place removes nothing.
-        assert!(open_prepared(&path, None, 4, |_| -> Result<()> {
-            anyhow::bail!("refused")
-        })
-        .is_err());
+        assert!(
+            open_prepared(&path, &counted(), None, 4, |_| -> Result<()> {
+                anyhow::bail!("refused")
+            })
+            .is_err()
+        );
         assert_eq!(scratch(temp.path()).len(), 3);
 
         for current in [4, 5] {
@@ -1392,7 +1402,7 @@ mod tests {
         assert!(!wechat_platform::private_path(&frozen_wal).unwrap());
 
         // Startup admission reclaims ownership back to the current user and replays the WAL.
-        let (db, ()) = open_prepared(&frozen, None, 4, |_| Ok(())).unwrap();
+        let (db, ()) = open_prepared(&frozen, &counted(), None, 4, |_| Ok(())).unwrap();
         let values: Vec<String> = db
             .prepare("SELECT value FROM t ORDER BY rowid")
             .unwrap()
@@ -1418,7 +1428,7 @@ mod tests {
             .status()
             .unwrap();
         assert!(status.success());
-        let err = open_prepared(&frozen, None, 4, |_| Ok(()))
+        let err = open_prepared(&frozen, &counted(), None, 4, |_| Ok(()))
             .err()
             .unwrap()
             .to_string();

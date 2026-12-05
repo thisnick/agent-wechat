@@ -2,7 +2,7 @@
 use crate::*;
 use rusqlite::OpenFlags;
 
-fn pin(path: &Path) -> Result<Connection> {
+fn pin(path: &Path, counted: &store_counts::Counted) -> Result<Connection> {
     let metadata = fs::symlink_metadata(path)?;
     anyhow::ensure!(
         metadata.is_file() && wechat_platform::private_path(path)?,
@@ -14,6 +14,7 @@ fn pin(path: &Path) -> Result<Connection> {
             | OpenFlags::SQLITE_OPEN_NO_MUTEX
             | OpenFlags::SQLITE_OPEN_NOFOLLOW,
     )?;
+    counted.attach(&db);
     db.busy_timeout(std::time::Duration::from_secs(2))?;
     db.execute_batch("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF; BEGIN;")?;
     // BEGIN alone does not establish a WAL snapshot.
@@ -26,7 +27,9 @@ fn pin(path: &Path) -> Result<Connection> {
 impl Store {
     /// Caller coordinates this admission with profile writes. Registry and account
     /// read transactions survive until this request-owned Store is dropped.
+    #[track_caller]
     pub fn read_snapshot(self: &Arc<Self>, account: &str) -> Result<Self> {
+        let _scope = store_counts::scope(Location::caller());
         let default_owner_ok = wechat_platform::use_current_user_default_owner().is_ok();
         // Only our admitted operational stores change journal mode. Official
         // profile modes are never changed by the reader.
@@ -53,14 +56,14 @@ impl Store {
                 r.get::<_, i64>(0)
             })?;
             let control_path = self.account_dir(account)?.join("agent/control.sqlite");
-            let pinned_control = pin(&control_path)?;
+            let pinned_control = pin(&control_path, &self.counted(Database::Control))?;
             if !default_owner_ok {
                 let _ = crate::admission::reclaim_companions(&control_path);
             }
             // Pin registry while still holding `self.db` so a concurrent
             // `Store::close()` cannot close `registry.sqlite` and latch the
             // store closed before this read-only handle opens.
-            let pinned_registry = pin(&registry_path)?;
+            let pinned_registry = pin(&registry_path, &self.counted(Database::Registry))?;
             if !default_owner_ok {
                 let _ = crate::admission::reclaim_companions(&registry_path);
             }
@@ -75,6 +78,7 @@ impl Store {
             controls: Mutex::new(Default::default()),
             _lease: self._lease.clone(),
             snapshot: Some((account.into(), Mutex::new(Some(control)))),
+            counters: self.counters.clone(),
         })
     }
 

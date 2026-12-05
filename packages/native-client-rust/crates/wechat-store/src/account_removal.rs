@@ -24,6 +24,7 @@ impl Store {
         }
         let (control, ()) = admission::open_prepared(
             &path,
+            &self.counted(Database::Control),
             Some(&admitted),
             operations::ACCOUNT_SCHEMA_VERSION,
             Self::prepare_account,

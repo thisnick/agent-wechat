@@ -223,11 +223,13 @@ impl Store {
                 )
         })
     }
+    #[track_caller]
     pub(crate) fn control<T>(
         &self,
         id: &str,
         f: impl FnOnce(&mut Connection) -> Result<T>,
     ) -> Result<T> {
+        let _scope = crate::store_counts::scope(std::panic::Location::caller());
         if let Some((account, db)) = &self.snapshot {
             anyhow::ensure!(account == id, "read snapshot account mismatch");
             let mut guard = db
@@ -286,6 +288,7 @@ impl Store {
             None => {
                 crate::admission::open_prepared(
                     &path,
+                    &self.counted(crate::Database::Control),
                     Some(&admitted),
                     ACCOUNT_SCHEMA_VERSION,
                     Self::prepare_account,
