@@ -115,6 +115,11 @@ impl Core {
             let _guard = guard;
             let state = core.account_state(&account)?;
             let reader = core.profile_reader_owned(&account)?;
+            // A chat exists when the profile has its session row, as for the
+            // other thread routes; a known chat may still have no boundary.
+            if !reader.thread_exists(&thread)? {
+                bail!(codes::NOT_FOUND);
+            }
             let page = reader.messages(&wechat_profile::MessageQuery {
                 chat: Some(thread.clone()),
                 own_username: Some(state.own_username.clone()),

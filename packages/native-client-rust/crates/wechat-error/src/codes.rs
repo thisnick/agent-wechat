@@ -254,6 +254,7 @@ codes! {
     NO_CONTACT_CHANGE = "no_contact_change",
     NORMAL_VIDEO_FORMAT = "normal_video_format",
     NORMAL_VIDEO_SIZE_LIMIT = "normal_video_size_limit",
+    NOT_FOUND = "not_found",
     OFFICIAL_PROFILE_AMBIGUOUS = "official_profile_ambiguous",
     OFFICIAL_PROFILE_IN_USE = "official_profile_in_use",
     OFFICIAL_PROFILE_INVENTORY_LIMIT = "official_profile_inventory_limit",
