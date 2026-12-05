@@ -101,16 +101,22 @@ impl Core {
         Ok(())
     }
 
-    pub(crate) fn admit_received_media(self: &Arc<Self>, account: &str) -> Result<usize> {
-        if self.stopping.load(Ordering::SeqCst)
-            || self.media_network_suspended(account)?
-            || self.store.runtime(account, "desired")?.as_deref() != Some(b"connected")
-            || self
+    /// Whether received media may start transfers now: the daemon is not
+    /// stopping and the account is connected, validated by this daemon and not
+    /// suspended. Reads only.
+    fn received_media_admissible(&self, account: &str) -> Result<bool> {
+        Ok(!self.stopping.load(Ordering::SeqCst)
+            && !self.media_network_suspended(account)?
+            && self.store.runtime(account, "desired")?.as_deref() == Some(b"connected")
+            && self
                 .store
                 .runtime(account, "validated-generation")?
                 .as_deref()
-                != Some(self.ownership_generation.as_bytes())
-        {
+                == Some(self.ownership_generation.as_bytes()))
+    }
+
+    pub(crate) fn admit_received_media(self: &Arc<Self>, account: &str) -> Result<usize> {
+        if !self.received_media_admissible(account)? {
             return Ok(0);
         }
         let mut admitted = 0;
@@ -202,20 +208,20 @@ impl Core {
         });
     }
 
-    /// One pass of the received-media worker. It looks for queued media
-    /// without the account lock, so an idle account's pass takes none
-    /// (#988), and admits under the lock, which reads the queue again.
+    /// One pass of the received-media worker. Without the account lock it
+    /// checks that media is queued and could be admitted, so the pass of an
+    /// idle account, or of one that can't start transfers, takes no lock
+    /// (#988). Admission checks both again under the lock.
     pub(crate) async fn received_media_pass(self: &Arc<Self>, account: &str) {
         let local = self.clone();
         let id = account.to_owned();
-        let queued = tokio::task::spawn_blocking(move || {
-            Ok::<_, anyhow::Error>(
-                !local.store.runtime_prefix(&id, VOICE_PREFIX, 1)?.is_empty()
-                    || !local.store.runtime_prefix(&id, MEDIA_PREFIX, 1)?.is_empty(),
-            )
+        let ready = tokio::task::spawn_blocking(move || {
+            let queued = !local.store.runtime_prefix(&id, VOICE_PREFIX, 1)?.is_empty()
+                || !local.store.runtime_prefix(&id, MEDIA_PREFIX, 1)?.is_empty();
+            Ok::<_, anyhow::Error>(queued && local.received_media_admissible(&id)?)
         })
         .await;
-        if !matches!(queued, Ok(Ok(true))) {
+        if !matches!(ready, Ok(Ok(true))) {
             return;
         }
         if let Ok(guard) = self.lock_account(account).await {

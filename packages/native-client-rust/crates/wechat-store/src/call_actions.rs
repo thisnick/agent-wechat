@@ -197,7 +197,9 @@ impl Store {
             // No owning socket or relay session survives this process restart.
             // Never infer a remote result or replay an old request here. With
             // nothing open, the transaction only reads (#988).
-            let (open,prepared):(bool,bool)=tx.query_row("SELECT EXISTS(SELECT 1 FROM call_sessions WHERE state!='ended'),EXISTS(SELECT 1 FROM call_actions WHERE outcome='prepared')",[],|r|Ok((r.get(0)?,r.get(1)?)))?;
+            let sql="SELECT EXISTS(SELECT 1 FROM call_sessions WHERE state!='ended'),
+                EXISTS(SELECT 1 FROM call_actions WHERE outcome='prepared')";
+            let (open,prepared):(bool,bool)=tx.query_row(sql,[],|r|Ok((r.get(0)?,r.get(1)?)))?;
             if open {tx.execute("UPDATE call_sessions SET state='ended',local_end_reason='server_restart',updated_at=?1 WHERE state!='ended'",[unix_seconds()])?;}
             if prepared {tx.execute("UPDATE call_actions SET outcome='needs_review',updated_at=?1 WHERE outcome='prepared'",[unix_seconds()])?;}
             tx.commit()?;Ok(())})

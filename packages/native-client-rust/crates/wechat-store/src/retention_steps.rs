@@ -145,7 +145,9 @@ pub(super) fn compact(tx: &Transaction, now: i64, budget: &mut i64) -> Result<us
         write_found(
             tx,
             "UPDATE apply_intents SET payload=x'' WHERE id IN",
-            "SELECT id FROM apply_intents WHERE state='projected' AND length(payload)>0 AND (stream!='message' OR id NOT IN (SELECT id FROM apply_intents WHERE stream='message' ORDER BY created_at DESC,id DESC LIMIT ?1)) ORDER BY created_at,id LIMIT ?2",
+            "SELECT id FROM apply_intents WHERE state='projected' AND length(payload)>0
+                AND (stream!='message' OR id NOT IN (SELECT id FROM apply_intents WHERE stream='message' ORDER BY created_at DESC,id DESC LIMIT ?1))
+                ORDER BY created_at,id LIMIT ?2",
             params![RECENT_MESSAGE_BATCHES, (*budget).max(0)],
         )?,
     );
@@ -155,7 +157,9 @@ pub(super) fn compact(tx: &Transaction, now: i64, budget: &mut i64) -> Result<us
         write_found(
             tx,
             "UPDATE outbox SET payload=x'' WHERE id IN",
-            "SELECT id FROM outbox WHERE length(payload)>0 AND created_at<=?1 AND (state IN ('failed','cancelled') OR (state='accepted' AND EXISTS(SELECT 1 FROM runtime WHERE key='send-projected:'||outbox.id))) LIMIT ?2",
+            "SELECT id FROM outbox WHERE length(payload)>0 AND created_at<=?1
+                AND (state IN ('failed','cancelled') OR (state='accepted' AND EXISTS(SELECT 1 FROM runtime WHERE key='send-projected:'||outbox.id)))
+                LIMIT ?2",
             params![before, (*budget).max(0)],
         )?,
     );
@@ -232,7 +236,9 @@ pub(super) fn compact(tx: &Transaction, now: i64, budget: &mut i64) -> Result<us
             write_found(
                 tx,
                 &format!("UPDATE {table} SET {blobs} WHERE operation_id IN"),
-                &format!("SELECT t.operation_id FROM {table} t JOIN operations o ON o.id=t.operation_id WHERE length(t.encrypted_request)>0 AND t.phase IN ({phases}) AND o.updated_at<=?1 AND coalesce(json_extract(o.result_json,'$.profileProjection'),'') NOT IN ({keep_projections}) LIMIT ?2"),
+                &format!("SELECT t.operation_id FROM {table} t JOIN operations o ON o.id=t.operation_id
+                    WHERE length(t.encrypted_request)>0 AND t.phase IN ({phases}) AND o.updated_at<=?1
+                    AND coalesce(json_extract(o.result_json,'$.profileProjection'),'') NOT IN ({keep_projections}) LIMIT ?2"),
                 params![before, (*budget).max(0)],
             )?,
         );
@@ -243,7 +249,8 @@ pub(super) fn compact(tx: &Transaction, now: i64, budget: &mut i64) -> Result<us
         write_found(
             tx,
             "UPDATE call_actions SET encrypted_request=NULL,encrypted_reply=NULL WHERE rowid IN",
-            "SELECT a.rowid FROM call_actions a JOIN call_sessions s ON s.call_id=a.call_id WHERE s.state='ended' AND s.updated_at<=?1 AND (a.encrypted_request IS NOT NULL OR a.encrypted_reply IS NOT NULL) LIMIT ?2",
+            "SELECT a.rowid FROM call_actions a JOIN call_sessions s ON s.call_id=a.call_id WHERE s.state='ended' AND s.updated_at<=?1
+                AND (a.encrypted_request IS NOT NULL OR a.encrypted_reply IS NOT NULL) LIMIT ?2",
             params![now.saturating_sub(WHOLE_DAYS * DAY), (*budget).max(0)],
         )?,
     );
@@ -437,7 +444,8 @@ pub(super) fn remove_finished(tx: &Transaction, now: i64, budget: &mut i64) -> R
         write_found(
             tx,
             "DELETE FROM runtime WHERE rowid IN",
-            "SELECT r.rowid FROM runtime r WHERE r.key>='metadata-receipt:' AND r.key<'metadata-receipt;' AND NOT EXISTS(SELECT 1 FROM runtime p WHERE p.key='metadata-pending:'||substr(r.key,18)) LIMIT ?1",
+            "SELECT r.rowid FROM runtime r WHERE r.key>='metadata-receipt:' AND r.key<'metadata-receipt;'
+                AND NOT EXISTS(SELECT 1 FROM runtime p WHERE p.key='metadata-pending:'||substr(r.key,18)) LIMIT ?1",
             [(*budget).max(0)],
         )?,
     );
@@ -446,7 +454,8 @@ pub(super) fn remove_finished(tx: &Transaction, now: i64, budget: &mut i64) -> R
         write_found(
             tx,
             "DELETE FROM runtime WHERE rowid IN",
-            "SELECT r.rowid FROM runtime r WHERE r.key>='metadata-hydrated:' AND r.key<'metadata-hydrated;' AND NOT EXISTS(SELECT 1 FROM runtime p WHERE p.key='metadata-pending:'||substr(r.key,19)) LIMIT ?1",
+            "SELECT r.rowid FROM runtime r WHERE r.key>='metadata-hydrated:' AND r.key<'metadata-hydrated;'
+                AND NOT EXISTS(SELECT 1 FROM runtime p WHERE p.key='metadata-pending:'||substr(r.key,19)) LIMIT ?1",
             [(*budget).max(0)],
         )?,
     );
@@ -456,7 +465,8 @@ pub(super) fn remove_finished(tx: &Transaction, now: i64, budget: &mut i64) -> R
             tx,
             "DELETE FROM runtime WHERE rowid IN",
             &format!(
-                "SELECT r.rowid FROM runtime r WHERE r.key>='qr:' AND r.key<'qr;' AND NOT EXISTS(SELECT 1 FROM operations o WHERE o.id=substr(r.key,4) AND o.kind='login' AND o.state NOT IN ({FINAL_OPERATION_STATES})) LIMIT ?1"
+                "SELECT r.rowid FROM runtime r WHERE r.key>='qr:' AND r.key<'qr;' AND NOT EXISTS(SELECT 1 FROM operations o
+                    WHERE o.id=substr(r.key,4) AND o.kind='login' AND o.state NOT IN ({FINAL_OPERATION_STATES})) LIMIT ?1"
             ),
             [(*budget).max(0)],
         )?,

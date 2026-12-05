@@ -235,17 +235,33 @@ async fn the_received_media_worker_takes_the_account_lock_only_when_media_is_que
     );
     core.apply_received_sync_command("one", &voice(200), "voice-first", "live")
         .unwrap();
-    // Disconnected, so the voice stays queued and each pass checks it again.
+    // Disconnected: the voice stays queued and passes take no lock.
     store
         .put_runtime("one", "desired", b"disconnected")
         .unwrap();
     let before = core.account_lock_acquisitions();
     core.received_media_pass("one").await;
-    let queued = core.account_lock_acquisitions_since(&before);
-    let described = wechat_store::describe_counts(&queued);
-    assert_eq!(queued.values().sum::<u64>(), 1, "{described}");
+    let waiting = core.account_lock_acquisitions_since(&before);
+    let described = wechat_store::describe_counts(&waiting);
+    assert!(
+        waiting.is_empty(),
+        "a disconnected pass took the lock: {described}"
+    );
     let pending = store.runtime_prefix("one", "received-voice:", 100).unwrap();
     assert_eq!(pending.len(), 1);
+    // Connected and validated: one pass takes the lock once and admits it.
+    store.put_runtime("one", "desired", b"connected").unwrap();
+    let generation = core.ownership_generation.as_bytes();
+    store
+        .put_runtime("one", "validated-generation", generation)
+        .unwrap();
+    let before = core.account_lock_acquisitions();
+    core.received_media_pass("one").await;
+    let admitted = core.account_lock_acquisitions_since(&before);
+    let described = wechat_store::describe_counts(&admitted);
+    assert_eq!(admitted.values().sum::<u64>(), 1, "{described}");
+    let pending = store.runtime_prefix("one", "received-voice:", 100).unwrap();
+    assert!(pending.is_empty());
 }
 #[test]
 fn recalled_voice_and_disconnected_accounts_never_start_automatic_transfers() {

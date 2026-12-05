@@ -216,7 +216,7 @@ const PER_PASS = { push: 10, eventStream: 2, receivedMedia: 6, worker: 47, pushH
 const LIMITS = {
   running: { worker: 1, push: 1, receivedMedia: 1, eventStream: 1 },
   perPass: PER_PASS,
-  locksPerPass: { worker: 2, pushHeartbeat: 1 },
+  locksPerPass: { worker: 2, pushHeartbeat: 2 },
   heartbeatWrites: 2,
 };
 const RUNNING = Object.entries(LIMITS.running).map(([loop, count]) => entry(loop, count));
@@ -306,13 +306,14 @@ test("idleFindings allows writes only for heartbeats begun or under way", () => 
 test("idleFindings bounds account lock acquisitions by the passes that take them", () => {
   const lock = "crates/wechat-core/src/worker_loop.rs:119:31";
   const window = (locks) => {
-    const [start, end] = idleWindow({ passes: { push: 10, receivedMedia: 3, worker: 2 } });
+    const [start, end] = idleWindow({ passes: { push: 10, receivedMedia: 3, worker: 2, pushHeartbeat: 1 } });
     end.accountLocks = [entry(lock, locks)];
     return [start, end];
   };
-  // Two worker passes at two each; push and received-media passes take none.
-  assert.deepEqual(idleFindings(...window(4), LIMITS, root), []);
-  assert.deepEqual(idleFindings(...window(5), LIMITS, root), [`took the account lock 5 times, more than 4 for 2 worker, 0 pushHeartbeat: ${lock} ×5`]);
+  // Two worker passes and a heartbeat at two each; push and received-media
+  // passes take none.
+  assert.deepEqual(idleFindings(...window(6), LIMITS, root), []);
+  assert.deepEqual(idleFindings(...window(7), LIMITS, root), [`took the account lock 7 times, more than 6 for 2 worker, 1 pushHeartbeat: ${lock} ×7`]);
 });
 
 test("idleFindings catches a second push loop and a loop with no cost", () => {
