@@ -1,22 +1,26 @@
 // Reads the hub's work counts for the soak test (#960). `wx-dev hub` serves
-// them as JSON at /wx-dev/counts: the store's connections opened and closed,
-// transactions, statements, rows changed, empty write transactions,
-// rollbacks and abandoned transactions, each by label (the database and the
-// store call), and account lock acquisitions by caller. They count from the
-// hub's start and live in memory, so a restart sets them back to zero.
+// them as JSON at /wx-dev/counts: the store's connections opened (and those
+// opened for read snapshots) and closed, transactions, statements, rows
+// changed, empty write transactions, rollbacks and abandoned transactions,
+// each by label (the database and the store call); account lock acquisitions
+// by caller; and its background loops' passes begun, passes under way and
+// loops running. They count from the hub's start and live in memory, so a
+// restart sets them back to zero.
 import { readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 
 /** Where `wx-dev hub` serves the counts. */
 export const COUNTS_PATH = "/wx-dev/counts";
 
-const STORE_COUNTERS = ["opens", "closes", "statements", "transactions", "rowsChanged", "emptyWrites", "rollbacks", "abandoned"];
+const STORE_COUNTERS = ["opens", "snapshotOpens", "closes", "statements", "transactions", "rowsChanged", "emptyWrites", "rollbacks", "abandoned"];
+const LOOP_GAUGES = ["busy", "running"];
 
 /** A report with nothing counted. */
 export function empty() {
   return {
     store: Object.fromEntries(STORE_COUNTERS.map((name) => [name, []])),
     accountLocks: [],
+    loops: { started: [], busy: [], running: [] },
   };
 }
 
@@ -35,10 +39,13 @@ function combine(left, right, sign) {
   return [...counts.values()].filter((entry) => entry.count !== 0);
 }
 
+// Combines the counts that only go up. Loops under way and running are a
+// reading at one moment, so a combined report has none.
 function combineReports(left, right, sign) {
   return {
-    store: Object.fromEntries(STORE_COUNTERS.map((name) => [name, combine(left.store[name] ?? [], right.store[name] ?? [], sign)])),
-    accountLocks: combine(left.accountLocks ?? [], right.accountLocks ?? [], sign),
+    store: Object.fromEntries(STORE_COUNTERS.map((name) => [name, combine(left.store[name], right.store[name], sign)])),
+    accountLocks: combine(left.accountLocks, right.accountLocks, sign),
+    loops: { started: combine(left.loops.started, right.loops.started, sign), busy: [], running: [] },
   };
 }
 
@@ -48,7 +55,7 @@ function combineReports(left, right, sign) {
  */
 export function since(after, before) {
   const delta = combineReports(after, before, -1);
-  const fell = [...STORE_COUNTERS.flatMap((name) => delta.store[name]), ...delta.accountLocks].filter((entry) => entry.count < 0);
+  const fell = [...STORE_COUNTERS.flatMap((name) => delta.store[name]), ...delta.accountLocks, ...delta.loops.started].filter((entry) => entry.count < 0);
   if (fell.length > 0) throw new Error(`hub counts went down, so the hub restarted in between: ${describe(fell)}`);
   return delta;
 }
@@ -63,9 +70,19 @@ export function total(entries) {
   return entries.reduce((sum, entry) => sum + entry.count, 0);
 }
 
+/** The count under `label`, or 0. */
+export function countOf(entries, label) {
+  return entries.find((entry) => entry.label === label)?.count ?? 0;
+}
+
 /** The transactions that took the write lock. */
 export function writes(report) {
   return report.store.transactions.filter((entry) => entry.writes);
+}
+
+/** Connections the hub opened for itself: all opens but read snapshots'. */
+export function ownOpens(report) {
+  return combine(report.store.opens, report.store.snapshotOpens, -1).filter((entry) => entry.count > 0);
 }
 
 /** `label ×count` for the largest counts first, for a failure message. */
@@ -75,6 +92,32 @@ export function describe(entries, limit = 10) {
   const shown = sorted.slice(0, limit).map((entry) => `${entry.kind ? `${entry.kind} on ` : ""}${entry.label} ×${entry.count}`);
   if (sorted.length > limit) shown.push(`and ${sorted.length - limit} more labels`);
   return shown.join(", ");
+}
+
+/**
+ * Checks that `report` has every list and that each entry has a label and a
+ * whole count, and transactions a kind and whether they wrote. A renamed
+ * field must fail here, not turn every sum into NaN that compares as passing.
+ */
+export function validate(report) {
+  const problem = (where, value) => new Error(`counter report unavailable: ${where} is ${JSON.stringify(value)?.slice(0, 200)}`);
+  const entries = (where, list, transaction = false) => {
+    if (!Array.isArray(list)) throw problem(where, list);
+    for (const entry of list) {
+      const valid =
+        typeof entry?.label === "string" &&
+        entry.label !== "" &&
+        Number.isSafeInteger(entry.count) &&
+        entry.count >= 0 &&
+        (!transaction || (typeof entry.kind === "string" && entry.kind !== "" && typeof entry.writes === "boolean"));
+      if (!valid) throw problem(`an entry of ${where}`, entry);
+    }
+  };
+  if (!report?.store) throw problem("store", report?.store);
+  for (const name of STORE_COUNTERS) entries(`store.${name}`, report.store[name], name === "transactions");
+  entries("accountLocks", report.accountLocks);
+  for (const name of ["started", ...LOOP_GAUGES]) entries(`loops.${name}`, report.loops?.[name]);
+  return report;
 }
 
 /** Reads a running hub's counts, failing when the hub does not report them. */
@@ -89,10 +132,42 @@ export async function readCounts(endpoint, token) {
     throw new Error(`counter report unavailable: ${error.message}`, { cause: error });
   }
   if (response.status !== 200) throw new Error(`counter report unavailable: ${COUNTS_PATH} answered ${response.status}: ${await response.text()}`);
-  const report = await response.json();
-  if (!report?.store || !Array.isArray(report.accountLocks) || STORE_COUNTERS.some((name) => !Array.isArray(report.store[name])))
-    throw new Error(`counter report unavailable: unexpected shape ${JSON.stringify(report).slice(0, 200)}`);
-  return report;
+  return validate(await response.json());
+}
+
+/**
+ * Keeps the counts of a run across hub processes: `run` sums every process,
+ * and `activity` the stretches between `begin` and `end` since it was last
+ * taken. `retire` closes a process with its final counts.
+ */
+export class Ledger {
+  run = empty();
+  activity = empty();
+  #start;
+
+  /** Starts a stretch of activity in the running hub. */
+  begin(now) {
+    this.#start = now;
+  }
+
+  /** Adds the stretch since `begin` to the activity and closes it. */
+  end(now) {
+    if (this.#start) this.activity = add(this.activity, since(now, this.#start));
+    this.#start = undefined;
+  }
+
+  /** Adds a stopping hub's final counts to the run, closing any stretch. */
+  retire(final) {
+    this.end(final);
+    this.run = add(this.run, final);
+  }
+
+  /** The activity since the last call. */
+  takeActivity() {
+    const activity = this.activity;
+    this.activity = empty();
+    return activity;
+  }
 }
 
 const LABEL = /^(?:(?:registry|control)\.sqlite from )?(.+?):(\d+):\d+$/;
@@ -102,7 +177,8 @@ const sources = new Map();
  * The function a label's source line is in, such as `clear_runtime` for a
  * line inside `Store::clear_runtime`, found by reading the checkout's source.
  * Labels name a line, which moves with every edit above it; the function
- * keeps known findings stable. Null when the file or function isn't found.
+ * keeps known findings stable. Null when the file or function isn't found,
+ * or the line is past the end of the file (a binary built from other source).
  */
 export function functionOf(label, nativeRoot) {
   const match = LABEL.exec(label);
@@ -117,7 +193,8 @@ export function functionOf(label, nativeRoot) {
     }
   }
   const lines = sources.get(file);
-  for (let index = Math.min(Number(line), lines?.length ?? 0) - 1; index >= 0; index--) {
+  if (!lines || Number(line) > lines.length) return null;
+  for (let index = Number(line) - 1; index >= 0; index--) {
     const found = /\bfn\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(lines[index]);
     if (found) return found[1];
   }
@@ -133,43 +210,93 @@ export function named(entries, nativeRoot) {
 }
 
 /**
- * What the hub did while idle that it should not have. `work` is the counts
- * of the idle window, `polls` and `heartbeats` the push polls and heartbeats
- * the simulator answered meanwhile, and `limits` the pinned numbers:
- * - no connection opened;
- * - no write transaction, apart from at most `heartbeatWrites` per heartbeat;
- * - no empty write transaction;
- * - at most `statementsPerPoll` statements per push poll, plus
- *   `heartbeatStatements` per heartbeat. The push loop reads the store on
- *   every poll and does most of the idle reads; the event stream, received
- *   media and worker loops add theirs on their own timers.
+ * The statement budget of an idle window: each loop's pinned statements per
+ * pass times its passes, those begun in the window plus those under way when
+ * it started. The loops are read after the store counts, so a pass that began
+ * before the window's store counts were read is one or the other.
  */
-export function idleFindings(work, { polls, heartbeats }, limits, nativeRoot) {
+export function idleBudget(before, after, perPass) {
+  const started = since(after, before).loops.started;
+  const parts = Object.entries(perPass).map(([loop, statements]) => {
+    const passes = countOf(started, loop) + countOf(before.loops.busy, loop);
+    return { loop, passes, statements: passes * statements };
+  });
+  return { parts, statements: total(parts.map((part) => ({ count: part.statements }))) };
+}
+
+/**
+ * What the hub did while idle that it should not have, from its counts at
+ * the start (`before`) and end (`after`) of the window, and the pinned
+ * `limits`:
+ * - exactly the expected loops running, at both ends, so a second push loop
+ *   or a stray consumer shows;
+ * - no loop passes of a kind with no pinned cost;
+ * - no connection opened;
+ * - no write transaction, apart from `heartbeatWrites` per push heartbeat;
+ * - no empty write transaction;
+ * - no more statements than `idleBudget` allows, plus `edgeStatements` that
+ *   can move across the window's edges.
+ */
+export function idleFindings(before, after, limits, nativeRoot) {
   const findings = [];
   const label = (entries) => describe(named(entries, nativeRoot));
+  const expected = Object.entries(limits.running).map(([loop, count]) => ({ label: loop, count }));
+  for (const [when, counts] of [
+    ["start", before],
+    ["end", after],
+  ]) {
+    const off = combine(counts.loops.running, expected, -1);
+    if (off.length > 0) findings.push(`loops running at the ${when} differ from ${describe(expected)}: ${describe(counts.loops.running)}`);
+  }
+  const work = since(after, before);
+  const unpriced = work.loops.started.filter((entry) => limits.perPass[entry.label] === undefined);
+  if (unpriced.length > 0) findings.push(`ran passes of loops with no pinned cost: ${describe(unpriced)}`);
   const opened = total(work.store.opens);
   if (opened > 0) findings.push(`opened ${opened} connections: ${label(work.store.opens)}`);
+  const heartbeats = countOf(work.loops.started, "pushHeartbeat") + countOf(before.loops.busy, "pushHeartbeat");
   const written = writes(work);
   const allowed = heartbeats * limits.heartbeatWrites;
   if (total(written) > allowed) findings.push(`ran ${total(written)} write transactions, more than ${allowed} for ${heartbeats} heartbeats: ${label(written)}`);
   if (total(work.store.emptyWrites) > 0) findings.push(`ran ${total(work.store.emptyWrites)} empty write transactions: ${label(work.store.emptyWrites)}`);
   const statements = total(work.store.statements);
-  const budget = polls * limits.statementsPerPoll + heartbeats * limits.heartbeatStatements;
-  if (statements > budget)
-    findings.push(`ran ${statements} statements, more than ${budget} for ${polls} push polls and ${heartbeats} heartbeats: ${label(work.store.statements)}`);
+  const budget = idleBudget(before, after, limits.perPass);
+  const limit = budget.statements + limits.edgeStatements;
+  if (statements > limit) {
+    const passes = budget.parts.map((part) => `${part.passes} ${part.loop}`).join(", ");
+    findings.push(`ran ${statements} statements, more than ${limit} for ${passes} and the window's edges: ${label(work.store.statements)}`);
+  }
   return findings;
 }
 
 /**
- * Empty write transactions over the whole run from functions not listed in
- * `known`: each one took SQLite's write lock without changing anything.
+ * Empty write transactions over the whole run beyond what `known` allows.
+ * Each entry of `known` names the function of a label (a store function, or
+ * the caller of one that counts under its caller's line) and allows `max`
+ * per unit of `per`, a count in `units` such as hub starts, or per `run`.
+ * Each one took SQLite's write lock without changing anything.
  */
-export function unknownEmptyWrites(run, known, nativeRoot) {
-  return run.store.emptyWrites.filter((entry) => !known.includes(functionOf(entry.label, nativeRoot)));
+export function emptyWriteFindings(run, known, units, nativeRoot) {
+  const byFunction = new Map();
+  for (const entry of run.store.emptyWrites) {
+    const name = functionOf(entry.label, nativeRoot) ?? entry.label;
+    const found = byFunction.get(name) ?? { count: 0, labels: [] };
+    found.count += entry.count;
+    found.labels.push(entry);
+    byFunction.set(name, found);
+  }
+  const findings = [];
+  for (const [name, { count, labels }] of byFunction) {
+    const allowance = known.find((item) => item.function === name);
+    const unit = !allowance || allowance.per === "run" ? 1 : units[allowance.per];
+    if (!Number.isFinite(unit)) throw new Error(`no count of ${allowance.per} for ${name}'s empty write cap`);
+    const allowed = allowance ? allowance.max * unit : 0;
+    if (count > allowed) findings.push(`${name}: ${count} empty write transactions, more than ${allowed}: ${describe(labels)}`);
+  }
+  return findings;
 }
 
-/** Connections opened and write transactions per operation. */
+/** Connections the hub opened for itself, and write transactions, per operation. */
 export function perOperation(activity, operations) {
   const ops = Math.max(1, operations);
-  return { opens: total(activity.store.opens) / ops, writes: total(writes(activity)) / ops };
+  return { opens: total(ownOpens(activity)) / ops, writes: total(writes(activity)) / ops };
 }
