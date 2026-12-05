@@ -438,4 +438,34 @@ mod tests {
         }
         assert!(body["mediaSendMaxBytes"].get("sticker").is_none());
     }
+
+    /// A recall submitted while the daemon shuts down is refused before it is
+    /// admitted, as unavailable, so the caller can send it again.
+    #[tokio::test]
+    async fn a_recall_during_shutdown_reports_service_stopping() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(&temp.path().join("data")).unwrap());
+        store.create_account("one").unwrap();
+        let core = Core::new(store, None).unwrap();
+        core.shutdown();
+        let token = "0123456789abcdef0123456789abcdef";
+        let response = crate::router(core, token)
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/accounts/one/messages/msg_1/recall")
+                    .header("authorization", format!("Bearer {token}"))
+                    .header("content-type", "application/json")
+                    .header("idempotency-key", "key")
+                    .body(Body::from(json!({"serverId":"123"}).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let body: Value =
+            serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(body, json!({"error":{"code":"service_stopping"}}));
+    }
 }

@@ -425,15 +425,34 @@ async fn the_by_key_lookup_returns_the_recorded_change() {
     assert_eq!(body["state"], "queued");
 }
 
+/// A change submitted while the daemon shuts down is refused as unavailable,
+/// so a caller can send it again. The shutdown check runs before the account
+/// check, so an unknown account gets the same answer as a known one.
 #[tokio::test]
-async fn a_change_during_shutdown_keeps_its_error_for_an_unknown_account() {
+async fn every_group_change_during_shutdown_reports_service_stopping() {
     let (_temp, core, app) = setup();
     core.shutdown();
-    let body = Some(json!({"members":["peer"]}));
-    let (status, _, body) = send(&app, "POST", "/v1/accounts/nobody/groups", body, Some("k")).await;
-    // The shutdown check runs before the account check, so this is not 404.
-    assert_eq!(
-        (status.as_u16(), body["error"]["code"].as_str()),
-        (500, Some("operation_failed"))
-    );
+    let mut expected = Vec::new();
+    let mut actual = Vec::new();
+    for account in ["nobody", "one"] {
+        for case in cases()
+            .into_iter()
+            .filter(|case| case.method != "GET" && case.key.is_some())
+        {
+            let uri = format!("/v1/accounts/{account}/{}", case.tail);
+            let (status, _, body) = send(&app, case.method, &uri, case.body, case.key).await;
+            expected.push(format!(
+                "{} {uri} => 503 {}",
+                case.method,
+                json!({"error":{"code":"service_stopping"}})
+            ));
+            actual.push(format!(
+                "{} {uri} => {} {body}",
+                case.method,
+                status.as_u16()
+            ));
+        }
+    }
+    assert_eq!(expected.len(), 24);
+    assert_eq!(actual, expected);
 }

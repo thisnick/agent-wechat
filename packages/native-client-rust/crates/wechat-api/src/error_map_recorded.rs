@@ -68,8 +68,8 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     (codes::AUTH_REQUIRED, 409, "auth_required"),
     (
         codes::AUTHORIZATION_GENERATION_CHANGED,
-        500,
-        "operation_failed",
+        503,
+        "authorization_generation_changed",
     ),
     (codes::AVATAR_NOT_ADVERTISED, 500, "operation_failed"),
     (codes::BIG_XML_CHUNK_LIMIT_EXCEEDED, 500, "operation_failed"),
@@ -104,8 +104,8 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     ),
     (
         codes::COMPLETED_UPLOAD_RETRY_NOT_ADMITTED,
-        500,
-        "operation_failed",
+        409,
+        "completed_upload_retry_not_admitted",
     ),
     (
         codes::CONTACT_CARD_AVATAR_UNAVAILABLE,
@@ -468,7 +468,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     (codes::MEDIA_BYTES_MISSING, 500, "operation_failed"),
     (codes::MEDIA_CANCELLED, 410, "media_cancelled"),
     (codes::MEDIA_CONTENT_LENGTH_CHANGED, 500, "operation_failed"),
-    (codes::MEDIA_DISCONNECTED, 500, "operation_failed"),
+    (codes::MEDIA_DISCONNECTED, 409, "media_disconnected"),
     (codes::MEDIA_ENCODED_VOICE_MISSING, 500, "operation_failed"),
     (codes::MEDIA_ENCODER_FAILED, 500, "operation_failed"),
     (codes::MEDIA_ENCODER_OUTPUT_LIMIT, 500, "operation_failed"),
@@ -516,11 +516,19 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         500,
         "operation_failed",
     ),
-    (codes::MEDIA_SERVER_ID_MISSING, 500, "operation_failed"),
+    (
+        codes::MEDIA_SERVER_ID_MISSING,
+        409,
+        "media_server_id_missing",
+    ),
     (codes::MEDIA_SOURCE_CHANGED, 409, "media_source_changed"),
     (codes::MEDIA_SOURCE_LIMIT, 500, "operation_failed"),
     (codes::MEDIA_SOURCE_MISSING, 500, "operation_failed"),
-    (codes::MEDIA_VOICE_LENGTH_MISSING, 500, "operation_failed"),
+    (
+        codes::MEDIA_VOICE_LENGTH_MISSING,
+        409,
+        "media_voice_length_missing",
+    ),
     (codes::MEDIA_WORKER_STOPPED, 500, "operation_failed"),
     (codes::MEDIA_WORKER_STOPPING, 500, "operation_failed"),
     (codes::MENTION_ALL_FORBIDDEN, 403, "mention_all_forbidden"),
@@ -654,7 +662,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         409,
         "profile_database_password_required",
     ),
-    (codes::PROFILE_FORMAT_KEY_REQUIRED, 500, "operation_failed"),
+    (
+        codes::PROFILE_FORMAT_KEY_REQUIRED,
+        409,
+        "profile_format_key_required",
+    ),
     (
         codes::PROFILE_IDENTITY_UNAVAILABLE,
         409,
@@ -673,7 +685,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     ),
     (codes::PROFILE_SYNC_STORE_MISSING, 500, "operation_failed"),
     (codes::PROFILE_WRITES_NOT_ENABLED, 500, "operation_failed"),
-    (codes::PUSH_SESSION_SUPERSEDED, 500, "operation_failed"),
+    (
+        codes::PUSH_SESSION_SUPERSEDED,
+        503,
+        "push_session_superseded",
+    ),
     (
         codes::QUOTE_CONTENT_UNAVAILABLE,
         409,
@@ -698,8 +714,8 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     ),
     (
         codes::READ_NOTIFICATION_BOUNDARY_UNAVAILABLE,
-        500,
-        "operation_failed",
+        409,
+        "read_notification_boundary_unavailable",
     ),
     (
         codes::READ_NOTIFICATION_IDENTITY_CONFLICT,
@@ -790,8 +806,8 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         409,
         "unsupported_profile",
     ),
-    (codes::SERVICE_STOPPING, 500, "operation_failed"),
-    (codes::SESSION_SUPERSEDED, 500, "operation_failed"),
+    (codes::SERVICE_STOPPING, 503, "service_stopping"),
+    (codes::SESSION_SUPERSEDED, 503, "session_superseded"),
     (
         codes::SIMULATOR_REQUIRES_ISOLATED_PROFILES,
         500,
@@ -843,8 +859,8 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     ),
     (
         codes::STICKER_PACK_CAPTIONS_REJECTED,
-        500,
-        "operation_failed",
+        502,
+        "sticker_pack_captions_rejected",
     ),
     (
         codes::STICKER_PACK_DETAIL_REJECTED,
@@ -856,9 +872,17 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         500,
         "operation_failed",
     ),
-    (codes::STICKER_PACK_ITEM_NOT_FOUND, 500, "operation_failed"),
+    (
+        codes::STICKER_PACK_ITEM_NOT_FOUND,
+        404,
+        "sticker_pack_item_not_found",
+    ),
     (codes::STICKER_PACK_LIST_INVALID, 400, "invalid_request"),
-    (codes::STICKER_PACK_LIST_REJECTED, 500, "operation_failed"),
+    (
+        codes::STICKER_PACK_LIST_REJECTED,
+        502,
+        "sticker_pack_list_rejected",
+    ),
     (codes::STICKER_PACK_LIST_RESTARTED, 500, "operation_failed"),
     (
         codes::STICKER_PACK_MEMBERSHIP_REJECTED,

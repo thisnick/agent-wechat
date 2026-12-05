@@ -88,7 +88,7 @@ const OPERATION: Expected = (404, Some("not_found"));
 const REQUEST: Expected = (400, Some("invalid_forward_request"));
 const NO_KEY: Expected = (400, Some("idempotency_key_required"));
 const BAD_KEY: Expected = (400, Some("invalid_idempotency_key"));
-const STOPPING: Expected = (500, Some("operation_failed"));
+const STOPPING: Expected = (503, Some("service_stopping"));
 const SYNTAX: Expected = (400, None);
 const UNPROCESSABLE: Expected = (422, None);
 
@@ -212,7 +212,7 @@ async fn a_known_account_keeps_its_errors_without_a_login_or_profile() {
 }
 
 #[tokio::test]
-async fn a_forward_during_shutdown_keeps_its_error_for_any_account() {
+async fn a_forward_during_shutdown_reports_service_stopping_for_any_account() {
     let (_temp, core, app) = setup();
     core.shutdown();
     let k = Some(b"k".to_vec());
