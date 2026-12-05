@@ -54,6 +54,10 @@ enum Commands {
         upstream: SocketAddr,
         #[arg(long, default_value = "127.0.0.1:0")]
         listen: SocketAddr,
+        /// Print the work counts as one JSON line on stdout after the hub has
+        /// stopped and closed its store, so shutdown's own work is counted
+        #[arg(long)]
+        print_counts_on_exit: bool,
     },
     /// Report, as JSON, what a stopped hub keeps in each account's runtime
     /// table and any database copies left beside its stores. It never writes a
@@ -78,7 +82,8 @@ async fn main() -> Result<()> {
             data_dir,
             upstream,
             listen,
-        } => hub(&data_dir, upstream, listen).await,
+            print_counts_on_exit,
+        } => hub(&data_dir, upstream, listen, print_counts_on_exit).await,
         Commands::Audit { data_dir } => audit(&data_dir),
     }
 }
@@ -186,7 +191,12 @@ async fn upstream(root: &Path, listen: SocketAddr) -> Result<()> {
     }).await?;
     Ok(())
 }
-async fn hub(root: &Path, upstream: SocketAddr, listen: SocketAddr) -> Result<()> {
+async fn hub(
+    root: &Path,
+    upstream: SocketAddr,
+    listen: SocketAddr,
+    print_counts: bool,
+) -> Result<()> {
     loopback(listen)?;
     loopback(upstream)?;
     let root = workspace::prepare(root)?;
@@ -217,6 +227,10 @@ async fn hub(root: &Path, upstream: SocketAddr, listen: SocketAddr) -> Result<()
         .await;
     core.shutdown();
     let close_result = core.store.close();
+    if print_counts {
+        let report = counts::CountsReport::of(&core);
+        println!("{}", json!({"state":"stopped","counts":report}));
+    }
     serve_result?;
     close_result?;
     Ok(())

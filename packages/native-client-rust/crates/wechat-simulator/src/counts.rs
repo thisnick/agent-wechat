@@ -1,9 +1,9 @@
 //! The hub's work counts (#960), served by `wx-dev hub` so the soak test and
 //! developers can read them from a running hub: the store's connections,
-//! transactions and statements by label, and account lock acquisitions by
-//! caller. Only the development executable serves this route; the daemon's
-//! HTTP API (`wechat-api`) has no such route. The counts live in memory, and
-//! reading them writes nothing.
+//! transactions and statements by label, account lock acquisitions by
+//! caller, and the passes of its background loops. Only the development
+//! executable serves this route; the daemon's HTTP API (`wechat-api`) has no
+//! such route. The counts live in memory, and reading them writes nothing.
 use axum::{
     extract::{Request, State},
     http::StatusCode,
@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fmt::Display, sync::Arc};
 use subtle::ConstantTimeEq;
-use wechat_core::Core;
+use wechat_core::{Core, LoopSnapshot};
 use wechat_store::{StoreCounts, TransactionLabel};
 
 /// Where `wx-dev hub` serves the counts, outside the API's `/v1` paths.
@@ -50,6 +50,7 @@ pub struct TransactionCount {
 #[serde(rename_all = "camelCase")]
 pub struct StoreReport {
     pub opens: Vec<Count>,
+    pub snapshot_opens: Vec<Count>,
     pub closes: Vec<Count>,
     pub statements: Vec<Count>,
     pub transactions: Vec<TransactionCount>,
@@ -57,6 +58,17 @@ pub struct StoreReport {
     pub empty_writes: Vec<Count>,
     pub rollbacks: Vec<Count>,
     pub abandoned: Vec<Count>,
+}
+
+/// [`LoopSnapshot`] by loop name, such as `push` or `eventStream`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoopReport {
+    /// Passes begun.
+    pub started: Vec<Count>,
+    /// Passes under way.
+    pub busy: Vec<Count>,
+    /// Loops running.
+    pub running: Vec<Count>,
 }
 
 /// Everything the hub has counted since it started.
@@ -67,6 +79,10 @@ pub struct CountsReport {
     /// Account writer lock acquisitions, by the source location that took
     /// the lock.
     pub account_locks: Vec<Count>,
+    /// The background loops, read after the store counts: a pass that began
+    /// before the store counts were read is in `started`, and in `busy` if it
+    /// has not finished.
+    pub loops: LoopReport,
 }
 
 fn counts<L: Display>(counts: &BTreeMap<L, u64>) -> Vec<Count> {
@@ -92,11 +108,17 @@ fn transactions(counts: &BTreeMap<TransactionLabel, u64>) -> Vec<TransactionCoun
 }
 
 impl CountsReport {
-    /// The report of a store's counts and a hub's lock acquisitions.
-    pub fn new<L: Display>(store: &StoreCounts, account_locks: &BTreeMap<L, u64>) -> Self {
+    /// The report of a store's counts, a hub's lock acquisitions and its
+    /// loops.
+    pub fn new<L: Display>(
+        store: &StoreCounts,
+        account_locks: &BTreeMap<L, u64>,
+        loops: &LoopSnapshot,
+    ) -> Self {
         Self {
             store: StoreReport {
                 opens: counts(&store.opens),
+                snapshot_opens: counts(&store.snapshot_opens),
                 closes: counts(&store.closes),
                 statements: counts(&store.statements),
                 transactions: transactions(&store.transactions),
@@ -106,12 +128,19 @@ impl CountsReport {
                 abandoned: counts(&store.abandoned),
             },
             account_locks: counts(account_locks),
+            loops: LoopReport {
+                started: counts(&loops.started),
+                busy: counts(&loops.busy),
+                running: counts(&loops.running),
+            },
         }
     }
 
-    /// What `core` has counted so far.
+    /// What `core` has counted so far. The loops are read last.
     pub fn of(core: &Core) -> Self {
-        Self::new(&core.store.counts(), &core.account_lock_acquisitions())
+        let store = core.store.counts();
+        let locks = core.account_lock_acquisitions();
+        Self::new(&store, &locks, &core.loop_counts())
     }
 }
 

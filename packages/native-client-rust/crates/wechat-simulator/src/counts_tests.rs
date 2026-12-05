@@ -1,6 +1,7 @@
 use super::*;
 use serde_json::json;
 use std::path::{Path, PathBuf};
+use wechat_core::LoopKind;
 use wechat_store::{Database, Label, TransactionKind};
 
 const TOKEN: &str = "synthetic-local-token-01234567890123456789";
@@ -72,6 +73,8 @@ async fn the_hub_reports_its_counts_to_its_token_and_writes_nothing() {
         .collect();
     assert_eq!(here.len(), 1, "{:?}", report.account_locks);
     assert_eq!(here[0].count, 1);
+    // No loop has run: this core started no workers.
+    assert_eq!(report.loops, LoopReport::default());
 
     // Every other path reaches the daemon's API, which checks its own token.
     let health = client
@@ -109,7 +112,8 @@ fn transactions_say_whether_they_took_the_write_lock() {
             .insert(TransactionLabel { label, kind }, count);
     }
     store.empty_writes.insert(label, 1);
-    let report = CountsReport::new(&store, &BTreeMap::from([("locker", 4)]));
+    let locks = BTreeMap::from([("locker", 4)]);
+    let report = CountsReport::new(&store, &locks, &LoopSnapshot::default());
     let transaction = |kind: &str, writes, count| TransactionCount {
         label: "control.sqlite outside a store call".into(),
         kind: kind.into(),
@@ -135,13 +139,55 @@ fn transactions_say_whether_they_took_the_write_lock() {
     assert_eq!(report.account_locks, [count("locker", 4)]);
 }
 
-/// The names `scripts/smoke/soak.mjs` reads.
+/// The names `scripts/smoke/soak.mjs` reads, with one entry of each kind so
+/// the fields inside an entry are pinned too.
 #[test]
 fn the_report_keeps_the_field_names_the_soak_reads() {
-    let report = serde_json::to_value(CountsReport::default()).unwrap();
+    let label = Label {
+        database: Database::Registry,
+        caller: None,
+    };
+    let one = BTreeMap::from([(label, 1)]);
+    let store = StoreCounts {
+        opens: one.clone(),
+        snapshot_opens: one.clone(),
+        closes: one.clone(),
+        statements: one.clone(),
+        transactions: BTreeMap::from([(
+            TransactionLabel {
+                label,
+                kind: TransactionKind::Immediate,
+            },
+            1,
+        )]),
+        rows_changed: one.clone(),
+        empty_writes: one.clone(),
+        rollbacks: one.clone(),
+        abandoned: one,
+    };
+    let loops = BTreeMap::from([(LoopKind::EventStream, 1)]);
+    let loops = LoopSnapshot {
+        started: loops.clone(),
+        busy: loops.clone(),
+        running: loops,
+    };
+    let locks = BTreeMap::from([("crates/wechat-core/src/push.rs:174:34", 1)]);
+    let report = serde_json::to_value(CountsReport::new(&store, &locks, &loops)).unwrap();
+    let entry = json!([{"label": "registry.sqlite outside a store call", "count": 1}]);
+    let transaction = json!([{
+        "label": "registry.sqlite outside a store call",
+        "kind": "immediate",
+        "writes": true,
+        "count": 1,
+    }]);
     let store = json!({
-        "opens": [], "closes": [], "statements": [], "transactions": [],
-        "rowsChanged": [], "emptyWrites": [], "rollbacks": [], "abandoned": [],
+        "opens": entry, "snapshotOpens": entry, "closes": entry, "statements": entry,
+        "transactions": transaction, "rowsChanged": entry, "emptyWrites": entry,
+        "rollbacks": entry, "abandoned": entry,
     });
-    assert_eq!(report, json!({"store": store, "accountLocks": []}));
+    let lock = json!([{"label": "crates/wechat-core/src/push.rs:174:34", "count": 1}]);
+    let stream = json!([{"label": "eventStream", "count": 1}]);
+    let loops = json!({"started": stream, "busy": stream, "running": stream});
+    let expected = json!({"store": store, "accountLocks": lock, "loops": loops});
+    assert_eq!(report, expected);
 }
