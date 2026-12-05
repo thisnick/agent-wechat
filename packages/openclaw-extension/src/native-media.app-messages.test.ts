@@ -36,7 +36,7 @@ test("application text shares and their quotes need no media lookup and obey rec
 });
 test("upload notices and plain announcements need no attachment transfer", async () => {
   for (const appMessageType of [74, 87]) {
-    const body = appMessageType === 74 ? "[File upload notice]\nreport.pdf" : "[Group announcement]\nAnnouncement";
+    const body = appMessageType === 74 ? "[File uploading] report.pdf" : "[Group announcement]\nAnnouncement";
     const input = { ...message, type: 49, appMessageType, body };
     const result = await prepareNativeAttachment({ client: {} as NativeWeChatClient, account, message: input, core: {} });
     assert.equal(result.body, body);

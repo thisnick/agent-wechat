@@ -156,7 +156,7 @@ export function formatNativeSummary(summary: MessageSummary, fallback?: string |
     case "location_sharing":
       return summary.title?.trim() ? `[Location sharing notice]\n${summary.title.trim()}` : "[Location sharing notice]";
     case "file_upload":
-      return summary.filename?.trim() ? `[File upload notice]\n${summary.filename.trim()}` : "[File upload notice]";
+      return summary.filename?.trim() ? `[File uploading] ${summary.filename.trim()}` : "[File uploading]";
     case "group_announcement":
       return `[Group announcement]\n${summary.text}`;
     default:

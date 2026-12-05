@@ -1009,8 +1009,13 @@ export class HubSession {
     } else if (cached) this.histories.set(account, message.threadId, { ...cached, messages });
   }
   private async canonical(account: string, messageId: string, generation: number): Promise<NativeMessage | undefined> {
-    const message = await this.client.message(account, messageId);
-    if (!this.current(account, generation)) return;
+    const message = await this.client.message(account, messageId).catch((error) => {
+      // A message that no longer exists, such as an upload notice its file removed, leaves the chat.
+      if (!(error instanceof NativeApiError && error.status === 404)) throw error;
+      if (this.current(account, generation)) this.forget(account, messageId);
+      return undefined;
+    });
+    if (!message || !this.current(account, generation)) return;
     if (message.recall) {
       this.invalidateMedia(account, messageId);
       const messages = message.threadId === this.value.selected ? this.value.messages : (this.histories.get(account, message.threadId)?.messages ?? []);
@@ -1036,6 +1041,15 @@ export class HubSession {
     });
     this.updatePreview(message);
     return message;
+  }
+  private forget(account: string, messageId: string): void {
+    if (this.value.account === account && this.value.messages.some((item) => item.id === messageId)) {
+      this.publish({ messages: this.value.messages.filter((item) => item.id !== messageId) });
+      this.remember();
+    }
+    for (const [thread, history] of this.histories.export(account))
+      if (history.messages.some((item) => item.id === messageId))
+        this.histories.set(account, thread, { ...history, messages: history.messages.filter((item) => item.id !== messageId) });
   }
   private updatePreview(message: NativeMessage): void {
     const senderName = this.value.contacts.find((item) => item.id === message.senderId)?.displayName ?? null;

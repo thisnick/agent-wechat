@@ -1,25 +1,11 @@
 import { useEffect, useState } from "react";
-import {
-  ArrowLeftRight,
-  Building2,
-  ChevronRight,
-  FileText,
-  FileUp,
-  Gift,
-  Grid2x2,
-  MapPin,
-  Megaphone,
-  Phone,
-  Radio,
-  Receipt,
-  UserRound,
-  Video,
-} from "lucide-react";
+import { ArrowLeftRight, Building2, ChevronRight, FileText, Gift, Grid2x2, MapPin, Megaphone, Phone, Radio, Receipt, UserRound, Video } from "lucide-react";
 import type { MessageSummary } from "@agent-wechat/shared";
 import type { Connection } from "./connection.ts";
 import { cardAvatarCacheFor } from "./card-avatar-cache.ts";
 import { HubAvatar } from "./avatars.tsx";
-import { Avatar } from "./ui.tsx";
+import { Avatar, Icon } from "./ui.tsx";
+import { fileSize } from "./file-size.ts";
 import { t } from "./i18n.ts";
 import { emojiText } from "./emoji-text.ts";
 import { contactCardSubline, type ContactCardSummary } from "./contact-card-helpers.ts";
@@ -354,18 +340,20 @@ export function MessageSummaryCard({
         </div>
       );
 
-    case "file_upload":
+    case "file_upload": {
+      // The sender is still uploading; the file replaces this card under the same message, so it has no actions.
+      const name = summary.filename?.trim() || t("media.attachment");
+      const detail = [summary.size != null ? fileSize(summary.size) : null, t("messageSummary.uploading")].filter(Boolean).join(" · ");
       return (
-        <div className="bubble summary-card summary-notice">
-          <div className="summary-card-stack">
-            <span className="summary-notice-kicker">
-              <FileUp size={13} aria-hidden="true" />
-              {t("messageSummary.fileUpload")}
-            </span>
-            {summary.filename?.trim() && <span>{emojiText(summary.filename.trim())}</span>}
-          </div>
+        <div className="bubble attachment-file summary-file-upload" title={t("messageSummary.fileUpload")}>
+          <Icon name="file" />
+          <span>
+            <strong>{emojiText(name)}</strong>
+            <small>{detail}</small>
+          </span>
         </div>
       );
+    }
 
     case "group_announcement":
       return (

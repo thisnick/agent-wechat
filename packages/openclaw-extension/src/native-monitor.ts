@@ -1,5 +1,13 @@
 import { createHash } from "node:crypto";
-import { isNativeTombstone, NativeApiError, WECHAT_MESSAGE_TYPE, type NativeEvent, type NativeMessage, type NativeWeChatClient } from "@agent-wechat/shared";
+import {
+  isNativeTombstone,
+  NATIVE_MESSAGE_CHANGE,
+  NativeApiError,
+  WECHAT_MESSAGE_TYPE,
+  type NativeEvent,
+  type NativeMessage,
+  type NativeWeChatClient,
+} from "@agent-wechat/shared";
 import { createChannelMessageReplyPipeline } from "openclaw/plugin-sdk/channel-outbound";
 import { resolveStableChannelMessageIngress } from "openclaw/plugin-sdk/channel-ingress-runtime";
 import { toInboundMediaFacts } from "openclaw/plugin-sdk/channel-inbound";
@@ -127,6 +135,9 @@ function withinWindow(time: string | null | undefined, now: number): boolean {
  * Take in one event. The cursor records every event already seen, and the
  * daemon commits each message once, so only messages that can start a turn
  * are queued: live, incoming and recent. Everything else only moves the cursor.
+ * An upload notice never starts a turn; when its file replaces it, the daemon
+ * reports `message.updated` with `change: "file_upload_completed"` under the
+ * notice's message ID, and that is taken in as a new incoming file.
  */
 export async function acceptNativeEvent(
   client: NativeWeChatClient,
@@ -142,7 +153,8 @@ export async function acceptNativeEvent(
     invalidateNativePreparedInputs(accountId, affected);
     return undefined;
   }
-  if (event.kind !== "message.committed") {
+  const completedUpload = event.kind === "message.updated" && event.data.change === NATIVE_MESSAGE_CHANGE.FILE_UPLOAD_COMPLETED;
+  if (event.kind !== "message.committed" && !completedUpload) {
     state.advance(event.cursor);
     return undefined;
   }
@@ -165,7 +177,8 @@ export async function acceptNativeEvent(
     state.advance(event.cursor);
     return message;
   }
-  if (!withinWindow(message.createdAt, now)) {
+  // A completed upload keeps its notice's time; only the event's time says when the file arrived.
+  if (!completedUpload && !withinWindow(message.createdAt, now)) {
     state.skipped.old++;
     state.advance(event.cursor);
     return message;

@@ -53,7 +53,7 @@ test("application text shares reach model input without media access", async (t)
 });
 test("upload progress notices do not start model work before a final attachment", async (t) => {
   const value = fixture(t);
-  Object.assign(value.message, { type: 49, appMessageType: 74, body: "[File upload notice]\nreport.pdf" });
+  Object.assign(value.message, { type: 49, appMessageType: 74, body: "[File uploading] report.pdf" });
   assert.equal(await dispatchNativeMessage(value), "ignored");
   assert.equal(value.runs.length, 0);
   assert.equal(value.state.readPending(value.message.threadId), false);
