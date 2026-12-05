@@ -622,32 +622,40 @@ impl Core {
             target.server_id,
             &options,
         )?;
-        if existing.is_some() && self.store.runtime(account, &phase)?.is_none() {
-            return Ok(None);
-        }
-        self.store.put_runtime(account, &phase, b"1")?;
-        let sort = wechat_profile::choose_message_sort_sequence(
-            &location,
-            &keys,
-            target.thread,
-            target.server_id,
-            row.created_at,
-            &options,
-        )?;
-        let applied = wechat_profile::apply_message_projection(
-            &location,
-            &keys,
-            &MessageProjection {
-                peer: target.thread.into(),
-                sender: target.sender.into(),
-                from: target.from.into(),
-                to: target.to.into(),
-                server_message_id: target.server_id.into(),
-                fields: row_fields(row, sort)?,
-                packed_other_fields: vec![],
-            },
-            &options,
-        )?;
+        let started = self.store.runtime(account, &phase)?.is_some();
+        let source = match existing {
+            // A row this intent didn't write is left as it is.
+            Some(_) if !started => return Ok(None),
+            // This intent wrote the row and stopped before finishing. The row keeps the names
+            // it was written with; writing it again with today's names wouldn't match it.
+            Some(source) => source,
+            None => {
+                self.store.put_runtime(account, &phase, b"1")?;
+                let sort = wechat_profile::choose_message_sort_sequence(
+                    &location,
+                    &keys,
+                    target.thread,
+                    target.server_id,
+                    row.created_at,
+                    &options,
+                )?;
+                wechat_profile::apply_message_projection(
+                    &location,
+                    &keys,
+                    &MessageProjection {
+                        peer: target.thread.into(),
+                        sender: target.sender.into(),
+                        from: target.from.into(),
+                        to: target.to.into(),
+                        server_message_id: target.server_id.into(),
+                        fields: row_fields(row, sort)?,
+                        packed_other_fields: vec![],
+                    },
+                    &options,
+                )?
+                .source_id
+            }
+        };
         let mut names = vec![target.thread, target.from, target.to];
         names.sort_unstable();
         names.dedup();
@@ -667,7 +675,7 @@ impl Core {
             &location,
             &keys,
             &MessageSessionProjection {
-                source: applied.source_id.clone(),
+                source: source.clone(),
                 peer: target.thread.into(),
                 summary: summary.into(),
                 outgoing: own.as_deref() == Some(target.sender),
@@ -678,7 +686,7 @@ impl Core {
             },
             &options,
         )?;
-        Ok(Some(applied.source_id))
+        Ok(Some(source))
     }
 
     /// Whether the saved message with this ID is a pat line.

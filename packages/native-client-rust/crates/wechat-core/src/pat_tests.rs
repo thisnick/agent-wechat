@@ -4,7 +4,10 @@
 use super::sync_projection::encrypted_roundtrip::{add, state};
 use super::*;
 use wechat_profile::{ListQuery, MessageQuery, SqlValue};
-use wechat_protocol::{protobuf as p, wire::SyncCommand};
+use wechat_protocol::{
+    protobuf as p,
+    wire::{AddMessage, SyncCommand},
+};
 
 const OWN: &str = "synthetic_self";
 
@@ -550,4 +553,99 @@ async fn members_of_both_group_forms_can_be_patted() {
         .unwrap_err();
     assert!(codes::INVALID_PAT_REQUEST.is(&error), "{error:#}");
     assert!(upstream.sent.lock().unwrap().is_empty());
+}
+
+fn rename(core: &Core, username: &str, label: &str) {
+    let (location, keys) = core.profile_location_keys("one").unwrap();
+    wechat_profile::apply_contact_patch(
+        &location,
+        &keys,
+        &wechat_profile::ContactProjection {
+            username: username.into(),
+            fields: [("remark".into(), SqlValue::Text(label.into()))]
+                .into_iter()
+                .collect(),
+        },
+        &core.write_options("one", "rename-fixture").unwrap(),
+    )
+    .unwrap();
+}
+
+fn content(row: &wechat_profile::Message) -> String {
+    row.content.text.clone().unwrap_or_default()
+}
+
+// A pat retried after its row was written but before it finished (the same command and
+// receipt again) keeps that row, even when a name in its sentence changed in between.
+#[test]
+fn a_retried_pat_keeps_its_row_when_a_name_changed() {
+    let (_temporary, _store, core) = fixture();
+    core.apply_sync_command(
+        "one",
+        &add(1, "peer", OWN, b"hello", 400, 100),
+        "text",
+        "live",
+    )
+    .unwrap();
+    rename(&core, "peer", "Mei");
+    let xml = sysmsg("peer", OWN, OWN, "\"${peer}\" tickled me");
+    let message = AddMessage {
+        from: "peer".into(),
+        to: OWN.into(),
+        peer: "peer".into(),
+        sender_id: Some("peer".into()),
+        outgoing: false,
+        server_message_id: Some("500".into()),
+        numbered1: 1,
+        message_type: 10002,
+        content: xml.as_bytes().to_vec(),
+        content_text: Some(xml.clone()),
+        numbered6: 3,
+        numbered7: 0,
+        inline_data: vec![],
+        created_at: 101,
+        msgsource: Some(b"<msgsource><tmp_node/></msgsource>".to_vec()),
+        opaque11: None,
+        numbered13: Some(9),
+        server_sequence: Some(9),
+        raw: vec![],
+    };
+    let pat = crate::pats::incoming_pat(&message, OWN).unwrap();
+    core.apply_incoming_pat("one", "pat-receipt", "live", &message, &pat)
+        .unwrap();
+    let [row] = pat_rows(&core, "peer").try_into().unwrap();
+    assert!(content(&row).contains("Mei"), "{}", content(&row));
+    rename(&core, "peer", "Mei Lin");
+    core.apply_incoming_pat("one", "pat-receipt", "live", &message, &pat)
+        .unwrap();
+    let [again] = pat_rows(&core, "peer").try_into().unwrap();
+    assert_eq!(again.id, row.id);
+    assert_eq!(content(&again), content(&row));
+}
+
+// The same on the send side: projecting our own pat again after a name in its sentence
+// changed keeps the row written from the reply.
+#[tokio::test(flavor = "current_thread")]
+async fn a_retried_own_pat_projection_keeps_its_row_when_a_name_changed() {
+    let (_temporary, _store, core, _upstream) = sending_fixture();
+    core.apply_sync_command(
+        "one",
+        &add(1, "peer", OWN, b"hello", 700, 300),
+        "text",
+        "live",
+    )
+    .unwrap();
+    rename(&core, "peer", "Mei");
+    let intent = core
+        .send_pat("one", "pat-key", pat_request("peer"))
+        .await
+        .unwrap();
+    core.perform_send("one", &intent.id).await.unwrap();
+    let [row] = pat_rows(&core, "peer").try_into().unwrap();
+    assert!(content(&row).contains("Mei"), "{}", content(&row));
+    rename(&core, "peer", "Mei Lin");
+    core.project_message_send("one", &intent.id).unwrap();
+    let [again] = pat_rows(&core, "peer").try_into().unwrap();
+    assert_eq!(again.id, row.id);
+    assert_eq!(content(&again), content(&row));
 }
