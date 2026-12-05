@@ -1,5 +1,101 @@
 # @agent-wechat/cli
 
+## 4.0.0-beta.0
+
+### Major Changes
+
+- [#905](https://github.com/thisnick/agent-wechat/pull/905) [`307a32a`](https://github.com/thisnick/agent-wechat/commit/307a32a6263db6391a0824b2ef00cd0661a99fbb) Thanks [@thisnick](https://github.com/thisnick)! - Remove nine HTTP routes that duplicated another route and that `wx`, the SDK and the desktop app never called. Use the route on the right instead:
+
+  | Removed                                                    | Use                                                                                           |
+  | ---------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+  | `GET`, `POST /v1/access-tokens`                            | `GET`, `POST /v1/tokens`                                                                      |
+  | `DELETE /v1/access-tokens/{id}`                            | `DELETE /v1/tokens/{id}`                                                                      |
+  | `GET /v1/accounts/{account}/event-log`                     | `GET /v1/accounts/{account}/events`                                                           |
+  | `POST /v1/accounts/{account}/login-attempts`               | `POST /v1/accounts/{account}/auth/login`                                                      |
+  | `GET`, `DELETE /v1/accounts/{account}/login-attempts/{id}` | `GET`, `DELETE /v1/accounts/{account}/operations/{id}`                                        |
+  | `POST /v1/accounts/{account}/login-attempts/{id}/cancel`   | `DELETE /v1/accounts/{account}/operations/{id}` (the method changes; there is no `POST` form) |
+  | `GET /v1/accounts/{account}/login-attempts/{id}/qr`        | `GET /v1/accounts/{account}/operations/{id}/qr`                                               |
+
+  Request bodies and responses are unchanged. A client that used a removed route now gets `404`.
+
+### Minor Changes
+
+- [#943](https://github.com/thisnick/agent-wechat/pull/943) [`2f80e18`](https://github.com/thisnick/agent-wechat/commit/2f80e18e696f1c9524199a718d86c7236976214a) Thanks [@thisnick](https://github.com/thisnick)! - Download the images, videos and files inside a forwarded chat history (#828). Each item that carries one has its own media routes: `GET /v1/accounts/{account}/messages/{id}/items/{itemId}/media` lists its copies and `POST …/items/{itemId}/media-transfers` downloads one, using the item IDs from the message's `chatHistory`. Media assets of an item carry `itemId`. The CDN file types follow the official client: an image's original asks for file type 1 and, when the CDN answers -5103017, once more for 2, kept as the standard copy; a thumbnail asks for its `thumbfiletype` when that is 1–3 (else 1), then 3; a video 4; a file 5 up to 25 MiB and 7 above. The copies are kept in the daemon's media files only (`officialWriteback: unsupported`) and are not downloaded automatically.
+
+  `GET /v1/accounts/{account}/messages/{id}/media` on a forwarded chat history now answers 409 `chat_history_item_required` instead of `unsupported_application_media`. `wx messages media` takes `--item <ID>`; without it, a chat history's message lists the items to choose from. The SDK adds `chatHistoryItemMedia` and `transferChatHistoryItemMedia`.
+
+- [#943](https://github.com/thisnick/agent-wechat/pull/943) [`5e9989d`](https://github.com/thisnick/agent-wechat/commit/5e9989d6079bda7ddc9ae07a4bdfae5a1599b8ff) Thanks [@thisnick](https://github.com/thisnick)! - Show the messages inside a forwarded chat history as items (#828). A Combine and Forward message (`49/19`, or an expanded `49/40` stub) now carries `chatHistory`: its title, a `truncated` flag, and one item per forwarded message with an `id`, `kind`, `dataType`, sender name and ID, send time, title, text, file extension, advertised size, video length, link URL, and the items of a nested history. An item's ID is its position at each level joined by underscores, as the official client numbers them (`3_0` is the first message of the history nested as item `3`) and stays the same for the message. `wx messages get` prints the items as a tree with their IDs.
+
+  The message's `body` text now labels items that have no text: `[Image]`, `[Video]`, `[File] report.pdf`, `[Sticker]` and so on instead of `[media]`, and a file shows its name after `[File]`.
+
+- [#921](https://github.com/thisnick/agent-wechat/pull/921) [`a0095b4`](https://github.com/thisnick/agent-wechat/commit/a0095b45b84fbc5ffc1efbc921690a1876cb81b5) Thanks [@thisnick](https://github.com/thisnick)! - Add multi-select message download across the native daemon, HTTP API, `wx` CLI, shared SDK, Tauri desktop app, and client UI.
+
+  - Daemon & HTTP API: add ephemeral `/v1/accounts/{account}/downloads/preview`, `/downloads`, `/downloads/{id}`, and `/downloads/{id}/content` routes (with `capabilities.messageDownload: true`) that keep zero state in `control.sqlite`, default to `original` quality with automatic fallback to the best available copy, stream single-item selections as raw files, and stream multi-item selections as ZIP archives (`messages.txt`, `manifest.json`, and numbered media files) in constant memory.
+  - CLI: add `wx messages download` (`--dry-run`, `--standard`, `--cached-only`, `--format zip|dir`, `--output`, `--detach`, `--wait`) and `wx messages downloads <get|save|cancel>`.
+  - Desktop & Client UI: generalize multi-select to allow selecting downloadable messages including voice notes and WeCom cards, add a Download button and Preview/Progress dialog (showing estimated or unknown sizes, original-file toggle ON by default, and automatic fallback notices), and stream ready downloads directly from the desktop hub to disk without buffering bytes in WebView memory.
+
+### Patch Changes
+
+- [#952](https://github.com/thisnick/agent-wechat/pull/952) [`a4f8890`](https://github.com/thisnick/agent-wechat/commit/a4f8890025885e4cd0bef8d7b2f80cd21bcc855c) Thanks [@thisnick](https://github.com/thisnick)! - Fix a call that ends as soon as it is placed, for example when the other side declines at once, sometimes reporting `uncertain` before `ended`. The client shows `uncertain` as a call whose outcome is unknown.
+
+- [#980](https://github.com/thisnick/agent-wechat/pull/980) [`75b52d4`](https://github.com/thisnick/agent-wechat/commit/75b52d40a24bb4c2c5c1d529d00d2199c817d655) Thanks [@thisnick](https://github.com/thisnick)! - Ring for as long as the official WeChat clients do, and end an unanswered call the way they do (#969). An incoming direct call now stays answerable for 58 seconds from when it arrives (a conference invitation for 45), instead of 30 seconds from when it was sent, and an invitation sent more than 60 seconds ago is ignored. When nobody answers in time, the daemon now tells WeChat that it stopped ringing, as the official clients do, instead of dropping the call silently. An outgoing call that nobody answers within 60 seconds is now cancelled as unanswered rather than as hung up, and those 60 seconds now count from when the Invite is submitted, as in the official clients, instead of from WeChat's reply to it.
+
+- [#973](https://github.com/thisnick/agent-wechat/pull/973) [`d50eb70`](https://github.com/thisnick/agent-wechat/commit/d50eb70b1907904a2239d2414a52d31d11ea168e) Thanks [@thisnick](https://github.com/thisnick)! - `wx calls session wait --state offered` now matches an incoming call, which arrives as a `call.offered` event. In a conference, `--control-kind` with `--control-value` now also matches a member's microphone or camera in `participant.updated`; `--control-kind` alone still matches only a direct call's `call.control`, as the help now says. A `wait` request with an unknown state, status, membership or control kind is now refused instead of never matching.
+
+  `wx calls session hangup` now prints the call's state beside `Ended`, so a cancel the service has not confirmed yet reads `Ended: No` with `State: uncertain`. The JSON output gains a `state` field.
+
+  The help for `wait` and `--after` now says that, without `--after` or `--call-id`, events of earlier calls in the session match too.
+
+- [#972](https://github.com/thisnick/agent-wechat/pull/972) [`13372e5`](https://github.com/thisnick/agent-wechat/commit/13372e59f781e1d88d7d9872badd9f2b8f98aabf) Thanks [@thisnick](https://github.com/thisnick)! - Report more API errors with their own code and a matching HTTP status instead of `500 operation_failed` (#965). Each of these is returned directly to the request that caused it:
+
+  - `503 service_stopping`: a group change, contact change, recall, forward or retry of a finished upload sent while the daemon is shutting down. Nothing was admitted; send it again once the daemon is back.
+  - `503 session_superseded` and `503 push_session_superseded`: the account's sign-in or connection changed while a live WeChat read ran (contact lookup and search, group member lookup, the sticker pack feed and pack contents). The same request can be sent again.
+  - `503 authorization_generation_changed`, `409 media_disconnected` and `409 completed_upload_retry_not_admitted`: answers to `POST /jobs/{id}/retry-completed-upload` when the sign-in changed during the retry, the account is disconnected, or the job cannot reuse its finished upload.
+  - `409 read_notification_boundary_unavailable`: marking a chat read when it has no saved message with a server ID to mark read through.
+  - `409 media_voice_length_missing` and `409 media_server_id_missing`: listing or downloading a voice note whose message lacks its length or server ID.
+  - `502 sticker_pack_list_rejected` and `502 sticker_pack_captions_rejected`: WeChat refused the sticker pack feed or a pack's captions.
+  - `404 sticker_pack_item_not_found`: an added-pack sticker's bytes asked for after the item left the official profile's pack.
+  - `409 profile_format_key_required`: finding an official profile when the daemon was started without a profile format key.
+
+  The SDK marks 4xx errors as not retryable, and `wx` exits with 9 instead of 3 for them. Codes that still mean an internal failure keep `500 operation_failed`.
+
+- [#981](https://github.com/thisnick/agent-wechat/pull/981) [`345db4a`](https://github.com/thisnick/agent-wechat/commit/345db4a230b7a11b079c6e316c2fa3b82a18ae6a) Thanks [@thisnick](https://github.com/thisnick)! - An idle signed-in account reads its local database less often (#979). Each pass of the account's worker no longer looks up the account in the registry once more before every sidecar read, the daemon keeps a copy of its registered accounts in memory and checks or looks up an account there instead of querying the registry, a sidecar connection already in use is not asked for its schema version again on every read, and one check of the saved login against the profile reads the login, the profile's location and the key file once each: an idle pass now runs 43 database statements instead of 217. Accounts added to or removed from `registry.sqlite` by hand while the daemon runs are not seen until it restarts; editing that file while the daemon runs is not supported.
+
+- [#981](https://github.com/thisnick/agent-wechat/pull/981) [`a0c81b2`](https://github.com/thisnick/agent-wechat/commit/a0c81b2365dca5dfe4d67d781d6a6f776f5b939f) Thanks [@thisnick](https://github.com/thisnick)! - Receiving messages writes to the local database less often (#979). A received text's event and the record that it was applied are now saved together, a batch's live or catch-up label is saved with the batch, and the mark that catch-up has finished is not saved again once set: one received text now takes 7 write transactions instead of 10, and 10 texts 25 instead of 37. Saving the batch label with the batch also means a batch whose label could not be saved after it was staged (for example when the daemon stopped in between) is no longer treated as catch-up when it is applied after a restart.
+
+- [#911](https://github.com/thisnick/agent-wechat/pull/911) [`e7c74cf`](https://github.com/thisnick/agent-wechat/commit/e7c74cff9868ab7d7f742c867e22a9aac4a11bb1) Thanks [@thisnick](https://github.com/thisnick)! - Fix combine-and-forward (`49/19`) record serialization when forwarding Channels posts or other CDATA-bearing messages, and migrate outgoing/profile XML builders to `quick-xml::Writer`.
+
+  - Encode `<recorditem>` in `wechat-protocol::forward::combine_record_xml` as XML-escaped PCDATA instead of CDATA, and re-serialize preserved child fragments (`<finderFeed>`, `<finderLive>`, `<emojiitem>`, `<appbranditem>`, `<weappinfo>`, `<musicShareItem>`) and nested `<recordinfo>` subtrees without inner CDATA sections so WeChat's server no longer re-indents split CDATA joins and truncates Channels cards or subsequent messages.
+  - Migrate hand-rolled XML builders across `wechat-protocol` (`forward`, `quote_send`, `media_send`, `contact_card`), `wechat-core` (`quote_send`, `mention_send`, `sticker_send`, `payments`, `forwards`, `big_xml`), and `wechat-profile` (`recalls`) to `quick-xml::Writer`.
+
+- [#918](https://github.com/thisnick/agent-wechat/pull/918) [`6299b35`](https://github.com/thisnick/agent-wechat/commit/6299b3506e4457f21e1f691be664410a461655ec) Thanks [@thisnick](https://github.com/thisnick)! - Say why a sync batch is still held (#915). `wx store recover-projection`, and the `projection` part of a `wx sync` result, now include `heldBatches`: the batches that run tried and left held, up to 20, each with its `batchId`, `stream` (`message` or `contact`), `blockedCommandCount`, `truncated`, and up to 50 `commands` with the same fields a `projection.blocked` event carries (`commandId`, `reason`, and `errorCode` when the error is an identifier-shaped code). Before, the reason was reported only once, in a `projection.blocked` event, and was lost once the event log trimmed it.
+
+  `wx store recover-projection` retries batches blocked earlier, so it lists those too; `wx sync` lists only batches it blocked itself. Only the first 20 held batches are listed; `pendingBatches` still counts them all. A `projection.blocked` event for the contact stream now includes `errorCode` too.
+
+- [#961](https://github.com/thisnick/agent-wechat/pull/961) [`05aa5b8`](https://github.com/thisnick/agent-wechat/commit/05aa5b8ca2e102f8704231fb656ae6ff72e4fad4) Thanks [@thisnick](https://github.com/thisnick)! - Let other work on an account go ahead while an image is uploading (#941). An image send used to keep the account locked for its whole CDN upload and while it read the upload back, so other sends and changes on the same account waited behind a slow upload. Image sends now release the account while the bytes move, as file and video sends already did.
+
+  After each of those transfers the daemon checks that the account's login is unchanged, as it does for files and videos. If the account's credentials changed during the upload or readback, the job stops before sending the message, with state `needs_review` and error `media_authorization_changed`, and keeps the uploaded copies' details for review. A logout during either transfer also stops the job before it sends, as before.
+
+- [#931](https://github.com/thisnick/agent-wechat/pull/931) [`92987aa`](https://github.com/thisnick/agent-wechat/commit/92987aa5a490a075d3c1a1aae5db3d5b79574eff) Thanks [@thisnick](https://github.com/thisnick)! - Send files over 25 MiB faster by no longer downloading the whole file again before the message is sent (#894). After a large upload the daemon used to download every byte back and compare its SHA-256, which on a slow download path added a third or more to the send. It now makes one request for the first 512 KiB, checks that the server reports the uploaded total size and MD5, and compares the decrypted bytes with the start of the source file. The official client sends the message without reading the upload back at all.
+
+  For these sends the job's `result.verifiedSha256` is now an empty list and `result.uploadReadbackScope` is `first_range`; `result.uploadReadbackVerified` is still `true`. Files of 25 MiB or less, images and videos are checked as before. The `wechat-protocol` crate gains `CdnClient::download_first_range_async`.
+
+- [#953](https://github.com/thisnick/agent-wechat/pull/953) [`6301a4f`](https://github.com/thisnick/agent-wechat/commit/6301a4f120fd5a8a5d67f56b8e9f9b939847be42) Thanks [@thisnick](https://github.com/thisnick)! - Check sticker and preparation IDs the same way on the Saved sticker, sticker download and sticker preparation routes. A malformed ID now gets `400` before any lookup, as `PATCH` and `DELETE /v1/accounts/{account}/custom-stickers/{id}` already did:
+
+  | Request                                                                                                            | Before                                                                                    | Now                      |
+  | ------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------- | ------------------------ |
+  | `GET /v1/accounts/{account}/custom-stickers/{id}` with an `id` that is not 32 hexadecimal characters               | `404 custom_sticker_not_found`                                                            | `400 invalid_sticker_id` |
+  | `POST /v1/accounts/{account}/sticker-downloads` with only a malformed `stickerId`                                  | `404 custom_sticker_not_found`                                                            | `400 invalid_sticker_id` |
+  | `GET /v1/accounts/{account}/sticker-preparations/{id}` with an `id` over 100 characters or with control characters | `404 not_found`                                                                           | `400 invalid_request`    |
+  | `POST /v1/accounts/{account}/custom-stickers` with such a `preparationId`                                          | `404 not_found`, or the admission error (for example `409 auth_required`) when signed out | `400 invalid_request`    |
+
+  Sticker IDs in uppercase hexadecimal now name the same sticker as their lowercase form on these routes too: `GET .../custom-stickers/{id}` and a Saved `sticker-downloads` request find the item instead of returning `404`, and an uppercase `afterId` in `PATCH .../custom-stickers/{id}` is matched like a lowercase one. Requests that use the IDs the daemon returns are unchanged. A retry that spans the upgrade, reuses its idempotency key and sends an uppercase `stickerId` in a pack `sticker-downloads` request or an uppercase `afterId` gets `409 idempotency_conflict`, because the ID is now lowercased before the request is recorded.
+
+- [#973](https://github.com/thisnick/agent-wechat/pull/973) [`ff52dee`](https://github.com/thisnick/agent-wechat/commit/ff52dee58a700c04c7c949a2a3a0628530476936) Thanks [@thisnick](https://github.com/thisnick)! - Two requests now report the right error (#971):
+
+  - A signed-out account gets `409 auth_required` from the sticker actions, as it does from other sends: sending a sticker, downloading a sticker pack, adding, moving or removing a custom sticker, adding or removing a sticker pack, and starting a sticker sync, which returned `500 operation_failed`. Downloading a custom sticker or a pack preview whose bytes aren't cached yet also returns `409 auth_required` instead of starting a download that failed later; cached bytes still complete without a sign-in.
+  - Marking a chat read (`POST /threads/{thread}/read-state`) for a chat the account doesn't have returns `404 not_found`, as `GET /threads/{id}` does. A chat that exists but has no saved message with a server ID still returns `409 read_notification_boundary_unavailable`.
+
 ## 3.10.0
 
 ### Minor Changes
