@@ -11,6 +11,18 @@ fn from_this_file(label: &Label) -> bool {
         .is_some_and(|caller| caller.file().ends_with("store_counts_tests.rs"))
 }
 
+/// True when `label` names a store call made in wechat-store's own source,
+/// whichever path separator the platform uses.
+fn from_store_source(label: &Label) -> bool {
+    label.caller.is_some_and(|caller| {
+        let path = std::path::Path::new(caller.file());
+        let parts: Vec<_> = path.components().map(|part| part.as_os_str()).collect();
+        parts
+            .windows(2)
+            .any(|pair| pair[0] == "wechat-store" && pair[1] == "src")
+    })
+}
+
 /// A file database in WAL mode, as the store keeps its own, counted as a
 /// control database.
 fn counted_database(directory: &tempfile::TempDir) -> (Arc<Counters>, Connection) {
@@ -167,9 +179,7 @@ fn a_store_reuses_its_control_connection_and_counts_read_snapshots() {
     assert_eq!(counted.write_transaction_count(), 2, "{described}");
     assert_eq!(counted.empty_write_count(), 0, "{described}");
     assert!(
-        counted.statements.keys().all(|label| label
-            .caller
-            .is_some_and(|c| c.file().contains("wechat-store/src/"))),
+        counted.statements.keys().all(from_store_source),
         "every statement is labelled with the store method that ran it: {described}"
     );
 
