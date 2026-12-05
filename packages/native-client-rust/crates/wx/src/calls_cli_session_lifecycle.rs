@@ -340,17 +340,21 @@ pub(super) async fn end_active_call(
         return;
     };
     call.video_capture.take();
-    if stop_hangup {
-        let _ = super::super::audio::terminate_owned(control, &call.call_id).await;
-    }
+    // `terminate_owned` succeeds once the call is ended or the service is no
+    // longer busy, which can come before the call's own `ended` state.
+    let terminated = stop_hangup
+        && super::super::audio::terminate_owned(control, &call.call_id)
+            .await
+            .is_ok();
     drop(call.media);
+    let call_state = control
+        .call
+        .as_ref()
+        .filter(|view| view.call_id == call.call_id)
+        .map(|view| view.state);
     let end = CallEnd {
-        ended: true,
-        state: control
-            .call
-            .as_ref()
-            .filter(|view| view.call_id == call.call_id)
-            .map(|view| view.state),
+        ended: terminated || call_state == Some(CallState::Ended) || !control.availability.busy,
+        state: call_state,
     };
     let end_waiters: Vec<EndWaiter> = call.end_waiters.drain(..).map(|w| (end, w)).collect();
     if let Some(rec) = call.inspector.take_recorder() {

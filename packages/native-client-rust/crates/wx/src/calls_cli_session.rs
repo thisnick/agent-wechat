@@ -180,10 +180,10 @@ pub(crate) enum SessionCommand {
     },
     /// Block until a matching call event or media threshold is observed, or fail on timeout.
     ///
-    /// Events the session buffered before the wait started count too,
-    /// including those of earlier calls in the session, unless --after or
-    /// --call-id rules them out. For a second call in one session, pass
-    /// --call-id.
+    /// Events buffered before the wait count too, including earlier calls'
+    /// events, unless --after or --call-id rules them out. For a second call,
+    /// pass --call-id, or --after with the last result's eventSeq when the ID
+    /// isn't known yet (as when waiting for the next incoming offer).
     Wait(Box<SessionWaitArgs>),
     /// Enable or disable readiness for incoming offers and conference invitations.
     Ready {

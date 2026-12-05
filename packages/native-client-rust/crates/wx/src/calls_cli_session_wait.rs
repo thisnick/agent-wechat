@@ -107,7 +107,10 @@ pub(crate) struct SessionWaitArgs {
     /// participant.updated, which carries the member's whole state rather than
     /// which control changed. With --control-value, a participant.updated event
     /// matches when this control has that value. Without it, only call.control
-    /// events match.
+    /// events match. Pass --participant to watch one member, since every
+    /// member's updates (this account's own included) match otherwise, and pass
+    /// --after, since a buffered update where the value was already set
+    /// matches at once.
     #[arg(long, value_parser = serde_value::<ControlKind>(CONTROL_KINDS))]
     pub(crate) control_kind: Option<ControlKind>,
     /// Match a control with this value: true means a muted microphone or a camera that is on.
