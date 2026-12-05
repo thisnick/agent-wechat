@@ -35,6 +35,7 @@ mod media;
 mod media_handle;
 pub use media_handle::MediaAccount;
 mod message_summary;
+mod message_summary_text;
 pub use message_summary::{
     CallMedia, CallOutcome, ChannelsLiveStatus, ContactCardKind, MessageSummary, RedPacketScene,
     RedPacketStatus, SplitBillInvolvement, TransferStatus,
