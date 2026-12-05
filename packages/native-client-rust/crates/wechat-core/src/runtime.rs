@@ -194,7 +194,8 @@ pub(crate) struct DownloadPermit {
     _global: tokio::sync::OwnedSemaphorePermit,
 }
 /// Options for signing an account in. Every field is optional.
-#[derive(Clone, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
+#[derive(Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LoginRequest {
     /// How to sign in. The default is `auto`.
@@ -213,7 +214,7 @@ pub struct LoginRequest {
     pub force_qr: bool,
     /// How long to wait for the sign-in to finish, from 10 to 900 seconds. The default is 300.
     #[serde(default = "deadline")]
-    #[ts(type = "number")]
+    #[cfg_attr(feature = "typescript", ts(type = "number"))]
     pub timeout_seconds: u64,
     /// Name this computer gives WeChat while signing in, up to 100 characters. The default is
     /// `agent-wechat`.
@@ -221,9 +222,8 @@ pub struct LoginRequest {
     pub computer_name: String,
 }
 /// How to sign in.
-#[derive(
-    Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, ts_rs::TS, schemars::JsonSchema,
-)]
+#[derive(Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "kebab-case")]
 pub enum LoginStrategy {
     /// Use the saved login if there is one, and fall back to a QR code if it is missing or
@@ -237,7 +237,8 @@ pub enum LoginStrategy {
     Qr,
 }
 /// How an expired QR code is replaced.
-#[derive(Clone, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
+#[derive(Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct QrRefresh {
     /// Whether an expired QR code that nobody scanned is replaced automatically. The default is
@@ -249,9 +250,8 @@ pub struct QrRefresh {
     pub max_refreshes: u8,
 }
 /// Whether an expired QR code is replaced automatically.
-#[derive(
-    Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, ts_rs::TS, schemars::JsonSchema,
-)]
+#[derive(Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum QrRefreshMode {
     /// Replace an expired, unscanned QR code with a new one, up to the refresh limit.

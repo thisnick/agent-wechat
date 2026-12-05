@@ -9,8 +9,12 @@ description = "Shared Calls Protocol v3 JSON contracts and WXCM v3 binary media 
 [lints]
 workspace = true
 
+[features]
+# Generate TypeScript declarations for shared contracts.
+typescript = ["dep:ts-rs"]
+
 [dependencies]
 serde.workspace = true
 schemars.workspace = true
-ts-rs = "10"
+ts-rs = { version = "10", optional = true }
 wechat-calls = { path = "../wechat-calls", default-features = false }

@@ -27,8 +27,8 @@ sha2.workspace = true
 subtle = "2"
 rand = "0.8"
 libc.workspace = true
-wechat-store = { path = "../wechat-store" }
-wechat-core = { path = "../wechat-core" }
+wechat-store = { path = "../wechat-store", features = ["typescript"] }
+wechat-core = { path = "../wechat-core", features = ["typescript"] }
 wechat-calls = { path = "../wechat-calls" }
 wechat-profile = { path = "../wechat-profile" }
 futures-util = "0.3"

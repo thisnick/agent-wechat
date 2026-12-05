@@ -7,11 +7,11 @@
 use crate::{ContactCardKind, MessageSummary};
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 use wechat_error::codes;
 
 /// Send a native WeChat contact card to a chat.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
 pub enum ContactCardSendRequest {

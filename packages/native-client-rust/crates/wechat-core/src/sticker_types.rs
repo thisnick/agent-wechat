@@ -1,6 +1,5 @@
 //! Account-scoped sticker preparation contracts.
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
 /// Largest source accepted for sticker preparation: a MOV/MP4 video, the same
 /// limit as a video attachment. Image and GIF sources are limited to
@@ -10,7 +9,8 @@ pub const MAX_STICKER_SOURCE_BYTES: usize = wechat_media::MAX_STICKER_VIDEO_SOUR
 pub const MAX_STICKER_IMAGE_SOURCE_BYTES: usize = wechat_media::MAX_STICKER_IMAGE_SOURCE_BYTES;
 
 /// Explicit preparation of owned image/GIF/video bytes; never saves or sends a sticker.
-#[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StickerPreparationRequest {
     /// ID returned by the existing upload endpoint.
@@ -32,7 +32,8 @@ pub struct StickerPreparationRequest {
     pub trim: Option<StickerPreparationTrim>,
 }
 /// Explicit segment retained when preparing an animation or video.
-#[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StickerPreparationTrim {
     /// Start of the retained segment in milliseconds.
@@ -42,7 +43,8 @@ pub struct StickerPreparationTrim {
 }
 
 /// Output of a successful local sticker preparation job.
-#[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct PreparedSticker {
     /// Preparation job ID; use it instead of resubmitting preparation.
@@ -60,7 +62,7 @@ pub struct PreparedSticker {
     /// Prepared output height in pixels.
     pub height: u32,
     /// Sum of retained GIF delays in milliseconds.
-    #[ts(type = "number")]
+    #[cfg_attr(feature = "typescript", ts(type = "number"))]
     pub duration_ms: u64,
     /// Applied transformations, empty when original GIF bytes were retained.
     pub transformations: Vec<String>,
@@ -68,12 +70,13 @@ pub struct PreparedSticker {
     #[serde(default)]
     pub warnings: Vec<String>,
     /// Local preparation expiry as Unix seconds; this is not a WeChat CDN expiry.
-    #[ts(type = "number")]
+    #[cfg_attr(feature = "typescript", ts(type = "number"))]
     pub expires_at: i64,
 }
 
 /// One saved custom sticker read from the official profile.
-#[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct CustomSticker {
     /// Official content identity.
@@ -84,7 +87,8 @@ pub struct CustomSticker {
     pub original: Option<crate::MediaAsset>,
 }
 /// Saved membership and order read from one profile snapshot.
-#[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct CustomStickerList {
     /// Items in picker order.
@@ -96,9 +100,10 @@ pub struct CustomStickerList {
 }
 
 /// Source to save into the account's one custom Saved collection.
-#[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-#[ts(tag = "kind", rename_all = "snake_case")]
+#[cfg_attr(feature = "typescript", ts(tag = "kind", rename_all = "snake_case"))]
 pub enum CustomStickerSource {
     /// Validated temporary output created by sticker preparation.
     Prepared {
@@ -117,21 +122,24 @@ pub enum CustomStickerSource {
     },
 }
 /// Save a prepared or received sticker; this does not send a chat message.
-#[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AddCustomStickerRequest {
     /// Owned source, validated before the asynchronous operation is admitted.
     pub source: CustomStickerSource,
 }
 /// Relative placement within Saved, avoiding stale numeric indexes.
-#[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CustomStickerPosition {
     /// Place immediately after this identity; null places the item first.
     pub after_id: Option<String>,
 }
 /// Move one Saved sticker using a collection revision precondition.
-#[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MoveCustomStickerRequest {
     /// Requested relative placement.
@@ -139,24 +147,26 @@ pub struct MoveCustomStickerRequest {
 }
 
 /// Explicit target for acquiring a Saved original, one pack item or one pack.
-#[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StickerDownloadRequest {
     /// Advertised pack icon, cover or thumbnail asset. Exclusive of pack/item IDs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
+    #[cfg_attr(feature = "typescript", ts(optional))]
     pub asset_id: Option<String>,
     /// Stable item identity. Required for Saved; optional for an entire pack.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
+    #[cfg_attr(feature = "typescript", ts(optional))]
     pub sticker_id: Option<String>,
     /// Product identity for one official pack. Omit for a Saved original.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
+    #[cfg_attr(feature = "typescript", ts(optional))]
     pub pack_id: Option<String>,
 }
 /// Request reconciliation of the account's custom Saved collection.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StickerSyncRequest {
     /// Collections to reconcile: `saved`, `added` or `all`.
@@ -164,7 +174,8 @@ pub struct StickerSyncRequest {
     pub scope: StickerSyncScope,
 }
 /// Collection selected for a reconciliation operation.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum StickerSyncScope {
     /// The account's custom Saved collection.
@@ -177,7 +188,8 @@ pub enum StickerSyncScope {
 }
 
 /// A derived composer collection; only Saved supports individual mutations.
-#[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct StickerCollection {
     /// Stable picker identity, `saved` or a pack-prefixed identity.
@@ -190,14 +202,16 @@ pub struct StickerCollection {
     pub pack_id: Option<String>,
 }
 /// All current account-added picker collections, independent of catalog coverage.
-#[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct StickerCollections {
     /// Saved followed by canonical added packs.
     pub items: Vec<StickerCollection>,
 }
 /// Public pack metadata with membership separate from verified media readiness.
-#[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct StickerPack {
     /// Official product identity.
@@ -221,7 +235,8 @@ pub struct StickerPack {
     pub cover: Option<crate::MediaAsset>,
 }
 /// A bounded public-feed page or the complete canonical account-added list.
-#[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct StickerPackList {
     /// Pack metadata in the view's order.
@@ -232,7 +247,8 @@ pub struct StickerPackList {
     pub coverage: String,
 }
 /// One item of an official pack. Captions are optional official metadata.
-#[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct StickerPackSticker {
     /// Original content identity.
@@ -251,7 +267,8 @@ pub struct StickerPackSticker {
     pub thumbnail: Option<crate::MediaAsset>,
 }
 /// Complete supplied pack items, with no acquisition started by the read.
-#[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct StickerPackStickers {
     /// Product identity.
@@ -261,9 +278,10 @@ pub struct StickerPackStickers {
 }
 
 /// Stable selection to send; it does not require downloading and re-uploading in a client.
-#[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-#[ts(tag = "kind", rename_all = "snake_case")]
+#[cfg_attr(feature = "typescript", ts(tag = "kind", rename_all = "snake_case"))]
 pub enum StickerSendSource {
     /// Existing member of the account's Saved collection.
     Saved {
@@ -288,14 +306,16 @@ pub enum StickerSendSource {
     },
 }
 /// Discriminator for a sticker request on the existing sends resource.
-#[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum StickerSendKind {
     /// Send one sticker using a stable Saved, pack or preparation reference.
     Sticker,
 }
 /// Send one prepared or existing sticker through an asynchronous idempotent job.
-#[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StickerSendRequest {
     /// Must be `sticker`.

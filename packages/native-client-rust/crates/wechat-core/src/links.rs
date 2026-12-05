@@ -1,13 +1,13 @@
 //! Received shared cards keep their text independent of optional thumbnail bytes.
 use crate::quotes::{child, leaf};
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 use wechat_error::codes;
 use wechat_protocol::media::{MediaDescriptor, MediaQuality};
 
 /// A share card to send: a link with a title, an optional description and an optional thumbnail
 /// address. Nothing is fetched from the linked page.
-#[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
 pub enum ShareSendRequest {
@@ -22,12 +22,12 @@ pub enum ShareSendRequest {
         url: String,
         /// Text shown under the title. Optional.
         #[serde(default)]
-        #[ts(optional)]
+        #[cfg_attr(feature = "typescript", ts(optional))]
         description: Option<String>,
         /// Address of a preview image for the card. It must be an http or https address without a
         /// port or fragment.
         #[serde(default, rename = "thumbnailUrl")]
-        #[ts(optional)]
+        #[cfg_attr(feature = "typescript", ts(optional))]
         thumbnail_url: Option<String>,
     },
 }
@@ -68,7 +68,8 @@ impl ShareSendRequest {
 }
 
 /// Details of a shared link, article, music or video card, or a Channels post.
-#[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct LinkCard {
     /// Card title. Null when there is none.
@@ -84,7 +85,7 @@ pub struct LinkCard {
     /// Length of a Channels video in seconds. Omitted for other cards and when the card does not
     /// say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
+    #[cfg_attr(feature = "typescript", ts(optional))]
     pub duration_seconds: Option<u32>,
 }
 impl LinkCard {

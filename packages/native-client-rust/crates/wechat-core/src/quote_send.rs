@@ -2,13 +2,13 @@
 use crate::{source_message_id, xml_writer::XmlWriter, Core};
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 use wechat_error::codes;
 use wechat_profile::{ListQuery, Message};
 
 /// Identifies the saved message that a text reply quotes. The daemon reads the original itself, so
 /// callers never supply its content.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct QuoteSendReference {
     /// ID of the saved message to quote, copied from `id` on the message.

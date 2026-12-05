@@ -1,7 +1,6 @@
 //! Typed contracts and errors for multi-select message downloads.
 use serde::{Deserialize, Serialize};
 use std::fmt;
-use ts_rs::TS;
 
 /// Maximum number of unique messages accepted in one download preview or bundle request.
 pub const MAX_DOWNLOAD_MESSAGES: usize = 100;
@@ -10,8 +9,9 @@ pub const MAX_DOWNLOAD_MESSAGE_ID_BYTES: usize = 8192;
 
 /// Requested quality policy for a multi-message download.
 #[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema,
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
 )]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum DownloadQuality {
     /// Prefer original files when offered, automatically falling back to the best available copy.
@@ -22,7 +22,8 @@ pub enum DownloadQuality {
 }
 
 /// Output packaging of a download bundle's `/content` stream.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum DownloadPackaging {
     /// One selected downloadable item saved directly with its real filename and media type.
@@ -32,7 +33,8 @@ pub enum DownloadPackaging {
 }
 
 /// Lifecycle state of an ephemeral download bundle.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum DownloadBundleState {
     /// Missing attachments are still being retrieved from WeChat.
@@ -46,7 +48,8 @@ pub enum DownloadBundleState {
 }
 
 /// Logical kind of one message included in a download bundle.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum DownloadItemKind {
     /// Text message, quote reply, link card, location, contact card, or structured notice rendered to text.
@@ -64,7 +67,8 @@ pub enum DownloadItemKind {
 }
 
 /// Variant selected for one message inside a download plan or bundle.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum DownloadVariant {
     /// Rendered UTF-8 text content.
@@ -82,7 +86,8 @@ pub enum DownloadVariant {
 }
 
 /// Lifecycle state of one message inside a download preview or bundle.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum DownloadItemState {
     /// Ready locally (already cached media or rendered text).
@@ -104,7 +109,8 @@ pub enum DownloadItemState {
 }
 
 /// Machine-readable reason explaining why a download item fell back from its requested variant.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum DownloadFallbackReason {
     /// The message did not offer an original copy.
@@ -133,7 +139,8 @@ impl DownloadFallbackReason {
 }
 
 /// Machine-readable reason explaining why a download item was skipped or failed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum DownloadItemReason {
     /// Media is expired on WeChat.
@@ -193,7 +200,8 @@ impl DownloadItemReason {
 }
 
 /// Machine-readable error code explaining why a download bundle ended in `failed`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum DownloadBundleReason {
     /// None of the selected messages had a downloadable copy.
@@ -203,22 +211,23 @@ pub enum DownloadBundleReason {
 }
 
 /// Request to preview or start downloading one or more stored messages.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MessageDownloadRequest {
     /// Ordered, unique opaque local message IDs to download (1..=100).
     pub message_ids: Vec<String>,
     /// Optional source chat ID guard. When provided, every referenced message must belong to this chat.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
+    #[cfg_attr(feature = "typescript", ts(optional))]
     pub source_thread_id: Option<String>,
     /// Preferred quality (`original` by default, with automatic fallback; or `standard`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
+    #[cfg_attr(feature = "typescript", ts(optional))]
     pub quality: Option<DownloadQuality>,
     /// When true, never start WeChat media transfers; use only rendered text and already-cached bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
+    #[cfg_attr(feature = "typescript", ts(optional))]
     pub cached_only: Option<bool>,
 }
 
@@ -235,7 +244,8 @@ impl MessageDownloadRequest {
 }
 
 /// Resolved plan or live progress for one selected message in a download.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct MessageDownloadItem {
     /// Opaque local message ID.
@@ -253,15 +263,15 @@ pub struct MessageDownloadItem {
     /// Current state of this item.
     pub state: DownloadItemState,
     /// Known or advertised size in bytes, or null when the sender omitted size metadata.
-    #[ts(type = "number | null")]
+    #[cfg_attr(feature = "typescript", ts(type = "number | null"))]
     pub estimated_bytes: Option<u64>,
     /// True when `estimatedBytes` is known; false when the size is unknown until retrieved.
     pub size_known: bool,
     /// Exact verified size in bytes once ready, or null until ready.
-    #[ts(type = "number | null")]
+    #[cfg_attr(feature = "typescript", ts(type = "number | null"))]
     pub actual_bytes: Option<u64>,
     /// Bytes transferred so far for this item.
-    #[ts(type = "number")]
+    #[cfg_attr(feature = "typescript", ts(type = "number"))]
     pub completed_bytes: u64,
     /// Media asset ID backing this item when it is a media attachment.
     pub asset_id: Option<String>,
@@ -272,7 +282,8 @@ pub struct MessageDownloadItem {
 }
 
 /// Aggregate item and size totals for a download preview or active bundle.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct MessageDownloadSummary {
     /// Total selected messages inspected.
@@ -286,10 +297,10 @@ pub struct MessageDownloadSummary {
     /// Number of items using a fallback variant instead of the requested variant.
     pub fallback_items: u32,
     /// Sum of bytes already cached locally (plus rendered text).
-    #[ts(type = "number")]
+    #[cfg_attr(feature = "typescript", ts(type = "number"))]
     pub cached_bytes: u64,
     /// Sum of known advertised bytes that must be retrieved from WeChat.
-    #[ts(type = "number")]
+    #[cfg_attr(feature = "typescript", ts(type = "number"))]
     pub fetch_bytes: u64,
     /// Number of included items whose size is unknown until retrieved.
     pub unknown_size_count: u32,
@@ -298,20 +309,22 @@ pub struct MessageDownloadSummary {
 }
 
 /// Precomputed difference between `standard` and `original` quality for the same selection.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct DownloadOriginalUpgrade {
     /// Number of selected items that offer a higher-quality original copy.
     pub upgradable_count: u32,
     /// Additional known bytes required by choosing `original` over `standard`.
-    #[ts(type = "number")]
+    #[cfg_attr(feature = "typescript", ts(type = "number"))]
     pub additional_bytes: u64,
     /// Number of upgradable originals whose advertised size is unknown.
     pub unknown_size_count: u32,
 }
 
 /// Side-effect-free preview of what a multi-message download will produce.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct MessageDownloadPreview {
     /// Suggested filename for the downloaded file or ZIP archive.
@@ -331,7 +344,8 @@ pub struct MessageDownloadPreview {
 }
 
 /// Ephemeral download bundle state and live transfer progress.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct MessageDownload {
     /// Opaque ephemeral download bundle ID.
@@ -347,15 +361,15 @@ pub struct MessageDownload {
     /// Suggested filename for saving the downloaded response.
     pub suggested_filename: String,
     /// Exact byte length of `/content` once `state` is `ready`, or null beforehand.
-    #[ts(type = "number | null")]
+    #[cfg_attr(feature = "typescript", ts(type = "number | null"))]
     pub content_bytes: Option<u64>,
     /// MIME type of `/content` once `state` is `ready`, or null beforehand.
     pub content_type: Option<String>,
     /// Aggregate bytes ready or transferred so far across all included items.
-    #[ts(type = "number")]
+    #[cfg_attr(feature = "typescript", ts(type = "number"))]
     pub completed_bytes: u64,
     /// Aggregate known total bytes across included items, or null if any included item size is unknown.
-    #[ts(type = "number | null")]
+    #[cfg_attr(feature = "typescript", ts(type = "number | null"))]
     pub total_bytes: Option<u64>,
     /// Aggregate item and byte summary.
     pub summary: MessageDownloadSummary,

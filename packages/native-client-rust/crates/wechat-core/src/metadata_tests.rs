@@ -133,17 +133,19 @@ fn bounded_catalog_retains_explicit_resume_and_incomplete_projection() {
 }
 #[test]
 fn metadata_action_contract_uses_tag_and_camel_case_fields() {
-    use ts_rs::TS;
     let action: MetadataAction =
         serde_json::from_value(json!({"kind":"contact_sync","maxPages":2})).unwrap();
     assert!(matches!(
         action,
         MetadataAction::ContactSync { max_pages: 2 }
     ));
-    let types = MetadataAction::decl();
-    assert!(types.contains("contact_sync"));
-    assert!(types.contains("maxPages"));
-    assert!(!types.contains("max_pages"));
+    #[cfg(feature = "typescript")]
+    {
+        let types = <MetadataAction as ts_rs::TS>::decl();
+        assert!(types.contains("contact_sync"));
+        assert!(types.contains("maxPages"));
+        assert!(!types.contains("max_pages"));
+    }
 }
 #[test]
 fn avatar_context_is_optional_and_legacy_actions_remain_readable() {

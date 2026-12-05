@@ -1,7 +1,6 @@
 //! Call control contracts. These types are local API messages, not remote wire schemas.
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
 /// Latest call WebSocket JSON protocol version spoken by this build.
 pub const CALL_PROTOCOL_VERSION: u32 = 4;
@@ -16,7 +15,8 @@ pub const DEFAULT_CALL_SYNC_SKEW_MS: u32 = 400;
 pub const MAX_CALL_SYNC_SKEW_MS: u32 = 1_000;
 
 /// Optional cross-stream pacing mode for outgoing call media.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, TS, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum CallMediaSyncMode {
     /// Align outgoing audio and video on the wire using a shared monotonic
@@ -35,9 +35,10 @@ pub const VIDEO_RECEIVE_TRACK_BASE: u32 = 65_538;
 
 /// The first message a client sends on the control socket. It announces which
 /// protocol versions the client supports.
-#[derive(Serialize, Deserialize, TS, JsonSchema)]
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(tag = "type", deny_unknown_fields)]
-#[ts(tag = "type")]
+#[cfg_attr(feature = "typescript", ts(tag = "type"))]
 pub enum CallClientHello {
     /// Announce the protocol versions this client supports. Send it within five
     /// seconds of opening the control socket, before any command.
@@ -52,7 +53,8 @@ pub enum CallClientHello {
 }
 
 /// Why the daemon refused the protocol versions a client announced.
-#[derive(Clone, Copy, Serialize, Deserialize, TS, JsonSchema)]
+#[derive(Clone, Copy, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum CallProtocolErrorCode {
     /// The list does not include a version the daemon speaks, or no list was
@@ -63,36 +65,37 @@ pub enum CallProtocolErrorCode {
 }
 
 /// Calling operations that are available. A missing flag means unavailable.
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, TS, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CallCapabilities {
     /// Starting a conference call in a group is available.
     #[serde(default, skip_serializing_if = "capability_unavailable")]
-    #[ts(optional, as = "Option<_>")]
+    #[cfg_attr(feature = "typescript", ts(optional, as = "Option<_>"))]
     pub conference_create: bool,
     /// Inviting more contacts into a connected conference call is available.
     #[serde(default, skip_serializing_if = "capability_unavailable")]
-    #[ts(optional, as = "Option<_>")]
+    #[cfg_attr(feature = "typescript", ts(optional, as = "Option<_>"))]
     pub conference_invite: bool,
     /// Joining a conference call from an invitation is available.
     #[serde(default, skip_serializing_if = "capability_unavailable")]
-    #[ts(optional, as = "Option<_>")]
+    #[cfg_attr(feature = "typescript", ts(optional, as = "Option<_>"))]
     pub conference_join: bool,
     /// Direct voice calls with one contact are available.
     #[serde(default, skip_serializing_if = "capability_unavailable")]
-    #[ts(optional, as = "Option<_>")]
+    #[cfg_attr(feature = "typescript", ts(optional, as = "Option<_>"))]
     pub direct_audio: bool,
     /// Direct video calls are available.
     #[serde(default, skip_serializing_if = "capability_unavailable")]
-    #[ts(optional, as = "Option<_>")]
+    #[cfg_attr(feature = "typescript", ts(optional, as = "Option<_>"))]
     pub direct_video: bool,
     /// Audio in conference calls is available.
     #[serde(default, skip_serializing_if = "capability_unavailable")]
-    #[ts(optional, as = "Option<_>")]
+    #[cfg_attr(feature = "typescript", ts(optional, as = "Option<_>"))]
     pub conference_audio: bool,
     /// Video in conference calls is available.
     #[serde(default, skip_serializing_if = "capability_unavailable")]
-    #[ts(optional, as = "Option<_>")]
+    #[cfg_attr(feature = "typescript", ts(optional, as = "Option<_>"))]
     pub conference_video: bool,
 }
 fn capability_unavailable(value: &bool) -> bool {
@@ -100,7 +103,8 @@ fn capability_unavailable(value: &bool) -> bool {
 }
 
 /// Video codec exchanged on a call media track.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, TS, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum CallVideoCodec {
     /// Annex-B H.265 / HEVC frames.
@@ -112,7 +116,8 @@ pub enum CallVideoCodec {
 }
 
 /// Whether a video track carries WeChat's active wire codec directly or is transcoded by the daemon.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, TS, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum CallVideoMode {
     /// Annex-B frames are passed straight through without re-encoding.
@@ -122,7 +127,8 @@ pub enum CallVideoMode {
 }
 
 /// Video codecs and bounds advertised by the daemon or a ready client.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, TS, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CallVideoCapabilities {
     /// Video codecs accepted from a sending client, in preference order.
@@ -133,20 +139,21 @@ pub struct CallVideoCapabilities {
     pub receive_codecs: Vec<CallVideoCodec>,
     /// Maximum frame width in pixels. Omitted when no cap is specified.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
+    #[cfg_attr(feature = "typescript", ts(optional))]
     pub max_width: Option<u16>,
     /// Maximum frame height in pixels. Omitted when no cap is specified.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
+    #[cfg_attr(feature = "typescript", ts(optional))]
     pub max_height: Option<u16>,
     /// Maximum frame rate in frames per second. Omitted when no cap is specified.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
+    #[cfg_attr(feature = "typescript", ts(optional))]
     pub max_fps: Option<u8>,
 }
 
 /// Negotiated format for one video track.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, TS, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CallVideoFormat {
     /// Codec carried on this track.
@@ -161,12 +168,13 @@ pub struct CallVideoFormat {
     pub max_fps: u8,
     /// Target bitrate in kbps when encoding or transcoding. Omitted for pass-through or JPEG.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
+    #[cfg_attr(feature = "typescript", ts(optional))]
     pub bitrate_kbps: Option<u32>,
 }
 
 /// Which calls WebSocket a single-use browser ticket authorizes.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, TS, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum CallTicketSocket {
     /// The call control WebSocket (`/v1/accounts/{a}/calls/socket`).
@@ -176,25 +184,27 @@ pub enum CallTicketSocket {
 }
 
 /// Request body for issuing a short-lived single-use browser WebSocket ticket.
-#[derive(Clone, Debug, Serialize, Deserialize, TS, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CallTicketRequest {
     /// Which calls WebSocket this ticket authorizes.
     pub socket: CallTicketSocket,
     /// Required when `socket` is `media`; omitted when `socket` is `control`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
+    #[cfg_attr(feature = "typescript", ts(optional))]
     pub call_id: Option<String>,
 }
 
 /// Response returned when issuing a single-use browser WebSocket ticket.
-#[derive(Clone, Debug, Serialize, Deserialize, TS, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct CallTicketResponse {
     /// Opaque single-use ticket to pass as `?ticket=` on the matching WebSocket URL. Do not log it.
     pub ticket: String,
     /// Unix timestamp in seconds when the ticket expires.
-    #[ts(type = "number")]
+    #[cfg_attr(feature = "typescript", ts(type = "number"))]
     pub expires_at: i64,
     /// Ticket lifetime in seconds from issuance.
     pub expires_in_seconds: u32,
@@ -202,13 +212,14 @@ pub struct CallTicketResponse {
     pub socket: CallTicketSocket,
     /// Bound call ID when `socket` is `media`. Omitted for `control`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
+    #[cfg_attr(feature = "typescript", ts(optional))]
     pub call_id: Option<String>,
 }
 
 /// The PCM format of call audio. The daemon currently supports only 16,000 Hz,
 /// mono, 20 ms frames.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, TS, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CallAudioFormat {
     /// Samples per second, per channel.
@@ -229,9 +240,10 @@ impl Default for CallAudioFormat {
 }
 
 /// Who to call.
-#[derive(Clone, Debug, Serialize, Deserialize, TS, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-#[ts(tag = "kind", rename_all = "snake_case")]
+#[cfg_attr(feature = "typescript", ts(tag = "kind", rename_all = "snake_case"))]
 pub enum CallTarget {
     /// A direct call with one contact.
     Direct {
@@ -250,7 +262,8 @@ pub enum CallTarget {
 }
 
 /// Whether a call is with one contact or with a group.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, TS, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum CallKind {
     /// A call with one contact.
@@ -260,7 +273,8 @@ pub enum CallKind {
 }
 /// Whether a call is voice or video, independent of the media currently
 /// negotiated. A video call can continue with audio only.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, TS, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum CallType {
     /// A voice call.
@@ -269,7 +283,8 @@ pub enum CallType {
     Video,
 }
 /// Whether this account placed the call or received it.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, TS, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum CallDirection {
     /// Another party called this account.
@@ -279,7 +294,8 @@ pub enum CallDirection {
 }
 /// Where a call is in its life. Stop sending audio at `ending`, and keep the
 /// control socket connected while the daemon finishes cleanup.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, TS, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum CallState {
     /// An incoming call is waiting to be answered or rejected.
@@ -301,7 +317,8 @@ pub enum CallState {
 }
 
 /// An incoming call that can be answered or rejected now.
-#[derive(Clone, Debug, Serialize, Deserialize, TS, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CallOffer {
     /// ID of the offered call.
@@ -317,7 +334,8 @@ pub struct CallOffer {
     pub caller_id: String,
 }
 /// How far along an incoming call is before it can be answered.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, TS, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum CallPendingPhase {
     /// Waiting for a client to advertise readiness.
@@ -327,7 +345,8 @@ pub enum CallPendingPhase {
 }
 /// An incoming call that cannot be answered yet, because it is waiting for a
 /// ready client or for the daemon to finish preparing it.
-#[derive(Clone, Debug, Serialize, Deserialize, TS, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CallPendingOffer {
     /// ID of the incoming call.
@@ -344,9 +363,10 @@ pub struct CallPendingOffer {
     pub phase: CallPendingPhase,
 }
 /// Which calls a readiness announcement covers.
-#[derive(Clone, Debug, Serialize, Deserialize, TS, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-#[ts(tag = "kind", rename_all = "snake_case")]
+#[cfg_attr(feature = "typescript", ts(tag = "kind", rename_all = "snake_case"))]
 pub enum CallReadyScope {
     /// Incoming and outgoing calls.
     All,
@@ -363,7 +383,8 @@ pub enum CallReadyScope {
     },
 }
 /// A call this account is in.
-#[derive(Clone, Debug, Serialize, Deserialize, TS, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CallView {
     /// ID of the call.
@@ -383,21 +404,22 @@ pub struct CallView {
     pub owned_by_this_client: bool,
     /// The group of a conference call. Omitted for a direct call.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
+    #[cfg_attr(feature = "typescript", ts(optional))]
     pub group_id: Option<String>,
     /// The latest conference roster. Omitted for a direct call.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[ts(optional, as = "Option<_>")]
+    #[cfg_attr(feature = "typescript", ts(optional, as = "Option<_>"))]
     pub participants: Vec<CallParticipant>,
     /// The latest controls reported by the other party of a direct call, also
     /// given to a newly connected observer. Omitted until one is reported.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[ts(optional, as = "Option<_>")]
+    #[cfg_attr(feature = "typescript", ts(optional, as = "Option<_>"))]
     pub controls: Vec<CallParticipantControl>,
 }
 
 /// One participant in a conference call.
-#[derive(Clone, Debug, Serialize, Deserialize, TS, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CallParticipant {
     /// ID of the participant within this call. It is not a contact ID; use it
@@ -409,22 +431,23 @@ pub struct CallParticipant {
     pub membership: CallMembership,
     /// Signaling progress, separate from membership. Omitted until reported.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
+    #[cfg_attr(feature = "typescript", ts(optional))]
     pub status: Option<CallParticipantStatus>,
     /// Whether the participant's microphone is on. Omitted until the server
     /// reports it; an omitted value is unknown, not false.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
+    #[cfg_attr(feature = "typescript", ts(optional))]
     pub microphone_enabled: Option<bool>,
     /// Whether the participant's camera is on. Omitted until the server
     /// reports it; an omitted value is unknown, not false.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
+    #[cfg_attr(feature = "typescript", ts(optional))]
     pub camera_enabled: Option<bool>,
 }
 
 /// Whether a participant is in a conference call.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, TS, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum CallMembership {
     /// In the room.
@@ -438,7 +461,8 @@ pub enum CallMembership {
 }
 
 /// Signaling progress of a participant, independent of membership.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, TS, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CallParticipantStatus {
     /// The status number the service reported. Keep it for codes `kind` does
@@ -469,7 +493,8 @@ impl CallParticipantStatus {
 
 /// What a participant status code means. Cancelled, busy, rejected and no
 /// response do not by themselves mean a participant left.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, TS, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum CallParticipantStatusKind {
     /// Code 0: no state reported.
@@ -495,7 +520,8 @@ pub enum CallParticipantStatusKind {
 }
 
 /// A conference call this account can join. It carries no room credentials.
-#[derive(Clone, Debug, Serialize, Deserialize, TS, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CallConferenceInvitation {
     /// Opaque ID for this account. Send it in `call.join`.
@@ -510,9 +536,10 @@ pub struct CallConferenceInvitation {
 
 /// A control a call participant can report. A microphone or camera update does
 /// not reset the call's audio format.
-#[derive(Clone, Debug, Serialize, Deserialize, TS, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-#[ts(tag = "kind", rename_all = "snake_case")]
+#[cfg_attr(feature = "typescript", ts(tag = "kind", rename_all = "snake_case"))]
 pub enum CallControl {
     /// The participant's microphone.
     Microphone {
@@ -526,7 +553,8 @@ pub enum CallControl {
     },
 }
 /// A control reported by one participant.
-#[derive(Clone, Debug, Serialize, Deserialize, TS, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CallParticipantControl {
     /// The participant the control belongs to. In a direct call this is the
@@ -536,7 +564,8 @@ pub struct CallParticipantControl {
     pub control: CallControl,
 }
 /// Whether this account is in a call.
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, TS, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CallsAvailability {
     /// True while this account has a call, including one whose outcome is
@@ -547,7 +576,8 @@ pub struct CallsAvailability {
 }
 /// The state of calling for one account, as returned by the HTTP snapshot
 /// route. The `hello` event carries the same fields.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, TS, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CallSnapshot {
     /// Conference calls this account can join.
@@ -568,15 +598,16 @@ pub struct CallSnapshot {
     pub audio_format: CallAudioFormat,
     /// Video codecs and bounds this daemon can exchange. Omitted when video is unavailable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
+    #[cfg_attr(feature = "typescript", ts(optional))]
     pub video_capabilities: Option<CallVideoCapabilities>,
 }
 
 /// A command a client sends on the control socket. Every command has a
 /// `requestId`; reuse it only to repeat an identical command.
-#[derive(Clone, Serialize, Deserialize, TS, JsonSchema)]
+#[derive(Clone, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(tag = "type", deny_unknown_fields)]
-#[ts(tag = "type")]
+#[cfg_attr(feature = "typescript", ts(tag = "type"))]
 pub enum CallCommand {
     /// Invite more contacts into a connected conference call you own. Results
     /// arrive as `call.invitation_result`.
@@ -609,11 +640,11 @@ pub enum CallCommand {
         /// Whether to join with your camera enabled. Omitted means false.
         #[serde(rename = "cameraEnabled")]
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(rename = "cameraEnabled", optional)]
+        #[cfg_attr(feature = "typescript", ts(rename = "cameraEnabled", optional))]
         camera_enabled: Option<bool>,
         /// Whether to join with your microphone muted. Omitted means false.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
+        #[cfg_attr(feature = "typescript", ts(optional))]
         muted: Option<bool>,
     },
     /// Advertise or withdraw readiness to handle call media. A new connection
@@ -631,11 +662,11 @@ pub enum CallCommand {
         /// Which calls readiness covers. Omitted means all. Ignored when
         /// withdrawing readiness.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
+        #[cfg_attr(feature = "typescript", ts(optional))]
         scope: Option<CallReadyScope>,
         /// Video codecs and bounds this client supports. Omitted for audio-only clients.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
+        #[cfg_attr(feature = "typescript", ts(optional))]
         video: Option<CallVideoCapabilities>,
     },
     /// Start an outgoing call. The socket becomes the call's owner.
@@ -652,11 +683,11 @@ pub enum CallCommand {
         /// Initial camera state for video calls. Defaults to true when `callType` is `video`, ignored for voice calls.
         #[serde(rename = "cameraEnabled")]
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(rename = "cameraEnabled", optional)]
+        #[cfg_attr(feature = "typescript", ts(rename = "cameraEnabled", optional))]
         camera_enabled: Option<bool>,
         /// Initial microphone mute state. Omitted means false.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
+        #[cfg_attr(feature = "typescript", ts(optional))]
         muted: Option<bool>,
     },
     /// Answer the incoming call. The first client to answer owns the call;
@@ -676,11 +707,11 @@ pub enum CallCommand {
         /// Initial camera state when answering a video call. Defaults to true for video calls, ignored for voice calls.
         #[serde(rename = "cameraEnabled")]
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(rename = "cameraEnabled", optional)]
+        #[cfg_attr(feature = "typescript", ts(rename = "cameraEnabled", optional))]
         camera_enabled: Option<bool>,
         /// Initial microphone mute state when answering. Omitted means false.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
+        #[cfg_attr(feature = "typescript", ts(optional))]
         muted: Option<bool>,
     },
     /// Reject the incoming call.
@@ -796,7 +827,7 @@ pub enum CallCommand {
         /// including those added later, and replaces what you set for single tracks.
         #[serde(rename = "trackId")]
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(rename = "trackId", optional)]
+        #[cfg_attr(feature = "typescript", ts(rename = "trackId", optional))]
         track_id: Option<u32>,
     },
 }
@@ -821,7 +852,8 @@ impl CallCommand {
 }
 
 /// How the daemon handled a command.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, TS, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum CallCommandStatus {
     /// The command started. This does not mean the call connected.
@@ -833,7 +865,8 @@ pub enum CallCommandStatus {
 }
 /// Why a command or socket failed. Lost replies do not authorize an automatic
 /// retry.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, TS, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum CallErrorCode {
     /// The message was malformed or a value was out of range.
@@ -865,7 +898,8 @@ pub enum CallErrorCode {
 }
 
 /// Whether a media track carries media you send or media you receive.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, TS, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum CallTrackDirection {
     /// Media from you to the call.
@@ -874,9 +908,10 @@ pub enum CallTrackDirection {
     Receive,
 }
 /// One audio or video stream: a track you send, or one source you receive.
-#[derive(Clone, Debug, Serialize, Deserialize, TS, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(tag = "media", rename_all = "snake_case", deny_unknown_fields)]
-#[ts(tag = "media", rename_all = "snake_case")]
+#[cfg_attr(feature = "typescript", ts(tag = "media", rename_all = "snake_case"))]
 pub enum CallTrack {
     /// One PCM audio stream.
     Audio {
@@ -894,7 +929,7 @@ pub enum CallTrack {
         /// is not tied to a participant.
         #[serde(rename = "participantId")]
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(rename = "participantId", optional)]
+        #[cfg_attr(feature = "typescript", ts(rename = "participantId", optional))]
         participant_id: Option<String>,
     },
     /// One video stream.
@@ -913,7 +948,7 @@ pub enum CallTrack {
         /// is not tied to a participant.
         #[serde(rename = "participantId")]
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(rename = "participantId", optional)]
+        #[cfg_attr(feature = "typescript", ts(rename = "participantId", optional))]
         participant_id: Option<String>,
         /// True when this video track is currently active.
         #[serde(default)]
@@ -969,7 +1004,8 @@ impl CallTrack {
 }
 
 /// What happened to one invitation. It is separate from room membership.
-#[derive(Clone, Debug, Serialize, Deserialize, TS, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum CallInvitationStatus {
     /// The service accepted the invitation.
@@ -984,7 +1020,8 @@ pub enum CallInvitationStatus {
 }
 
 /// The outcome of inviting one contact. It does not mean the contact joined.
-#[derive(Clone, Debug, Serialize, Deserialize, TS, JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CallInvitationResult {
     /// The contact this result is for.
@@ -993,7 +1030,7 @@ pub struct CallInvitationResult {
     pub status: CallInvitationStatus,
     /// The code the service returned. Omitted when unavailable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
+    #[cfg_attr(feature = "typescript", ts(optional))]
     pub service_code: Option<u32>,
     /// True when the service asked for a verification step. The event carries
     /// no verification link.
@@ -1003,9 +1040,10 @@ pub struct CallInvitationResult {
 /// An event the daemon sends. Successful owner results include a secret
 /// `ownerToken`, so do not log whole events.
 #[allow(clippy::large_enum_variant)]
-#[derive(Clone, Serialize, Deserialize, TS, JsonSchema)]
+#[derive(Clone, Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(tag = "type", deny_unknown_fields)]
-#[ts(tag = "type")]
+#[cfg_attr(feature = "typescript", ts(tag = "type"))]
 pub enum CallEvent {
     /// The outcome of each invited contact for a create or invite command, sent
     /// to the call's owner.
@@ -1072,7 +1110,7 @@ pub enum CallEvent {
         /// Video codecs and bounds this daemon can exchange. Omitted when video is unavailable.
         #[serde(rename = "videoCapabilities")]
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(rename = "videoCapabilities", optional)]
+        #[cfg_attr(feature = "typescript", ts(rename = "videoCapabilities", optional))]
         video_capabilities: Option<CallVideoCapabilities>,
     },
     /// The result of a command, matched to it by `requestId`. Acceptance starts
@@ -1233,9 +1271,10 @@ pub enum CallEvent {
 /// A JSON control message sent by the client on the media socket. Audio and
 /// video payloads travel as binary WebSocket messages with a 36-byte `WXCM` v3
 /// header.
-#[derive(Serialize, Deserialize, TS, JsonSchema)]
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(tag = "type", deny_unknown_fields)]
-#[ts(tag = "type")]
+#[cfg_attr(feature = "typescript", ts(tag = "type"))]
 pub enum CallMediaCommand {
     /// Attach the socket to a call you own. Send it first, within five seconds
     /// of connecting; the daemon answers `media.ready`.
@@ -1255,14 +1294,14 @@ pub enum CallMediaCommand {
         /// Omit for ordinary live microphone and camera calls.
         #[serde(rename = "mediaSync")]
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(rename = "mediaSync", optional)]
+        #[cfg_attr(feature = "typescript", ts(rename = "mediaSync", optional))]
         media_sync: Option<CallMediaSyncMode>,
         /// Maximum audio/video arrival skew in milliseconds absorbed in
         /// `shared_clock` mode (`0..=1000`, default `400`). Valid only when
         /// `mediaSync` is set on call protocol v4+.
         #[serde(rename = "maxSyncSkewMs")]
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(rename = "maxSyncSkewMs", optional)]
+        #[cfg_attr(feature = "typescript", ts(rename = "maxSyncSkewMs", optional))]
         max_sync_skew_ms: Option<u32>,
     },
     /// Start sending media on one of your send tracks for a generation. Send it
