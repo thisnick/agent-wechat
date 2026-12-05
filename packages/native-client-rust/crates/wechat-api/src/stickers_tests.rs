@@ -376,15 +376,27 @@ async fn sticker_admissions_report_a_signed_out_account_as_auth_required() {
     let mut expected = vec![];
     for (method, uri, body, revision) in sticker_admissions() {
         let key = Some("signed-out");
+        let preview = body
+            .clone()
+            .and_then(|body| {
+                serde_json::from_value::<wechat_core::StickerDownloadRequest>(body).ok()
+            })
+            .is_some_and(|request| request.asset_id.is_some());
         let (status, body) =
             send_matching(app.clone(), method, &uri, body, key, revision.as_deref()).await;
         let (status, code) = error(status, &body);
         actual.push(format!("{method} {uri}: {} {code}", status.as_u16()));
         // Before, the requests that take the media fence were 500
-        // operation_failed (media_authorization_changed). A Saved original
-        // download was 202 with a job that fails later, and an unknown preview
-        // asset was 404.
-        expected.push(format!("{method} {uri}: 409 auth_required"));
+        // operation_failed (media_authorization_changed), and a Saved original
+        // download that needs a transfer was 202 with a job that fails later.
+        // Downloads check the sign-in only when they need a transfer, so an
+        // unknown preview asset is still not found.
+        let want = if preview {
+            "404 not_found"
+        } else {
+            "409 auth_required"
+        };
+        expected.push(format!("{method} {uri}: {want}"));
     }
     assert_eq!(actual, expected);
     assert!(core.store.queued_media_jobs("one").unwrap().is_empty());

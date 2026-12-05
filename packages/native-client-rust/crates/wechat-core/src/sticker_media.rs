@@ -34,8 +34,6 @@ impl Core {
         if let Some(row) = self.store.find_media_job(account, &key, &hash)? {
             return Ok(public_job(account, &row));
         }
-        // As for the other sticker admissions; a signed-out account starts no job.
-        self.account_state(account)?;
         let asset = self.media_asset(account, id)?;
         ensure!(
             asset.kind == MediaKind::Image
@@ -51,6 +49,10 @@ impl Core {
             ),
             codes::INVALID_STICKER_DOWNLOAD
         );
+        // A transfer needs a signed-in account; cached bytes complete without one.
+        if asset.state != "available" {
+            self.account_state(account)?;
+        }
         let job = format!("job_{}", uuid::Uuid::new_v4());
         let (mut row, created) = self.store.create_media_job(
             account,
@@ -238,13 +240,16 @@ impl Core {
         if let Some(row) = self.store.find_media_job(account, &key, &hash)? {
             return Ok(public_job(account, &row));
         }
-        self.account_state(account)?;
         let item = self.custom_sticker(account, sticker)?;
         let asset = item.original.context(codes::STICKER_SOURCE_UNAVAILABLE)?;
         ensure!(
             asset.state != "unavailable" || asset.retryable,
             codes::STICKER_SOURCE_UNAVAILABLE
         );
+        // A transfer needs a signed-in account; cached bytes complete without one.
+        if asset.state != "available" {
+            self.account_state(account)?;
+        }
         let id = format!("job_{}", uuid::Uuid::new_v4());
         let (mut row, created) = self.store.create_media_job(
             account,
