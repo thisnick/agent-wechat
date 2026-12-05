@@ -473,6 +473,8 @@ impl Store {
         );
         self.control(id,|db|{db.execute("INSERT INTO runtime VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",params![key,value])?;Ok(())})
     }
+    /// Remove a runtime note. Counted under the caller's line (#960).
+    #[track_caller]
     pub fn clear_runtime(&self, id: &str, key: &str) -> Result<()> {
         self.control(id, |db| {
             db.execute("DELETE FROM runtime WHERE key=?1", [key])?;
@@ -839,6 +841,8 @@ impl Store {
             )? as usize)
         })
     }
+    /// Make blocked batches pending again. Counted under the caller's line.
+    #[track_caller]
     pub fn retry_blocked(&self, account: &str) -> Result<()> {
         self.control(account, |db| {
             db.execute(
