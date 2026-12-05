@@ -166,14 +166,13 @@ async fn receiving_twice_the_texts_costs_at_most_twice_the_statements() {
     let five = receive_texts(5);
     let ten = receive_texts(10);
     let (at_five, at_ten) = (five.statement_count(), ten.statement_count());
-    // At most twice plus a constant; the constant is zero because twice the
-    // smaller batch already counts its fixed per-batch work twice.
-    assert!(
-        at_ten <= 2 * at_five,
-        "5 texts ran {at_five} statements and 10 ran {at_ten}; 5: {}; 10: {}",
-        five.describe(),
-        ten.describe()
-    );
+    let described = format!("5: {}; 10: {}", five.describe(), ten.describe());
+    // The rule: at most twice plus a constant. The constant is zero because
+    // twice the smaller batch already counts its fixed per-batch work twice.
+    assert!(at_ten <= 2 * at_five, "{described}");
+    // Today's numbers, so a change shows in the diff: 148 statements per
+    // added text.
+    assert_eq!((at_five, at_ten), (1081, 1821), "{described}");
 }
 
 /// Marks the account's push connection healthy, so worker passes leave
@@ -222,6 +221,23 @@ fn describe_passes(passes: &[StoreCounts]) -> String {
     format!("statements per pass {counts:?}{detail}")
 }
 
+/// Every pass opens nothing and writes nothing, and all passes do the same
+/// work, the first included: the fixture leaves nothing for it to settle.
+#[track_caller]
+fn assert_passes_repeat_without_writes(passes: &[StoreCounts]) {
+    for (index, pass) in passes.iter().enumerate() {
+        let described = pass.describe();
+        assert!(pass.opens.is_empty(), "pass {index} opened: {described}");
+        let writes = pass.transactions.len();
+        assert_eq!(writes, 0, "pass {index} ran a transaction: {described}");
+    }
+    let described = describe_passes(passes);
+    assert!(
+        passes.windows(2).all(|pair| pair[0] == pair[1]),
+        "every pass does the same work: {described}"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_idle_hour_of_worker_passes_opens_and_writes_nothing() {
     let (_directory, core) = sync_fixture();
@@ -230,22 +246,67 @@ async fn an_idle_hour_of_worker_passes_opens_and_writes_nothing() {
     // A healthy push connection leaves heartbeats to it, so the loop
     // ticks every five seconds and none of the ticks is a heartbeat.
     assert_eq!(passes.len(), 720);
-    for (index, pass) in passes.iter().enumerate().skip(1) {
-        let described = pass.describe();
-        assert!(pass.opens.is_empty(), "pass {index} opened: {described}");
-        let writes = pass.write_transaction_count();
-        assert_eq!(writes, 0, "pass {index} wrote: {described}");
-    }
-    let described = describe_passes(&passes[1..]);
-    assert!(
-        passes[1..].windows(2).all(|pair| pair[0] == pair[1]),
-        "idle passes do the same work each time: {described}"
-    );
+    assert_passes_repeat_without_writes(&passes);
     // Finding (#960): an idle pass should run no statements at all, apart
     // from labelled heartbeats. Today each one reads the store 217 times,
     // mostly runtime notes, each read also checking the account in
     // registry.sqlite. Lower this number as those reads go away.
-    assert_eq!(passes[1].statement_count(), 217, "{described}");
+    let described = describe_passes(&passes[..2]);
+    assert_eq!(passes[0].statement_count(), 217, "{described}");
+}
+
+/// Answers every polling heartbeat with a 30-second interval and nothing
+/// to sync.
+struct PollingHeartbeat;
+
+impl crate::upstream::Upstream for PollingHeartbeat {
+    fn kind(&self) -> crate::upstream::UpstreamKind {
+        crate::upstream::UpstreamKind::Native
+    }
+
+    fn heartbeat(
+        &self,
+        _: &mut AccountState,
+        _: &[u8],
+    ) -> Result<wechat_protocol::wire::Heartbeat> {
+        Ok(wechat_protocol::wire::Heartbeat {
+            next_interval: 30,
+            selector: 0,
+        })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_idle_hour_without_push_writes_only_for_heartbeats() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open(&directory.path().join("data")).unwrap());
+    store.create_account("one").unwrap();
+    let core = Core::with_upstream(store.clone(), None, Arc::new(PollingHeartbeat)).unwrap();
+    core.test_managed_profile("one", &state()).unwrap();
+    store.put_runtime("one", "desired", b"connected").unwrap();
+    // Nothing to catch up, so a heartbeat is not followed by a sync.
+    store.put_runtime("one", "history-caught-up", b"1").unwrap();
+    let passes = worker_passes(&core, 3600).await;
+    // Without push the loop sends a polling heartbeat every 30 seconds, so
+    // every pass is a heartbeat and nothing runs between them.
+    assert_eq!(passes.len(), 120);
+    let described = describe_passes(&passes);
+    assert!(
+        passes.windows(2).all(|pair| pair[0] == pair[1]),
+        "every heartbeat does the same work: {described}"
+    );
+    let heartbeat = &passes[0];
+    let described = heartbeat.describe();
+    assert!(heartbeat.opens.is_empty(), "{described}");
+    // Saving the network authorization, finishing its publication and the
+    // validated generation; checking the saved login reads in a
+    // transaction it then drops.
+    assert_eq!(heartbeat.write_transaction_count(), 3, "{described}");
+    assert_eq!(heartbeat.empty_write_count(), 0, "{described}");
+    assert_eq!(heartbeat.rollbacks.values().sum::<u64>(), 1, "{described}");
+    // Finding (#960), as for push: 476 statements per heartbeat, mostly
+    // runtime reads.
+    assert_eq!(heartbeat.statement_count(), 476, "{described}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -258,32 +319,14 @@ async fn a_held_command_adds_no_store_work_to_later_worker_passes() {
     let command = add(48, "peer", "synthetic_self", location, 47, 105);
     let _ = held.commit_sync_batch("one", batch(1, vec![command]), "fixture", "fixture");
     assert_eq!(held.store.pending_sync_count("one").unwrap(), 1);
-    let (_idle_directory, idle) = sync_fixture();
-    connect_push(&idle);
-    let with_held = worker_passes(&held, 30).await;
-    let without = worker_passes(&idle, 30).await;
-    assert_eq!(with_held.len(), 6);
-    // After the first pass the held command is left alone: every pass does
-    // the same work, writes nothing, and runs no more statements than an
-    // idle pass of an account with nothing held. (Statements are not zero;
+    let passes = worker_passes(&held, 30).await;
+    assert_eq!(passes.len(), 6);
+    // The held command is left alone from the first pass on.
+    assert_passes_repeat_without_writes(&passes);
+    // 136 statements, below the 217 of an idle pass with nothing held,
+    // because a pending batch skips publishing the profile checkpoint. Any
+    // work on the held command would raise this number. (It is not zero;
     // see the idle test's finding.)
-    let described = describe_passes(&with_held[1..]);
-    assert!(
-        with_held[1..].windows(2).all(|pair| pair[0] == pair[1]),
-        "passes with the held command do the same work each time: {described}"
-    );
-    for (index, pass) in with_held.iter().enumerate().skip(1) {
-        let baseline = &without[index];
-        assert!(
-            pass.opens.is_empty() && pass.write_transaction_count() == 0,
-            "pass {index} with the held command opened or wrote: {}",
-            pass.describe()
-        );
-        assert!(
-            pass.statement_count() <= baseline.statement_count(),
-            "pass {index} with the held command: {}; without it: {}",
-            pass.describe(),
-            baseline.describe()
-        );
-    }
+    let described = describe_passes(&passes[..2]);
+    assert_eq!(passes[0].statement_count(), 136, "{described}");
 }
