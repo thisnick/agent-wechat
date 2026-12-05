@@ -240,8 +240,8 @@
     "longLines": 1
   },
   "packages/native-client-rust/crates/wechat-store/src/retention.rs": {
-    "lines": 3476,
-    "longLines": 2
+    "lines": 3077,
+    "longLines": 0
   },
   "packages/native-client-rust/crates/wx/src/calls_cli_interaction.rs": {
     "lines": 339,
