@@ -73,6 +73,7 @@ and reason. Retention reads lifetimes from that list.
   key of no kind, queued work that never drains, per-entity notes that keep
   growing, traffic notes that grow faster over time, leftover admission copies,
   requests while idle, or store work beyond the limits pinned in the script
-  (connections and writes while idle, statements per push poll, store work per
-  operation, empty write transactions), which it reads from `wx-dev hub`. Let CI run it on pull requests and nightly
+  (the background loops running, connections, writes and statements per loop
+  pass while idle, the hub's own connections and writes per operation, empty
+  write transactions), which it reads from `wx-dev hub`. Let CI run it on pull requests and nightly
   (`soak.yml`) instead of running it locally unless reproducing a soak failure.

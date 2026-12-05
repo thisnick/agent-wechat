@@ -14,14 +14,19 @@
 // polls and heartbeats, keeps `control.sqlite-shm` mapped without inode churn, and
 // avoids physical disk write churn.
 //
-// The hub's own work counts (#960, read from `wx-dev hub` at /wx-dev/counts) are
-// checked too, against the numbers in LIMITS below:
-// - while idle it opens no connection, runs no empty write transaction, writes
-//   only for heartbeats and runs a pinned number of statements per push poll;
-// - connections opened and write transactions per operation stay steady from
+// The hub's own work counts (#960, read from `wx-dev hub` at /wx-dev/counts and,
+// for the work of shutting down, printed by it on exit) are checked too, against
+// the numbers in LIMITS below:
+// - while idle it runs exactly one of each background loop, opens no
+//   connection, runs no empty write transaction, writes only for heartbeats,
+//   and runs no more statements than each loop's pinned cost per pass times
+//   the passes it counted;
+// - connections it opens for itself (not for read snapshots, which follow the
+//   soak's own reads) and write transactions per operation stay steady from
 //   one checkpoint to the next;
-// - over the whole run, no store function outside a known list runs an empty
-//   write transaction.
+// - shutting down runs no empty write transaction;
+// - over the whole run, empty write transactions come only from the known
+//   functions in LIMITS, within their caps.
 // Every failure names the store call and its count.
 //
 // SOAK_ROUNDS (default 6), SOAK_CHECKPOINT_EVERY (2), SOAK_IDLE_SECONDS (12) and
@@ -55,33 +60,46 @@ const nativeRoot = join(repository, "packages/native-client-rust");
 // measured numbers ("idle work: ..."); lower these as the hub does less.
 const LIMITS = {
   idle: {
-    // An idle push poll runs 10 statements, mostly the push loop reading the
-    // account's runtime notes. The event stream, the received-media check and
-    // the worker pass run on their own timers and add about 2 per poll at the
-    // 10 polls a second measured; the limit leaves room for a runner that
-    // polls half as often.
-    statementsPerPoll: 14,
+    // One account and the soak's one event stream.
+    running: { worker: 1, push: 1, receivedMedia: 1, eventStream: 1 },
+    // Statements per pass of each loop while idle, measured exactly: a push
+    // pass checks the session (10), an event stream pass reads new events (2),
+    // a received-media pass finds nothing to admit (6), a worker pass finds
+    // nothing to do (42) and a push heartbeat checks and saves the login (89).
+    perPass: { push: 10, eventStream: 2, receivedMedia: 6, worker: 42, pushHeartbeat: 89 },
+    // A connection counts a statement that finished early when its next one
+    // starts, so a few of one pass's statements can land across a window's
+    // edge. Allowed: one push pass; seen: 3.
+    edgeStatements: 10,
     // A push heartbeat saves the network authorization and finishes its
-    // publication, and runs about 110 statements.
+    // publication.
     heartbeatWrites: 2,
-    heartbeatStatements: 130,
   },
-  // Store functions that still run empty write transactions (#960 findings):
-  // recovery and clean-up statements that match nothing. Remove a function
-  // once it skips the write.
+  // Callers that still run empty write transactions: recovery and clean-up
+  // statements that match nothing (#960; follow-up #988). `function` is the
+  // store function, or for `clear_runtime` and `retry_blocked`, which count
+  // under their caller's line, the caller. `max` is allowed per hub start,
+  // per pin or received media operation, or per run, as measured. Lower or
+  // remove an entry once the write is skipped.
   knownEmptyWrites: [
-    "clear_runtime",
-    "recover_call_sessions",
-    "recover_media_jobs",
-    "recover_uncertain_sends",
-    "retention_step",
-    "retry_blocked",
-    "touch_media_asset",
+    { function: "recover_uncertain_sends", per: "starts", max: 1 },
+    { function: "recover_media_jobs", per: "starts", max: 1 },
+    { function: "recover_call_sessions", per: "starts", max: 1 },
+    { function: "retention_step", per: "starts", max: 1 },
+    // clear_runtime of profile-recovery-pending and history-caught-up.
+    { function: "recover_managed_profiles", per: "starts", max: 2 },
+    { function: "start_workers", per: "starts", max: 1 },
+    // retry_blocked with nothing blocked.
+    { function: "enable_profile_writes", per: "run", max: 1 },
+    // clear_runtime of a contact-pinning-unresolved note that isn't there.
+    { function: "project_group_receipts", per: "pins", max: 1 },
+    // A media listing touches an asset already touched within the day.
+    { function: "touch_media_asset", per: "media", max: 1 },
   ],
 };
 const processes = new Set();
 const checkpoints = [];
-const totals = { operations: 0, groupChanges: 0, races: 0, crashes: 0, restarts: 0 };
+const totals = { operations: 0, groupChanges: 0, races: 0, crashes: 0, restarts: 0, starts: 0, pins: 0, media: 0 };
 let remote;
 let hub;
 let hubToken;
@@ -90,11 +108,8 @@ let controlToken;
 let room;
 let random = mulberry32(seed);
 // The hub's work counts (#960): the whole run's, summed over hub processes,
-// the activity since the last checkpoint, and where the current stretch of
-// activity started in the running process.
-let runCounts = counted.empty();
-let activityCounts = counted.empty();
-let segmentStart;
+// and the activity since the last checkpoint.
+const ledger = new counted.Ledger();
 
 function setting(name, fallback) {
   const value = Number(process.env[name] ?? fallback);
@@ -134,8 +149,9 @@ async function start(command, args = []) {
   child.stderr.on("data", (chunk) => {
     diagnostics = (diagnostics + chunk).slice(-4000);
   });
+  let output = "";
+  const closed = new Promise((resolve) => child.stdout.once("end", resolve));
   const ready = await new Promise((resolve, reject) => {
-    let output = "";
     const timer = setTimeout(() => reject(new Error(`Startup timeout: ${command}`)), 60000);
     child.once("error", (error) => {
       clearTimeout(timer);
@@ -158,7 +174,12 @@ async function start(command, args = []) {
     });
   });
   assert.equal(ready.state, "ready");
-  return { child, ready };
+  // The lines printed after the first, once the process has closed stdout.
+  const rest = async () => {
+    await closed;
+    return output.split("\n").slice(1).filter(Boolean);
+  };
+  return { child, ready, rest };
 }
 async function control(input) {
   const response = await fetch(`http://${remote.ready.upstream}/control`, {
@@ -184,7 +205,8 @@ function active(counts) {
     .reduce((sum, [, n]) => sum + n, 0);
 }
 async function startHub() {
-  hub = await start("hub", ["--upstream", remote.ready.upstream]);
+  hub = await start("hub", ["--upstream", remote.ready.upstream, "--print-counts-on-exit"]);
+  totals.starts += 1;
   hubToken = (await readFile(hub.ready.tokenFile, "utf8")).trim();
   a = new NativeWeChatClient({ baseUrl: hub.ready.endpoint, token: hubToken });
 }
@@ -193,34 +215,36 @@ async function hubCounts() {
 }
 // Starts counting activity in the running hub.
 async function beginActivity() {
-  segmentStart = await hubCounts();
-}
-// Adds the activity since `beginActivity` to the checkpoint's.
-function endActivity(now) {
-  activityCounts = counted.add(activityCounts, counted.since(now, segmentStart));
-  segmentStart = now;
-}
-// Keeps a hub's counts before it stops; they start from zero in the next one.
-async function retireHub() {
-  const final = await hubCounts();
-  if (segmentStart) endActivity(final);
-  segmentStart = undefined;
-  runCounts = counted.add(runCounts, final);
+  ledger.begin(await hubCounts());
 }
 async function waitConnected() {
   await waitFor(`${account} push connected`, async () => (await a.account(account)).incomingTransport === "simulator_push", 60000);
 }
+// Stops the hub gracefully and checks the work of shutting down, from the
+// counts it prints once its store has closed.
 async function stopHub() {
-  await retireHub();
+  const before = await hubCounts();
+  ledger.end(before);
   const status = await a.status();
   await a.request("v1/daemon/shutdown", {
     method: "POST",
     body: JSON.stringify({ pid: status.pid, serverId: status.serverId, ownershipGeneration: status.ownershipGeneration }),
   });
   await waitFor("hub shutdown", () => hub.child.exitCode !== null || hub.child.signalCode !== null);
+  const lines = (await hub.rest()).filter((line) => line.startsWith("{"));
+  const stopped = lines.map((line) => JSON.parse(line)).find((line) => line.state === "stopped");
+  assert.ok(stopped, "counter report unavailable: the hub printed no counts when it stopped");
+  const final = counted.validate(stopped.counts);
+  const shutdown = counted.since(final, before);
+  const empty = counted.named(shutdown.store.emptyWrites, nativeRoot);
+  console.error(
+    `shutdown: ${counted.total(shutdown.store.statements)} statements, ${counted.total(counted.writes(shutdown))} write transactions, ${counted.total(shutdown.store.opens)} opens, empty writes ${counted.describe(empty)}`,
+  );
+  assert.deepEqual(empty, [], "empty write transactions while shutting down");
+  ledger.retire(final);
 }
 async function crashHub() {
-  await retireHub();
+  ledger.retire(await hubCounts());
   hub.child.kill("SIGKILL");
   await waitFor("hub killed", () => hub.child.exitCode !== null || hub.child.signalCode !== null);
   totals.crashes += 1;
@@ -289,9 +313,16 @@ async function round(index) {
     steps.push(async () =>
       settleSend(await a.sendText(account, peers[(index + i) % 2], `Soak reply ${seed}.${index}.${i}`, `soak-send-${seed}-${index}-${i}`)),
     );
-  if (fixed || random() < 0.5) steps.push(() => control({ op: "receive_media", account, peer: peers[index % 2], kind: "file" }));
   if (fixed || random() < 0.5)
-    steps.push(async () => finishOperation("pin", await a.setThreadPinned(account, peers[0], index % 2 === 0, `soak-pin-${seed}-${index}`)));
+    steps.push(() => {
+      totals.media += 1;
+      return control({ op: "receive_media", account, peer: peers[index % 2], kind: "file" });
+    });
+  if (fixed || random() < 0.5)
+    steps.push(async () => {
+      totals.pins += 1;
+      return finishOperation("pin", await a.setThreadPinned(account, peers[0], index % 2 === 0, `soak-pin-${seed}-${index}`));
+    });
   if (!fixed)
     for (let i = steps.length - 1; i > 0; i--) {
       const j = Math.floor(random() * (i + 1));
@@ -393,15 +424,11 @@ async function idle() {
     throw new Error(`hub kept sending requests for 120s after activity stopped: ${busy(start, await requests()).join(", ")}`, { cause: error });
   }
   // Activity has stopped; what it did counts toward this checkpoint.
-  endActivity(await hubCounts());
+  ledger.end(await hubCounts());
   const controlShm = join(data, "hub", "accounts", account, "agent", "control.sqlite-shm");
   const closeStream = await openIdleEventStream();
   try {
     const before = await requests();
-    // A heartbeat answered just before the window may still be saving when
-    // the window starts, so heartbeats are counted from a second earlier.
-    await new Promise((resolve) => setTimeout(resolve, 1000));
-    const pollsBefore = (await requests()).poll ?? 0;
     const countsBefore = await hubCounts();
     const initialShm = await statOrNull(controlShm);
     assert.ok(initialShm && initialShm.size >= 32768, `expected live WAL control.sqlite-shm while idle, got ${initialShm?.size ?? "missing"}`);
@@ -423,7 +450,7 @@ async function idle() {
     const after = await requests();
     const idleHeartbeats = (after.heartbeat ?? 0) - (before.heartbeat ?? 0);
     const work = counted.since(countsAfter, countsBefore);
-    checkIdleWork(work, (after.poll ?? 0) - pollsBefore, idleHeartbeats);
+    checkIdleWork(countsBefore, countsAfter);
     assert.equal(shmProblem, undefined, shmProblem);
     const idleWriteBytes = writeBytesBefore !== null && writeBytesAfter !== null ? Math.max(0, writeBytesAfter - writeBytesBefore) : null;
     // When no push heartbeat fired during the idle window (avoiding a 30s
@@ -448,35 +475,36 @@ function traffic(families) {
     .reduce((sum, f) => ({ rows: sum.rows + f.rows, bytes: sum.bytes + f.bytes }), { rows: 0, bytes: 0 });
 }
 // Prints the hub's work counts while idle and checks them against LIMITS.
-function checkIdleWork(work, polls, heartbeats) {
+function checkIdleWork(before, after) {
+  const work = counted.since(after, before);
   const statements = counted.total(work.store.statements);
-  const writes = counted.total(counted.writes(work));
-  const locks = counted.total(work.accountLocks);
+  const budget = counted.idleBudget(before, after, LIMITS.idle.perPass);
+  const passes = budget.parts.map((part) => `${part.passes} ${part.loop} × ${LIMITS.idle.perPass[part.loop]}`).join(" + ");
   console.error(
-    `idle work: ${statements} statements for ${polls} push polls (${(statements / Math.max(1, polls)).toFixed(1)} per poll, limit ${LIMITS.idle.statementsPerPoll}), ${writes} write transactions for ${heartbeats} heartbeats, ${counted.total(work.store.opens)} opens, ${locks} account lock acquisitions`,
+    `idle work: ${statements} statements, budget ${budget.statements} (${passes}), ${counted.total(counted.writes(work))} write transactions, ${counted.total(work.store.opens)} opens, ${counted.total(work.accountLocks)} account lock acquisitions; running ${counted.describe(after.loops.running)}`,
   );
   console.error(`  idle statements: ${counted.describe(counted.named(work.store.statements, nativeRoot), 6)}`);
-  const findings = counted.idleFindings(work, { polls, heartbeats }, LIMITS.idle, nativeRoot);
+  const findings = counted.idleFindings(before, after, LIMITS.idle, nativeRoot);
   assert.deepEqual(findings, [], `hub work while idle for ${idleSeconds}s`);
 }
-// Checks connections and write transactions per operation since the last
-// checkpoint against the first checkpoint's.
+// Checks connections the hub opened for itself and write transactions per
+// operation since the last checkpoint against the first checkpoint's.
 function checkCost(index, activity) {
   const operations = totals.operations - (index > 0 ? checkpoints[index - 1].operations : 0);
   const cost = counted.perOperation(activity, operations);
   activity.perOperation = cost;
+  const own = counted.ownOpens(activity);
   console.error(
-    `  activity: ${operations} operations, ${counted.total(activity.store.opens)} opens (${cost.opens.toFixed(2)} per operation), ${counted.total(counted.writes(activity))} write transactions (${cost.writes.toFixed(2)} per operation), ${counted.total(activity.store.statements)} statements`,
+    `  activity: ${operations} operations, ${counted.total(own)} opens of its own (${cost.opens.toFixed(2)} per operation) and ${counted.total(activity.store.snapshotOpens)} for read snapshots, ${counted.total(counted.writes(activity))} write transactions (${cost.writes.toFixed(2)} per operation), ${counted.total(activity.store.statements)} statements`,
   );
   if (index >= 1) {
     // Rounds after the first checkpoint vary their mix of operations, so the
-    // cost may wander; it must not grow over time.
+    // write cost may wander; it must not grow over time. The hub's own opens
+    // don't follow the mix.
     const first = checkpoints[0].activity.perOperation;
     const grew = [];
-    if (cost.opens > first.opens * 2 + 1)
-      grew.push(
-        `opens per operation ${first.opens.toFixed(2)} -> ${cost.opens.toFixed(2)}: ${counted.describe(counted.named(activity.store.opens, nativeRoot))}`,
-      );
+    if (cost.opens > first.opens * 2)
+      grew.push(`own opens per operation ${first.opens.toFixed(2)} -> ${cost.opens.toFixed(2)}: ${counted.describe(counted.named(own, nativeRoot))}`);
     if (cost.writes > first.writes * 2 + 2)
       grew.push(
         `write transactions per operation ${first.writes.toFixed(2)} -> ${cost.writes.toFixed(2)}: ${counted.describe(counted.named(counted.writes(activity), nativeRoot))}`,
@@ -486,8 +514,7 @@ function checkCost(index, activity) {
 }
 async function checkpoint(afterRound) {
   const idleMetrics = await idle();
-  const activity = activityCounts;
-  activityCounts = counted.empty();
+  const activity = ledger.takeActivity();
   await stopHub();
   totals.restarts += 1;
   const hubDir = join(data, "hub");
@@ -567,11 +594,14 @@ try {
     await round(index);
     if ((index + 1) % checkpointEvery === 0 || index === rounds - 1) await checkpoint(index);
   }
-  runCounts = counted.add(runCounts, await hubCounts());
-  const empty = counted.named(runCounts.store.emptyWrites, nativeRoot);
-  console.error(`empty write transactions over the run: ${counted.describe(empty)}`);
-  const unknownEmpty = counted.unknownEmptyWrites(runCounts, LIMITS.knownEmptyWrites, nativeRoot);
-  assert.deepEqual(counted.named(unknownEmpty, nativeRoot), [], "empty write transactions from store functions not in LIMITS.knownEmptyWrites");
+  await stopHub();
+  const empty = counted.named(ledger.run.store.emptyWrites, nativeRoot);
+  console.error(
+    `empty write transactions over the run (${totals.starts} hub starts, ${totals.pins} pins, ${totals.media} media): ${counted.describe(empty, 20)}`,
+  );
+  const units = { starts: totals.starts, pins: totals.pins, media: totals.media };
+  const emptyFindings = counted.emptyWriteFindings(ledger.run, LIMITS.knownEmptyWrites, units, nativeRoot);
+  assert.deepEqual(emptyFindings, [], "empty write transactions beyond LIMITS.knownEmptyWrites");
   const counts = await requests();
   // Each change fetches the roster once, plus once per injected failure, and a
   // restart can interrupt a refresh after its roster lookup.
@@ -581,7 +611,7 @@ try {
   );
   console.log(JSON.stringify({ ok: true, rounds, seed, totals, checkpoints: checkpoints.length }));
 } finally {
-  if (process.env.SOAK_REPORT) await writeFile(process.env.SOAK_REPORT, JSON.stringify({ rounds, seed, totals, checkpoints, runCounts }, null, 2));
+  if (process.env.SOAK_REPORT) await writeFile(process.env.SOAK_REPORT, JSON.stringify({ rounds, seed, totals, checkpoints, runCounts: ledger.run }, null, 2));
   if (remote && controlToken) {
     await fetch(`http://${remote.ready.upstream}/shutdown`, {
       method: "POST",
