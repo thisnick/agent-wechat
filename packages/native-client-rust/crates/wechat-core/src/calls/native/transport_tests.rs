@@ -1151,6 +1151,63 @@ async fn caller_ringing_relay_preconnect_completes_while_ringing_and_reuses_on_j
 }
 
 #[tokio::test]
+async fn manual_cancel_while_ringing_sends_the_hang_up_reason() {
+    use CallHostRoute::{AppAuth, Cancel, Invite};
+    // The ring timeout is far longer than the test, so only the owner's Cancel ends it.
+    let f = DialFixture::with_relay(2, false, None, None, Duration::from_secs(600));
+    let mut owner = f.service.connect("one", "dial-owner", true).await.unwrap();
+    let owner_id = owner.client_id.clone();
+    let ready = CallCommand::Ready {
+        request_id: "ready".into(),
+        ready: true,
+        format: CallAudioFormat::default(),
+        video: None,
+        scope: None,
+    };
+    f.service.command(&owner_id, ready).await.unwrap();
+    let dial = CallCommand::Dial {
+        request_id: "dial".into(),
+        target: CallTarget::Direct {
+            contact_id: PEER.into(),
+        },
+        call_type: CallType::Voice,
+        camera_enabled: None,
+        muted: None,
+    };
+    f.service.command(&owner_id, dial).await.unwrap();
+    let call = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match owner.events.recv().await {
+                Some(CallEvent::State { call }) if call.state == CallState::Ringing => break call,
+                Some(_) => {}
+                None => panic!("owner closed before ringing"),
+            }
+        }
+    })
+    .await
+    .expect("ringing deadline");
+    let cancel = CallCommand::Cancel {
+        request_id: "cancel".into(),
+        call_id: call.call_id.clone(),
+        expected_revision: call.revision,
+    };
+    f.service.command(&owner_id, cancel).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match owner.events.recv().await {
+                Some(CallEvent::State { call }) if call.state == CallState::Ended => break,
+                Some(_) => {}
+                None => panic!("owner closed before the call ended"),
+            }
+        }
+    })
+    .await
+    .expect("cancel deadline");
+    assert_eq!(*f.host.submitted.lock().unwrap(), [AppAuth, Invite, Cancel]);
+    assert_eq!(*f.host.cancel_reasons.lock().unwrap(), [1]);
+}
+
+#[tokio::test]
 async fn caller_ringing_relay_preconnect_aborts_cleanly_on_ringing_cancel() {
     use CallHostRoute::{AppAuth, Cancel, Invite};
     let (endpoint, _checkins, stop_relay, relay_handle) =
