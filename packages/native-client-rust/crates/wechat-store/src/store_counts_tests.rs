@@ -1,4 +1,6 @@
+use super::trace::{begins_immediately, first_word_is, rolls_back_to};
 use super::*;
+use rusqlite::Connection;
 
 fn kind(label: Label, kind: TransactionKind) -> TransactionLabel {
     TransactionLabel { label, kind }
