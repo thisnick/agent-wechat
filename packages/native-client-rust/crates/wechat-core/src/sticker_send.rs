@@ -47,6 +47,8 @@ impl Core {
         if let Some(row) = self.store.find_media_job(account, &key, &hash)? {
             return Ok(public_job(account, &row));
         }
+        // The sign-in check other sends run, before any work and the fence.
+        self.account_state(account)?;
         self.validate_sticker_send_membership(account, &request.source)?;
         let (source, original_url, product) = match &request.source {
             StickerSendSource::Saved { sticker_id } => {

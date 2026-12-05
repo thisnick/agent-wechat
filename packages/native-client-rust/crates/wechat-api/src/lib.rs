@@ -18,6 +18,8 @@ mod media;
 #[cfg(test)]
 mod schema_listing;
 mod stickers;
+#[cfg(test)]
+mod test_accounts;
 use anyhow::{bail, Context, Result};
 use axum::{
     extract::{DefaultBodyLimit, Extension, Path, Query, Request, State},
