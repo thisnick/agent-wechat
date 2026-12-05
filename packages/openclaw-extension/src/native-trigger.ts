@@ -8,7 +8,8 @@ export function nativeWasMentioned(message: NativeMessage): boolean {
 }
 /**
  * Application-message subtypes that never start a turn: upload notices precede
- * the file itself, and payment records are only shown, never answered.
+ * the file itself, payment records are only shown, never answered, and a pat
+ * (拍一拍) stays visible in history but is never a turn.
  */
 export const NON_TRIGGER_APP_SUBTYPES: ReadonlySet<number> = new Set([
   WECHAT_APP_SUBTYPE.FILE_UPLOAD_NOTICE,
@@ -17,6 +18,7 @@ export const NON_TRIGGER_APP_SUBTYPES: ReadonlySet<number> = new Set([
   WECHAT_APP_SUBTYPE.RED_PACKET,
   WECHAT_APP_SUBTYPE.RELATIVE_CARD,
   WECHAT_APP_SUBTYPE.TRANSFER_VARIANT,
+  WECHAT_APP_SUBTYPE.PAT,
 ]);
 /** A message of a kind that can start a turn. */
 export function nativeTriggerEligible(message: NativeMessage): boolean {

@@ -1,0 +1,25 @@
+.pat-line .pat-recall {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-ink);
+  font: inherit;
+  cursor: pointer;
+}
+.pat-line .pat-recall:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+.avatar-menu-anchor {
+  display: contents;
+}
+.avatar-menu-status {
+  position: fixed;
+  z-index: 40;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12px;
+}

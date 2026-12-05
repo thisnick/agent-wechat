@@ -140,6 +140,35 @@ The token needs `send` scope. Use `GET /messages/{id}/card-avatar` (with `media`
 </TabItem>
 </Tabs>
 
+## Pat someone
+
+Pat (拍一拍) a member of a chat, as WeChat's "Tickle" does. In the desktop app, right-click a member's avatar and choose **Pat**. The chat shows a centred line such as "I tickled Mei Chen", worded by WeChat in your account's language.
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx messages send CHAT_ID --pat USER_ID
+wx messages send CHAT_ID --pat USER_ID --pat-message MESSAGE_ID
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -H "Idempotency-Key: pat-001" \
+  -d '{"kind": "pat", "threadId": "CHAT_ID", "userId": "USER_ID"}' \
+  "$WX/accounts/$ACCOUNT/sends"
+```
+
+The token needs `send` scope.
+
+</TabItem>
+</Tabs>
+
+WeChat ties a pat to one of the member's messages, as if you clicked that message's avatar. Without `--pat-message` (`referenceMessageId`), their latest message in the chat is used; a member with no saved message there can't be patted. You can recall your own pat for two minutes, like any message.
+
 ## Forward messages
 
 Forward one or more saved messages to another chat either one by one (`separate`) or packaged into a single chat-history card (`combine`). You can also include an optional trailing comment (`--note` / `note`).

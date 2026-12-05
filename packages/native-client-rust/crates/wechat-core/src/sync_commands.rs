@@ -150,6 +150,12 @@ impl Core {
             self.store.put_runtime(account, receipt, b"1")?;
             return Ok(None);
         }
+        // A pat becomes a client-built 49/62 row; the sysmsg itself isn't stored.
+        if let Some(pat) = crate::pats::incoming_pat(&message, &state.own_username) {
+            self.retain_control_raw(account, command, receipt)?;
+            self.apply_incoming_pat(account, receipt, origin, &message, &pat)?;
+            return Ok(None);
+        }
         if self.apply_remote_read_controls(step, state, &message)? {
             return Ok(None);
         }

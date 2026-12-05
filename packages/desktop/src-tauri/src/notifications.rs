@@ -243,10 +243,6 @@ fn live(event: &Value) -> bool {
                     <= 120
             })
 }
-#[cfg(test)]
-fn preview(message: &Value) -> Option<String> {
-    preview_in(message, "en")
-}
 fn preview_in(message: &Value, language: &str) -> Option<String> {
     let label = |key| crate::i18n::text_in(language, key);
     if !message["recall"].is_null() || message["direction"] != "incoming" {
@@ -258,6 +254,8 @@ fn preview_in(message: &Value, language: &str) -> Option<String> {
         34 => label("previewVoiceMessage"),
         43 => label("previewVideo"),
         47 => label("previewSticker"),
+        // A pat is a system line, which the official client never notifies.
+        49 if message["summary"]["kind"] == "pat" => return None,
         49 if message["appMessageType"] == 57 || message["quote"].is_object() => message["body"]
             .as_str()
             .filter(|body| !body.trim().is_empty())

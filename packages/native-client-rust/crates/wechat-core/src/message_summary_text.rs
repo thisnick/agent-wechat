@@ -216,6 +216,19 @@ impl MessageSummary {
                 author_id: bound_opt_preview(author_id),
                 entries: Vec::new(),
             },
+            Self::Pat {
+                from_id,
+                patted_id,
+                targets_self,
+                template,
+                suffix,
+            } => Self::Pat {
+                from_id: from_id.clone(),
+                patted_id: patted_id.clone(),
+                targets_self: *targets_self,
+                template: bound_preview_text(template),
+                suffix: bound_opt_preview(suffix),
+            },
         }
     }
 
@@ -351,6 +364,7 @@ impl MessageSummary {
                 entries.iter().map(|entry| entry.text.as_str()),
                 extra.as_deref(),
             ),
+            Self::Pat { template, .. } => crate::pats::render(template, str::to_owned),
         }
     }
 
@@ -425,6 +439,7 @@ impl MessageSummary {
                 Some(text) if !text.trim().is_empty() => format!("[Group Note] {text}"),
                 _ => "Group Note".to_owned(),
             },
+            Self::Pat { template, .. } => crate::pats::render(template, str::to_owned),
         }
     }
 }

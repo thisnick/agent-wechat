@@ -150,10 +150,11 @@ pub(crate) fn app_message_with_context(
                 outgoing,
                 is_group,
             )
-        });
+        })
+        .or_else(|| crate::pats::summary(app, subtype, own));
     let text = match subtype {
         // A Group Note's text is its title, whether or not its note data parses.
-        1 | 57 | crate::group_notes::SUBTYPE => title.clone(),
+        1 | 57 | crate::group_notes::SUBTYPE | crate::pats::PAT_APP_SUBTYPE => title.clone(),
         19 => forwarded_summary(app),
         _ => summary.as_ref().map(|item| item.fallback_body()),
     };

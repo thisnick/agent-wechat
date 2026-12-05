@@ -1,5 +1,6 @@
 import { NativeApiError, type NativeMessage, type NativeOperation, type NativeWeChatClient } from "@agent-wechat/shared";
 import { t } from "./i18n.ts";
+import { patRecallClosed } from "./pats.ts";
 import { pause, readableError } from "./session.ts";
 
 export function canRecall(message: NativeMessage): boolean {
@@ -10,7 +11,8 @@ export function canRecall(message: NativeMessage): boolean {
     !message.recall &&
     !!message.serverId &&
     /^[1-9]\d{0,19}$/.test(message.serverId) &&
-    BigInt(message.serverId) <= 18446744073709551615n
+    BigInt(message.serverId) <= 18446744073709551615n &&
+    !patRecallClosed(message)
   );
 }
 type Receipt = { key: string; serverId: string; operationId?: string };

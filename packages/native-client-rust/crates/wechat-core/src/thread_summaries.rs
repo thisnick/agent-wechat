@@ -109,7 +109,10 @@ fn message_summary(message: &Value, sender_name: Option<&str>) -> Value {
             .as_str()
             .filter(|text| !text.is_empty())
             .unwrap_or("Message recalled")
-    } else if let Some(summary) = &structured {
+    } else if let Some(summary) = structured
+        .as_ref()
+        .filter(|summary| !matches!(summary, crate::MessageSummary::Pat { .. }))
+    {
         owned_text = Some(summary.fallback_thread_text());
         owned_text.as_deref().unwrap_or("Message")
     } else {
@@ -117,7 +120,10 @@ fn message_summary(message: &Value, sender_name: Option<&str>) -> Value {
             (1, _) | (49, Some(1 | 17 | 57 | 74 | 87)) => {
                 message["body"].as_str().unwrap_or("Message")
             }
-            (49, Some(app)) if app == i64::from(crate::group_notes::SUBTYPE) => {
+            (49, Some(app))
+                if app == i64::from(crate::group_notes::SUBTYPE)
+                    || app == i64::from(crate::pats::PAT_APP_SUBTYPE) =>
+            {
                 message["body"].as_str().unwrap_or("Message")
             }
             (3, _) => "Photo",

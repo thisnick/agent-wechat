@@ -882,6 +882,7 @@ pub fn typescript() -> String {
         NativeTextSendRequest::decl(),
         wechat_core::ShareSendRequest::decl(),
         wechat_core::ContactCardSendRequest::decl(),
+        wechat_core::PatSendRequest::decl(),
         wechat_core::MessageForwardMode::decl(),
         wechat_core::MessageForwardRequest::decl(),
         wechat_core::MessageForwardItemOutcome::decl(),

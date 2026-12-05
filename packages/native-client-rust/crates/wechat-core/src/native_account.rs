@@ -457,6 +457,17 @@ impl crate::upstream::Upstream for BoundUpstream {
                 .await
         })
     }
+    fn send_pat(
+        &self,
+        state: &mut AccountState,
+        chat: &str,
+        patted: &str,
+        client_id: &str,
+    ) -> Result<wechat_protocol::pat::SendPatResponse> {
+        mirror(&self.client, state, async |request| {
+            request.send_pat(chat, patted, client_id).await
+        })
+    }
     fn send_app_msg(
         &self,
         state: &mut AccountState,

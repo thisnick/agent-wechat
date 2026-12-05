@@ -37,6 +37,7 @@ pub use locations::{LocationCard, LocationCoordinateSystem};
 mod media;
 mod media_handle;
 pub use media_handle::MediaAccount;
+mod message_enrichment;
 mod message_summary;
 mod message_summary_text;
 pub use message_summary::{
@@ -49,6 +50,8 @@ pub mod media_types;
 #[cfg(test)]
 mod native_compat_tests;
 mod pagination;
+mod pats;
+pub use pats::PatSendRequest;
 mod payments;
 mod peer_classification;
 #[cfg(test)]

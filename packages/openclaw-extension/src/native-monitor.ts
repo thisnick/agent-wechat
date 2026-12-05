@@ -303,7 +303,7 @@ async function dispatchNativeMessageInput(params: NativeDispatchParams, revision
   }
   if (!custody || custody.state !== "received" || !state.isCurrent(params.message, revision)) return "needs_review";
   const message = withoutRecalledQuote(state, params.message);
-  // Upload notices precede a final attachment, and payment records are only shown; neither is a model turn.
+  // Upload notices precede a final attachment, and payment records and pats are only shown; none is a model turn.
   if (message.type === WECHAT_MESSAGE_TYPE.APP && NON_TRIGGER_APP_SUBTYPES.has(message.appMessageType ?? 0)) {
     state.finish(message.id, revision);
     return "ignored";

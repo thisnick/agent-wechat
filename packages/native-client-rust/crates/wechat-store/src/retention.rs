@@ -532,7 +532,7 @@ fn retire_receipts(tx: &Transaction, now: i64, budget: &mut i64) -> Result<usize
         retire(tx, SEND_KEY, &key, now)?;
         retire(tx, SEND_ID, &id, now)?;
         tx.execute(
-            "DELETE FROM runtime WHERE key IN ('send-projected:'||?1,'send-projection:'||?1)",
+            "DELETE FROM runtime WHERE key IN ('send-projected:'||?1,'send-projection:'||?1,'send-projection:'||?1||':message-started','pat-send-reply:'||?1)",
             [&id],
         )?;
         tx.execute("DELETE FROM outbox WHERE id=?1", [&id])?;

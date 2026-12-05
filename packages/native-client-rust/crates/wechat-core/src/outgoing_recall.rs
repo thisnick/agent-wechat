@@ -196,6 +196,8 @@ impl Core {
             ("failed", "not_self", "not_attempted")
         } else if pending || target.message_type <= 0 || target.message_type >= 10000 {
             ("failed", "unavailable", "not_attempted")
+        } else if crate::pats::recall_window_closed(&target, chrono::Utc::now().timestamp()) {
+            ("failed", "not_eligible", "not_attempted")
         } else {
             ("queued", "pending", "not_attempted")
         };

@@ -27,6 +27,7 @@ WeChat client's Simplified Chinese so the app reads like WeChat.
 | group announcement | 群公告 | |
 | Group Note | 接龙 | A list members add entries to. "Join" (add your entry) is 参与接龙 |
 | Channels contact card | 视频号名片 | A shared Channels account |
+| pat, Pat (a member) | 拍一拍 | WeChat's English client says "Tickle". "X patted Y": X 拍了拍 Y |
 | my alias in this group | 我在本群的昵称 | |
 | sign in, sign out | 登录, 退出登录 | |
 | QR code | 二维码 | |

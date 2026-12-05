@@ -3,6 +3,9 @@
 
 use super::run_startup::Session;
 use super::*;
+
+#[path = "pat_send_cli.rs"]
+mod pat_send_cli;
 use reqwest::Method;
 
 #[path = "group_note_cli.rs"]
@@ -403,6 +406,8 @@ async fn send(
         video_quality,
         image_quality,
         voice,
+        pat,
+        pat_message,
         detach,
         wait,
         idempotency_key,
@@ -418,6 +423,14 @@ async fn send(
         };
         let wait = if detach { 0 } else { wait };
         return group_note_cli::send(r, settings, request, idempotency_key, wait).await;
+    }
+    if let Some(user_id) = pat {
+        let request = wechat_core::PatSendRequest::Pat {
+            thread_id: thread,
+            user_id,
+            reference_message_id: pat_message,
+        };
+        return pat_send_cli::send(r, settings, request, idempotency_key, detach, wait).await;
     }
     client_actions::send_with_replay_status(
         r,

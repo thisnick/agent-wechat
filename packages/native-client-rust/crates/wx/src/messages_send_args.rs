@@ -66,6 +66,12 @@ pub(crate) struct MessageSendArgs {
     /// Send this audio file as a voice message.
     #[arg(long, group = "payload")]
     pub(crate) voice: Option<PathBuf>,
+    /// Pat this member of the chat.
+    #[arg(long, group = "payload", value_name = "USER_ID")]
+    pub(crate) pat: Option<String>,
+    /// Message whose sender you pat; defaults to their latest message.
+    #[arg(long, requires = "pat", value_name = "MESSAGE_ID")]
+    pub(crate) pat_message: Option<String>,
     /// Reuse this key when retrying so the daemon applies the request only once.
     #[arg(long)]
     pub(crate) idempotency_key: Option<String>,

@@ -443,6 +443,26 @@ impl Upstream for SimulatorUpstream {
             returned_client_id_matches: true,
         })
     }
+    fn send_pat(
+        &self,
+        state: &mut AccountState,
+        chat: &str,
+        patted: &str,
+        client_id: &str,
+    ) -> Result<wechat_protocol::pat::SendPatResponse> {
+        let reply: PatReply = self.rpc(&Request::SendPat {
+            session: self.session(state)?,
+            chat: chat.into(),
+            patted: patted.into(),
+            client_id: client_id.into(),
+        })?;
+        Ok(wechat_protocol::pat::SendPatResponse {
+            service_code: if reply.accepted { 0 } else { -1 },
+            accepted: reply.accepted,
+            sysmsg: reply.sysmsg,
+            server_message_id: reply.server_id,
+        })
+    }
     fn send_location(
         &self,
         state: &mut AccountState,

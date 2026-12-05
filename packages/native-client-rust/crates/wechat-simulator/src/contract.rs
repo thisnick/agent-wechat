@@ -88,6 +88,14 @@ pub enum Request {
         subtype: u32,
         content: String,
     },
+    /// Pat a member of a chat. The reply carries the filled-in pat system
+    /// message; like the real service, nothing is echoed to the sender.
+    SendPat {
+        session: Session,
+        chat: String,
+        patted: String,
+        client_id: String,
+    },
     Poll {
         session: Session,
         after: u64,
@@ -142,6 +150,7 @@ impl Request {
             Self::SendContactCard { .. } => "send_contact_card",
             Self::SendLocation { .. } => "send_location",
             Self::SendAppMsg { .. } => "send_app_msg",
+            Self::SendPat { .. } => "send_pat",
             Self::Poll { .. } => "poll",
             Self::Media { .. } => "media",
             Self::Read { .. } => "read",
@@ -200,6 +209,15 @@ pub struct Authorization {
 pub struct SendReply {
     pub accepted: bool,
     pub server_id: Option<String>,
+}
+
+/// Reply to [`Request::SendPat`].
+#[derive(Serialize, Deserialize)]
+pub struct PatReply {
+    pub accepted: bool,
+    pub server_id: Option<String>,
+    /// The `<sysmsg type="pat">` the service fills in for the sender.
+    pub sysmsg: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -355,6 +373,19 @@ pub enum Control {
         /// The contact sending into a group conversation, as for `Inbound`.
         #[serde(default)]
         sender: Option<String>,
+    },
+    /// Someone pats a member of a chat. It arrives as the type-10002 pat
+    /// system message the service sends, with a group's `sender:` prefix.
+    Pat {
+        account: String,
+        peer: String,
+        /// Who pats: the contact in a direct chat (the default); required in a
+        /// joined group.
+        #[serde(default)]
+        sender: Option<String>,
+        /// Who is patted. Defaults to the account.
+        #[serde(default)]
+        patted: Option<String>,
     },
 }
 fn yes() -> bool {

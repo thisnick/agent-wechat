@@ -1432,5 +1432,13 @@
     "load": "Load",
     "retry": "Retry",
     "sizeUnknown": "Size unknown"
+  },
+  "pats": {
+    "avatarActions": "Actions for {{name}}",
+    "couldNotPat": "Couldn’t pat: {{error}}",
+    "patLine": "Pat",
+    "patName": "Pat {{name}}",
+    "patYourself": "Pat yourself",
+    "viewContactDetails": "View contact details"
   }
 }

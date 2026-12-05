@@ -733,6 +733,18 @@ pub(super) async fn send(
             ),
         ));
     }
+    if input.get("kind").is_some_and(|v| v == "pat") {
+        let request: wechat_core::PatSendRequest = serde_json::from_value(input)
+            .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "invalid_request"))?;
+        request
+            .validate()
+            .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "invalid_pat_request"))?;
+        let intent = app.core.send_pat(&a, key, request).await?;
+        return Ok((
+            StatusCode::ACCEPTED,
+            Json(serde_json::to_value(intent).map_err(anyhow::Error::from)?),
+        ));
+    }
     if input.get("kind").is_some_and(|v| v == "sticker") {
         let request: wechat_core::StickerSendRequest = serde_json::from_value(input)
             .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "invalid_request"))?;
