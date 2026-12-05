@@ -119,7 +119,8 @@ export function threadPreview(thread: NativeThread): string {
     : message.text.replace(/\s+/g, " ").trim();
   const translated = !hasSummary && Object.hasOwn(PREVIEW_LABELS, normalized) ? PREVIEW_LABELS[normalized]() : normalized;
   const text = emojiText(translated);
-  if (message.type === 10000 || message.type === 10002) return text;
+  // A system notice or a pat (拍一拍) line is its sentence alone, with no sender name.
+  if (message.type === 10000 || message.type === 10002 || message.summary?.kind === "pat") return text;
   if (message.direction === "outgoing") return t("threadPreview.ownMessage", { text });
   if (thread.kind === "group" || thread.id.endsWith("@chatroom"))
     return t("threadPreview.memberMessage", {
