@@ -28,6 +28,19 @@ export const WECHAT_APP_SUBTYPE = {
   CHAT_HISTORY: 19,
   CHANNELS_VIDEO: 51,
   QUOTE_REPLY: 57,
+  /** The notice a sender's client posts while it uploads a file. */
+  FILE_UPLOAD_NOTICE: 74,
+  /** The other file form. No sample of it has been seen on the desktop platforms. */
+  FILE_VARIANT: 130,
+  /** The other upload-notice form. No sample of it has been seen on the desktop platforms. */
+  FILE_UPLOAD_NOTICE_VARIANT: 131,
+  TRANSFER: 2000,
+  /** A red packet or a group split bill. */
+  RED_PACKET: 2001,
+  /** A Relative Card (亲属卡) record, which the desktop client doesn't open. */
+  RELATIVE_CARD: 2002,
+  /** Another transfer record form, which the desktop client doesn't open. */
+  TRANSFER_VARIANT: 2011,
 } as const;
 
 /** Whether a WeChat message type code represents a system notice (`>= 10000`). */
