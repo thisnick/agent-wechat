@@ -1,12 +1,5 @@
 import { createHash } from "node:crypto";
-import {
-  isNativeTombstone,
-  NativeApiError,
-  WECHAT_MESSAGE_TYPE,
-  type NativeEvent,
-  type NativeMessage,
-  type NativeWeChatClient,
-} from "@agent-wechat/shared";
+import { isNativeTombstone, NativeApiError, WECHAT_MESSAGE_TYPE, type NativeEvent, type NativeMessage, type NativeWeChatClient } from "@agent-wechat/shared";
 import { createChannelMessageReplyPipeline } from "openclaw/plugin-sdk/channel-outbound";
 import { resolveStableChannelMessageIngress } from "openclaw/plugin-sdk/channel-ingress-runtime";
 import { toInboundMediaFacts } from "openclaw/plugin-sdk/channel-inbound";

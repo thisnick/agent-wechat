@@ -1,8 +1,8 @@
 use super::{
     candidates::{build_candidate_chain, select_viable_candidates, should_use_wxgf_preview},
     plan::{
-        classify_message_kind, MSG_TYPE_APP, MSG_TYPE_IMAGE, MSG_TYPE_STICKER, MSG_TYPE_TEXT, MSG_TYPE_VIDEO,
-        MSG_TYPE_VOICE,
+        classify_message_kind, MSG_TYPE_APP, MSG_TYPE_IMAGE, MSG_TYPE_STICKER, MSG_TYPE_TEXT,
+        MSG_TYPE_VIDEO, MSG_TYPE_VOICE,
     },
     render::sanitize_filename,
     types::*,

@@ -1,5 +1,4 @@
 //! Download validation, message classification, and preview construction.
-use crate::app_subtypes;
 use super::{
     candidates::{
         asset_byte_estimate, build_candidate_chain, compute_original_upgrade,
@@ -10,6 +9,7 @@ use super::{
     },
     types::*,
 };
+use crate::app_subtypes;
 use crate::{Core, LinkCard, LocationCard, MessageSummary};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
