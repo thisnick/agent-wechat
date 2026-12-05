@@ -1,0 +1,160 @@
+//! The hub's work counts (#960), served by `wx-dev hub` so the soak test and
+//! developers can read them from a running hub: the store's connections,
+//! transactions and statements by label, and account lock acquisitions by
+//! caller. Only the development executable serves this route; the daemon's
+//! HTTP API (`wechat-api`) has no such route. The counts live in memory, and
+//! reading them writes nothing.
+use axum::{
+    extract::{Request, State},
+    http::StatusCode,
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::get,
+    Json, Router,
+};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{collections::BTreeMap, fmt::Display, sync::Arc};
+use subtle::ConstantTimeEq;
+use wechat_core::Core;
+use wechat_store::{StoreCounts, TransactionLabel};
+
+/// Where `wx-dev hub` serves the counts, outside the API's `/v1` paths.
+pub const COUNTS_PATH: &str = "/wx-dev/counts";
+
+/// How many times something happened under one label.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Count {
+    /// The database and the store call that caused it, such as
+    /// `control.sqlite from crates/wechat-store/src/lib.rs:290:9`, or for
+    /// a lock the source location that took it.
+    pub label: String,
+    pub count: u64,
+}
+
+/// Transactions of one kind that began under one label.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TransactionCount {
+    /// The label of the statement that began them.
+    pub label: String,
+    /// `deferred read`, `deferred write`, `immediate` or `autocommit write`,
+    /// for reading.
+    pub kind: String,
+    /// Whether they took SQLite's write lock.
+    pub writes: bool,
+    pub count: u64,
+}
+
+/// [`StoreCounts`] by label; see its fields for what each one counts.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoreReport {
+    pub opens: Vec<Count>,
+    pub closes: Vec<Count>,
+    pub statements: Vec<Count>,
+    pub transactions: Vec<TransactionCount>,
+    pub rows_changed: Vec<Count>,
+    pub empty_writes: Vec<Count>,
+    pub rollbacks: Vec<Count>,
+    pub abandoned: Vec<Count>,
+}
+
+/// Everything the hub has counted since it started.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CountsReport {
+    pub store: StoreReport,
+    /// Account writer lock acquisitions, by the source location that took
+    /// the lock.
+    pub account_locks: Vec<Count>,
+}
+
+fn counts<L: Display>(counts: &BTreeMap<L, u64>) -> Vec<Count> {
+    counts
+        .iter()
+        .map(|(label, count)| Count {
+            label: label.to_string(),
+            count: *count,
+        })
+        .collect()
+}
+
+fn transactions(counts: &BTreeMap<TransactionLabel, u64>) -> Vec<TransactionCount> {
+    counts
+        .iter()
+        .map(|(label, count)| TransactionCount {
+            label: label.label.to_string(),
+            kind: label.kind.to_string(),
+            writes: label.kind.writes(),
+            count: *count,
+        })
+        .collect()
+}
+
+impl CountsReport {
+    /// The report of a store's counts and a hub's lock acquisitions.
+    pub fn new<L: Display>(store: &StoreCounts, account_locks: &BTreeMap<L, u64>) -> Self {
+        Self {
+            store: StoreReport {
+                opens: counts(&store.opens),
+                closes: counts(&store.closes),
+                statements: counts(&store.statements),
+                transactions: transactions(&store.transactions),
+                rows_changed: counts(&store.rows_changed),
+                empty_writes: counts(&store.empty_writes),
+                rollbacks: counts(&store.rollbacks),
+                abandoned: counts(&store.abandoned),
+            },
+            account_locks: counts(account_locks),
+        }
+    }
+
+    /// What `core` has counted so far.
+    pub fn of(core: &Core) -> Self {
+        Self::new(&core.store.counts(), &core.account_lock_acquisitions())
+    }
+}
+
+struct App {
+    core: Arc<Core>,
+    token_hash: [u8; 32],
+}
+
+/// The router `wx-dev hub` serves: the counts route, which takes the hub's
+/// API token, in front of the daemon's own API.
+pub fn hub_router(core: Arc<Core>, token: &str) -> Router {
+    let api = wechat_api::router(core.clone(), token);
+    let app = Arc::new(App {
+        core,
+        token_hash: Sha256::digest(token.as_bytes()).into(),
+    });
+    Router::new()
+        .route(COUNTS_PATH, get(report))
+        .route_layer(middleware::from_fn_with_state(app.clone(), authorize))
+        .with_state(app)
+        .fallback_service(api)
+}
+
+async fn report(State(app): State<Arc<App>>) -> Json<CountsReport> {
+    Json(CountsReport::of(&app.core))
+}
+
+async fn authorize(State(app): State<Arc<App>>, request: Request, next: Next) -> Response {
+    let valid = request
+        .headers()
+        .get("authorization")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .is_some_and(|token| {
+            let hash = <[u8; 32]>::from(Sha256::digest(token.as_bytes()));
+            bool::from(hash.ct_eq(&app.token_hash))
+        });
+    if !valid {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    next.run(request).await
+}
+
+#[cfg(test)]
+#[path = "counts_tests.rs"]
+mod tests;

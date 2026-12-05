@@ -181,6 +181,17 @@ read-state synchronization for these controls is not implemented here.
   projection. Live official-client self-send delivery, timing and coexistence
   require separate evidence.
 
+## Work counts
+
+`wx-dev hub` also answers `GET /wx-dev/counts`, with the hub token, with what
+the hub has counted since it started (#960): connections opened and closed,
+transactions by kind, statements, rows changed, empty write transactions,
+rollbacks and abandoned transactions on its own databases, each labelled with
+the database and the store call, and account lock acquisitions by the code
+that took the lock. The counts live in memory; reading them writes nothing.
+The daemon's own API (`wx serve`) has no such route. `scripts/smoke/soak.mjs`
+reads it to check the hub's idle and per-operation work.
+
 ## Verification
 
 ```sh

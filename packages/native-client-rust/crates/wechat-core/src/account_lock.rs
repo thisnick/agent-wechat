@@ -94,15 +94,16 @@ impl Core {
         let caller = Location::caller();
         async move { Ok(self.gate(account)?.lock_for(caller).await) }
     }
+
+    /// Every account lock acquisition so far, by the source location that
+    /// took the lock. Kept in memory only; `wx-dev hub` reports it.
+    pub fn account_lock_acquisitions(&self) -> BTreeMap<Caller, u64> {
+        self.account_lock_counts.acquisitions.snapshot()
+    }
 }
 
 #[cfg(test)]
 impl Core {
-    /// Every account lock acquisition so far, by caller.
-    pub(crate) fn account_lock_acquisitions(&self) -> BTreeMap<Caller, u64> {
-        self.account_lock_counts.acquisitions.snapshot()
-    }
-
     /// The account lock acquisitions made since `before`, by caller.
     pub(crate) fn account_lock_acquisitions_since(
         &self,

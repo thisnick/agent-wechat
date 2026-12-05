@@ -13,7 +13,7 @@ use tokio::{
     process::{Child, Command},
 };
 use wechat_core::Core;
-use wechat_simulator::{adapter::SimulatorUpstream, engine::Engine, service, workspace};
+use wechat_simulator::{adapter::SimulatorUpstream, counts, engine::Engine, service, workspace};
 
 #[derive(Parser)]
 #[command(
@@ -44,7 +44,9 @@ enum Commands {
         #[arg(long, default_value = "127.0.0.1:0")]
         listen: SocketAddr,
     },
-    /// Run the actual hub with the explicit local simulator adapter.
+    /// Run the actual hub with the explicit local simulator adapter. Besides
+    /// the daemon's API it serves its in-memory work counts as JSON at
+    /// `/wx-dev/counts`, to the same token.
     Hub {
         #[arg(long)]
         data_dir: PathBuf,
@@ -205,7 +207,7 @@ async fn hub(root: &Path, upstream: SocketAddr, listen: SocketAddr) -> Result<()
         json!({"state":"ready","endpoint":format!("http://{}",listener.local_addr()?),"tokenFile":root.join("hub-token"),"serverId":core.store.server_id,"pid":std::process::id(),"ownershipGeneration":core.ownership_generation})
     );
     let stopping = core.clone();
-    let serve_result = axum::serve(listener, wechat_api::router(core.clone(), &token))
+    let serve_result = axum::serve(listener, counts::hub_router(core.clone(), &token))
         .with_graceful_shutdown(async move {
             tokio::select! {
                 _=tokio::signal::ctrl_c()=>{stopping.shutdown();},
