@@ -312,7 +312,8 @@ async fn start_held(
     let local = core.clone();
     let job = id.to_string();
     let worker = tokio::spawn(async move { local.run_media_worker("one", &job).await });
-    tokio::task::spawn_blocking(move || starts.recv_timeout(Duration::from_secs(5)).unwrap())
+    // Only a hang guard: a loaded test run can take seconds to reach the transfer.
+    tokio::task::spawn_blocking(move || starts.recv_timeout(Duration::from_secs(20)).unwrap())
         .await
         .unwrap();
     worker
