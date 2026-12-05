@@ -4,7 +4,6 @@
 use super::super::concurrency_tests::{channels_mp4, queue_download_plan};
 use super::super::tests::{accepted_media_state, file_plan, saved_plan};
 use super::*;
-use crate::account_lock::describe_acquisitions;
 use crate::upstream::{media::MediaTransport, Upstream, UpstreamKind};
 use std::sync::{
     atomic::{AtomicBool, AtomicUsize},
@@ -13,6 +12,7 @@ use std::sync::{
 use wechat_protocol::media::{DownloadReceipt, DownloadedMedia, PreparedUpload};
 use wechat_protocol::media_send::{MediaSendResult, SendStatus};
 use wechat_protocol::transport::{HttpRequest, HttpResponse, HttpTransport, TransportFuture};
+use wechat_store::describe_counts;
 
 /// The transfer a test keeps open.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -488,7 +488,7 @@ fn assert_lock_free(core: &Core, cdn: &HeldCdn, what: &str) {
         held.is_empty(),
         "{what}: {}; acquisitions by caller: {}",
         held.join("; "),
-        describe_acquisitions(&core.account_lock_acquisitions())
+        describe_counts(&core.account_lock_acquisitions())
     );
 }
 

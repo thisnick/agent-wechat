@@ -108,12 +108,7 @@ impl Core {
         &self,
         before: &BTreeMap<Caller, u64>,
     ) -> BTreeMap<Caller, u64> {
-        let mut since = self.account_lock_acquisitions();
-        since.retain(|caller, count| {
-            *count -= before.get(caller).copied().unwrap_or_default();
-            *count > 0
-        });
-        since
+        wechat_store::counts_since(&self.account_lock_acquisitions(), before)
     }
 
     /// Try the account's writer lock as another task would, without touching
@@ -148,14 +143,4 @@ impl Core {
             None => "held without a counted acquisition".to_owned(),
         })
     }
-}
-
-/// `file:line:column ×count` for each caller, for a test's failure message.
-#[cfg(test)]
-pub(crate) fn describe_acquisitions(counts: &BTreeMap<Caller, u64>) -> String {
-    counts
-        .iter()
-        .map(|(caller, count)| format!("{caller} ×{count}"))
-        .collect::<Vec<_>>()
-        .join(", ")
 }

@@ -2,11 +2,12 @@
 //! between chunks so reads and other work can run in between (#537). Each test
 //! drives a production entry point and counts the yields by caller.
 use super::*;
-use crate::account_lock::{describe_acquisitions, Caller};
+use crate::account_lock::Caller;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Mutex,
 };
+use wechat_store::describe_counts;
 
 const CHUNKS: usize = 3;
 
@@ -78,7 +79,7 @@ async fn yield_sync_writer_caller(core: &Arc<Core>) -> Caller {
     .await
     .unwrap();
     let taken = core.account_lock_acquisitions_since(&before);
-    assert_eq!(taken.len(), 1, "{}", describe_acquisitions(&taken));
+    assert_eq!(taken.len(), 1, "{}", describe_counts(&taken));
     *taken.keys().next().unwrap()
 }
 
@@ -88,7 +89,7 @@ fn assert_taken(taken: &BTreeMap<Caller, u64>, caller: Caller, expected: usize, 
         taken.get(caller).copied().unwrap_or_default(),
         expected as u64,
         "{what} with {CHUNKS} chunks: yields at {caller}; all acquisitions: {}",
-        describe_acquisitions(taken)
+        describe_counts(taken)
     );
 }
 
@@ -154,8 +155,8 @@ async fn push_catchup_takes_the_account_lock_again_between_backlog_chunks() {
         .collect();
     let described = format!(
         "one chunk: {}; {CHUNKS} chunks: {}",
-        describe_acquisitions(&single),
-        describe_acquisitions(&several)
+        describe_counts(&single),
+        describe_counts(&several)
     );
     let [(caller, difference)] = extra[..] else {
         panic!("expected one caller to take the lock more often: {described}");
