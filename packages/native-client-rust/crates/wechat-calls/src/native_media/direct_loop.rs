@@ -3,7 +3,7 @@
 use super::video_trace::DirectVideoTrace;
 use super::*;
 use std::{collections::VecDeque, net::SocketAddr, net::UdpSocket};
-use wechat_protocol::calls::audio_packet::{MediaEpoch, OpenedPayload};
+use wechat_protocol::calls::audio_packet::{LiveMediaError, MediaEpoch, OpenedPayload};
 
 /// Discard an unpaired half-packet only after a sustained silence gap
 /// (500 ms), preserving brief 20 ms scheduling jitter without dropping
@@ -134,7 +134,7 @@ impl<H: DirectMediaHost> DirectLoop<'_, H> {
             }
             Err(e) => {
                 self.rx_trace.open_error(&self.buffer[..n], &e);
-                if e.to_string().contains("nonce") || e.to_string().contains("generation") {
+                if closed_channel(&e) {
                     return Err(e);
                 }
                 None
@@ -804,5 +804,41 @@ impl<H: DirectMediaHost> DirectLoop<'_, H> {
             self.host.record(MediaMetric::InputUnderruns, 1);
         }
         Ok(())
+    }
+}
+
+/// True when a failed `open` closed the channel: the generation changed, or a
+/// nonce was reused against it. No later packet can open, so the loop ends.
+fn closed_channel(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<LiveMediaError>()
+        .is_some_and(|cause| cause.closes_channel())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::closed_channel;
+    use wechat_protocol::calls::audio_packet::LiveMediaError::*;
+
+    #[test]
+    fn only_causes_that_closed_the_channel_end_the_loop() {
+        // The same errors the loop ended on when it looked for "nonce" or
+        // "generation" in the message.
+        for (cause, ends) in [
+            (GenerationClosed, true),
+            (NonceConflict, true),
+            (CrossDirectionNonceReuse, true),
+            (AuthenticationFailed, false),
+            (RoomOrMemberMismatch, false),
+            (ProtectedMemberMismatch, false),
+            (UnsupportedFamilyOrExtension, false),
+        ] {
+            assert_eq!(closed_channel(&anyhow::Error::new(cause)), ends, "{cause}");
+            let wrapped = anyhow::Error::new(cause).context("open media packet");
+            assert_eq!(closed_channel(&wrapped), ends, "{cause}");
+        }
+        // Untyped failures, such as a packet too short for a Live header, are dropped.
+        let untyped = anyhow::anyhow!("Unsupported Live media packet shape");
+        assert!(!closed_channel(&untyped));
     }
 }
