@@ -75,6 +75,7 @@ async fn the_hub_reports_its_counts_to_its_token_and_writes_nothing() {
     assert_eq!(here[0].count, 1);
     // No loop has run: this core started no workers.
     assert_eq!(report.loops, LoopReport::default());
+    assert_eq!(report.loops_before, LoopReport::default());
 
     // Every other path reaches the daemon's API, which checks its own token.
     let health = client
@@ -113,7 +114,8 @@ fn transactions_say_whether_they_took_the_write_lock() {
     }
     store.empty_writes.insert(label, 1);
     let locks = BTreeMap::from([("locker", 4)]);
-    let report = CountsReport::new(&store, &locks, &LoopSnapshot::default());
+    let none = LoopSnapshot::default();
+    let report = CountsReport::new(&none, &store, &locks, &none);
     let transaction = |kind: &str, writes, count| TransactionCount {
         label: "control.sqlite outside a store call".into(),
         kind: kind.into(),
@@ -171,8 +173,15 @@ fn the_report_keeps_the_field_names_the_soak_reads() {
         busy: loops.clone(),
         running: loops,
     };
+    let before = BTreeMap::from([(LoopKind::Worker, 2)]);
+    let before = LoopSnapshot {
+        started: before.clone(),
+        busy: before.clone(),
+        running: before,
+    };
     let locks = BTreeMap::from([("crates/wechat-core/src/push.rs:174:34", 1)]);
-    let report = serde_json::to_value(CountsReport::new(&store, &locks, &loops)).unwrap();
+    let report = CountsReport::new(&before, &store, &locks, &loops);
+    let report = serde_json::to_value(report).unwrap();
     let entry = json!([{"label": "registry.sqlite outside a store call", "count": 1}]);
     let transaction = json!([{
         "label": "registry.sqlite outside a store call",
@@ -188,6 +197,10 @@ fn the_report_keeps_the_field_names_the_soak_reads() {
     let lock = json!([{"label": "crates/wechat-core/src/push.rs:174:34", "count": 1}]);
     let stream = json!([{"label": "eventStream", "count": 1}]);
     let loops = json!({"started": stream, "busy": stream, "running": stream});
-    let expected = json!({"store": store, "accountLocks": lock, "loops": loops});
+    let worker = json!([{"label": "worker", "count": 2}]);
+    let before = json!({"started": worker, "busy": worker, "running": worker});
+    let expected = json!({
+        "loopsBefore": before, "store": store, "accountLocks": lock, "loops": loops,
+    });
     assert_eq!(report, expected);
 }

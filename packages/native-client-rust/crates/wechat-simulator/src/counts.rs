@@ -75,13 +75,18 @@ pub struct LoopReport {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CountsReport {
+    /// The background loops, read before the store counts: a pass that was
+    /// under way or had begun when the store counts were read is in its
+    /// `busy` or `started`, so these bound what a window starting at this
+    /// report may contain.
+    pub loops_before: LoopReport,
     pub store: StoreReport,
     /// Account writer lock acquisitions, by the source location that took
     /// the lock.
     pub account_locks: Vec<Count>,
     /// The background loops, read after the store counts: a pass that began
-    /// before the store counts were read is in `started`, and in `busy` if it
-    /// has not finished.
+    /// before the store counts were read is in `started`, so these bound what
+    /// a window ending at this report may contain.
     pub loops: LoopReport,
 }
 
@@ -109,13 +114,15 @@ fn transactions(counts: &BTreeMap<TransactionLabel, u64>) -> Vec<TransactionCoun
 
 impl CountsReport {
     /// The report of a store's counts, a hub's lock acquisitions and its
-    /// loops.
+    /// loops, read before and after the store counts.
     pub fn new<L: Display>(
+        loops_before: &LoopSnapshot,
         store: &StoreCounts,
         account_locks: &BTreeMap<L, u64>,
         loops: &LoopSnapshot,
     ) -> Self {
         Self {
+            loops_before: LoopReport::new(loops_before),
             store: StoreReport {
                 opens: counts(&store.opens),
                 snapshot_opens: counts(&store.snapshot_opens),
@@ -128,19 +135,27 @@ impl CountsReport {
                 abandoned: counts(&store.abandoned),
             },
             account_locks: counts(account_locks),
-            loops: LoopReport {
-                started: counts(&loops.started),
-                busy: counts(&loops.busy),
-                running: counts(&loops.running),
-            },
+            loops: LoopReport::new(loops),
         }
     }
 
-    /// What `core` has counted so far. The loops are read last.
+    /// What `core` has counted so far: the loops, the store and locks, then
+    /// the loops again.
     pub fn of(core: &Core) -> Self {
+        let before = core.loop_counts();
         let store = core.store.counts();
         let locks = core.account_lock_acquisitions();
-        Self::new(&store, &locks, &core.loop_counts())
+        Self::new(&before, &store, &locks, &core.loop_counts())
+    }
+}
+
+impl LoopReport {
+    fn new(loops: &LoopSnapshot) -> Self {
+        Self {
+            started: counts(&loops.started),
+            busy: counts(&loops.busy),
+            running: counts(&loops.running),
+        }
     }
 }
 
