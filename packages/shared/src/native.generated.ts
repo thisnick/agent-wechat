@@ -1564,7 +1564,11 @@ title?: string, } | { "kind": "file_upload",
 /**
  * Supplied filename when present.
  */
-filename?: string, } | { "kind": "group_announcement",
+filename?: string,
+/**
+ * Size in bytes of the file being uploaded, from the notice. Omitted when absent.
+ */
+size?: number, } | { "kind": "group_announcement",
 /**
  * Plain-text announcement body.
  */

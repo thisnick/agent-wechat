@@ -15,6 +15,27 @@ fn event_data(id: &str, message: &AddMessage, origin: &str) -> Value {
     json!({"messageId":id,"threadId":message.peer,"origin":origin,"direction":direction})
 }
 
+/// Why a saved message changed, sent as `change` in its `message.updated` event.
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum MessageChange {
+    /// An upload notice became the file it announced; the message ID stays.
+    FileUploadCompleted,
+    /// An upload notice was deleted because its file was already saved or was
+    /// recalled first. The message no longer exists.
+    FileUploadRemoved,
+}
+
+impl MessageChange {
+    /// The event's once-only key for this change of one message.
+    fn event_key(self, id: &str) -> String {
+        match self {
+            Self::FileUploadCompleted => format!("upload-completed:{id}"),
+            Self::FileUploadRemoved => format!("upload-removed:{id}"),
+        }
+    }
+}
+
 /// How `settle_message` announces a saved message.
 pub(super) struct Announcement<'a> {
     pub(super) id: &'a str,
@@ -40,6 +61,47 @@ impl Core {
         let (account, receipt) = (step.account, step.receipt);
         let store = &self.store;
         store.append_event_once_and_put(account, &key, kind, &data, receipt, b"1")?;
+        Ok(())
+    }
+
+    /// Announces that a saved message changed and writes the command's
+    /// receipt, in one transaction.
+    pub(super) fn announce_change(
+        &self,
+        step: SyncStep<'_>,
+        message: &AddMessage,
+        id: &str,
+        change: MessageChange,
+    ) -> Result<()> {
+        let mut data = event_data(id, message, step.origin);
+        data["change"] = serde_json::to_value(change)?;
+        let key = change.event_key(id);
+        let (account, receipt) = (step.account, step.receipt);
+        self.store.append_event_once_and_put(
+            account,
+            &key,
+            "message.updated",
+            &data,
+            receipt,
+            b"1",
+        )?;
+        Ok(())
+    }
+
+    /// Announces that a message changed, once, without writing the
+    /// command's receipt; the command goes on to save another message.
+    pub(super) fn announce_change_once(
+        &self,
+        step: SyncStep<'_>,
+        message: &AddMessage,
+        id: &str,
+        change: MessageChange,
+    ) -> Result<()> {
+        let mut data = event_data(id, message, step.origin);
+        data["change"] = serde_json::to_value(change)?;
+        let key = change.event_key(id);
+        self.store
+            .append_event_once(step.account, &key, "message.updated", &data)?;
         Ok(())
     }
 

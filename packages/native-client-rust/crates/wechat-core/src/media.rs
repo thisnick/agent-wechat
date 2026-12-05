@@ -5422,7 +5422,7 @@ mod tests {
         .replace("<type>6</type>", "<type>74</type>");
         assert_eq!(
             discover(&message(49), &xml).err().unwrap().to_string(),
-            "unsupported_application_media"
+            "file_upload_pending"
         );
     }
     fn message(kind: i64) -> wechat_profile::Message {

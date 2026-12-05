@@ -55,10 +55,12 @@ impl Core {
         let assets = match self.media_assets(account, message) {
             Ok(assets) => assets,
             Err(error) => {
-                // Neither has a message-level attachment: application messages without media,
-                // and chat histories, whose items are not downloaded automatically.
+                // None has a message-level attachment yet: application messages without media,
+                // chat histories, whose items are not downloaded automatically, and upload
+                // notices, whose file is queued when it replaces the notice.
                 if !codes::UNSUPPORTED_APPLICATION_MEDIA.is(&error)
                     && !codes::CHAT_HISTORY_ITEM_REQUIRED.is(&error)
+                    && !codes::FILE_UPLOAD_PENDING.is(&error)
                 {
                     self.store.append_event_once(
                         account,

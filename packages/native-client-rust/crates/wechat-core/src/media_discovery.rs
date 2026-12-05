@@ -54,7 +54,14 @@ pub(super) fn discover(
         3 => image_media(root)?,
         43 => video_media(root)?,
         49 => {
-            if let Some(sticker) = crate::quotes::app_message(xml).and_then(|app| app.sticker) {
+            let app = crate::quotes::app_message(xml);
+            // A notice's file is still on its way; the file replaces the notice when it arrives.
+            let subtype = app.as_ref().map(|app| app.subtype);
+            ensure!(
+                !subtype.is_some_and(crate::upload_notices::is_upload_notice),
+                codes::FILE_UPLOAD_PENDING
+            );
+            if let Some(sticker) = app.and_then(|app| app.sticker) {
                 return app_sticker_media(msg, sticker);
             }
             file_media(root)?

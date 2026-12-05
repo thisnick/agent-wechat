@@ -316,6 +316,8 @@ pub static RUNTIME_KINDS: &[RuntimeKind] = &[
     event("event:received:", 15 + RECEIPT),
     event("event:remote-thread-read:", 25 + RECEIPT),
     event("event:thread-pin:", 17 + ID),
+    event("event:upload-completed:", 23 + MESSAGE),
+    event("event:upload-removed:", 21 + MESSAGE),
     event("event:voice-updated:", MESSAGE + 72),
     event("event:worker:", 128),
     singleton("event:profile-recovery-pending", "Once-only event: profile recovery is pending."),

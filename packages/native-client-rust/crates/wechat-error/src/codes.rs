@@ -79,6 +79,7 @@ codes! {
     EMPTY_VOICE_PAYLOAD = "empty_voice_payload",
     EVENT_CURSOR_EXPIRED = "event_cursor_expired",
     FILE_RESERVATION_NEEDS_REVIEW = "file_reservation_needs_review",
+    FILE_UPLOAD_PENDING = "file_upload_pending",
     FORBIDDEN = "forbidden",
     FORWARD_DISABLED = "forward_disabled",
     FORWARD_MEDIA_UNAVAILABLE = "forward_media_unavailable",

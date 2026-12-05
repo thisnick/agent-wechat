@@ -188,6 +188,8 @@ pub struct CoreShared {
     /// Bounded in-memory cache of proxied contact-card avatar images keyed by `(account, url)`.
     pub(crate) card_avatars: Mutex<crate::profile::CardAvatarCache>,
     pub(crate) message_downloads: Mutex<crate::downloads::DownloadRegistry>,
+    /// What the upload-notice rule remembers, in memory only as the official client does.
+    pub(crate) upload_notices: Mutex<crate::upload_notices::UploadNoticeMemory>,
 }
 pub(crate) struct DownloadPermit {
     _account: tokio::sync::OwnedSemaphorePermit,
@@ -435,6 +437,7 @@ impl Core {
                 verified_content: Mutex::new(Default::default()),
                 card_avatars: Mutex::new(Default::default()),
                 message_downloads: Mutex::new(Default::default()),
+                upload_notices: Mutex::new(Default::default()),
             }),
         });
         for account in core.store.accounts()? {
@@ -2271,6 +2274,8 @@ impl Core {
         for (batch_id, encrypted) in pending {
             let batch = self.load_sync_batch(account, &batch_id, &encrypted)?;
             let origin = self.sync_batch_origin(account, &batch_id)?;
+            // A notice is dropped when a file in its own batch names it.
+            self.begin_upload_batch(account, &batch.commands, &state.own_username);
             let mut complete = true;
             let mut blockers = Vec::new();
             let mut blocked_count = 0usize;
@@ -2297,6 +2302,7 @@ impl Core {
                     }
                 }
             }
+            self.end_upload_batch(account);
             if complete {
                 self.store.finish_sync(account, &batch_id)?;
             } else {

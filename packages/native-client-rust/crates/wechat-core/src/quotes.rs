@@ -541,7 +541,7 @@ mod tests {
     #[test]
     fn upload_notice_and_announcement_use_plain_fields_and_embedded_quotes() {
         for (subtype, xml, expected) in [
-            (74, "<msg><appmsg><type>74</type><title>report.pdf</title><appattach><status>0</status><fileuploadtoken>private-token</fileuploadtoken></appattach></appmsg></msg>", "[File upload notice]\nreport.pdf"),
+            (74, "<msg><appmsg><type>74</type><title>report.pdf</title><appattach><status>0</status><fileuploadtoken>private-token</fileuploadtoken></appattach></appmsg></msg>", "[File uploading] report.pdf"),
             (87, "<msg><appmsg><type>87</type><announcement><![CDATA[<script>private editor document</script>]]></announcement><textannouncement>Group &amp; announcement</textannouncement><xmlpuretext>1</xmlpuretext></appmsg></msg>", "[Group announcement]\nGroup & announcement"),
         ] {
             let app = app_message(xml).unwrap();

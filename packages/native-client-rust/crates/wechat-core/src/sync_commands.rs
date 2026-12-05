@@ -10,6 +10,8 @@ use wechat_store::RecallMarker;
 
 #[path = "message_commit.rs"]
 mod message_commit;
+#[path = "sync_upload_notices.rs"]
+mod upload_reconcile;
 
 /// The command being applied, its receipt and where it came from.
 #[derive(Clone, Copy)]
@@ -144,6 +146,7 @@ impl Core {
                 origin,
                 receipt,
             )?;
+            self.redirect_upload_recall(step, &recall)?;
             self.store.put_runtime(account, receipt, b"1")?;
             return Ok(None);
         }
@@ -608,6 +611,11 @@ impl Core {
             voice: &incoming_voice,
             state,
         };
+        if let upload_reconcile::UploadStep::Finished =
+            self.reconcile_upload(step, target, incoming, recall.is_some(), download_media)?
+        {
+            return Ok(());
+        }
         let Some(planned_sort) = self.plan_message_sort(step, target, incoming)? else {
             return Ok(());
         };

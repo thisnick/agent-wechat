@@ -138,6 +138,8 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
 /// mismatch through the broad fallback.
 const BY_ANY_CAUSE: &[&str] = &[
     "chat_history_item_required",
+    // An upload notice's file is still being uploaded by its sender.
+    "file_upload_pending",
     "unsupported_application_media",
     "unsupported_attachment_encryption",
     "unsupported_attachment_transport",
