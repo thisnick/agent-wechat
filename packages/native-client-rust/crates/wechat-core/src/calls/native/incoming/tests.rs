@@ -44,6 +44,8 @@ enum Case {
     HoldJoinReply,
     LostOwnerExit,
     UnsupportedJoinMedia,
+    /// Hold the ring-timeout Exit just before handoff.
+    HoldTimeoutExit,
 }
 #[derive(Default)]
 struct Gate {
@@ -172,7 +174,8 @@ impl TestCallIo for Host {
         if route == CallHostRoute::Transfer
             && ((command == Some(3361)
                 && matches!(self.case, Case::HoldJoin | Case::HoldJoinAndPoll))
-                || (command == Some(3095) && matches!(self.case, Case::HoldReject)))
+                || (command == Some(3095) && matches!(self.case, Case::HoldReject))
+                || (command == Some(3380) && matches!(self.case, Case::HoldTimeoutExit)))
         {
             self.gate.wait()?;
         }
@@ -1126,7 +1129,7 @@ async fn foreign_member_cancel_does_not_spend_pre_auth_preparation() {
 #[tokio::test]
 async fn unknown_cancel_fields_fence_even_a_foreign_member() {
     let f = Fixture::new(Case::Normal);
-    let (mailbox, _) = Mailbox::new(ROOM, ROOM_KEY, 0, Instant::now());
+    let (mailbox, _) = Mailbox::new(ROOM, ROOM_KEY, 0);
     let mut note = f.cancellation(9);
     assert!(!mailbox.fences_submission(&note));
     Arc::get_mut(&mut note)

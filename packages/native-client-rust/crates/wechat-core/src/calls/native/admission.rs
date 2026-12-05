@@ -38,21 +38,24 @@ pub(super) async fn live_sync_interrupt(worker: Arc<Worker>, pending: fn(&Worker
     }
 }
 
-/// Whether a call request may still be submitted under `admission`.
+/// Whether a call request may still be submitted under `admission`. It is
+/// checked before a request is prepared and again right before handoff.
 pub(super) fn admission_open(
     worker: &Worker,
     admission: &ControlAdmission,
     teardown: bool,
     rejecting: bool,
 ) -> bool {
-    if teardown {
-        return true;
-    }
-    if worker
+    let cancelled = worker
         .incoming
         .as_ref()
-        .is_some_and(|mailbox| mailbox.cancellation_pending())
-    {
+        .is_some_and(|mailbox| mailbox.cancellation_pending());
+    if teardown {
+        // The only teardown an unanswered offer sends is its ring-timeout Exit.
+        // A Cancel that has already arrived ends the offer instead.
+        return !(cancelled && matches!(admission, ControlAdmission::Incoming(_)));
+    }
+    if cancelled {
         return false;
     }
     if rejecting {

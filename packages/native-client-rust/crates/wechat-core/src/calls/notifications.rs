@@ -135,6 +135,21 @@ pub enum IncomingPreparation {
     Uncertain,
 }
 
+/// Where an acknowledged incoming offer stands, decided under one service lock
+/// from one clock reading, so the actor acts on a single consistent answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IncomingRing {
+    /// Nobody owns it, its ring limit has not passed and a listener is ready.
+    Ringing,
+    /// An owner's accepted Answer or Reject is on its way to the actor, so the
+    /// ring limit no longer applies.
+    Claimed,
+    /// Nobody owns it and its ring limit has passed.
+    Expired,
+    /// It is no longer this actor's to ring: the listener left or it was revoked.
+    Revoked,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IncomingCancellation {
     /// This notification does not apply to the actor's current source phase.

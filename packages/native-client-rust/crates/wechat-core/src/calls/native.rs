@@ -1005,10 +1005,11 @@ impl FencedTransport {
             worker.has_direct_commands() || worker.initial_camera_off_due()
         })
     }
-    /// Resolves when an answer is queued for a ringing incoming call, or at its ring limit.
+    /// Resolves when an answer is queued for a ringing incoming call, or its offer lapses.
     fn incoming_interrupt(&self) -> Result<impl std::future::Future<Output = ()> + Send + 'static> {
-        let mailbox = self.worker.incoming.clone();
-        Ok(mailbox.context("Incoming mailbox missing")?.interrupted())
+        let (mailbox, admission) = (self.worker.incoming.clone(), self.admission.clone());
+        let mailbox = mailbox.context("Incoming mailbox missing")?;
+        Ok(mailbox.interrupted(admission))
     }
     #[cfg(test)]
     fn wait_for_interrupt<T>(

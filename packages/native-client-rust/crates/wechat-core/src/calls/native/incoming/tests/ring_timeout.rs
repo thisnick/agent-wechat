@@ -1,33 +1,86 @@
 //! The unanswered offer's ring limit, matching the official AcceptTimeout:
-//! one Exit with reason 4 and talk_fail 1, never Reject. The limits here are
-//! short stand-ins for the official 58 seconds; nothing measures elapsed time.
+//! one Exit with reason 4 and talk_fail 1, never Reject. Each test rings with a
+//! limit far longer than the test and ends it with `expire_incoming`, so nothing
+//! depends on how fast setup runs and nothing measures elapsed time.
 use super::*;
 
+/// Only `expire_incoming` ends a ring this long within a test.
+const LONG_RING: Duration = Duration::from_secs(600);
+
 impl Fixture {
-    /// Offer the synthetic invitation with `limit` as its ring limit, the
-    /// value `after_sync_staged` derives for a live direct invitation.
-    fn ring(&self, limit: Duration) {
+    /// Offer the synthetic invitation, as `after_sync_staged` does for a live one.
+    fn ring(&self) {
         let service = self.core.call_service("one").unwrap();
-        service.ingest_incoming(self.notification(false, 0), limit);
+        service.ingest_incoming(self.notification(false, 0), LONG_RING);
     }
-    /// Wait until the call slot is free again and the actor has finished.
-    async fn ended(&self) -> Option<BackendOutcome> {
+    /// Let the offer's ring limit pass now.
+    fn expire(&self, offer: &CallOffer) {
+        let service = self.core.call_service("one").unwrap();
+        service.expire_incoming(&offer.call_id);
+    }
+    /// Wait for the next parked pre-answer poll, or held Exit, to begin.
+    async fn entered(&self) {
+        tokio::time::timeout(Duration::from_secs(10), self.host.gate.entered.notified())
+            .await
+            .expect("synthetic host entry");
+    }
+    /// Wait until the actor has recorded its outcome and the call slot is free.
+    /// A Cancel can free the slot before the actor records its outcome.
+    async fn ended(&self) -> BackendOutcome {
         tokio::time::timeout(Duration::from_secs(10), async {
-            while self.snapshot().await.availability.busy {
+            loop {
+                let done = {
+                    let active = self.backend.inner.active.lock().unwrap();
+                    active
+                        .as_ref()
+                        .and_then(|worker| *worker.done.lock().unwrap())
+                };
+                if let Some(done) = done {
+                    if !self.snapshot().await.availability.busy {
+                        return done;
+                    }
+                }
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         })
         .await
-        .expect("call end deadline");
-        let active = self.backend.inner.active.lock().unwrap();
-        active
-            .as_ref()
-            .and_then(|worker| *worker.done.lock().unwrap())
+        .expect("call end deadline")
     }
     fn transfers(&self) -> Vec<Option<u32>> {
         let seen = self.host.seen().into_iter();
         let transfers = seen.filter(|(route, _)| *route == CallHostRoute::Transfer);
         transfers.map(|(_, command)| command).collect()
+    }
+    /// Outcomes of the transfer call actions (Join, Exit) recorded for `offer`.
+    fn transfer_outcomes(&self, offer: &CallOffer) -> Vec<String> {
+        let actions = self.core.store.call_action_records("one", &offer.call_id);
+        let actions = actions.unwrap().into_iter().filter(|a| a.route == 11421);
+        actions.map(|action| action.outcome).collect()
+    }
+    /// Stage the caller's Cancel and wait until it fences this actor.
+    async fn cancel_arrives(&self) {
+        self.stage(true, 0);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let worker = self.backend.inner.active.lock().unwrap().clone().unwrap();
+                if worker.incoming.as_ref().unwrap().cancellation_pending() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("fenced cancellation");
+    }
+    /// Wait until the Join transfer has been handed to the synthetic host.
+    async fn joined(&self) {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while !self.transfers().contains(&Some(3361)) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("Join deadline");
     }
 }
 
@@ -45,20 +98,18 @@ async fn answer(f: &Fixture, client: &ControlConnection, offer: &CallOffer, id: 
 
 #[tokio::test]
 async fn unanswered_offer_is_interrupted_and_exits_once_at_its_ring_limit() {
-    // The pre-answer poll is parked until something interrupts it, so only the
-    // ring limit can end this offer. It must outlast the first answer window.
+    // The pre-answer poll stays parked until something interrupts it, so only
+    // the ring limit can end this offer.
     let f = Fixture::new(Case::ParkIncomingSync);
     let mut client = f.client().await;
-    f.ring(FIRST_ANSWER_WINDOW + Duration::from_millis(1500));
+    f.ring();
     let offer = f.offer().await;
-    tokio::time::timeout(Duration::from_secs(5), f.host.gate.entered.notified())
-        .await
-        .expect("parked pre-answer poll");
+    f.entered().await;
     // Still offered while ringing: nothing has been sent to end it.
     assert!(f.snapshot().await.current_offer.is_some());
     assert!(f.transfers().is_empty());
-    assert!(f.host.exits.lock().unwrap().is_empty());
-    assert!(matches!(f.ended().await, Some(BackendOutcome::Ended)));
+    f.expire(&offer);
+    assert!(matches!(f.ended().await, BackendOutcome::Ended));
     assert_eq!(f.host.exits.lock().unwrap().as_slice(), [[0, 4, 1]]);
     assert_eq!(f.transfers(), [Some(3380)]);
     assert!(!f
@@ -66,11 +117,7 @@ async fn unanswered_offer_is_interrupted_and_exits_once_at_its_ring_limit() {
         .seen()
         .iter()
         .any(|(route, _)| matches!(route, CallHostRoute::Invite | CallHostRoute::Cancel)));
-    let actions = f.core.store.call_action_records("one", &offer.call_id);
-    let actions = actions.unwrap();
-    let exits: Vec<_> = actions.iter().filter(|a| a.route == 11421).collect();
-    assert_eq!(exits.len(), 1);
-    assert_eq!(exits[0].outcome, "received");
+    assert_eq!(f.transfer_outcomes(&offer), ["received"]);
     assert!(!f.core.store.has_unresolved_call("one").unwrap());
     // The ended offer can no longer be answered, and no Join is attempted.
     answer(&f, &client, &offer, "late").await;
@@ -79,18 +126,89 @@ async fn unanswered_offer_is_interrupted_and_exits_once_at_its_ring_limit() {
 }
 
 #[tokio::test]
-async fn offer_answered_before_its_ring_limit_joins_and_never_sends_the_timeout_exit() {
+async fn answered_offer_is_not_ended_when_its_ring_limit_passes() {
     let f = Fixture::new(Case::Normal);
     let mut client = f.client().await;
-    f.ring(Duration::from_millis(800));
+    f.ring();
     let offer = f.offer().await;
     answer(&f, &client, &offer, "answer").await;
     assert_eq!(
         result(&mut client, "answer").await,
         CallCommandStatus::Accepted
     );
+    f.joined().await;
+    f.expire(&offer);
     // The fixture's two-second call limit, not the ring limit, ends this call.
-    assert!(matches!(f.ended().await, Some(BackendOutcome::Ended)));
+    assert!(matches!(f.ended().await, BackendOutcome::Ended));
     assert_eq!(f.transfers(), [Some(3361), Some(3380)]);
     assert_eq!(f.host.exits.lock().unwrap().as_slice(), [[3, 1, 1]]);
+}
+
+#[tokio::test]
+async fn answer_accepted_as_the_ring_limit_passes_is_joined_without_a_timeout_exit() {
+    let f = Fixture::new(Case::ParkIncomingSync);
+    let mut client = f.client().await;
+    f.ring();
+    let offer = f.offer().await;
+    f.entered().await;
+    // The broker accepts the Answer, then the limit passes before this test
+    // yields, so before the Answer can reach the actor's mailbox.
+    answer(&f, &client, &offer, "answer").await;
+    f.expire(&offer);
+    assert_eq!(
+        result(&mut client, "answer").await,
+        CallCommandStatus::Accepted
+    );
+    assert!(matches!(f.ended().await, BackendOutcome::Ended));
+    assert_eq!(f.transfers(), [Some(3361), Some(3380)]);
+    assert_eq!(f.host.exits.lock().unwrap().as_slice(), [[3, 1, 1]]);
+}
+
+#[tokio::test]
+async fn lost_ring_timeout_exit_reply_needs_review_and_the_call_still_closes() {
+    let f = Fixture::new(Case::LostOwnerExit);
+    let _client = f.client().await;
+    f.ring();
+    let offer = f.offer().await;
+    f.expire(&offer);
+    assert!(matches!(f.ended().await, BackendOutcome::Uncertain));
+    assert_eq!(f.host.exits.lock().unwrap().as_slice(), [[0, 4, 1]]);
+    assert_eq!(f.transfer_outcomes(&offer), ["needs_review"]);
+    let worker = f.backend.inner.active.lock().unwrap().clone().unwrap();
+    assert!(worker.locally_closed.load(Ordering::Acquire));
+    let status = f.core.store.call_session_status("one", &offer.call_id);
+    let status = status.unwrap().unwrap();
+    assert!(status.local_closed && !status.remote_terminal_confirmed);
+    assert!(!f.core.store.has_unresolved_call("one").unwrap());
+}
+
+#[tokio::test]
+async fn cancel_that_arrived_by_the_ring_limit_ends_the_offer_without_an_exit() {
+    let f = Fixture::new(Case::ParkIncomingSync);
+    let _client = f.client().await;
+    f.ring();
+    let offer = f.offer().await;
+    f.entered().await;
+    f.cancel_arrives().await;
+    f.expire(&offer);
+    assert!(matches!(f.ended().await, BackendOutcome::Ended));
+    assert!(f.transfers().is_empty());
+    assert!(f.host.exits.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn cancel_arriving_before_the_exit_handoff_stops_the_exit() {
+    let f = Fixture::new(Case::HoldTimeoutExit);
+    let _client = f.client().await;
+    f.ring();
+    let offer = f.offer().await;
+    f.expire(&offer);
+    // The Exit is prepared and held just before handoff; the Cancel lands now.
+    f.entered().await;
+    f.cancel_arrives().await;
+    f.host.gate.release();
+    assert!(matches!(f.ended().await, BackendOutcome::Ended));
+    assert!(f.transfers().is_empty());
+    assert!(f.host.exits.lock().unwrap().is_empty());
+    assert_eq!(f.transfer_outcomes(&offer), ["not_submitted"]);
 }

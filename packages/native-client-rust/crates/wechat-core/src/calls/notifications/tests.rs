@@ -357,6 +357,82 @@ async fn invite_older_than_sixty_seconds_is_dropped_and_a_younger_one_offered() 
 }
 
 #[tokio::test]
+async fn ring_decision_keeps_an_accepted_answer_ahead_of_the_ring_limit() {
+    let mut f = Fixture::new();
+    f.live();
+    let mut owner = f.client(true).await;
+    assert_eq!(
+        ready(&f, &mut owner, CallReadyScope::All).await,
+        CallCommandStatus::Accepted
+    );
+    f.stage(batch(46, false, 2, "synthetic_self"));
+    let attempt = tokio::time::timeout(Duration::from_secs(1), f.attempts.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let authority = attempt.request.authority.clone();
+    let identity = attempt.request.identity.clone();
+    attempt.reply.send(IncomingPreparation::Acked).unwrap();
+    let offer = offered(&f).await;
+    let service = f.core.call_service("one").unwrap();
+    assert_eq!(
+        service.incoming_ring(&authority, &identity),
+        IncomingRing::Ringing
+    );
+    // The broker accepts the Answer under its lock; the limit then passes
+    // before the actor has seen that Answer. The actor must wait for it.
+    let answer = CallCommand::Answer {
+        request_id: "answer".into(),
+        call_id: offer.call_id.clone(),
+        expected_revision: offer.revision,
+        camera_enabled: None,
+        muted: None,
+    };
+    service.command(&owner.client_id, answer).await.unwrap();
+    service.expire_incoming(&offer.call_id);
+    assert_eq!(
+        service.incoming_ring(&authority, &identity),
+        IncomingRing::Claimed
+    );
+}
+
+#[tokio::test]
+async fn ring_decision_ends_an_unanswered_offer_at_its_ring_limit() {
+    let mut f = Fixture::new();
+    f.live();
+    let mut owner = f.client(true).await;
+    ready(&f, &mut owner, CallReadyScope::All).await;
+    f.stage(batch(47, false, 2, "synthetic_self"));
+    let attempt = tokio::time::timeout(Duration::from_secs(1), f.attempts.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let authority = attempt.request.authority.clone();
+    let identity = attempt.request.identity.clone();
+    attempt.reply.send(IncomingPreparation::Acked).unwrap();
+    let offer = offered(&f).await;
+    let service = f.core.call_service("one").unwrap();
+    service.expire_incoming(&offer.call_id);
+    // One reading decides: no Answer can be accepted any more either.
+    assert_eq!(
+        service.incoming_ring(&authority, &identity),
+        IncomingRing::Expired
+    );
+    let answer = CallCommand::Answer {
+        request_id: "late".into(),
+        call_id: offer.call_id.clone(),
+        expected_revision: offer.revision,
+        camera_enabled: None,
+        muted: None,
+    };
+    service.command(&owner.client_id, answer).await.unwrap();
+    assert_eq!(
+        service.incoming_ring(&authority, &identity),
+        IncomingRing::Expired
+    );
+}
+
+#[tokio::test]
 async fn fresh_staged_invite_waits_for_ready_and_ack_independently_of_projection() {
     let mut f = Fixture::new();
 
