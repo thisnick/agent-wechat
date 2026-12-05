@@ -258,6 +258,9 @@ mod tests {
             store.account("missing").unwrap_err(),
             store.runtime("one", "value").unwrap_err(),
             store.runtime("missing", "value").unwrap_err(),
+            store.accounts().unwrap_err(),
+            store.keys_file("one").unwrap_err(),
+            store.account_settings("one").unwrap_err(),
         ] {
             assert_eq!(error.to_string(), "store is closed");
         }

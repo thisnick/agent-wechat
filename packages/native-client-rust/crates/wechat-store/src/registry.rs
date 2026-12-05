@@ -220,3 +220,7 @@ fn account_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Account> {
         schema_compatibility: r.get(3)?,
     })
 }
+
+#[cfg(test)]
+#[path = "registry_tests.rs"]
+mod tests;
