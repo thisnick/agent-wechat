@@ -211,6 +211,19 @@ fn a_receipt_settles_the_request_and_both_messages_share_its_status() {
     let changed = updates(&store);
     assert_eq!(changed.len(), 1);
     assert_eq!(changed[0]["messageId"], by_server(&core, "peer", 11)["id"]);
+    // The receipt message is announced before the update of the request it
+    // settles, and its command's receipt is written after both.
+    let events = store.events("one", 0, 200).unwrap();
+    let position = |kind: &str, id: &Value| {
+        let found = events
+            .iter()
+            .position(|e| e.kind == kind && e.data["messageId"] == *id);
+        found.unwrap()
+    };
+    let receipt_message = by_server(&core, "peer", 13)["id"].clone();
+    let committed = position("message.committed", &receipt_message);
+    assert!(committed < position("message.updated", &changed[0]["messageId"]));
+    assert!(store.runtime("one", "r").unwrap().is_some());
 }
 
 #[test]

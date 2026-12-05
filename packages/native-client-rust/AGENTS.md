@@ -72,5 +72,8 @@ and reason. Retention reads lifetimes from that list.
 - `scripts/smoke/soak.mjs` repeats activity against the simulator and fails on a
   key of no kind, queued work that never drains, per-entity notes that keep
   growing, traffic notes that grow faster over time, leftover admission copies,
-  or requests while idle. Let CI run it on pull requests and nightly
+  requests while idle, or store work beyond the limits pinned in the script
+  (the background loops running, connections, writes and statements per loop
+  pass while idle, the hub's own connections and writes per operation, empty
+  write transactions), which it reads from `wx-dev hub`. Let CI run it on pull requests and nightly
   (`soak.yml`) instead of running it locally unless reproducing a soak failure.

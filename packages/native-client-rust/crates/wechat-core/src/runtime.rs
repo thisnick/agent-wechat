@@ -63,6 +63,8 @@ pub(crate) use session_auth::{authentication_required, SessionFence};
 mod status_control;
 #[path = "system_control.rs"]
 mod system_control;
+#[path = "worker_loop.rs"]
+mod worker_loop;
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -79,6 +81,7 @@ use tokio::sync::Mutex as AsyncMutex;
 use wechat_error::codes;
 use wechat_protocol::{AccountState, DeviceProfile, LoginStatus, NativeOptions};
 use wechat_store::{vault::Vault, Operation, SendIntent, Store};
+use worker_loop::TickOutcome;
 
 // Limit how many commands the writer can apply without releasing the account lock.
 const SYNC_REPLAY_CHUNK_SIZE: usize = 8;
@@ -112,45 +115,6 @@ pub(crate) fn authorization(state: &AccountState) -> Result<[u8; 32]> {
         &state.short_host,
     ))?)
     .into())
-}
-
-struct TickOutcome {
-    push_connected: bool,
-    heartbeat_interval: Option<u64>,
-    retry_delay: Option<u64>,
-}
-
-fn poll_heartbeat_due(next_poll_heartbeat: Option<Instant>, now: Instant) -> bool {
-    next_poll_heartbeat.is_none_or(|deadline| now >= deadline)
-}
-
-fn next_worker_tick_schedule(
-    outcome: TickOutcome,
-    next_poll_heartbeat: Option<Instant>,
-    now: Instant,
-) -> (u64, Option<Instant>) {
-    if outcome.push_connected {
-        return (outcome.retry_delay.map_or(5, |retry| retry.min(5)), None);
-    }
-    if let Some(interval) = outcome.heartbeat_interval {
-        let next_deadline = now + Duration::from_secs(interval);
-        let delay = outcome
-            .retry_delay
-            .map_or(interval, |retry| retry.min(interval));
-        return (delay, Some(next_deadline));
-    }
-    let remaining = next_poll_heartbeat
-        .map(|deadline| {
-            deadline
-                .saturating_duration_since(now)
-                .as_secs()
-                .clamp(1, 30)
-        })
-        .unwrap_or(5);
-    let delay = outcome
-        .retry_delay
-        .map_or(remaining, |retry| retry.min(remaining));
-    (delay, next_poll_heartbeat)
 }
 
 pub struct Core {
@@ -202,6 +166,7 @@ pub struct CoreShared {
     pub(crate) media_storage_maintained: AtomicBool,
     pub(crate) gates: Mutex<BTreeMap<String, Arc<AsyncMutex<()>>>>,
     pub(crate) account_lock_counts: Arc<crate::account_lock::AccountLockCounts>,
+    pub(crate) loop_counts: Arc<crate::loop_counts::LoopCounts>,
     text_send_gates: Mutex<BTreeMap<String, Arc<AsyncMutex<()>>>>,
     operation_gates: Mutex<OperationGates>,
     pub(crate) media_gates: Mutex<BTreeMap<String, Arc<AsyncMutex<()>>>>,
@@ -453,6 +418,7 @@ impl Core {
                 ownership_generation: uuid::Uuid::new_v4().to_string(),
                 gates: Mutex::new(BTreeMap::new()),
                 account_lock_counts: Default::default(),
+                loop_counts: Default::default(),
                 media_gates: Mutex::new(BTreeMap::new()),
                 text_send_gates: Mutex::new(BTreeMap::new()),
                 operation_gates: Mutex::new(BTreeMap::new()),
@@ -668,30 +634,6 @@ impl Core {
             .or_insert_with(|| Arc::new(AsyncMutex::new(())))
             .clone();
         Ok(gate.lock_owned().await)
-    }
-    fn state_unfenced(&self, account: &str) -> Result<AccountState> {
-        let encrypted = self
-            .store
-            .runtime(account, "account-state")?
-            .context(codes::AUTH_REQUIRED)?;
-        let plain = self
-            .vault
-            .open_record(account, "account-state", &encrypted)?;
-        let state: AccountState = serde_json::from_slice(&plain)
-            .map_err(|_| anyhow::anyhow!("invalid protected account state"))?;
-        self.upstream.validate_state(&state)?;
-        Ok(state)
-    }
-    pub fn account_state(&self, account: &str) -> Result<AccountState> {
-        if self.store.runtime(account, "logged-out")?.is_some() {
-            bail!(codes::AUTH_REQUIRED);
-        }
-        let state = match self.native_account_snapshot(account)? {
-            Some(state) => state,
-            None => self.state_unfenced(account)?,
-        };
-        self.check_state_profile(account, &state)?;
-        Ok(state)
     }
     pub(crate) fn save_state(&self, account: &str, state: &AccountState) -> Result<()> {
         self.persist_state(account, state, true)
@@ -2458,37 +2400,6 @@ impl Core {
         )?;
         self.store.retry_blocked(account)
     }
-    fn verify_profile_identity(&self, account: &str, binding: &IdentityBinding) -> Result<()> {
-        let identity = self.read_bound_identity(account, binding)?;
-        if let Ok(state) = self.state_unfenced(account) {
-            if identity.username != state.own_username || identity.uin != state.uin {
-                bail!(codes::ACCOUNT_IDENTITY_MISMATCH);
-            }
-            self.check_state_profile(account, &state)?;
-        }
-        Ok(())
-    }
-    pub(crate) fn write_options(
-        &self,
-        account: &str,
-        intent: &str,
-    ) -> Result<wechat_profile::WriteOptions> {
-        let encrypted = self
-            .store
-            .runtime(account, "profile-write-binding")?
-            .context(codes::PROFILE_WRITES_NOT_ENABLED)?;
-        let binding: IdentityBinding = serde_json::from_slice(&self.vault.open_record(
-            account,
-            "profile-write-binding",
-            &encrypted,
-        )?)?;
-        self.verify_profile_identity(account, &binding)?;
-        Ok(wechat_profile::WriteOptions {
-            exclusive_ownership_confirmed: true,
-            allow_plaintext: false,
-            durable_intent_id: intent.into(),
-        })
-    }
     #[cfg(test)]
     async fn mark_through(
         self: &Arc<Self>,
@@ -2614,75 +2525,7 @@ impl Core {
             self.store.clear_runtime(&account.id, "history-caught-up")?;
             self.start_push_worker(&account.id)?;
             self.start_received_media_worker(&account.id);
-            let core = self.clone();
-            let waker = self.account_waker(&account.id);
-            tokio::spawn(async move {
-                let mut delay = 1;
-                let mut next_poll_heartbeat: Option<Instant> = None;
-                loop {
-                    tokio::select! {
-                        _ = tokio::time::sleep(Duration::from_secs(delay)) => {}
-                        _ = waker.notified() => {}
-                    }
-                    if core.stopping.load(Ordering::SeqCst)
-                        || core.store.account(&account.id).is_err()
-                    {
-                        break;
-                    }
-                    let desired = core.store.runtime(&account.id, "desired").ok().flatten();
-                    let auto_disabled = core
-                        .store
-                        .runtime(&account.id, "auto-connect")
-                        .ok()
-                        .flatten()
-                        .as_deref()
-                        == Some(b"0")
-                        && core
-                            .store
-                            .runtime(&account.id, "validated-generation")
-                            .ok()
-                            .flatten()
-                            .as_deref()
-                            != Some(core.ownership_generation.as_bytes());
-                    if desired.as_deref() != Some(b"connected") || auto_disabled {
-                        next_poll_heartbeat = None;
-                        delay = 2;
-                        continue;
-                    }
-                    let _ = core.recover_read_projections(&account.id).await;
-                    let allow_poll_heartbeat =
-                        poll_heartbeat_due(next_poll_heartbeat, Instant::now());
-                    match core
-                        .tick_with_poll_heartbeat(&account.id, allow_poll_heartbeat)
-                        .await
-                    {
-                        Ok(outcome) => {
-                            let (next_delay, next_deadline) = next_worker_tick_schedule(
-                                outcome,
-                                next_poll_heartbeat,
-                                Instant::now(),
-                            );
-                            delay = next_delay;
-                            next_poll_heartbeat = next_deadline;
-                        }
-                        Err(error) => {
-                            let code = if authentication_required(&error) {
-                                "auth_required"
-                            } else {
-                                "connection_unavailable"
-                            };
-                            let _ = core.store.append_event_once(
-                                &account.id,
-                                &format!("worker:{code}:{}", wechat_store::unix_seconds() / 60),
-                                "account.connection",
-                                &json!({"state":code}),
-                            );
-                            next_poll_heartbeat = None;
-                            delay = (delay * 2).clamp(5, 60);
-                        }
-                    }
-                }
-            });
+            self.spawn_account_worker(account.id);
         }
         Ok(())
     }
@@ -5874,144 +5717,5 @@ pub(crate) mod tests {
         assert_eq!(cancelled.state, "cancelled");
         assert!(store.runtime("one", &key).unwrap().is_none());
         assert!(core.qr("one", &op.id).is_err());
-    }
-    #[test]
-    fn worker_tick_schedule_covers_push_heartbeat_and_early_wake_branches() {
-        let t0 = Instant::now();
-        // No deadline yet allows an initial polling heartbeat.
-        assert!(poll_heartbeat_due(None, t0));
-
-        // Polling heartbeat arms the next deadline and honors shorter retry delays.
-        let (delay, deadline) = next_worker_tick_schedule(
-            TickOutcome {
-                push_connected: false,
-                heartbeat_interval: Some(30),
-                retry_delay: None,
-            },
-            None,
-            t0,
-        );
-        assert_eq!(delay, 30);
-        assert_eq!(deadline, Some(t0 + Duration::from_secs(30)));
-        assert!(!poll_heartbeat_due(deadline, t0 + Duration::from_secs(10)));
-        assert!(poll_heartbeat_due(deadline, t0 + Duration::from_secs(30)));
-
-        let (delay, deadline_with_retry) = next_worker_tick_schedule(
-            TickOutcome {
-                push_connected: false,
-                heartbeat_interval: Some(30),
-                retry_delay: Some(10),
-            },
-            None,
-            t0,
-        );
-        assert_eq!(delay, 10);
-        assert_eq!(deadline_with_retry, Some(t0 + Duration::from_secs(30)));
-
-        // Early wake before the deadline keeps the deadline and sleeps the smaller
-        // of remaining heartbeat time or retry delay (without overshooting deadline).
-        let (delay, kept) = next_worker_tick_schedule(
-            TickOutcome {
-                push_connected: false,
-                heartbeat_interval: None,
-                retry_delay: None,
-            },
-            deadline,
-            t0 + Duration::from_secs(12),
-        );
-        assert_eq!(delay, 18);
-        assert_eq!(kept, deadline);
-
-        let (delay, kept) = next_worker_tick_schedule(
-            TickOutcome {
-                push_connected: false,
-                heartbeat_interval: None,
-                retry_delay: Some(5),
-            },
-            deadline,
-            t0 + Duration::from_secs(12),
-        );
-        assert_eq!(delay, 5);
-        assert_eq!(kept, deadline);
-
-        let (delay, kept) = next_worker_tick_schedule(
-            TickOutcome {
-                push_connected: false,
-                heartbeat_interval: None,
-                retry_delay: Some(25),
-            },
-            deadline,
-            t0 + Duration::from_secs(20),
-        );
-        assert_eq!(delay, 10);
-        assert_eq!(kept, deadline);
-
-        // Sub-second remaining time clamps to 1s so the loop never busy-spins, and
-        // once elapsed the next tick is allowed to send a polling heartbeat again.
-        let (delay, kept) = next_worker_tick_schedule(
-            TickOutcome {
-                push_connected: false,
-                heartbeat_interval: None,
-                retry_delay: None,
-            },
-            deadline,
-            t0 + Duration::from_millis(29_500),
-        );
-        assert_eq!(delay, 1);
-        assert_eq!(kept, deadline);
-        assert!(poll_heartbeat_due(
-            kept,
-            t0 + Duration::from_millis(29_500) + Duration::from_secs(delay)
-        ));
-
-        // Early wake with no armed deadline falls back to 5s.
-        let (delay, kept) = next_worker_tick_schedule(
-            TickOutcome {
-                push_connected: false,
-                heartbeat_interval: None,
-                retry_delay: None,
-            },
-            None,
-            t0,
-        );
-        assert_eq!(delay, 5);
-        assert_eq!(kept, None);
-
-        // Push-connected ticks clear any polling deadline and clamp retry delay to 5s.
-        let (delay, cleared) = next_worker_tick_schedule(
-            TickOutcome {
-                push_connected: true,
-                heartbeat_interval: None,
-                retry_delay: None,
-            },
-            deadline,
-            t0 + Duration::from_secs(5),
-        );
-        assert_eq!(delay, 5);
-        assert_eq!(cleared, None);
-
-        let (delay, cleared) = next_worker_tick_schedule(
-            TickOutcome {
-                push_connected: true,
-                heartbeat_interval: None,
-                retry_delay: Some(2),
-            },
-            deadline,
-            t0 + Duration::from_secs(5),
-        );
-        assert_eq!(delay, 2);
-        assert_eq!(cleared, None);
-
-        let (delay, cleared) = next_worker_tick_schedule(
-            TickOutcome {
-                push_connected: true,
-                heartbeat_interval: None,
-                retry_delay: Some(10),
-            },
-            deadline,
-            t0 + Duration::from_secs(5),
-        );
-        assert_eq!(delay, 5);
-        assert_eq!(cleared, None);
     }
 }

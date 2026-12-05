@@ -66,7 +66,12 @@ fn fixture() -> (tempfile::TempDir, Arc<Core>) {
     result
 }
 
-fn stage_source(core: &Core, contact_stream: bool, neighbors: usize, unresolved: bool) -> String {
+pub(super) fn stage_source(
+    core: &Core,
+    contact_stream: bool,
+    neighbors: usize,
+    unresolved: bool,
+) -> String {
     let mut commands: Vec<_> = (0..neighbors).map(|_| unknown()).collect();
     commands.push(group_command(unresolved));
     stage(core, "source", commands, contact_stream);

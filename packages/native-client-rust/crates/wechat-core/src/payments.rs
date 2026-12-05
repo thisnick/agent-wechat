@@ -6,6 +6,7 @@
 //! Mapped from Linux 4.1.13.26 and checked against received transfer controls
 //! (25 and 45). A red packet control (70) has not been observed. A form this
 //! module doesn't recognize is skipped like any unsupported control.
+use crate::downloads::MSG_TYPE_APP;
 use crate::quotes::{child, leaf};
 use crate::{message_id, Core, MessageSummary, RedPacketStatus, TransferStatus};
 use anyhow::Result;
@@ -185,6 +186,8 @@ enum PaymentFields {
     Transfer(TransferFields),
     RedPacket(RedPacketFields),
 }
+/// A payment found in a message by `Core::payment_in`.
+pub(crate) struct PaymentMessage(PaymentFields);
 fn payment_fields(body: &str) -> Option<PaymentFields> {
     if !body.contains("<wcpayinfo") {
         return None;
@@ -324,7 +327,7 @@ fn saved_status(
 }
 /// Whether a message row is a transfer or red packet.
 pub(crate) fn payment_message(message: &Message) -> bool {
-    message.message_type == 49
+    message.message_type == MSG_TYPE_APP
         && matches!(
             message.local_type.parse::<u64>().map(|value| value >> 32),
             Ok(2000 | 2001)
@@ -372,6 +375,15 @@ fn recorded<T>(result: Result<T>) -> Result<Option<T>> {
 }
 
 impl Core {
+    /// The payment an app message carries, for `record_payment_message`.
+    /// Other messages carry none.
+    pub(crate) fn payment_in(message: &AddMessage, body: &[u8]) -> Option<PaymentMessage> {
+        if i64::from(message.message_type) != MSG_TYPE_APP {
+            return None;
+        }
+        let fields = std::str::from_utf8(body).ok().and_then(payment_fields)?;
+        Some(PaymentMessage(fields))
+    }
     /// Save a projected transfer or red packet message's initial status.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn record_payment_message(
@@ -379,17 +391,12 @@ impl Core {
         account: &str,
         message: &AddMessage,
         sender: &str,
-        body: &[u8],
+        payment: PaymentMessage,
         own: &str,
         receipt: &str,
         origin: &str,
     ) -> Result<()> {
-        if message.message_type != 49 {
-            return Ok(());
-        }
-        let Some(fields) = std::str::from_utf8(body).ok().and_then(payment_fields) else {
-            return Ok(());
-        };
+        let PaymentMessage(fields) = payment;
         let saved =
             recorded(self.save_payment_message(account, message, sender, fields, own, receipt))?;
         if let Some(Some((saved, server))) = saved {

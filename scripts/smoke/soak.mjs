@@ -14,6 +14,21 @@
 // polls and heartbeats, keeps `control.sqlite-shm` mapped without inode churn, and
 // avoids physical disk write churn.
 //
+// The hub's own work counts (#960, read from `wx-dev hub` at /wx-dev/counts and,
+// for the work of shutting down, printed by it on exit) are checked too, against
+// the numbers in LIMITS below:
+// - while idle it runs exactly one of each background loop, opens no
+//   connection, runs no empty write transaction, writes only for heartbeats,
+//   and runs no more statements than each loop's pinned cost per pass times
+//   the passes it counted;
+// - connections it opens for itself (not for read snapshots, which follow the
+//   soak's own reads) and write transactions per operation stay steady from
+//   one checkpoint to the next;
+// - shutting down a settled hub runs no empty write transaction;
+// - over the whole run, empty write transactions come only from the known
+//   functions in LIMITS, within their caps.
+// Every failure names the store call and its count.
+//
 // SOAK_ROUNDS (default 6), SOAK_CHECKPOINT_EVERY (2), SOAK_IDLE_SECONDS (12) and
 // SOAK_SEED (1) size the run. SOAK_DATA_DIR keeps the data folder, and
 // SOAK_REPORT writes the checkpoint measurements as JSON.
@@ -24,6 +39,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { NativeWeChatClient } from "../../packages/shared/src/native-client.ts";
+import * as counted from "./soak-counts.mjs";
 
 const repository = resolve(import.meta.dirname, "../..");
 const binary =
@@ -39,9 +55,50 @@ const account = "personal";
 const peers = ["sim_mei", "sim_daniel"];
 // Requests a hub makes while idle: notification polls and heartbeats.
 const IDLE_REQUESTS = new Set(["poll", "heartbeat"]);
+const nativeRoot = join(repository, "packages/native-client-rust");
+// The hub's work limits, measured on this branch. Each checkpoint prints the
+// measured numbers ("idle work: ..."); lower these as the hub does less.
+const LIMITS = {
+  idle: {
+    // One account and the soak's one event stream.
+    running: { worker: 1, push: 1, receivedMedia: 1, eventStream: 1 },
+    // Statements per pass of each loop while idle, each measured between two
+    // readings with no other pass of a kind but push and event stream under
+    // way: a push pass checks the session (10), an event stream pass reads new
+    // events (2), a received-media pass finds nothing to admit (6), a worker
+    // pass finds nothing to do (47) and a push heartbeat checks and saves the
+    // login (69). The budget counts a pass under way at the window's start in
+    // full, so it is an upper bound whatever the window's length.
+    perPass: { push: 10, eventStream: 2, receivedMedia: 6, worker: 47, pushHeartbeat: 69 },
+    // A push heartbeat saves the network authorization and finishes its
+    // publication.
+    heartbeatWrites: 2,
+  },
+  // Callers that still run empty write transactions: recovery and clean-up
+  // statements that match nothing (#960; follow-up #988). `function` is the
+  // store function, or for `clear_runtime` and `retry_blocked`, which count
+  // under their caller's line, the caller. `max` is allowed per hub start,
+  // per pin or received media operation, or per run, as measured. Lower or
+  // remove an entry once the write is skipped.
+  knownEmptyWrites: [
+    { function: "recover_uncertain_sends", per: "starts", max: 1 },
+    { function: "recover_media_jobs", per: "starts", max: 1 },
+    { function: "recover_call_sessions", per: "starts", max: 1 },
+    { function: "retention_step", per: "starts", max: 1 },
+    // clear_runtime of profile-recovery-pending and history-caught-up.
+    { function: "recover_managed_profiles", per: "starts", max: 2 },
+    { function: "start_workers", per: "starts", max: 1 },
+    // retry_blocked with nothing blocked.
+    { function: "enable_profile_writes", per: "run", max: 1 },
+    // clear_runtime of a contact-pinning-unresolved note that isn't there.
+    { function: "project_group_receipts", per: "pins", max: 1 },
+    // A media listing touches an asset already touched within the day.
+    { function: "touch_media_asset", per: "media", max: 1 },
+  ],
+};
 const processes = new Set();
 const checkpoints = [];
-const totals = { operations: 0, groupChanges: 0, races: 0, crashes: 0, restarts: 0 };
+const totals = { operations: 0, groupChanges: 0, races: 0, crashes: 0, restarts: 0, starts: 0, pins: 0, media: 0 };
 let remote;
 let hub;
 let hubToken;
@@ -49,6 +106,9 @@ let a;
 let controlToken;
 let room;
 let random = mulberry32(seed);
+// The hub's work counts (#960): the whole run's, summed over hub processes,
+// and the activity since the last checkpoint.
+const ledger = new counted.Ledger();
 
 function setting(name, fallback) {
   const value = Number(process.env[name] ?? fallback);
@@ -88,8 +148,9 @@ async function start(command, args = []) {
   child.stderr.on("data", (chunk) => {
     diagnostics = (diagnostics + chunk).slice(-4000);
   });
+  let output = "";
+  const closed = new Promise((resolve) => child.stdout.once("end", resolve));
   const ready = await new Promise((resolve, reject) => {
-    let output = "";
     const timer = setTimeout(() => reject(new Error(`Startup timeout: ${command}`)), 60000);
     child.once("error", (error) => {
       clearTimeout(timer);
@@ -112,7 +173,12 @@ async function start(command, args = []) {
     });
   });
   assert.equal(ready.state, "ready");
-  return { child, ready };
+  // The lines printed after the first, once the process has closed stdout.
+  const rest = async () => {
+    await closed;
+    return output.split("\n").slice(1).filter(Boolean);
+  };
+  return { child, ready, rest };
 }
 async function control(input) {
   const response = await fetch(`http://${remote.ready.upstream}/control`, {
@@ -138,22 +204,48 @@ function active(counts) {
     .reduce((sum, [, n]) => sum + n, 0);
 }
 async function startHub() {
-  hub = await start("hub", ["--upstream", remote.ready.upstream]);
+  hub = await start("hub", ["--upstream", remote.ready.upstream, "--print-counts-on-exit"]);
+  totals.starts += 1;
   hubToken = (await readFile(hub.ready.tokenFile, "utf8")).trim();
   a = new NativeWeChatClient({ baseUrl: hub.ready.endpoint, token: hubToken });
+}
+async function hubCounts() {
+  return counted.readCounts(hub.ready.endpoint, hubToken);
+}
+// Starts counting activity in the running hub.
+async function beginActivity() {
+  ledger.begin(await hubCounts());
 }
 async function waitConnected() {
   await waitFor(`${account} push connected`, async () => (await a.account(account)).incomingTransport === "simulator_push", 60000);
 }
-async function stopHub() {
+// Stops the hub gracefully and counts the work of shutting down, from the
+// counts it prints once its store has closed. With `checkShutdown`, which a
+// checkpoint passes once the idle window has shown the hub settled, shutting
+// down may run no empty write transaction.
+async function stopHub({ checkShutdown = false } = {}) {
+  const before = await hubCounts();
+  ledger.end(before);
   const status = await a.status();
   await a.request("v1/daemon/shutdown", {
     method: "POST",
     body: JSON.stringify({ pid: status.pid, serverId: status.serverId, ownershipGeneration: status.ownershipGeneration }),
   });
   await waitFor("hub shutdown", () => hub.child.exitCode !== null || hub.child.signalCode !== null);
+  const lines = (await hub.rest()).filter((line) => line.startsWith("{"));
+  const stopped = lines.map((line) => JSON.parse(line)).find((line) => line.state === "stopped");
+  assert.ok(stopped, "counter report unavailable: the hub printed no counts when it stopped");
+  const final = counted.validate(stopped.counts);
+  const shutdown = counted.since(final, before);
+  const empty = counted.named(shutdown.store.emptyWrites, nativeRoot);
+  console.error(
+    `shutdown: ${counted.total(shutdown.store.statements)} statements, ${counted.total(counted.writes(shutdown))} write transactions, ${counted.total(shutdown.store.opens)} opens, empty writes ${counted.describe(empty)}`,
+  );
+  if (checkShutdown) assert.deepEqual(empty, [], "empty write transactions while shutting down");
+  ledger.retire(final);
 }
 async function crashHub() {
+  ledger.retire(await hubCounts());
   hub.child.kill("SIGKILL");
   await waitFor("hub killed", () => hub.child.exitCode !== null || hub.child.signalCode !== null);
   totals.crashes += 1;
@@ -222,9 +314,16 @@ async function round(index) {
     steps.push(async () =>
       settleSend(await a.sendText(account, peers[(index + i) % 2], `Soak reply ${seed}.${index}.${i}`, `soak-send-${seed}-${index}-${i}`)),
     );
-  if (fixed || random() < 0.5) steps.push(() => control({ op: "receive_media", account, peer: peers[index % 2], kind: "file" }));
   if (fixed || random() < 0.5)
-    steps.push(async () => finishOperation("pin", await a.setThreadPinned(account, peers[0], index % 2 === 0, `soak-pin-${seed}-${index}`)));
+    steps.push(() => {
+      totals.media += 1;
+      return control({ op: "receive_media", account, peer: peers[index % 2], kind: "file" });
+    });
+  if (fixed || random() < 0.5)
+    steps.push(async () => {
+      totals.pins += 1;
+      return finishOperation("pin", await a.setThreadPinned(account, peers[0], index % 2 === 0, `soak-pin-${seed}-${index}`));
+    });
   if (!fixed)
     for (let i = steps.length - 1; i > 0; i--) {
       const j = Math.floor(random() * (i + 1));
@@ -258,6 +357,7 @@ async function round(index) {
     await crashHub();
     await startHub();
     await waitConnected();
+    await beginActivity();
   }
 }
 async function linuxProcWriteBytes(pid) {
@@ -324,32 +424,36 @@ async function idle() {
   } catch (error) {
     throw new Error(`hub kept sending requests for 120s after activity stopped: ${busy(start, await requests()).join(", ")}`, { cause: error });
   }
+  // Activity has stopped; what it did counts toward this checkpoint.
+  ledger.end(await hubCounts());
   const controlShm = join(data, "hub", "accounts", account, "agent", "control.sqlite-shm");
   const closeStream = await openIdleEventStream();
   try {
     const before = await requests();
+    const countsBefore = await hubCounts();
     const initialShm = await statOrNull(controlShm);
     assert.ok(initialShm && initialShm.size >= 32768, `expected live WAL control.sqlite-shm while idle, got ${initialShm?.size ?? "missing"}`);
     const writeBytesBefore = await linuxProcWriteBytes(hub.child.pid);
     const deadline = Date.now() + idleSeconds * 1000;
     let samples = 0;
+    // The first -shm problem, reported after the counts, which name the code.
+    let shmProblem;
     while (Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, Math.min(500, Math.max(50, deadline - Date.now()))));
       const currentShm = await statOrNull(controlShm);
-      assert.ok(currentShm && currentShm.size >= 32768, `control.sqlite-shm disappeared during idle SSE polling (sample ${samples})`);
-      if (process.platform !== "win32") {
-        assert.equal(
-          currentShm.ino,
-          initialShm.ino,
-          `control.sqlite-shm inode changed during idle SSE polling (${initialShm.ino} -> ${currentShm.ino}, sample ${samples})`,
-        );
-      }
+      if (!(currentShm && currentShm.size >= 32768)) shmProblem ??= `control.sqlite-shm disappeared during idle SSE polling (sample ${samples})`;
+      else if (process.platform !== "win32" && currentShm.ino !== initialShm.ino)
+        shmProblem ??= `control.sqlite-shm inode changed during idle SSE polling (${initialShm.ino} -> ${currentShm.ino}, sample ${samples})`;
       samples += 1;
     }
+    const countsAfter = await hubCounts();
     const writeBytesAfter = await linuxProcWriteBytes(hub.child.pid);
     const after = await requests();
-    const idleWriteBytes = writeBytesBefore !== null && writeBytesAfter !== null ? Math.max(0, writeBytesAfter - writeBytesBefore) : null;
     const idleHeartbeats = (after.heartbeat ?? 0) - (before.heartbeat ?? 0);
+    const work = counted.since(countsAfter, countsBefore);
+    checkIdleWork(countsBefore, countsAfter);
+    assert.equal(shmProblem, undefined, shmProblem);
+    const idleWriteBytes = writeBytesBefore !== null && writeBytesAfter !== null ? Math.max(0, writeBytesAfter - writeBytesBefore) : null;
     // When no push heartbeat fired during the idle window (avoiding a 30s
     // heartbeat WAL write or 1000-page auto-checkpoint), physical writes must
     // stay well below uncached WAL -shm churn (~32 KiB per 500ms SSE poll).
@@ -361,7 +465,7 @@ async function idle() {
       );
     }
     assert.deepEqual(busy(before, after), [], `hub sent requests while idle for ${idleSeconds}s`);
-    return { idleWriteBytes, idleHeartbeats, idleSamples: samples };
+    return { idleWriteBytes, idleHeartbeats, idleSamples: samples, work };
   } finally {
     await closeStream();
   }
@@ -371,9 +475,48 @@ function traffic(families) {
     .filter((f) => f.growth === "perTraffic" || f.growth === "archive")
     .reduce((sum, f) => ({ rows: sum.rows + f.rows, bytes: sum.bytes + f.bytes }), { rows: 0, bytes: 0 });
 }
+// Prints the hub's work counts while idle and checks them against LIMITS.
+function checkIdleWork(before, after) {
+  const work = counted.since(after, before);
+  const statements = counted.total(work.store.statements);
+  const budget = counted.idleBudget(before, after, LIMITS.idle.perPass);
+  const passes = budget.parts.map((part) => `${part.passes} ${part.loop} × ${LIMITS.idle.perPass[part.loop]}`).join(" + ");
+  console.error(
+    `idle work: ${statements} statements, budget ${budget.statements} (${passes}), margin ${budget.statements - statements}, ${counted.total(counted.writes(work))} write transactions, ${counted.total(work.store.opens)} opens, ${counted.total(work.accountLocks)} account lock acquisitions; running ${counted.describe(after.loops.running)}`,
+  );
+  console.error(`  idle statements: ${counted.describe(counted.named(work.store.statements, nativeRoot), 6)}`);
+  const findings = counted.idleFindings(before, after, LIMITS.idle, nativeRoot);
+  assert.deepEqual(findings, [], `hub work while idle for ${idleSeconds}s`);
+}
+// Checks connections the hub opened for itself and write transactions per
+// operation since the last checkpoint against the first checkpoint's.
+function checkCost(index, activity) {
+  const operations = totals.operations - (index > 0 ? checkpoints[index - 1].operations : 0);
+  const cost = counted.perOperation(activity, operations);
+  activity.perOperation = cost;
+  const own = counted.ownOpens(activity);
+  console.error(
+    `  activity: ${operations} operations, ${counted.total(own)} opens of its own (${cost.opens.toFixed(2)} per operation) and ${counted.total(activity.store.snapshotOpens)} for read snapshots, ${counted.total(counted.writes(activity))} write transactions (${cost.writes.toFixed(2)} per operation), ${counted.total(activity.store.statements)} statements`,
+  );
+  if (index >= 1) {
+    // Rounds after the first checkpoint vary their mix of operations, so the
+    // write cost may wander; it must not grow over time. The hub's own opens
+    // don't follow the mix.
+    const first = checkpoints[0].activity.perOperation;
+    const grew = [];
+    if (cost.opens > first.opens * 2)
+      grew.push(`own opens per operation ${first.opens.toFixed(2)} -> ${cost.opens.toFixed(2)}: ${counted.describe(counted.named(own, nativeRoot))}`);
+    if (cost.writes > first.writes * 2 + 2)
+      grew.push(
+        `write transactions per operation ${first.writes.toFixed(2)} -> ${cost.writes.toFixed(2)}: ${counted.describe(counted.named(counted.writes(activity), nativeRoot))}`,
+      );
+    assert.deepEqual(grew, [], "store work per operation grew after the first checkpoint");
+  }
+}
 async function checkpoint(afterRound) {
   const idleMetrics = await idle();
-  await stopHub();
+  const activity = ledger.takeActivity();
+  await stopHub({ checkShutdown: true });
   totals.restarts += 1;
   const hubDir = join(data, "hub");
   const agentDir = join(hubDir, "accounts", account, "agent");
@@ -389,12 +532,13 @@ async function checkpoint(afterRound) {
   const store = report.accounts[account];
   assert.ok(store, "audit found the account");
   assert.equal(store.walBytes, 0, `expected settled control.sqlite WAL (0 bytes) after graceful shutdown, got ${store.walBytes}`);
-  const point = { afterRound, operations: totals.operations, requests: await requests(), idle: idleMetrics, store, leftovers: report.leftovers };
+  const point = { afterRound, operations: totals.operations, requests: await requests(), idle: idleMetrics, activity, store, leftovers: report.leftovers };
   checkpoints.push(point);
   const index = checkpoints.length - 1;
   console.error(
     `checkpoint ${index} after round ${afterRound}: ${store.rows} notes, ${store.bytes} bytes, longest key ${store.maxKey}, file ${store.fileBytes} bytes (WAL ${store.walBytes}, journal ${store.journalBytes}), ${totals.operations} operations`,
   );
+  checkCost(index, activity);
   assert.equal(store.unknownRows, 0, `notes of no registered kind: ${JSON.stringify(store.unknownSamples)}`);
   assert.equal(store.oversizedRows, 0, "notes with oversized keys");
   assert.equal(store.malformedRows, 0, `notes whose key doesn't match its kind: ${JSON.stringify(store.malformedSamples)}`);
@@ -435,6 +579,7 @@ async function checkpoint(afterRound) {
   }
   await startHub();
   await waitConnected();
+  await beginActivity();
 }
 
 try {
@@ -444,11 +589,22 @@ try {
   await login();
   const created = await finishOperation("create soak group", await a.createGroup(account, { members: peers, name: "Soak group" }, `soak-group-${seed}`));
   room = created.result.groupId;
+  await beginActivity();
   console.error(`soak: ${rounds} rounds, checkpoint every ${checkpointEvery}, idle ${idleSeconds}s, seed ${seed}`);
   for (let index = 0; index < rounds; index++) {
     await round(index);
     if ((index + 1) % checkpointEvery === 0 || index === rounds - 1) await checkpoint(index);
   }
+  // The last start's storage maintenance may still be running, so this stop
+  // only adds its counts to the run's; the checkpoints checked shutdown.
+  await stopHub();
+  const empty = counted.named(ledger.run.store.emptyWrites, nativeRoot);
+  console.error(
+    `empty write transactions over the run (${totals.starts} hub starts, ${totals.pins} pins, ${totals.media} media): ${counted.describe(empty, 20)}`,
+  );
+  const units = { starts: totals.starts, pins: totals.pins, media: totals.media };
+  const emptyFindings = counted.emptyWriteFindings(ledger.run, LIMITS.knownEmptyWrites, units, nativeRoot);
+  assert.deepEqual(emptyFindings, [], "empty write transactions beyond LIMITS.knownEmptyWrites");
   const counts = await requests();
   // Each change fetches the roster once, plus once per injected failure, and a
   // restart can interrupt a refresh after its roster lookup.
@@ -458,7 +614,7 @@ try {
   );
   console.log(JSON.stringify({ ok: true, rounds, seed, totals, checkpoints: checkpoints.length }));
 } finally {
-  if (process.env.SOAK_REPORT) await writeFile(process.env.SOAK_REPORT, JSON.stringify({ rounds, seed, totals, checkpoints }, null, 2));
+  if (process.env.SOAK_REPORT) await writeFile(process.env.SOAK_REPORT, JSON.stringify({ rounds, seed, totals, checkpoints, runCounts: ledger.run }, null, 2));
   if (remote && controlToken) {
     await fetch(`http://${remote.ready.upstream}/shutdown`, {
       method: "POST",

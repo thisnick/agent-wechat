@@ -19,7 +19,7 @@ on:
       - 'packages/shared/src/native*'
       - 'scripts/generate-types.sh'
       - 'scripts/smoke/simulator.mjs'
-      - 'scripts/smoke/soak.mjs'
+      - 'scripts/smoke/soak*.mjs'
       - '.github/workflows/soak.yml'
       - 'scripts/smoke/calls-api.mjs'
       - 'packages/openclaw-extension/src/calls*'

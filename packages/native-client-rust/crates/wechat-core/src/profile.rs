@@ -84,19 +84,35 @@ pub fn mentions(source: Option<&str>, own: Option<&str>) -> Value {
         .collect();
     json!({"state":"known","userIds":users,"self":own.map(|own|users.contains(&own)),"all":all,"source":"msgsource.atuserlist"})
 }
+/// The account's profile root and key file path, read from the store once
+/// for one check. Nothing keeps them between calls, so the next check sees
+/// a changed key file or a removed account (#979).
+pub(crate) struct ProfileRecords {
+    pub(crate) root: std::path::PathBuf,
+    pub(crate) keys: Option<std::path::PathBuf>,
+}
+
 impl Core {
+    pub(crate) fn profile_records(&self, account: &str) -> Result<ProfileRecords> {
+        Ok(ProfileRecords {
+            root: self.store.account(account)?.profile_path,
+            keys: self.store.keys_file(account)?,
+        })
+    }
     pub fn profile_location_keys(&self, account: &str) -> Result<(ProfileLocation, KeyFile)> {
-        let record = self.store.account(account)?;
-        let keys_path = self
-            .store
-            .keys_file(account)?
-            .context(codes::PROFILE_KEYS_MISSING)?;
+        Self::profile_location_with(&self.profile_records(account)?)
+    }
+    /// The profile location and keys from records a check already read.
+    pub(crate) fn profile_location_with(
+        records: &ProfileRecords,
+    ) -> Result<(ProfileLocation, KeyFile)> {
+        let keys_path = records.keys.as_ref().context(codes::PROFILE_KEYS_MISSING)?;
         let keys = KeyFile::load(keys_path)?;
-        let path = if record.profile_path.join("db_storage").is_dir() {
-            record.profile_path
+        let path = if records.root.join("db_storage").is_dir() {
+            records.root.clone()
         } else {
-            record
-                .profile_path
+            records
+                .root
                 .join("xwechat_files")
                 .join(&keys.account_binding)
         };

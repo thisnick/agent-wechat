@@ -24,6 +24,8 @@ pub use forward_handle::ForwardAccount;
 mod forwarded;
 mod group_handle;
 pub use group_handle::GroupAccount;
+mod loop_counts;
+pub use loop_counts::{LoopGuard, LoopKind, LoopSnapshot};
 mod links;
 pub use links::{LinkCard, ShareSendRequest};
 mod locations;

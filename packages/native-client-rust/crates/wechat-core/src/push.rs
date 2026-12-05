@@ -168,9 +168,12 @@ impl Core {
             &json!({"state":"connected","transport":if self.upstream.kind() == crate::upstream::UpstreamKind::Simulator {"simulator"} else {"native_longlink"}}),
         )?;
         let mut next_heartbeat = Instant::now() + heartbeat_interval(&heartbeat);
+        let _running = self.loop_running(crate::LoopKind::Push);
         loop {
+            let _pass = self.loop_pass(crate::LoopKind::Push);
             self.push_state(account, &fence)?;
             if Instant::now() >= next_heartbeat {
+                let _beat = self.loop_pass(crate::LoopKind::PushHeartbeat);
                 let guard = self.lock_account(account).await?;
                 let core = self.clone();
                 let owned = account.to_owned();
@@ -303,23 +306,20 @@ impl Core {
         trigger: &str,
         yield_writer: Option<&mut dyn FnMut() -> Result<()>>,
     ) -> Result<Value> {
-        let origin = if self.store.runtime(account, "history-caught-up")?.is_some() {
-            "live"
-        } else {
-            "catchup"
-        };
+        let caught_up = self.store.runtime(account, "history-caught-up")?.is_some();
+        let origin = if caught_up { "live" } else { "catchup" };
         let raw = serde_json::to_vec(&batch)?;
         let id = format!("{:x}", Sha256::digest(&raw));
+        // The origin is staged with the batch, so a stop right after staging
+        // can't leave a live batch to be replayed as catch-up.
         let fresh = self.store.stage_sync_if_new(
             account,
             &id,
             &self.vault.seal(account, &format!("apply:{id}"), &raw)?,
             &self.vault.seal(account, "received-cursor", &batch.cursor)?,
+            origin,
         )?;
         if fresh {
-            self.store
-                .put_runtime(account, &format!("apply-origin:{id}"), origin.as_bytes())?;
-
             crate::calls::notifications::after_sync_staged(self, account, &id, &batch, origin);
         }
         let continuation = batch.continuation;
@@ -327,7 +327,9 @@ impl Core {
         drop(batch);
         let projection = self.project_pending_with_yield(account, true, yield_writer)?;
         let _ = self.schedule_sticker_reconciliation(account);
-        if !continuation {
+        // Only a worker start clears it, so a batch that found it set has
+        // nothing to write.
+        if !continuation && !caught_up {
             self.store.put_runtime(account, "history-caught-up", b"1")?;
         }
         self.store.append_event(account,"sync.received",&json!({"batchId":id,"commandCount":command_count,"profileProjection":"pending","continuation":continuation,"transport":transport,"trigger":trigger}))?;

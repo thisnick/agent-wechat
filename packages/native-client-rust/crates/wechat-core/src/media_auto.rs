@@ -187,7 +187,9 @@ impl Core {
         let core = self.clone();
         let account = account.to_owned();
         tokio::spawn(async move {
+            let _running = core.loop_running(crate::LoopKind::ReceivedMedia);
             loop {
+                let pass = core.loop_pass(crate::LoopKind::ReceivedMedia);
                 if core.stopping.load(Ordering::SeqCst) || core.store.account(&account).is_err() {
                     break;
                 }
@@ -200,6 +202,7 @@ impl Core {
                     })
                     .await;
                 }
+                drop(pass);
                 tokio::time::sleep(Duration::from_secs(1)).await;
             }
         });

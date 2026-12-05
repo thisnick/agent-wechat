@@ -1,10 +1,10 @@
 use super::encrypted_roundtrip::{add, state};
 use super::*;
-use crate::account_lock::describe_acquisitions;
 use crate::account_network::AccountNetworkPermit;
 use std::sync::mpsc;
 use tokio::{sync::oneshot, time::timeout};
 use wechat_protocol::{protobuf as p, wire::SyncBatch};
+use wechat_store::describe_counts;
 
 const DEADLINE: Duration = Duration::from_secs(20);
 
@@ -953,7 +953,7 @@ async fn committed_reads_take_the_account_lock_once_and_query_without_it() {
         .unwrap();
     assert!(timing.parallel);
     let taken = core.account_lock_acquisitions_since(&before);
-    let described = describe_acquisitions(&taken);
+    let described = describe_counts(&taken);
     assert_eq!(taken.values().sum::<u64>(), 2, "{described}");
     assert!(
         taken
