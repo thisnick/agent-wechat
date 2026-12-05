@@ -649,3 +649,63 @@ async fn a_retried_own_pat_projection_keeps_its_row_when_a_name_changed() {
     assert_eq!(again.id, row.id);
     assert_eq!(content(&again), content(&row));
 }
+
+// A pat recall that stopped after its delete moved the chat list back, but before the
+// summary was restored and the chat announced, is finished by the retry: the summary comes
+// back and `thread.updated` is written once.
+#[test]
+fn a_retried_pat_recall_finishes_the_chat_list_and_announces_it_once() {
+    let (_temporary, store, core) = fixture();
+    core.apply_sync_command(
+        "one",
+        &add(1, "peer", OWN, b"hello", 400, 100),
+        "text",
+        "live",
+    )
+    .unwrap();
+    let xml = sysmsg("peer", OWN, OWN, "\"${peer}\" tickled me");
+    core.apply_sync_command(
+        "one",
+        &pat_command("peer", OWN, &xml, 500, 101),
+        "pat",
+        "live",
+    )
+    .unwrap();
+    let [pat] = pat_rows(&core, "peer").try_into().unwrap();
+    let (location, keys) = core.profile_location_keys("one").unwrap();
+    wechat_profile::delete_projected_message(
+        &location,
+        &keys,
+        &pat.id,
+        wechat_profile::PAT_LOCAL_TYPE,
+        &core.write_options("one", "first-attempt").unwrap(),
+    )
+    .unwrap();
+    assert_eq!(field(&session(&core, "peer").raw_fields, "summary"), "");
+    let marker = wechat_store::RecallMarker {
+        thread_id: "peer".into(),
+        server_id: "500".into(),
+        message_id: Some(crate::message_id(&pat.id).unwrap()),
+        source_created_at: Some(101),
+        observed_at: "2026-12-05T00:00:00Z".into(),
+        recalled_at: Some(102),
+        origin: "live".into(),
+        projection_state: "pending".into(),
+    };
+    let announced = |store: &Store| {
+        events(store, "thread.updated")
+            .iter()
+            .filter(|data| data["source"] == "pat_recall")
+            .count()
+    };
+    for _ in 0..2 {
+        assert!(!core
+            .project_pat_recall("one", &marker, "recall-receipt")
+            .unwrap());
+        assert_eq!(
+            field(&session(&core, "peer").raw_fields, "summary"),
+            "hello"
+        );
+        assert_eq!(announced(&store), 1);
+    }
+}

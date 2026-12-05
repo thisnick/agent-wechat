@@ -707,7 +707,8 @@ impl Core {
     /// previous message and announce the chat. Returns `false` when the target
     /// isn't a stored pat. When the marker's row is already gone (a retry
     /// after a delete whose chat-list update didn't finish), the chat list is
-    /// still repaired, and `false` lets the ordinary recall finish.
+    /// still repaired and announced, and `false` lets the ordinary recall
+    /// finish.
     pub(crate) fn project_pat_recall(
         &self,
         account: &str,
@@ -727,14 +728,19 @@ impl Core {
                 };
                 // The marker's row can survive as another message, such as an upload notice
                 // its file replaced: that is an ordinary recall. A row that is gone is a pat
-                // delete to finish only while the chat list still names it as a pat.
+                // delete to finish only while the chat list still shows that delete
+                // unfinished: still naming the pat, or moved back without its summary.
                 match reader
                     .messages_by_ids(std::slice::from_ref(&source), own.as_deref())?
                     .as_slice()
                 {
                     [row] if is_pat(row) => (source, true),
                     [_] => return Ok(false),
-                    _ if session_names_pat(&reader, thread, &source)? => (source, false),
+                    _ if session_names_pat(&reader, thread, &source)?
+                        || session_awaiting_summary(&reader, thread, own.as_deref())?.is_some() =>
+                    {
+                        (source, false)
+                    }
                     _ => return Ok(false),
                 }
             }
@@ -753,16 +759,14 @@ impl Core {
             &options,
         )?;
         self.restore_session_after_delete(account, thread, own.as_deref(), &location, &options)?;
-        if deleting {
-            // `message.recalled` is written before the row goes; this tells
-            // clients the chat list changed once it has.
-            self.store.append_event_once(
-                account,
-                &format!("pat-recall:{receipt}"),
-                "thread.updated",
-                &json!({"threadId":thread,"source":"pat_recall"}),
-            )?;
-        }
+        // `message.recalled` is written before the row goes; this tells clients the chat list
+        // changed once it has, also when a retry only finishes the chat list.
+        self.store.append_event_once(
+            account,
+            &format!("pat-recall:{receipt}"),
+            "thread.updated",
+            &json!({"threadId":thread,"source":"pat_recall"}),
+        )?;
         Ok(deleting)
     }
 
@@ -779,29 +783,9 @@ impl Core {
         options: &WriteOptions,
     ) -> Result<()> {
         let reader = self.profile_reader(account)?;
-        let Some(latest) = reader
-            .latest_messages(&[thread.to_owned()], own)?
-            .remove(thread)
-        else {
+        let Some(latest) = session_awaiting_summary(&reader, thread, own)? else {
             return Ok(());
         };
-        let query = ListQuery {
-            limit: Some(50),
-            search: Some(thread.into()),
-            ..Default::default()
-        };
-        let text = |fields: &RawFields, name: &str| match fields.get(name) {
-            Some(SqlValue::Text(value) | SqlValue::Integer(value)) => value.clone(),
-            _ => String::new(),
-        };
-        let waiting = reader.threads(&query)?.items.iter().any(|session| {
-            session.username == thread
-                && text(&session.raw_fields, "last_msg_locald_id") == latest.id.local_id
-                && text(&session.raw_fields, "summary").is_empty()
-        });
-        if !waiting {
-            return Ok(());
-        }
         let (_, keys) = self.profile_location_keys(account)?;
         let summary = stored_session_summary(&latest, own);
         wechat_profile::apply_message_session_projection(
@@ -846,6 +830,36 @@ fn session_names_pat(
                 && text(fields, "last_msg_sub_type") == PAT_APP_SUBTYPE.to_string())
                 || text(fields, "unread_first_pat_msg_local_id") == source.local_id)
     }))
+}
+
+/// The chat's newest remaining message, when its session points at it with an empty summary:
+/// what a delete leaves until the summary is restored.
+fn session_awaiting_summary(
+    reader: &ProfileReader,
+    thread: &str,
+    own: Option<&str>,
+) -> Result<Option<wechat_profile::Message>> {
+    let Some(latest) = reader
+        .latest_messages(&[thread.to_owned()], own)?
+        .remove(thread)
+    else {
+        return Ok(None);
+    };
+    let query = ListQuery {
+        limit: Some(50),
+        search: Some(thread.into()),
+        ..Default::default()
+    };
+    let text = |fields: &RawFields, name: &str| match fields.get(name) {
+        Some(SqlValue::Text(value) | SqlValue::Integer(value)) => value.clone(),
+        _ => String::new(),
+    };
+    let waiting = reader.threads(&query)?.items.iter().any(|session| {
+        session.username == thread
+            && text(&session.raw_fields, "last_msg_locald_id") == latest.id.local_id
+            && text(&session.raw_fields, "summary").is_empty()
+    });
+    Ok(waiting.then_some(latest))
 }
 
 #[cfg(test)]
