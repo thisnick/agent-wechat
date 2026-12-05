@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import type { NativeMessage } from "@agent-wechat/shared";
+import { NativeApiError, type NativeMessage } from "@agent-wechat/shared";
 import { acceptNativeEvent, dispatchNativeMessage, projectNativeRead, synchronizeNativeEvents } from "./native-monitor.ts";
 import { fixture } from "./native-monitor.test-helpers.ts";
 function deferred<T>() {
@@ -318,4 +318,24 @@ test("a fresh exact occupant has a distinct host turn and reply key while duplic
   assert.equal(value.state.accept("3", { ...b }, "live"), false);
   assert.equal(await dispatchNativeMessage({ ...value, message: b }), "needs_review");
   assert.equal(keys.length, 2);
+});
+test("a committed message deleted before it is read, such as a recalled pat, is skipped and the cursor moves on", async (t) => {
+  const value = fixture(t);
+  value.client.message = async () => {
+    throw new NativeApiError(404, "message_not_found");
+  };
+  const committed = {
+    cursor: "2",
+    kind: "message.committed",
+    createdAt: new Date().toISOString(),
+    data: { messageId: "pat-1", threadId: value.message.threadId, origin: "live", direction: "incoming" },
+  };
+  assert.equal(await acceptNativeEvent(value.client, "a", value.state, committed), undefined);
+  assert.equal(value.state.cursor, "2");
+  // Any other failure still keeps the cursor for a retry.
+  value.client.message = async () => {
+    throw new NativeApiError(503, "temporarily_unavailable", true);
+  };
+  await assert.rejects(acceptNativeEvent(value.client, "a", value.state, { ...committed, cursor: "3" }));
+  assert.equal(value.state.cursor, "2");
 });

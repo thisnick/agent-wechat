@@ -170,7 +170,17 @@ export async function acceptNativeEvent(
     state.advance(event.cursor);
     return undefined;
   }
-  const message = await client.message(accountId, event.data.messageId);
+  let message: NativeMessage;
+  try {
+    message = await client.message(accountId, event.data.messageId);
+  } catch (error) {
+    // The message is gone, such as a pat recalled before this event was read: nothing to take in.
+    if (error instanceof NativeApiError && error.status === 404) {
+      state.advance(event.cursor);
+      return undefined;
+    }
+    throw error;
+  }
   if (message.id !== event.data.messageId || message.accountId !== accountId || message.threadId !== event.data.threadId)
     throw Error("Native committed message identity mismatch");
   if (message.direction !== "incoming" || (options.answerable && !(await options.answerable(message)))) {
