@@ -133,6 +133,8 @@ async fn saved_item_reads_canonicalize_the_id_and_reject_a_malformed_one() {
 async fn saved_original_downloads_reject_a_malformed_sticker_id() {
     let (_temp, core, app) = setup();
     save_one(&core);
+    // Signed in: an account that isn't gets 409 auth_required before the lookup.
+    crate::test_accounts::sign_in(&core);
     let uri = "/v1/accounts/one/sticker-downloads";
     // Before routing through the handle this was 404 custom_sticker_not_found.
     let (status, body) = send(
@@ -298,10 +300,12 @@ fn sticker_admissions() -> Vec<(&'static str, String, Option<Value>, Option<Stri
             sticker_id: SAVED.into(),
         },
     };
-    let download = StickerDownloadRequest {
-        asset_id: None,
-        sticker_id: None,
-        pack_id: Some("synthetic.pack".into()),
+    let download = |pack_id: Option<&str>, sticker_id: Option<&str>, asset_id: Option<&str>| {
+        StickerDownloadRequest {
+            asset_id: asset_id.map(Into::into),
+            sticker_id: sticker_id.map(Into::into),
+            pack_id: pack_id.map(Into::into),
+        }
     };
     let add = AddCustomStickerRequest {
         source: CustomStickerSource::Prepared {
@@ -319,7 +323,23 @@ fn sticker_admissions() -> Vec<(&'static str, String, Option<Value>, Option<Stri
         (
             "POST",
             one("sticker-downloads"),
-            Some(json(&download)),
+            Some(json(&download(Some("synthetic.pack"), None, None))),
+            None,
+        ),
+        (
+            "POST",
+            one("sticker-downloads"),
+            Some(json(&download(None, Some(SAVED), None))),
+            None,
+        ),
+        (
+            "POST",
+            one("sticker-downloads"),
+            Some(json(&download(
+                None,
+                None,
+                Some("sticker_preview_synthetic"),
+            ))),
             None,
         ),
         ("POST", one("custom-stickers"), Some(json(&add)), None),
@@ -360,7 +380,10 @@ async fn sticker_admissions_report_a_signed_out_account_as_auth_required() {
             send_matching(app.clone(), method, &uri, body, key, revision.as_deref()).await;
         let (status, code) = error(status, &body);
         actual.push(format!("{method} {uri}: {} {code}", status.as_u16()));
-        // Before, each of these was 500 operation_failed (media_authorization_changed).
+        // Before, the requests that take the media fence were 500
+        // operation_failed (media_authorization_changed). A Saved original
+        // download was 202 with a job that fails later, and an unknown preview
+        // asset was 404.
         expected.push(format!("{method} {uri}: 409 auth_required"));
     }
     assert_eq!(actual, expected);

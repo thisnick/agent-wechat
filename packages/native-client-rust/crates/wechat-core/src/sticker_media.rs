@@ -34,6 +34,8 @@ impl Core {
         if let Some(row) = self.store.find_media_job(account, &key, &hash)? {
             return Ok(public_job(account, &row));
         }
+        // As for the other sticker admissions; a signed-out account starts no job.
+        self.account_state(account)?;
         let asset = self.media_asset(account, id)?;
         ensure!(
             asset.kind == MediaKind::Image
@@ -236,6 +238,7 @@ impl Core {
         if let Some(row) = self.store.find_media_job(account, &key, &hash)? {
             return Ok(public_job(account, &row));
         }
+        self.account_state(account)?;
         let item = self.custom_sticker(account, sticker)?;
         let asset = item.original.context(codes::STICKER_SOURCE_UNAVAILABLE)?;
         ensure!(
