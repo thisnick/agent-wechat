@@ -18,6 +18,9 @@ impl Counted {
     /// from now on. Call it once, right after opening.
     pub(crate) fn attach(&self, db: &Connection) {
         self.counters.opens.record(self.label());
+        if self.snapshot {
+            self.counters.snapshot_opens.record(self.label());
+        }
         // SAFETY: `db` is open for the whole call, so its handle is valid.
         unsafe {
             let handle = db.handle();

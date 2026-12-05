@@ -183,6 +183,7 @@ fn a_store_reuses_its_control_connection_and_counts_read_snapshots() {
     let described = counted.describe();
     // The control connection stays open between calls (#890, #891).
     assert_eq!(counted.opens_of(Database::Control), 0, "{described}");
+    assert!(store.counts().snapshot_opens.is_empty(), "{described}");
     assert!(counted.closes.is_empty(), "{described}");
     assert_eq!(counted.write_transaction_count(), 2, "{described}");
     assert_eq!(counted.empty_write_count(), 0, "{described}");
@@ -218,10 +219,12 @@ fn a_store_reuses_its_control_connection_and_counts_read_snapshots() {
     drop(snapshot);
     let counted = store.counts().since(&before);
     let described = counted.describe();
-    // A read snapshot pins its own registry and control connections.
+    // A read snapshot pins its own registry and control connections, and
+    // says so.
     for database in [Database::Registry, Database::Control] {
         assert_eq!(counted.opens_of(database), 1, "{described}");
     }
+    assert_eq!(counted.snapshot_opens, counted.opens, "{described}");
     assert!(counted.opens.keys().all(from_this_file), "{described}");
     assert_eq!(counted.closes.values().sum::<u64>(), 2, "{described}");
     assert_eq!(counted.write_transaction_count(), 0, "{described}");

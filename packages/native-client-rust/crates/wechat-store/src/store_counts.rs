@@ -156,6 +156,9 @@ impl fmt::Display for TransactionLabel {
 pub struct StoreCounts {
     /// Connections opened.
     pub opens: BTreeMap<Label, u64>,
+    /// Connections opened for read snapshots, which a request opens on
+    /// purpose and closes when it ends. Also counted in `opens`.
+    pub snapshot_opens: BTreeMap<Label, u64>,
     /// Connections closed.
     pub closes: BTreeMap<Label, u64>,
     /// Statements that finished, `BEGIN`, `COMMIT` and `PRAGMA` included.
@@ -182,6 +185,7 @@ impl StoreCounts {
         use crate::event_counts::counts_since as since;
         Self {
             opens: since(&self.opens, &before.opens),
+            snapshot_opens: since(&self.snapshot_opens, &before.snapshot_opens),
             closes: since(&self.closes, &before.closes),
             statements: since(&self.statements, &before.statements),
             transactions: since(&self.transactions, &before.transactions),
@@ -229,6 +233,7 @@ impl StoreCounts {
         use crate::event_counts::describe_counts as describe;
         let parts = [
             ("opens", describe(&self.opens)),
+            ("read snapshot opens", describe(&self.snapshot_opens)),
             ("closes", describe(&self.closes)),
             ("transactions", describe(&self.transactions)),
             ("rows changed", describe(&self.rows_changed)),
@@ -250,6 +255,7 @@ impl StoreCounts {
 #[derive(Default)]
 pub(crate) struct Counters {
     opens: EventCounts<Label>,
+    snapshot_opens: EventCounts<Label>,
     closes: EventCounts<Label>,
     statements: EventCounts<Label>,
     transactions: EventCounts<TransactionLabel>,
@@ -293,6 +299,7 @@ impl Counters {
     fn snapshot(&self) -> StoreCounts {
         StoreCounts {
             opens: self.opens.snapshot(),
+            snapshot_opens: self.snapshot_opens.snapshot(),
             closes: self.closes.snapshot(),
             statements: self.statements.snapshot(),
             transactions: self.transactions.snapshot(),
@@ -371,11 +378,25 @@ impl Drop for Scope {
 pub(crate) struct Counted {
     counters: Arc<Counters>,
     database: Database,
+    /// Whether the connection belongs to a read snapshot.
+    snapshot: bool,
 }
 
 impl Counted {
     pub(crate) fn new(counters: Arc<Counters>, database: Database) -> Self {
-        Self { counters, database }
+        Self {
+            counters,
+            database,
+            snapshot: false,
+        }
+    }
+
+    /// The same, for a read snapshot's connection.
+    pub(crate) fn for_snapshot(self) -> Self {
+        Self {
+            snapshot: true,
+            ..self
+        }
     }
 
     fn label(&self) -> Label {

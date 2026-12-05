@@ -56,14 +56,16 @@ impl Store {
                 r.get::<_, i64>(0)
             })?;
             let control_path = self.account_dir(account)?.join("agent/control.sqlite");
-            let pinned_control = pin(&control_path, &self.counted(Database::Control))?;
+            let counted = self.counted(Database::Control).for_snapshot();
+            let pinned_control = pin(&control_path, &counted)?;
             if !default_owner_ok {
                 let _ = crate::admission::reclaim_companions(&control_path);
             }
             // Pin registry while still holding `self.db` so a concurrent
             // `Store::close()` cannot close `registry.sqlite` and latch the
             // store closed before this read-only handle opens.
-            let pinned_registry = pin(&registry_path, &self.counted(Database::Registry))?;
+            let counted = self.counted(Database::Registry).for_snapshot();
+            let pinned_registry = pin(&registry_path, &counted)?;
             if !default_owner_ok {
                 let _ = crate::admission::reclaim_companions(&registry_path);
             }
