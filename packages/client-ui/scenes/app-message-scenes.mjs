@@ -30,8 +30,7 @@ export const appMessageScenes = [
   {
     name: "group-note",
     route: "chat",
-    description:
-      "A Group Note in a group, as two copies: each new entry posts the whole list again. The bubble shows the note's text and its entry count.",
+    description: "A Group Note in a group as two copies, each repeating the whole list, shown as text bubbles with their entry counts.",
     viewports: ["desktop", "narrow"],
     setup: groupNoteWorld,
     target: (world) => ({ account: ACCOUNT.id, thread: world.group }),
