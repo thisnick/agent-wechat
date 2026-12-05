@@ -77,7 +77,7 @@ pub(super) async fn prepare(
     } else {
         CallType::Voice
     };
-    let (mailbox, commands) = Mailbox::new(room, room_key, member);
+    let (mailbox, commands) = Mailbox::new(room, room_key, member, request.expires);
     let (audio, receive_audio) = mpsc::sync_channel(32);
     let (video, receive_video) = mpsc::sync_channel(8);
     let (video_keyframe_requests, keyframe_rx) = mpsc::sync_channel(8);
@@ -501,8 +501,12 @@ impl Actor {
                     })?;
                 }
             } else {
-                // No controller owns an unanswered offer. Neither local expiry
-                // nor disappearing listeners grants a user Reject operation.
+                // No controller owns an unanswered offer. At its ring limit the
+                // official client sends Exit reason 4, never Reject; listeners
+                // that disappear earlier grant neither operation.
+                if self.ring_expired() {
+                    return self.accept_timeout();
+                }
                 ensure!(
                     self.worker.authorized()
                         && self.request.guard.is_current()
@@ -533,6 +537,10 @@ impl Actor {
                     {
                         return self.exit();
                     }
+                    // The offer guard lapsed at the ring limit before this poll.
+                    if self.phase() == IncomingPhase::Acknowledged && self.ring_expired() {
+                        return self.accept_timeout();
+                    }
                     return Err(error);
                 }
                 Err(error)
@@ -547,6 +555,9 @@ impl Actor {
             // loop; this also bounds local command latency between polls.
             thread::sleep(Duration::from_millis(10));
         }
+    }
+    fn ring_expired(&self) -> bool {
+        Instant::now() >= self.request.expires
     }
     fn phase(&self) -> IncomingPhase {
         self.session
@@ -1124,6 +1135,18 @@ impl Actor {
         self.inner
             .invalidate_app_session_on_error(&self.worker.lease.authority().account_id, result)
     }
+    /// The unanswered offer reached its ring limit: send the AcceptTimeout Exit
+    /// once, then end. The transport records it as a call action; a failed or
+    /// uncertain Exit is kept for review and the call still ends locally.
+    fn accept_timeout(&mut self) -> Result<()> {
+        self.stop_media();
+        let tasks = self.tasks.next()?;
+        let session = self.session.as_mut().context("Missing incoming session")?;
+        let result =
+            session.accept_timeout(&self.transport, &mut self.state, self.authority, tasks);
+        self.inner
+            .invalidate_app_session_on_error(&self.worker.lease.authority().account_id, result)
+    }
     fn exit(&mut self) -> Result<()> {
         self.stop_media();
         let result = self
@@ -1161,7 +1184,9 @@ pub(super) enum Command {
 }
 pub(super) struct Mailbox {
     send: SyncSender<Command>,
-    pub(super) answer_queued: Notify,
+    answer_queued: Notify,
+    /// The offer's ring limit; a pre-answer poll stops here.
+    ring_end: Instant,
     pending_cancellations: AtomicU32,
     room: u64,
     room_key: u64,
@@ -1169,12 +1194,18 @@ pub(super) struct Mailbox {
     delivery: Mutex<()>,
 }
 impl Mailbox {
-    fn new(room: u64, room_key: u64, member: u32) -> (Arc<Self>, Receiver<Command>) {
+    fn new(
+        room: u64,
+        room_key: u64,
+        member: u32,
+        ring_end: Instant,
+    ) -> (Arc<Self>, Receiver<Command>) {
         let (send, receive) = mpsc::sync_channel(8);
         (
             Arc::new(Self {
                 send,
                 answer_queued: Notify::new(),
+                ring_end,
                 pending_cancellations: AtomicU32::new(0),
                 room,
                 room_key,
@@ -1183,6 +1214,17 @@ impl Mailbox {
             }),
             receive,
         )
+    }
+    /// Resolves when an answer is queued or the ring limit passes, so a
+    /// pre-answer poll returns in time for Join or the ring-timeout Exit.
+    pub(super) async fn interrupted(self: Arc<Self>) {
+        let ring_end = tokio::time::Instant::from_std(self.ring_end);
+        tokio::select! {
+            () = self.answer_queued.notified() => {}
+            () = tokio::time::sleep_until(ring_end) => {}
+        }
+        // Let a reply that is already ready win.
+        tokio::task::yield_now().await;
     }
     pub(super) fn cancellation_pending(&self) -> bool {
         self.pending_cancellations.load(Ordering::Acquire) != 0

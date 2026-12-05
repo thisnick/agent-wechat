@@ -31,7 +31,7 @@ pub struct IncomingNotification {
     pub(crate) header_from: String,
 }
 
-/// Recheck before every preparation mutation. Expiry is a local admission bound,
+/// Recheck before every preparation mutation. Expiry is the offer's ring limit,
 /// never proof that a remote operation or room has ended.
 #[derive(Clone)]
 pub struct IncomingGuard {
@@ -145,9 +145,22 @@ pub enum IncomingCancellation {
     Uncertain,
 }
 
-// These are local admission/retention limits, not a claim about a remote room's
+// These follow the official clients and are not a claim about a remote room's
 // lifetime. An expired potentially submitted preparation remains uncertain.
-pub(super) const ADMISSION_SECONDS: u64 = 30;
+/// An invitation whose server creation time is more than this many seconds old
+/// is dropped, as the official clients do.
+const STALE_INVITE_SECONDS: u64 = 60;
+/// How long an unanswered invitation rings, counted from when it is received:
+/// 58 seconds for a direct (`voip-2p`) call and 45 for a conference. When a
+/// direct offer's limit passes, its actor sends the AcceptTimeout Exit.
+fn ring_limit(conference: bool) -> Duration {
+    Duration::from_secs(if conference { 45 } else { 58 })
+}
+/// Whether an invitation created at `source` (server seconds) may still ring at
+/// `now`. It allows five seconds of clock skew into the future.
+fn fresh_invitation(source: u64, now: u64) -> bool {
+    source <= now.saturating_add(5) && now.saturating_sub(source) <= STALE_INVITE_SECONDS
+}
 pub(super) const MAX_PENDING: usize = 8;
 const DEDUP_SECONDS: u64 = 300;
 
@@ -334,19 +347,15 @@ pub(crate) fn after_sync_staged(
             continue;
         }
         let source = u64::from(message.created_at);
-        let now = received / 1000;
-        if source > now.saturating_add(5) || now.saturating_sub(source) > ADMISSION_SECONDS {
+        if !fresh_invitation(source, received / 1000) {
             continue;
         }
         let Ok(Some(control)) = super::incoming::decode_system_control(&message) else {
             continue;
         };
-        let remaining =
-            Duration::from_secs(ADMISSION_SECONDS.saturating_sub(now.saturating_sub(source)));
-        if remaining.is_zero() {
-            continue;
-        }
-        if message.from.ends_with("@chatroom") {
+        let conference = message.from.ends_with("@chatroom");
+        let remaining = ring_limit(conference);
+        if conference {
             let Some(sender) = control
                 .source_sender
                 .as_deref()

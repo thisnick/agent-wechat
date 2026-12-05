@@ -239,7 +239,7 @@ pub trait CallBackend: Send + Sync {
     /// Called outside the sync staging/account-lock path, once per reservation.
     /// Install the exact actor/mailbox and mark request.registration before the first preparation await so a
     /// concurrent Cancel can be admitted before Auth completes and ACK begins.
-    /// Returning Acked also requires that actor to handle Answer/Reject.
+    /// Returning Acked also requires that actor to handle Answer/Reject and to end an unanswered offer at `expires`.
     fn prepare_incoming(
         &self,
         _request: super::notifications::IncomingRequest,

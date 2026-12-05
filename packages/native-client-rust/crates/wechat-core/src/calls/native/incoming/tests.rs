@@ -3,15 +3,12 @@
 //! only a synthetic host and a localhost UDP peer, without external transport.
 use super::*;
 use crate::{call_types::*, calls::service::ControlConnection, Store};
-use base64::{engine::general_purpose::STANDARD, Engine};
 use std::{collections::BTreeMap, sync::Condvar};
-use wechat_protocol::{
-    calls::app_frame::TaskFrame,
-    wire::{SyncBatch, SyncCommand},
-    AuthSnapshot, DeviceProfile,
-};
+use wechat_protocol::{calls::app_frame::TaskFrame, AuthSnapshot, DeviceProfile};
 
 mod media_loopback;
+mod notifications;
+mod ring_timeout;
 
 #[derive(Clone, Copy)]
 struct ReadyMedia {
@@ -81,7 +78,7 @@ struct Host {
     sync_held: AtomicBool,
     hold_acked_poll: AtomicBool,
     reject_poll_gate: Gate,
-    exit_members: Mutex<Vec<u32>>,
+    exits: Mutex<Vec<[u64; 3]>>, // member, reason and talk_fail of each Exit
     join_av_statuses: Mutex<Vec<u64>>,
     switch_av_statuses: Mutex<Vec<u64>>,
 }
@@ -95,7 +92,7 @@ impl Host {
             sync_held: AtomicBool::new(false),
             hold_acked_poll: AtomicBool::new(false),
             reject_poll_gate: Gate::default(),
-            exit_members: Mutex::new(vec![]),
+            exits: Mutex::new(vec![]),
             join_av_statuses: Mutex::new(vec![]),
             switch_av_statuses: Mutex::new(vec![]),
             gate: Gate::default(),
@@ -216,10 +213,11 @@ impl TestCallIo for Host {
             let clear = wechat_protocol::calls::app_frame::lz4_decode(&frame.payload, 64 * 1024)?;
             let cloud = p::decode(&clear)?;
             let exit = p::decode(p::data(&cloud, 2)?)?;
-            self.exit_members
+            let [member, reason, talk_fail] = [5, 6, 8].map(|n| p::scalar(&exit, n));
+            self.exits
                 .lock()
                 .unwrap()
-                .push(u32::try_from(p::scalar(&exit, 5)?)?);
+                .push([member?, reason?, talk_fail?]);
             if matches!(self.case, Case::LostOwnerExit) {
                 bail!("Synthetic missing Exit receipt");
             }
@@ -257,10 +255,11 @@ impl TestCallIo for Host {
                     3197,
                     &p::message(&[p::uint(1, ROOM), p::uint(2, ROOM_KEY), p::uint(3, 3)])?,
                 )),
-                Some(3380) => Ok(wrapped_reply(
-                    3380,
-                    &p::message(&[p::uint(1, ROOM), p::uint(2, ROOM_KEY), p::uint(3, 3)])?,
-                )),
+                Some(3380) => {
+                    let member = self.exits.lock().unwrap().last().map_or(3, |exit| exit[0]);
+                    let reply = [p::uint(1, ROOM), p::uint(2, ROOM_KEY), p::uint(3, member)];
+                    Ok(wrapped_reply(3380, &p::message(&reply)?))
+                }
                 Some(3095) if matches!(self.case, Case::LostReject) => {
                     bail!("Synthetic missing Reject receipt")
                 }
@@ -505,91 +504,6 @@ impl Fixture {
             backend,
             host,
         }
-    }
-    fn batch(&self, cancel: bool, member: u32) -> SyncBatch {
-        let now = chrono::Utc::now().timestamp() as u64;
-        let inner = if cancel {
-            p::message(&[
-                p::uint(1, ROOM),
-                p::uint(2, ROOM_KEY),
-                p::uint(3, u64::from(member)),
-                p::uint(4, 2),
-            ])
-            .unwrap()
-        } else {
-            p::message(&[
-                p::uint(1, ROOM),
-                p::uint(2, ROOM_KEY),
-                p::uint(3, 0),
-                p::uint(4, if self.host.video_mode { 1 } else { 2 }),
-                p::bytes(5, b"peer-open"),
-                p::bytes(6, b"self-open"),
-                p::bytes(7, PEER.as_bytes()),
-                p::bytes(8, OWN.as_bytes()),
-                p::bytes(10, b"wechat"),
-                p::bytes(11, b"voip-2p"),
-            ])
-            .unwrap()
-        };
-        let conference =
-            p::message(&[p::uint(1, if cancel { 3 } else { 2 }), p::bytes(2, &inner)]).unwrap();
-        let mut carrier = vec![p::bytes(if cancel { 2 } else { 6 }, &conference)];
-        if !cancel {
-            // An invitation can leave caller membership for the ACK and
-            // retain additional carrier data outside the conference envelope.
-            carrier.extend([p::bytes(8, b"opaque"), p::uint(9, 1), p::uint(10, 0)]);
-        }
-        let carrier = p::message(&carrier).unwrap();
-        let child = if cancel { "cancel" } else { "invite" };
-        let xml = format!(
-            "<sysmsg type='ilinkvoip'><voipmt><{child}>{}</{child}></voipmt></sysmsg>",
-            STANDARD.encode(carrier)
-        );
-        let payload = p::message(&[
-            p::uint(1, 1),
-            p::bytes(2, &p::bytes(1, b"synthetic-system")),
-            p::bytes(3, &p::bytes(1, OWN.as_bytes())),
-            p::uint(4, 10002),
-            p::bytes(5, &p::bytes(1, xml.as_bytes())),
-            p::uint(6, 0),
-            p::uint(7, 0),
-            p::bytes(8, &p::buffer(&[])),
-            p::uint(9, now),
-            p::uint(12, 100 + u64::from(cancel) * 10 + u64::from(member)),
-        ])
-        .unwrap();
-        SyncBatch {
-            code: 0,
-            flags: 0,
-            cursor: vec![u8::from(cancel), member as u8],
-            commands: vec![SyncCommand { id: 5, payload }],
-            continuation: false,
-        }
-    }
-    fn stage(&self, cancel: bool, member: u32) {
-        self.core
-            .commit_sync_batch("one", self.batch(cancel, member), "synthetic", "synthetic")
-            .unwrap();
-    }
-    fn cancellation(&self, member: u32) -> Arc<IncomingNotification> {
-        let batch = self.batch(true, member);
-        let raw = batch.commands[0].payload.clone();
-        let message = wechat_protocol::wire::decode_add_message(&raw, OWN).unwrap();
-        let control = crate::calls::incoming::decode_system_control(&message)
-            .unwrap()
-            .unwrap();
-        Arc::new(IncomingNotification {
-            lease: self.core.cached_call_authority("one").unwrap(),
-            receipt_id: format!("synthetic-cancel-{member}"),
-            source_created_at: u64::from(message.created_at),
-            received_at_unix_ms: unix_ms().unwrap(),
-            own_username: OWN.into(),
-            caller_username: PEER.into(),
-            original_message: raw.into(),
-            control,
-            core: Arc::downgrade(&self.core),
-            header_from: message.from,
-        })
     }
     async fn client(&self) -> ControlConnection {
         let mut client = self
@@ -1379,7 +1293,7 @@ async fn foreign_member_cancel_does_not_spend_pre_auth_preparation() {
 #[tokio::test]
 async fn unknown_cancel_fields_fence_even_a_foreign_member() {
     let f = Fixture::new(Case::Normal);
-    let (mailbox, _) = Mailbox::new(ROOM, ROOM_KEY, 0);
+    let (mailbox, _) = Mailbox::new(ROOM, ROOM_KEY, 0, Instant::now());
     let mut note = f.cancellation(9);
     assert!(!mailbox.fences_submission(&note));
     Arc::get_mut(&mut note)
@@ -1483,8 +1397,8 @@ async fn held_join_reply_change(case: Case, change: JoinReplyChange) {
         usize::from(cleanup)
     );
     assert_eq!(
-        f.host.exit_members.lock().unwrap().as_slice(),
-        if cleanup { &[3][..] } else { &[][..] }
+        f.host.exits.lock().unwrap().as_slice(),
+        if cleanup { &[[3, 1, 1]][..] } else { &[][..] }
     );
     assert_eq!(
         worker.metrics.rx_delivered_frames.load(Ordering::Acquire),

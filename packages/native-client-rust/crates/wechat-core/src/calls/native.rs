@@ -1021,18 +1021,10 @@ impl FencedTransport {
             worker.has_direct_commands() || worker.initial_camera_off_due()
         })
     }
-    /// Resolves when an answer is queued for a ringing incoming call.
+    /// Resolves when an answer is queued for a ringing incoming call, or at its ring limit.
     fn incoming_interrupt(&self) -> Result<impl std::future::Future<Output = ()> + Send + 'static> {
-        let mailbox = self
-            .worker
-            .incoming
-            .clone()
-            .context("Incoming mailbox missing")?;
-        Ok(async move {
-            mailbox.answer_queued.notified().await;
-            // Let a reply that is already ready win, as it did before.
-            tokio::task::yield_now().await;
-        })
+        let mailbox = self.worker.incoming.clone();
+        Ok(mailbox.context("Incoming mailbox missing")?.interrupted())
     }
     #[cfg(test)]
     fn wait_for_interrupt<T>(

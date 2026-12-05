@@ -218,6 +218,16 @@ fn batch(room: u64, cancel: bool, room_type: u64, callee: &str) -> SyncBatch {
 }
 fn batch_member(room: u64, cancel: bool, room_type: u64, callee: &str, member: u32) -> SyncBatch {
     let now = chrono::Utc::now().timestamp() as u64;
+    batch_created(room, cancel, room_type, callee, member, now)
+}
+fn batch_created(
+    room: u64,
+    cancel: bool,
+    room_type: u64,
+    callee: &str,
+    member: u32,
+    created_at: u64,
+) -> SyncBatch {
     let inner = if cancel {
         p::message(&[
             p::uint(1, room),
@@ -261,7 +271,7 @@ fn batch_member(room: u64, cancel: bool, room_type: u64, callee: &str, member: u
         p::uint(6, 0),
         p::uint(7, 0),
         p::bytes(8, &p::buffer(&[])),
-        p::uint(9, now),
+        p::uint(9, created_at),
         p::uint(12, room * 2 + u64::from(cancel)),
     ])
     .unwrap();
@@ -315,6 +325,35 @@ async fn offered(f: &Fixture) -> CallOffer {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     panic!("offer deadline");
+}
+
+#[test]
+fn invitations_ring_and_go_stale_like_the_official_clients() {
+    assert_eq!(ring_limit(false), Duration::from_secs(58));
+    assert_eq!(ring_limit(true), Duration::from_secs(45));
+    // More than 60 seconds old is stale; up to five seconds ahead is skew.
+    assert!(fresh_invitation(1_000, 1_060));
+    assert!(!fresh_invitation(1_000, 1_061));
+    assert!(fresh_invitation(1_005, 1_000));
+    assert!(!fresh_invitation(1_006, 1_000));
+}
+
+#[tokio::test]
+async fn invite_older_than_sixty_seconds_is_dropped_and_a_younger_one_offered() {
+    let f = Fixture::new();
+    f.live();
+    let _observer = f.client(false).await;
+    let service = f.core.call_service("one").unwrap();
+    let now = chrono::Utc::now().timestamp() as u64;
+    f.stage(batch_created(43, false, 2, "synthetic_self", 0, now - 61));
+    let snapshot = service.current("one", "fixture").await.unwrap();
+    assert!(snapshot.current_pending_offer.is_none());
+    // Its ring limit counts from receipt, so it is still offered although it
+    // was created more than 58 seconds ago.
+    f.stage(batch_created(44, false, 2, "synthetic_self", 0, now - 59));
+    let snapshot = service.current("one", "fixture").await.unwrap();
+    let pending = snapshot.current_pending_offer.unwrap();
+    assert_eq!(pending.phase, CallPendingPhase::WaitingForReady);
 }
 
 #[tokio::test]
