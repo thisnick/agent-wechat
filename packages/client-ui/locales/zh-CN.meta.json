@@ -999,6 +999,7 @@
   "messageSummary.transferRefunded": {"source":"117f6a7cf037","machine":"314bd8de2a49"},
   "messageSummary.transferViewInWechat": {"source":"ae87bd8cf909","machine":"20f642cea3cf"},
   "messageSummary.transferWaitingForPeer": {"source":"3395032ccf9d","machine":"21e469b57e48"},
+  "messageSummary.uploading": {"source":"5ce44dd77dae","machine":"ce1c9d61565f"},
   "messageSummary.verified": {"source":"4f7838402f37","machine":"9a64637bdc15"},
   "messageSummary.videoCall": {"source":"7b79b4f67293","machine":"613168135bf3"},
   "messageSummary.viewInWechat": {"source":"ae87bd8cf909","machine":"20f642cea3cf"},
