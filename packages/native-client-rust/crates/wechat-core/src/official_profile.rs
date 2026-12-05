@@ -324,7 +324,7 @@ impl Core {
         let gate = self.gate(&account.id)?;
         let _guard = gate
             .try_lock()
-            .map_err(|_| anyhow::anyhow!(codes::OPERATION_IN_PROGRESS))?;
+            .ok_or_else(|| anyhow::anyhow!(codes::OPERATION_IN_PROGRESS))?;
         self.bind_profile_identity(&account.id, &home.join(GLOBAL), &format_key)?;
         // No active authorization is imported, no network request is issued, and
         // no official bytes are changed by preparing the profile.

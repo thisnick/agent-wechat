@@ -9,7 +9,9 @@ pub(crate) struct AccountNetworkPermit {
 }
 impl AccountNetworkPermit {
     /// Caller retains any operation-specific admission and validates its fence
-    /// after return, before committing the result.
+    /// after return, before committing the result. The lock taken again
+    /// afterwards is counted under the caller's source location.
+    #[track_caller]
     pub(crate) fn transfer<T>(
         &mut self,
         core: &Core,
