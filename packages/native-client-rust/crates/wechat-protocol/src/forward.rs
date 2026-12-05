@@ -845,7 +845,10 @@ mod tests {
         // A rejected reply has no time.
         let rejected = hex::decode("0a0d08f2ffffffffffffffff011200").unwrap();
         let decoded = decode_app_msg_send(&rejected, "1234").unwrap();
-        assert_eq!(decoded.result.status, crate::media_send::SendStatus::Rejected);
+        assert_eq!(
+            decoded.result.status,
+            crate::media_send::SendStatus::Rejected
+        );
         assert_eq!(decoded.server_create_time, None);
     }
 

@@ -1951,6 +1951,58 @@
         ],
         "type": "object"
       },
+      "GroupNoteSendRequest": {
+        "additionalProperties": false,
+        "description": "Start a Group Note (接龙) or add your entry to one.",
+        "properties": {
+          "extra": {
+            "description": "Additional text shown after the entries of a new note. Refused when joining: the\nnote's existing text is kept.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "format": {
+            "description": "Example line for entries of a new note. Refused when joining.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "joinMessageId": {
+            "description": "Group Note to add your entry to. The newest copy with the same note ID is used.\nLeave out to start a new note.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "const": "group_note",
+            "type": "string"
+          },
+          "text": {
+            "description": "Your entry. One line.",
+            "type": "string"
+          },
+          "threadId": {
+            "description": "ID of the group.",
+            "type": "string"
+          },
+          "title": {
+            "description": "Title of a new note. Required when starting one; refused when joining.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "threadId",
+          "text"
+        ],
+        "type": "object"
+      },
       "ImageSendQuality": {
         "description": "Which image copies are offered: standard and thumbnail previews, optionally with a\nfull-resolution original.",
         "oneOf": [
@@ -12580,7 +12632,7 @@
     },
     "/v1/accounts/{a}/sends": {
       "post": {
-        "description": "Scope: send, plus read when a text send quotes a message.",
+        "description": "Scope: send, plus read when a text send quotes a message or a Group Note is sent.",
         "operationId": "createSend",
         "parameters": [
           {
@@ -12637,7 +12689,7 @@
             ]
           }
         ],
-        "summary": "Send text, a share card, a contact card, staged media or a stable sticker reference. The body shape follows its kind; the same Idempotency-Key returns the original send.",
+        "summary": "Send text, a share card, a contact card, staged media, a stable sticker reference or a Group Note entry. The body shape follows its kind; the same Idempotency-Key returns the original send.",
         "tags": [
           "messages"
         ],
@@ -12657,6 +12709,9 @@
           },
           {
             "$ref": "#/components/schemas/StickerSendRequest"
+          },
+          {
+            "$ref": "#/components/schemas/GroupNoteSendRequest"
           }
         ],
         "x-agent-wechat-sdk-response": [

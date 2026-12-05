@@ -17,8 +17,11 @@ impl Core {
         // A replay uses the sealed note even if the copy it joined later changes or goes.
         if let Ok(prior) = self.store.send_by_key(account, key) {
             let sealed = self.store.send_payload(account, &prior.id)?;
-            let old: SendPayload =
-                serde_json::from_slice(&self.vault.open_record(account, "send-payload", &sealed)?)?;
+            let old: SendPayload = serde_json::from_slice(&self.vault.open_record(
+                account,
+                "send-payload",
+                &sealed,
+            )?)?;
             ensure!(
                 old.thread_id == request.destination()
                     && old.group_note.as_ref().map(|note| &note.request) == Some(&request),
@@ -42,8 +45,11 @@ impl Core {
         // A join builds on the newest stored copy. An earlier entry of ours that is not stored
         // yet would be left out of it, so wait for that send first.
         for sealed in self.store.unsettled_send_payloads(account, &destination)? {
-            let pending: SendPayload =
-                serde_json::from_slice(&self.vault.open_record(account, "send-payload", &sealed)?)?;
+            let pending: SendPayload = serde_json::from_slice(&self.vault.open_record(
+                account,
+                "send-payload",
+                &sealed,
+            )?)?;
             ensure!(
                 pending
                     .group_note

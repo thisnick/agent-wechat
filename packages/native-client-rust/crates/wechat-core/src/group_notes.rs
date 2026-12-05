@@ -145,7 +145,8 @@ pub(crate) fn read(app: roxmltree::Node<'_, '_>, title: Option<&str>) -> Option<
         .take(MAX_ENTRIES)
         .collect();
     let author = child(root, "au").and_then(leaf);
-    complete &= author.is_some() && child(root, "content").is_some() && entries.len() == items.len();
+    complete &=
+        author.is_some() && child(root, "content").is_some() && entries.len() == items.len();
     Some(StoredNote {
         note_id,
         author,

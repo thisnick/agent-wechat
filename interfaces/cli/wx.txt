@@ -625,11 +625,15 @@ wx messages recall --idempotency-key | takes <IDEMPOTENCY_KEY> | Reuse this key 
 wx messages recall --server-id | required, takes <SERVER_ID> | Exact server ID of the message, from wx messages list --json (serverId)
 wx messages recall --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
 wx messages recall <ID> | position 1, required | Message ID from wx messages list --json (the id field)
-wx messages send | - | Send text, a URL share, a contact card, an image, a file, a video or a voice note
+wx messages send | - | Send text, a URL share, a contact card, an image, a file, a video, a voice note or a Group Note entry
 wx messages send --contact-card | takes <CONTACT_ID> | Send a contact card for a contact ID, Official Account ID, or "self"
 wx messages send --description | takes <DESCRIPTION> | Description shown on the shared link card
 wx messages send --detach | switch | Return as soon as the work is queued instead of waiting for it
 wx messages send --file | takes <FILE> | Send this file as an attachment
+wx messages send --group-note-extra | takes <TEXT> | Additional text shown after the entries of a new Group Note
+wx messages send --group-note-format | takes <FORMAT> | Example line for entries of a new Group Note
+wx messages send --group-note-join | takes <MESSAGE_ID> | Add --text as your entry to this Group Note
+wx messages send --group-note-title | takes <TITLE> | Start a new Group Note with this title; --text is your first entry
 wx messages send --idempotency-key | takes <IDEMPOTENCY_KEY> | Reuse this key when retrying so the daemon applies the request only once
 wx messages send --image | takes <IMAGE> | Send this image file
 wx messages send --image-quality | takes <IMAGE_QUALITY>, values standard|original | Send a compressed image (default), or include its full-resolution original

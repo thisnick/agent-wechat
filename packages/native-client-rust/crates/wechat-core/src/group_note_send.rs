@@ -246,7 +246,9 @@ fn new_note_id(now_ms: i64) -> String {
 
 /// The stored note of a saved Group Note message, with the group sender prefix removed.
 pub(crate) fn stored_note(msg: &wechat_profile::Message) -> Option<StoredNote> {
-    if msg.local_type.parse::<u64>().ok()? >> 32 != u64::try_from(crate::group_notes::SUBTYPE).ok()? {
+    if msg.local_type.parse::<u64>().ok()? >> 32
+        != u64::try_from(crate::group_notes::SUBTYPE).ok()?
+    {
         return None;
     }
     let content = crate::quotes::forwarded_content(msg)?.trim_start();
@@ -340,7 +342,12 @@ impl Core {
     }
 
     /// The newest unrecalled copy in `thread` of the note saved as `message_id`.
-    fn newest_group_note(&self, account: &str, thread: &str, message_id: &str) -> Result<StoredNote> {
+    fn newest_group_note(
+        &self,
+        account: &str,
+        thread: &str,
+        message_id: &str,
+    ) -> Result<StoredNote> {
         let reader = self.profile_reader_owned(account)?;
         let own = self.profile_username(account)?;
         let source = crate::source_message_id(message_id)?;

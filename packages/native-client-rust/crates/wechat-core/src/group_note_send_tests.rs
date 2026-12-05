@@ -173,17 +173,18 @@ fn a_stored_copy_keeps_each_entry_as_written() {
 
 #[test]
 fn requests_start_or_join_and_refuse_untested_text() {
-    let request = |join: Option<&str>, title: Option<&str>, text: &str| {
-        GroupNoteSendRequest::GroupNote {
+    let request =
+        |join: Option<&str>, title: Option<&str>, text: &str| GroupNoteSendRequest::GroupNote {
             thread_id: "123@chatroom".into(),
             join_message_id: join.map(Into::into),
             title: title.map(Into::into),
             format: None,
             extra: None,
             text: text.into(),
-        }
-    };
-    assert!(request(None, Some("Lunch 🍜"), "Alex 饺子").validate().is_ok());
+        };
+    assert!(request(None, Some("Lunch 🍜"), "Alex 饺子")
+        .validate()
+        .is_ok());
     assert!(request(Some("msg"), None, "Alex 饺子").validate().is_ok());
     for bad in [
         request(None, None, "Alex"),

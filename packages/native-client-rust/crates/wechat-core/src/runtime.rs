@@ -1781,27 +1781,30 @@ impl Core {
         };
         let hash = format!(
             "{:x}",
-            Sha256::digest(match (&payload.share, &payload.contact_card, &payload.group_note) {
-                (Some(share), _, _) => serde_json::to_vec(share)?,
-                (_, Some(card), _) => serde_json::to_vec(&card.request)?,
-                (_, _, Some(note)) => serde_json::to_vec(&note.request)?,
-                (None, None, None) => match &quote {
-                    Some(reference) => {
-                        let mut input =
-                            json!({"threadId":destination,"text":text,"quote":reference});
-                        if let Some(mentions) = &mentions {
-                            input["mentions"] = serde_json::to_value(mentions)?;
+            Sha256::digest(
+                match (&payload.share, &payload.contact_card, &payload.group_note) {
+                    (Some(share), _, _) => serde_json::to_vec(share)?,
+                    (_, Some(card), _) => serde_json::to_vec(&card.request)?,
+                    (_, _, Some(note)) => serde_json::to_vec(&note.request)?,
+                    (None, None, None) => match &quote {
+                        Some(reference) => {
+                            let mut input =
+                                json!({"threadId":destination,"text":text,"quote":reference});
+                            if let Some(mentions) = &mentions {
+                                input["mentions"] = serde_json::to_value(mentions)?;
+                            }
+                            serde_json::to_vec(&input)?
                         }
-                        serde_json::to_vec(&input)?
-                    }
-                    None => match &mentions {
-                        Some(request) => serde_json::to_vec(
-                            &json!({"threadId":destination,"text":text,"mentions":request})
-                        )?,
-                        None => serde_json::to_vec(&json!({"threadId":destination,"text":text}))?,
+                        None => match &mentions {
+                            Some(request) => serde_json::to_vec(
+                                &json!({"threadId":destination,"text":text,"mentions":request})
+                            )?,
+                            None =>
+                                serde_json::to_vec(&json!({"threadId":destination,"text":text}))?,
+                        },
                     },
-                },
-            })
+                }
+            )
         );
         let encrypted = self
             .vault
@@ -1939,10 +1942,12 @@ impl Core {
             let admission_revoked = Arc::new(AtomicBool::new(false));
             let mut server_time = None;
             let result = if let Some(note) = &payload.group_note {
-                Core::submit_group_note(&*native, &mut state, &payload, note).map(|(receipt, time)| {
-                    server_time = time;
-                    receipt
-                })
+                Core::submit_group_note(&*native, &mut state, &payload, note).map(
+                    |(receipt, time)| {
+                        server_time = time;
+                        receipt
+                    },
+                )
             } else if let Some(quote) = &payload.quote {
                 native
                     .send_quote(
@@ -2132,7 +2137,12 @@ impl Core {
         self.project_message_send_at(account, id, None)
     }
     /// `server_time` is the reply's create time, for a send whose own row comes from its reply.
-    fn project_message_send_at(&self, account: &str, id: &str, server_time: Option<u32>) -> Result<()> {
+    fn project_message_send_at(
+        &self,
+        account: &str,
+        id: &str,
+        server_time: Option<u32>,
+    ) -> Result<()> {
         let intent = self.store.send(account, id)?;
         let server = intent
             .server_id

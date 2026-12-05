@@ -102,7 +102,11 @@ impl Store {
     }
     /// Sealed payloads of this account's sends to `destination` that may not have a row in the
     /// profile yet: queued, submitting, or accepted and not yet stored.
-    pub fn unsettled_send_payloads(&self, account: &str, destination: &str) -> Result<Vec<Vec<u8>>> {
+    pub fn unsettled_send_payloads(
+        &self,
+        account: &str,
+        destination: &str,
+    ) -> Result<Vec<Vec<u8>>> {
         self.control(account, |db| {
             let mut statement = db.prepare(concat!(
                 "SELECT payload FROM outbox WHERE destination=?1 AND length(payload)>0 ",

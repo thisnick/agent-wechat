@@ -271,7 +271,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         500,
         "operation_failed",
     ),
-    (codes::GROUP_NOTE_SEND_PENDING, 409, "group_note_send_pending"),
+    (
+        codes::GROUP_NOTE_SEND_PENDING,
+        409,
+        "group_note_send_pending",
+    ),
     (codes::GROUP_NOTE_UNAVAILABLE, 404, "group_note_unavailable"),
     (
         codes::GROUP_OPERATION_IDENTITY_CONFLICT,
