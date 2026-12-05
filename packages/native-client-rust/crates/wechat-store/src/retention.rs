@@ -1494,7 +1494,7 @@ mod tests {
         assert_eq!(store.pending_sync("a").unwrap()[0].1, b"sealed batch");
         // A compacted batch still detects an exact repeat.
         assert!(!store
-            .stage_sync_if_new("a", "batch-0000", b"sealed batch", b"cursor")
+            .stage_sync_if_new("a", "batch-0000", b"sealed batch", b"cursor", "live")
             .unwrap());
         // After the receipt window only the compacted IDs go.
         settle(&store, now + 31 * DAY);

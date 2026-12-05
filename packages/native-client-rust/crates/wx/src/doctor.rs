@@ -3376,7 +3376,7 @@ Error: storage is already owned by another operation
         store.create_account("acct").unwrap();
         // Seed a blocked sync batch and a needs_review send intent
         store
-            .stage_sync_if_new("acct", "batch-1", b"sealed", b"cursor-1")
+            .stage_sync_if_new("acct", "batch-1", b"sealed", b"cursor-1", "live")
             .unwrap();
         store.block_sync("acct", "batch-1").unwrap();
         let (intent, _) = store
