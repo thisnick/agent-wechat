@@ -1,7 +1,7 @@
 //! Image, file and video sends and media downloads release the account lock
 //! while their bytes move. An image send rechecks authorization after each
 //! transfer, as file and video sends do.
-use super::super::concurrency_tests::queue_download;
+use super::super::concurrency_tests::{channels_mp4, queue_download_plan};
 use super::super::tests::{accepted_media_state, file_plan, saved_plan};
 use super::*;
 use crate::account_lock::describe_acquisitions;
@@ -10,8 +10,9 @@ use std::sync::{
     atomic::{AtomicBool, AtomicUsize},
     mpsc, Condvar, Mutex, OnceLock, Weak,
 };
-use wechat_protocol::media::{DownloadedMedia, PreparedUpload};
+use wechat_protocol::media::{DownloadReceipt, DownloadedMedia, PreparedUpload};
 use wechat_protocol::media_send::{MediaSendResult, SendStatus};
+use wechat_protocol::transport::{HttpRequest, HttpResponse, HttpTransport, TransportFuture};
 
 /// The transfer a test keeps open.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -43,10 +44,12 @@ struct HeldCdn {
     started: mpsc::Sender<Hold>,
     held: AtomicBool,
     released: (Mutex<bool>, Condvar),
-    /// The image every uploaded variant reads back as.
+    /// The bytes every upload reads back as and every download returns.
     stored: Vec<u8>,
     uploads: AtomicUsize,
     downloads: AtomicUsize,
+    /// Downloads written to a sink as they arrive.
+    streams: AtomicUsize,
     /// The cookie each submission was sent with.
     submitted: Mutex<Vec<Vec<u8>>>,
 }
@@ -82,6 +85,17 @@ impl HeldCdn {
         *self.released.0.lock().unwrap() = true;
         self.released.1.notify_all();
     }
+    fn downloaded(&self, descriptor: &MediaDescriptor) -> DownloadedMedia {
+        DownloadedMedia {
+            md5: "0".repeat(32),
+            sha256: digest(&self.stored),
+            bytes: self.stored.clone(),
+            requested_quality: descriptor.quality,
+            substituted_filetype: None,
+            picture_format: None,
+            advertised_size_matches: Some(true),
+        }
+    }
     fn uploaded(&self, quality: MediaQuality, name: &str) -> UploadedMedia {
         UploadedMedia {
             descriptor: MediaDescriptor {
@@ -111,15 +125,20 @@ impl MediaTransport for HeldTransport {
     ) -> Result<DownloadedMedia> {
         self.0.downloads.fetch_add(1, Ordering::SeqCst);
         self.0.transfer(Hold::Readback, "download")?;
-        Ok(DownloadedMedia {
-            md5: "0".repeat(32),
-            sha256: digest(&self.0.stored),
-            bytes: self.0.stored.clone(),
-            requested_quality: descriptor.quality,
-            substituted_filetype: None,
-            picture_format: None,
-            advertised_size_matches: Some(true),
-        })
+        Ok(self.0.downloaded(descriptor))
+    }
+    fn download_to(
+        &self,
+        descriptor: &MediaDescriptor,
+        _: crate::upstream::media::Progress<'_>,
+        sink: &mut (dyn std::io::Write + Send),
+    ) -> Result<DownloadReceipt> {
+        self.0.downloads.fetch_add(1, Ordering::SeqCst);
+        self.0.streams.fetch_add(1, Ordering::SeqCst);
+        self.0.transfer(Hold::Readback, "download_to")?;
+        let (bytes, receipt) = self.0.downloaded(descriptor).into_parts();
+        std::io::Write::write_all(sink, &bytes)?;
+        Ok(receipt)
     }
     fn upload(
         &self,
@@ -157,9 +176,29 @@ impl MediaTransport for HeldTransport {
         })
     }
 }
+/// Public HTTP, as link thumbnails use it, trying the account lock as the CDN
+/// does.
+struct HeldHttp(Arc<HeldCdn>);
+impl HttpTransport for HeldHttp {
+    fn send<'a>(&'a self, _: HttpRequest) -> TransportFuture<'a, Result<HttpResponse>> {
+        self.0.downloads.fetch_add(1, Ordering::SeqCst);
+        let response = self
+            .0
+            .transfer(Hold::Readback, "public HTTP")
+            .map(|()| HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: self.0.stored.clone(),
+            });
+        Box::pin(async move { response })
+    }
+}
 impl Upstream for Arc<HeldCdn> {
     fn kind(&self) -> UpstreamKind {
         UpstreamKind::Native
+    }
+    fn public_media_http(&self) -> Option<Arc<dyn HttpTransport>> {
+        Some(Arc::new(HeldHttp(self.clone())))
     }
     fn media_transport_route(
         &self,
@@ -196,9 +235,11 @@ fn picture(size: u32, format: image::ImageFormat) -> Vec<u8> {
     out.into_inner()
 }
 
-/// A connected account whose CDN holds `hold` open, if given.
+/// A connected account whose CDN returns `stored` and holds `hold` open, if
+/// given.
 fn connected(
     hold: Option<Hold>,
+    stored: Vec<u8>,
 ) -> (
     tempfile::TempDir,
     Arc<Core>,
@@ -216,9 +257,10 @@ fn connected(
         started,
         held: AtomicBool::new(false),
         released: (Mutex::new(false), Condvar::new()),
-        stored: png(2),
+        stored,
         uploads: AtomicUsize::new(0),
         downloads: AtomicUsize::new(0),
+        streams: AtomicUsize::new(0),
         submitted: Mutex::new(vec![]),
     });
     let core = Core::with_upstream(store, None, Arc::new(cdn.clone())).unwrap();
@@ -258,7 +300,7 @@ fn media_send(
     mpsc::Receiver<Hold>,
     String,
 ) {
-    let (dir, core, cdn, starts) = connected(hold);
+    let (dir, core, cdn, starts) = connected(hold, png(2));
     let (name, mime, bytes) = match kind {
         MediaKind::Image => ("photo.png", "image/png", png(64)),
         MediaKind::Video => (
@@ -452,12 +494,12 @@ fn assert_lock_free(core: &Core, cdn: &HeldCdn, what: &str) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn sends_leave_the_account_lock_free_while_their_bytes_move() {
-    // Uploads, then readbacks: a file reads its upload back, an image its three
-    // variants and a video its video and thumbnail.
-    for (kind, downloads) in [
-        (MediaKind::Image, 3),
-        (MediaKind::File, 1),
-        (MediaKind::Video, 2),
+    // Uploads, then readbacks: a file streams its upload back, an image reads
+    // its three variants whole and a video streams its video and thumbnail.
+    for (kind, downloads, streams) in [
+        (MediaKind::Image, 3, 0),
+        (MediaKind::File, 1, 1),
+        (MediaKind::Video, 2, 2),
     ] {
         let (_dir, core, cdn, _starts, id) = media_send(kind, None);
         core.clone().run_media_worker("one", &id).await.unwrap();
@@ -465,26 +507,62 @@ async fn sends_leave_the_account_lock_free_while_their_bytes_move() {
         assert_eq!(row.state, "accepted", "{kind:?}: {:?}", row.error_code);
         assert_eq!(cdn.uploads.load(Ordering::SeqCst), 1, "{kind:?}");
         assert_eq!(cdn.downloads.load(Ordering::SeqCst), downloads, "{kind:?}");
+        assert_eq!(cdn.streams.load(Ordering::SeqCst), streams, "{kind:?}");
         assert_lock_free(&core, &cdn, &format!("{kind:?} send"));
     }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn downloads_leave_the_account_lock_free_while_their_bytes_move() {
-    let (_dir, core, cdn, _starts) = connected(None);
-    let descriptor = MediaDescriptor {
-        file_id: "image-0".into(),
-        aes_key: vec![1; 16],
-        quality: MediaQuality::Standard,
-        expected_bytes: None,
-        expected_md5: None,
-        strict_size: false,
-        expires_at: None,
+    let cdn_plan = |quality| DownloadPlan::Cdn {
+        descriptor: MediaDescriptor {
+            file_id: "synthetic-download".into(),
+            aes_key: vec![1; 16],
+            quality,
+            expected_bytes: None,
+            expected_md5: None,
+            strict_size: false,
+            expires_at: None,
+        },
     };
-    let id = queue_download(&core, 0, "image", "standard", descriptor);
-    core.clone().run_media_worker("one", &id).await.unwrap();
-    let row = core.store.media_job("one", &id).unwrap();
-    assert_eq!(row.state, "available", "{:?}", row.error_code);
-    assert_eq!(cdn.downloads.load(Ordering::SeqCst), 1);
-    assert_lock_free(&core, &cdn, "image download");
+    let link_thumbnail = DownloadPlan::LinkThumbnail {
+        source: crate::links::LinkThumbnail::Http("https://example.com/thumb.png".into()),
+    };
+    // An image is read whole, a file and a video stream to a private file, and
+    // a link thumbnail comes over public HTTP. Chat-history items and link
+    // thumbnails kept on the CDN take the same transfer as the image.
+    for (kind, variant, plan, stored, streams) in [
+        (
+            "image",
+            "standard",
+            cdn_plan(MediaQuality::Standard),
+            png(2),
+            0,
+        ),
+        (
+            "file",
+            "original",
+            cdn_plan(MediaQuality::File),
+            b"file".to_vec(),
+            1,
+        ),
+        (
+            "video",
+            "normal",
+            cdn_plan(MediaQuality::Video),
+            channels_mp4(7),
+            1,
+        ),
+        ("image", "thumbnail", link_thumbnail, png(2), 0),
+    ] {
+        let what = format!("{kind} {variant} download");
+        let (_dir, core, cdn, _starts) = connected(None, stored);
+        let id = queue_download_plan(&core, 0, kind, variant, plan);
+        core.clone().run_media_worker("one", &id).await.unwrap();
+        let row = core.store.media_job("one", &id).unwrap();
+        assert_eq!(row.state, "available", "{what}: {:?}", row.error_code);
+        assert_eq!(cdn.downloads.load(Ordering::SeqCst), 1, "{what}");
+        assert_eq!(cdn.streams.load(Ordering::SeqCst), streams, "{what}");
+        assert_lock_free(&core, &cdn, &what);
+    }
 }

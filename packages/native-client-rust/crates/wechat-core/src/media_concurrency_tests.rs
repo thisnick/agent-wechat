@@ -263,12 +263,22 @@ fn queue(core: &Core, n: usize) -> String {
         },
     )
 }
-pub(super) fn queue_download(
+fn queue_download(
     core: &Core,
     n: usize,
     kind: &str,
     variant: &str,
     descriptor: MediaDescriptor,
+) -> String {
+    queue_download_plan(core, n, kind, variant, DownloadPlan::Cdn { descriptor })
+}
+/// Queue a download job for a new asset fetched by `plan`.
+pub(super) fn queue_download_plan(
+    core: &Core,
+    n: usize,
+    kind: &str,
+    variant: &str,
+    plan: DownloadPlan,
 ) -> String {
     let id = format!("{kind}-{n}");
     let asset: MediaAsset = serde_json::from_value(json!({
@@ -276,7 +286,6 @@ pub(super) fn queue_download(
         "state":"pending","contentType":null,"byteLength":null,"sha256":null,"filename":null,"expiresAt":null,
         "reason":null,"retryable":true,"jobId":null,"contentUrl":null,"animationFrames":null,"officialWriteback":"unsupported","preview":null
     })).unwrap();
-    let plan = DownloadPlan::Cdn { descriptor };
     let plan = core
         .vault
         .seal(
@@ -502,7 +511,7 @@ fn atom(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {
     value
 }
 /// A structurally valid synthetic MP4 for container checks.
-fn channels_mp4(fill: u8) -> Vec<u8> {
+pub(super) fn channels_mp4(fill: u8) -> Vec<u8> {
     [
         atom(b"ftyp", b"isom\0\0\x02\0isomiso2"),
         atom(b"moov", &[0; 32]),
