@@ -1,7 +1,7 @@
 ---
 title: HTTP API
 description: 发出第一个请求，然后了解 Daemon 的 /v1 API 如何组织、如何接收事件，以及如何安全地发送消息。
-sourceHash: "93e6f25dc0ce"
+sourceHash: "5f779b35a255"
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -116,5 +116,6 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 - **使用相同的幂等键重试。** 发送或其他变更请求超时，或结果不明确之后，请使用原来的键重复请求。改用新键可能会导致发送或变更生效两次。
 - **`unknown` 并不代表好友或个人账号。** 当已保存的数据能确定时，联系人的 `relation` 为 `friend` 或 `non_contact`；无法确定时为 `unknown`。对端的 `classification` 可能是 `unknown`，也可能缺失。请不要把这两者视为好友、个人账号或公众号的信号。
 - **转发的聊天记录可能较晚到达。** 其卡片可能在之后的消息之后才出现；之后获取其正文时，你会收到 `message.updated` 事件。请再次调用 `GET /messages/{messageId}` 读取更新后的内容。
+- 文件可能会替换其上传提示。发送方上传文件期间，聊天中会保留一条上传提示（`summary.kind` 为 `file_upload`）；请求其附件会返回 `file_upload_pending`。文件到达后，同一个消息 ID 会变成该文件，你会收到 `message.updated`，其中 `change: "file_upload_completed"`，而不是第二条 `message.committed`。在少数情况下，如果文件在到达前已被保存，或已在到达前被撤回，则该提示会被删除，你会收到 `message.updated`，其中 `change: "file_upload_removed"`；此时该消息已不存在。
 - 媒体的 `state` 可能为 `pending`、`available`、`failed`、`cancelled`、`expired` 或 `unsupported`。`retryable` 表示再次请求是否仍可能成功：失败的图片、语音消息或表情可以再次请求。参见[发送与下载附件](/use/media/)。
 </Aside>
