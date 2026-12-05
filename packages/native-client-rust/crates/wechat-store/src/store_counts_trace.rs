@@ -33,12 +33,59 @@ impl Counted {
             let stored =
                 ffi::sqlite3_set_clientdata(handle, CLIENT_DATA.as_ptr(), context, Some(release));
             if stored == ffi::SQLITE_OK {
-                let event = ffi::SQLITE_TRACE_PROFILE as c_uint;
-                ffi::sqlite3_trace_v2(handle, event, Some(profiled), context);
-                ffi::sqlite3_commit_hook(handle, Some(committed), context);
-                ffi::sqlite3_rollback_hook(handle, Some(rolled_back), context);
+                install(handle, context);
             }
         }
+    }
+}
+
+/// Installs the trace and both hooks on `handle` with `context`.
+///
+/// # Safety
+/// `handle` must be open and `context` its stored [`ConnectionTrace`].
+unsafe fn install(handle: *mut ffi::sqlite3, context: *mut c_void) {
+    let events = (ffi::SQLITE_TRACE_STMT | ffi::SQLITE_TRACE_PROFILE) as c_uint;
+    // SAFETY: the caller passes an open handle and its own client data.
+    let replaced = unsafe {
+        ffi::sqlite3_trace_v2(handle, events, Some(traced), context);
+        let commit = ffi::sqlite3_commit_hook(handle, Some(committed), context);
+        let rollback = ffi::sqlite3_rollback_hook(handle, Some(rolled_back), context);
+        let replaced = !commit.is_null() || !rollback.is_null();
+        if replaced {
+            // A hook was set before `attach`, with rusqlite's hook API for
+            // instance. rusqlite frees whatever is in its hook slot as its
+            // own closure when the connection closes, so leave nothing of
+            // ours there, and this connection's transactions go uncounted.
+            // SQLite hands back only the earlier hook's argument, not its
+            // function, so that hook can't be put back.
+            let none = std::ptr::null_mut();
+            ffi::sqlite3_commit_hook(handle, None, none);
+            ffi::sqlite3_rollback_hook(handle, None, none);
+        }
+        replaced
+    };
+    debug_assert!(
+        !replaced,
+        "attach a connection before setting a commit or rollback hook on it"
+    );
+}
+
+/// Removes the trace and both hooks from `handle`. False when SQLite
+/// refused, which, built with API armor as it is here, it does only for a
+/// connection it no longer treats as open: the hooks may then still be set.
+///
+/// # Safety
+/// `handle` must be a connection that has not been freed.
+unsafe fn detach(handle: *mut ffi::sqlite3) -> bool {
+    let none = std::ptr::null_mut();
+    // SAFETY: the caller passes a connection that still exists. The hook
+    // calls return the previous argument: this state, or null if rusqlite
+    // already removed the hooks while closing.
+    unsafe {
+        let removed = ffi::sqlite3_trace_v2(handle, 0, None, none) == ffi::SQLITE_OK;
+        ffi::sqlite3_commit_hook(handle, None, none);
+        ffi::sqlite3_rollback_hook(handle, None, none);
+        removed
     }
 }
 
@@ -65,6 +112,31 @@ unsafe fn progress(handle: *mut ffi::sqlite3) -> Progress {
     }
 }
 
+/// The connection's state as SQLite reports it at one moment.
+#[derive(Clone, Copy)]
+struct Now {
+    /// `sqlite3_txn_state` is `SQLITE_TXN_WRITE`: the connection holds the
+    /// write lock in an open transaction.
+    write_lock: bool,
+    /// `sqlite3_get_autocommit`: no explicit transaction is open.
+    autocommit: bool,
+    progress: Progress,
+}
+
+/// # Safety
+/// `handle` must be an open connection.
+unsafe fn now(handle: *mut ffi::sqlite3) -> Now {
+    // SAFETY: the caller passes an open connection.
+    unsafe {
+        let state = ffi::sqlite3_txn_state(handle, std::ptr::null());
+        Now {
+            write_lock: state == ffi::SQLITE_TXN_WRITE,
+            autocommit: ffi::sqlite3_get_autocommit(handle) != 0,
+            progress: progress(handle),
+        }
+    }
+}
+
 /// A counted connection's state, owned by SQLite as client data and freed
 /// when the connection closes.
 struct ConnectionTrace {
@@ -84,6 +156,12 @@ struct TraceState {
     /// Set by the rollback hook while the current statement runs: a
     /// transaction was rolled back in full.
     rolled_back: bool,
+    /// A statement reset or finalized before it ran to the end, such as a
+    /// write that returns a row read with `query_row`. SQLite finishes it,
+    /// and commits it if it wrote outside a transaction, only after
+    /// reporting it, so it is settled when the next statement starts or the
+    /// connection closes.
+    pending: Option<Pending>,
 }
 
 impl TraceState {
@@ -93,8 +171,15 @@ impl TraceState {
             open: None,
             committed: false,
             rolled_back: false,
+            pending: None,
         }
     }
+}
+
+/// A statement waiting to be settled, under the label it ran with.
+struct Pending {
+    label: Label,
+    sql: Vec<u8>,
 }
 
 /// An explicit transaction that has begun and not yet ended.
@@ -111,16 +196,16 @@ struct OpenTransaction {
 }
 
 impl OpenTransaction {
-    fn began(label: Label, statement: &Finished<'_>, change: Change) -> Self {
-        let mut words = words(statement.sql);
+    fn began(label: Label, sql: &[u8], now: Now, change: Change) -> Self {
+        let mut words = words(sql);
         let savepoint = match words.next() {
             Some(word) if word.eq_ignore_ascii_case(b"SAVEPOINT") => words.next(),
             _ => None,
         };
         Self {
             label,
-            immediate: begins_immediately(statement.sql),
-            wrote: statement.write_lock,
+            immediate: begins_immediately(sql),
+            wrote: now.write_lock,
             change,
             savepoint: savepoint.map(<[u8]>::to_vec),
             undone: false,
@@ -138,52 +223,68 @@ impl OpenTransaction {
     }
 }
 
-/// What SQLite reports about a statement that just finished.
-struct Finished<'a> {
-    sql: &'a [u8],
-    /// `sqlite3_txn_state` is `SQLITE_TXN_WRITE`: the connection holds the
-    /// write lock in an open transaction after the statement.
-    write_lock: bool,
-    /// `sqlite3_get_autocommit`: true when no explicit transaction is open
-    /// after the statement.
-    autocommit: bool,
-    progress: Progress,
-}
-
 impl ConnectionTrace {
     fn state(&self) -> std::sync::MutexGuard<'_, TraceState> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn finished(&self, statement: Finished<'_>) {
+    /// SQLite reported a statement as finished. `early` when it was reset
+    /// or finalized before it ran to the end (see [`TraceState::pending`]).
+    fn finished(&self, sql: &[u8], now: Now, early: bool) {
         let label = self.counted.label();
-        let counters = &self.counted.counters;
-        counters.statements.record(label);
+        self.counted.counters.statements.record(label);
         let mut state = self.state();
+        // One left pending is normally settled as the next statement
+        // starts; this one may have started before that statement was reset.
+        if let Some(pending) = state.pending.take() {
+            self.settle(&mut state, pending.label, &pending.sql, now);
+        }
+        if early {
+            let sql = sql.to_vec();
+            state.pending = Some(Pending { label, sql });
+        } else {
+            self.settle(&mut state, label, sql, now);
+        }
+    }
+
+    /// A statement is starting: settle one that finished early, reading the
+    /// connection's state with `now`.
+    fn starting(&self, now: impl FnOnce() -> Now) {
+        let mut state = self.state();
+        if let Some(pending) = state.pending.take() {
+            self.settle(&mut state, pending.label, &pending.sql, now());
+        }
+    }
+
+    /// Count what a statement did, from the connection's state after it.
+    fn settle(&self, state: &mut TraceState, label: Label, sql: &[u8], now: Now) {
+        let counters = &self.counted.counters;
         let change = Change {
-            rows: statement.progress.rows - state.last.rows,
-            pages: statement.progress.pages != state.last.pages,
+            rows: now.progress.rows - state.last.rows,
+            pages: now.progress.pages != state.last.pages,
         };
-        state.last = statement.progress;
+        state.last = now.progress;
         let committed = std::mem::take(&mut state.committed);
         let rolled_back = std::mem::take(&mut state.rolled_back);
         let Some(mut open) = state.open.take() else {
-            if !statement.autocommit {
+            let kind = TransactionKind::Autocommit;
+            if !now.autocommit {
                 // `BEGIN` or an outermost `SAVEPOINT` opened a transaction.
-                state.open = Some(OpenTransaction::began(label, &statement, change));
+                state.open = Some(OpenTransaction::began(label, sql, now, change));
             } else if rolled_back {
                 // A write outside a transaction failed after taking the lock.
-                let kind = TransactionKind::Autocommit;
                 counters.ended(label, kind, change, Outcome::RolledBack);
-            } else if committed {
-                let kind = TransactionKind::Autocommit;
+            } else if committed || (change.pages && first_word_is(sql, &["VACUUM"])) {
+                // `VACUUM` commits by itself, without the commit hook, and
+                // SQLite restores the change count after it. It writes pages
+                // only if it succeeds.
                 counters.ended(label, kind, change, Outcome::Committed);
             }
             return;
         };
-        open.wrote |= statement.write_lock || committed;
+        open.wrote |= now.write_lock || committed;
         let savepoint = open.savepoint.as_deref();
-        if savepoint.is_some_and(|name| rolls_back_to(statement.sql, name)) {
+        if savepoint.is_some_and(|name| rolls_back_to(sql, name)) {
             // Rolling back to the savepoint that began the transaction undoes
             // all of it so far.
             open.change = Change::default();
@@ -191,14 +292,14 @@ impl ConnectionTrace {
         } else {
             open.change += change;
         }
-        if !statement.autocommit {
+        if !now.autocommit {
             state.open = Some(open);
             return;
         }
         // `COMMIT`, `END`, `RELEASE` or `ROLLBACK` ended it, or an error
         // rolled it back. A savepoint that was rolled back and then released
         // with no row changed since committed nothing.
-        let ends = first_word_is(statement.sql, &["COMMIT", "END", "RELEASE"]);
+        let ends = first_word_is(sql, &["COMMIT", "END", "RELEASE"]);
         let outcome = if rolled_back || !ends || (open.undone && open.change.rows == 0) {
             Outcome::RolledBack
         } else {
@@ -207,13 +308,18 @@ impl ConnectionTrace {
         counters.ended(open.label, open.kind(), open.change, outcome);
     }
 
-    /// The connection is closing: count its close, and its transaction if
-    /// one is still open.
-    fn closed(&self) {
+    /// The connection is closing: settle a statement left pending, count
+    /// the transaction still open, if any, and the close.
+    fn closed(&self, now: Now) {
         let counters = &self.counted.counters;
-        if let Some(open) = self.state().open.take() {
+        let mut state = self.state();
+        if let Some(pending) = state.pending.take() {
+            self.settle(&mut state, pending.label, &pending.sql, now);
+        }
+        if let Some(open) = state.open.take() {
             counters.ended(open.label, open.kind(), open.change, Outcome::Abandoned);
         }
+        drop(state);
         counters.closes.record(self.counted.label());
     }
 }
@@ -266,15 +372,16 @@ pub(super) fn rolls_back_to(sql: &[u8], savepoint: &[u8]) -> bool {
     word.is_some_and(|word| word.eq_ignore_ascii_case(savepoint))
 }
 
-/// Called by SQLite with `SQLITE_TRACE_PROFILE` each time a statement on a
-/// counted connection finishes, on the thread that ran it.
-unsafe extern "C" fn profiled(
+/// Called by SQLite on the thread that runs a statement on a counted
+/// connection: with `SQLITE_TRACE_STMT` as the statement starts, and with
+/// `SQLITE_TRACE_PROFILE` as it finishes or is reset.
+unsafe extern "C" fn traced(
     event: c_uint,
     context: *mut c_void,
     statement: *mut c_void,
-    _elapsed: *mut c_void,
+    _: *mut c_void,
 ) -> c_int {
-    if event != ffi::SQLITE_TRACE_PROFILE as c_uint || context.is_null() || statement.is_null() {
+    if context.is_null() || statement.is_null() {
         return 0;
     }
     // SAFETY: `context` is the `ConnectionTrace` that `attach` stored as this
@@ -285,30 +392,31 @@ unsafe extern "C" fn profiled(
     let trace = unsafe { &*context.cast::<ConnectionTrace>() };
     let statement = statement.cast::<ffi::sqlite3_stmt>();
     // SAFETY: SQLite keeps the statement, its SQL text and its connection
-    // valid while this callback runs.
-    let finished = unsafe {
-        let sql = ffi::sqlite3_sql(statement);
+    // valid while this callback runs. Counting must never unwind into it.
+    unsafe {
         let handle = ffi::sqlite3_db_handle(statement);
-        Finished {
-            sql: if sql.is_null() {
-                &[]
+        if event == ffi::SQLITE_TRACE_STMT as c_uint {
+            let _ = catch_unwind(AssertUnwindSafe(|| trace.starting(|| now(handle))));
+        } else if event == ffi::SQLITE_TRACE_PROFILE as c_uint {
+            let sql = ffi::sqlite3_sql(statement);
+            let sql = if sql.is_null() {
+                &[][..]
             } else {
                 CStr::from_ptr(sql).to_bytes()
-            },
-            write_lock: ffi::sqlite3_txn_state(handle, std::ptr::null()) == ffi::SQLITE_TXN_WRITE,
-            autocommit: ffi::sqlite3_get_autocommit(handle) != 0,
-            progress: progress(handle),
+            };
+            // Still running: reset or finalized before it reached the end.
+            let early = ffi::sqlite3_stmt_busy(statement) != 0;
+            let now = now(handle);
+            let _ = catch_unwind(AssertUnwindSafe(|| trace.finished(sql, now, early)));
         }
-    };
-    // Counting must never unwind into SQLite.
-    let _ = catch_unwind(AssertUnwindSafe(|| trace.finished(finished)));
+    }
     0
 }
 
 /// Called by SQLite, while a statement runs, when a transaction that took
 /// the write lock commits.
 unsafe extern "C" fn committed(context: *mut c_void) -> c_int {
-    // SAFETY: as in `profiled`; `release` removes this hook first.
+    // SAFETY: as in `traced`; `release` removes this hook first.
     let trace = unsafe { &*context.cast::<ConnectionTrace>() };
     let _ = catch_unwind(AssertUnwindSafe(|| trace.state().committed = true));
     // Zero lets the commit go ahead.
@@ -318,7 +426,7 @@ unsafe extern "C" fn committed(context: *mut c_void) -> c_int {
 /// Called by SQLite, while a statement runs, when a transaction is rolled
 /// back in full.
 unsafe extern "C" fn rolled_back(context: *mut c_void) {
-    // SAFETY: as in `profiled`; `release` removes this hook first.
+    // SAFETY: as in `traced`; `release` removes this hook first.
     let trace = unsafe { &*context.cast::<ConnectionTrace>() };
     let _ = catch_unwind(AssertUnwindSafe(|| trace.state().rolled_back = true));
 }
@@ -329,14 +437,15 @@ unsafe extern "C" fn release(context: *mut c_void) {
     // SAFETY: `context` came from `Box::into_raw` in `attach`, and SQLite
     // passes it here once.
     let trace = unsafe { Box::from_raw(context.cast::<ConnectionTrace>()) };
-    // SAFETY: SQLite frees client data while closing, with the handle still
-    // open. It rolls back an open transaction after that, which would call
-    // the rollback hook with this state freed, so remove the hooks first.
-    unsafe {
-        let none = std::ptr::null_mut();
-        ffi::sqlite3_trace_v2(trace.handle, 0, None, none);
-        ffi::sqlite3_commit_hook(trace.handle, None, none);
-        ffi::sqlite3_rollback_hook(trace.handle, None, none);
+    // SAFETY: SQLite 3.45 frees client data while closing, with the handle
+    // still open. It rolls back an open transaction after that, which would
+    // call the rollback hook with this state freed, so remove the hooks
+    // first. The documentation doesn't promise that order, hence the check.
+    let (now, detached) = unsafe { (now(trace.handle), detach(trace.handle)) };
+    let _ = catch_unwind(AssertUnwindSafe(|| trace.closed(now)));
+    if !detached {
+        // SQLite refused to remove the trace and hooks, so they may still
+        // point at this state: keep it rather than free it.
+        let _kept: &mut ConnectionTrace = Box::leak(trace);
     }
-    let _ = catch_unwind(AssertUnwindSafe(|| trace.closed()));
 }

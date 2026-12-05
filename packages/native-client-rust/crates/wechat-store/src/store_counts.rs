@@ -19,7 +19,15 @@
 //! one is rolled back in full. So a write statement that fails counts as a
 //! rollback, and a `BEGIN IMMEDIATE` that could not take the lock, or DDL
 //! that turns out to change nothing (`CREATE TABLE IF NOT EXISTS` on a table
-//! that exists), counts as no transaction at all.
+//! that exists), counts as no transaction at all. `VACUUM` commits without
+//! the commit hook; it counts as an autocommit write when it wrote pages,
+//! which it does only when it succeeds.
+//!
+//! A statement reset or finalized before it ran to the end, such as a write
+//! that returns a row read with `query_row`, or `PRAGMA journal_mode=WAL`
+//! run by `execute_batch`, finishes and commits only after SQLite reports
+//! it. Its transaction is counted when the next statement starts or the
+//! connection closes, under the statement's own label.
 //!
 //! The counts do not see:
 //!
@@ -41,8 +49,15 @@
 //! - A statement that SQLite reprepares and reruns after another connection
 //!   changed the schema counts twice, and its first run counts as a rollback
 //!   if it had taken the write lock.
+//! - Two statements whose runs overlap on one connection, such as an update
+//!   made while a query is still being read, can be charged with each
+//!   other's changes.
 //! - Setting rusqlite's own commit or rollback hook on a counted connection
-//!   would replace these hooks and stop the transaction counts.
+//!   after `Counted::attach` replaces these hooks and stops its transaction
+//!   counts. A hook set before `attach` makes `attach` remove its own hooks,
+//!   since rusqlite frees whatever is in its hook slot as its own closure at
+//!   close; that connection's transactions then go uncounted, and debug
+//!   builds panic.
 use crate::{event_counts::EventCounts, Store};
 use std::{
     cell::Cell, collections::BTreeMap, fmt, marker::PhantomData, panic::Location, sync::Arc,
