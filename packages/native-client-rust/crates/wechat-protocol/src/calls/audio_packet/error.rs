@@ -34,7 +34,9 @@ pub enum LiveMediaError {
 
 impl LiveMediaError {
     /// True when the channel closed itself before returning this error, so
-    /// every later call on it fails with [`LiveMediaError::GenerationClosed`].
+    /// every later open or seal on it fails with
+    /// [`LiveMediaError::GenerationClosed`] once its input passes the checks
+    /// made before the generation check.
     pub const fn closes_channel(self) -> bool {
         matches!(
             self,
