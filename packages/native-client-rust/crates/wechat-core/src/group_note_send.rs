@@ -130,7 +130,8 @@ pub(crate) struct ResolvedGroupNoteSend {
     pub(crate) xml: String,
     /// The note's text, at most [`MAX_SUMMARY_BYTES`], the chat-list summary of our own row.
     pub(crate) summary: String,
-    /// The note's `sid`, shared by every copy.
+    /// The note's `sid`, shared by every copy. Empty in an intent sealed before it was kept.
+    #[serde(default)]
     pub(crate) note_id: String,
 }
 
