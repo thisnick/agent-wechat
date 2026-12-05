@@ -523,3 +523,31 @@ fn a_recall_bound_to_a_surviving_non_pat_row_is_left_to_the_ordinary_recall() {
     assert_eq!(chat_list(&core), before);
 }
 
+// Patting a group member is allowed in `@im.chatroom` groups as in `@chatroom` ones: with no
+// saved message of theirs the request gets as far as the reference lookup. A direct chat still
+// refuses a third account.
+#[tokio::test(flavor = "current_thread")]
+async fn members_of_both_group_forms_can_be_patted() {
+    let (_temporary, _store, core, upstream) = sending_fixture();
+    let request = |thread: &str| crate::PatSendRequest::Pat {
+        thread_id: thread.into(),
+        user_id: "wxid_member".into(),
+        reference_message_id: None,
+    };
+    for thread in ["1234@chatroom", "1234@im.chatroom"] {
+        let error = core
+            .send_pat("one", &format!("pat-{thread}"), request(thread))
+            .await
+            .unwrap_err();
+        assert!(
+            codes::PAT_REFERENCE_UNAVAILABLE.is(&error),
+            "{thread}: {error:#}"
+        );
+    }
+    let error = core
+        .send_pat("one", "pat-direct", request("peer"))
+        .await
+        .unwrap_err();
+    assert!(codes::INVALID_PAT_REQUEST.is(&error), "{error:#}");
+    assert!(upstream.sent.lock().unwrap().is_empty());
+}

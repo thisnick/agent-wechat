@@ -104,7 +104,8 @@ pub(crate) struct PatInfo {
     pub template: String,
 }
 
-fn is_group(id: &str) -> bool {
+/// Whether a chat ID names a group (`@chatroom` or `@im.chatroom`).
+pub(crate) fn is_group(id: &str) -> bool {
     id.ends_with("@chatroom") || id.ends_with("@im.chatroom")
 }
 

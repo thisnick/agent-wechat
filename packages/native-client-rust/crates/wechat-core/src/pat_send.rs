@@ -115,7 +115,7 @@ impl Core {
         let own = self.account_state(account)?.own_username.clone();
         // In a direct chat only the peer or this account can be patted.
         anyhow::ensure!(
-            thread_id.ends_with("@chatroom") || user_id == thread_id || *user_id == own,
+            crate::pats::is_group(thread_id) || user_id == thread_id || *user_id == own,
             codes::INVALID_PAT_REQUEST
         );
         let reader = self.profile_reader(account)?;
