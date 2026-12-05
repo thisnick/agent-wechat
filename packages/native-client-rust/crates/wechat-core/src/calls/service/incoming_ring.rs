@@ -6,7 +6,9 @@ impl CallService {
     /// Decide where an acknowledged offer stands for its actor, under one lock
     /// and from one clock reading. An owner's accepted Answer or Reject takes
     /// precedence over the ring limit: the service checked the limit when it
-    /// accepted that action, and the actor must wait for its delivery.
+    /// accepted that action, and the actor must wait for its delivery. That
+    /// lasts only while the action can still arrive: once its delivery failed
+    /// (the call is then uncertain) the offer is revoked.
     pub(crate) fn incoming_ring(
         &self,
         authority: &AccountAuthority,
@@ -33,7 +35,13 @@ impl CallService {
             let connected = s.clients.get(owner).is_some_and(|peer| {
                 peer.control && !peer.events.is_closed() && &peer.authority == authority
             });
-            return if connected {
+            // Answer leaves the call connecting, Reject ending; an undelivered
+            // action makes it uncertain.
+            let pending = matches!(
+                call.state,
+                CallState::Connecting | CallState::Connected | CallState::Ending
+            );
+            return if connected && pending {
                 IncomingRing::Claimed
             } else {
                 IncomingRing::Revoked

@@ -20,8 +20,8 @@ pub(super) enum Unanswered {
 
 impl Actor {
     /// Decide once, from the service's single reading, what an unanswered offer
-    /// does before its next poll. Listeners that leave before the ring limit
-    /// grant neither a Reject nor an Exit.
+    /// does before its next poll. Listeners that leave, or a stop request,
+    /// before the ring limit grant neither a Reject nor an Exit.
     pub(super) fn unanswered(&mut self) -> Result<Unanswered> {
         ensure!(
             self.worker.authorized(),
@@ -34,17 +34,16 @@ impl Actor {
             .map_or(IncomingRing::Revoked, |service| {
                 service.incoming_ring(authority, &self.worker.identity)
             });
+        let stopping = self.worker.stop.load(Ordering::Acquire);
         match ring {
-            IncomingRing::Ringing if !self.worker.stop.load(Ordering::Acquire) => {
-                Ok(Unanswered::Poll)
-            }
-            IncomingRing::Claimed => Ok(if self.wait_for_commands(CLAIM_WAIT)? {
+            IncomingRing::Ringing if !stopping => Ok(Unanswered::Poll),
+            IncomingRing::Claimed if !stopping => Ok(if self.wait_for_commands(CLAIM_WAIT)? {
                 Unanswered::Ended
             } else {
                 Unanswered::Wait
             }),
             IncomingRing::Expired => self.accept_timeout(),
-            IncomingRing::Ringing | IncomingRing::Revoked => {
+            IncomingRing::Ringing | IncomingRing::Claimed | IncomingRing::Revoked => {
                 bail!("Unowned incoming admission expired")
             }
         }

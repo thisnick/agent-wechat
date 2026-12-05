@@ -212,3 +212,35 @@ async fn cancel_arriving_before_the_exit_handoff_stops_the_exit() {
     assert!(f.host.exits.lock().unwrap().is_empty());
     assert_eq!(f.transfer_outcomes(&offer), ["not_submitted"]);
 }
+
+#[tokio::test]
+async fn accepted_answer_that_is_never_delivered_ends_without_an_exit() {
+    let f = Fixture::new(Case::ParkIncomingSync);
+    let mut client = f.client().await;
+    f.ring();
+    let offer = f.offer().await;
+    f.entered().await;
+    // Fill the parked actor's eight-command mailbox with Cancels for another
+    // member, so the accepted Answer cannot be delivered and the broker marks
+    // the call uncertain while its owner stays connected.
+    let worker = f.backend.inner.active.lock().unwrap().clone().unwrap();
+    let mailbox = worker.incoming.clone().unwrap();
+    for _ in 0..8 {
+        let (result, _) = oneshot::channel();
+        let note = f.cancellation(9);
+        let command = Command::Cancel {
+            note,
+            fenced: false,
+            result,
+        };
+        mailbox.send.try_send(command).unwrap();
+    }
+    answer(&f, &client, &offer, "answer").await;
+    assert_eq!(
+        result(&mut client, "answer").await,
+        CallCommandStatus::Accepted
+    );
+    assert!(matches!(f.ended().await, BackendOutcome::Uncertain));
+    assert!(f.transfers().is_empty());
+    assert!(f.host.exits.lock().unwrap().is_empty());
+}
