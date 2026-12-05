@@ -1,10 +1,10 @@
 //! Static pins are parsed from canonical message content, without map requests
 //! or joining the separate live-location sharing protocol.
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
 /// Coordinate system of a location pin's latitude and longitude.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum LocationCoordinateSystem {
     /// Not established. Coordinates are reported as sent and never converted.
@@ -12,7 +12,8 @@ pub enum LocationCoordinateSystem {
 }
 
 /// A static location pin. No map service is contacted and the coordinates are not converted.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct LocationCard {
     /// Latitude in degrees, from -90 to 90.

@@ -17,7 +17,8 @@ pub(super) enum SavedDeviceSource {
 }
 
 /// Where to find the stopped official WeChat profile to attach as an account.
-#[derive(Clone, Default, Deserialize, Serialize, ts_rs::TS, schemars::JsonSchema)]
+#[derive(Clone, Default, Deserialize, Serialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct OfficialProfileRequest {
     /// Absolute path on the daemon's host to a home folder containing `xwechat_files`, to that
@@ -29,7 +30,8 @@ pub struct OfficialProfileRequest {
     pub account_id: Option<String>,
 }
 /// The account an official profile is attached to.
-#[derive(Serialize, ts_rs::TS, schemars::JsonSchema)]
+#[derive(Serialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct OfficialProfileSelection {
     /// ID of the account that uses the profile.

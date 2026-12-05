@@ -8,10 +8,10 @@ use crate::*;
 use rusqlite::OptionalExtension;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
-use ts_rs::TS;
 
 /// A file uploaded to the daemon, ready to be sent.
-#[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct OwnedMediaSource {
     /// Source ID. Pass it as `sourceId` when sending.
@@ -21,7 +21,7 @@ pub struct OwnedMediaSource {
     /// MIME type given at upload.
     pub media_type: String,
     /// Size of the file in bytes.
-    #[ts(type = "number")]
+    #[cfg_attr(feature = "typescript", ts(type = "number"))]
     pub byte_length: u64,
     /// SHA-256 of the file's bytes, as lowercase hex.
     pub sha256: String,

@@ -4,10 +4,10 @@
 //! profile XML. Private transport identifiers, payment tokens, tickets and
 //! unverified URLs are never exposed.
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
 /// Category of a shared WeChat contact card.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum ContactCardKind {
     /// Ordinary personal WeChat contact card.
@@ -23,7 +23,8 @@ pub enum ContactCardKind {
 }
 
 /// Media type of a stored VoIP call record.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum CallMedia {
     /// Video call record.
@@ -35,7 +36,8 @@ pub enum CallMedia {
 }
 
 /// Outcome recorded on a stored VoIP call record.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum CallOutcome {
     /// Call connected and recorded a duration.
@@ -71,7 +73,8 @@ pub enum CallOutcome {
 }
 
 /// Live-stream status carried on a Channels Live share card.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum ChannelsLiveStatus {
     /// Stream was reported live when the card was stored.
@@ -83,7 +86,8 @@ pub enum ChannelsLiveStatus {
 }
 
 /// Status carried inside a WeChat Transfer message row.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum TransferStatus {
     /// Transfer is awaiting recipient confirmation.
@@ -103,7 +107,8 @@ pub enum TransferStatus {
 }
 
 /// Red-packet scene category carried on subtype 2001 messages.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum RedPacketScene {
     /// Ordinary direct or group red packet.
@@ -115,7 +120,8 @@ pub enum RedPacketScene {
 }
 
 /// Claim status of a red packet when known from canonical evidence.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum RedPacketStatus {
     /// Red packet is unopened.
@@ -131,7 +137,8 @@ pub enum RedPacketStatus {
 }
 
 /// Whether this account created or owes payment on a group split-bill request.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum SplitBillInvolvement {
     /// This account created the split-bill request.
@@ -145,7 +152,8 @@ pub enum SplitBillInvolvement {
 }
 
 /// Structured read-only summary for a rich message type.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum MessageSummary {
     /// Shared contact card (personal, Official Account, WeCom, Customer Support or Photo Account).
@@ -155,51 +163,51 @@ pub enum MessageSummary {
         card_kind: ContactCardKind,
         /// Display name on the contact card. Omitted when absent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
+        #[cfg_attr(feature = "typescript", ts(optional))]
         nickname: Option<String>,
         /// Contact username carried on the card. Opaque `@stranger` tokens are omitted.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
+        #[cfg_attr(feature = "typescript", ts(optional))]
         username: Option<String>,
         /// Public WeChat alias carried on the card. Omitted when absent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
+        #[cfg_attr(feature = "typescript", ts(optional))]
         alias: Option<String>,
         /// Organization or company description for a WeCom contact card. Omitted when absent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
+        #[cfg_attr(feature = "typescript", ts(optional))]
         organization: Option<String>,
         /// True when Official Account verification flags are set on the card. Omitted otherwise.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
+        #[cfg_attr(feature = "typescript", ts(optional))]
         verified: Option<bool>,
         /// Certification description carried on an Official Account card. Omitted when absent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
+        #[cfg_attr(feature = "typescript", ts(optional))]
         #[serde(rename = "certInfo")]
         cert_info: Option<String>,
         /// Region text formatted from city and province when carried on the card. Omitted when absent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
+        #[cfg_attr(feature = "typescript", ts(optional))]
         region: Option<String>,
         /// Resolved canonical local contact ID when the card matches a saved contact or the signed-in account.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
+        #[cfg_attr(feature = "typescript", ts(optional))]
         #[serde(rename = "contactId")]
         contact_id: Option<String>,
         /// True when the card represents the signed-in account itself. Omitted otherwise.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
+        #[cfg_attr(feature = "typescript", ts(optional))]
         #[serde(rename = "isSelf")]
         is_self: Option<bool>,
         /// True when an avatar image is available through the message card-avatar or contact avatar route.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
+        #[cfg_attr(feature = "typescript", ts(optional))]
         #[serde(rename = "avatarAvailable")]
         avatar_available: Option<bool>,
         /// Account-bound opaque handle accepted by `POST /contacts/requests` for adding an unsaved personal card. Populated on single-message reads when eligible.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
+        #[cfg_attr(feature = "typescript", ts(optional))]
         #[serde(rename = "recipientRef")]
         recipient_ref: Option<String>,
     },
@@ -210,43 +218,43 @@ pub enum MessageSummary {
         /// Server-supplied or locally saved call bubble text. When present, official clients show this verbatim.
         #[serde(rename = "displayText")]
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
+        #[cfg_attr(feature = "typescript", ts(optional))]
         display_text: Option<String>,
         /// Structured call outcome parsed from local wording metadata, when available.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
+        #[cfg_attr(feature = "typescript", ts(optional))]
         outcome: Option<CallOutcome>,
         /// Call duration in whole seconds when recorded and greater than zero.
         #[serde(rename = "durationSeconds")]
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
+        #[cfg_attr(feature = "typescript", ts(optional))]
         duration_seconds: Option<u32>,
     },
     /// Shared WeChat favorite note (type 49, subtype 24).
     Note {
         /// Note title when present.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
+        #[cfg_attr(feature = "typescript", ts(optional))]
         title: Option<String>,
         /// Short plain-text excerpt of the note when present.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
+        #[cfg_attr(feature = "typescript", ts(optional))]
         excerpt: Option<String>,
     },
     /// Shared Mini Program card or Mini Program profile card (type 49, subtypes 33 and 36).
     MiniProgram {
         /// Card title when present.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
+        #[cfg_attr(feature = "typescript", ts(optional))]
         title: Option<String>,
         /// Card description when present and distinct from the title.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
+        #[cfg_attr(feature = "typescript", ts(optional))]
         description: Option<String>,
         /// Mini Program display name when present.
         #[serde(rename = "appName")]
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
+        #[cfg_attr(feature = "typescript", ts(optional))]
         app_name: Option<String>,
         /// True when subtype 33 carries a Mini Program profile card instead of a page share.
         #[serde(rename = "isProfileCard")]
@@ -256,17 +264,17 @@ pub enum MessageSummary {
     ChannelsLive {
         /// Stream title or description when present.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
+        #[cfg_attr(feature = "typescript", ts(optional))]
         title: Option<String>,
         /// Host or channel display name when present.
         #[serde(rename = "hostName")]
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
+        #[cfg_attr(feature = "typescript", ts(optional))]
         host_name: Option<String>,
         /// Live status reported on the card when known.
         #[serde(rename = "liveStatus")]
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
+        #[cfg_attr(feature = "typescript", ts(optional))]
         live_status: Option<ChannelsLiveStatus>,
     },
     /// Read-only WeChat Transfer record (type 49, subtype 2000).
@@ -276,11 +284,11 @@ pub enum MessageSummary {
         /// Formatted transfer amount text as stored by WeChat, such as `￥0.01`. Omitted when absent.
         #[serde(rename = "amountText")]
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
+        #[cfg_attr(feature = "typescript", ts(optional))]
         amount_text: Option<String>,
         /// Transfer note or memo supplied by the sender. Omitted when empty.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
+        #[cfg_attr(feature = "typescript", ts(optional))]
         memo: Option<String>,
         /// True when the transfer belongs to a group chat.
         #[serde(rename = "isGroup")]
@@ -288,12 +296,12 @@ pub enum MessageSummary {
         /// Payer username when explicitly carried on the transfer payload.
         #[serde(rename = "payerId")]
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
+        #[cfg_attr(feature = "typescript", ts(optional))]
         payer_id: Option<String>,
         /// Targeted recipient username when explicitly carried on the transfer payload.
         #[serde(rename = "recipientId")]
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
+        #[cfg_attr(feature = "typescript", ts(optional))]
         recipient_id: Option<String>,
     },
     /// Read-only WeChat Red Packet record (type 49, subtype 2001 with non-split-bill scene).
@@ -304,23 +312,23 @@ pub enum MessageSummary {
         status: RedPacketStatus,
         /// Greeting or title displayed on the red packet. Omitted when absent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
+        #[cfg_attr(feature = "typescript", ts(optional))]
         greeting: Option<String>,
         /// Secondary prompt text carried on the red packet. Omitted when absent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
+        #[cfg_attr(feature = "typescript", ts(optional))]
         description: Option<String>,
         /// Exclusive recipient username for targeted group red packets. Omitted when absent.
         #[serde(rename = "recipientId")]
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
+        #[cfg_attr(feature = "typescript", ts(optional))]
         recipient_id: Option<String>,
     },
     /// Read-only group split-bill request (type 49, subtype 2001 with scene 1001).
     SplitBill {
         /// Split-bill title or note when present.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
+        #[cfg_attr(feature = "typescript", ts(optional))]
         title: Option<String>,
         /// Whether this account created or owes payment on the split bill.
         involvement: SplitBillInvolvement,
@@ -329,14 +337,14 @@ pub enum MessageSummary {
     LocationSharing {
         /// Supplied notice title when present.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
+        #[cfg_attr(feature = "typescript", ts(optional))]
         title: Option<String>,
     },
     /// Passive file-upload placeholder notice (type 49, subtype 74).
     FileUpload {
         /// Supplied filename when present.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[ts(optional)]
+        #[cfg_attr(feature = "typescript", ts(optional))]
         filename: Option<String>,
     },
     /// Plain-text group announcement notice (type 49, subtype 87).

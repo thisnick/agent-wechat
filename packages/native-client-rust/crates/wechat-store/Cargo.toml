@@ -8,11 +8,15 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Generate TypeScript declarations for shared contracts.
+typescript = ["dep:ts-rs"]
+
 [dependencies]
 wechat-error = { path = "../wechat-error" }
 wechat-platform = { path = "../wechat-platform" }
 wechat-media = { path = "../wechat-media" }
-ts-rs = "10"
+ts-rs = { version = "10", optional = true }
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true

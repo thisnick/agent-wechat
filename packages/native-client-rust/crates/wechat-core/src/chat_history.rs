@@ -6,7 +6,6 @@
 //! searched for metadata.
 use roxmltree::{Document, Node, ParsingOptions};
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
 pub(crate) const MAX_XML_BYTES: usize = 1024 * 1024;
 const MAX_PARSED_BYTES: usize = 2 * MAX_XML_BYTES;
@@ -23,7 +22,8 @@ const MAX_TEXT_BYTES: usize = 256 * 1024;
 const SENT_AT_RANGE: std::ops::Range<i64> = 946_684_800..4_102_444_800;
 
 /// A forwarded chat history, the messages a Combine and Forward message carries.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ChatHistory {
     /// Title the sender's client gave the history, such as `Chat history of Alice and Bob`. Null
@@ -37,7 +37,8 @@ pub struct ChatHistory {
 }
 
 /// One forwarded message inside a chat history.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ChatHistoryItem {
     /// Item ID within this message: the item's position at each level, counted from 0 and joined
@@ -50,66 +51,67 @@ pub struct ChatHistoryItem {
     /// WeChat's numeric item type, such as 1 text, 2 image, 4 video, 8 file and 17 chat history.
     /// Omitted when the item has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
+    #[cfg_attr(feature = "typescript", ts(optional))]
     pub data_type: Option<u32>,
     /// Display name of the original sender, as saved in the history. Omitted when there is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
+    #[cfg_attr(feature = "typescript", ts(optional))]
     pub sender_name: Option<String>,
     /// ID of the original sender, when the history saved one. Omitted otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
+    #[cfg_attr(feature = "typescript", ts(optional))]
     pub sender_id: Option<String>,
     /// When the original message was sent, as an RFC 3339 time. Omitted when the history did not
     /// save it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
+    #[cfg_attr(feature = "typescript", ts(optional))]
     pub sent_at: Option<String>,
     /// The send time as the sender's client wrote it, such as `2026-01-01 12:00`, in that
     /// client's time zone. Omitted when there is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
+    #[cfg_attr(feature = "typescript", ts(optional))]
     pub sent_at_text: Option<String>,
     /// Item title, such as a file's name or a link's or nested history's title. Omitted when there
     /// is none. Text over 64 KiB is cut.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
+    #[cfg_attr(feature = "typescript", ts(optional))]
     pub title: Option<String>,
     /// Item text: a text message's content, or a description for other items. Omitted when there
     /// is none. Text over 64 KiB is cut.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
+    #[cfg_attr(feature = "typescript", ts(optional))]
     pub text: Option<String>,
     /// File extension the sender gave, such as `pdf` or `mp4`. Omitted when there is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
+    #[cfg_attr(feature = "typescript", ts(optional))]
     pub file_extension: Option<String>,
     /// Size in bytes the sender advertised for the item's file. Omitted when there is none, which
     /// does not mean the file is empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
+    #[cfg_attr(feature = "typescript", ts(optional))]
     pub advertised_byte_length: Option<u64>,
     /// Length of a video item in seconds. Omitted for other items and when there is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
+    #[cfg_attr(feature = "typescript", ts(optional))]
     pub duration_seconds: Option<u32>,
     /// Address a link item opens, when it is an http or https address. Omitted otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
+    #[cfg_attr(feature = "typescript", ts(optional))]
     pub url: Option<String>,
     /// Items of a nested chat history, in order. Omitted for other items and when the nested
     /// history could not be read; `unavailable` then says why.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
+    #[cfg_attr(feature = "typescript", ts(optional))]
     pub items: Option<Vec<ChatHistoryItem>>,
     /// Why a nested history has no `items`. Omitted otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
+    #[cfg_attr(feature = "typescript", ts(optional))]
     pub unavailable: Option<ChatHistoryUnavailable>,
 }
 
 /// What a chat-history item is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum ChatHistoryItemKind {
     /// Text message (`dataType` 1).
@@ -192,7 +194,8 @@ impl ChatHistoryItemKind {
 }
 
 /// Why a nested chat history's items could not be read.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum ChatHistoryUnavailable {
     /// It is nested more than four levels deep.

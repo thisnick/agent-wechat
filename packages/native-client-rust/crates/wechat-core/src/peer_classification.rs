@@ -2,13 +2,13 @@ use crate::Core;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use ts_rs::TS;
 use wechat_profile::{PeerMetadata, ProfileReader};
 
 /// What kind of peer this is. It is separate from the chat type and from whether the peer is in your contacts.
 #[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema,
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
 )]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum PeerCategory {
     /// No category is established. Do not assume a personal account or a friend.
@@ -29,8 +29,9 @@ pub enum PeerCategory {
 /// The family of IDs a peer's ID belongs to, worked out from the ID itself. It does not grant any
 /// extra actions.
 #[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema,
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
 )]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum PeerNamespace {
     /// An ordinary WeChat ID, including groups ending with `@chatroom`.
@@ -51,7 +52,8 @@ pub enum PeerNamespace {
 }
 
 /// Kind of business account, worked out from the numeric `businessType`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum PeerBusinessKind {
     /// An official account (business type 0).
@@ -67,7 +69,8 @@ pub enum PeerBusinessKind {
 }
 
 /// A label in one language.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct PeerWording {
     /// The language of the text, as the number WeChat stores. Choose the language to show in your
@@ -79,7 +82,8 @@ pub struct PeerWording {
 
 /// Reference to an account type for one language, from the saved WeCom application data. The label
 /// of the account type is not included.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct PeerApplication {
     /// The language this entry applies to, as the number WeChat stores.
@@ -92,7 +96,8 @@ pub struct PeerApplication {
 }
 
 /// Saved WeCom (OpenIM) details for a peer.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct PeerOpenIm {
     /// ID of the WeCom application the peer belongs to. Null when none is saved.
@@ -107,9 +112,8 @@ pub struct PeerOpenIm {
 
 /// What kind of peer this is, worked out from the saved profile each time it is read.
 /// Missing details do not mean the peer is an ordinary person or that you are not subscribed to it.
-#[derive(
-    Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema,
-)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct PeerClassification {
     pub category: PeerCategory,

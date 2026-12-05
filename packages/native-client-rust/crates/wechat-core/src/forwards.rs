@@ -10,7 +10,6 @@ use crate::{
 };
 use anyhow::ensure;
 use std::collections::BTreeSet;
-use ts_rs::TS;
 use wechat_protocol::forward::{
     combine_record_xml, forward_app_msg_xml, validate_location_xml, AppMsgSendParams,
     CombineRecordPayload, RecordDataItem, RecordLocationItem, RecordReferMsgItem, RecordWebUrlItem,
@@ -25,7 +24,8 @@ const MEDIA_JOB_POLL_STEP: Duration = Duration::from_millis(50);
 const ACCEPTED_PROJECTION_WAIT_LIMIT: Duration = Duration::from_secs(5);
 
 /// How selected messages are forwarded to the destination chat.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum MessageForwardMode {
     /// Forward each selected message individually in order.
@@ -35,7 +35,8 @@ pub enum MessageForwardMode {
 }
 
 /// Request to forward one or more local messages to a single destination chat.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MessageForwardRequest {
     /// Target chat ID (`wxid_*`, `@chatroom`, `filehelper`, etc.).
@@ -44,17 +45,17 @@ pub struct MessageForwardRequest {
     pub message_ids: Vec<String>,
     /// Optional source chat ID guard. When provided, every referenced message must belong to this thread.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
+    #[cfg_attr(feature = "typescript", ts(optional))]
     pub source_thread_id: Option<String>,
     /// Forwarding mode (`separate` or `combine`).
     pub mode: MessageForwardMode,
     /// Optional chat-history title override for `combine` mode. Rejected when `mode` is `separate`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
+    #[cfg_attr(feature = "typescript", ts(optional))]
     pub title: Option<String>,
     /// Optional trailing comment message sent after the forwarded message(s).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
+    #[cfg_attr(feature = "typescript", ts(optional))]
     pub note: Option<String>,
 }
 
@@ -102,7 +103,8 @@ impl MessageForwardRequest {
 }
 
 /// Per-item durable delivery outcome inside a `message_forward` operation result.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct MessageForwardItemOutcome {
     /// Zero-based sequential step index within this forward operation.
@@ -124,7 +126,8 @@ pub struct MessageForwardItemOutcome {
 }
 
 /// Sanitized public result payload stored in `NativeOperation.result` for `kind: "message_forward"`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct MessageForwardResult {
     /// Target chat ID that received or will receive the forwarded message(s).
@@ -143,11 +146,11 @@ pub struct MessageForwardResult {
     pub profile_projection: String,
     /// Optional machine-readable error or status code for the overall operation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
+    #[cfg_attr(feature = "typescript", ts(optional))]
     pub code: Option<String>,
     /// True when a `needs_review` operation was expired by retention without further network I/O.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
+    #[cfg_attr(feature = "typescript", ts(optional))]
     pub review_expired: Option<bool>,
     /// Ordered per-step outcomes matching each outgoing message and optional trailing note.
     pub items: Vec<MessageForwardItemOutcome>,

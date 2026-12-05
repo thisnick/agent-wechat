@@ -1,14 +1,14 @@
 //! Authoritative serde contract for native daemon media APIs and generated clients.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use ts_rs::TS;
 
 /// Largest source accepted by staging; send limits depend on the selected kind.
 pub const MAX_SOURCE_BYTES: usize = wechat_media::MAX_FILE_BYTES;
 pub const MAX_ORDINARY_SOURCE_BYTES: usize = 25 * 1024 * 1024 - 17;
 pub const MAX_VIDEO_SOURCE_BYTES: usize = wechat_media::MAX_VIDEO_SOURCE_BYTES;
 /// The kind of an attachment.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, TS, schemars::JsonSchema, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum MediaKind {
     /// A photo or other still image.
@@ -35,8 +35,9 @@ impl MediaKind {
 /// Which copy of an attachment, or which quality to request. For a request, `best` picks the best
 /// copy available.
 #[derive(
-    Clone, Copy, Debug, Default, Serialize, Deserialize, TS, schemars::JsonSchema, PartialEq, Eq,
+    Clone, Copy, Debug, Default, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq,
 )]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum MediaVariant {
     /// The best copy available. It downloads one when none is cached. Only valid in a request.
@@ -55,7 +56,8 @@ pub enum MediaVariant {
     Encoded,
 }
 /// Request to download an attachment of a message.
-#[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MediaTransferRequest {
     /// ID of the message to download from. It must match the message ID in the URL.
@@ -70,8 +72,9 @@ pub struct MediaTransferRequest {
 /// How a video is sent: `normal` sends a prepared playback copy and a thumbnail, and `original`
 /// also includes the unchanged source video.
 #[derive(
-    Clone, Copy, Debug, Default, Serialize, Deserialize, TS, schemars::JsonSchema, PartialEq, Eq,
+    Clone, Copy, Debug, Default, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq,
 )]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum VideoSendQuality {
     /// Send a prepared playback copy and a thumbnail.
@@ -83,8 +86,9 @@ pub enum VideoSendQuality {
 /// Which image copies are offered: standard and thumbnail previews, optionally with a
 /// full-resolution original.
 #[derive(
-    Clone, Copy, Debug, Default, Serialize, Deserialize, TS, schemars::JsonSchema, PartialEq, Eq,
+    Clone, Copy, Debug, Default, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq,
 )]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum ImageSendQuality {
     /// Offer a compressed standard copy and thumbnail without an original.
@@ -96,7 +100,8 @@ pub enum ImageSendQuality {
 }
 /// Request to send an uploaded file, image, video or voice note. Upload the bytes first, then send
 /// with the returned source ID.
-#[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MediaSendRequest {
     /// ID of the chat to send to.
@@ -119,16 +124,17 @@ pub struct MediaSendRequest {
     pub duration_ms: Option<u32>,
     /// How to send a video, `normal` by default or `original`. Only valid for video sends.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
+    #[cfg_attr(feature = "typescript", ts(optional))]
     pub video_quality: Option<VideoSendQuality>,
     /// `original` includes a full-resolution original; `standard`, the default, offers only
     /// compressed standard and thumbnail copies. Only valid for image sends.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
+    #[cfg_attr(feature = "typescript", ts(optional))]
     pub image_quality: Option<ImageSendQuality>,
 }
 /// A separately hashed still image. Its bytes never replace the source asset.
-#[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct MediaImagePreview {
     /// SHA-256 of the original image bytes this preview was made from.
@@ -136,7 +142,7 @@ pub struct MediaImagePreview {
     /// MIME type of the preview.
     pub content_type: String,
     /// Size of the preview in bytes.
-    #[ts(type = "number")]
+    #[cfg_attr(feature = "typescript", ts(type = "number"))]
     pub byte_length: u64,
     /// SHA-256 of the preview bytes, as lowercase hex.
     pub sha256: String,
@@ -146,7 +152,8 @@ pub struct MediaImagePreview {
     pub content_url: String,
 }
 /// One copy of a message's attachment, and whether its bytes have been downloaded and checked.
-#[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct MediaAsset {
     /// Attachment ID, used to fetch or request this copy.
@@ -158,7 +165,7 @@ pub struct MediaAsset {
     /// ID of the chat-history item the attachment belongs to, when the message is a forwarded chat
     /// history (see `chatHistory` on the message). Omitted for other attachments.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
+    #[cfg_attr(feature = "typescript", ts(optional))]
     pub item_id: Option<String>,
     /// What kind of attachment this is.
     pub kind: MediaKind,
@@ -173,24 +180,24 @@ pub struct MediaAsset {
     /// MIME type of the cached bytes. Null until they are cached.
     pub content_type: Option<String>,
     /// Size in bytes of the cached bytes that were checked. Null until they are cached.
-    #[ts(type = "number | null")]
+    #[cfg_attr(feature = "typescript", ts(type = "number | null"))]
     pub byte_length: Option<u64>,
     /// Size in bytes the sender advertised, which can differ from the checked size. Omitted when
     /// the sender gave none, which does not mean the file is empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional, type = "number")]
+    #[cfg_attr(feature = "typescript", ts(optional, type = "number"))]
     pub advertised_byte_length: Option<u64>,
     /// True when the account's current download setting allows this copy to be downloaded
     /// automatically.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
+    #[cfg_attr(feature = "typescript", ts(optional))]
     pub auto_download_allowed: Option<bool>,
     /// SHA-256 of the cached bytes, as lowercase hex. Null until they are cached.
     pub sha256: Option<String>,
     /// File name of the attachment, when it has one. Null otherwise.
     pub filename: Option<String>,
     /// When WeChat's copy expires, as Unix time in seconds. Null when WeChat gave no expiry.
-    #[ts(type = "number | null")]
+    #[cfg_attr(feature = "typescript", ts(type = "number | null"))]
     pub expires_at: Option<u64>,
     /// Machine-readable code explaining the state, such as `media_expired`. Null when there is
     /// nothing to explain.
@@ -208,11 +215,12 @@ pub struct MediaAsset {
     /// `complete`, `pending`, `blocked`, or `unsupported` for media that is never saved there.
     pub official_writeback: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
+    #[cfg_attr(feature = "typescript", ts(optional))]
     pub preview: Option<MediaImagePreview>,
 }
 /// A background media or sticker operation, with its progress and outcome.
-#[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[cfg_attr(feature = "typescript", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct MediaJob {
     /// Job ID.
@@ -247,14 +255,14 @@ pub struct MediaJob {
     /// WeChat's ID of the sent message once WeChat accepted it. Null until then.
     pub server_message_id: Option<String>,
     /// Bytes transferred so far.
-    #[ts(type = "number")]
+    #[cfg_attr(feature = "typescript", ts(type = "number"))]
     pub completed_bytes: u64,
     /// Total bytes to transfer, when known. Null otherwise.
-    #[ts(type = "number | null")]
+    #[cfg_attr(feature = "typescript", ts(type = "number | null"))]
     pub total_bytes: Option<u64>,
     /// Details of the outcome. Its fields depend on the job, and it is null until there is
     /// something to report.
-    #[ts(type = "unknown")]
+    #[cfg_attr(feature = "typescript", ts(type = "unknown"))]
     pub result: Value,
     /// When the job was created, as an RFC 3339 time.
     pub created_at: String,
