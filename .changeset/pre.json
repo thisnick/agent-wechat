@@ -1,0 +1,14 @@
+{
+  "mode": "pre",
+  "tag": "beta",
+  "initialVersions": {
+    "@agent-wechat/docs": "0.0.1",
+    "@agent-wechat/cli": "3.10.0",
+    "@agent-wechat/client-ui": "0.12.0",
+    "@agent-wechat/desktop": "3.10.0",
+    "@agent-wechat/agent-wechat": "3.10.0",
+    "@agent-wechat/rust-crates": "3.10.0",
+    "@agent-wechat/shared": "3.2.0"
+  },
+  "changesets": []
+}
