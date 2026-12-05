@@ -1142,10 +1142,10 @@ impl Core {
 }
 
 #[cfg(test)]
-mod encrypted_roundtrip {
+pub(crate) mod encrypted_roundtrip {
     use super::*;
     use wechat_protocol::protobuf as p;
-    pub(super) fn state() -> AccountState {
+    pub(crate) fn state() -> AccountState {
         AccountState {
             schema: 1,
             device: DeviceProfile {
@@ -1171,7 +1171,7 @@ mod encrypted_roundtrip {
             short_host: "short.weixin.qq.com".into(),
         }
     }
-    pub(super) fn add(
+    pub(crate) fn add(
         kind: u32,
         from: &str,
         to: &str,

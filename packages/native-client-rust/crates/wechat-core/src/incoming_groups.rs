@@ -725,3 +725,7 @@ mod tests;
 #[cfg(test)]
 #[path = "incoming_group_projection_tests.rs"]
 mod projection_tests;
+
+#[cfg(test)]
+#[path = "store_cost_tests.rs"]
+mod store_cost_tests;
