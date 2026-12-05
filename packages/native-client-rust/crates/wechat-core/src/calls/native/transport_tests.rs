@@ -827,17 +827,25 @@ struct DialHost {
     checkins_at_answer: Mutex<Option<usize>>,
     drop_owner: Mutex<Option<ControlConnection>>,
     submitted: Mutex<Vec<CallHostRoute>>,
+    /// Wire reason (CancelReq field 6) of each submitted Cancel.
+    cancel_reasons: Mutex<Vec<u64>>,
 }
 impl TestCallIo for DialHost {
     fn call(
         &self,
         _: &mut AccountState,
         route: CallHostRoute,
-        _: &[u8],
+        request: &[u8],
         handoff: &mut dyn FnMut() -> Result<()>,
     ) -> Result<Vec<u8>> {
         handoff()?;
         self.submitted.lock().unwrap().push(route);
+        if route == CallHostRoute::Cancel {
+            let common = wechat_protocol::calls::signaling::CommonRequest::decode(request)?;
+            let outer = p::decode(&common.body.context("Missing synthetic Cancel body")?)?;
+            let reason = p::scalar(&p::decode(p::data(&outer, 1)?)?, 6)?;
+            self.cancel_reasons.lock().unwrap().push(reason);
+        }
         match route {
             CallHostRoute::Invite => {
                 drop(self.drop_owner.lock().unwrap().take());
@@ -900,6 +908,7 @@ impl DialFixture {
             checkins_at_answer: Mutex::new(None),
             drop_owner: Mutex::new(None),
             submitted: Mutex::new(vec![]),
+            cancel_reasons: Mutex::new(vec![]),
         });
         let mut backend = NativeCallBackend::new(Arc::downgrade(&core));
         let inner = Arc::get_mut(&mut backend.inner).unwrap();
@@ -1019,6 +1028,8 @@ async fn cold_dial_authenticates_before_invite_and_warm_dial_reuses_cached_app()
     let (_, outcome, routes) = f.dial("warm", false).await;
     assert!(matches!(outcome, BackendOutcome::Ended));
     assert_eq!(routes, [Invite, Cancel]);
+    // A zero ring timeout: each unanswered dial cancels as no response (2).
+    assert_eq!(*f.host.cancel_reasons.lock().unwrap(), [2, 2]);
 }
 
 #[tokio::test]
@@ -1148,6 +1159,7 @@ async fn caller_ringing_relay_preconnect_aborts_cleanly_on_ringing_cancel() {
     let (_, outcome, routes) = f.dial("cancel-preconnect", false).await;
     assert!(matches!(outcome, BackendOutcome::Ended));
     assert_eq!(routes, [AppAuth, Invite, Cancel]);
+    assert_eq!(*f.host.cancel_reasons.lock().unwrap(), [2]);
     stop_relay.store(true, Ordering::Release);
     relay_handle.join().unwrap();
 }

@@ -36,7 +36,7 @@ use std::{
 };
 use tokio::sync::{oneshot, Notify};
 use wechat_calls::session::{
-    independent_video_parameters, CallLiveSyncInterrupted, CallRpcNotSubmitted,
+    independent_video_parameters, CallLiveSyncInterrupted, CallRpcNotSubmitted, CancelReason,
     NativePersonalSession, PersonalPhase, PersonalTransport, SyncProgress, TaskIds,
     UnsupportedCallMedia, VoiceParameters,
 };
@@ -1807,6 +1807,8 @@ fn run_control(
     } else {
         CallMediaMode::Voice
     };
+    // As the official client, ring from when the Invite is submitted.
+    let ringing_end = Instant::now() + inner.config.ring_timeout;
     let invite_started = timing.then(Instant::now);
     let invited = session.invite_with_mode(
         &transport,
@@ -1846,8 +1848,7 @@ fn run_control(
         let _ = runtime.block_on(sink.peer_status(code));
     }
     let preconnect = start_caller_preconnect(worker, &session, &state, auth, &sink);
-    let ringing_end = Instant::now() + inner.config.ring_timeout;
-
+    let mut unanswered = false;
     while !worker.stop.load(Ordering::Acquire) {
         ensure!(worker.authorized(), "Call authority revoked");
         match session.media_ready(&state, auth) {
@@ -1859,7 +1860,8 @@ fn run_control(
             }
             Err(error) => return Err(error),
         }
-        if Instant::now() >= ringing_end || !worker.authorized() {
+        unanswered = Instant::now() >= ringing_end;
+        if unanswered || !worker.authorized() {
             worker.stop.store(true, Ordering::Release);
             break;
         }
@@ -1913,7 +1915,13 @@ fn run_control(
                 session.finish_remote(&transport, &mut state, auth, tasks.next()?, false),
             )
         } else if session.phase() == PersonalPhase::Ringing {
-            session.cancel(&transport, &mut state, auth, tasks.next()?)
+            // The official ring timeout (InviteTimeout) cancels as no response.
+            let reason = if unanswered {
+                CancelReason::NoResponse
+            } else {
+                CancelReason::Local
+            };
+            session.cancel_with_reason(&transport, &mut state, auth, tasks.next()?, reason)
         } else if session.phase() == PersonalPhase::Joined {
             inner.invalidate_app_session_on_error(
                 account,
