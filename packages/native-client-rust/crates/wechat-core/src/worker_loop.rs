@@ -65,6 +65,7 @@ impl Core {
         let core = self.clone();
         let waker = self.account_waker(&account);
         tokio::spawn(async move {
+            let _running = core.loop_running(crate::LoopKind::Worker);
             let mut schedule = WorkerSchedule::default();
             loop {
                 tokio::select! {
@@ -89,6 +90,7 @@ impl Core {
         schedule: &mut WorkerSchedule,
         now: &(dyn Fn() -> Instant + Sync),
     ) -> bool {
+        let _pass = self.loop_pass(crate::LoopKind::Worker);
         if self.stopping.load(Ordering::SeqCst) || self.store.account(account).is_err() {
             return false;
         }

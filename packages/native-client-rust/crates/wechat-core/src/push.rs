@@ -168,9 +168,12 @@ impl Core {
             &json!({"state":"connected","transport":if self.upstream.kind() == crate::upstream::UpstreamKind::Simulator {"simulator"} else {"native_longlink"}}),
         )?;
         let mut next_heartbeat = Instant::now() + heartbeat_interval(&heartbeat);
+        let _running = self.loop_running(crate::LoopKind::Push);
         loop {
+            let _pass = self.loop_pass(crate::LoopKind::Push);
             self.push_state(account, &fence)?;
             if Instant::now() >= next_heartbeat {
+                let _beat = self.loop_pass(crate::LoopKind::PushHeartbeat);
                 let guard = self.lock_account(account).await?;
                 let core = self.clone();
                 let owned = account.to_owned();

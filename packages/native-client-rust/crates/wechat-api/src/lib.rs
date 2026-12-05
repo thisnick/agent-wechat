@@ -801,9 +801,12 @@ async fn stream(
     app.core.store.events(&a, after, 1)?;
     let events = async_stream::stream! {
         yield Ok::<_,std::convert::Infallible>(Event::default().comment("connected"));
+        let _running = app.core.loop_running(wechat_core::LoopKind::EventStream);
         loop {
+        let pass = app.core.loop_pass(wechat_core::LoopKind::EventStream);
         if app.core.stopping.load(std::sync::atomic::Ordering::SeqCst)||!c.valid(&app.core.store){break;}
         match app.core.store.events(&a,after,100){Ok(items)=>for item in items {after=item.cursor.parse().unwrap_or(after);yield Ok::<_,std::convert::Infallible>(Event::default().id(&item.cursor).json_data(&item).expect("serializable event"));},Err(_)=>{yield Ok(Event::default().event("error").data("{\"error\":{\"code\":\"event_cursor_expired\"}}"));break;}}
+        drop(pass);
         tokio::time::sleep(Duration::from_millis(500)).await;
     }};
     Ok(Sse::new(events)
