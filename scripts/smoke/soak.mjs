@@ -65,36 +65,26 @@ const LIMITS = {
     // Statements per pass of each loop while idle, each measured between two
     // readings with no other pass of a kind but push and event stream under
     // way: a push pass checks the session (10), an event stream pass reads new
-    // events (2), a received-media pass finds nothing to admit (6), a worker
+    // events (2), a received-media pass finds nothing queued (2), a worker
     // pass finds nothing to do (47) and a push heartbeat checks and saves the
     // login (69). The budget counts a pass under way at the window's start in
     // full, so it is an upper bound whatever the window's length.
-    perPass: { push: 10, eventStream: 2, receivedMedia: 6, worker: 47, pushHeartbeat: 69 },
+    perPass: { push: 10, eventStream: 2, receivedMedia: 2, worker: 47, pushHeartbeat: 69 },
+    // Account lock acquisitions per pass while idle, measured the same way:
+    // two for a worker pass and two for a push heartbeat. The other loops
+    // take none: a received-media pass looks for queued media before it
+    // takes the lock (#988).
+    locksPerPass: { worker: 2, pushHeartbeat: 2 },
     // A push heartbeat saves the network authorization and finishes its
     // publication.
     heartbeatWrites: 2,
   },
-  // Callers that still run empty write transactions: recovery and clean-up
-  // statements that match nothing (#960; follow-up #988). `function` is the
-  // store function, or for `clear_runtime` and `retry_blocked`, which count
-  // under their caller's line, the caller. `max` is allowed per hub start,
-  // per pin or received media operation, or per run, as measured. Lower or
-  // remove an entry once the write is skipped.
-  knownEmptyWrites: [
-    { function: "recover_uncertain_sends", per: "starts", max: 1 },
-    { function: "recover_media_jobs", per: "starts", max: 1 },
-    { function: "recover_call_sessions", per: "starts", max: 1 },
-    { function: "retention_step", per: "starts", max: 1 },
-    // clear_runtime of profile-recovery-pending and history-caught-up.
-    { function: "recover_managed_profiles", per: "starts", max: 2 },
-    { function: "start_workers", per: "starts", max: 1 },
-    // retry_blocked with nothing blocked.
-    { function: "enable_profile_writes", per: "run", max: 1 },
-    // clear_runtime of a contact-pinning-unresolved note that isn't there.
-    { function: "project_group_receipts", per: "pins", max: 1 },
-    // A media listing touches an asset already touched within the day.
-    { function: "touch_media_asset", per: "media", max: 1 },
-  ],
+  // Callers allowed to run empty write transactions, which take the write
+  // lock and change nothing. None since #988: recovery and clean-up read
+  // first. An entry is `{ function, per, max }`: `function` is the store
+  // function, or the caller for one that counts under its caller's line, and
+  // `max` is allowed per unit of `per` ("starts", "pins", "media" or "run").
+  knownEmptyWrites: [],
 };
 const processes = new Set();
 const checkpoints = [];
@@ -481,10 +471,13 @@ function checkIdleWork(before, after) {
   const statements = counted.total(work.store.statements);
   const budget = counted.idleBudget(before, after, LIMITS.idle.perPass);
   const passes = budget.parts.map((part) => `${part.passes} ${part.loop} × ${LIMITS.idle.perPass[part.loop]}`).join(" + ");
+  const locks = counted.total(work.accountLocks);
+  const lockBudget = counted.idleBudget(before, after, LIMITS.idle.locksPerPass).total;
   console.error(
-    `idle work: ${statements} statements, budget ${budget.statements} (${passes}), margin ${budget.statements - statements}, ${counted.total(counted.writes(work))} write transactions, ${counted.total(work.store.opens)} opens, ${counted.total(work.accountLocks)} account lock acquisitions; running ${counted.describe(after.loops.running)}`,
+    `idle work: ${statements} statements, budget ${budget.total} (${passes}), margin ${budget.total - statements}, ${counted.total(counted.writes(work))} write transactions, ${counted.total(work.store.opens)} opens, ${locks} account lock acquisitions (budget ${lockBudget}); running ${counted.describe(after.loops.running)}`,
   );
   console.error(`  idle statements: ${counted.describe(counted.named(work.store.statements, nativeRoot), 6)}`);
+  console.error(`  idle account locks: ${counted.describe(counted.named(work.accountLocks, nativeRoot), 6)}`);
   const findings = counted.idleFindings(before, after, LIMITS.idle, nativeRoot);
   assert.deepEqual(findings, [], `hub work while idle for ${idleSeconds}s`);
 }

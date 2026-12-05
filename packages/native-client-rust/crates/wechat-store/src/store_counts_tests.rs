@@ -473,3 +473,54 @@ fn attach_leaves_nothing_in_a_hook_slot_set_before_it() {
         assert!(ffi::sqlite3_rollback_hook(db.handle(), None, null_mut()).is_null());
     }
 }
+
+/// Recovery and clean-up that find nothing to do only read. Each used to run
+/// a write that matched nothing, taking the write lock for no change (#988).
+#[test]
+fn recovery_and_clean_up_with_nothing_to_do_take_no_write_lock() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(&directory.path().join("data")).unwrap();
+    store.create_account("a").unwrap();
+    let asset = crate::MediaAssetRecord {
+        id: "asset".into(),
+        message_id: Some("message".into()),
+        variant: "normal".into(),
+        kind: "image".into(),
+        metadata: serde_json::json!({}),
+        plan: vec![1],
+        payload: None,
+    };
+    store.put_media_asset("a", &asset).unwrap();
+    let now = chrono::Utc::now().timestamp();
+    // The day's first retention pass records the day's marker.
+    while store.retention_step("a", now, 0).unwrap().more {}
+    let before = store.counts();
+    store.clear_runtime("a", "absent").unwrap();
+    store.retry_blocked("a").unwrap();
+    assert_eq!(store.recover_uncertain_sends("a").unwrap(), 0);
+    assert_eq!(store.recover_media_jobs("a").unwrap(), 0);
+    store.recover_call_sessions("a").unwrap();
+    assert!(!store.retention_step("a", now, 0).unwrap().more);
+    // Touched within the day, and missing.
+    assert!(store.touch_media_asset("a", "asset").unwrap());
+    assert!(!store.touch_media_asset("a", "missing").unwrap());
+    let work = store.counts().since(&before);
+    let described = work.describe();
+    assert_eq!(work.write_transaction_count(), 0, "{described}");
+    // A day-old asset is still touched.
+    let old = (chrono::Utc::now() - chrono::Duration::days(2)).to_rfc3339();
+    let updated_at = |store: &Store| {
+        store.control("a", |db| {
+            let sql = "SELECT updated_at FROM media_assets WHERE id='asset'";
+            Ok(db.query_row(sql, [], |r| r.get::<_, String>(0))?)
+        })
+    };
+    store
+        .control("a", |db| {
+            db.execute("UPDATE media_assets SET updated_at=?1", [&old])?;
+            Ok(())
+        })
+        .unwrap();
+    assert!(store.touch_media_asset("a", "asset").unwrap());
+    assert!(updated_at(&store).unwrap() > old);
+}

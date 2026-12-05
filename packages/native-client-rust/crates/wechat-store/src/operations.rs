@@ -473,11 +473,15 @@ impl Store {
         );
         self.control(id,|db|{db.execute("INSERT INTO runtime VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",params![key,value])?;Ok(())})
     }
-    /// Remove a runtime note. Counted under the caller's line (#960).
+    /// Remove a runtime note. Counted under the caller's line (#960). A note
+    /// that isn't there takes no write lock (#988).
     #[track_caller]
     pub fn clear_runtime(&self, id: &str, key: &str) -> Result<()> {
         self.control(id, |db| {
-            db.execute("DELETE FROM runtime WHERE key=?1", [key])?;
+            let sql = "SELECT EXISTS(SELECT 1 FROM runtime WHERE key=?1)";
+            if db.query_row(sql, [key], |r| r.get(0))? {
+                db.execute("DELETE FROM runtime WHERE key=?1", [key])?;
+            }
             Ok(())
         })
     }
@@ -718,7 +722,8 @@ impl Store {
                 let rows = query.query_map([],|row|row.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
                 rows
             };
-            tx.execute("UPDATE outbox SET state='needs_review',error_code='restart_after_submission' WHERE state='submitting'",[])?;
+            // With nothing to recover, the transaction only reads (#988).
+            if !ids.is_empty() {tx.execute("UPDATE outbox SET state='needs_review',error_code='restart_after_submission' WHERE state='submitting'",[])?;}
             for id in &ids {crate::outbox::event(&tx,&read_send(&tx,account,id)?)?;}
             tx.commit()?;
             Ok(ids.len())
@@ -842,13 +847,17 @@ impl Store {
         })
     }
     /// Make blocked batches pending again. Counted under the caller's line.
+    /// With none blocked it takes no write lock (#988).
     #[track_caller]
     pub fn retry_blocked(&self, account: &str) -> Result<()> {
         self.control(account, |db| {
-            db.execute(
-                "UPDATE apply_intents SET state='pending' WHERE state='blocked'",
-                [],
-            )?;
+            let sql = "SELECT EXISTS(SELECT 1 FROM apply_intents WHERE state='blocked')";
+            if db.query_row(sql, [], |r| r.get(0))? {
+                db.execute(
+                    "UPDATE apply_intents SET state='pending' WHERE state='blocked'",
+                    [],
+                )?;
+            }
             Ok(())
         })
     }

@@ -195,18 +195,37 @@ impl Core {
                 if core.stopping.load(Ordering::SeqCst) || core.store.account(&account).is_err() {
                     break;
                 }
-                if let Ok(guard) = core.lock_account(&account).await {
-                    let local = core.clone();
-                    let account = account.clone();
-                    let _ = tokio::task::spawn_blocking(move || {
-                        let _guard = guard;
-                        local.admit_received_media(&account)
-                    })
-                    .await;
-                }
+                core.received_media_pass(&account).await;
                 drop(pass);
                 tokio::time::sleep(Duration::from_secs(1)).await;
             }
         });
+    }
+
+    /// One pass of the received-media worker. It looks for queued media
+    /// without the account lock, so an idle account's pass takes none
+    /// (#988), and admits under the lock, which reads the queue again.
+    pub(crate) async fn received_media_pass(self: &Arc<Self>, account: &str) {
+        let local = self.clone();
+        let id = account.to_owned();
+        let queued = tokio::task::spawn_blocking(move || {
+            Ok::<_, anyhow::Error>(
+                !local.store.runtime_prefix(&id, VOICE_PREFIX, 1)?.is_empty()
+                    || !local.store.runtime_prefix(&id, MEDIA_PREFIX, 1)?.is_empty(),
+            )
+        })
+        .await;
+        if !matches!(queued, Ok(Ok(true))) {
+            return;
+        }
+        if let Ok(guard) = self.lock_account(account).await {
+            let local = self.clone();
+            let account = account.to_owned();
+            let _ = tokio::task::spawn_blocking(move || {
+                let _guard = guard;
+                local.admit_received_media(&account)
+            })
+            .await;
+        }
     }
 }

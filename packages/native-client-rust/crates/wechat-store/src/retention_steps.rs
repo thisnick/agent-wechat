@@ -3,17 +3,43 @@
 use super::*;
 use rusqlite::Transaction;
 
+/// Whether `select` finds a row.
+fn finds(tx: &Connection, select: &str, args: impl rusqlite::Params) -> Result<bool> {
+    Ok(tx.query_row(&format!("SELECT EXISTS({select})"), args, |r| r.get(0))?)
+}
+
+/// Run `write`, which ends in `IN`, on the rows `select` picks, only when it
+/// picks one. An `UPDATE` or `DELETE` takes SQLite's write lock even when it
+/// matches nothing, and most passes have nothing to do (#988).
+fn write_found(
+    tx: &Connection,
+    write: &str,
+    select: &str,
+    args: impl rusqlite::Params + Copy,
+) -> Result<usize> {
+    if !finds(tx, select, args)? {
+        return Ok(0);
+    }
+    Ok(tx.execute(&format!("{write} ({select})"), args)?)
+}
+
 /// Record today's marker unless a marker for today or a later date exists.
 /// Markers older than [`MARK_DAYS`] are removed; the newest always remains.
 pub(super) fn mark_day(tx: &Connection, now: i64) -> Result<()> {
     let today = day_key(now, 0);
-    tx.execute(
-        "INSERT INTO runtime(rowid,key,value) SELECT (SELECT COALESCE(MAX(rowid),0)+1 FROM runtime),?1,x'31' WHERE NOT EXISTS(SELECT 1 FROM runtime WHERE key>=?1 AND key<?2)",
-        params![today, MARK_END],
-    )?;
-    tx.execute(
-        "DELETE FROM runtime WHERE key>=?1 AND key<?2",
-        params![MARK_PREFIX, day_key(now, MARK_DAYS)],
+    let marks = "SELECT rowid FROM runtime WHERE key>=?1 AND key<?2";
+    if !finds(tx, marks, params![today, MARK_END])? {
+        tx.execute(
+            "INSERT INTO runtime(rowid,key,value) SELECT (SELECT COALESCE(MAX(rowid),0)+1 FROM runtime),?1,x'31'",
+            [today],
+        )?;
+    }
+    let old = day_key(now, MARK_DAYS);
+    write_found(
+        tx,
+        "DELETE FROM runtime WHERE rowid IN",
+        marks,
+        params![MARK_PREFIX, old],
     )?;
     Ok(())
 }
@@ -97,8 +123,10 @@ pub(super) fn expire_reviews(
     // process that stays up. One unresolved call at most can exist.
     expired += take(
         budget,
-        tx.execute(
-            "UPDATE call_sessions SET state='ended',local_end_reason='review_expired',updated_at=?1 WHERE state='needs_review' AND updated_at<=?2",
+        write_found(
+            tx,
+            "UPDATE call_sessions SET state='ended',local_end_reason='review_expired',updated_at=?1 WHERE call_id IN",
+            "SELECT call_id FROM call_sessions WHERE state='needs_review' AND updated_at<=?2",
             params![now, now.saturating_sub(REVIEW_DAYS * DAY)],
         )?,
     );
@@ -114,16 +142,20 @@ pub(super) fn compact(tx: &Transaction, now: i64, budget: &mut i64) -> Result<us
     // batches. Projection has already written inline voice to the profile.
     compacted += take(
         budget,
-        tx.execute(
-            "UPDATE apply_intents SET payload=x'' WHERE id IN (SELECT id FROM apply_intents WHERE state='projected' AND length(payload)>0 AND (stream!='message' OR id NOT IN (SELECT id FROM apply_intents WHERE stream='message' ORDER BY created_at DESC,id DESC LIMIT ?1)) ORDER BY created_at,id LIMIT ?2)",
+        write_found(
+            tx,
+            "UPDATE apply_intents SET payload=x'' WHERE id IN",
+            "SELECT id FROM apply_intents WHERE state='projected' AND length(payload)>0 AND (stream!='message' OR id NOT IN (SELECT id FROM apply_intents WHERE stream='message' ORDER BY created_at DESC,id DESC LIMIT ?1)) ORDER BY created_at,id LIMIT ?2",
             params![RECENT_MESSAGE_BATCHES, (*budget).max(0)],
         )?,
     );
     // An accepted text send keeps its text until the profile has it.
     compacted += take(
         budget,
-        tx.execute(
-            "UPDATE outbox SET payload=x'' WHERE id IN (SELECT id FROM outbox WHERE length(payload)>0 AND created_at<=?1 AND (state IN ('failed','cancelled') OR (state='accepted' AND EXISTS(SELECT 1 FROM runtime WHERE key='send-projected:'||outbox.id))) LIMIT ?2)",
+        write_found(
+            tx,
+            "UPDATE outbox SET payload=x'' WHERE id IN",
+            "SELECT id FROM outbox WHERE length(payload)>0 AND created_at<=?1 AND (state IN ('failed','cancelled') OR (state='accepted' AND EXISTS(SELECT 1 FROM runtime WHERE key='send-projected:'||outbox.id))) LIMIT ?2",
             params![before, (*budget).max(0)],
         )?,
     );
@@ -132,10 +164,16 @@ pub(super) fn compact(tx: &Transaction, now: i64, budget: &mut i64) -> Result<us
     // are released before this runs.
     compacted += take(
         budget,
-        tx.execute(
-            "UPDATE media_jobs SET payload=x'' WHERE id IN (SELECT id FROM media_jobs WHERE length(payload)>0 AND retryable=0 AND updated_at<=?1 AND (
-                (kind='send' AND (state IN ('failed','cancelled') OR (state='needs_review' AND coalesce(error_code,'')='review_expired') OR (state='accepted' AND coalesce(json_extract(data_json,'$.result.profileProjection'),'') IN ('complete','not_applicable') AND coalesce(json_extract(data_json,'$.result.officialMediaWriteback'),'') IN ('complete','not_applicable'))) AND NOT EXISTS(SELECT 1 FROM media_sources s WHERE s.id=json_extract(media_jobs.data_json,'$.sourceId')))
-            ) LIMIT ?2)",
+        write_found(
+            tx,
+            "UPDATE media_jobs SET payload=x'' WHERE id IN",
+            "SELECT id FROM media_jobs WHERE length(payload)>0 AND retryable=0 AND updated_at<=?1 AND (
+                (kind='send' AND (state IN ('failed','cancelled')
+                    OR (state='needs_review' AND coalesce(error_code,'')='review_expired')
+                    OR (state='accepted' AND coalesce(json_extract(data_json,'$.result.profileProjection'),'') IN ('complete','not_applicable')
+                        AND coalesce(json_extract(data_json,'$.result.officialMediaWriteback'),'') IN ('complete','not_applicable')))
+                    AND NOT EXISTS(SELECT 1 FROM media_sources s WHERE s.id=json_extract(media_jobs.data_json,'$.sourceId')))
+            ) LIMIT ?2",
             params![before, (*budget).max(0)],
         )?,
     );
@@ -148,15 +186,18 @@ pub(super) fn compact(tx: &Transaction, now: i64, budget: &mut i64) -> Result<us
     // time is kept: it orders the newest acquisitions.
     compacted += take(
         budget,
-        tx.execute(
-            &format!("UPDATE media_jobs SET payload=x'' WHERE id IN (SELECT id FROM media_jobs WHERE length(payload)>0 AND retryable=0 AND updated_at<=?1
+        write_found(
+            tx,
+            "UPDATE media_jobs SET payload=x'' WHERE id IN",
+            &format!("SELECT id FROM media_jobs WHERE length(payload)>0 AND retryable=0 AND updated_at<=?1
                 AND kind IN ('sticker_pack','sticker_saved','sticker_send','sticker_acquire')
                 AND state IN ('available','failed','cancelled','expired','unsupported')
                 AND NOT (coalesce(json_extract(data_json,'$.serverAcceptance'),'')='accepted' AND coalesce(json_extract(data_json,'$.profileWriteback'),'')!='complete'
                     AND NOT (kind='sticker_acquire' AND state='available' AND json_extract(data_json,'$.profileWriteback')='not_applicable')
-                    AND NOT (kind='sticker_acquire' AND state!='available' AND NOT EXISTS(SELECT 1 FROM media_assets a WHERE a.id=media_jobs.id||'_archive' AND json_extract(a.metadata_json,'$.state')='available')))
+                    AND NOT (kind='sticker_acquire' AND state!='available' AND NOT EXISTS(SELECT 1 FROM media_assets a
+                        WHERE a.id=media_jobs.id||'_archive' AND json_extract(a.metadata_json,'$.state')='available')))
                 AND NOT (kind='sticker_acquire' AND state='available' AND id IN ({}))
-            LIMIT ?2)", reused_acquisition_ids()),
+            LIMIT ?2", reused_acquisition_ids()),
             params![before, (*budget).max(0)],
         )?,
     );
@@ -188,8 +229,10 @@ pub(super) fn compact(tx: &Transaction, now: i64, budget: &mut i64) -> Result<us
     ] {
         compacted += take(
             budget,
-            tx.execute(
-                &format!("UPDATE {table} SET {blobs} WHERE operation_id IN (SELECT t.operation_id FROM {table} t JOIN operations o ON o.id=t.operation_id WHERE length(t.encrypted_request)>0 AND t.phase IN ({phases}) AND o.updated_at<=?1 AND coalesce(json_extract(o.result_json,'$.profileProjection'),'') NOT IN ({keep_projections}) LIMIT ?2)"),
+            write_found(
+                tx,
+                &format!("UPDATE {table} SET {blobs} WHERE operation_id IN"),
+                &format!("SELECT t.operation_id FROM {table} t JOIN operations o ON o.id=t.operation_id WHERE length(t.encrypted_request)>0 AND t.phase IN ({phases}) AND o.updated_at<=?1 AND coalesce(json_extract(o.result_json,'$.profileProjection'),'') NOT IN ({keep_projections}) LIMIT ?2"),
                 params![before, (*budget).max(0)],
             )?,
         );
@@ -197,8 +240,10 @@ pub(super) fn compact(tx: &Transaction, now: i64, budget: &mut i64) -> Result<us
     // Ended calls keep their action IDs and outcomes, never their bytes.
     compacted += take(
         budget,
-        tx.execute(
-            "UPDATE call_actions SET encrypted_request=NULL,encrypted_reply=NULL WHERE rowid IN (SELECT a.rowid FROM call_actions a JOIN call_sessions s ON s.call_id=a.call_id WHERE s.state='ended' AND s.updated_at<=?1 AND (a.encrypted_request IS NOT NULL OR a.encrypted_reply IS NOT NULL) LIMIT ?2)",
+        write_found(
+            tx,
+            "UPDATE call_actions SET encrypted_request=NULL,encrypted_reply=NULL WHERE rowid IN",
+            "SELECT a.rowid FROM call_actions a JOIN call_sessions s ON s.call_id=a.call_id WHERE s.state='ended' AND s.updated_at<=?1 AND (a.encrypted_request IS NOT NULL OR a.encrypted_reply IS NOT NULL) LIMIT ?2",
             params![now.saturating_sub(WHOLE_DAYS * DAY), (*budget).max(0)],
         )?,
     );
@@ -213,8 +258,10 @@ pub(super) fn retire_receipts(tx: &Transaction, now: i64, budget: &mut i64) -> R
     // batch and only moves forward.
     retired += take(
         budget,
-        tx.execute(
-            "DELETE FROM apply_intents WHERE id IN (SELECT id FROM apply_intents WHERE state='projected' AND length(payload)=0 AND created_at<=?1 LIMIT ?2)",
+        write_found(
+            tx,
+            "DELETE FROM apply_intents WHERE id IN",
+            "SELECT id FROM apply_intents WHERE state='projected' AND length(payload)=0 AND created_at<=?1 LIMIT ?2",
             params![cutoff(now, RECEIPT_DAYS), (*budget).max(0)],
         )?,
     );
@@ -387,31 +434,39 @@ pub(super) fn remove_expired_previews(
 pub(super) fn remove_finished(tx: &Transaction, now: i64, budget: &mut i64) -> Result<usize> {
     let mut removed = take(
         budget,
-        tx.execute(
-            "DELETE FROM runtime WHERE rowid IN (SELECT r.rowid FROM runtime r WHERE r.key>='metadata-receipt:' AND r.key<'metadata-receipt;' AND NOT EXISTS(SELECT 1 FROM runtime p WHERE p.key='metadata-pending:'||substr(r.key,18)) LIMIT ?1)",
+        write_found(
+            tx,
+            "DELETE FROM runtime WHERE rowid IN",
+            "SELECT r.rowid FROM runtime r WHERE r.key>='metadata-receipt:' AND r.key<'metadata-receipt;' AND NOT EXISTS(SELECT 1 FROM runtime p WHERE p.key='metadata-pending:'||substr(r.key,18)) LIMIT ?1",
             [(*budget).max(0)],
         )?,
     );
     removed += take(
         budget,
-        tx.execute(
-            "DELETE FROM runtime WHERE rowid IN (SELECT r.rowid FROM runtime r WHERE r.key>='metadata-hydrated:' AND r.key<'metadata-hydrated;' AND NOT EXISTS(SELECT 1 FROM runtime p WHERE p.key='metadata-pending:'||substr(r.key,19)) LIMIT ?1)",
+        write_found(
+            tx,
+            "DELETE FROM runtime WHERE rowid IN",
+            "SELECT r.rowid FROM runtime r WHERE r.key>='metadata-hydrated:' AND r.key<'metadata-hydrated;' AND NOT EXISTS(SELECT 1 FROM runtime p WHERE p.key='metadata-pending:'||substr(r.key,19)) LIMIT ?1",
             [(*budget).max(0)],
         )?,
     );
     removed += take(
         budget,
-        tx.execute(
+        write_found(
+            tx,
+            "DELETE FROM runtime WHERE rowid IN",
             &format!(
-                "DELETE FROM runtime WHERE rowid IN (SELECT r.rowid FROM runtime r WHERE r.key>='qr:' AND r.key<'qr;' AND NOT EXISTS(SELECT 1 FROM operations o WHERE o.id=substr(r.key,4) AND o.kind='login' AND o.state NOT IN ({FINAL_OPERATION_STATES})) LIMIT ?1)"
+                "SELECT r.rowid FROM runtime r WHERE r.key>='qr:' AND r.key<'qr;' AND NOT EXISTS(SELECT 1 FROM operations o WHERE o.id=substr(r.key,4) AND o.kind='login' AND o.state NOT IN ({FINAL_OPERATION_STATES})) LIMIT ?1"
             ),
             [(*budget).max(0)],
         )?,
     );
     removed += take(
         budget,
-        tx.execute(
-            "DELETE FROM pagination_views WHERE id IN (SELECT id FROM pagination_views WHERE expires_at<=?1 LIMIT ?2)",
+        write_found(
+            tx,
+            "DELETE FROM pagination_views WHERE id IN",
+            "SELECT id FROM pagination_views WHERE expires_at<=?1 LIMIT ?2",
             params![now, (*budget).max(0)],
         )?,
     );

@@ -216,6 +216,7 @@ const PER_PASS = { push: 10, eventStream: 2, receivedMedia: 6, worker: 47, pushH
 const LIMITS = {
   running: { worker: 1, push: 1, receivedMedia: 1, eventStream: 1 },
   perPass: PER_PASS,
+  locksPerPass: { worker: 2, pushHeartbeat: 1 },
   heartbeatWrites: 2,
 };
 const RUNNING = Object.entries(LIMITS.running).map(([loop, count]) => entry(loop, count));
@@ -283,7 +284,7 @@ for (const [name, passes] of Object.entries(SHAPES))
     const budget = idleBudget(...quiet, PER_PASS);
     const ran = Object.entries(passes).reduce((sum, [loop, count]) => sum + count * PER_PASS[loop], 0);
     // The push pass under way at the start ran its statements before it.
-    assert.equal(budget.statements, ran + PER_PASS.push);
+    assert.equal(budget.total, ran + PER_PASS.push);
     assert.deepEqual(idleFindings(...quiet, LIMITS, root), []);
     const busier = idleWindow({ passes, store: { transactions }, extra: PER_PASS.push + 1 });
     assert.equal(idleFindings(...busier, LIMITS, root).length, 1);
@@ -300,6 +301,18 @@ test("idleFindings allows writes only for heartbeats begun or under way", () => 
     `ran 2 write transactions, more than 0 for 0 heartbeats: deferred write on runtime (${RUNTIME}) ×2`,
     `ran 111 statements, more than 110 for 11 push, 0 eventStream, 0 receivedMedia, 0 worker, 0 pushHeartbeat: runtime (${RUNTIME}) ×111`,
   ]);
+});
+
+test("idleFindings bounds account lock acquisitions by the passes that take them", () => {
+  const lock = "crates/wechat-core/src/worker_loop.rs:119:31";
+  const window = (locks) => {
+    const [start, end] = idleWindow({ passes: { push: 10, receivedMedia: 3, worker: 2 } });
+    end.accountLocks = [entry(lock, locks)];
+    return [start, end];
+  };
+  // Two worker passes at two each; push and received-media passes take none.
+  assert.deepEqual(idleFindings(...window(4), LIMITS, root), []);
+  assert.deepEqual(idleFindings(...window(5), LIMITS, root), [`took the account lock 5 times, more than 4 for 2 worker, 0 pushHeartbeat: ${lock} ×5`]);
 });
 
 test("idleFindings catches a second push loop and a loop with no cost", () => {
