@@ -67,8 +67,10 @@ use wechat_protocol::protobuf as p;
 #[cfg(not(test))]
 use wechat_protocol::NativeOptions;
 
+mod admission;
 mod conference;
 mod incoming;
+use admission::{admission_open, live_sync_interrupt, ControlAdmission};
 mod media;
 use wechat_calls::native_media::{
     preconnect_relay, PreconnectedRelay, SubmissionGate as SendAdmission,
@@ -961,24 +963,6 @@ async fn stop_inner(
     worker.wait().await
 }
 
-#[derive(Clone)]
-enum ControlAdmission {
-    Owner(BackendSink),
-    Incoming(crate::calls::notifications::IncomingGuard),
-    Terminal(BackendSink),
-}
-impl ControlAdmission {
-    fn nonterminal_current(&self) -> bool {
-        match self {
-            Self::Owner(sink) => sink.is_current(),
-            Self::Incoming(guard) => guard.is_current(),
-            Self::Terminal(_) => false,
-        }
-    }
-    fn terminal_current(&self) -> bool {
-        matches!(self, Self::Terminal(sink) if sink.is_terminal_current())
-    }
-}
 #[cfg(test)]
 trait TestCallIo: Send + Sync {
     fn park_incoming_sync(&self) -> bool {
@@ -1064,46 +1048,6 @@ impl FencedTransport {
     fn admits(&self, teardown: bool, rejecting: bool) -> bool {
         admission_open(&self.worker, &self.admission, teardown, rejecting)
     }
-}
-
-/// Resolves when the worker stops, loses authority, or (once joined) has
-/// `pending` commands to send, checked every 20 ms. It yields once before
-/// resolving so a live-sync reply that is already ready still wins.
-async fn live_sync_interrupt(worker: Arc<Worker>, pending: fn(&Worker) -> bool) {
-    let mut stop_check = tokio::time::interval(Duration::from_millis(20));
-    loop {
-        stop_check.tick().await;
-        if !worker.current()
-            || worker.stop.load(Ordering::Acquire)
-            || (worker.joined_commands_ready.load(Ordering::Acquire) && pending(&worker))
-        {
-            tokio::task::yield_now().await;
-            return;
-        }
-    }
-}
-
-/// Whether a call request may still be submitted under `admission`.
-fn admission_open(
-    worker: &Worker,
-    admission: &ControlAdmission,
-    teardown: bool,
-    rejecting: bool,
-) -> bool {
-    if teardown {
-        return true;
-    }
-    if worker
-        .incoming
-        .as_ref()
-        .is_some_and(|mailbox| mailbox.cancellation_pending())
-    {
-        return false;
-    }
-    if rejecting {
-        return admission.terminal_current();
-    }
-    admission.nonterminal_current() && worker.authorized()
 }
 impl FencedTransport {
     /// Operational evidence is independent of account-state adoption. In
