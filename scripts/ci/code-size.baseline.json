@@ -104,7 +104,7 @@
     "longLines": 1
   },
   "packages/native-client-rust/crates/wechat-core/src/runtime.rs": {
-    "lines": 6029,
+    "lines": 5774,
     "longLines": 2
   },
   "packages/native-client-rust/crates/wechat-core/src/sync_projection.rs": {
