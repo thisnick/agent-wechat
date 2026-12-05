@@ -6,7 +6,7 @@ impl Store {
     pub fn remove_account(&self, account: &str) -> Result<()> {
         // All account sidecar writes also hold this lock and recheck registration.
         let mut registry = self.registry()?;
-        Self::require_registered(&registry, account)?;
+        registry.require_registered(account)?;
         let path = self.account_dir(account)?.join("agent/control.sqlite");
         if !fs::symlink_metadata(&path)?.is_file() || !wechat_platform::private_path(&path)? {
             bail!("invalid account sidecar permissions");
@@ -53,6 +53,16 @@ impl Store {
         check_result?;
         close_result?;
         admitted.remove(&path);
+        Self::unregister(&mut registry, account)
+    }
+
+    /// Marks `account` removed in the registry, whose lock the caller holds,
+    /// and drops it from the registry's copy of the active accounts once the
+    /// change is committed.
+    pub(crate) fn unregister(
+        registry: &mut registry::RegistryGuard<'_>,
+        account: &str,
+    ) -> Result<()> {
         let tx = registry.transaction()?;
         // Retain profile paths, key references and IDs for recovery and prevent reuse
         // by an old account-scoped token. Only its display alias becomes available.
@@ -64,7 +74,10 @@ impl Store {
             "UPDATE account_settings SET alias=NULL WHERE account_id=?1",
             [account],
         )?;
-        tx.commit()?;
+        let committed = tx.commit();
+        registry.after_commit(committed, |active| {
+            active.remove(account);
+        })?;
         Ok(())
     }
 }
@@ -191,15 +204,14 @@ mod tests {
         // Hold the registry lock as `remove_account` does from its pending-work
         // check to its commit, and start a sidecar call meanwhile. Whether the
         // call waits for the lock or starts after it is released, it must see
-        // the removal.
-        let registry = store.registry().unwrap();
+        // the removal: the commit and the copy of the active accounts change
+        // before the lock is released.
+        let mut registry = store.registry().unwrap();
         let waiting = std::thread::spawn({
             let store = store.clone();
             move || store.runtime("one", "value")
         });
-        registry
-            .execute("UPDATE accounts SET removed_at=1 WHERE id='one'", [])
-            .unwrap();
+        Store::unregister(&mut registry, "one").unwrap();
         drop(registry);
         let error = waiting.join().unwrap().unwrap_err();
         assert_eq!(error.to_string(), "account not found");

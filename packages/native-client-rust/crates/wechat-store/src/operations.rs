@@ -187,8 +187,8 @@ impl Store {
         )
     }
     pub fn keys_file(&self, id: &str) -> Result<Option<PathBuf>> {
-        self.account(id)?;
-        let db = self.registry()?;
+        let mut db = self.registry()?;
+        db.require_registered(id)?;
         let mut stmt = db.prepare("SELECT keys_file FROM account_settings WHERE account_id=?1")?;
         let mut rows = stmt.query([id])?;
         Ok(rows
@@ -203,8 +203,8 @@ impl Store {
         if !m.is_file() || !wechat_platform::private_path(&path)? {
             bail!("keys file must be an owner-only regular file");
         }
-        let db = self.registry()?;
-        Self::require_registered(&db, id)?;
+        let mut db = self.registry()?;
+        db.require_registered(id)?;
         db.execute("INSERT INTO account_settings(account_id,keys_file) VALUES(?1,?2) ON CONFLICT(account_id) DO UPDATE SET keys_file=excluded.keys_file",params![id,path.to_str().context("keys path must be UTF-8")?])?;
         Ok(())
     }
@@ -242,10 +242,11 @@ impl Store {
             return f(db);
         }
         // Serialize sidecar operations through the store lock as well as SQLite.
-        let guard = self.registry()?;
+        let mut guard = self.registry()?;
         // Check under the registry lock, which `remove_account` holds from its
         // pending-work check to its commit, so a removal can't race this call.
-        Self::require_registered(&guard, id)?;
+        // It reads the copy of the active accounts kept in `registry`.
+        guard.require_registered(id)?;
         let path = self.account_dir(id)?.join("agent/control.sqlite");
         let m = fs::symlink_metadata(&path)?;
         if !m.is_file() || !wechat_platform::private_path(&path)? {

@@ -26,6 +26,7 @@ mod outgoing_recall;
 mod pagination;
 mod read_snapshot;
 mod recalls;
+mod registry;
 mod retention;
 pub mod runtime_keys;
 pub use runtime_keys::{audit_runtime, RuntimeAudit, MAX_RUNTIME_KEY};
@@ -68,10 +69,9 @@ pub(crate) fn trim_events(db: &Connection) -> rusqlite::Result<usize> {
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
-    ops::{Deref, DerefMut},
     panic::Location,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{Arc, Mutex},
 };
 
 pub struct Lease(Vec<File>);
@@ -196,26 +196,12 @@ pub struct Account {
 /// The `registry.sqlite` schema version after every migration.
 pub const REGISTRY_SCHEMA_VERSION: i64 = 4;
 
-pub(crate) struct RegistryGuard<'a> {
-    db: MutexGuard<'a, Option<Connection>>,
-    _scope: store_counts::Scope,
-}
-impl Deref for RegistryGuard<'_> {
-    type Target = Connection;
-    fn deref(&self) -> &Connection {
-        self.db.as_ref().expect("registry connection checked open")
-    }
-}
-impl DerefMut for RegistryGuard<'_> {
-    fn deref_mut(&mut self) -> &mut Connection {
-        self.db.as_mut().expect("registry connection checked open")
-    }
-}
-
 pub struct Store {
     pub root: PathBuf,
     pub server_id: String,
-    db: Mutex<Option<Connection>>,
+    /// The registry connection, with a copy of its active accounts (see
+    /// [`registry`]).
+    db: Mutex<Option<registry::Registry>>,
     admitted: Mutex<admission::AdmissionCache>,
     controls: Mutex<std::collections::BTreeMap<PathBuf, Connection>>,
     _lease: Arc<Lease>,
@@ -230,22 +216,6 @@ impl Drop for Store {
 }
 
 impl Store {
-    #[track_caller]
-    pub(crate) fn registry(&self) -> Result<RegistryGuard<'_>> {
-        let scope = store_counts::scope(Location::caller());
-        let guard = self
-            .db
-            .lock()
-            .map_err(|_| anyhow::anyhow!("registry lock poisoned"))?;
-        if guard.is_none() {
-            bail!("store is closed");
-        }
-        Ok(RegistryGuard {
-            db: guard,
-            _scope: scope,
-        })
-    }
-
     pub(crate) fn close_without_checkpoint(db: Connection) {
         let _ = db.set_db_config(
             rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
@@ -326,7 +296,7 @@ impl Store {
             }
         }
         admitted.clear();
-        if let Some(conn) = registry.take() {
+        if let Some(conn) = registry.take().map(registry::Registry::into_connection) {
             if let Err((_, error)) = conn.close() {
                 record(error.into());
             } else if wechat_platform::use_current_user_default_owner().is_err() {
@@ -379,7 +349,7 @@ impl Store {
         Ok(Self {
             root,
             server_id,
-            db: Mutex::new(Some(db)),
+            db: Mutex::new(Some(registry::Registry::mirrored(db)?)),
             admitted: Mutex::new(Default::default()),
             controls: Mutex::new(Default::default()),
             _lease: Arc::new(lease),
@@ -433,41 +403,13 @@ impl Store {
         )?;
         Ok(server_id)
     }
-    pub(crate) fn require_registered(db: &Connection, id: &str) -> Result<()> {
-        let active: bool = db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM accounts WHERE id=?1 AND removed_at IS NULL)",
-            [id],
-            |r| r.get(0),
-        )?;
-        if !active {
-            bail!("account not found");
-        }
-        Ok(())
-    }
-    fn account_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Account> {
-        Ok(Account {
-            id: r.get(0)?,
-            storage_mode: r.get(1)?,
-            profile_path: PathBuf::from(r.get::<_, String>(2)?),
-            schema_compatibility: r.get(3)?,
-        })
-    }
+    /// The active accounts, ordered by ID.
     pub fn accounts(&self) -> Result<Vec<Account>> {
-        let db = self.registry()?;
-        let mut q = db.prepare(
-            "SELECT id,storage_mode,profile_path,schema_compatibility FROM accounts WHERE removed_at IS NULL ORDER BY id",
-        )?;
-        let rows = q.query_map([], Self::account_row)?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        self.registry()?.accounts()
     }
     /// One active account, looked up by its ID.
     pub fn account(&self, id: &str) -> Result<Account> {
-        use rusqlite::OptionalExtension;
-        let db = self.registry()?;
-        let sql = "SELECT id,storage_mode,profile_path,schema_compatibility FROM accounts \
-             WHERE id=?1 AND removed_at IS NULL";
-        let account = db.query_row(sql, [id], Self::account_row).optional()?;
-        account.context("account not found")
+        self.registry()?.account(id)
     }
     fn account_dir(&self, id: &str) -> Result<PathBuf> {
         if id.is_empty()
@@ -616,13 +558,19 @@ impl Store {
         copy::publish(stage.path(), &target)?;
         // A crash before this commit leaves an unregistered directory. Refuse reuse;
         // do not erase it or infer authenticated account state during recovery.
-        tx.commit().context("profile published but registry commit failed; preserve the account directory for recovery")?;
-        Ok(Account {
+        let committed = tx.commit();
+        let account = Account {
             id: id.into(),
             storage_mode: mode.into(),
             profile_path: profile.into(),
             schema_compatibility: "unverified".into(),
+        };
+        let failed = "profile published but registry commit failed; preserve the account directory for recovery";
+        db.after_commit(committed, |active| {
+            active.insert(account.id.clone(), account.clone());
         })
+        .context(failed)?;
+        Ok(account)
     }
     pub fn export(
         &self,

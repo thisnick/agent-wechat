@@ -67,13 +67,14 @@ impl Store {
             if !default_owner_ok {
                 let _ = crate::admission::reclaim_companions(&registry_path);
             }
-            Self::require_registered(&pinned_registry, account)?;
+            crate::registry::require_registered_in(&pinned_registry, account)?;
             Ok((pinned_control, pinned_registry))
         })?;
         Ok(Self {
             root: self.root.clone(),
             server_id: self.server_id.clone(),
-            db: Mutex::new(Some(db)),
+            // No copy of the active accounts: lookups read the pinned registry.
+            db: Mutex::new(Some(registry::Registry::pinned(db))),
             admitted: Mutex::new(Default::default()),
             controls: Mutex::new(Default::default()),
             _lease: self._lease.clone(),
@@ -120,9 +121,8 @@ mod tests {
         store.put_runtime("one", "value", b"old").unwrap();
         let reader = store.read_snapshot("one").unwrap();
         store.create_account("two").unwrap();
-        // Unregister it as `remove_account` would, leaving its files alone.
-        let removed = "UPDATE accounts SET removed_at=1 WHERE id='one'";
-        store.registry().unwrap().execute(removed, []).unwrap();
+        // Unregister it as `remove_account` does, leaving its files alone.
+        Store::unregister(&mut store.registry().unwrap(), "one").unwrap();
         assert!(store.account("one").is_err());
         // The reader still sees the registry as it was when it was taken.
         assert_eq!(reader.account("one").unwrap().id, "one");
