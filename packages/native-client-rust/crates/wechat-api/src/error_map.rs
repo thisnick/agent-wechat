@@ -57,7 +57,10 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("stale_contact_privacy", StatusCode::PRECONDITION_FAILED),
     ("stale_contact_request", StatusCode::PRECONDITION_FAILED),
     ("stale_recipient_reference", StatusCode::CONFLICT),
+    ("sticker_pack_captions_rejected", StatusCode::BAD_GATEWAY),
     ("sticker_pack_detail_rejected", StatusCode::BAD_GATEWAY),
+    ("sticker_pack_item_not_found", StatusCode::NOT_FOUND),
+    ("sticker_pack_list_rejected", StatusCode::BAD_GATEWAY),
     ("sticker_pack_not_added", StatusCode::CONFLICT),
     ("sticker_preparation_expired", StatusCode::GONE),
     ("sticker_preparation_not_available", StatusCode::CONFLICT),
@@ -107,6 +110,24 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("thread_pinning_unavailable", StatusCode::CONFLICT),
     ("thread_session_unavailable", StatusCode::CONFLICT),
     ("quote_target_unavailable", StatusCode::NOT_FOUND),
+    // The job is not a send that may reuse its finished upload, or the account
+    // is disconnected; the downloads route reports `media_disconnected` as 409.
+    ("completed_upload_retry_not_admitted", StatusCode::CONFLICT),
+    ("media_disconnected", StatusCode::CONFLICT),
+    // The chat has no saved message with a server ID to mark read through.
+    (
+        "read_notification_boundary_unavailable",
+        StatusCode::CONFLICT,
+    ),
+    // The daemon is shutting down, or the account's sign-in or connection
+    // changed while the request ran. The same request can be sent again.
+    (
+        "authorization_generation_changed",
+        StatusCode::SERVICE_UNAVAILABLE,
+    ),
+    ("push_session_superseded", StatusCode::SERVICE_UNAVAILABLE),
+    ("service_stopping", StatusCode::SERVICE_UNAVAILABLE),
+    ("session_superseded", StatusCode::SERVICE_UNAVAILABLE),
 ];
 
 /// Any cause in the chain is exactly this code. Remote message metadata
@@ -121,6 +142,8 @@ const BY_ANY_CAUSE: &[&str] = &[
     "media_metadata_limit",
     "media_metadata_unavailable",
     "media_key_missing",
+    "media_server_id_missing",
+    "media_voice_length_missing",
     "sticker_metadata_invalid",
     "sticker_source_not_allowed",
     "tp_media_source_not_allowed",
@@ -150,6 +173,7 @@ const BY_MESSAGE_AFTER_PROFILE: &[(&str, StatusCode)] = &[
     ("official_profile_not_found", StatusCode::CONFLICT),
     ("official_profile_overlaps_store", StatusCode::CONFLICT),
     ("profile_database_password_required", StatusCode::CONFLICT),
+    ("profile_format_key_required", StatusCode::CONFLICT),
     (
         "official_profile_path_must_be_absolute",
         StatusCode::BAD_REQUEST,

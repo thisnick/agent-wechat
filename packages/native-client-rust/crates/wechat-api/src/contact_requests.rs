@@ -246,6 +246,63 @@ mod tests {
             }
         }
     }
+    /// A change submitted while the daemon shuts down is refused before it is
+    /// admitted, as unavailable, so the caller can send it again.
+    #[tokio::test]
+    async fn every_contact_change_during_shutdown_reports_service_stopping() {
+        use http_body_util::BodyExt;
+        let temp = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(&temp.path().join("data")).unwrap());
+        store.create_account("one").unwrap();
+        let core = Core::new(store, None).unwrap();
+        core.shutdown();
+        let token = "0123456789abcdef0123456789abcdef";
+        let app = crate::router(core, token);
+        for (method, path, body) in [
+            (
+                "POST",
+                "contact-requests",
+                json!({"recipientRef":"opaque","message":"hello"}),
+            ),
+            (
+                "POST",
+                "contact-requests/fr_peer/accept",
+                json!({"expectedVersion":"current"}),
+            ),
+            (
+                "DELETE",
+                "contact-requests/fr_peer",
+                json!({"expectedVersion":"current"}),
+            ),
+            ("DELETE", "contacts/peer", json!({})),
+            (
+                "PATCH",
+                "contacts/peer",
+                json!({"remark":"Friend","expectedVersion":"current"}),
+            ),
+        ] {
+            let request = Request::builder()
+                .method(method)
+                .uri(format!("/v1/accounts/one/{path}"))
+                .header("authorization", format!("Bearer {token}"))
+                .header("content-type", "application/json")
+                .header("idempotency-key", "key")
+                .body(Body::from(body.to_string()))
+                .unwrap();
+            let response = app.clone().oneshot(request).await.unwrap();
+            let status = response.status();
+            let bytes = response.into_body().collect().await.unwrap().to_bytes();
+            let body: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(
+                (status, body),
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    json!({"error":{"code":"service_stopping"}})
+                ),
+                "{method} {path}"
+            );
+        }
+    }
     #[tokio::test]
     async fn privacy_reads_accept_read_scope_only_on_the_selected_account() {
         let temp = tempfile::tempdir().unwrap();
