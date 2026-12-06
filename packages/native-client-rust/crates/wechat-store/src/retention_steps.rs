@@ -1,0 +1,484 @@
+//! The row steps of one retention pass (see [`super`]): each removes,
+//! compacts or retires at most its share of the step's row budget.
+use super::*;
+use rusqlite::Transaction;
+
+/// Whether `select` finds a row.
+fn finds(tx: &Connection, select: &str, args: impl rusqlite::Params) -> Result<bool> {
+    Ok(tx.query_row(&format!("SELECT EXISTS({select})"), args, |r| r.get(0))?)
+}
+
+/// Run `write`, which ends in `IN`, on the rows `select` picks, only when it
+/// picks one. An `UPDATE` or `DELETE` takes SQLite's write lock even when it
+/// matches nothing, and most passes have nothing to do (#988).
+fn write_found(
+    tx: &Connection,
+    write: &str,
+    select: &str,
+    args: impl rusqlite::Params + Copy,
+) -> Result<usize> {
+    if !finds(tx, select, args)? {
+        return Ok(0);
+    }
+    Ok(tx.execute(&format!("{write} ({select})"), args)?)
+}
+
+/// Record today's marker unless a marker for today or a later date exists.
+/// Markers older than [`MARK_DAYS`] are removed; the newest always remains.
+pub(super) fn mark_day(tx: &Connection, now: i64) -> Result<()> {
+    let today = day_key(now, 0);
+    let marks = "SELECT rowid FROM runtime WHERE key>=?1 AND key<?2";
+    if !finds(tx, marks, params![today, MARK_END])? {
+        tx.execute(
+            "INSERT INTO runtime(rowid,key,value) SELECT (SELECT COALESCE(MAX(rowid),0)+1 FROM runtime),?1,x'31'",
+            [today],
+        )?;
+    }
+    let old = day_key(now, MARK_DAYS);
+    write_found(
+        tx,
+        "DELETE FROM runtime WHERE rowid IN",
+        marks,
+        params![MARK_PREFIX, old],
+    )?;
+    Ok(())
+}
+
+/// Drop the sealed request and reply of uncertain records past the review
+/// window or beyond the newest [`REVIEW_LIMIT`] in their family.
+pub(super) fn expire_reviews(
+    tx: &Transaction,
+    account: &str,
+    now: i64,
+    budget: &mut i64,
+) -> Result<usize> {
+    let before = cutoff(now, REVIEW_DAYS);
+    let stamp = at(now, 0).to_rfc3339();
+    let mut expired = 0;
+    for id in ids(
+        tx,
+        "SELECT id FROM (SELECT id,created_at,ROW_NUMBER() OVER (ORDER BY created_at DESC,id DESC) AS n FROM outbox WHERE state='needs_review' AND length(payload)>0) WHERE created_at<=?1 OR n>?2 ORDER BY created_at,id LIMIT ?3",
+        params![before, REVIEW_LIMIT, (*budget).max(0)],
+    )? {
+        // A send held at logout was never submitted; keep that known outcome.
+        tx.execute(
+            "UPDATE outbox SET payload=x'',error_code=CASE WHEN error_code='logout_before_submission' THEN error_code ELSE 'review_expired' END WHERE id=?1",
+            [&id],
+        )?;
+        crate::outbox::event(tx, &crate::operations::read_send(tx, account, &id)?)?;
+        expired += take(budget, 1);
+    }
+    for id in ids(
+        tx,
+        "SELECT id FROM (SELECT id,updated_at,ROW_NUMBER() OVER (ORDER BY updated_at DESC,id DESC) AS n FROM media_jobs WHERE state='needs_review' AND coalesce(error_code,'')!='review_expired') WHERE updated_at<=?1 OR n>?2 ORDER BY updated_at,id LIMIT ?3",
+        params![before, REVIEW_LIMIT, (*budget).max(0)],
+    )? {
+        // A send keeps its plan until its uploads are released: the plan is
+        // the only record of every upload it used.
+        tx.execute(
+            "UPDATE media_jobs SET payload=CASE WHEN kind='send' THEN payload ELSE x'' END,error_code='review_expired',retryable=0,updated_at=?2 WHERE id=?1",
+            params![id, stamp],
+        )?;
+        crate::media::job_event(tx, account, &crate::media::read_job(tx, &id)?)?;
+        expired += take(budget, 1);
+    }
+    for (table, blobs) in [
+        (
+            "group_mutations",
+            "encrypted_request=x'',encrypted_receipts=x''",
+        ),
+        (
+            "contact_mutations",
+            "encrypted_request=x'',encrypted_receipts=x''",
+        ),
+        (
+            "message_forwards",
+            "encrypted_request=x'',encrypted_receipts=x''",
+        ),
+        ("outgoing_recalls", "encrypted_request=x''"),
+    ] {
+        let rows = {
+            let mut query = tx.prepare(&format!(
+                "SELECT id,kind FROM (SELECT o.id AS id,o.kind AS kind,o.updated_at AS ts,ROW_NUMBER() OVER (ORDER BY o.updated_at DESC,o.id DESC) AS n FROM {table} t JOIN operations o ON o.id=t.operation_id WHERE t.phase='needs_review' AND length(t.encrypted_request)>0) WHERE ts<=?1 OR n>?2 ORDER BY ts,id LIMIT ?3"
+            ))?;
+            let rows = query.query_map(params![before, REVIEW_LIMIT, (*budget).max(0)], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        for (id, kind) in rows {
+            tx.execute(
+                &format!("UPDATE {table} SET {blobs} WHERE operation_id=?1"),
+                [&id],
+            )?;
+            tx.execute(
+                "UPDATE operations SET state='expired',result_json=json_set(result_json,'$.code','review_expired','$.reviewExpired',json('true')),updated_at=?2 WHERE id=?1",
+                params![id, stamp],
+            )?;
+            operation_event(tx, &id, &kind, "expired", &stamp)?;
+            expired += take(budget, 1);
+        }
+    }
+    // Startup recovery already ends every unfinished call; this covers a
+    // process that stays up. One unresolved call at most can exist.
+    expired += take(
+        budget,
+        write_found(
+            tx,
+            "UPDATE call_sessions SET state='ended',local_end_reason='review_expired',updated_at=?1 WHERE call_id IN",
+            "SELECT call_id FROM call_sessions WHERE state='needs_review' AND updated_at<=?2",
+            params![now, now.saturating_sub(REVIEW_DAYS * DAY)],
+        )?,
+    );
+    Ok(expired)
+}
+
+/// Reduce finished records to their receipts once nothing reads their sealed
+/// bytes any more.
+pub(super) fn compact(tx: &Transaction, now: i64, budget: &mut i64) -> Result<usize> {
+    let before = cutoff(now, WHOLE_DAYS);
+    let mut compacted = 0;
+    // Recall evidence and the voice fallback read only the newest message
+    // batches. Projection has already written inline voice to the profile.
+    compacted += take(
+        budget,
+        write_found(
+            tx,
+            "UPDATE apply_intents SET payload=x'' WHERE id IN",
+            "SELECT id FROM apply_intents WHERE state='projected' AND length(payload)>0
+                AND (stream!='message' OR id NOT IN (SELECT id FROM apply_intents WHERE stream='message' ORDER BY created_at DESC,id DESC LIMIT ?1))
+                ORDER BY created_at,id LIMIT ?2",
+            params![RECENT_MESSAGE_BATCHES, (*budget).max(0)],
+        )?,
+    );
+    // An accepted text send keeps its text until the profile has it.
+    compacted += take(
+        budget,
+        write_found(
+            tx,
+            "UPDATE outbox SET payload=x'' WHERE id IN",
+            "SELECT id FROM outbox WHERE length(payload)>0 AND created_at<=?1
+                AND (state IN ('failed','cancelled') OR (state='accepted' AND EXISTS(SELECT 1 FROM runtime WHERE key='send-projected:'||outbox.id)))
+                LIMIT ?2",
+            params![before, (*budget).max(0)],
+        )?,
+    );
+    // The same finished tests that release uploads, once a send's upload is
+    // gone: the plan is the only record of every upload it used, and uploads
+    // are released before this runs.
+    compacted += take(
+        budget,
+        write_found(
+            tx,
+            "UPDATE media_jobs SET payload=x'' WHERE id IN",
+            "SELECT id FROM media_jobs WHERE length(payload)>0 AND retryable=0 AND updated_at<=?1 AND (
+                (kind='send' AND (state IN ('failed','cancelled')
+                    OR (state='needs_review' AND coalesce(error_code,'')='review_expired')
+                    OR (state='accepted' AND coalesce(json_extract(data_json,'$.result.profileProjection'),'') IN ('complete','not_applicable')
+                        AND coalesce(json_extract(data_json,'$.result.officialMediaWriteback'),'') IN ('complete','not_applicable')))
+                    AND NOT EXISTS(SELECT 1 FROM media_sources s WHERE s.id=json_extract(media_jobs.data_json,'$.sourceId')))
+            ) LIMIT ?2",
+            params![before, (*budget).max(0)],
+        )?,
+    );
+    // A finished sticker job's plan is read again only by local writeback
+    // repair, while it was accepted but not yet written to the profile, and,
+    // for an acquisition, by a later pack add that reuses one of the newest
+    // owned archives of that pack. A finished acquisition of a pack that was
+    // not added needs no writeback, and a failed one without an owned archive
+    // cannot be repaired: repair never starts a transfer. The row's update
+    // time is kept: it orders the newest acquisitions.
+    compacted += take(
+        budget,
+        write_found(
+            tx,
+            "UPDATE media_jobs SET payload=x'' WHERE id IN",
+            &format!("SELECT id FROM media_jobs WHERE length(payload)>0 AND retryable=0 AND updated_at<=?1
+                AND kind IN ('sticker_pack','sticker_saved','sticker_send','sticker_acquire')
+                AND state IN ('available','failed','cancelled','expired','unsupported')
+                AND NOT (coalesce(json_extract(data_json,'$.serverAcceptance'),'')='accepted' AND coalesce(json_extract(data_json,'$.profileWriteback'),'')!='complete'
+                    AND NOT (kind='sticker_acquire' AND state='available' AND json_extract(data_json,'$.profileWriteback')='not_applicable')
+                    AND NOT (kind='sticker_acquire' AND state!='available' AND NOT EXISTS(SELECT 1 FROM media_assets a
+                        WHERE a.id=media_jobs.id||'_archive' AND json_extract(a.metadata_json,'$.state')='available')))
+                AND NOT (kind='sticker_acquire' AND state='available' AND id IN ({}))
+            LIMIT ?2", reused_acquisition_ids()),
+            params![before, (*budget).max(0)],
+        )?,
+    );
+    for (table, blobs, phases, keep_projections) in [
+        (
+            "group_mutations",
+            "encrypted_request=x'',encrypted_receipts=x''",
+            "'succeeded','failed','cancelled'",
+            "'pending','awaiting_contact_sync'",
+        ),
+        (
+            "contact_mutations",
+            "encrypted_request=x'',encrypted_receipts=x''",
+            "'succeeded','failed','cancelled'",
+            "'pending','awaiting_contact_sync'",
+        ),
+        (
+            "message_forwards",
+            "encrypted_request=x'',encrypted_receipts=x''",
+            "'succeeded','failed','cancelled'",
+            "'pending','partial','awaiting_contact_sync'",
+        ),
+        (
+            "outgoing_recalls",
+            "encrypted_request=x''",
+            "'succeeded','failed'",
+            "'pending','awaiting_contact_sync'",
+        ),
+    ] {
+        compacted += take(
+            budget,
+            write_found(
+                tx,
+                &format!("UPDATE {table} SET {blobs} WHERE operation_id IN"),
+                &format!("SELECT t.operation_id FROM {table} t JOIN operations o ON o.id=t.operation_id
+                    WHERE length(t.encrypted_request)>0 AND t.phase IN ({phases}) AND o.updated_at<=?1
+                    AND coalesce(json_extract(o.result_json,'$.profileProjection'),'') NOT IN ({keep_projections}) LIMIT ?2"),
+                params![before, (*budget).max(0)],
+            )?,
+        );
+    }
+    // Ended calls keep their action IDs and outcomes, never their bytes.
+    compacted += take(
+        budget,
+        write_found(
+            tx,
+            "UPDATE call_actions SET encrypted_request=NULL,encrypted_reply=NULL WHERE rowid IN",
+            "SELECT a.rowid FROM call_actions a JOIN call_sessions s ON s.call_id=a.call_id WHERE s.state='ended' AND s.updated_at<=?1
+                AND (a.encrypted_request IS NOT NULL OR a.encrypted_reply IS NOT NULL) LIMIT ?2",
+            params![now.saturating_sub(WHOLE_DAYS * DAY), (*budget).max(0)],
+        )?,
+    );
+    Ok(compacted)
+}
+
+/// Remove compacted receipts past their window, retiring their keys and IDs.
+pub(super) fn retire_receipts(tx: &Transaction, now: i64, budget: &mut i64) -> Result<usize> {
+    let mut retired = 0;
+    // A batch ID only detects an exact repeat of a batch, which the server
+    // sends only after an older cursor. The received cursor is saved with the
+    // batch and only moves forward.
+    retired += take(
+        budget,
+        write_found(
+            tx,
+            "DELETE FROM apply_intents WHERE id IN",
+            "SELECT id FROM apply_intents WHERE state='projected' AND length(payload)=0 AND created_at<=?1 LIMIT ?2",
+            params![cutoff(now, RECEIPT_DAYS), (*budget).max(0)],
+        )?,
+    );
+    let sends = {
+        let mut query = tx.prepare(
+            "SELECT id,idempotency_key FROM outbox WHERE length(payload)=0 AND created_at<=?1 LIMIT ?2",
+        )?;
+        let rows = query.query_map(
+            params![cutoff(now, SEND_RECEIPT_DAYS), (*budget).max(0)],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+        )?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    for (id, key) in sends {
+        retire(tx, SEND_KEY, &key, now)?;
+        retire(tx, SEND_ID, &id, now)?;
+        tx.execute(
+            "DELETE FROM runtime WHERE key IN ('send-projected:'||?1,'send-projection:'||?1,'send-projection:'||?1||':message-started','pat-send-reply:'||?1)",
+            [&id],
+        )?;
+        tx.execute("DELETE FROM outbox WHERE id=?1", [&id])?;
+        retired += take(budget, 1);
+    }
+    let jobs = {
+        let mut query = tx.prepare(
+            "SELECT id,idempotency_key FROM media_jobs WHERE kind='send' AND length(payload)=0 AND retryable=0 AND state IN ('accepted','failed','cancelled','needs_review') AND updated_at<=?1 LIMIT ?2",
+        )?;
+        let rows = query.query_map(
+            params![cutoff(now, SEND_RECEIPT_DAYS), (*budget).max(0)],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+        )?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    for (id, key) in jobs {
+        retire(tx, MEDIA_KEY, &key, now)?;
+        if let Some(send) = key.strip_prefix("send:") {
+            retire(tx, SEND_KEY, send, now)?;
+        }
+        retire(tx, MEDIA_ID, &id, now)?;
+        tx.execute(
+            "DELETE FROM runtime WHERE key IN ('media-projection:'||?1,'sticker-send:'||?1) OR substr(key,1,length('media-projection:'||?1||':'))='media-projection:'||?1||':'",
+            [&id],
+        )?;
+        tx.execute("DELETE FROM media_jobs WHERE id=?1", [&id])?;
+        retired += take(budget, 1);
+    }
+    let old_forwards = cutoff(now, SEND_RECEIPT_DAYS);
+    let forwards = {
+        let mut query = tx.prepare(
+            "SELECT f.operation_id,f.key_hash FROM message_forwards f JOIN operations o ON o.id=f.operation_id WHERE length(f.encrypted_request)=0 AND o.updated_at<=?1 LIMIT ?2",
+        )?;
+        let rows = query.query_map(params![old_forwards, (*budget).max(0)], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    for (id, key) in forwards {
+        retire(tx, FORWARD_KEY, &key, now)?;
+        retire(tx, OPERATION_ID, &id, now)?;
+        tx.execute(
+            "DELETE FROM runtime WHERE key >= 'forward-projection:'||?1||':' AND key < 'forward-projection:'||?1||';'",
+            [&id],
+        )?;
+        tx.execute("DELETE FROM message_forwards WHERE operation_id=?1", [&id])?;
+        tx.execute("DELETE FROM operations WHERE id=?1", [&id])?;
+        retired += take(budget, 1);
+    }
+    let old = cutoff(now, MUTATION_RECEIPT_DAYS);
+    for (table, family) in [
+        ("group_mutations", GROUP_KEY),
+        ("contact_mutations", CONTACT_KEY),
+    ] {
+        let rows = {
+            let mut query = tx.prepare(&format!(
+                "SELECT t.operation_id,t.key_hash FROM {table} t JOIN operations o ON o.id=t.operation_id WHERE length(t.encrypted_request)=0 AND o.updated_at<=?1 LIMIT ?2"
+            ))?;
+            let rows = query.query_map(params![old, (*budget).max(0)], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        for (id, key) in rows {
+            retire(tx, family, &key, now)?;
+            retire(tx, OPERATION_ID, &id, now)?;
+            tx.execute(&format!("DELETE FROM {table} WHERE operation_id=?1"), [&id])?;
+            tx.execute("DELETE FROM operations WHERE id=?1", [&id])?;
+            retired += take(budget, 1);
+        }
+    }
+    for id in ids(
+        tx,
+        "SELECT r.operation_id FROM outgoing_recalls r JOIN operations o ON o.id=r.operation_id WHERE length(r.encrypted_request)=0 AND o.updated_at<=?1 LIMIT ?2",
+        params![old, (*budget).max(0)],
+    )? {
+        for key in ids(
+            tx,
+            "SELECT key_hash FROM recall_keys WHERE operation_id=?1",
+            [&id],
+        )? {
+            retire(tx, RECALL_KEY, &key, now)?;
+        }
+        retire(tx, OPERATION_ID, &id, now)?;
+        tx.execute("DELETE FROM recall_keys WHERE operation_id=?1", [&id])?;
+        tx.execute("DELETE FROM outgoing_recalls WHERE operation_id=?1", [&id])?;
+        tx.execute("DELETE FROM operations WHERE id=?1", [&id])?;
+        retired += take(budget, 1);
+    }
+    for id in ids(
+        tx,
+        &format!("SELECT id FROM operations WHERE kind IN ({KEYLESS_OPERATIONS}) AND state IN ({FINAL_OPERATION_STATES}) AND updated_at<=?1 LIMIT ?2"),
+        params![cutoff(now, RECEIPT_DAYS), (*budget).max(0)],
+    )? {
+        retire(tx, OPERATION_ID, &id, now)?;
+        tx.execute("DELETE FROM operations WHERE id=?1", [&id])?;
+        retired += take(budget, 1);
+    }
+    Ok(retired)
+}
+
+/// Remove message attachment rows that were never downloaded: no bytes here
+/// or in the profile, no job or queued automatic download naming them,
+/// unchanged for [`IDLE_ASSET_DAYS`]. Voice rows stay: their plan can hold the
+/// only owned copy of a note's audio, from a sync batch that has since aged
+/// out.
+/// Their IDs are retired, so reading one returns `operation_expired` until
+/// listing the message's media recreates it.
+pub(super) fn remove_idle_assets(tx: &Transaction, now: i64, budget: &mut i64) -> Result<usize> {
+    let mut removed = 0;
+    for id in ids(
+        tx,
+        "SELECT id FROM media_assets a WHERE message_id IS NOT NULL AND kind!='voice' AND payload IS NULL AND payload_file IS NULL AND profile_key IS NULL AND json_extract(metadata_json,'$.state') IN ('pending','expired') AND updated_at<=?1 AND NOT EXISTS(SELECT 1 FROM media_jobs j WHERE json_extract(j.data_json,'$.assetId')=a.id) AND NOT EXISTS(SELECT 1 FROM runtime r WHERE r.key IN ('received-media:'||a.id,'received-voice:'||a.id)) LIMIT ?2",
+        params![cutoff(now, IDLE_ASSET_DAYS), (*budget).max(0)],
+    )? {
+        retire(tx, MEDIA_ASSET_ID, &id, now)?;
+        tx.execute("DELETE FROM media_assets WHERE id=?1", [&id])?;
+        removed += take(budget, 1);
+    }
+    Ok(removed)
+}
+
+/// Remove sticker catalog previews whose preparation window has ended. The
+/// catalog mints a preview ID per pack, image and day, so it never lists an
+/// earlier day's ID again, and reading, downloading or fetching the content of
+/// an expired preview already fails. A preview waits while a queued or running
+/// download names it, or while it still holds bytes:
+/// [`Store::expire_sticker_preparation_assets`] releases those first.
+/// Their IDs aren't retired: nothing can reuse them, so a retired key would
+/// only add a row for good. Reading one returns `not_found`.
+pub(super) fn remove_expired_previews(
+    tx: &Transaction,
+    now: i64,
+    budget: &mut i64,
+) -> Result<usize> {
+    let mut removed = 0;
+    for id in ids(
+        tx,
+        // `_` is a LIKE wildcard; '`' is the byte after '_', ending the range.
+        "SELECT id FROM media_assets a WHERE id>='sticker_preview_' AND id<'sticker_preview`' AND message_id IS NULL AND payload IS NULL AND payload_file IS NULL AND profile_key IS NULL AND json_extract(metadata_json,'$.preparationExpiresAt')<=?1 AND NOT EXISTS(SELECT 1 FROM media_jobs j WHERE j.state IN ('queued','running') AND json_extract(j.data_json,'$.assetId')=a.id) LIMIT ?2",
+        params![now, (*budget).max(0)],
+    )? {
+        tx.execute("DELETE FROM media_assets WHERE id=?1", [&id])?;
+        removed += take(budget, 1);
+    }
+    Ok(removed)
+}
+
+/// Remove metadata receipts and hydration checkpoints whose request finished,
+/// QR images whose login finished, and expired pagination views. None is read
+/// again.
+pub(super) fn remove_finished(tx: &Transaction, now: i64, budget: &mut i64) -> Result<usize> {
+    let mut removed = take(
+        budget,
+        write_found(
+            tx,
+            "DELETE FROM runtime WHERE rowid IN",
+            "SELECT r.rowid FROM runtime r WHERE r.key>='metadata-receipt:' AND r.key<'metadata-receipt;'
+                AND NOT EXISTS(SELECT 1 FROM runtime p WHERE p.key='metadata-pending:'||substr(r.key,18)) LIMIT ?1",
+            [(*budget).max(0)],
+        )?,
+    );
+    removed += take(
+        budget,
+        write_found(
+            tx,
+            "DELETE FROM runtime WHERE rowid IN",
+            "SELECT r.rowid FROM runtime r WHERE r.key>='metadata-hydrated:' AND r.key<'metadata-hydrated;'
+                AND NOT EXISTS(SELECT 1 FROM runtime p WHERE p.key='metadata-pending:'||substr(r.key,19)) LIMIT ?1",
+            [(*budget).max(0)],
+        )?,
+    );
+    removed += take(
+        budget,
+        write_found(
+            tx,
+            "DELETE FROM runtime WHERE rowid IN",
+            &format!(
+                "SELECT r.rowid FROM runtime r WHERE r.key>='qr:' AND r.key<'qr;' AND NOT EXISTS(SELECT 1 FROM operations o
+                    WHERE o.id=substr(r.key,4) AND o.kind='login' AND o.state NOT IN ({FINAL_OPERATION_STATES})) LIMIT ?1"
+            ),
+            [(*budget).max(0)],
+        )?,
+    );
+    removed += take(
+        budget,
+        write_found(
+            tx,
+            "DELETE FROM pagination_views WHERE id IN",
+            "SELECT id FROM pagination_views WHERE expires_at<=?1 LIMIT ?2",
+            params![now, (*budget).max(0)],
+        )?,
+    );
+    Ok(removed)
+}

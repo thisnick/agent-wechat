@@ -226,17 +226,18 @@ export function windowPasses(before, after) {
 }
 
 /**
- * The statement budget of an idle window: each loop's pinned statements per
- * pass times its `windowPasses`. A pass under way at the start may have run
- * its statements before it, so the budget is an upper bound.
+ * The budget of an idle window, of statements or account lock acquisitions:
+ * each loop's pinned cost per pass in `perPass` times its `windowPasses`. A
+ * loop missing from `perPass` costs nothing. A pass under way at the start may
+ * have done its work before it, so the budget is an upper bound.
  */
 export function idleBudget(before, after, perPass) {
   const passes = windowPasses(before, after);
-  const parts = Object.entries(perPass).map(([loop, statements]) => {
+  const parts = Object.entries(perPass).map(([loop, cost]) => {
     const count = countOf(passes, loop);
-    return { loop, passes: count, statements: count * statements };
+    return { loop, passes: count, total: count * cost };
   });
-  return { parts, statements: total(parts.map((part) => ({ count: part.statements }))) };
+  return { parts, total: total(parts.map((part) => ({ count: part.total }))) };
 }
 
 /**
@@ -249,7 +250,8 @@ export function idleBudget(before, after, perPass) {
  * - no connection opened;
  * - no write transaction, apart from `heartbeatWrites` per push heartbeat;
  * - no empty write transaction;
- * - no more statements than `idleBudget` allows.
+ * - no more statements than `idleBudget` allows with `perPass`, and no more
+ *   account lock acquisitions than it allows with `locksPerPass`.
  */
 export function idleFindings(before, after, limits, nativeRoot) {
   const findings = [];
@@ -275,9 +277,14 @@ export function idleFindings(before, after, limits, nativeRoot) {
   if (total(work.store.emptyWrites) > 0) findings.push(`ran ${total(work.store.emptyWrites)} empty write transactions: ${label(work.store.emptyWrites)}`);
   const statements = total(work.store.statements);
   const budget = idleBudget(before, after, limits.perPass);
-  if (statements > budget.statements) {
-    const parts = budget.parts.map((part) => `${part.passes} ${part.loop}`).join(", ");
-    findings.push(`ran ${statements} statements, more than ${budget.statements} for ${parts}: ${label(work.store.statements)}`);
+  const passesOf = (parts) => parts.map((part) => `${part.passes} ${part.loop}`).join(", ");
+  if (statements > budget.total) {
+    findings.push(`ran ${statements} statements, more than ${budget.total} for ${passesOf(budget.parts)}: ${label(work.store.statements)}`);
+  }
+  const locks = total(work.accountLocks);
+  const lockBudget = idleBudget(before, after, limits.locksPerPass);
+  if (locks > lockBudget.total) {
+    findings.push(`took the account lock ${locks} times, more than ${lockBudget.total} for ${passesOf(lockBudget.parts)}: ${label(work.accountLocks)}`);
   }
   return findings;
 }

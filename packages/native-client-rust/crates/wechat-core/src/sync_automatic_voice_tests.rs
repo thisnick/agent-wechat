@@ -220,6 +220,55 @@ async fn automatic_voice_waits_for_queue_capacity_and_keeps_the_pending_receipt(
     );
     assert_eq!(store.queued_media_jobs("one").unwrap().len(), 100);
 }
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_received_media_worker_takes_the_account_lock_only_when_media_is_queued() {
+    let (_temporary, store, core) = fixture();
+    let before = core.account_lock_acquisitions();
+    for _ in 0..3 {
+        core.received_media_pass("one").await;
+    }
+    let idle = core.account_lock_acquisitions_since(&before);
+    let described = wechat_store::describe_counts(&idle);
+    assert!(
+        idle.is_empty(),
+        "idle passes took the account lock: {described}"
+    );
+    core.apply_received_sync_command("one", &voice(200), "voice-first", "live")
+        .unwrap();
+    // Disconnected: the voice stays queued and passes take no lock.
+    store
+        .put_runtime("one", "desired", b"disconnected")
+        .unwrap();
+    let before = core.account_lock_acquisitions();
+    core.received_media_pass("one").await;
+    let waiting = core.account_lock_acquisitions_since(&before);
+    let described = wechat_store::describe_counts(&waiting);
+    assert!(
+        waiting.is_empty(),
+        "a disconnected pass took the lock: {described}"
+    );
+    let pending = store.runtime_prefix("one", "received-voice:", 100).unwrap();
+    assert_eq!(pending.len(), 1);
+    // Connected and validated: one pass takes the lock once and admits it.
+    store.put_runtime("one", "desired", b"connected").unwrap();
+    let generation = core.ownership_generation.as_bytes();
+    store
+        .put_runtime("one", "validated-generation", generation)
+        .unwrap();
+    let before = core.account_lock_acquisitions();
+    core.received_media_pass("one").await;
+    let admitted = core.account_lock_acquisitions_since(&before);
+    let described = wechat_store::describe_counts(&admitted);
+    // The transfer it starts runs on its own task and may take the lock too.
+    let by_worker: u64 = admitted
+        .iter()
+        .filter(|(caller, _)| caller.file().ends_with("media_auto.rs"))
+        .map(|(_, count)| count)
+        .sum();
+    assert_eq!(by_worker, 1, "{described}");
+    let pending = store.runtime_prefix("one", "received-voice:", 100).unwrap();
+    assert!(pending.is_empty());
+}
 #[test]
 fn recalled_voice_and_disconnected_accounts_never_start_automatic_transfers() {
     let (_temporary, store, core) = fixture();

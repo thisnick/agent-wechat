@@ -742,9 +742,10 @@ impl Store {
         self.control(account,|db|{
             let tx=db.transaction()?;
             let ids={let mut q=tx.prepare("SELECT id FROM media_jobs WHERE state='running'")?;let rows=q.query_map([],|r|r.get::<_,String>(0))?;rows.collect::<rusqlite::Result<Vec<_>>>()?};
-            let now=chrono::Utc::now().to_rfc3339();
-            tx.execute("UPDATE media_jobs SET state='needs_review',error_code=CASE WHEN phase='reserving' THEN 'restart_during_reservation' ELSE 'restart_after_submission' END,retryable=0,updated_at=?1 WHERE state='running' AND kind IN ('send','sticker_saved','sticker_pack','sticker_acquire','sticker_send') AND phase IN ('reserving','uploading','submitting')",[&now])?;
-            tx.execute("UPDATE media_jobs SET state=CASE WHEN cancel_requested=1 THEN 'cancelled' WHEN attempts<3 THEN 'queued' ELSE 'failed' END,retryable=CASE WHEN attempts<3 THEN 1 ELSE 0 END,error_code='worker_interrupted',updated_at=?1 WHERE state='running'",[&now])?;
+            // With no running job, the transaction only reads (#988).
+            let now=chrono::Utc::now().to_rfc3339();let running=!ids.is_empty();
+            if running {tx.execute("UPDATE media_jobs SET state='needs_review',error_code=CASE WHEN phase='reserving' THEN 'restart_during_reservation' ELSE 'restart_after_submission' END,retryable=0,updated_at=?1 WHERE state='running' AND kind IN ('send','sticker_saved','sticker_pack','sticker_acquire','sticker_send') AND phase IN ('reserving','uploading','submitting')",[&now])?;}
+            if running {tx.execute("UPDATE media_jobs SET state=CASE WHEN cancel_requested=1 THEN 'cancelled' WHEN attempts<3 THEN 'queued' ELSE 'failed' END,retryable=CASE WHEN attempts<3 THEN 1 ELSE 0 END,error_code='worker_interrupted',updated_at=?1 WHERE state='running'",[&now])?;}
             for id in &ids {job_event(&tx,account,&read_job(&tx,id)?)?;}
             tx.commit()?;Ok(ids.len())
         })
@@ -790,28 +791,27 @@ impl Store {
         })
     }
     /// Note that a listing just returned this asset, so retention's idle
-    /// clock restarts (at most one write a day per row). Returns whether the
+    /// clock restarts (at most one write a day per row, read first so a row
+    /// touched within the day takes no write lock, #988). Returns whether the
     /// row exists. A read snapshot changes nothing and reports `true`.
     pub fn touch_media_asset(&self, account: &str, id: &str) -> Result<bool> {
         if self.is_read_snapshot() {
             return Ok(true);
         }
-        let now = chrono::Utc::now();
+        let (now, day) = (chrono::Utc::now(), chrono::Duration::days(1));
         self.control(account, |db| {
-            let touched = db.execute(
-                "UPDATE media_assets SET updated_at=?2 WHERE id=?1 AND updated_at<?3",
-                params![
-                    id,
-                    now.to_rfc3339(),
-                    (now - chrono::Duration::days(1)).to_rfc3339()
-                ],
-            )?;
-            Ok(touched == 1
-                || db.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM media_assets WHERE id=?1)",
-                    [id],
-                    |r| r.get(0),
-                )?)
+            let sql = "SELECT updated_at FROM media_assets WHERE id=?1";
+            let Some(updated) = db
+                .query_row(sql, [id], |r| r.get::<_, String>(0))
+                .optional()?
+            else {
+                return Ok(false);
+            };
+            if updated < (now - day).to_rfc3339() {
+                let sql = "UPDATE media_assets SET updated_at=?2 WHERE id=?1";
+                db.execute(sql, params![id, now.to_rfc3339()])?;
+            }
+            Ok(true)
         })
     }
     pub fn media_asset(&self, account: &str, id: &str) -> Result<MediaAssetRecord> {
