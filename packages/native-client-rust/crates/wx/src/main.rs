@@ -25,6 +25,8 @@ mod doctor_discovery;
 mod downloads_cli;
 mod events;
 mod feedback;
+mod job_commands;
+use job_commands::{MediaJobAction, MediaJobsCommand, OperationAction};
 mod login;
 mod messages_send_args;
 mod outcome;
@@ -192,15 +194,17 @@ enum Command {
         #[command(subcommand)]
         command: ChatCommand,
     },
-    /// Inspect background jobs and repair local profile writes.
-    Jobs {
+    /// Inspect, cancel or retry media jobs: file, image, video and voice sends, downloads and sticker work.
+    #[command(alias = "jobs")]
+    MediaJobs {
         #[command(subcommand)]
-        command: JobsAction,
+        command: MediaJobsCommand,
     },
-    /// Inspect, cancel or retry account operations.
-    Operations {
+    /// Inspect or cancel account operations: sign-in, sync, recall, forward, and contact and group changes.
+    #[command(alias = "operations")]
+    AccountOperations {
         #[command(subcommand)]
-        command: ResourceAction,
+        command: OperationAction,
     },
     /// Sign the selected account in or out of WeChat.
     Auth {
@@ -366,45 +370,6 @@ enum AccountCommand {
     },
     /// Disconnect the selected account while keeping its saved login.
     Disconnect,
-}
-#[derive(Subcommand)]
-enum JobsAction {
-    #[command(flatten)]
-    Resource(ResourceAction),
-    /// Repair local profile writes using saved bytes and receipts.
-    RepairWriteback {
-        /// Repair at most this many saved items in one run (1 to 100).
-        #[arg(long, default_value_t = 25)]
-        limit: usize,
-        /// Return as soon as the work is queued instead of waiting for it.
-        #[arg(long)]
-        detach: bool,
-        /// Seconds to wait for completion; the work keeps running after the wait ends.
-        #[arg(long, default_value_t = 30, conflicts_with = "detach")]
-        wait: u64,
-    },
-}
-#[derive(Subcommand)]
-enum ResourceAction {
-    #[command(alias = "status")]
-    /// Show the current result and state of an item by ID.
-    Get {
-        /// ID printed when the job, operation or login attempt was started.
-        id: String,
-    },
-    /// Request cancellation of an item by ID.
-    Cancel {
-        /// ID printed when the job, operation or login attempt was started.
-        id: String,
-    },
-    /// Retry an eligible failed item by ID.
-    Retry {
-        /// ID printed when the job, operation or login attempt was started.
-        id: String,
-        /// Reuse a completed file upload whose message submission never started.
-        #[arg(long)]
-        reuse_completed_upload: bool,
-    },
 }
 #[derive(Subcommand)]
 enum ContactCommand {
@@ -843,7 +808,7 @@ enum AuthCommand {
     /// Inspect or cancel a WeChat login attempt.
     Attempts {
         #[command(subcommand)]
-        command: ResourceAction,
+        command: OperationAction,
     },
     /// Sign in using saved device trust or a phone-approved QR code.
     Login {
@@ -984,10 +949,10 @@ enum MessageCommand {
         #[command(subcommand)]
         command: SendAction,
     },
-    /// Inspect or cancel outgoing voice jobs.
+    /// Inspect, cancel or retry outgoing voice jobs.
     Voice {
         #[command(subcommand)]
-        command: ResourceAction,
+        command: MediaJobAction,
     },
     /// List messages in a chat.
     List {

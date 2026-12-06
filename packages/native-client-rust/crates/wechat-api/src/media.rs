@@ -76,11 +76,11 @@ pub(super) fn routes() -> Router<App> {
         )
         .api_route("/v1/accounts/{a}/media/{id}", get(asset))
         .api_route("/v1/accounts/{a}/media/{id}/content", get(content))
-        .api_route("/v1/accounts/{a}/jobs/{id}", get(job))
-        .api_route("/v1/accounts/{a}/jobs/{id}/cancel", post(cancel_job))
-        .api_route("/v1/accounts/{a}/jobs/{id}/retry", post(retry_job))
+        .api_route("/v1/accounts/{a}/media-jobs/{id}", get(job))
+        .api_route("/v1/accounts/{a}/media-jobs/{id}/cancel", post(cancel_job))
+        .api_route("/v1/accounts/{a}/media-jobs/{id}/retry", post(retry_job))
         .api_route(
-            "/v1/accounts/{a}/jobs/{id}/retry-completed-upload",
+            "/v1/accounts/{a}/media-jobs/{id}/retry-completed-upload",
             post(retry_completed_upload),
         )
         .api_route(

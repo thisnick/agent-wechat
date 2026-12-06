@@ -324,66 +324,6 @@ pub async fn mutation(
     out["receiptPath"] = json!(receipt_path);
     Ok(out)
 }
-pub async fn jobs(r: &Remote, command: JobsAction) -> Result<Value> {
-    match command {
-        JobsAction::Resource(action) => resource(r, "jobs", action).await,
-        JobsAction::RepairWriteback {
-            limit,
-            detach,
-            wait,
-        } => {
-            if !(1..=100).contains(&limit) {
-                bail!("media repair limit must be 1..100");
-            }
-            let operation = r
-                .post(&r.path("media-writeback/repair")?, json!({"limit":limit}))
-                .await?;
-            wait_operation(r, operation, if detach { 0 } else { wait }).await
-        }
-    }
-}
-pub async fn resource(r: &Remote, kind: &str, command: ResourceAction) -> Result<Value> {
-    match command {
-        ResourceAction::Get { id } => r.get(&r.path(&format!("{kind}/{}", encode(&id)))?).await,
-        ResourceAction::Cancel { id } => {
-            if kind == "operations" {
-                r.request(
-                    reqwest::Method::DELETE,
-                    &r.path(&format!("operations/{}", encode(&id)))?,
-                    None,
-                    None,
-                )
-                .await
-            } else {
-                r.post(
-                    &r.path(&format!("{kind}/{}/cancel", encode(&id)))?,
-                    json!({}),
-                )
-                .await
-            }
-        }
-        ResourceAction::Retry {
-            id,
-            reuse_completed_upload,
-        } => {
-            if kind != "jobs" {
-                bail!("unsupported_capability: an operation cannot be implicitly restarted");
-            }
-            let body = if reuse_completed_upload {
-                json!({"reuseCompletedUpload":true})
-            } else {
-                json!({})
-            };
-            let action = if reuse_completed_upload {
-                "retry-completed-upload"
-            } else {
-                "retry"
-            };
-            r.post(&r.path(&format!("jobs/{}/{action}", encode(&id)))?, body)
-                .await
-        }
-    }
-}
 pub use crate::wait::wait_resource;
 pub(super) fn write_replace(path: &Path, value: &Value) -> Result<()> {
     let parent = path.parent().context("invalid receipt path")?;

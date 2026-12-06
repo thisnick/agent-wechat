@@ -201,9 +201,7 @@ async fn auth(
     json: bool,
 ) -> Result<Value> {
     Ok(match command {
-        AuthCommand::Attempts { command } => {
-            client_actions::resource(r, "operations", command).await?
-        }
+        AuthCommand::Attempts { command } => job_commands::operation(r, command).await?,
         AuthCommand::Status => r.get(r.path("")?.trim_end_matches('/')).await?,
         AuthCommand::Login {
             official: _,
@@ -499,7 +497,7 @@ async fn messages(
             };
             media_cli::media(r, target, &quality, output, cached_only, detach, wait).await?
         }
-        MessageCommand::Voice { command } => client_actions::resource(r, "jobs", command).await?,
+        MessageCommand::Voice { command } => job_commands::media_job(r, command).await?,
         MessageCommand::Sends { command } => sends(r, command).await?,
         MessageCommand::List {
             thread,
@@ -696,10 +694,8 @@ pub(crate) async fn dispatch(
             wait_operation(r, op, if detach { 0 } else { wait }).await?
         }
         Command::Chats { command } => chats(r, settings, command).await?,
-        Command::Jobs { command } => client_actions::jobs(r, command).await?,
-        Command::Operations { command } => {
-            client_actions::resource(r, "operations", command).await?
-        }
+        Command::MediaJobs { command } => job_commands::media_jobs(r, command).await?,
+        Command::AccountOperations { command } => job_commands::operation(r, command).await?,
         Command::Messages { command } => {
             return messages(r, settings, command, output, count_send).await
         }

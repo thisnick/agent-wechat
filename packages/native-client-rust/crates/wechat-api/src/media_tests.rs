@@ -695,7 +695,7 @@ async fn prepared_sticker(app: &Router) -> (String, Value) {
     .await;
     assert_eq!(reply.status, StatusCode::ACCEPTED);
     let path = format!(
-        "/v1/accounts/one/jobs/{}",
+        "/v1/accounts/one/media-jobs/{}",
         reply.json()["id"].as_str().unwrap()
     );
     let done = tokio::time::timeout(std::time::Duration::from_secs(10), async {
@@ -873,22 +873,37 @@ async fn an_available_asset_keeps_its_content_responses() {
 }
 
 /// A job's own kind decides the second scope check: a sticker preparation job
-/// needs the media scope even through the job routes.
+/// needs the media scope even through the job routes, at their current
+/// `media-jobs` paths and their older `jobs` paths.
 #[tokio::test]
 async fn a_job_route_checks_the_scope_its_kind_needs() {
     let (_temp, core, app) = setup();
     let (_source, job) = prepared_sticker(&app).await;
     let id = job["id"].as_str().unwrap().to_owned();
     let send = token(&core, "send");
-    for (method, tail) in [
-        ("GET", format!("jobs/{id}")),
-        ("POST", format!("jobs/{id}/cancel")),
-        ("POST", format!("jobs/{id}/retry")),
-    ] {
-        let uri = format!("/v1/accounts/one/{tail}");
-        let reply = request(&app, &send, (method, &uri), &[], None).await;
-        assert_eq!(reply.status, StatusCode::FORBIDDEN, "{method} {tail}");
+    for collection in ["media-jobs", "jobs"] {
+        for (method, tail) in [
+            ("GET", format!("{collection}/{id}")),
+            ("POST", format!("{collection}/{id}/cancel")),
+            ("POST", format!("{collection}/{id}/retry")),
+        ] {
+            let uri = format!("/v1/accounts/one/{tail}");
+            let reply = request(&app, &send, (method, &uri), &[], None).await;
+            assert_eq!(reply.status, StatusCode::FORBIDDEN, "{method} {tail}");
+        }
     }
+}
+
+/// The older `jobs` path returns the same job as its current `media-jobs` path.
+#[tokio::test]
+async fn the_older_job_path_returns_the_same_job() {
+    let (_temp, _core, app) = setup();
+    let (_source, job) = prepared_sticker(&app).await;
+    let id = job["id"].as_str().unwrap();
+    let current = owner(&app, "GET", &format!("/v1/accounts/one/media-jobs/{id}"), None).await;
+    let older = owner(&app, "GET", &format!("/v1/accounts/one/jobs/{id}"), None).await;
+    assert_eq!(current.status, StatusCode::OK);
+    assert_eq!(current.line(), older.line());
 }
 
 /// Retrying a finished upload is refused before it is admitted: while the
@@ -896,7 +911,7 @@ async fn a_job_route_checks_the_scope_its_kind_needs() {
 /// while the account is disconnected as a conflict with its current state.
 #[tokio::test]
 async fn a_completed_upload_retry_reports_why_it_was_refused() {
-    let uri = "/v1/accounts/one/jobs/missing/retry-completed-upload";
+    let uri = "/v1/accounts/one/media-jobs/missing/retry-completed-upload";
     let body = || json_body(&json!({"reuseCompletedUpload": true}));
 
     let (_temp, core, app) = setup();

@@ -99,7 +99,7 @@ Use `--data-dir PATH` or `--server-config FILE` to check a non-default folder, a
 ### Media stays `pending`, or shows `failed` or `expired`
 
 **Cause:** `pending` means the download is queued or still running. `failed` means this attempt didn't finish. `expired` means WeChat no longer has the file.
-**Fix:** For `pending`, check later with `wx jobs get JOB_ID`. For `failed`, request the media again when it's marked `retryable` (the app shows **Retry**); that starts a fresh download. For `expired`, no retry will help.
+**Fix:** For `pending`, check later with `wx media-jobs get JOB_ID`. For `failed`, request the media again when it's marked `retryable` (the app shows **Retry**); that starts a fresh download. For `expired`, no retry will help.
 
 ### A send says `needs_review`
 
