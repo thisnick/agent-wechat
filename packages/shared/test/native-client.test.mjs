@@ -1046,7 +1046,10 @@ test("completed upload reuse is an explicit option on the original job retry", a
     ...options,
     fetch: async (url, init) => {
       const body = JSON.parse(init.body);
-      assert.equal(String(url), "http://127.0.0.1:6174/v1/accounts/a/media-jobs/original-job/" + (body.reuseCompletedUpload ? "retry-completed-upload" : "retry"));
+      assert.equal(
+        String(url),
+        "http://127.0.0.1:6174/v1/accounts/a/media-jobs/original-job/" + (body.reuseCompletedUpload ? "retry-completed-upload" : "retry"),
+      );
       assert.equal(init.method, "POST");
       bodies.push(body);
       return Response.json({ id: "original-job", state: "queued", attempts: 1 });

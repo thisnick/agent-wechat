@@ -102,9 +102,13 @@ pub(crate) async fn run_download(r: &Remote, args: DownloadArgs) -> Result<Value
         return Ok(serde_json::to_value(initial)?);
     }
 
-    let mut waited =
-        client_actions::wait_resource(r, serde_json::to_value(&initial)?, crate::wait::Polled::Download, args.wait)
-            .await?;
+    let mut waited = client_actions::wait_resource(
+        r,
+        serde_json::to_value(&initial)?,
+        crate::wait::Polled::Download,
+        args.wait,
+    )
+    .await?;
     let bundle: MessageDownload = serde_json::from_value(waited.clone())?;
     if bundle.state != DownloadBundleState::Ready {
         if bundle.state == DownloadBundleState::Preparing && waited["clientInterrupted"] != true {

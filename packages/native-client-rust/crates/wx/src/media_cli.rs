@@ -71,7 +71,13 @@ pub async fn media(
                 json!({"messageId":message,"quality":quality}),
             )
             .await?;
-        let job = wait_resource(r, job, crate::wait::Polled::MediaJob, if detach { 0 } else { wait }).await?;
+        let job = wait_resource(
+            r,
+            job,
+            crate::wait::Polled::MediaJob,
+            if detach { 0 } else { wait },
+        )
+        .await?;
         if !matches!(
             job["state"].as_str(),
             Some("succeeded" | "available" | "completed")

@@ -81,7 +81,10 @@ mod tests {
         let older = older.as_deref();
         let paths = OlderPaths::default();
         let coded = json!({"error": {"code": "not_found"}});
-        assert_eq!(paths.retry(current, older, StatusCode::NOT_FOUND, &coded), None);
+        assert_eq!(
+            paths.retry(current, older, StatusCode::NOT_FOUND, &coded),
+            None
+        );
         let gone = StatusCode::GONE;
         assert_eq!(paths.retry(current, older, gone, &Value::Null), None);
         assert_eq!(paths.choose(current, older), current);
