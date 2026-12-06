@@ -290,6 +290,33 @@ threadId: string,
  * Stable source selection, revalidated before submission.
  */
 source: StickerSendSource, };
+export type GroupNoteSendRequest = { "kind": "group_note",
+/**
+ * ID of the group.
+ */
+threadId: string,
+/**
+ * Group Note to add your entry to. The newest copy with the same note ID is used.
+ * Leave out to start a new note.
+ */
+joinMessageId?: string,
+/**
+ * Title of a new note. Required when starting one; refused when joining.
+ */
+title?: string,
+/**
+ * Example line for entries of a new note. Refused when joining.
+ */
+format?: string,
+/**
+ * Additional text shown after the entries of a new note. Refused when joining: the
+ * note's existing text is kept.
+ */
+extra?: string,
+/**
+ * Your entry. One line.
+ */
+text: string, };
 export type StickerSyncRequest = {
 /**
  * Collections to reconcile: `saved`, `added` or `all`.

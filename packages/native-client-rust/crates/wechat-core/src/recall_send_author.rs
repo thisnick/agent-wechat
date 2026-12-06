@@ -2,6 +2,9 @@
 //! This is a child of runtime so encrypted intents use the actual SendPayload type.
 use super::*;
 
+/// How far a Group Note row's server time may be from the send's local time, in seconds.
+const GROUP_NOTE_TIME_SKEW: i64 = 300;
+
 fn canonical_server(value: &str) -> bool {
     value
         .parse::<u64>()
@@ -75,20 +78,30 @@ impl Core {
         };
         let expected_type = if let Some(card) = &payload.contact_card {
             i64::from(card.msg_type)
-        } else if payload.share.is_some() || payload.quote.is_some() {
+        } else if payload.share.is_some() || payload.quote.is_some() || payload.group_note.is_some()
+        {
             49
         } else {
             1
         };
         let rich_kinds = usize::from(payload.share.is_some())
             + usize::from(payload.quote.is_some())
-            + usize::from(payload.contact_card.is_some());
+            + usize::from(payload.contact_card.is_some())
+            + usize::from(payload.group_note.is_some());
+        // A Group Note's row has the server's time from the reply. It can come before ours when
+        // the host clock runs ahead, or well after it when the send waited in the queue; the
+        // server ID match identifies the row, so allow some minutes either way.
+        let time_matches = if payload.group_note.is_some() {
+            (message.create_time - i64::from(payload.created_at)).abs() <= GROUP_NOTE_TIME_SKEW
+        } else {
+            i64::from(payload.created_at) == message.create_time
+        };
         let matches = intent.account_id == account
             && intent.state == "accepted"
             && intent.destination == thread
             && intent.server_id.as_deref() == Some(server)
             && payload.thread_id == thread
-            && i64::from(payload.created_at) == message.create_time
+            && time_matches
             && payload.client_id > 0
             && intent.client_id == payload.client_id.to_string()
             && rich_kinds <= 1
@@ -100,6 +113,10 @@ impl Core {
                 .contact_card
                 .as_ref()
                 .is_none_or(|card| card.request.destination() == thread)
+            && payload
+                .group_note
+                .as_ref()
+                .is_none_or(|note| note.request.destination() == thread)
             && (message.message_type == 10000 || message.message_type == expected_type)
             && intent
                 .local_message_id
@@ -184,6 +201,7 @@ mod tests {
             quote: None,
             mentions: None,
             contact_card: None,
+            group_note: None,
         };
         let encrypted = core
             .vault
@@ -293,6 +311,70 @@ mod tests {
     }
 
     #[test]
+    fn a_group_note_author_matches_a_server_time_on_either_side_of_ours() {
+        // The reply's server time can come before our local time (a fast host clock) or well
+        // after it (a send that waited in the queue).
+        let base: u32 = 1_700_000_000;
+        for (offset, expected) in [
+            (-120, true),
+            (0, true),
+            (240, true),
+            (-301, false),
+            (301, false),
+        ] {
+            let (_temporary, store, core, mut message) = setup();
+            message.create_time = i64::from(base) + offset;
+            let payload = SendPayload {
+                thread_id: "peer".into(),
+                text: String::new(),
+                created_at: base,
+                client_id: 42,
+                share: None,
+                quote: None,
+                mentions: None,
+                contact_card: None,
+                group_note: Some(crate::group_note_send::ResolvedGroupNoteSend {
+                    request: crate::group_note_send::GroupNoteSendRequest::GroupNote {
+                        thread_id: "peer".into(),
+                        join_message_id: None,
+                        title: Some("Lunch".into()),
+                        format: None,
+                        extra: None,
+                        text: "Entry".into(),
+                    },
+                    xml: String::new(),
+                    summary: String::new(),
+                    note_id: "1_2".into(),
+                }),
+            };
+            let encrypted = core
+                .vault
+                .seal(
+                    "one",
+                    "send-payload",
+                    &serde_json::to_vec(&payload).unwrap(),
+                )
+                .unwrap();
+            let (intent, _) = store
+                .create_send("one", "note", "peer", "synthetic-hash", &encrypted, "42")
+                .unwrap();
+            store
+                .update_send(
+                    "one",
+                    &intent.id,
+                    "accepted",
+                    message.server_message_id.as_deref(),
+                    None,
+                )
+                .unwrap();
+            let author = core
+                .recall_send_author("one", &message, "synthetic_self")
+                .unwrap();
+            assert_eq!(author.is_some(), expected, "offset {offset}");
+        }
+    }
+
+    #[test]
     fn sealed_share_or_text_identity_must_agree_with_the_accepted_receipt() {
         for changed in [
             "share",
@@ -330,6 +412,7 @@ mod tests {
                 quote: None,
                 mentions: None,
                 contact_card: None,
+                group_note: None,
             };
             let encrypted = if changed == "cipher" {
                 b"invalid ciphertext".to_vec()

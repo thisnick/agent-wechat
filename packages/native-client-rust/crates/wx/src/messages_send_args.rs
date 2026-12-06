@@ -24,6 +24,18 @@ pub(crate) struct MessageSendArgs {
     /// Send this text message.
     #[arg(long, group = "payload")]
     pub(crate) text: Option<String>,
+    /// Start a new Group Note with this title; --text is your first entry.
+    #[arg(long, value_name = "TITLE", requires = "text", conflicts_with_all = ["group_note_join", "quote_message_id", "mention", "mention_all"])]
+    pub(crate) group_note_title: Option<String>,
+    /// Example line for entries of a new Group Note.
+    #[arg(long, value_name = "FORMAT", requires = "group_note_title")]
+    pub(crate) group_note_format: Option<String>,
+    /// Additional text shown after the entries of a new Group Note.
+    #[arg(long, value_name = "TEXT", requires = "group_note_title")]
+    pub(crate) group_note_extra: Option<String>,
+    /// Add --text as your entry to this Group Note.
+    #[arg(long, value_name = "MESSAGE_ID", requires = "text", conflicts_with_all = ["quote_message_id", "mention", "mention_all"])]
+    pub(crate) group_note_join: Option<String>,
     /// Quote a stored message in this chat; also supply its exact server ID.
     #[arg(long, requires_all = ["text", "quote_server_id"], conflicts_with_all = ["share", "contact_card", "image", "file", "video", "voice"])]
     pub(crate) quote_message_id: Option<String>,

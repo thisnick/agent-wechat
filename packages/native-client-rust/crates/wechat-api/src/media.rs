@@ -720,6 +720,19 @@ pub(super) async fn send(
             ),
         ));
     }
+    if input.get("kind").is_some_and(|v| v == "group_note") {
+        let request: wechat_core::GroupNoteSendRequest = serde_json::from_value(input)
+            .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "invalid_request"))?;
+        // Joining reads the note's newest copy from the profile.
+        c.require(Some(&a), "read")?;
+        return Ok((
+            StatusCode::ACCEPTED,
+            Json(
+                serde_json::to_value(app.core.send_group_note(&a, key, request).await?)
+                    .map_err(anyhow::Error::from)?,
+            ),
+        ));
+    }
     if input.get("kind").is_some_and(|v| v == "sticker") {
         let request: wechat_core::StickerSendRequest = serde_json::from_value(input)
             .map_err(|_| ApiError(StatusCode::BAD_REQUEST, "invalid_request"))?;

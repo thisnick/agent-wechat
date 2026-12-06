@@ -394,7 +394,7 @@ pub(super) fn write_replace(path: &Path, value: &Value) -> Result<()> {
     wechat_platform::sync_dir(parent)?;
     Ok(())
 }
-fn receipt(
+pub(super) fn receipt(
     config: &settings::File,
     r: &Remote,
     target: &str,

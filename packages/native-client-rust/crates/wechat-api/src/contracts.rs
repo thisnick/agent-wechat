@@ -769,6 +769,7 @@ pub fn typescript() -> String {
         wechat_core::StickerSendKind::decl(),
         wechat_core::StickerSendSource::decl(),
         wechat_core::StickerSendRequest::decl(),
+        wechat_core::GroupNoteSendRequest::decl(),
         wechat_core::StickerSyncRequest::decl(),
         wechat_core::StickerSyncScope::decl(),
         wechat_core::call_types::CallClientHello::decl(),

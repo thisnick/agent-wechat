@@ -343,6 +343,17 @@ impl crate::upstream::Upstream for BoundUpstream {
     forward!(notify_read(request: &wechat_protocol::SessionReadNotification) -> wechat_protocol::SessionReadReply => notify_read_session);
     forward!(send_share(destination: &str, client_id: &str, created_at: u32, content: &str) -> wechat_protocol::media_send::MediaSendResult => send_share);
     forward!(send_quote(destination: &str, client_id: &str, created_at: u32, content: &str, source: Option<&str>) -> wechat_protocol::media_send::MediaSendResult => send_quote);
+    fn send_app_msg_with_source(
+        &self,
+        state: &mut AccountState,
+        params: &wechat_protocol::forward::AppMsgSendParams,
+        msg_source: Option<&str>,
+    ) -> Result<(wechat_protocol::media_send::MediaSendResult, Option<u32>)> {
+        let reply = mirror(&self.client, state, async |request| {
+            request.send_app_msg_with_source(params, msg_source).await
+        })?;
+        Ok((reply.result, reply.server_create_time))
+    }
 
     fn send_text(
         &self,

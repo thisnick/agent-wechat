@@ -278,7 +278,7 @@ export function Message({
                 </p>
               </div>
             ) : presentation === "group_note" && m.summary?.kind === "group_note" ? (
-              <GroupNoteBubble body={m.body ?? ""} summary={m.summary} />
+              <GroupNoteBubble message={{ ...m, summary: m.summary }} connection={connection} />
             ) : presentation === "forwarded" && m.chatHistory ? (
               <ChatHistoryCard message={m} history={m.chatHistory} connection={connection} />
             ) : presentation === "reply" || presentation === "forwarded" ? (

@@ -36,6 +36,14 @@ request ForwardKeyQuery | object, rejects unknown fields | Query parameters for 
 request ForwardKeyQuery.key | string, required | The `Idempotency-Key` originally supplied when creating the forward operation, up to 200 characters.
 request GroupMutationKeyQuery | object, rejects unknown fields | Options for finding a group change by its idempotency key.
 request GroupMutationKeyQuery.key | string, required | The `Idempotency-Key` the group change was submitted with.
+request GroupNoteSendRequest | object | Start a Group Note (接龙) or add your entry to one.
+request GroupNoteSendRequest.extra | string, nullable | Additional text shown after the entries of a new note. Refused when joining: the note's existing text is kept.
+request GroupNoteSendRequest.format | string, nullable | Example line for entries of a new note. Refused when joining.
+request GroupNoteSendRequest.joinMessageId | string, nullable | Group Note to add your entry to. The newest copy with the same note ID is used. Leave out to start a new note.
+request GroupNoteSendRequest.kind | string, required, values group_note | group_note: Start a Group Note, or add your entry to one with `joinMessageId`
+request GroupNoteSendRequest.text | string, required | Your entry. One line.
+request GroupNoteSendRequest.threadId | string, required | ID of the group.
+request GroupNoteSendRequest.title | string, nullable | Title of a new note. Required when starting one; refused when joining.
 request LoginRequest | object, rejects unknown fields | Options for signing an account in. Every field is optional.
 request LoginRequest.allowQr | boolean, default true | Whether a QR code may be shown. When false, only a saved login can be used. The default is true.
 request LoginRequest.computerName | string, default agent-wechat | Name this computer gives WeChat while signing in, up to 100 characters. The default is `agent-wechat`.
@@ -1874,7 +1882,7 @@ route POST /v1/accounts/{a}/messages/{id}/media-transfers | scope media, request
 route POST /v1/accounts/{a}/messages/{id}/recall | scope send, idempotency key required, request NativeRecallRequest, response NativeOperation, status 202, sdk response NativeOperation | Recall a message you sent, identified by its exact server ID. Poll the returned operation.
 route POST /v1/accounts/{a}/projection/recover | scope admin, response untyped | Repair the account profile from records the daemon already holds. It never resends messages or starts transfers.
 route POST /v1/accounts/{a}/search/contacts | scope read, request NativeContactSearchRequest, response NativeContactSearch, sdk response NativeContactSearch | Discover a person on WeChat and return an opaque send reference.
-route POST /v1/accounts/{a}/sends | scope varies, idempotency key required, request untyped, response untyped, status 202, sdk request NativeTextSendRequest|ShareSendRequest|ContactCardSendRequest|MediaSendRequest|StickerSendRequest, sdk response NativeSendIntent|MediaJob | Send text, a share card, a contact card, staged media or a stable sticker reference. The body shape follows its kind; the same Idempotency-Key returns the original send. Scope: send, plus read when a text send quotes a message.
+route POST /v1/accounts/{a}/sends | scope varies, idempotency key required, request untyped, response untyped, status 202, sdk request NativeTextSendRequest|ShareSendRequest|ContactCardSendRequest|MediaSendRequest|StickerSendRequest|GroupNoteSendRequest, sdk response NativeSendIntent|MediaJob | Send text, a share card, a contact card, staged media, a stable sticker reference or a Group Note entry. The body shape follows its kind; the same Idempotency-Key returns the original send. Scope: send, plus read when a text send quotes a message or a Group Note is sent.
 route POST /v1/accounts/{a}/sends/{id}/cancel | scope send, response untyped, sdk response NativeSendIntent|MediaJob | Cancel a send that has not gone out yet.
 route POST /v1/accounts/{a}/sticker-downloads | scope media, idempotency key required, request StickerDownloadRequest, response MediaJob, status 202, sdk request StickerDownloadRequest, sdk response MediaJob | Acquire one Saved original, one pack item, one selected pack or an advertised preview asset, independently of membership.
 route POST /v1/accounts/{a}/sticker-preparations | scope send, idempotency key required, request StickerPreparationRequest, response MediaJob, status 202, sdk request StickerPreparationRequest, sdk response MediaJob | Prepare an uploaded image or GIF without saving or sending it.

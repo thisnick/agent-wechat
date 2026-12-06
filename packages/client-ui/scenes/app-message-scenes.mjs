@@ -41,6 +41,25 @@ export const appMessageScenes = [
     },
   },
   {
+    name: "group-note-join",
+    route: "chat",
+    description: "The Join Group Note dialog opened under the older copy, listing the newest copy's entries with a field for the next one.",
+    viewports: ["desktop", "narrow"],
+    setup: groupNoteWorld,
+    target: (world) => ({ account: ACCOUNT.id, thread: world.group }),
+    ready: async ({ page, expect }) => {
+      await expect(page.locator(".bubble.group-note")).toHaveCount(2);
+    },
+    actions: async ({ page, expect }) => {
+      await page.locator(".bubble.group-note").first().getByRole("button", { name: "Join", exact: true }).click();
+      const dialog = page.getByRole("dialog", { name: "Join Group Note" });
+      await expect(dialog).toBeVisible();
+      await expect(dialog.getByText("Daniel dumplings", { exact: true })).toBeVisible();
+      await dialog.getByRole("textbox", { name: "Your entry" }).fill("Mei noodles");
+      await expect(dialog.getByRole("button", { name: "Add entry" })).toBeEnabled();
+    },
+  },
+  {
     name: "channels-contact-card",
     route: "chat",
     description: "A shared Channels account: its name, verification line and verified mark, with no add-contact action.",

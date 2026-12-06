@@ -7,6 +7,8 @@ import { Button, Icon } from "./ui.tsx";
 import { AttachmentPicker, AttachmentTray } from "./attachment-picker.tsx";
 import { StickerPicker, StickerDraftPreview, type StickerDraft } from "./stickers.tsx";
 import { ContactCardPicker, ContactCardDraftPreview } from "./contact-cards.tsx";
+import { canSendGroupNote } from "./group-note.tsx";
+import { GroupNoteStarter } from "./group-note-dialog.tsx";
 import type { ContactCardDraft } from "./contact-card-helpers.ts";
 import type { AttachmentDraft } from "./attachment-drafts.ts";
 import { ComposerHelp } from "./composer-help.tsx";
@@ -290,6 +292,15 @@ export function ChatComposer({
                     putContactCard(draftKey, draft);
                     focusMessage();
                   }}
+                />
+              )}
+              {state.account && state.selected && canSendGroupNote(state.capabilities, state.selected) && (
+                <GroupNoteStarter
+                  key={`group-note:${JSON.stringify([state.account, state.selected])}`}
+                  connection={connection}
+                  account={state.account}
+                  threadId={state.selected}
+                  enabled={active}
                 />
               )}
             </div>

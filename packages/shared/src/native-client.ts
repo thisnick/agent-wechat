@@ -720,6 +720,11 @@ export class NativeWeChatClient {
     if (!key || key.length > 200 || /[\u0000-\u001f\u007f]/.test(key)) throw new Error("An idempotency key is required");
     return this.request(`v1/accounts/${id(accountId)}/sends`, { method: "POST", headers: { "Idempotency-Key": key }, body: JSON.stringify(input), signal });
   }
+  /** Start a Group Note (接龙) in a group, or add an entry to one with `joinMessageId`. */
+  sendGroupNote(accountId: string, input: import("./native.generated.js").GroupNoteSendRequest, key: string, signal?: AbortSignal): Promise<NativeSendIntent> {
+    if (!key || key.length > 200 || /[\u0000-\u001f\u007f]/.test(key)) throw new Error("An idempotency key is required");
+    return this.request(`v1/accounts/${id(accountId)}/sends`, { method: "POST", headers: { "Idempotency-Key": key }, body: JSON.stringify(input), signal });
+  }
   /** Forward one or more local messages to a single destination chat (one by one or combined). */
   async forwardMessages(accountId: string, input: MessageForwardRequest, key: string, signal?: AbortSignal): Promise<NativeOperation> {
     if (typeof key !== "string" || !key || key.length > 200 || /[\u0000-\u001f\u007f]/.test(key))

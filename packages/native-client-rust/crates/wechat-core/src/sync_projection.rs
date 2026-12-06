@@ -3013,9 +3013,7 @@ pub(crate) mod encrypted_roundtrip {
             created_at: 300,
             client_id: 123,
             share: Some(share),
-            quote: None,
-            mentions: None,
-            contact_card: None,
+            ..Default::default()
         };
         let sealed = core
             .vault
