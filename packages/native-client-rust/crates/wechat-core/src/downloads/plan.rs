@@ -9,6 +9,7 @@ use super::{
     },
     types::*,
 };
+use crate::app_subtypes;
 use crate::{Core, LinkCard, LocationCard, MessageSummary};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -18,12 +19,9 @@ pub(crate) const MSG_TYPE_IMAGE: i64 = 3;
 pub(crate) const MSG_TYPE_VOICE: i64 = 34;
 pub(crate) const MSG_TYPE_VIDEO: i64 = 43;
 pub(crate) const MSG_TYPE_STICKER: i64 = 47;
-pub(crate) const MSG_TYPE_APP: i64 = 49;
+pub(crate) const MSG_TYPE_APP: i64 = crate::app_subtypes::MESSAGE_TYPE;
 pub(crate) const MSG_TYPE_SYSTEM_MIN: i64 = 10000;
 pub(crate) const MSG_TYPE_RECALLED_SYS: i64 = 10002;
-pub(crate) const APP_SUBTYPE_FILE: i32 = 6;
-pub(crate) const APP_SUBTYPE_STICKER: i32 = 8;
-pub(crate) const APP_SUBTYPE_CHANNELS: i32 = 51;
 
 /// Subset of normalized message fields read from `Core::normalize_recalled_batch`.
 #[derive(Clone, Debug, Deserialize)]
@@ -101,9 +99,9 @@ pub(crate) fn classify_message_kind(
         MSG_TYPE_VOICE => DownloadItemKind::Voice,
         MSG_TYPE_STICKER => DownloadItemKind::Sticker,
         MSG_TYPE_APP => match app_message_type {
-            Some(APP_SUBTYPE_FILE) => DownloadItemKind::File,
-            Some(APP_SUBTYPE_STICKER) => DownloadItemKind::Sticker,
-            Some(APP_SUBTYPE_CHANNELS) => DownloadItemKind::Video,
+            Some(app_subtypes::FILE) => DownloadItemKind::File,
+            Some(app_subtypes::STICKER) => DownloadItemKind::Sticker,
+            Some(app_subtypes::CHANNELS_VIDEO) => DownloadItemKind::Video,
             _ => DownloadItemKind::Text,
         },
         _ => DownloadItemKind::Text,

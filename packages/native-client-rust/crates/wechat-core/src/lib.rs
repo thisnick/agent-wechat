@@ -1,6 +1,7 @@
 //! Account coordination, durable intents and profile application barriers.
 mod account_lock;
 mod account_network;
+pub mod app_subtypes;
 mod async_bridge;
 mod business_contacts;
 pub mod call_types;

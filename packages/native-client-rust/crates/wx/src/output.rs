@@ -149,7 +149,7 @@ fn message_row(message: &Value) -> [String; 4] {
             Some(34) => "[Voice message]",
             Some(43 | 62) => "[Video]",
             Some(47) => "[Sticker]",
-            Some(49) => "[Shared content]",
+            Some(wechat_core::app_subtypes::MESSAGE_TYPE) => app_message_label(message),
             _ => "[Message text unavailable]",
         });
     let id = message["id"]
@@ -169,6 +169,25 @@ fn message_row(message: &Value) -> [String; 4] {
         one_line(timestamp.as_deref().unwrap_or("—")),
         id,
     ]
+}
+
+/// What a type-49 row with no text shows, by its subtype, in the words the daemon's own
+/// bodies use. The subtype comes from the API's `appMessageType`, or from a raw profile row's
+/// `localType`.
+fn app_message_label(message: &Value) -> &'static str {
+    use wechat_core::app_subtypes;
+    let subtype = message["appMessageType"].as_u64().or_else(|| {
+        let local_type = message["localType"].as_str()?.parse::<u64>().ok()?;
+        Some(local_type >> 32)
+    });
+    match subtype.and_then(|value| i32::try_from(value).ok()) {
+        Some(app_subtypes::FILE) => "[File]",
+        Some(app_subtypes::STICKER) => "[Sticker]",
+        Some(app_subtypes::CHAT_HISTORY) => "[Chat History]",
+        Some(app_subtypes::MINI_PROGRAM | app_subtypes::MINI_PROGRAM_ALTERNATE) => "[Mini Program]",
+        Some(app_subtypes::CHANNELS_VIDEO) => "[Channels]",
+        _ => "[Shared content]",
+    }
 }
 
 /// A chat history as indented lines: `[id] sender: summary`, nested items one level deeper. None
@@ -404,6 +423,29 @@ fn label(key: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn app_messages_without_text_print_their_subtype() {
+        let body = |message: Value| message_row(&message)[1].clone();
+        for (subtype, label) in [
+            (6, "[File]"),
+            (8, "[Sticker]"),
+            (19, "[Chat History]"),
+            (33, "[Mini Program]"),
+            (36, "[Mini Program]"),
+            (51, "[Channels]"),
+            (5, "[Shared content]"),
+        ] {
+            let api = serde_json::json!({"type":49,"appMessageType":subtype,"body":null});
+            assert_eq!(body(api), label, "API subtype {subtype}");
+            let raw = serde_json::json!({"messageType":49,"localType":((subtype as u64) << 32 | 49).to_string()});
+            assert_eq!(body(raw), label, "raw subtype {subtype}");
+        }
+        // Text still wins over the label, and a row with no subtype keeps the generic one.
+        let text = serde_json::json!({"type":49,"appMessageType":6,"body":"[File] q3.pdf"});
+        assert_eq!(body(text), "[File] q3.pdf");
+        assert_eq!(body(serde_json::json!({"type":49})), "[Shared content]");
+    }
 
     #[test]
     fn chat_history_prints_as_a_tree_with_item_ids() {

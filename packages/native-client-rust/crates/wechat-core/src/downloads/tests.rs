@@ -1,9 +1,8 @@
 use super::{
     candidates::{build_candidate_chain, select_viable_candidates, should_use_wxgf_preview},
     plan::{
-        classify_message_kind, APP_SUBTYPE_CHANNELS, APP_SUBTYPE_FILE, APP_SUBTYPE_STICKER,
-        MSG_TYPE_APP, MSG_TYPE_IMAGE, MSG_TYPE_STICKER, MSG_TYPE_TEXT, MSG_TYPE_VIDEO,
-        MSG_TYPE_VOICE,
+        classify_message_kind, MSG_TYPE_APP, MSG_TYPE_IMAGE, MSG_TYPE_STICKER, MSG_TYPE_TEXT,
+        MSG_TYPE_VIDEO, MSG_TYPE_VOICE,
     },
     render::sanitize_filename,
     types::*,
@@ -72,15 +71,15 @@ fn classify_message_kinds_distinguishes_media_and_text_cards() {
         DownloadItemKind::Sticker
     );
     assert_eq!(
-        classify_message_kind(MSG_TYPE_APP, Some(APP_SUBTYPE_FILE)),
+        classify_message_kind(MSG_TYPE_APP, Some(crate::app_subtypes::FILE)),
         DownloadItemKind::File
     );
     assert_eq!(
-        classify_message_kind(MSG_TYPE_APP, Some(APP_SUBTYPE_STICKER)),
+        classify_message_kind(MSG_TYPE_APP, Some(crate::app_subtypes::STICKER)),
         DownloadItemKind::Sticker
     );
     assert_eq!(
-        classify_message_kind(MSG_TYPE_APP, Some(APP_SUBTYPE_CHANNELS)),
+        classify_message_kind(MSG_TYPE_APP, Some(crate::app_subtypes::CHANNELS_VIDEO)),
         DownloadItemKind::Video
     );
     // Link card (49/5) and quoted reply (49/57) render into messages.txt.

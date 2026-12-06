@@ -4,10 +4,16 @@ import { openAsBlob } from "node:fs";
 import { mkdtemp, open, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, extname, join } from "node:path";
-import { getImageMetadata, resizeToJpeg, IMAGE_REDUCE_QUALITY_STEPS } from "openclaw/plugin-sdk/media-runtime";
 import { saveMediaStream } from "openclaw/plugin-sdk/media-store";
-import { NATIVE_MAX_SOURCE_BYTES, NATIVE_MAX_ORDINARY_SOURCE_BYTES, NATIVE_MAX_VIDEO_SOURCE_BYTES, NativeApiError } from "@agent-wechat/shared";
-import type { MediaAsset, MediaJob, MediaSendRequest, MediaVariant, NativeMessage, NativeWeChatClient } from "@agent-wechat/shared";
+import {
+  NATIVE_MAX_SOURCE_BYTES,
+  NATIVE_MAX_ORDINARY_SOURCE_BYTES,
+  NATIVE_MAX_VIDEO_SOURCE_BYTES,
+  NativeApiError,
+  WECHAT_APP_SUBTYPE,
+  WECHAT_MESSAGE_TYPE,
+} from "@agent-wechat/shared";
+import type { MediaJob, MediaSendRequest, MediaVariant, NativeMessage, NativeWeChatClient } from "@agent-wechat/shared";
 import { saveManagedAttachment, saveManagedAttachmentBytes, saveVerifiedManagedAttachmentStream } from "./attachment-store.ts";
 import { renderAttachmentBody, type WeChatAttachment } from "./media-delivery.ts";
 import type { NativeSuppliedAsset } from "./native-consumer-state.ts";
@@ -16,10 +22,8 @@ import { nativeOutboundDelivery, type NativeOutboundDelivery } from "./native-se
 import { nativeRecallInfo } from "./native-recall-state.ts";
 import { renderEmbeddedQuote } from "./native-quote.ts";
 import { formatNativeSummary } from "./native-summary.ts";
+import { kind, prepareImageRepresentation, select } from "./native-media-select.ts";
 
-function kind(type: number): WeChatAttachment["kind"] | undefined {
-  return type === 3 || type === 47 ? "image" : type === 34 ? "audio" : type === 43 ? "video" : type === 49 ? "file" : undefined;
-}
 const terminalJobs = new Set(["accepted", "completed", "succeeded", "available", "failed", "partial", "cancelled", "expired", "needs_review"]);
 const successfulSendJobs = new Set(["accepted", "completed", "succeeded"]);
 const terminalIdentityErrors = new Set(["media_identity_unavailable", "media_source_changed"]);
@@ -179,33 +183,6 @@ async function incomingMediaJobStatus(
     throw Error("Native download job identity does not match its attachment");
   return job;
 }
-function select(assets: MediaAsset[], type: number, quality: MediaVariant = "best"): MediaAsset | undefined {
-  const preferred = type === 34 ? ["normal"] : type === 43 ? ["normal", "original"] : ["original", "standard", "thumbnail", "encoded"];
-  const rank = (asset: MediaAsset) => {
-    const index = preferred.indexOf(asset.actualVariant ?? asset.variant);
-    return index < 0 ? preferred.length : index;
-  };
-  return [...assets]
-    .sort((a, b) => rank(a) - rank(b))
-    .find(
-      (asset) =>
-        asset.state === "available" &&
-        (quality === "best" ? type !== 34 || (asset.actualVariant ?? asset.variant) === "normal" : (asset.actualVariant ?? asset.variant) === quality),
-    );
-}
-async function prepareImageRepresentation(bytes: Buffer, mime: string, cfg: any): Promise<{ bytes: Buffer; mime: string; preview: boolean }> {
-  const configured = cfg?.agents?.defaults?.imageMaxDimensionPx;
-  const side = typeof configured === "number" && Number.isFinite(configured) ? Math.max(1, Math.min(1200, Math.floor(configured))) : 1200;
-  const metadata = await getImageMetadata(bytes);
-  if (!metadata?.width || !metadata.height) throw Error("Native model image dimensions are unavailable");
-  if (["image/png", "image/jpeg"].includes(mime) && metadata.width <= side && metadata.height <= side && bytes.length <= 5 * 1024 * 1024)
-    return { bytes, mime, preview: false };
-  for (const quality of IMAGE_REDUCE_QUALITY_STEPS) {
-    const prepared = await resizeToJpeg({ buffer: bytes, maxSide: side, quality, withoutEnlargement: true });
-    if (prepared.length <= 5 * 1024 * 1024) return { bytes: prepared, mime: "image/jpeg", preview: true };
-  }
-  throw Error("Native model image representation exceeds its bound");
-}
 export type NativePreparedMedia = {
   body: string;
   attachment?: WeChatAttachment;
@@ -289,6 +266,23 @@ async function prepareNativeLink(params: NativePrepareMediaParams): Promise<Nati
     pending: false,
     ...(prepared.pending ? { attachment: { kind: "image" as const, status: "pending" as const, filename: "link-preview" } } : {}),
   };
+}
+/**
+ * A shared sticker (49/8) reaches the model as an image, like a sticker message. The daemon
+ * re-reads the stored card by message ID and owns its sticker's transfer plan. A card whose
+ * sticker the daemon can't plan is an unavailable image rather than a failed turn.
+ */
+async function prepareNativeSharedSticker(params: NativePrepareMediaParams): Promise<NativePreparedMedia> {
+  const sticker = { ...params.message, type: WECHAT_MESSAGE_TYPE.STICKER, appMessageType: undefined, quote: undefined, link: undefined };
+  try {
+    return await prepareNativeAttachment({ ...params, message: sticker });
+  } catch (error) {
+    params.signal?.throwIfAborted();
+    params.assertCurrent?.();
+    if (!(error instanceof NativeApiError) || terminalIdentityErrors.has(error.code) || error.code === "message_recalled") throw error;
+    const attachment: WeChatAttachment = { kind: "image", status: error.retryable ? "unavailable" : "unsupported", filename: "shared-sticker" };
+    return { body: renderAttachmentBody("", attachment), attachment, pending: false, retryable: error.retryable, reason: error.code };
+  }
 }
 async function prepareNativeQuote(params: NativePrepareMediaParams): Promise<NativePreparedMedia> {
   const { message } = params;
@@ -382,6 +376,7 @@ async function prepareNativeAttachmentInput(params: NativePrepareMediaParams): P
     return { ...prepared, body: `${message.body?.trim() || "[Channels video]"}\n${prepared.body}`.slice(0, 65536) };
   }
   if (message.type === 49 && [3, 4, 5, 51].includes(message.appMessageType ?? 0) && message.link) return prepareNativeLink(params);
+  if (message.type === WECHAT_MESSAGE_TYPE.APP && message.appMessageType === WECHAT_APP_SUBTYPE.STICKER) return prepareNativeSharedSticker(params);
   if (message.type === 49 && message.appMessageType != null && message.appMessageType !== 6)
     return { body: `[Unsupported WeChat app message subtype ${message.appMessageType}]`, pending: false, retryable: false };
   if (!attachmentKind) return { body: message.type === 1 ? (message.body ?? "") : `[Unsupported WeChat message type ${message.type}]`, pending: false };
