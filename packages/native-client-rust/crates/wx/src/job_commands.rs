@@ -3,24 +3,12 @@
 //! `wx jobs` and `wx operations` are their older names.
 //!
 //! A daemon from before the rename serves these routes only at their older
-//! `jobs` and `operations` paths; `Remote` falls back to those, see [`older_path`].
+//! `jobs` and `operations` paths; see `renamed_routes` for how `Remote` reaches it.
 use super::*;
 use crate::outcome::failure_with_next;
 
 /// Every media job ID starts with this, and no operation ID does.
 const MEDIA_JOB_PREFIX: &str = "job_";
-
-/// Renamed route segments and the names a daemon from before the rename uses.
-const RENAMED_SEGMENTS: &[(&str, &str)] = &[("media-jobs", "jobs"), ("account-operations", "operations")];
-
-/// The older path of a request to a renamed route, for a daemon from before
-/// the rename, or `None` for any other path.
-pub(crate) fn older_path(path: &str) -> Option<String> {
-    let (account, rest) = path.strip_prefix("v1/accounts/")?.split_once('/')?;
-    let (segment, tail) = rest.split_once('/')?;
-    let (_, older) = RENAMED_SEGMENTS.iter().find(|(current, _)| *current == segment)?;
-    Some(format!("v1/accounts/{account}/{older}/{tail}"))
-}
 
 #[derive(Subcommand)]
 pub(crate) enum MediaJobsCommand {
@@ -101,7 +89,8 @@ pub(crate) async fn media_job(r: &Remote, action: MediaJobAction) -> Result<Valu
     match action {
         MediaJobAction::Get { id } => {
             expect_media_job(&id, Some("get"))?;
-            r.get(&r.path(&format!("media-jobs/{}", encode(&id)))?).await
+            r.get(&r.path(&format!("media-jobs/{}", encode(&id)))?)
+                .await
         }
         MediaJobAction::Cancel { id } => {
             expect_media_job(&id, Some("cancel"))?;
@@ -213,10 +202,12 @@ mod tests {
                 &format!("/v1/accounts/synthetic/{operations}/{{id}}"),
                 get(|Path(id): Path<String>| async move { Json(json!({"id": id})) }),
             )
-            .layer(axum::middleware::map_request(move |uri: Uri, request: axum::extract::Request| {
-                seen.lock().unwrap().push(uri.path().to_owned());
-                async move { request }
-            }));
+            .layer(axum::middleware::map_request(
+                move |uri: Uri, request: axum::extract::Request| {
+                    seen.lock().unwrap().push(uri.path().to_owned());
+                    async move { request }
+                },
+            ));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -227,21 +218,6 @@ mod tests {
             Some("synthetic".into()),
         );
         (remote, asked)
-    }
-
-    #[test]
-    fn only_the_renamed_routes_have_an_older_path() {
-        assert_eq!(
-            older_path("v1/accounts/a%2Fb/media-jobs/job_1/retry-completed-upload").as_deref(),
-            Some("v1/accounts/a%2Fb/jobs/job_1/retry-completed-upload")
-        );
-        assert_eq!(
-            older_path("v1/accounts/a/account-operations/op/qr").as_deref(),
-            Some("v1/accounts/a/operations/op/qr")
-        );
-        assert_eq!(older_path("v1/accounts/a/sends/id"), None);
-        assert_eq!(older_path("v1/accounts/a/media/job_1"), None);
-        assert_eq!(older_path("v1/accounts/media-jobs"), None);
     }
 
     #[tokio::test]
@@ -265,10 +241,16 @@ mod tests {
     #[tokio::test]
     async fn a_current_daemon_is_asked_at_the_new_paths_only() {
         let (remote, asked) = daemon(false).await;
-        media_job(&remote, MediaJobAction::Get { id: "job_1".into() }).await.unwrap();
-        operation(&remote, OperationAction::Get { id: "op_1".into() }).await.unwrap();
+        media_job(&remote, MediaJobAction::Get { id: "job_1".into() })
+            .await
+            .unwrap();
+        operation(&remote, OperationAction::Get { id: "op_1".into() })
+            .await
+            .unwrap();
         // A missing job carries an error code, so it is not asked for again at the older path.
-        let missing = MediaJobAction::Get { id: "job_missing".into() };
+        let missing = MediaJobAction::Get {
+            id: "job_missing".into(),
+        };
         let error = media_job(&remote, missing).await.unwrap_err();
         assert_eq!(outcome::describe(&error).code, "not_found");
         assert_eq!(

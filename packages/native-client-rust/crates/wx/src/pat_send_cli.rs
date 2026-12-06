@@ -43,7 +43,7 @@ pub(crate) async fn send(
     saved["resourceId"] = result["id"].clone();
     saved["state"] = json!("accepted_by_daemon");
     write_replace(&path, &saved)?;
-    let mut result = wait_resource(r, result, "sends", if detach { 0 } else { wait }).await?;
+    let mut result = wait_resource(r, result, crate::wait::Polled::Send, if detach { 0 } else { wait }).await?;
     result["receiptPath"] = json!(path);
     Ok((result, false))
 }

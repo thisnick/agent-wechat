@@ -53,6 +53,7 @@ import type {
 export type * from "./native.generated.js";
 export { NATIVE_MAX_SOURCE_BYTES, NATIVE_MAX_ORDINARY_SOURCE_BYTES, NATIVE_MAX_VIDEO_SOURCE_BYTES } from "./native.generated.ts";
 import { NATIVE_MAX_SOURCE_BYTES } from "./native.generated.ts";
+import { olderPath } from "./renamed-routes.ts";
 import type { NativeGroupCreateRequest, NativeGroupMemberLookup } from "./native.generated.js";
 /** Contact lists default to confirmed saved friends; all includes other cached people. */
 export type NativeContactListOptions = NativeListOptions & { relation?: "friend" | "non_contact" | "unknown" | "all" };
@@ -136,13 +137,6 @@ const decimal = (value: string): string => {
   if (typeof value !== "string" || !/^\d+$/.test(value)) throw new Error("Native cursors must be decimal strings");
   return value;
 };
-/** Renamed route segments and the names a hub from before the rename still uses. */
-const OLDER_SEGMENTS: Record<string, string> = { "media-jobs": "jobs", "account-operations": "operations" };
-/** The older path of a request to a renamed route, or null for any other path. */
-function olderPath(path: string): string | null {
-  const match = /^(v1\/accounts\/[^/]+\/)(media-jobs|account-operations)(\/.*)$/.exec(path);
-  return match ? `${match[1]}${OLDER_SEGMENTS[match[2]]}${match[3]}` : null;
-}
 export class NativeWeChatClient {
   private mediaBatchSupported = true;
   /** False once the hub has answered a renamed route as unknown; later requests use the older paths. */
@@ -174,25 +168,28 @@ export class NativeWeChatClient {
     const headers = new Headers(init.headers);
     headers.set("Authorization", `Bearer ${this.token}`);
     if (init.body != null && !(init.body instanceof FormData)) headers.set("Content-Type", "application/json");
+    const started = Date.now();
     const timeout = stream ? undefined : AbortSignal.timeout(timeoutMs);
     const signal = init.signal && timeout ? AbortSignal.any([init.signal, timeout]) : (init.signal ?? timeout);
     const response = await this.fetchImpl(new URL(target, this.baseUrl), { ...init, headers, redirect: "error", signal });
     if (!response.ok) {
       let code = "request_failed";
       let retryable = response.status >= 500;
+      let json = false;
       try {
         const bytes = await this.readBounded(response, 64 * 1024);
         const body = JSON.parse(new TextDecoder().decode(bytes));
+        json = true;
         if (typeof body.error?.code === "string" && /^[a-z0-9_]{1,80}$/.test(body.error.code)) code = body.error.code;
         if (typeof body.error?.retryable === "boolean") retryable = body.error.retryable;
       } catch {
         /* Do not expose response content or token-bearing URLs. */
       }
-      // A hub from before the rename has no route there: it answers 404 without an error code,
-      // which the daemon always sends for a missing job or operation.
-      if (older && target !== older && response.status === 404 && code === "request_failed") {
+      // A hub from before the rename has no route there and answers 404 with a body that is not JSON.
+      // A missing job or operation comes with a JSON error instead.
+      if (older && target !== older && response.status === 404 && !json) {
         this.renamedRoutesSupported = false;
-        return this.response(older, init, stream, timeoutMs);
+        return this.response(older, init, stream, Math.max(1, timeoutMs - (Date.now() - started)));
       }
       throw new NativeApiError(response.status, code, retryable);
     }

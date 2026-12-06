@@ -35,6 +35,7 @@ mod parent_watch;
 mod port_owner;
 mod profile_cli;
 mod profile_export;
+mod renamed_routes;
 mod run_account;
 mod run_commands;
 mod run_startup;
@@ -1341,9 +1342,8 @@ struct Remote {
     target: Option<connection::ClientTarget>,
     is_status_command: bool,
     auto_start: Option<AutoStart>,
-    /// Set once the daemon answers a renamed route as unknown: it predates the
-    /// rename, so later requests use the older paths.
-    older_paths: std::sync::atomic::AtomicBool,
+    /// Whether the daemon predates the `media-jobs` and `account-operations` paths.
+    older_paths: renamed_routes::OlderPaths,
 }
 impl Remote {
     fn parse_base(endpoint: &str) -> Result<reqwest::Url> {
@@ -1564,11 +1564,9 @@ impl Remote {
         timeout: Duration,
         revision: Option<&str>,
     ) -> Result<reqwest::Response> {
-        let older = job_commands::older_path(path);
-        let path = match &older {
-            Some(older) if self.older_paths.load(std::sync::atomic::Ordering::Relaxed) => older,
-            _ => path,
-        };
+        let older = renamed_routes::older_path(path);
+        let path = self.older_paths.choose(path, older.as_deref());
+        let started = std::time::Instant::now();
         let mut retried_after_start = false;
         let response = loop {
             let request =
@@ -1641,15 +1639,10 @@ impl Remote {
                 }
             }
             let error: Value = response.json().await.unwrap_or(Value::Null);
-            // A daemon from before the rename has no route there: it answers 404
-            // without the error code it always sends for a missing job or operation.
-            if let Some(older) = older.as_deref().filter(|older| *older != path) {
-                if code == reqwest::StatusCode::NOT_FOUND && error["error"]["code"].is_null() {
-                    self.older_paths
-                        .store(true, std::sync::atomic::Ordering::Relaxed);
-                    let retry = self.response_with_revision(method, older, body, key, timeout, revision);
-                    return Box::pin(retry).await;
-                }
+            if let Some(older) = self.older_paths.retry(path, older.as_deref(), code, &error) {
+                let left = timeout.saturating_sub(started.elapsed());
+                let retry = self.response_with_revision(method, older, body, key, left, revision);
+                return Box::pin(retry).await;
             }
             let error_code = error["error"]["code"].as_str().unwrap_or("request_failed");
             let exit = if code.as_u16() == 401 || code.as_u16() == 403 {

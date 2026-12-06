@@ -221,7 +221,7 @@ impl StickerJobOptions {
         let mut value = client_actions::wait_resource(
             remote,
             value,
-            "media-jobs",
+            crate::wait::Polled::MediaJob,
             if self.detach { 0 } else { self.wait },
         )
         .await?;
@@ -798,7 +798,7 @@ pub async fn run(remote: &Remote, command: StickerCommand) -> Result<Value> {
             let mut result = client_actions::wait_resource(
                 remote,
                 result,
-                "media-jobs",
+                crate::wait::Polled::MediaJob,
                 if detach { 0 } else { wait },
             )
             .await?;

@@ -860,7 +860,7 @@ pub async fn send_with_replay_status(
                     path.display()
                 )
             })?,
-            "sends",
+            crate::wait::Polled::Send,
         )
     } else {
         let source_id = if let Some(id) = receipt["sourceId"].as_str() {
@@ -900,7 +900,7 @@ pub async fn send_with_replay_status(
                     path.display()
                 )
             })?,
-            "media-jobs",
+            crate::wait::Polled::MediaJob,
         )
     };
     receipt["resourceId"] = result["id"].clone();
