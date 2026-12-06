@@ -162,6 +162,7 @@ Rust 编写的 Daemon 负责账号、同步和媒体处理。各客户端共享�
 ## 相关项目
 
 - [LiteTalk（小而美）](https://github.com/teest114514/LiteTalk) 是基于 Agent WeChat 和 `agent-wechat-alpha` 构建的独立 SwiftUI iPhone 客户端，支持直连微信，无需桌面服务或 Hub 常驻。
+- [whochats](https://github.com/bbkingisking/whochats) 是基于 Agent WeChat 后端构建的独立轻量桌面客户端，使用 Rust 和 GPUI 编写。
 
 ## 体验与贡献
 

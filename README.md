@@ -213,6 +213,9 @@ Upgrading an older installation? Follow the [migration guide](https://thisnick.g
 - [LiteTalk (小而美)](https://github.com/teest114514/LiteTalk) is an independent
   SwiftUI client for iPhone built on Agent WeChat and `agent-wechat-alpha`.
   It connects directly to WeChat without an always-on desktop service or Hub.
+- [whochats](https://github.com/bbkingisking/whochats) is an independent,
+  lightweight desktop client built on Agent WeChat's backend and written in
+  Rust with GPUI.
 
 ## Explore and contribute
 
