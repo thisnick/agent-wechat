@@ -1,7 +1,7 @@
 ---
 title: 发送消息
 description: 发送文本、引用回复、@ 提醒和链接卡片，并撤回你发出的消息。
-sourceHash: "db037729566d"
+sourceHash: "4f8c166397cb"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -140,6 +140,35 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 
 </TabItem>
 </Tabs>
+
+## 拍一拍某人 \{#pat-someone}
+
+像微信的“拍一拍”一样，拍一拍聊天中的某位成员。在桌面应用中，右键点击成员的头像并选择**拍一拍**。聊天中会显示一行居中的文字，例如“我拍了拍 Mei Chen”，其措辞由微信根据你账号的语言生成。
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx messages send CHAT_ID --pat USER_ID
+wx messages send CHAT_ID --pat USER_ID --pat-message MESSAGE_ID
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -H "Idempotency-Key: pat-001" \
+  -d '{"kind": "pat", "threadId": "CHAT_ID", "userId": "USER_ID"}' \
+  "$WX/accounts/$ACCOUNT/sends"
+```
+
+令牌需要 `send` 权限范围。
+
+</TabItem>
+</Tabs>
+
+微信会将拍一拍关联到该成员的某条消息上，就像你点击了那条消息的头像一样。如果没有指定 `--pat-message`（`referenceMessageId`），则使用该成员在聊天中最新的一条消息；如果该成员在此聊天中没有已保存的消息，则无法被拍一拍。与任何消息一样，你可以在两分钟内撤回自己的拍一拍。
 
 ## 转发消息 \{#forward-messages}
 

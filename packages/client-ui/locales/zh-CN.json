@@ -580,6 +580,20 @@
     "failed": "无法下载所选消息。",
     "saveFailed": "无法将下载内容保存到磁盘。"
   },
+  "groupNote": {
+    "addEntry": "添加条目",
+    "extra": "附加文字（可选）",
+    "format": "示例（可选）",
+    "formatPlaceholder": "姓名 - 备注",
+    "join": "参与接龙",
+    "joinTitle": "参与接龙",
+    "sendFailed": "接龙发送失败。",
+    "sending": "发送中…",
+    "start": "发起",
+    "startTitle": "接龙",
+    "title": "标题",
+    "yourEntry": "你的接龙内容"
+  },
   "groupSettings": {
     "accepted": "已接受",
     "add": "添加",
@@ -1018,7 +1032,11 @@
     "viewOnPhone": "在手机上查看",
     "voiceCall": "语音通话",
     "wechatTransfer": "微信转账",
-    "wecomContactCard": "企业微信名片"
+    "wecomContactCard": "企业微信名片",
+    "channelsContactCard": "视频号名片",
+    "groupNote": "接龙",
+    "groupNoteEntries_other": "接龙 · {{count}} 条",
+    "uploading": "上传中…"
   },
   "newChat": {
     "cancelIfNotStarted": "若未开始则取消",
@@ -1042,6 +1060,14 @@
     "select": "选择 {{value}}",
     "selectedChooseLeast2Contacts": "已选 {{count}} 人 · 请至少选择 2 位联系人",
     "startAgain": "重新开始"
+  },
+  "pats": {
+    "avatarActions": "{{name}} 的操作",
+    "couldNotPat": "拍一拍失败：{{error}}",
+    "patLine": "拍一拍",
+    "patName": "拍一拍 {{name}}",
+    "patYourself": "拍一拍自己",
+    "viewContactDetails": "查看联系人详情"
   },
   "photoViewer": {
     "closeViewer": "关闭查看器",
