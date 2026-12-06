@@ -12,12 +12,15 @@ async function downloadWorld(sim) {
   await sim.media(world.mei, "file");
   await sim.settled(world.mei, 8);
   const mei = await sim.messages(world.mei);
-  return {
-    ...world,
+  const media = {
     video: mei.find((m) => m.type === WECHAT_MESSAGE_TYPE.VIDEO).id,
     voice: mei.find((m) => m.type === WECHAT_MESSAGE_TYPE.VOICE).id,
     file: mei.find((m) => m.type === WECHAT_MESSAGE_TYPE.APP && m.appMessageType === WECHAT_APP_SUBTYPE.FILE).id,
   };
+  // The hub fetches the video by itself about a second after it arrives; until then the
+  // download preview lists it as "From WeChat".
+  await sim.autoDownloaded(Object.values(media));
+  return { ...world, ...media };
 }
 
 async function openMessageSelection(page, messageId) {

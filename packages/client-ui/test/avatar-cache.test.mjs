@@ -16,6 +16,18 @@ const deferred = () => {
   });
   return { promise, resolve };
 };
+/** Resolves once `ready()` holds: at once, or after a change the cache announces for the key. */
+const whenKey = (cache, account, username, ready) =>
+  new Promise((resolve) => {
+    let off = () => {};
+    const check = () => {
+      if (!ready()) return;
+      off();
+      resolve();
+    };
+    off = cache.subscribeKey(account, username, check);
+    check();
+  });
 const persistentAvatarStore = (t) => {
   const cache = new BrowserCache("https://hub.test", "hub", {
     factory: new IDBFactory(),
@@ -472,6 +484,7 @@ test("reloading an evicted stale avatar from IDB does not cancel its in-flight r
   });
 
   const reloaded = deferred();
+  const clearPolling = deferred();
   const cache = new AvatarCache(
     {
       avatar: async (_account, username) => {
@@ -481,7 +494,10 @@ test("reloading an evicted stale avatar from IDB does not cancel its in-flight r
       refreshAvatar: async (_account, username) => ({ id: username }),
       operation: async (_account, id) => {
         if (id === "stale") await gate.promise;
-        else await clearGate.promise;
+        else {
+          clearPolling.resolve();
+          await clearGate.promise;
+        }
         return { state: "succeeded" };
       },
     },
@@ -493,7 +509,7 @@ test("reloading an evicted stale avatar from IDB does not cancel its in-flight r
   t.after(() => cache.close());
 
   const hideStale = cache.show("a", "stale");
-  await new Promise((r) => setTimeout(r, 15));
+  await whenKey(cache, "a", "stale", () => cache.get("a", "stale"));
   assert.equal(await resolveObjectURL(cache.get("a", "stale"))?.text(), "old-bytes");
 
   // Scroll offscreen, evict stale, then scroll back while refresh is still polling.
@@ -505,18 +521,20 @@ test("reloading an evicted stale avatar from IDB does not cancel its in-flight r
   assert.equal(await resolveObjectURL(cache.get("a", "stale"))?.text(), "old-bytes");
 
   // Completing the in-flight refresh must still load the fresh hub bytes.
+  const refreshing = cache.refresh("a", "stale");
   gate.resolve();
   await reloaded.promise;
-  await new Promise((r) => setTimeout(r, 15));
+  await refreshing;
   assert.equal(await resolveObjectURL(cache.get("a", "stale"))?.text(), "fresh-stale");
   showAgain();
 
   // In contrast, clear(account) must fence an in-flight refresh from reloading.
   const hideCleared = cache.show("a", "cleared");
-  await new Promise((r) => setTimeout(r, 15));
+  await clearPolling.promise;
+  const clearedRefresh = cache.refresh("a", "cleared");
   cache.clear("a");
   clearGate.resolve();
-  await new Promise((r) => setTimeout(r, 15));
+  await clearedRefresh;
   assert.equal(cache.get("a", "cleared"), "");
   hideCleared();
 });

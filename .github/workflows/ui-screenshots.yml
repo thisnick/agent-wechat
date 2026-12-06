@@ -6,11 +6,16 @@ name: UI screenshots
 # - A push to main stores its screenshots as the baseline, under
 #   refs/ui-baselines/<commit> (scripts/ci/visual-review.mjs publishBaseline).
 # - A pull request is compared with the baseline of the main commit it is built on
-#   (scripts/ci/ui-baseline.mjs). When none fits, the scenes job captures that commit
+#   (scripts/ci/ui-baseline.mjs). When none fits, the scenes jobs capture that commit
 #   too, in a worktree. packages/client-ui/scripts/compare-screenshots.mjs writes the
 #   changes; the review job publishes them under refs/ui-screenshots/pr-<number>, keeps
 #   one PR comment that shows them, and sets the "Visual approval" status, which the
 #   owner's visual-approved label satisfies (visual-approval.yml).
+#
+# The plan job decides what to capture; the simulator job builds wx-dev once (or takes
+# it from the cache when its Rust inputs are unchanged); four scenes jobs each capture
+# a quarter of the scenes (Playwright's --shard) at the same time; the compare job puts
+# their screenshots together and compares them.
 #
 # Screenshots are not committed and not made in Docker. Run the scenes locally with
 # `pnpm --filter @agent-wechat/client-ui scenes`, and compare two runs with
@@ -18,10 +23,10 @@ name: UI screenshots
 # A fork's pull request gets the comparison in the run summary and the ui-review
 # artifact only: its token can't push refs, comment or set statuses.
 #
-# The same job also records the UI journeys (packages/client-ui/journeys) that a pull
-# request adds or changes, reusing its simulator build and Chromium. The videos job
-# then commits the videos under refs/ui-videos/pr-<number> and keeps one PR comment
-# that shows them (scripts/ci/ui-videos-comment.mjs). Record locally with
+# The journeys job records the UI journeys (packages/client-ui/journeys) that a pull
+# request adds or changes, with the same simulator build. The videos job then commits
+# the videos under refs/ui-videos/pr-<number> and keeps one PR comment that shows them
+# (scripts/ci/ui-videos-comment.mjs). Record locally with
 # `pnpm --filter @agent-wechat/client-ui videos <name>`.
 #
 # Only packages/desktop/media-assets.json, which pins the FFmpeg the journeys use, is a
@@ -72,25 +77,23 @@ env:
   CARGO_PROFILE_TEST_DEBUG: 0
 
 jobs:
-  scenes:
-    name: UI screenshots
+  plan:
+    name: Plan UI screenshots
     # The release pull request only bumps versions and changelogs; its screenshots
     # would repeat main's. Its merge to main still captures the new baseline.
     if: github.head_ref != 'changeset-release/main'
     runs-on: ubuntu-24.04
-    # Two isolated Playwright workers capture all scenes, twice when the base has no
-    # stored baseline. Keep room for cold Rust builds and failure diagnostics rather
-    # than trimming visual coverage.
-    timeout-minutes: 60
+    timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: read
     outputs:
-      # The journeys this pull request adds or changes, and whether any was recorded.
+      # The journeys this pull request adds or changes.
       journeys: ${{ steps.journeys.outputs.names }}
-      recorded: ${{ steps.recorded.outputs.any }}
-      # Whether the screenshot review was written for the review job.
-      review: ${{ steps.review.outcome == 'success' }}
+      # Whether the base has stored screenshots, and the commit they were taken at.
+      # Without them the scenes jobs capture the base too.
+      baseline-found: ${{ steps.baseline.outputs.found }}
+      baseline-sha: ${{ steps.baseline.outputs.sha }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -109,77 +112,334 @@ jobs:
             const names = files.filter(file => file.status !== 'removed').map(file => journey.exec(file.filename)?.[1]).filter(Boolean);
             core.setOutput('names', names.join(' '));
             core.info(names.length ? `Journeys to record: ${names.join(', ')}` : 'No journey to record.');
-      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
+        if: github.event_name == 'pull_request'
         with:
           node-version-file: .node-version
-          cache: pnpm
+      - name: Find the stored screenshots of the base
+        id: baseline
+        if: github.event_name == 'pull_request'
+        # CI builds the PR merged into its base, so the merge's first parent is the base.
+        run: node scripts/ci/ui-baseline.mjs HEAD^1 "$RUNNER_TEMP/ui-before"
+
+  simulator:
+    name: Build the simulator
+    needs: plan
+    runs-on: ubuntu-24.04
+    # A cold Rust build of the head, then of the base when it differs.
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      CAPTURE_BASE: ${{ github.event_name == 'pull_request' && needs.plan.outputs.baseline-found != 'true' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The base is the merge's first parent.
+          fetch-depth: 2
+      - name: Name the builds by their inputs
+        id: inputs
+        # wx-dev is built from the Rust workspace and the pinned toolchain alone, so their
+        # Git tree and blob IDs name a build exactly. A pull request that changes no Rust
+        # reuses main's build, and its base the head's.
+        run: |
+          inputs() { echo "$(git rev-parse "$1:packages/native-client-rust")-$(git rev-parse "$1:rust-toolchain.toml")"; }
+          head=$(inputs HEAD)
+          echo "head=$head" >> "$GITHUB_OUTPUT"
+          if [ "$CAPTURE_BASE" = true ]; then
+            base=$(inputs HEAD^1)
+            if [ "$base" = "$head" ]; then echo "base-is-head=true" >> "$GITHUB_OUTPUT"; else echo "base=$base" >> "$GITHUB_OUTPUT"; fi
+          fi
+      - name: Restore the head's build
+        id: head-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: simulator/head
+          key: wx-dev-v1-${{ steps.inputs.outputs.head }}
+      - name: Restore the base's build
+        id: base-cache
+        if: steps.inputs.outputs.base != ''
+        uses: actions/cache/restore@v6
+        with:
+          path: simulator/base
+          key: wx-dev-v1-${{ steps.inputs.outputs.base }}
+      - name: Decide what to build
+        id: build
+        # The weekly run builds even on a cache hit, to keep the Rust dependency cache fresh.
+        env:
+          HEAD_HIT: ${{ steps.head-cache.outputs.cache-hit }}
+          BASE_HIT: ${{ steps.base-cache.outputs.cache-hit }}
+          BASE: ${{ steps.inputs.outputs.base }}
+        run: |
+          head=false; base=false
+          if [ "$HEAD_HIT" != true ] || [ "$GITHUB_EVENT_NAME" = schedule ]; then head=true; fi
+          if [ -n "$BASE" ] && [ "$BASE_HIT" != true ]; then base=true; fi
+          echo "head=$head" >> "$GITHUB_OUTPUT"
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          if [ $head = true ] || [ $base = true ]; then echo "any=true" >> "$GITHUB_OUTPUT"; fi
       - name: Identify native build dependencies
         id: cache-key
+        if: steps.build.outputs.any == 'true'
         run: python scripts/ci/cache-key.py rust --github-output
       - uses: dtolnay/rust-toolchain@stable
         id: rust
+        if: steps.build.outputs.any == 'true'
         with:
           toolchain: 1.93.1
       - uses: ./.github/actions/rust-cache
+        if: steps.build.outputs.any == 'true'
         with:
           key-prefix: ui-screenshots-${{ steps.rust.outputs.cachekey }}
           lockfile-hash: ${{ steps.cache-key.outputs.rust }}
           # Main-branch pushes fill the cache; PRs read it without saving copies.
           save-if: ${{ github.event_name != 'pull_request' }}
-      # The fonts decide how text renders, so every run installs the same ones.
-      - name: Install build tools and fonts
+      - name: Install build tools
+        if: steps.build.outputs.any == 'true'
         uses: ./.github/actions/apt-install
         with:
-          packages: cmake fonts-noto-cjk fonts-noto-color-emoji
-      - run: pnpm install --frozen-lockfile
+          packages: cmake
       - name: Build the simulator
-        run: cargo build --profile test --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-simulator --bin wx-dev
-      - name: Install Chromium
+        if: steps.build.outputs.head == 'true'
+        run: |
+          cargo build --profile test --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-simulator --bin wx-dev
+          mkdir -p simulator/head
+          cp packages/native-client-rust/target/debug/wx-dev simulator/head/
+      - name: Save the head's build
+        if: steps.build.outputs.head == 'true' && steps.head-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: simulator/head
+          key: wx-dev-v1-${{ steps.inputs.outputs.head }}
+      - name: Build the base's simulator
+        if: steps.build.outputs.base == 'true'
+        # In a worktree with the same Rust target folder, so only what differs is rebuilt.
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/ui-base" HEAD^1
+          cargo build --profile test --locked --manifest-path "$RUNNER_TEMP/ui-base/packages/native-client-rust/Cargo.toml" -p wechat-simulator --bin wx-dev
+          mkdir -p simulator/base
+          cp packages/native-client-rust/target/debug/wx-dev simulator/base/
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/packages/native-client-rust/target
+      - name: Save the base's build
+        if: steps.build.outputs.base == 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: simulator/base
+          key: wx-dev-v1-${{ steps.inputs.outputs.base }}
+      - name: Use the head's build for the base
+        if: steps.inputs.outputs.base-is-head == 'true'
+        run: mkdir -p simulator/base && cp simulator/head/wx-dev simulator/base/
+      - uses: actions/upload-artifact@v7
         if: github.event_name != 'schedule'
+        with:
+          name: wx-dev
+          path: simulator
+          if-no-files-found: error
+          retention-days: 1
+
+  scenes:
+    name: UI screenshots (${{ matrix.shard }}/4)
+    needs: [plan, simulator]
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    # A quarter of the scenes, twice when the base has no stored baseline. Keep room for
+    # a base from before the scenes ran in parallel, and for failure diagnostics.
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    strategy:
+      # Every quarter is needed for the comparison; let the others finish to show their failures.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    env:
+      CAPTURE_BASE: ${{ github.event_name == 'pull_request' && needs.plan.outputs.baseline-found != 'true' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The base is the merge's first parent.
+          fetch-depth: 2
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      # The fonts decide how text renders, so every run installs the same ones.
+      - name: Install fonts
+        uses: ./.github/actions/apt-install
+        with:
+          packages: fonts-noto-cjk fonts-noto-color-emoji
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v8
+        with:
+          name: wx-dev
+          path: ${{ runner.temp }}/simulator
+      - name: Make the simulator executable
+        run: chmod +x "$RUNNER_TEMP"/simulator/*/wx-dev
+      - name: Install Chromium
         # A stalled Ubuntu mirror has held this step until the job's limit.
         timeout-minutes: 10
         working-directory: packages/client-ui
         run: npx playwright install --with-deps chromium
-      - name: Build the UI and the SDK it uses
-        if: github.event_name != 'schedule'
-        run: pnpm --filter "@agent-wechat/client-ui..." build
+      - name: Build the SDK the scenes use
+        run: pnpm --filter "@agent-wechat/client-ui^..." build
       - name: Capture the scenes
-        if: github.event_name != 'schedule'
-        run: pnpm --filter @agent-wechat/client-ui scenes
+        run: |
+          pnpm --filter @agent-wechat/client-ui scenes --shard=${{ matrix.shard }}/4
+          mkdir -p "$RUNNER_TEMP/shots/head"
+          cp packages/client-ui/.scenes/screenshots/*.png "$RUNNER_TEMP/shots/head/"
         env:
-          WX_DEV_BINARY: ${{ github.workspace }}/packages/native-client-rust/target/debug/wx-dev
+          WX_DEV_BINARY: ${{ runner.temp }}/simulator/head/wx-dev
       - name: Keep the Playwright report
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: ui-scenes-report
+          name: ui-scenes-report-${{ matrix.shard }}
           path: |
             packages/client-ui/.scenes/report
             packages/client-ui/.scenes/results
           if-no-files-found: ignore
           retention-days: 7
-      # UI videos, only for the journeys this pull request adds or changes.
+      - name: Capture the base
+        if: env.CAPTURE_BASE == 'true'
+        # The base's own scenes, in a worktree. CI is unset so that a base from before this
+        # workflow doesn't try to upload anywhere; --retries=1 keeps CI's retry.
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/ui-base" HEAD^1
+          cd "$RUNNER_TEMP/ui-base"
+          pnpm install --frozen-lockfile
+          (cd packages/client-ui && npx playwright install chromium)
+          pnpm --filter "@agent-wechat/client-ui..." build
+          env -u CI pnpm --filter @agent-wechat/client-ui scenes --retries=1 --shard=${{ matrix.shard }}/4
+          mkdir -p "$RUNNER_TEMP/shots/base"
+          cp packages/client-ui/.scenes/screenshots/*.png "$RUNNER_TEMP/shots/base/"
+        env:
+          WX_DEV_BINARY: ${{ runner.temp }}/simulator/base/wx-dev
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ui-shots-${{ matrix.shard }}
+          path: ${{ runner.temp }}/shots
+          if-no-files-found: error
+          retention-days: 1
+
+  compare:
+    name: Compare UI screenshots
+    needs: [plan, scenes]
+    if: ${{ !cancelled() && needs.scenes.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      # Whether the screenshot review was written for the review job.
+      review: ${{ steps.review.outcome == 'success' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Enough of the base's history to fetch the stored baseline (ui-baseline.mjs).
+          fetch-depth: 50
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build the SDK the scene descriptions load
+        run: pnpm --filter "@agent-wechat/client-ui^..." build
+      - name: Put the scenes jobs' screenshots together
+        uses: actions/download-artifact@v8
+        with:
+          pattern: ui-shots-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/shots
+      - name: Fetch the stored screenshots of the base
+        if: github.event_name == 'pull_request' && needs.plan.outputs.baseline-found == 'true'
+        # The plan job chose this baseline; asking for its own commit returns it.
+        run: node scripts/ci/ui-baseline.mjs "$BASELINE_SHA" "$RUNNER_TEMP/ui-before"
+        env:
+          BASELINE_SHA: ${{ needs.plan.outputs.baseline-sha }}
+      - name: Compare with the base
+        id: compare
+        if: github.event_name == 'pull_request'
+        working-directory: packages/client-ui
+        run: |
+          if [ "$FOUND" = true ]; then before="$RUNNER_TEMP/ui-before"; source=baseline; base="$BASELINE_SHA"
+          else before="$RUNNER_TEMP/shots/base"; source=captured; base=$(git rev-parse HEAD^1); fi
+          node scripts/compare-screenshots.mjs "$before" "$RUNNER_TEMP/shots/head" .scenes/review \
+            --base-sha "$base" --base-source "$source" --head-sha "$HEAD_SHA"
+        env:
+          FOUND: ${{ needs.plan.outputs.baseline-found }}
+          BASELINE_SHA: ${{ needs.plan.outputs.baseline-sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      - name: Prepare the baseline
+        id: prepare
+        if: github.event_name == 'push'
+        # Every screenshot as "added" against nothing, with the scene descriptions.
+        working-directory: packages/client-ui
+        run: node scripts/compare-screenshots.mjs "$RUNNER_TEMP/no-baseline" "$RUNNER_TEMP/shots/head" .scenes/review
+      - name: Keep the screenshot review
+        id: review
+        if: steps.compare.outcome == 'success' || steps.prepare.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ui-review
+          path: packages/client-ui/.scenes/review
+          include-hidden-files: true
+          retention-days: 14
+
+  journeys:
+    name: UI journeys
+    needs: [plan, simulator]
+    if: ${{ !cancelled() && needs.plan.outputs.journeys != '' && needs.simulator.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      # Whether any journey was recorded.
+      recorded: ${{ steps.recorded.outputs.any }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - name: Install fonts
+        uses: ./.github/actions/apt-install
+        with:
+          packages: fonts-noto-cjk fonts-noto-color-emoji
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v8
+        with:
+          name: wx-dev
+          path: ${{ runner.temp }}/simulator
+      - name: Make the simulator executable
+        run: chmod +x "$RUNNER_TEMP"/simulator/*/wx-dev
+      - name: Install Chromium
+        timeout-minutes: 10
+        working-directory: packages/client-ui
+        run: npx playwright install --with-deps chromium
+      - name: Build the SDK the journeys use
+        run: pnpm --filter "@agent-wechat/client-ui^..." build
       - name: Install FFmpeg
         # The desktop's pinned static FFmpeg and FFprobe: checksummed downloads in
         # seconds, where apt takes minutes. The build has no drawtext, so the contact
         # sheets CI makes have no time stamps.
-        if: ${{ !cancelled() && steps.journeys.outputs.names != '' }}
         run: node scripts/ci/media-runtime.mjs "$RUNNER_TEMP/media"
       - name: Record the journeys
         id: record
-        if: ${{ !cancelled() && steps.journeys.outputs.names != '' }}
-        # A journey that fails or hangs is reported in the PR comment instead of failing the screenshots.
+        # A journey that fails or hangs is reported in the PR comment instead of failing the run.
         continue-on-error: true
         timeout-minutes: 10
-        # The step above allows only lowercase words joined by hyphens, so splitting is safe.
+        # The plan job allows only lowercase words joined by hyphens, so splitting is safe.
         run: pnpm --filter @agent-wechat/client-ui videos $JOURNEYS
         env:
-          JOURNEYS: ${{ steps.journeys.outputs.names }}
-          WX_DEV_BINARY: ${{ github.workspace }}/packages/native-client-rust/target/debug/wx-dev
+          JOURNEYS: ${{ needs.plan.outputs.journeys }}
+          WX_DEV_BINARY: ${{ runner.temp }}/simulator/head/wx-dev
       - name: Check what was recorded
         id: recorded
-        if: ${{ !cancelled() && steps.journeys.outputs.names != '' }}
+        if: ${{ !cancelled() }}
         run: if compgen -G 'packages/client-ui/.videos/out/*.mp4' > /dev/null; then echo "any=true" >> "$GITHUB_OUTPUT"; fi
       - name: Keep the videos
         if: ${{ !cancelled() && steps.recorded.outputs.any == 'true' }}
@@ -201,65 +461,14 @@ jobs:
           include-hidden-files: true
           if-no-files-found: ignore
           retention-days: 7
-      # Screenshot review. Runs after the journeys: capturing the base rebuilds wx-dev.
-      - name: Find the stored screenshots of the base
-        id: baseline
-        if: github.event_name == 'pull_request'
-        # CI builds the PR merged into its base, so the merge's first parent is the base.
-        run: node scripts/ci/ui-baseline.mjs HEAD^1 "$RUNNER_TEMP/ui-before"
-      - name: Capture the base
-        if: github.event_name == 'pull_request' && steps.baseline.outputs.found != 'true'
-        # The base's own scenes, built in a worktree with the same Rust target folder.
-        # CI is unset so that a base from before this workflow doesn't try to upload
-        # anywhere; --retries=1 keeps CI's retry.
-        run: |
-          git worktree add --detach "$RUNNER_TEMP/ui-base" HEAD^1
-          cd "$RUNNER_TEMP/ui-base"
-          pnpm install --frozen-lockfile
-          cargo build --profile test --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-simulator --bin wx-dev
-          (cd packages/client-ui && npx playwright install chromium)
-          pnpm --filter "@agent-wechat/client-ui..." build
-          env -u CI pnpm --filter @agent-wechat/client-ui scenes --retries=1
-          mkdir -p "$RUNNER_TEMP/ui-before"
-          cp packages/client-ui/.scenes/screenshots/*.png "$RUNNER_TEMP/ui-before/"
-        env:
-          CARGO_TARGET_DIR: ${{ github.workspace }}/packages/native-client-rust/target
-          WX_DEV_BINARY: ${{ github.workspace }}/packages/native-client-rust/target/debug/wx-dev
-      - name: Compare with the base
-        id: compare
-        if: github.event_name == 'pull_request'
-        working-directory: packages/client-ui
-        run: |
-          base="${BASELINE_SHA:-$(git rev-parse HEAD^1)}"
-          node scripts/compare-screenshots.mjs "$RUNNER_TEMP/ui-before" .scenes/screenshots .scenes/review \
-            --base-sha "$base" --base-source "$SOURCE" --head-sha "$HEAD_SHA"
-        env:
-          BASELINE_SHA: ${{ steps.baseline.outputs.sha }}
-          SOURCE: ${{ steps.baseline.outputs.found == 'true' && 'baseline' || 'captured' }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-      - name: Prepare the baseline
-        id: prepare
-        if: github.event_name == 'push'
-        # Every screenshot as "added" against nothing, with the scene descriptions.
-        working-directory: packages/client-ui
-        run: node scripts/compare-screenshots.mjs "$RUNNER_TEMP/no-baseline" .scenes/screenshots .scenes/review
-      - name: Keep the screenshot review
-        id: review
-        if: steps.compare.outcome == 'success' || steps.prepare.outcome == 'success'
-        uses: actions/upload-artifact@v7
-        with:
-          name: ui-review
-          path: packages/client-ui/.scenes/review
-          include-hidden-files: true
-          retention-days: 14
 
   review:
     name: UI screenshot review
-    needs: scenes
+    needs: compare
     # Main pushes, and pull requests from branches of this repository: publishing
     # pushes refs, comments and sets a status, which a fork's token can't.
     if: >-
-      !cancelled() && needs.scenes.outputs.review == 'true' &&
+      !cancelled() && needs.compare.outputs.review == 'true' &&
       (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -291,10 +500,10 @@ jobs:
 
   videos:
     name: UI videos
-    needs: scenes
+    needs: [plan, journeys]
     # Branches of this repository only: a fork's token cannot write, and publishing
     # stores files in this repository. A fork's videos stay in the ui-videos artifact.
-    if: ${{ !cancelled() && needs.scenes.outputs.journeys != '' && github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ !cancelled() && needs.plan.outputs.journeys != '' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -306,7 +515,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: scripts/ci
       - uses: actions/download-artifact@v8
-        if: needs.scenes.outputs.recorded == 'true'
+        if: needs.journeys.outputs.recorded == 'true'
         with:
           name: ui-videos
           path: ${{ runner.temp }}/ui-videos
@@ -314,7 +523,7 @@ jobs:
         uses: actions/github-script@v8
         env:
           VIDEOS_DIR: ${{ runner.temp }}/ui-videos
-          JOURNEYS: ${{ needs.scenes.outputs.journeys }}
+          JOURNEYS: ${{ needs.plan.outputs.journeys }}
         with:
           script: |
             const { publish } = await import(`${process.env.GITHUB_WORKSPACE}/scripts/ci/ui-videos-comment.mjs`);

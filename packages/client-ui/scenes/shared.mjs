@@ -1,4 +1,9 @@
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { ACCOUNT } from "./accounts.mjs";
+
+/** The UI build the scenes serve, which global-setup.mjs writes before they run (gitignored). */
+export const uiBundle = resolve(dirname(fileURLToPath(import.meta.url)), "../.scenes/ui");
 
 /** Desktop, phone and compact phone sizes for visual review. */
 export const viewports = {
@@ -14,8 +19,15 @@ export const viewports = {
  */
 export const FIXED_TIME = "2023-11-14T22:30:00Z";
 
-/** Signs in the account and creates the conversations most scenes show. Returns the identifiers scenes need. */
-export async function standardWorld(sim) {
+/**
+ * Signs in the account and creates the conversations most scenes show. Returns the identifiers scenes need.
+ * Built once per worker; each scene gets its own copy (seed.mjs `snapshot`).
+ */
+export function standardWorld(sim) {
+  return sim.snapshot("standard", seedStandardWorld);
+}
+
+async function seedStandardWorld(sim) {
   await sim.addAccount(ACCOUNT);
   await sim.signIn(ACCOUNT);
   await sim.warmAvatars(["sim_mei", "sim_daniel"], ["MC", "DP"]);
@@ -35,6 +47,8 @@ export async function standardWorld(sim) {
   await sim.inbound("sim_daniel", "I left a few comments in the doc");
   await sim.settled("sim_daniel", 2);
   const group = await sim.createGroup("Weekend trip", ["sim_mei", "sim_daniel"]);
+  // The group's own picture, which screens without its member list show (the call header).
+  await sim.warmAvatars([group], []);
   await sim.advance(60);
   await sim.inbound(group, "Who is driving on Saturday?", { sender: "sim_mei" });
   await sim.advance(25);

@@ -4,6 +4,7 @@
 // isolated workers, one fixed locale, time zone, colour scheme, pixel ratio and motion
 // setting, and no network beyond loopback. Nothing is uploaded: CI compares the
 // screenshots with main's (see .github/workflows/ui-screenshots.yml).
+import { availableParallelism } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "@playwright/test";
@@ -15,9 +16,13 @@ const outputRoot = resolve(here, "../.scenes");
 export default defineConfig({
   testDir: here,
   testMatch: "capture.spec.mjs",
+  globalSetup: join(here, "global-setup.mjs"),
   outputDir: join(outputRoot, "results"),
   fullyParallel: true,
-  workers: 2,
+  // A scene spends about half its time waiting for its restored hub to reconnect, so
+  // half again as many workers as CPUs keeps them busy, up to a dozen browsers and hubs
+  // at a time. `--workers` overrides it.
+  workers: Math.min(12, Math.ceil(availableParallelism() * 1.5)),
   retries: process.env.CI ? 1 : 0,
   timeout: 90_000,
   expect: { timeout: 15_000 },

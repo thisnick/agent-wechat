@@ -34,6 +34,30 @@ pub(super) fn pinyin_fields(text: &str) -> (String, String) {
     }
     (initials, quan_pin)
 }
+/// The ID of an account's next new group: derived from the account and how many groups
+/// it already has, not random, so a run that creates the same groups in the same order
+/// gets the same IDs, and the same avatars, which the simulator draws from the ID.
+fn new_room_id(db: &Connection, account: &str) -> Result<String> {
+    let mut sequence: i64 = db.query_row(
+        "SELECT COUNT(*) FROM groups WHERE account=?1",
+        [account],
+        |row| row.get(0),
+    )?;
+    loop {
+        let digest = Sha256::digest(format!("{account}:{sequence}").as_bytes());
+        let hex: String = digest[..16].iter().map(|b| format!("{b:02x}")).collect();
+        let room = format!("simroom_{hex}@chatroom");
+        let taken: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM groups WHERE account=?1 AND room=?2)",
+            params![account, room],
+            |row| row.get(0),
+        )?;
+        if !taken {
+            return Ok(room);
+        }
+        sequence += 1;
+    }
+}
 fn label(username: &str) -> &str {
     match username {
         "sim_mei" => "Mei Chen",
@@ -187,7 +211,7 @@ pub(super) fn mutate(db: &mut Connection, session: &Session, rpc: &GroupRpc) -> 
                 "invalid_simulator_group_request"
             );
             let room = if create {
-                format!("simroom_{}@chatroom", uuid::Uuid::new_v4().simple())
+                new_room_id(&tx, &session.account)?
             } else if remove {
                 text(&fields, 4)?
             } else {

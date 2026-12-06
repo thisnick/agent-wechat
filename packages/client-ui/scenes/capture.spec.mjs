@@ -1,20 +1,24 @@
 // Captures every scene at each of its viewports. A fresh simulator hub backs every
 // test, so a scene sees only the data its own setup created, in the same order each
-// run. The UI itself is served once per worker (see server.mjs).
+// run. The standard world is built once per worker and each scene gets its own copy
+// (seed.mjs `snapshot`). The UI is built once per run (global-setup.mjs) and served
+// once per worker (server.mjs).
 //
 // Screenshots are taken with argosScreenshot from @argos-ci/playwright, an open-source
 // helper that waits for the page to be stable (fonts, images, busy markers), pauses
 // GIFs and applies masks before calling Playwright. It only writes files; nothing is
 // uploaded (playwright.config.mjs has no upload reporter).
-import { copyFile, mkdir } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test as base, expect } from "@playwright/test";
 import { argosScreenshot } from "@argos-ci/playwright";
 import { formatRoute } from "../src/routes.ts";
 import { FIXED_TIME, scenes, viewports } from "./scenes.mjs";
+import { uiBundle } from "./shared.mjs";
 import { startUiServer } from "./server.mjs";
-import { seeder } from "./seed.mjs";
+import { seeder, templateStore } from "./seed.mjs";
 import { settle, trackRequests } from "./settle.mjs";
 import { startStack } from "./stack.mjs";
 
@@ -51,20 +55,45 @@ const FREEZE_CSS = `
 const test = base.extend({
   ui: [
     async ({}, use) => {
-      const server = await startUiServer();
+      const server = await startUiServer({ bundle: uiBundle });
       await use(server);
       await server.close();
     },
     { scope: "worker" },
   ],
-  stack: async ({ ui }, use) => {
-    const stack = await startStack();
-    ui.attach(stack);
+  /**
+   * Starts each scene's stack on the worker's hub data directory and points the UI at
+   * it. The path is the same for every scene in the worker because a world saved from
+   * it (`templates`) restores only at the path it was saved from.
+   */
+  hubs: [
+    async ({ ui }, use) => {
+      const root = await mkdtemp(join(tmpdir(), "agentwechat-scenes-"));
+      try {
+        await use({
+          templates: templateStore(join(root, "worlds")),
+          async start() {
+            const stack = await startStack({ dataDir: join(root, "hub") });
+            ui.attach(stack);
+            return stack;
+          },
+          async stop(stack) {
+            ui.attach(null);
+            await stack.stop();
+          },
+        });
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+    { scope: "worker" },
+  ],
+  stack: async ({ hubs }, use) => {
+    const stack = await hubs.start();
     try {
       await use(stack);
     } finally {
-      ui.attach(null);
-      await stack.stop();
+      await hubs.stop(stack);
     }
   },
   context: async ({ context }, use) => {
@@ -113,11 +142,11 @@ for (const scene of scenes) {
   for (const viewport of scene.viewports) {
     test.describe(scene.name, () => {
       test.use({ viewport: viewports[viewport], hasTouch: viewport === "compact" });
-      test(`${scene.name}@${viewport}`, async ({ page, ui, stack }, testInfo) => {
+      test(`${scene.name}@${viewport}`, async ({ page, ui, stack, hubs }, testInfo) => {
         const errors = [];
         page.on("pageerror", (error) => errors.push(error.message));
         const requests = trackRequests(page);
-        const sim = seeder(stack);
+        const sim = seeder(stack, { templates: hubs.templates });
         const world = await scene.setup(sim);
         await scene.prepare?.({ page, world });
         const route = { name: scene.route, server: stack.hub.serverId, ...scene.target(world) };
@@ -131,7 +160,13 @@ for (const scene of scenes) {
           await page.goto(`${ui.origin}/${formatRoute(route)}`);
         }
         await scene.ready({ page, expect, world });
-        await scene.actions?.({ page, expect, world });
+        if (scene.actions) {
+          // Act on a settled page. A click or hover scrolls its target into view only when it
+          // is not already visible, so acting while photos load or the chat is still scrolling
+          // leaves the chat behind a dialog at a different position from run to run.
+          await settle(page, requests, sim.avatarInitials);
+          await scene.actions({ page, expect, world });
+        }
         await settle(page, requests, sim.avatarInitials);
         const capture = async (name) => {
           await markBlobGifs(page);
