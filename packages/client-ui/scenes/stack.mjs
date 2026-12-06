@@ -57,16 +57,14 @@ async function post(url, token, body, timeout = 5000) {
   });
 }
 
+/** Waits up to `timeout` ms for a child to exit by itself; resolves to whether it did. */
 async function exited(child, timeout) {
-  if (child.exitCode !== null || child.signalCode !== null) return;
-  await new Promise((done) => {
-    const timer = setTimeout(() => {
-      child.kill();
-      done();
-    }, timeout);
+  if (child.exitCode !== null || child.signalCode !== null) return true;
+  return new Promise((done) => {
+    const timer = setTimeout(() => done(false), timeout);
     child.once("exit", () => {
       clearTimeout(timer);
-      done();
+      done(true);
     });
   });
 }
@@ -107,8 +105,12 @@ async function kill({ children }) {
   );
 }
 
-/** Asks the hub, then the simulator, to stop, and waits for both processes, so that their data is complete. */
-async function shutDown({ children, upstream, hub, controlToken }) {
+/**
+ * Asks the hub, then the simulator, to stop, and waits for both processes, so that their
+ * data is complete. Throws, after killing them, when one doesn't stop in time.
+ */
+async function shutDown(running) {
+  const { children, upstream, hub, controlToken } = running;
   if (hub) {
     try {
       const status = await (
@@ -123,7 +125,10 @@ async function shutDown({ children, upstream, hub, controlToken }) {
     }
   }
   if (upstream && controlToken) await post(`${upstream}/shutdown`, controlToken, {}, 3000).catch(() => {});
-  for (const child of children) await exited(child, 5000);
+  const stopped = await Promise.all(children.map((child) => exited(child, 10_000)));
+  if (stopped.every(Boolean)) return;
+  await kill(running);
+  throw new Error("The scene's hub or simulator did not stop within 10 s, so its data may be incomplete");
 }
 
 /**

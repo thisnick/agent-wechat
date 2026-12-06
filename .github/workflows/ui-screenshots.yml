@@ -139,11 +139,14 @@ jobs:
           fetch-depth: 2
       - name: Name the builds by their inputs
         id: inputs
-        # wx-dev is built from the Rust workspace and the pinned toolchain alone, so their
-        # Git tree and blob IDs name a build exactly. A pull request that changes no Rust
-        # reuses main's build, and its base the head's.
+        # wx-dev is built from the Rust workspace and the pinned toolchain, with the
+        # settings in this file, so their Git tree and blob IDs and this file's hash name
+        # a build exactly. A pull request that changes none of them reuses main's build,
+        # and its base the head's.
+        env:
+          SETTINGS: ${{ hashFiles('.github/workflows/ui-screenshots.yml') }}
         run: |
-          inputs() { echo "$(git rev-parse "$1:packages/native-client-rust")-$(git rev-parse "$1:rust-toolchain.toml")"; }
+          inputs() { echo "$(git rev-parse "$1:packages/native-client-rust")-$(git rev-parse "$1:rust-toolchain.toml")-${SETTINGS:0:16}"; }
           head=$(inputs HEAD)
           echo "head=$head" >> "$GITHUB_OUTPUT"
           if [ "$CAPTURE_BASE" = true ]; then
@@ -286,8 +289,9 @@ jobs:
       - name: Capture the scenes
         run: |
           pnpm --filter @agent-wechat/client-ui scenes --shard=${{ matrix.shard }}/4
+          # A quarter made only of scenes that take no screenshot (coveredBy) leaves none.
           mkdir -p "$RUNNER_TEMP/shots/head"
-          cp packages/client-ui/.scenes/screenshots/*.png "$RUNNER_TEMP/shots/head/"
+          if [ -d packages/client-ui/.scenes/screenshots ]; then cp -r packages/client-ui/.scenes/screenshots/. "$RUNNER_TEMP/shots/head/"; fi
         env:
           WX_DEV_BINARY: ${{ runner.temp }}/simulator/head/wx-dev
       - name: Keep the Playwright report
@@ -312,14 +316,14 @@ jobs:
           pnpm --filter "@agent-wechat/client-ui..." build
           env -u CI pnpm --filter @agent-wechat/client-ui scenes --retries=1 --shard=${{ matrix.shard }}/4
           mkdir -p "$RUNNER_TEMP/shots/base"
-          cp packages/client-ui/.scenes/screenshots/*.png "$RUNNER_TEMP/shots/base/"
+          if [ -d packages/client-ui/.scenes/screenshots ]; then cp -r packages/client-ui/.scenes/screenshots/. "$RUNNER_TEMP/shots/base/"; fi
         env:
           WX_DEV_BINARY: ${{ runner.temp }}/simulator/base/wx-dev
       - uses: actions/upload-artifact@v7
         with:
           name: ui-shots-${{ matrix.shard }}
           path: ${{ runner.temp }}/shots
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 1
 
   compare:

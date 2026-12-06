@@ -56,7 +56,10 @@ export function seeder(stack, { templates } = {}) {
     get client() {
       return client;
     },
-    server: stack.hub.serverId,
+    /** The hub's server ID, which a restored world brings with it. */
+    get server() {
+      return stack.hub.serverId;
+    },
     account: ACCOUNT.id,
     /**
      * Builds a world with `seed` the first time a worker asks for `name`, then saves the
