@@ -42,11 +42,36 @@ function rawUpgrade(port, path, extraHeaders = {}) {
 
 test("two private preview hubs keep credentials separate and remain selectable when one is offline", { timeout: 25000 }, async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "preview-hubs-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
   const requests = [];
   const upgrades = [];
   const servers = [];
   const targets = [];
+  let child;
+  // One cleanup hook: a t.after hook that throws skips the hooks after it, so
+  // separate hooks could leave the preview or the hubs running and hang the
+  // test file. Stop the preview first: it holds connections to the hubs and
+  // keeps writing to the state folder. Then close the hubs, then remove the
+  // folder, retrying because Vite's esbuild helper can finish a cache write
+  // just after the preview exits.
+  t.after(async () => {
+    if (child && child.exitCode === null && child.signalCode === null) {
+      const exited = new Promise((resolve) => child.once("exit", resolve));
+      child.kill("SIGTERM");
+      // A failed assertion may leave a proxy connection open. Teardown must still
+      // finish so the test runner can report the original failure instead of hanging.
+      const forceStop = setTimeout(() => child.kill("SIGKILL"), 2000);
+      try {
+        await exited;
+      } finally {
+        clearTimeout(forceStop);
+      }
+    }
+    for (const server of servers) {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
+    await rm(directory, { recursive: true, force: true, maxRetries: 5 });
+  });
   for (const id of ["one", "two"]) {
     const token = `synthetic-${id}-key`;
     const tokenFile = join(directory, `${id}.key`);
@@ -84,13 +109,6 @@ test("two private preview hubs keep credentials separate and remain selectable w
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
     servers.push(server);
     targets.push({ id, name: `Hub ${id}`, server: `http://127.0.0.1:${server.address().port}`, endpoint: `https://${id}.example`, tokenFile });
-    t.after(
-      () =>
-        new Promise((resolve) => {
-          server.closeAllConnections();
-          server.close(resolve);
-        }),
-    );
   }
   const config = join(directory, "connections.json");
   await writeFile(config, JSON.stringify(targets), { mode: 0o600 });
@@ -98,26 +116,9 @@ test("two private preview hubs keep credentials separate and remain selectable w
   await new Promise((resolve) => reservation.listen(0, "127.0.0.1", resolve));
   const port = reservation.address().port;
   await new Promise((resolve) => reservation.close(resolve));
-  const child = spawn(
-    process.execPath,
-    [fileURLToPath(new URL("../scripts/connect.mjs", import.meta.url)), "--connections-file", config, "--state-dir", directory],
-    {
-      env: { PATH: process.env.PATH, HOME: directory, CLIENT_UI_PORT: String(port), CLIENT_UI_ORIGIN: "" },
-      stdio: ["ignore", "pipe", "pipe"],
-    },
-  );
-  t.after(async () => {
-    if (child.exitCode !== null || child.signalCode !== null) return;
-    const exited = new Promise((resolve) => child.once("exit", resolve));
-    child.kill("SIGTERM");
-    // A failed assertion may leave a proxy connection open. Teardown must still
-    // finish so the test runner can report the original failure instead of hanging.
-    const forceStop = setTimeout(() => child.kill("SIGKILL"), 2000);
-    try {
-      await exited;
-    } finally {
-      clearTimeout(forceStop);
-    }
+  child = spawn(process.execPath, [fileURLToPath(new URL("../scripts/connect.mjs", import.meta.url)), "--connections-file", config, "--state-dir", directory], {
+    env: { PATH: process.env.PATH, HOME: directory, CLIENT_UI_PORT: String(port), CLIENT_UI_ORIGIN: "" },
+    stdio: ["ignore", "pipe", "pipe"],
   });
   let output = "",
     diagnostics = "";
