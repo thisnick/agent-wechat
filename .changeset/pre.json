@@ -11,6 +11,7 @@
     "@agent-wechat/shared": "3.2.0"
   },
   "changesets": [
+    "app-message-small-fixes",
     "call-ending-not-uncertain",
     "call-ring-timeout-crates",
     "call-ring-timeouts",
@@ -20,17 +21,27 @@
     "chat-history-viewer",
     "dm-avatar-contact-card",
     "error-statuses",
+    "fewer-empty-writes",
     "fewer-idle-store-reads",
     "fewer-receive-writes",
     "fix-combine-record-xml-cdata",
+    "group-note-channels-card-read",
+    "group-note-channels-card-ui",
+    "group-note-send-crates",
+    "group-note-send-ui",
+    "group-note-send",
     "held-batch-reasons",
     "image-upload-releases-account",
     "large-file-first-range-readback",
     "live-media-error",
+    "media-jobs-account-operations",
     "multi-select-message-download",
+    "pats-crates",
+    "pats",
     "remove-legacy-protocol-api",
     "remove-unused-route-aliases",
     "sticker-id-validation",
-    "sticker-signed-out-read-state-not-found"
+    "sticker-signed-out-read-state-not-found",
+    "upload-notice-reconcile"
   ]
 }
