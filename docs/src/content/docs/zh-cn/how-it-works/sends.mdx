@@ -1,7 +1,7 @@
 ---
 title: 消息发送与故障恢复
 description: 发送流程如何杜绝消息重复、needs_review 状态的含义，以及服务重启后哪些内容会保留。
-sourceHash: "82e995979f18"
+sourceHash: "be468a7730a7"
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -30,7 +30,7 @@ flowchart LR
 
 ```bash
 wx messages sends lookup --idempotency-key order-1234-confirmation
-wx jobs get JOB_ID
+wx media-jobs get JOB_ID
 ```
 
 通过 HTTP，可以使用 `GET /sends/by-idempotency-key?key=...` 或 `GET /sends/{id}`。使用相同的幂等键和相同的内容再次发送，会返回原来的发送记录。使用相同的幂等键但内容不同，则会被拒绝。
@@ -44,7 +44,7 @@ wx jobs get JOB_ID
 | 你的操作 | 结果 |
 | --- | --- |
 | 用旧的幂等键再次发送 | `409 idempotency_key_expired`。不会发出任何消息。请换用新的幂等键。 |
-| 通过 ID 查询已删除的发送（`GET /sends/{id}`、`wx jobs get` 或 `wx operations get`） | `410 operation_expired`。记录已经删除。 |
+| 通过 ID 查询已删除的发送（`GET /sends/{id}`、`wx media-jobs get` 或 `wx account-operations get`） | `410 operation_expired`。记录已经删除。 |
 
 `needs_review` 状态的发送会完整保留 7 天，或直到之后累积了 100 条更新的未决发送为止。之后它的状态仍为 `needs_review`，错误码变为 `review_expired`，但你仍可以通过幂等键查询到它。退出登录时仍在排队的发送从未发出：文字发送保持 `needs_review`，媒体发送变为 `cancelled`，两者的错误码都是 `logout_before_submission`，而不是 `review_expired`。使用新的幂等键重新发送前，请先查看聊天记录。
 

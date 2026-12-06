@@ -1,7 +1,7 @@
 ---
 title: 发送消息
 description: 发送文本、引用回复、@ 提醒和链接卡片，并撤回你发出的消息。
-sourceHash: "4f8c166397cb"
+sourceHash: "2f34d92fb33a"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -186,7 +186,7 @@ wx messages forward TARGET_CHAT_ID MSG_1 MSG_2 --from SOURCE_CHAT_ID \
   --mode combine --title "Lunch plans"
 ```
 
-命令最多等待 30 秒直至完成（使用 `--detach` 可立即返回，然后用 `wx operations get OPERATION_ID` 查看结果）。
+命令最多等待 30 秒直至完成（使用 `--detach` 可立即返回，然后用 `wx account-operations get OPERATION_ID` 查看结果）。
 
 </TabItem>
 <TabItem label="HTTP API">
@@ -200,7 +200,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
   "$WX/accounts/$ACCOUNT/forwards"
 ```
 
-令牌需要 `read` 和 `send` 权限范围（逐条转发媒体附件或表情时还需要 `media` 权限范围）。请求返回 `202` 以及一个操作（`kind: "message_forward"`），可使用 `GET /operations/{id}` 轮询，或使用 `DELETE /operations/{id}` 停止尚未开始的项目。如果响应丢失，请使用 `GET /forwards/by-idempotency-key?key=` 查询。
+令牌需要 `read` 和 `send` 权限范围（逐条转发媒体附件或表情时还需要 `media` 权限范围）。请求返回 `202` 以及一个操作（`kind: "message_forward"`），可使用 `GET /account-operations/{id}` 轮询，或使用 `DELETE /account-operations/{id}` 停止尚未开始的项目。如果响应丢失，请使用 `GET /forwards/by-idempotency-key?key=` 查询。
 
 </TabItem>
 </Tabs>

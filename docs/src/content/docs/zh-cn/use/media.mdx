@@ -1,7 +1,7 @@
 ---
 title: 发送与下载附件
 description: 发送文件、图片、视频和语音消息，查看各类限制，并下载你收到的内容。
-sourceHash: "a18f8596a352"
+sourceHash: "d654c675e1b6"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -87,7 +87,7 @@ TypeScript SDK 的 `client.upload` 和 `client.sendMedia` 会执行相同的两�
 `--wait` 以秒为单位，默认为 30，附件任务最多可等待 3,600 秒。使用 `--detach` 可立即返回。如果等待先结束，请查看任务：
 
 ```bash
-wx jobs get JOB_ID
+wx media-jobs get JOB_ID
 ```
 
 Daemon 校验已上传字节时，输出会显示 `Phase: readback` 和 `State: running`。请保存任务 ID 和幂等键。使用相同的键重试，文件永远不会被发送两次。
@@ -98,7 +98,7 @@ Daemon 校验已上传字节时，输出会显示 `Phase: readback` 和 `State: 
 轮询任务直到完成：
 
 ```bash
-curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/jobs/JOB_ID"
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/media-jobs/JOB_ID"
 ```
 
 大文件最多可能需要一小时。
@@ -197,7 +197,7 @@ wx messages download MSG_ID_1 MSG_ID_2 --output ./chat-export.zip --wait 3600
 - **上传清理。** 使用某个上传源文件的所有发送完成一天后，Daemon 会将其删除。若要提前删除，请调用 `DELETE /v1/accounts/{account}/uploads/{id}`。在仍有发送需要该文件时，会返回 `upload_in_use` 错误。
 - **文件类型。** 视频容器中可能包含 Daemon 无法处理的编解码器。若视频发送在预处理阶段失败，请将其导出为 MP4 后重试。
 - **校验范围。** 消息发送前，Daemon 会重新下载已上传的文件，并与你的文件进行比较。对于超过 25 MiB 的文件，它只会通过一次请求获取前 512 KiB，不会回读其余部分。
-- **重试。** 校验失败后，`wx jobs retry JOB_ID --reuse-completed-upload` 会复用已上传的文件。仅当消息从未提交时才使用它。结果不确定的发送需要人工复核；Daemon 绝不会自行重新发送。
-- **待下载和下载失败。** 收到的附件在下载等待或进行中时显示 `pending`；每个账号同时下载两个附件。下载结束但没有获得字节时，会显示 `failed` 或 `cancelled`，并附带 `reason`。要重试失败的图片、语音消息或表情（其报告 `retryable: true`），请使用 `wx messages media` 或 `POST /v1/accounts/{account}/messages/{id}/media-transfers` 再次请求。已取消的下载会保留其任务：运行 `wx jobs retry JOB_ID` 或 `POST /jobs/{id}/retry`。在应用中，选择**重试**。
+- **重试。** 校验失败后，`wx media-jobs retry JOB_ID --reuse-completed-upload` 会复用已上传的文件。仅当消息从未提交时才使用它。结果不确定的发送需要人工复核；Daemon 绝不会自行重新发送。
+- **待下载和下载失败。** 收到的附件在下载等待或进行中时显示 `pending`；每个账号同时下载两个附件。下载结束但没有获得字节时，会显示 `failed` 或 `cancelled`，并附带 `reason`。要重试失败的图片、语音消息或表情（其报告 `retryable: true`），请使用 `wx messages media` 或 `POST /v1/accounts/{account}/messages/{id}/media-transfers` 再次请求。已取消的下载会保留其任务：运行 `wx media-jobs retry JOB_ID` 或 `POST /media-jobs/{id}/retry`。在应用中，选择**重试**。
 - **自动下载。** 账号设置 `--auto-download-max-mb` 决定哪些文件无需你请求即自动下载。请参阅[设置](/use/settings/)。
 </Aside>

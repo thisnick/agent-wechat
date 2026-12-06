@@ -1,7 +1,7 @@
 ---
 title: HTTP API
 description: 发出第一个请求，然后了解 Daemon 的 /v1 API 如何组织、如何接收事件，以及如何安全地发送消息。
-sourceHash: "5f779b35a255"
+sourceHash: "6a6cf0a08abf"
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -100,7 +100,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
   "$WX/accounts/$ACCOUNT/sends"
 ```
 
-响应为 `202` 及一条发送记录。轮询 `GET /sends/{id}`，或使用 `GET /sends/by-idempotency-key?key=...` 按键查找。媒体发送属于任务：先使用 `POST /uploads` 暂存字节，再发送源 ID，并轮询 `GET /jobs/{id}`。其他耗时工作（例如登录）会返回一个操作，可在 `GET /operations/{id}` 轮询。关闭你的请求并不会取消该操作。
+响应为 `202` 及一条发送记录。轮询 `GET /sends/{id}`，或使用 `GET /sends/by-idempotency-key?key=...` 按键查找。媒体发送属于任务：先使用 `POST /uploads` 暂存字节，再发送源 ID，并轮询 `GET /media-jobs/{id}`。其他耗时工作（例如登录）会返回一个账号操作，可在 `GET /account-operations/{id}` 轮询。关闭你的请求并不会取消该操作。这两个路由以前称为 `/jobs/{id}` 和 `/operations/{id}`，旧路径仍然可用。
 
 状态为 `needs_review` 的发送，结果未知：微信可能已经接受了它。请检查聊天；不要使用新的键重新发送。[发送与恢复](/how-it-works/sends/)说明了各个状态。
 
