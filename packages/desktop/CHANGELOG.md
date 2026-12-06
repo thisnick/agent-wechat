@@ -1,5 +1,11 @@
 # @agent-wechat/desktop
 
+## 4.0.0-beta.2
+
+### Patch Changes
+
+- [#1012](https://github.com/thisnick/agent-wechat/pull/1012) [`cdb9389`](https://github.com/thisnick/agent-wechat/commit/cdb938983ebb40269b870f20c27032ad5c044e71) Thanks [@thisnick](https://github.com/thisnick)! - Publish the applications that 4.0.0-beta.1 didn't ship. A desktop release check failed on Linux ARM64, so only the Rust libraries were published at 4.0.0-beta.1. This release includes all of 4.0.0-beta.1's changes; see that version's changelog entries.
+
 ## 4.0.0-beta.1
 
 ### Minor Changes

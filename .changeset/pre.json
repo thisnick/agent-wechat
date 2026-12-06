@@ -40,6 +40,7 @@
     "pats",
     "remove-legacy-protocol-api",
     "remove-unused-route-aliases",
+    "republish-beta-1-apps",
     "sticker-id-validation",
     "sticker-signed-out-read-state-not-found",
     "upload-notice-reconcile"

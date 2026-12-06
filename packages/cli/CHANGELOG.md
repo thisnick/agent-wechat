@@ -1,5 +1,7 @@
 # @agent-wechat/cli
 
+## 4.0.0-beta.2
+
 ## 4.0.0-beta.1
 
 ### Minor Changes
