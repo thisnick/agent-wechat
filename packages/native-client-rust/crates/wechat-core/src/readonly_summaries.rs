@@ -1,5 +1,6 @@
 //! Read-only parsers for VoIP call records (type `50`) and extended AppMsg
-//! subtypes (`24`, `33`, `36`, `63`, `2000`, `2001`).
+//! subtypes (`24`, `33`, `36`, `63`, `2000`, `2001`). Channels cards (`49/50`) and Group
+//! Notes (`49/53`) are dispatched here and parsed in `contact_cards` and `group_notes`.
 //!
 //! Only display-safe fields are extracted. Private transport IDs, room keys,
 //! payment identifiers, signs, URLs, and unverified upgrade copy are excluded.
@@ -529,6 +530,8 @@ fn parse_red_packet_or_split_bill_summary(
 
 pub(crate) fn is_supported_quoted_subtype(subtype: i32) -> bool {
     matches!(subtype, 24 | 33 | 36 | 63 | 2000 | 2001)
+        || subtype == crate::contact_cards::CHANNELS_CARD_SUBTYPE
+        || subtype == crate::group_notes::SUBTYPE
 }
 
 pub(crate) fn parse_extended_app_message(
@@ -542,6 +545,10 @@ pub(crate) fn parse_extended_app_message(
     match subtype {
         24 => parse_note_summary(app, title),
         33 | 36 => parse_mini_program_summary(app, subtype, title),
+        crate::contact_cards::CHANNELS_CARD_SUBTYPE => {
+            crate::contact_cards::parse_channels_card(app).map(|card| card.summary)
+        }
+        crate::group_notes::SUBTYPE => crate::group_notes::parse(app, title),
         63 => parse_channels_live_summary(app),
         2000 => parse_transfer_summary(app, is_group),
         2001 => parse_red_packet_or_split_bill_summary(app, title, own, outgoing),

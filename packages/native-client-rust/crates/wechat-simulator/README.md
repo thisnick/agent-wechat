@@ -161,9 +161,11 @@ read-state synchronization for these controls is not implemented here.
   implement WeChat wire encryption or establish protocol compatibility.
 - Supported operations are synthetic QR/saved-session login, heartbeat, sync,
   text/media sends, group creation/settings/member changes and rosters, push hints, read notifications, contact/avatar refresh and
-  logout. Incoming fixture kinds are image, file, video, voice, animated sticker and
+  logout. Incoming fixture kinds are image, file, video, voice, animated sticker,
   `chat_history`, a Combine and Forward message whose image, file and video items
-  (and a nested history) carry CDN references the simulator serves.
+  (and a nested history) carry CDN references the simulator serves, `group_note` and
+  `group_note_joined`, two copies of one Group Note, and `channels_card`, a Channels
+  contact card whose avatar the simulator does not serve.
   Outgoing kinds are image, file, video and voice. Sources, preparation, jobs,
   readback and history still use the production hub pipeline. Media objects and
   send acceptance are account-scoped in the separate simulator database.

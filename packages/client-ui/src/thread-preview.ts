@@ -37,7 +37,7 @@ export function messageSummary(message: NativeMessage, senderName: string | null
       ? recallText(message)
       : kind === "system"
         ? message.body || t("threadPreview.systemMessage")
-        : kind === "summary" && message.summary
+        : (kind === "summary" || kind === "group_note") && message.summary
           ? formatSummaryPreview(message.summary, message.direction)
           : kind === "forwarded"
             ? message.body?.trim() || t("threadPreview.forwardedMessages")

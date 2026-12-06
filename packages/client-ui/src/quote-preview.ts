@@ -79,7 +79,7 @@ export function embeddedQuotePreview(parent: NativeMessage, original?: NativeMes
 export function quotedText(message: NativeMessage): string {
   const kind = messagePresentation(message);
   if (kind === "recalled") return t("quotePreview.messageRecalled");
-  if (kind === "summary" && message.summary) return formatSummaryQuote(message.summary, message.direction);
+  if ((kind === "summary" || kind === "group_note") && message.summary) return formatSummaryQuote(message.summary, message.direction);
   if (kind === "forwarded")
     return (
       message.body

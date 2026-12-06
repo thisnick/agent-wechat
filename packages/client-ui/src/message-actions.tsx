@@ -21,7 +21,7 @@ export function MessageActions({ message, connection }: { message: NativeMessage
   const composer = useReply();
   const forward = useForward();
   const presentation = messagePresentation(message);
-  const copyable = ["text", "reply", "forwarded", "link", "summary"].includes(presentation) && !!message.body;
+  const copyable = ["text", "reply", "forwarded", "link", "summary", "group_note"].includes(presentation) && !!message.body;
   const photo = [3, 43].includes(message.type) && !message.recall && gallery;
   const sticker = message.type === 47 && !message.recall && connection.session.snapshot().capabilities.stickers === true;
   const forwardable = !!forward?.enabled && canForwardMessage(message);

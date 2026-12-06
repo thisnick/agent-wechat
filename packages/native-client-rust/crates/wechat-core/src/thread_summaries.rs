@@ -117,6 +117,9 @@ fn message_summary(message: &Value, sender_name: Option<&str>) -> Value {
             (1, _) | (49, Some(1 | 17 | 57 | 74 | 87)) => {
                 message["body"].as_str().unwrap_or("Message")
             }
+            (49, Some(app)) if app == i64::from(crate::group_notes::SUBTYPE) => {
+                message["body"].as_str().unwrap_or("Message")
+            }
             (3, _) => "Photo",
             (34, _) => "Voice message",
             (42 | 66 | 67, _) => "Shared contact",

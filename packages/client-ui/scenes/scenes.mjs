@@ -18,6 +18,7 @@
 // exists to check behavior, such as a retry or a sync, never for one whose point is how
 // a state looks.
 import { ACCOUNT, SPARE } from "./accounts.mjs";
+import { appMessageScenes } from "./app-message-scenes.mjs";
 import { CRASHED_HUB_SETTINGS, LEFTOVER_HUB_SETTINGS, OFFICIAL_CONFLICT_HUB_SETTINGS, STOPPED_HUB_SETTINGS, desktopBridge } from "./desktop.mjs";
 import { readFile } from "node:fs/promises";
 import { callScenes, encodeWxcmJpeg, prepareCallScene } from "./call-scenes.mjs";
@@ -1315,4 +1316,5 @@ export const scenes = [
   ...downloadScenes,
   ...fileUploadScenes,
   ...chatHistoryScenes,
+  ...appMessageScenes,
 ];

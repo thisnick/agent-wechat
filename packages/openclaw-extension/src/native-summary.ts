@@ -38,6 +38,7 @@ const KNOWN_SUMMARY_KINDS = new Set<string>([
   "location_sharing",
   "file_upload",
   "group_announcement",
+  "group_note",
 ]);
 
 export function isKnownNativeSummary(summary: MessageSummary | null | undefined): summary is MessageSummary {
@@ -83,6 +84,8 @@ export function summaryQuoteLabel(summary: MessageSummary): string {
       return "file upload notice";
     case "group_announcement":
       return "group announcement";
+    case "group_note":
+      return "Group Note";
     default:
       return "message";
   }
@@ -100,7 +103,9 @@ export function formatNativeSummary(summary: MessageSummary, fallback?: string |
               ? "Customer Support"
               : summary.cardKind === "photo_account"
                 ? "Photo Account"
-                : "Personal";
+                : summary.cardKind === "channels"
+                  ? "Channels"
+                  : "Personal";
       const nickname = summary.nickname?.trim();
       const rawUsername = summary.username?.trim();
       const username = rawUsername && !rawUsername.endsWith("@stranger") ? rawUsername : undefined;
@@ -159,6 +164,13 @@ export function formatNativeSummary(summary: MessageSummary, fallback?: string |
       return summary.filename?.trim() ? `[File uploading] ${summary.filename.trim()}` : "[File uploading]";
     case "group_announcement":
       return `[Group announcement]\n${summary.text}`;
+    case "group_note": {
+      // The body is the note's whole text: title, example line, numbered entries and extra text.
+      const head = [summary.title?.trim(), summary.format?.trim()].filter(Boolean).join("\n");
+      const entries = summary.entries.map((entry, index) => `${index + 1}. ${entry.text}`).join("\n");
+      const text = fallback?.trim() || [head, entries, summary.extra?.trim()].filter(Boolean).join("\n\n");
+      return `[Group Note]\n${text}`;
+    }
     default:
       return fallback?.trim() || "[Message]";
   }

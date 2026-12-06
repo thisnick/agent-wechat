@@ -131,9 +131,15 @@ pub(crate) fn app_message_with_context(
     if subtype <= 0 {
         return None;
     }
+    // A Group Note's title holds its whole list, so it may be much longer than other titles.
+    let title_limit = if subtype == crate::group_notes::SUBTYPE {
+        crate::group_notes::MAX_TITLE_BYTES
+    } else {
+        16384
+    };
     let title = child(app, "title")
         .and_then(leaf)
-        .filter(|s| s.len() <= 16384 && !s.contains('\0'));
+        .filter(|s| s.len() <= title_limit && !s.contains('\0'));
     let summary = crate::message_summary::parse_app_notice_summary(app, subtype, title.as_deref())
         .or_else(|| {
             crate::message_summary::parse_extended_app_summary(
@@ -146,7 +152,8 @@ pub(crate) fn app_message_with_context(
             )
         });
     let text = match subtype {
-        1 | 57 => title.clone(),
+        // A Group Note's text is its title, whether or not its note data parses.
+        1 | 57 | crate::group_notes::SUBTYPE => title.clone(),
         19 => forwarded_summary(app),
         _ => summary.as_ref().map(|item| item.fallback_body()),
     };
@@ -291,7 +298,14 @@ pub(crate) fn embedded_quote(app: &AppMessage, own: Option<&str>) -> Option<Valu
         .as_ref()
         .and_then(|card| (card.subtype != 17).then(|| card.summary.clone()).flatten());
     let embedded_summary = non_app_summary.or(app_summary);
-    let text = if let Some(summary) = &embedded_summary {
+    // A quoted Group Note shows its stored text, as the original message does.
+    let note_text = card
+        .as_ref()
+        .filter(|card| card.subtype == crate::group_notes::SUBTYPE)
+        .and_then(|card| card.text.clone());
+    let text = if let Some(text) = note_text {
+        Some(text)
+    } else if let Some(summary) = &embedded_summary {
         Some(summary.fallback_body())
     } else if *kind == 48 {
         embedded_content(app)

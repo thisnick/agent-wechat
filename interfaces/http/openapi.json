@@ -1333,6 +1333,11 @@
             "const": "photo_account",
             "description": "Photo Account contact card.",
             "type": "string"
+          },
+          {
+            "const": "channels",
+            "description": "Channels (视频号) account card (type 49, subtype 50).",
+            "type": "string"
           }
         ]
       },
@@ -1916,6 +1921,33 @@
         },
         "required": [
           "key"
+        ],
+        "type": "object"
+      },
+      "GroupNoteEntry": {
+        "description": "One entry of a Group Note.",
+        "properties": {
+          "createdAt": {
+            "description": "When the entry was added, as an RFC 3339 time. Omitted when absent.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "senderId": {
+            "description": "Account ID of the member who added the entry. Omitted when absent.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "description": "Entry text.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
         ],
         "type": "object"
       },
@@ -3093,7 +3125,7 @@
         "description": "Structured read-only summary for a rich message type.",
         "oneOf": [
           {
-            "description": "Shared contact card (personal, Official Account, WeCom, Customer Support or Photo Account).",
+            "description": "Shared contact card (personal, Official Account, WeCom, Customer Support, Photo Account or Channels).",
             "properties": {
               "alias": {
                 "description": "Public WeChat alias carried on the card. Omitted when absent.",
@@ -3520,6 +3552,60 @@
             "required": [
               "kind",
               "text"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Group Note (接龙) with its entries (type 49, subtype 53).",
+            "properties": {
+              "authorId": {
+                "description": "Account ID of the member who started the note. Omitted when absent.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "entries": {
+                "description": "Entries in order, at most 200. Empty in a chat's `lastMessage`.",
+                "items": {
+                  "$ref": "#/components/schemas/GroupNoteEntry"
+                },
+                "type": "array"
+              },
+              "extra": {
+                "description": "Additional text after the entries. Omitted when absent.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "format": {
+                "description": "Example line for entries, such as `name - note`. Omitted when absent.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "const": "group_note",
+                "type": "string"
+              },
+              "noteId": {
+                "description": "Identity shared by every copy of the same Group Note in this chat.",
+                "type": "string"
+              },
+              "title": {
+                "description": "Title the author gave the note. Omitted when absent.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "noteId",
+              "entries"
             ],
             "type": "object"
           }
@@ -4864,7 +4950,7 @@
                 "type": "null"
               }
             ],
-            "description": "Structured read-only summary for supported rich message types. Currently emitted for basic\ncontact cards (`42`) and passive notices (`49/17`, `49/74`, `49/87`); additional variants\nin `MessageSummary` are reserved for follow-up parsers. Omitted for other messages."
+            "description": "Structured read-only summary for supported rich message types: contact cards (`42`,\n`49/50`), passive notices (`49/17`, `49/74`, `49/87`) and group notes (`49/53`). Omitted\nfor other messages."
           },
           "threadId": {
             "description": "ID of the chat the message is in.",

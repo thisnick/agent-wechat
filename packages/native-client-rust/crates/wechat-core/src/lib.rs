@@ -24,6 +24,7 @@ mod forward_handle;
 pub use forward_handle::ForwardAccount;
 mod forwarded;
 mod group_handle;
+mod group_notes;
 pub use group_handle::GroupAccount;
 mod loop_counts;
 pub use loop_counts::{LoopGuard, LoopKind, LoopSnapshot};
@@ -35,9 +36,10 @@ mod media;
 mod media_handle;
 pub use media_handle::MediaAccount;
 mod message_summary;
+mod message_summary_text;
 pub use message_summary::{
-    CallMedia, CallOutcome, ChannelsLiveStatus, ContactCardKind, MessageSummary, RedPacketScene,
-    RedPacketStatus, SplitBillInvolvement, TransferStatus,
+    CallMedia, CallOutcome, ChannelsLiveStatus, ContactCardKind, GroupNoteEntry, MessageSummary,
+    RedPacketScene, RedPacketStatus, SplitBillInvolvement, TransferStatus,
 };
 mod mention_send;
 pub use mention_send::{TextMentionPosition, TextMentions};

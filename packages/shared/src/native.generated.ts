@@ -1396,7 +1396,7 @@ items: Array<ChatHistoryItem>,
  * 256 KiB of item text, and at most 1 MiB of XML per level and 2 MiB in all.
  */
 truncated: boolean, };
-export type ContactCardKind = "personal" | "official_account" | "wecom" | "customer_support" | "photo_account";
+export type ContactCardKind = "personal" | "official_account" | "wecom" | "customer_support" | "photo_account" | "channels";
 export type CallMedia = "video" | "voice" | "unknown";
 export type CallOutcome = "connected" | "not_connected" | "canceled" | "canceled_by_peer" | "declined" | "declined_by_peer" | "busy" | "busy_peer" | "not_answered" | "not_answered_by_peer" | "answered_elsewhere" | "declined_elsewhere" | "ended" | "unsupported_by_peer" | "unknown";
 export type ChannelsLiveStatus = "live" | "ended" | "unknown";
@@ -1404,6 +1404,19 @@ export type TransferStatus = "pending" | "pending_delayed" | "accepted" | "accep
 export type RedPacketScene = "ordinary" | "enterprise" | "other";
 export type RedPacketStatus = "unopened" | "opened" | "all_opened" | "expired" | "unknown";
 export type SplitBillInvolvement = "creator" | "payer" | "not_involved" | "unknown";
+export type GroupNoteEntry = {
+/**
+ * Account ID of the member who added the entry. Omitted when absent.
+ */
+senderId?: string,
+/**
+ * Entry text.
+ */
+text: string,
+/**
+ * When the entry was added, as an RFC 3339 time. Omitted when absent.
+ */
+createdAt?: string, };
 export type MessageSummary = { "kind": "contact_card",
 /**
  * Category of the shared contact card.
@@ -1572,7 +1585,31 @@ size?: number, } | { "kind": "group_announcement",
 /**
  * Plain-text announcement body.
  */
-text: string, };
+text: string, } | { "kind": "group_note",
+/**
+ * Identity shared by every copy of the same Group Note in this chat.
+ */
+noteId: string,
+/**
+ * Title the author gave the note. Omitted when absent.
+ */
+title?: string,
+/**
+ * Example line for entries, such as `name - note`. Omitted when absent.
+ */
+format?: string,
+/**
+ * Additional text after the entries. Omitted when absent.
+ */
+extra?: string,
+/**
+ * Account ID of the member who started the note. Omitted when absent.
+ */
+authorId?: string,
+/**
+ * Entries in order, at most 200. Empty in a chat's `lastMessage`.
+ */
+entries: Array<GroupNoteEntry>, };
 export type NativeRecallInfo = {
 /**
  * When the daemon first saw the recall, as an RFC 3339 time.
@@ -1633,9 +1670,9 @@ link?: LinkCard,
  */
 location?: LocationCard,
 /**
- * Structured read-only summary for supported rich message types. Currently emitted for basic
- * contact cards (`42`) and passive notices (`49/17`, `49/74`, `49/87`); additional variants
- * in `MessageSummary` are reserved for follow-up parsers. Omitted for other messages.
+ * Structured read-only summary for supported rich message types: contact cards (`42`,
+ * `49/50`), passive notices (`49/17`, `49/74`, `49/87`) and group notes (`49/53`). Omitted
+ * for other messages.
  */
 summary?: MessageSummary,
 /**

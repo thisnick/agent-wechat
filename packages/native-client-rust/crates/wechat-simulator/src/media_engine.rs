@@ -3,6 +3,8 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use wechat_protocol::media::{
     MediaDescriptor, MediaQuality, PreparedUpload, UploadedImage, UploadedMedia, UploadedVideo,
 };
+#[path = "app_message_fixtures.rs"]
+mod app_message_fixtures;
 #[path = "chat_history_fixture.rs"]
 mod chat_history;
 
@@ -238,6 +240,8 @@ pub(super) fn receive(
 ) -> Result<()> {
     validate_destination(db, account, peer)?;
     let envelope = group_envelope(db, account, peer, sender)?;
+    let app_fixture =
+        serde_json::from_value::<app_message_fixtures::Fixture>(Value::String(kind.into())).ok();
     ensure!(
         [
             "image",
@@ -247,15 +251,18 @@ pub(super) fn receive(
             "sticker",
             "chat_history",
             "file_upload_notice",
-            "uploaded_file"
+            "uploaded_file",
         ]
-        .contains(&kind),
+        .contains(&kind)
+            || app_fixture.is_some(),
         "unsupported_simulator_media"
     );
     seed(db, account)?;
     let tx = db.transaction()?;
     let image = image_bytes()?;
-    let (message_type, xml, voice) = if kind == "chat_history" {
+    let (message_type, xml, voice) = if let Some(fixture) = app_fixture {
+        (49, fixture.xml(sender.unwrap_or(peer)), None)
+    } else if kind == "chat_history" {
         (
             49,
             chat_history::message_xml(&tx, account, peer, sender.unwrap_or(peer))?,
