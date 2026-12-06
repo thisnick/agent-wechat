@@ -466,9 +466,13 @@ never fail it.
 `scenes/` holds scripted scenes of the UI for visual review: a signed-out account's
 QR code, the account and chat lists, a direct and a group chat, the photo viewer,
 conversation details, contacts, the new chat dialog, settings and the hub picker.
-Each scene runs against a fresh simulator hub with a fixed account, a simulator
+Each scene runs against its own simulator hub with a fixed account, a simulator
 clock that never advances on its own, a fixed browser clock, locale and time zone,
-frozen animations and no network beyond loopback. Screenshots are named
+frozen animations and no network beyond loopback. The standard world (the usual
+chats, `standardWorld`) is built once per Playwright worker and saved; each scene that
+uses it, the first included, gets a copy on a restarted hub once its account has
+reconnected, so it sees the same state whichever scene ran first. The UI is built once
+per run in development mode and served to every worker. Screenshots are named
 `<scene>@<viewport>`; `desktop` is 1280x800, `narrow` is 390x844 and
 `compact` is a 320x700 touch viewport. Each scene is captured in English at every
 viewport it lists. At desktop size (or its first viewport if it has no desktop one) it
@@ -479,6 +483,7 @@ smaller sizes is reviewed in English.
 ```sh
 pnpm --filter @agent-wechat/client-ui scenes                  # run every scene
 pnpm --filter @agent-wechat/client-ui scenes --grep chat-list
+pnpm --filter @agent-wechat/client-ui scenes --workers=4      # default: 1.5 per CPU, at most 12
 ```
 
 The run prints its duration and leaves the PNGs in `packages/client-ui/.scenes/screenshots/`
@@ -488,9 +493,9 @@ pinned `@playwright/test`: `npx playwright install chromium`. A copy already in
 `~/.cache/ms-playwright` is used when its revision matches. Install `fonts-noto-cjk` and
 `fonts-noto-color-emoji` to render text as CI does.
 
-In CI, `.github/workflows/ui-screenshots.yml` compares a pull request's screenshots
-with those of the `main` commit it is built on, and posts what changed in one PR
-comment: each changed screenshot's changed area, zoomed, as before, after and the
+In CI, `.github/workflows/ui-screenshots.yml` captures the scenes in four jobs at once
+(`--shard`), compares a pull request's screenshots with those of the `main` commit it
+is built on, and posts what changed in one PR comment: each changed screenshot's changed area, zoomed, as before, after and the
 changed pixels, plus a link to GitHub's image diff. The "Visual approval" status passes
 when nothing changed or once the owner adds the `visual-approved` label; a push that
 changes the screenshots removes the label. Each push to `main` stores its screenshots
@@ -501,6 +506,15 @@ scene, add it to `scenes/scenes.mjs`; `scenes/check.mjs` checks its name, route,
 viewports and one-sentence description in the unit tests and before each run. Wait for
 what the screen needs by role and text, never by sleeping, and mask what is random (the
 QR code, the hub address). The tests fail when a route has no scene.
+
+The page settles before a scene's actions and again before the screenshot: warmed
+avatars and photos shown, no hub request in flight, two frames painted. A click or
+hover scrolls its target into view only when it isn't visible yet, so acting on a page
+that is still loading leaves it in a different place from run to run. Something the UI
+waits for without a request in flight, such as a debounced lookup, marks itself
+`aria-busy` until it is done; the screenshot waits for that too. Seed what a screen
+shows before it opens (`warmAvatars`, `warmPhotos`, `autoDownloaded`) instead of racing
+the hub to it.
 
 A scene that checks behavior (a retry, a sync, a second way to open the same card) and
 ends on a screen another scene already captures takes no screenshot: give it
@@ -541,10 +555,10 @@ request is deleted once its video is posted.
 
 3. Look at the `-frames.png` contact sheet, twelve evenly spaced frames stamped with
    their time, to check the video shows what it should without playing it.
-4. Commit the journey. On a pull request, the screenshot job in
+4. Commit the journey. On a pull request, the journeys job in
    `.github/workflows/ui-screenshots.yml` records every journey the PR adds or
-   changes after the scenes, with the simulator it already built, and the UI videos
-   job posts them in one comment: the GIF plays inline and links to the MP4.
+   changes, with the simulator the scenes use, and the UI videos job posts them in
+   one comment: the GIF plays inline and links to the MP4.
 5. Once the comment shows the video, delete the journey file in a new commit. Journeys
    made for one pull request are not kept; the comment keeps the video, and later
    recordings in the same pull request are added to it.

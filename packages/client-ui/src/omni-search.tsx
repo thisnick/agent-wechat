@@ -76,7 +76,9 @@ export function OmniSearch({
     [pages, setPages] = useState<Partial<Record<SearchSource, SearchPage>>>({}),
     [requestLimits, setRequestLimits] = useState({ contacts: 15, otherPeople: 15 }),
     [remoteError, setRemoteError] = useState(""),
-    [loading, setLoading] = useState(false);
+    [loading, setLoading] = useState(false),
+    // From typing until the debounced WeChat lookup answers; its result can still add a row.
+    [lookupPending, setLookupPending] = useState(false);
   const readMore = useRef<(source: SearchSource) => void>(() => {});
   useEffect(() => {
     const abort = new AbortController();
@@ -178,11 +180,13 @@ export function OmniSearch({
   useEffect(() => {
     const abort = new AbortController();
     const search = query.trim();
+    const lookup = !!search && ["all", "otherPeople"].includes(scope);
     setRemote(null);
     setRemoteError("");
     setLoading(false);
+    setLookupPending(lookup);
     const timer = setTimeout(() => {
-      if (!search || !["all", "otherPeople"].includes(scope)) return;
+      if (!lookup) return;
       setLoading(true);
       void connection.session.client
         .searchContacts(account, search, abort.signal)
@@ -196,7 +200,9 @@ export function OmniSearch({
             );
         })
         .finally(() => {
-          if (!abort.signal.aborted) setLoading(false);
+          if (abort.signal.aborted) return;
+          setLoading(false);
+          setLookupPending(false);
         });
     }, 600);
     return () => {
@@ -302,7 +308,7 @@ export function OmniSearch({
           </button>
         ))}
       </div>
-      <Command.List>
+      <Command.List aria-busy={lookupPending || undefined}>
         {(["contacts", "groups", "messages", "otherPeople", "discovery"] as const)
           .filter((kind) => merged.some((hit) => hit.kind === kind) || sectionLoading(kind) || sectionHasMore(kind))
           .map((kind) => (

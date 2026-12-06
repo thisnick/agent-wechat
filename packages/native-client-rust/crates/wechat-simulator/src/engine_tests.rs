@@ -789,3 +789,43 @@ fn seed_groups_appends_versioned_contacts_and_serves_rosters_and_details() {
         assert_eq!(detail.version, 2);
     }
 }
+
+#[test]
+fn new_groups_get_the_same_ids_in_every_run() {
+    let create_two = || {
+        let scratch = wechat_platform::private_tempdir("simulator-group-ids-").unwrap();
+        let engine = Engine::open(&scratch.path().join("remote.sqlite")).unwrap();
+        let session = login(&engine, "personal");
+        let state = authorization("personal", session.generation, device()).unwrap();
+        let mut rooms = vec![];
+        for name in ["First", "Second"] {
+            let action = wechat_protocol::GroupMutation::Create {
+                members: vec!["sim_mei".into(), "sim_daniel".into()],
+                name: Some(name.into()),
+            };
+            let mut last = vec![];
+            for rpc in wechat_protocol::group_mutation_requests(&state, &action, false).unwrap() {
+                let raw = engine
+                    .request(Request::GroupMutation {
+                        session: session.clone(),
+                        request: rpc,
+                    })
+                    .unwrap();
+                last = serde_json::from_value(raw).unwrap();
+            }
+            rooms.push(wechat_protocol::observed_created_group(&last).unwrap());
+        }
+        rooms
+    };
+    let first_run = create_two();
+    assert_eq!(first_run, create_two());
+    assert_ne!(first_run[0], first_run[1]);
+    for room in &first_run {
+        let hex = room
+            .strip_prefix("simroom_")
+            .and_then(|rest| rest.strip_suffix("@chatroom"))
+            .unwrap();
+        assert_eq!(hex.len(), 32);
+        assert!(hex.bytes().all(|b| b.is_ascii_hexdigit()));
+    }
+}

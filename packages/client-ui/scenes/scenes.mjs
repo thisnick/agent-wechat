@@ -522,8 +522,6 @@ export const scenes = [
       await expect(avatar).toBeVisible();
       await expect.poll(() => avatar.evaluate((image) => image.naturalWidth)).toBeGreaterThan(0);
     },
-    // The simulator generates a different image color for each random room ID.
-    mask: (page) => [row(page, "Neighborhood group").locator(".group-avatar img")],
   },
   {
     name: "quoted-sender-names",
@@ -698,8 +696,6 @@ export const scenes = [
       await expect(page.getByText("Group settings")).toBeVisible();
       await expect(page.getByRole("button", { name: "Details for Mei Chen", exact: true })).toBeVisible();
     },
-    // The conversation ID of a group is random.
-    mask: (page) => [page.locator(".peer-id")],
   },
   ...contactCardScenes,
   ...contactScenes,
