@@ -259,7 +259,13 @@ async fn the_received_media_worker_takes_the_account_lock_only_when_media_is_que
     core.received_media_pass("one").await;
     let admitted = core.account_lock_acquisitions_since(&before);
     let described = wechat_store::describe_counts(&admitted);
-    assert_eq!(admitted.values().sum::<u64>(), 1, "{described}");
+    // The transfer it starts runs on its own task and may take the lock too.
+    let by_worker: u64 = admitted
+        .iter()
+        .filter(|(caller, _)| caller.file().ends_with("media_auto.rs"))
+        .map(|(_, count)| count)
+        .sum();
+    assert_eq!(by_worker, 1, "{described}");
     let pending = store.runtime_prefix("one", "received-voice:", 100).unwrap();
     assert!(pending.is_empty());
 }
