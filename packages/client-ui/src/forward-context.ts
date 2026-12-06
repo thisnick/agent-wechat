@@ -8,7 +8,6 @@ export const ForwardContext = createContext<{
   selectedIds: ReadonlySet<string>;
   canSelect: (message: NativeMessage) => boolean;
   forwardOne: (message: NativeMessage) => void;
-  downloadOne: (message: NativeMessage) => void;
   startSelect: (message: NativeMessage) => void;
   toggleSelect: (message: NativeMessage) => void;
 } | null>(null);
