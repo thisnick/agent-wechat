@@ -46,7 +46,7 @@ async function stickerFixtures(page, cold = false) {
     freshness: "profile",
   };
   const imports = new Map();
-  await page.route(/\/jobs\/scene-add(?:-\d+)?$/, (route) => {
+  await page.route(/\/media-jobs\/scene-add(?:-\d+)?$/, (route) => {
     const job = imports.get(new URL(route.request().url()).pathname.split("/").pop());
     const id = job.stickerId;
     saved.items = [{ id, caption: job.caption, original: asset(id) }, ...saved.items.filter((item) => item.id !== id)];
@@ -546,7 +546,7 @@ export const stickerScenes = [
       }
       if (mode === "import-saved") {
         let finish;
-        await page.route(/\/jobs\/scene-add$/, async (route) => {
+        await page.route(/\/media-jobs\/scene-add$/, async (route) => {
           await new Promise((resolve) => {
             finish = resolve;
           });

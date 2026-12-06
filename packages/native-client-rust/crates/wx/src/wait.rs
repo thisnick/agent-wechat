@@ -6,7 +6,7 @@ use std::time::Duration;
 
 /// Polls a daemon resource until it leaves an active state, the wait expires, or Ctrl-C arrives.
 pub async fn wait_resource(r: &Remote, mut value: Value, kind: &str, wait: u64) -> Result<Value> {
-    let max_wait = if matches!(kind, "jobs" | "downloads") {
+    let max_wait = if matches!(kind, "media-jobs" | "downloads") {
         3600
     } else {
         900

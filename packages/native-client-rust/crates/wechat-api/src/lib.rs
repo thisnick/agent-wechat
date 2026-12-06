@@ -34,6 +34,7 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
+use routing::ApiRoute;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -46,7 +47,6 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-use routing::ApiRoute;
 use subtle::ConstantTimeEq;
 use wechat_core::{Core, LoginRequest};
 use wechat_store::{AccessToken, Store};

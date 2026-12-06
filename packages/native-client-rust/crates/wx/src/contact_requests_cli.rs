@@ -718,7 +718,7 @@ mod tests {
         assert_eq!(operation.method, "GET");
         assert_eq!(
             operation.path,
-            "/v1/accounts/test-account/operations/op-privacy"
+            "/v1/accounts/test-account/account-operations/op-privacy"
         );
         let changed = [
             "set",

@@ -900,7 +900,13 @@ async fn the_older_job_path_returns_the_same_job() {
     let (_temp, _core, app) = setup();
     let (_source, job) = prepared_sticker(&app).await;
     let id = job["id"].as_str().unwrap();
-    let current = owner(&app, "GET", &format!("/v1/accounts/one/media-jobs/{id}"), None).await;
+    let current = owner(
+        &app,
+        "GET",
+        &format!("/v1/accounts/one/media-jobs/{id}"),
+        None,
+    )
+    .await;
     let older = owner(&app, "GET", &format!("/v1/accounts/one/jobs/{id}"), None).await;
     assert_eq!(current.status, StatusCode::OK);
     assert_eq!(current.line(), older.line());

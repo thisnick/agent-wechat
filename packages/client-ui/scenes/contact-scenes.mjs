@@ -605,7 +605,7 @@ export const contactScenes = [
           json: { id: "scene-contact-refresh", accountId: ACCOUNT.id, kind: "metadata", state: "running", createdAt: FIXED_TIME, updatedAt: FIXED_TIME },
         });
       });
-      await page.route("**/v1/accounts/*/operations/scene-contact-refresh", (route) => {
+      await page.route("**/v1/accounts/*/account-operations/scene-contact-refresh", (route) => {
         refreshed = true;
         return route.fulfill({
           json: {

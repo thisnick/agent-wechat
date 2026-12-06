@@ -136,8 +136,17 @@ const decimal = (value: string): string => {
   if (typeof value !== "string" || !/^\d+$/.test(value)) throw new Error("Native cursors must be decimal strings");
   return value;
 };
+/** Renamed route segments and the names a hub from before the rename still uses. */
+const OLDER_SEGMENTS: Record<string, string> = { "media-jobs": "jobs", "account-operations": "operations" };
+/** The older path of a request to a renamed route, or null for any other path. */
+function olderPath(path: string): string | null {
+  const match = /^(v1\/accounts\/[^/]+\/)(media-jobs|account-operations)(\/.*)$/.exec(path);
+  return match ? `${match[1]}${OLDER_SEGMENTS[match[2]]}${match[3]}` : null;
+}
 export class NativeWeChatClient {
   private mediaBatchSupported = true;
+  /** False once the hub has answered a renamed route as unknown; later requests use the older paths. */
+  private renamedRoutesSupported = true;
   readonly baseUrl: URL;
   private readonly token: string;
   private readonly fetchImpl: typeof fetch;
@@ -160,12 +169,14 @@ export class NativeWeChatClient {
       throw new Error("Invalid native stream idle timeout");
   }
   private async response(path: string, init: RequestInit = {}, stream = false, timeoutMs = this.timeoutMs): Promise<Response> {
+    const older = olderPath(path);
+    const target = older && !this.renamedRoutesSupported ? older : path;
     const headers = new Headers(init.headers);
     headers.set("Authorization", `Bearer ${this.token}`);
     if (init.body != null && !(init.body instanceof FormData)) headers.set("Content-Type", "application/json");
     const timeout = stream ? undefined : AbortSignal.timeout(timeoutMs);
     const signal = init.signal && timeout ? AbortSignal.any([init.signal, timeout]) : (init.signal ?? timeout);
-    const response = await this.fetchImpl(new URL(path, this.baseUrl), { ...init, headers, redirect: "error", signal });
+    const response = await this.fetchImpl(new URL(target, this.baseUrl), { ...init, headers, redirect: "error", signal });
     if (!response.ok) {
       let code = "request_failed";
       let retryable = response.status >= 500;
@@ -176,6 +187,12 @@ export class NativeWeChatClient {
         if (typeof body.error?.retryable === "boolean") retryable = body.error.retryable;
       } catch {
         /* Do not expose response content or token-bearing URLs. */
+      }
+      // A hub from before the rename has no route there: it answers 404 without an error code,
+      // which the daemon always sends for a missing job or operation.
+      if (older && target !== older && response.status === 404 && code === "request_failed") {
+        this.renamedRoutesSupported = false;
+        return this.response(older, init, stream, timeoutMs);
       }
       throw new NativeApiError(response.status, code, retryable);
     }
@@ -285,7 +302,7 @@ export class NativeWeChatClient {
     });
   }
   operation(accountId: string, operationId: string, signal?: AbortSignal): Promise<NativeOperation> {
-    return this.request(`v1/accounts/${id(accountId)}/operations/${id(operationId)}`, { signal });
+    return this.request(`v1/accounts/${id(accountId)}/account-operations/${id(operationId)}`, { signal });
   }
   /** Submit once with a stable key; inspect the returned operation after uncertainty. */
   async recallMessage(accountId: string, messageId: string, serverId: string, idempotencyKey: string, signal?: AbortSignal): Promise<NativeOperation> {
@@ -311,12 +328,12 @@ export class NativeWeChatClient {
     return operation;
   }
   cancelOperation(accountId: string, operationId: string): Promise<NativeOperation> {
-    return this.request(`v1/accounts/${id(accountId)}/operations/${id(operationId)}`, { method: "DELETE" });
+    return this.request(`v1/accounts/${id(accountId)}/account-operations/${id(operationId)}`, { method: "DELETE" });
   }
   async qr(accountId: string, operationId: string, generation?: number): Promise<Uint8Array> {
     if (generation != null && (!Number.isSafeInteger(generation) || generation < 1)) throw new Error("Invalid QR generation");
     const response = await this.response(
-      `v1/accounts/${id(accountId)}/operations/${id(operationId)}/qr${generation == null ? "" : `?generation=${generation}`}`,
+      `v1/accounts/${id(accountId)}/account-operations/${id(operationId)}/qr${generation == null ? "" : `?generation=${generation}`}`,
     );
     if (!response.headers.get("content-type")?.startsWith("image/png")) throw new Error("Native login QR response is not PNG");
     return this.readBounded(response, 1024 * 1024);
@@ -1057,17 +1074,17 @@ export class NativeWeChatClient {
     return this.request(`v1/accounts/${id(accountId)}/media/${id(assetId)}`);
   }
   job(accountId: string, jobId: string, signal?: AbortSignal): Promise<MediaJob> {
-    return this.request(`v1/accounts/${id(accountId)}/jobs/${id(jobId)}`, { signal });
+    return this.request(`v1/accounts/${id(accountId)}/media-jobs/${id(jobId)}`, { signal });
   }
   cancelJob(accountId: string, jobId: string): Promise<MediaJob> {
-    return this.request(`v1/accounts/${id(accountId)}/jobs/${id(jobId)}/cancel`, { method: "POST", body: "{}" });
+    return this.request(`v1/accounts/${id(accountId)}/media-jobs/${id(jobId)}/cancel`, { method: "POST", body: "{}" });
   }
   retryJob(accountId: string, jobId: string, options: NativeMediaJobRetryRequest = {}): Promise<MediaJob> {
     if (!options || typeof options !== "object" || Array.isArray(options) || Object.keys(options).some((key) => key !== "reuseCompletedUpload"))
       throw new Error("Invalid media retry options");
     const reuse = options.reuseCompletedUpload;
     if (reuse !== undefined && typeof reuse !== "boolean") throw new Error("Invalid media retry options");
-    return this.request(`v1/accounts/${id(accountId)}/jobs/${id(jobId)}/${reuse === true ? "retry-completed-upload" : "retry"}`, {
+    return this.request(`v1/accounts/${id(accountId)}/media-jobs/${id(jobId)}/${reuse === true ? "retry-completed-upload" : "retry"}`, {
       method: "POST",
       body: JSON.stringify(reuse === undefined ? {} : { reuseCompletedUpload: reuse }),
     });

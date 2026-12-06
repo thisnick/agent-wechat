@@ -193,7 +193,7 @@ const upstream = createServer(async (req, res) => {
       res.end(image);
       return;
     }
-    if (url.pathname === "/v1/accounts/a/operations/op_recall") return json(operation("succeeded"));
+    if (url.pathname === "/v1/accounts/a/account-operations/op_recall") return json(operation("succeeded"));
     let raw = "";
     for await (const chunk of req) {
       raw += chunk;

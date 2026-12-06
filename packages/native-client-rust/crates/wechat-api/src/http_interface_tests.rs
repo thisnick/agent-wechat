@@ -686,7 +686,10 @@ fn http_interface_route_table_has_unique_routes_and_complete_docs() {
         );
     }
     for (route, older, id) in older_routes() {
-        assert!(routes.insert((route.method, older)), "{older} is listed twice");
+        assert!(
+            routes.insert((route.method, older)),
+            "{older} is listed twice"
+        );
         assert!(ids.insert(id), "operation id {id} is used twice");
     }
     // Every payload type resolves to a schema, and the documents hold no gaps.

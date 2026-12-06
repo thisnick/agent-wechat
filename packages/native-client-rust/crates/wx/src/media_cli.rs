@@ -71,7 +71,7 @@ pub async fn media(
                 json!({"messageId":message,"quality":quality}),
             )
             .await?;
-        let job = wait_resource(r, job, "jobs", if detach { 0 } else { wait }).await?;
+        let job = wait_resource(r, job, "media-jobs", if detach { 0 } else { wait }).await?;
         if !matches!(
             job["state"].as_str(),
             Some("succeeded" | "available" | "completed")

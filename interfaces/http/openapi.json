@@ -7612,6 +7612,187 @@
         ]
       }
     },
+    "/v1/accounts/{a}/account-operations/{id}": {
+      "delete": {
+        "description": "Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall needs send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.",
+        "operationId": "cancelAccountOperation",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Account operation ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeOperation"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Ask an account operation to stop.",
+        "tags": [
+          "accounts"
+        ],
+        "x-agent-wechat-scope": "depends on the request",
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/NativeOperation"
+          }
+        ]
+      },
+      "get": {
+        "description": "Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall needs send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.",
+        "operationId": "getAccountOperation",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Account operation ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeOperation"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Show the state and result of an account operation: a sign-in or sign-out, sync, metadata refresh, recall, forward, contact or group change, or media writeback repair.",
+        "tags": [
+          "accounts"
+        ],
+        "x-agent-wechat-scope": "depends on the request",
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/NativeOperation"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/account-operations/{id}/qr": {
+      "get": {
+        "operationId": "getAccountOperationQr",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Account operation ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The fields of this object are separate query parameters.",
+            "explode": true,
+            "in": "query",
+            "name": "qrQuery",
+            "schema": {
+              "$ref": "#/components/schemas/QrQuery"
+            },
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/png": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "login"
+            ]
+          }
+        ],
+        "summary": "Get the current QR code of a login operation as a PNG image.",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/v1/accounts/{a}/auth/disconnect": {
       "post": {
         "operationId": "disconnectAuth",
@@ -11215,6 +11396,7 @@
     },
     "/v1/accounts/{a}/jobs/{id}": {
       "get": {
+        "deprecated": true,
         "description": "Scope: Needs media or send, then the job kind decides: send, sticker_saved and sticker_pack jobs need send; other jobs need media.",
         "operationId": "getJob",
         "parameters": [
@@ -11228,7 +11410,7 @@
             }
           },
           {
-            "description": "Job ID.",
+            "description": "Media job ID, starting with `job_`.",
             "in": "path",
             "name": "id",
             "required": true,
@@ -11259,7 +11441,7 @@
             "bearer": []
           }
         ],
-        "summary": "Show the state of a media or send job.",
+        "summary": "Deprecated alias of GET /v1/accounts/{a}/media-jobs/{id}. Show the state of a media job: a send with an attachment, an attachment download or sticker work.",
         "tags": [
           "media"
         ],
@@ -11273,6 +11455,7 @@
     },
     "/v1/accounts/{a}/jobs/{id}/cancel": {
       "post": {
+        "deprecated": true,
         "description": "Scope: Needs media or send, then the job kind decides: send, sticker_saved and sticker_pack jobs need send; other jobs need media.",
         "operationId": "cancelJob",
         "parameters": [
@@ -11286,7 +11469,7 @@
             }
           },
           {
-            "description": "Job ID.",
+            "description": "Media job ID, starting with `job_`.",
             "in": "path",
             "name": "id",
             "required": true,
@@ -11317,7 +11500,7 @@
             "bearer": []
           }
         ],
-        "summary": "Ask a media or send job to stop.",
+        "summary": "Deprecated alias of POST /v1/accounts/{a}/media-jobs/{id}/cancel. Ask a media job to stop.",
         "tags": [
           "media"
         ],
@@ -11331,6 +11514,7 @@
     },
     "/v1/accounts/{a}/jobs/{id}/retry": {
       "post": {
+        "deprecated": true,
         "description": "Scope: Needs media or send, then the job kind decides: send, sticker_saved and sticker_pack jobs need send; other jobs need media.",
         "operationId": "retryJob",
         "parameters": [
@@ -11344,7 +11528,7 @@
             }
           },
           {
-            "description": "Job ID.",
+            "description": "Media job ID, starting with `job_`.",
             "in": "path",
             "name": "id",
             "required": true,
@@ -11385,7 +11569,7 @@
             "bearer": []
           }
         ],
-        "summary": "Retry a failed job from the start. The body is optional and cannot ask to reuse a finished upload.",
+        "summary": "Deprecated alias of POST /v1/accounts/{a}/media-jobs/{id}/retry. Retry a failed media job from the start. The body is optional and cannot ask to reuse a finished upload.",
         "tags": [
           "media"
         ],
@@ -11399,6 +11583,7 @@
     },
     "/v1/accounts/{a}/jobs/{id}/retry-completed-upload": {
       "post": {
+        "deprecated": true,
         "operationId": "retryJobCompletedUpload",
         "parameters": [
           {
@@ -11411,7 +11596,7 @@
             }
           },
           {
-            "description": "Job ID.",
+            "description": "Media job ID, starting with `job_`.",
             "in": "path",
             "name": "id",
             "required": true,
@@ -11454,7 +11639,7 @@
             ]
           }
         ],
-        "summary": "Retry a send job but reuse the upload that already finished. The body must set reuseCompletedUpload to true.",
+        "summary": "Deprecated alias of POST /v1/accounts/{a}/media-jobs/{id}/retry-completed-upload. Retry a media send job but reuse the upload that already finished. The body must set reuseCompletedUpload to true.",
         "tags": [
           "media"
         ],
@@ -11526,6 +11711,263 @@
         "x-agent-wechat-sdk-response": [
           {
             "$ref": "#/components/schemas/NativeOperation"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/media-jobs/{id}": {
+      "get": {
+        "description": "Scope: Needs media or send, then the job kind decides: send, sticker_saved and sticker_pack jobs need send; other jobs need media.",
+        "operationId": "getMediaJob",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Media job ID, starting with `job_`.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {},
+                "x-agent-wechat-untyped": true
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Show the state of a media job: a send with an attachment, an attachment download or sticker work.",
+        "tags": [
+          "media"
+        ],
+        "x-agent-wechat-scope": "depends on the request",
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/MediaJob"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/media-jobs/{id}/cancel": {
+      "post": {
+        "description": "Scope: Needs media or send, then the job kind decides: send, sticker_saved and sticker_pack jobs need send; other jobs need media.",
+        "operationId": "cancelMediaJob",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Media job ID, starting with `job_`.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {},
+                "x-agent-wechat-untyped": true
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Ask a media job to stop.",
+        "tags": [
+          "media"
+        ],
+        "x-agent-wechat-scope": "depends on the request",
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/MediaJob"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/media-jobs/{id}/retry": {
+      "post": {
+        "description": "Scope: Needs media or send, then the job kind decides: send, sticker_saved and sticker_pack jobs need send; other jobs need media.",
+        "operationId": "retryMediaJob",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Media job ID, starting with `job_`.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NativeMediaJobRetryRequest"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {},
+                "x-agent-wechat-untyped": true
+              }
+            },
+            "description": "Accepted. The work continues in the background."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Retry a failed media job from the start. The body is optional and cannot ask to reuse a finished upload.",
+        "tags": [
+          "media"
+        ],
+        "x-agent-wechat-scope": "depends on the request",
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/MediaJob"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/media-jobs/{id}/retry-completed-upload": {
+      "post": {
+        "operationId": "retryMediaJobCompletedUpload",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Media job ID, starting with `job_`.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NativeMediaJobRetryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {},
+                "x-agent-wechat-untyped": true
+              }
+            },
+            "description": "Accepted. The work continues in the background."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "send"
+            ]
+          }
+        ],
+        "summary": "Retry a media send job but reuse the upload that already finished. The body must set reuseCompletedUpload to true.",
+        "tags": [
+          "media"
+        ],
+        "x-agent-wechat-sdk-request": [
+          {
+            "$ref": "#/components/schemas/NativeMediaJobRetryRequest"
+          }
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/MediaJob"
           }
         ]
       }
@@ -12374,6 +12816,7 @@
     },
     "/v1/accounts/{a}/operations/{id}": {
       "delete": {
+        "deprecated": true,
         "description": "Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall needs send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.",
         "operationId": "cancelOperation",
         "parameters": [
@@ -12387,7 +12830,7 @@
             }
           },
           {
-            "description": "Operation ID.",
+            "description": "Account operation ID.",
             "in": "path",
             "name": "id",
             "required": true,
@@ -12419,7 +12862,7 @@
             "bearer": []
           }
         ],
-        "summary": "Ask a background operation to stop.",
+        "summary": "Deprecated alias of DELETE /v1/accounts/{a}/account-operations/{id}. Ask an account operation to stop.",
         "tags": [
           "accounts"
         ],
@@ -12431,6 +12874,7 @@
         ]
       },
       "get": {
+        "deprecated": true,
         "description": "Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall needs send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.",
         "operationId": "getOperation",
         "parameters": [
@@ -12444,7 +12888,7 @@
             }
           },
           {
-            "description": "Operation ID.",
+            "description": "Account operation ID.",
             "in": "path",
             "name": "id",
             "required": true,
@@ -12476,7 +12920,7 @@
             "bearer": []
           }
         ],
-        "summary": "Show the state and result of a background operation.",
+        "summary": "Deprecated alias of GET /v1/accounts/{a}/account-operations/{id}. Show the state and result of an account operation: a sign-in or sign-out, sync, metadata refresh, recall, forward, contact or group change, or media writeback repair.",
         "tags": [
           "accounts"
         ],
@@ -12490,6 +12934,7 @@
     },
     "/v1/accounts/{a}/operations/{id}/qr": {
       "get": {
+        "deprecated": true,
         "operationId": "getOperationQr",
         "parameters": [
           {
@@ -12502,7 +12947,7 @@
             }
           },
           {
-            "description": "Operation ID.",
+            "description": "Account operation ID.",
             "in": "path",
             "name": "id",
             "required": true,
@@ -12547,7 +12992,7 @@
             ]
           }
         ],
-        "summary": "Get the current QR code of a login operation as a PNG image.",
+        "summary": "Deprecated alias of GET /v1/accounts/{a}/account-operations/{id}/qr. Get the current QR code of a login operation as a PNG image.",
         "tags": [
           "auth"
         ]

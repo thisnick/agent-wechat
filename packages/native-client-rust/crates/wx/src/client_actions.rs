@@ -289,7 +289,7 @@ pub async fn mutation(
     let (receipt_path, mut saved) = receipt(config, r, path, kind, &hash, &key, None)?;
     eprintln!("Change receipt: {}", receipt_path.display());
     let op = if let Some(id) = saved["operationId"].as_str() {
-        r.get(&r.path(&format!("operations/{}", encode(id)))?)
+        r.get(&r.path(&format!("account-operations/{}", encode(id)))?)
             .await?
     } else {
         saved["state"] = json!("submitting");
@@ -448,7 +448,7 @@ pub async fn recall(
     )?;
     eprintln!("Recall receipt: {}", path.display());
     let op = if let Some(id) = saved["operationId"].as_str() {
-        r.get(&r.path(&format!("operations/{}", encode(id)))?)
+        r.get(&r.path(&format!("account-operations/{}", encode(id)))?)
             .await?
     } else {
         saved["state"] = json!("submitting");
@@ -526,7 +526,7 @@ pub(crate) async fn forward(
     )?;
     eprintln!("Forward receipt: {}", path.display());
     let op = if let Some(id) = saved["operationId"].as_str() {
-        r.get(&r.path(&format!("operations/{}", encode(id)))?)
+        r.get(&r.path(&format!("account-operations/{}", encode(id)))?)
             .await?
     } else {
         saved["state"] = json!("submitting");
@@ -900,7 +900,7 @@ pub async fn send_with_replay_status(
                     path.display()
                 )
             })?,
-            "jobs",
+            "media-jobs",
         )
     };
     receipt["resourceId"] = result["id"].clone();
@@ -989,7 +989,7 @@ mod tests {
                         }),
                     )
                     .route(
-                        "/v1/accounts/synthetic/operations/{id}",
+                        "/v1/accounts/synthetic/account-operations/{id}",
                         axum::routing::get(|Path(id): Path<String>| async move {
                             Json(json!({"id":id,"accountId":"synthetic","kind":"group_mutation","state":"succeeded"}))
                         }),

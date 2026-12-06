@@ -1341,6 +1341,9 @@ struct Remote {
     target: Option<connection::ClientTarget>,
     is_status_command: bool,
     auto_start: Option<AutoStart>,
+    /// Set once the daemon answers a renamed route as unknown: it predates the
+    /// rename, so later requests use the older paths.
+    older_paths: std::sync::atomic::AtomicBool,
 }
 impl Remote {
     fn parse_base(endpoint: &str) -> Result<reqwest::Url> {
@@ -1383,6 +1386,7 @@ impl Remote {
             target: None,
             is_status_command: false,
             auto_start: None,
+            older_paths: Default::default(),
         }
     }
     fn new(config: crate::config::ClientConfig) -> Result<Self> {
@@ -1402,6 +1406,7 @@ impl Remote {
             target: None,
             is_status_command: false,
             auto_start: None,
+            older_paths: Default::default(),
         })
     }
     async fn connect(
@@ -1483,6 +1488,7 @@ impl Remote {
             target: Some(target),
             is_status_command,
             auto_start,
+            older_paths: Default::default(),
         })
     }
     fn bearer_token(&self) -> String {
@@ -1558,6 +1564,11 @@ impl Remote {
         timeout: Duration,
         revision: Option<&str>,
     ) -> Result<reqwest::Response> {
+        let older = job_commands::older_path(path);
+        let path = match &older {
+            Some(older) if self.older_paths.load(std::sync::atomic::Ordering::Relaxed) => older,
+            _ => path,
+        };
         let mut retried_after_start = false;
         let response = loop {
             let request =
@@ -1630,6 +1641,16 @@ impl Remote {
                 }
             }
             let error: Value = response.json().await.unwrap_or(Value::Null);
+            // A daemon from before the rename has no route there: it answers 404
+            // without the error code it always sends for a missing job or operation.
+            if let Some(older) = older.as_deref().filter(|older| *older != path) {
+                if code == reqwest::StatusCode::NOT_FOUND && error["error"]["code"].is_null() {
+                    self.older_paths
+                        .store(true, std::sync::atomic::Ordering::Relaxed);
+                    let retry = self.response_with_revision(method, older, body, key, timeout, revision);
+                    return Box::pin(retry).await;
+                }
+            }
             let error_code = error["error"]["code"].as_str().unwrap_or("request_failed");
             let exit = if code.as_u16() == 401 || code.as_u16() == 403 {
                 4
@@ -1957,7 +1978,7 @@ async fn wait_operation_checked(
             .context("operation identity missing")?
             .to_string();
         let remaining = deadline.saturating_duration_since(std::time::Instant::now());
-        let next = tokio::select! {_=tokio::signal::ctrl_c()=>{set_exit(130);op["clientInterrupted"]=json!(true);return Ok(op);},next=tokio::time::timeout(remaining,async{tokio::time::sleep(Duration::from_millis(250)).await;r.get(&r.path(&format!("operations/{}",encode(&id)))?).await})=>next};
+        let next = tokio::select! {_=tokio::signal::ctrl_c()=>{set_exit(130);op["clientInterrupted"]=json!(true);return Ok(op);},next=tokio::time::timeout(remaining,async{tokio::time::sleep(Duration::from_millis(250)).await;r.get(&r.path(&format!("account-operations/{}",encode(&id)))?).await})=>next};
         match next {
             Ok(result) => {
                 op = result.with_context(|| {

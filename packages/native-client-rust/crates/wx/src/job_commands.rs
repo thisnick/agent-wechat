@@ -2,14 +2,25 @@
 //! background work another command started, by the ID that command printed.
 //! `wx jobs` and `wx operations` are their older names.
 //!
-//! The requests use the older `jobs` and `operations` paths, which every daemon
-//! version serves, so this CLI keeps working with a daemon that predates the
-//! `media-jobs` and `account-operations` paths.
+//! A daemon from before the rename serves these routes only at their older
+//! `jobs` and `operations` paths; `Remote` falls back to those, see [`older_path`].
 use super::*;
 use crate::outcome::failure_with_next;
 
 /// Every media job ID starts with this, and no operation ID does.
 const MEDIA_JOB_PREFIX: &str = "job_";
+
+/// Renamed route segments and the names a daemon from before the rename uses.
+const RENAMED_SEGMENTS: &[(&str, &str)] = &[("media-jobs", "jobs"), ("account-operations", "operations")];
+
+/// The older path of a request to a renamed route, for a daemon from before
+/// the rename, or `None` for any other path.
+pub(crate) fn older_path(path: &str) -> Option<String> {
+    let (account, rest) = path.strip_prefix("v1/accounts/")?.split_once('/')?;
+    let (segment, tail) = rest.split_once('/')?;
+    let (_, older) = RENAMED_SEGMENTS.iter().find(|(current, _)| *current == segment)?;
+    Some(format!("v1/accounts/{account}/{older}/{tail}"))
+}
 
 #[derive(Subcommand)]
 pub(crate) enum MediaJobsCommand {
@@ -90,11 +101,11 @@ pub(crate) async fn media_job(r: &Remote, action: MediaJobAction) -> Result<Valu
     match action {
         MediaJobAction::Get { id } => {
             expect_media_job(&id, Some("get"))?;
-            r.get(&r.path(&format!("jobs/{}", encode(&id)))?).await
+            r.get(&r.path(&format!("media-jobs/{}", encode(&id)))?).await
         }
         MediaJobAction::Cancel { id } => {
             expect_media_job(&id, Some("cancel"))?;
-            let path = r.path(&format!("jobs/{}/cancel", encode(&id)))?;
+            let path = r.path(&format!("media-jobs/{}/cancel", encode(&id)))?;
             r.post(&path, json!({})).await
         }
         MediaJobAction::Retry {
@@ -111,7 +122,7 @@ pub(crate) async fn media_job(r: &Remote, action: MediaJobAction) -> Result<Valu
             } else {
                 ("retry", json!({}))
             };
-            let path = r.path(&format!("jobs/{}/{action}", encode(&id)))?;
+            let path = r.path(&format!("media-jobs/{}/{action}", encode(&id)))?;
             r.post(&path, body).await
         }
     }
@@ -121,12 +132,12 @@ pub(crate) async fn operation(r: &Remote, action: OperationAction) -> Result<Val
     match action {
         OperationAction::Get { id } => {
             expect_operation(&id, "get")?;
-            r.get(&r.path(&format!("operations/{}", encode(&id)))?)
+            r.get(&r.path(&format!("account-operations/{}", encode(&id)))?)
                 .await
         }
         OperationAction::Cancel { id } => {
             expect_operation(&id, "cancel")?;
-            let path = r.path(&format!("operations/{}", encode(&id)))?;
+            let path = r.path(&format!("account-operations/{}", encode(&id)))?;
             r.request(reqwest::Method::DELETE, &path, None, None).await
         }
     }
@@ -168,6 +179,107 @@ fn expect_operation(id: &str, subcommand: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::{
+        extract::Path,
+        http::{StatusCode, Uri},
+        response::IntoResponse,
+        routing::get,
+        Json, Router,
+    };
+    use std::sync::{Arc, Mutex};
+
+    /// A daemon that serves only the given job and operation paths, and the
+    /// paths it was asked for.
+    async fn daemon(older: bool) -> (Remote, Arc<Mutex<Vec<String>>>) {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let (jobs, operations) = if older {
+            ("jobs", "operations")
+        } else {
+            ("media-jobs", "account-operations")
+        };
+        let seen = asked.clone();
+        let app = Router::new()
+            .route(
+                &format!("/v1/accounts/synthetic/{jobs}/{{id}}"),
+                get(|Path(id): Path<String>| async move {
+                    if id == "job_missing" {
+                        let missing = json!({"error": {"code": "not_found"}});
+                        return (StatusCode::NOT_FOUND, Json(missing)).into_response();
+                    }
+                    Json(json!({"id": id})).into_response()
+                }),
+            )
+            .route(
+                &format!("/v1/accounts/synthetic/{operations}/{{id}}"),
+                get(|Path(id): Path<String>| async move { Json(json!({"id": id})) }),
+            )
+            .layer(axum::middleware::map_request(move |uri: Uri, request: axum::extract::Request| {
+                seen.lock().unwrap().push(uri.path().to_owned());
+                async move { request }
+            }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let remote = Remote::from_parts(
+            reqwest::Client::new(),
+            reqwest::Url::parse(&format!("http://{address}/")).unwrap(),
+            "synthetic-token",
+            Some("synthetic".into()),
+        );
+        (remote, asked)
+    }
+
+    #[test]
+    fn only_the_renamed_routes_have_an_older_path() {
+        assert_eq!(
+            older_path("v1/accounts/a%2Fb/media-jobs/job_1/retry-completed-upload").as_deref(),
+            Some("v1/accounts/a%2Fb/jobs/job_1/retry-completed-upload")
+        );
+        assert_eq!(
+            older_path("v1/accounts/a/account-operations/op/qr").as_deref(),
+            Some("v1/accounts/a/operations/op/qr")
+        );
+        assert_eq!(older_path("v1/accounts/a/sends/id"), None);
+        assert_eq!(older_path("v1/accounts/a/media/job_1"), None);
+        assert_eq!(older_path("v1/accounts/media-jobs"), None);
+    }
+
+    #[tokio::test]
+    async fn a_daemon_from_before_the_rename_is_asked_at_the_older_paths() {
+        let (remote, asked) = daemon(true).await;
+        let job = media_job(&remote, MediaJobAction::Get { id: "job_1".into() }).await;
+        assert_eq!(job.unwrap()["id"], "job_1");
+        let op = operation(&remote, OperationAction::Get { id: "op_1".into() }).await;
+        assert_eq!(op.unwrap()["id"], "op_1");
+        // After the first unknown route, requests go straight to the older paths.
+        assert_eq!(
+            *asked.lock().unwrap(),
+            [
+                "/v1/accounts/synthetic/media-jobs/job_1",
+                "/v1/accounts/synthetic/jobs/job_1",
+                "/v1/accounts/synthetic/operations/op_1",
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_current_daemon_is_asked_at_the_new_paths_only() {
+        let (remote, asked) = daemon(false).await;
+        media_job(&remote, MediaJobAction::Get { id: "job_1".into() }).await.unwrap();
+        operation(&remote, OperationAction::Get { id: "op_1".into() }).await.unwrap();
+        // A missing job carries an error code, so it is not asked for again at the older path.
+        let missing = MediaJobAction::Get { id: "job_missing".into() };
+        let error = media_job(&remote, missing).await.unwrap_err();
+        assert_eq!(outcome::describe(&error).code, "not_found");
+        assert_eq!(
+            *asked.lock().unwrap(),
+            [
+                "/v1/accounts/synthetic/media-jobs/job_1",
+                "/v1/accounts/synthetic/account-operations/op_1",
+                "/v1/accounts/synthetic/media-jobs/job_missing",
+            ]
+        );
+    }
 
     #[test]
     fn a_job_id_and_an_operation_id_are_sent_to_their_own_commands() {
