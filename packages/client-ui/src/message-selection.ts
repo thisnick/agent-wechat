@@ -101,14 +101,6 @@ export function useMessageSelection({
     });
   }
 
-  function downloadOne(message: NativeMessage) {
-    if (message.accountId !== account || !canDownloadMessage(message)) return;
-    setDownloadDialog({
-      sourceThreadId: message.threadId,
-      messages: [message],
-    });
-  }
-
   function openForward(mode: MessageForwardMode) {
     if (!selectedThreadId || selectedMessages.length === 0 || !selectedMessages.every(canForwardMessage)) {
       return;
@@ -143,7 +135,6 @@ export function useMessageSelection({
     startSelect,
     toggleSelect,
     forwardOne,
-    downloadOne,
     openForward,
     openDownload,
     clearSelection: () => setSelection(null),

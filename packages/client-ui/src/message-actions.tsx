@@ -10,7 +10,6 @@ import { useReply } from "./reply-context.ts";
 import { canReply } from "./reply.ts";
 import { useForward } from "./forward-context.ts";
 import { canForwardMessage } from "./forward-helpers.ts";
-import { canDownloadMessage } from "./download-helpers.ts";
 import { messageSummary } from "./thread-preview.ts";
 import { emojiText } from "./emoji-text.ts";
 import { Button, Icon } from "./ui.tsx";
@@ -25,7 +24,6 @@ export function MessageActions({ message, connection }: { message: NativeMessage
   const photo = [3, 43].includes(message.type) && !message.recall && gallery;
   const sticker = message.type === 47 && !message.recall && connection.session.snapshot().capabilities.stickers === true;
   const forwardable = !!forward?.enabled && canForwardMessage(message);
-  const downloadable = !!forward?.downloadEnabled && canDownloadMessage(message);
   const selectable = !!forward && (forward.enabled || forward.downloadEnabled) && forward.canSelect(message);
   const saveKey = useRef(crypto.randomUUID()),
     saveBusy = useRef(false);
@@ -54,7 +52,7 @@ export function MessageActions({ message, connection }: { message: NativeMessage
         )}
         {forwardable && <Button key="forward" icon="forward" label={t("forward.forward")} onClick={() => forward.forwardOne(message)} />}
         {canRecall(message) && <RecallButton key="recall" message={message} connection={connection} />}
-        {(copyable || photo || sticker || selectable || downloadable) && (
+        {(copyable || photo || sticker || selectable) && (
           <details
             key="more"
             className="message-menu"
@@ -82,18 +80,6 @@ export function MessageActions({ message, connection }: { message: NativeMessage
                   }}
                 >
                   {t("forward.selectMessages")}
-                </button>
-              )}
-              {downloadable && (
-                <button
-                  key="download-message"
-                  type="button"
-                  onClick={() => {
-                    forward.downloadOne(message);
-                    if (menu.current) menu.current.open = false;
-                  }}
-                >
-                  {t("download.download")}
                 </button>
               )}
               {sticker && (

@@ -1050,7 +1050,6 @@ function Chats({
                   selectedIds: msgSelection.selectedIds,
                   canSelect: msgSelection.canSelect,
                   forwardOne: msgSelection.forwardOne,
-                  downloadOne: msgSelection.downloadOne,
                   startSelect: msgSelection.startSelect,
                   toggleSelect: msgSelection.toggleSelect,
                 }}
