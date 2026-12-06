@@ -1,7 +1,7 @@
 ---
 title: 故障排查
 description: 查找常见的安装、登录、Profile、媒体和 OpenClaw 问题的解决办法。
-sourceHash: "e72d182de74d"
+sourceHash: "4a953b38c38e"
 ---
 
 如果 Daemon 无法启动，或者你不确定哪个本地 Daemon 拥有某个数据文件夹，请先执行 `wx daemon doctor`。如果 Daemon 正在运行，请先执行 `wx accounts status`。它会显示你是否已登录（`authenticated`）、是否已连接（`connection`），以及是否有任务卡住。
@@ -100,7 +100,7 @@ OK      media_tools      FFmpeg and FFprobe available
 ### 媒体一直是 `pending`，或显示 `failed` 或 `expired` \{#media-stays-pending-or-shows-failed-or-expired}
 
 **原因：** `pending` 表示下载已排队或仍在进行。`failed` 表示这次尝试没有完成。`expired` 表示微信已不再保存该文件。
-**解决：** 对于 `pending`，请稍后用 `wx jobs get JOB_ID` 查看。对于 `failed`，如果标有 `retryable`，请再次请求该媒体（应用中显示 **重试**）；这会开始一次全新的下载。对于 `expired`，重试无济于事。
+**解决：** 对于 `pending`，请稍后用 `wx media-jobs get JOB_ID` 查看。对于 `failed`，如果标有 `retryable`，请再次请求该媒体（应用中显示 **重试**）；这会开始一次全新的下载。对于 `expired`，重试无济于事。
 
 ### 发送显示 `needs_review` \{#a-send-says-needs_review}
 

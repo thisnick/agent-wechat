@@ -1,7 +1,7 @@
 ---
 title: 管理群聊
 description: 读取和刷新群聊，修改群名称、成员和通知设置，以及 @ 提醒群成员。
-sourceHash: "7c6fa959f508"
+sourceHash: "47eb250f80d8"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -40,7 +40,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
   "$WX/accounts/$ACCOUNT/groups/123456@chatroom/members/refresh"
 ```
 
-刷新会返回 `202` 及一个操作。轮询 `GET /accounts/$ACCOUNT/operations/OPERATION_ID`，直到操作完成。
+刷新会返回 `202` 及一个操作。轮询 `GET /accounts/$ACCOUNT/account-operations/OPERATION_ID`，直到操作完成。
 
 </TabItem>
 </Tabs>
@@ -67,7 +67,7 @@ wx groups clear-announcement '123456@chatroom' --idempotency-key group-clear-001
 wx groups leave '123456@chatroom' --idempotency-key group-leave-001
 ```
 
-使用 `wx operations get OPERATION_ID` 检查结果。`succeeded` 表示微信已接受该请求；但个别成员仍可能失败，因此请查看每位成员的结果。响应丢失后，请使用相同的键和参数重新运行同一命令。若结果为 `needs_review`，请查看已有操作，而不是换用新键。
+使用 `wx account-operations get OPERATION_ID` 检查结果。`succeeded` 表示微信已接受该请求；但个别成员仍可能失败，因此请查看每位成员的结果。响应丢失后，请使用相同的键和参数重新运行同一命令。若结果为 `needs_review`，请查看已有操作，而不是换用新键。
 
 </TabItem>
 <TabItem label="HTTP API">

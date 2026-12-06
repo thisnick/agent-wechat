@@ -1,7 +1,7 @@
 ---
 title: 查找并管理联系人
 description: 在微信中查找用户，发送和通过好友申请，重命名联系人，并设置隐私选项。
-sourceHash: "dc62d648cd27"
+sourceHash: "8d612e893a13"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -65,7 +65,7 @@ Idempotency-Key: add-alice-1
 { "recipientRef": "RECIPIENT_REF", "message": "你好，我是 Alice" }
 ```
 
-响应是一个操作。请通过 `GET /v1/accounts/ACCOUNT_ID/operations/OPERATION_ID` 跟踪它。如果你丢失了操作 ID，可以按键在 `contact-mutations/by-idempotency-key?key=add-alice-1` 处查询。
+响应是一个操作。请通过 `GET /v1/accounts/ACCOUNT_ID/account-operations/OPERATION_ID` 跟踪它。如果你丢失了操作 ID，可以按键在 `contact-mutations/by-idempotency-key?key=add-alice-1` 处查询。
 
 </TabItem>
 </Tabs>
