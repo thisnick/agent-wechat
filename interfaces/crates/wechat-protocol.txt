@@ -899,6 +899,10 @@ field wechat_protocol::openim::OpenImContact::remark | core::option::Option<allo
 field wechat_protocol::openim::OpenImContact::small_avatar_url | core::option::Option<alloc::string::String> | Server-advertised small-avatar source. Validate it before any download.
 field wechat_protocol::openim::OpenImContact::username | alloc::string::String | Exact OpenIM username returned for the requested identity.
 field wechat_protocol::openim::OpenImServiceError::service_code | i32 | Signed `ret` returned by the OpenIM service.
+field wechat_protocol::pat::SendPatResponse::accepted | bool | Whether the service accepted the pat.
+field wechat_protocol::pat::SendPatResponse::server_message_id | core::option::Option<alloc::string::String> | The pat's server message ID, as unsigned decimal, when present.
+field wechat_protocol::pat::SendPatResponse::service_code | i32 | The service result code; 0 when the pat was accepted.
+field wechat_protocol::pat::SendPatResponse::sysmsg | alloc::string::String | The server-filled `<sysmsg type="pat">` XML, worded in the sender's client language. Empty when the service sent none.
 field wechat_protocol::protobuf::Field::number | u32 | MISSING DOC
 field wechat_protocol::protobuf::Field::value | wechat_protocol::protobuf::Value | MISSING DOC
 field wechat_protocol::protobuf::Value::Bytes::0 | alloc::vec::Vec<u8> | -
@@ -1103,6 +1107,7 @@ fn wechat_protocol::AsyncAccountRequest::send_contact_request | async fn(&mut se
 fn wechat_protocol::AsyncAccountRequest::send_file | async fn(&mut self, destination: &str, client_id: &str, created_at: u32, upload: &wechat_protocol::media::UploadedMedia, reservation: core::option::Option<&wechat_protocol::file_upload::FileUploadReservation>) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | Submit an uploaded file.
 fn wechat_protocol::AsyncAccountRequest::send_image | async fn(&mut self, destination: &str, client_id: &str, upload: &wechat_protocol::media::UploadedImage) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | Submit the uploaded standard and thumbnail copies, including an original when present.
 fn wechat_protocol::AsyncAccountRequest::send_location_guarded | async fn<F>(&mut self, destination: &str, content_xml: &str, created_at: u32, client_message_id: u32, before_submit: F) -> anyhow::Result<wechat_protocol::wire::TextSendResult> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + wechat_protocol::transport::MaybeSend + 'static | Submit one static location message (`Type` 48) with a final check right before transport handoff.
+fn wechat_protocol::AsyncAccountRequest::send_pat | async fn(&mut self, chat: &str, patted: &str, client_id: &str) -> anyhow::Result<wechat_protocol::pat::SendPatResponse> | Send one pat. A lost reply is an uncertain outcome; never retry it.
 fn wechat_protocol::AsyncAccountRequest::send_quote | async fn(&mut self, destination: &str, client_id: &str, created_at: u32, content: &str, source: core::option::Option<&str>) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | Send one quoted reply.
 fn wechat_protocol::AsyncAccountRequest::send_share | async fn(&mut self, destination: &str, client_id: &str, created_at: u32, content: &str) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | Send one shared app message.
 fn wechat_protocol::AsyncAccountRequest::send_sticker_chunk_raw | async fn(&mut self, chunk: &wechat_protocol::sticker_send::StickerSendChunk<'_>) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit one journaled probe or byte continuation for a single sticker send.
@@ -1203,6 +1208,7 @@ fn wechat_protocol::NativeClient::send_file | async fn(&self, destination: &str,
 fn wechat_protocol::NativeClient::send_image | async fn(&self, destination: &str, client_id: &str, upload: &wechat_protocol::media::UploadedImage) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | Submit the uploaded standard and thumbnail copies, including an original when present.
 fn wechat_protocol::NativeClient::send_location | async fn(&self, destination: &str, content_xml: &str, created_at: u32, client_message_id: u32) -> anyhow::Result<wechat_protocol::wire::TextSendResult> | Submit one static location message (`Type` 48) over CGI `522` (`/cgi-bin/micromsg-bin/newsendmsg`). No automatic renewal or retry is performed.
 fn wechat_protocol::NativeClient::send_location_guarded | #[cfg(not(target_arch = \"wasm32\"))] async fn<F>(&self, destination: &str, content_xml: &str, created_at: u32, client_message_id: u32, before_submit: F) -> anyhow::Result<wechat_protocol::wire::TextSendResult> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + core::marker::Send + 'static | Submit one static location message (`Type` 48) with a final pre-submission guard invoked right before transport handoff. No automatic renewal or retry is performed.
+fn wechat_protocol::NativeClient::send_pat | async fn(&self, chat: &str, patted: &str, client_id: &str) -> anyhow::Result<wechat_protocol::pat::SendPatResponse> | Send one pat: `chat` is the peer in a direct chat or the chatroom in a group, `patted` the member being patted. A lost reply is an uncertain outcome; never retry it. The reply carries the server-worded sysmsg and the pat's server message ID, which the sender's devices don't get through sync.
 fn wechat_protocol::NativeClient::send_quote | async fn(&self, destination: &str, client_id: &str, created_at: u32, content: &str, source: core::option::Option<&str>) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | MISSING DOC
 fn wechat_protocol::NativeClient::send_share | async fn(&self, destination: &str, client_id: &str, created_at: u32, content: &str) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | MISSING DOC
 fn wechat_protocol::NativeClient::send_sticker_chunk_raw | async fn(&self, chunk: &wechat_protocol::sticker_send::StickerSendChunk<'_>) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit one journaled probe or byte continuation for a single sticker send on the short link. Retain the raw reply before validating it.
@@ -1630,6 +1636,9 @@ fn wechat_protocol::observed_created_group | fn(raw: &[u8]) -> core::option::Opt
 fn wechat_protocol::openim::decode_response | fn(bytes: &[u8], requested_username: &str) -> anyhow::Result<wechat_protocol::openim::OpenImContact> | Decode an authenticated OpenIM response and require the exact requested contact identity.
 fn wechat_protocol::openim::request | fn(username: &str, room: core::option::Option<&str>, ticket: core::option::Option<&str>) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode an exact OpenIM lookup with optional ordinary/OpenIM group context and ticket.
 fn wechat_protocol::ordinary_identity | fn(value: &str) -> anyhow::Result<()> | MISSING DOC
+fn wechat_protocol::pat::decode_send_pat_response | fn(reply: &[u8]) -> anyhow::Result<wechat_protocol::pat::SendPatResponse> | Read the result code, the server-filled pat sysmsg XML and the pat's server message ID from a `sendpat` reply. Fields 4 and 6, whose meaning is unknown, are checked for type and otherwise ignored.
+fn wechat_protocol::pat::pat_client_id | fn(chat: &str, anchor_created_at: u32, anchor_local_id: u32, sent_at_ms: u64) -> alloc::string::String | The client ID the official client sends: the chat, the stored create time (seconds) and local ID of the message whose avatar was clicked, and the send time in milliseconds, joined by `_`.
+fn wechat_protocol::pat::send_pat_request | fn(state: &wechat_protocol::client::AccountState, chat: &str, patted: &str, client_id: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Build the CGI 849 `sendpat` request: sender (this account), chat, patted member, client ID and a zero field 6, as the official Linux client sends. `chat` is the peer in a direct chat and the chatroom in a group.
 fn wechat_protocol::protobuf::base_code | fn(fields: &[wechat_protocol::protobuf::Field]) -> anyhow::Result<i32> | MISSING DOC
 fn wechat_protocol::protobuf::buffer | fn(value: &[u8]) -> alloc::vec::Vec<u8> | MISSING DOC
 fn wechat_protocol::protobuf::bytes | fn(number: u32, value: &[u8]) -> alloc::vec::Vec<u8> | MISSING DOC
@@ -1876,6 +1885,7 @@ impl core::clone::Clone for wechat_protocol::mmtls::ShortSession | impl | -
 impl core::clone::Clone for wechat_protocol::mmtls::Ticket | impl | -
 impl core::clone::Clone for wechat_protocol::openim::OpenImContact | impl | -
 impl core::clone::Clone for wechat_protocol::openim::OpenImServiceError | impl | -
+impl core::clone::Clone for wechat_protocol::pat::SendPatResponse | impl | -
 impl core::clone::Clone for wechat_protocol::protobuf::Field | impl | -
 impl core::clone::Clone for wechat_protocol::protobuf::Value | impl | -
 impl core::clone::Clone for wechat_protocol::push::Notification | impl | -
@@ -1991,6 +2001,7 @@ impl core::cmp::Eq for wechat_protocol::media::VideoRepresentationMismatch | imp
 impl core::cmp::Eq for wechat_protocol::media_send::SendStatus | impl | -
 impl core::cmp::Eq for wechat_protocol::openim::OpenImContact | impl | -
 impl core::cmp::Eq for wechat_protocol::openim::OpenImServiceError | impl | -
+impl core::cmp::Eq for wechat_protocol::pat::SendPatResponse | impl | -
 impl core::cmp::Eq for wechat_protocol::protobuf::Field | impl | -
 impl core::cmp::Eq for wechat_protocol::protobuf::Value | impl | -
 impl core::cmp::Eq for wechat_protocol::push::Notification | impl | -
@@ -2081,6 +2092,7 @@ impl core::cmp::PartialEq for wechat_protocol::media::VideoRepresentationMismatc
 impl core::cmp::PartialEq for wechat_protocol::media_send::SendStatus | impl | -
 impl core::cmp::PartialEq for wechat_protocol::openim::OpenImContact | impl | -
 impl core::cmp::PartialEq for wechat_protocol::openim::OpenImServiceError | impl | -
+impl core::cmp::PartialEq for wechat_protocol::pat::SendPatResponse | impl | -
 impl core::cmp::PartialEq for wechat_protocol::protobuf::Field | impl | -
 impl core::cmp::PartialEq for wechat_protocol::protobuf::Value | impl | -
 impl core::cmp::PartialEq for wechat_protocol::push::Notification | impl | -
@@ -2239,6 +2251,7 @@ impl core::fmt::Debug for wechat_protocol::media_send::MediaSendResult | impl | 
 impl core::fmt::Debug for wechat_protocol::media_send::SendStatus | impl | -
 impl core::fmt::Debug for wechat_protocol::openim::OpenImContact | impl | -
 impl core::fmt::Debug for wechat_protocol::openim::OpenImServiceError | impl | -
+impl core::fmt::Debug for wechat_protocol::pat::SendPatResponse | impl | -
 impl core::fmt::Debug for wechat_protocol::push::Notification | impl | -
 impl core::fmt::Debug for wechat_protocol::quote_send::QuoteReference | impl | -
 impl core::fmt::Debug for wechat_protocol::sticker_packs::StickerPackFeed | impl | -
@@ -2404,6 +2417,7 @@ impl core::marker::StructuralPartialEq for wechat_protocol::media::VideoRepresen
 impl core::marker::StructuralPartialEq for wechat_protocol::media_send::SendStatus | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::openim::OpenImContact | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::openim::OpenImServiceError | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::pat::SendPatResponse | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::protobuf::Field | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::protobuf::Value | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::push::Notification | impl | -
@@ -2657,6 +2671,7 @@ mod wechat_protocol::media | - | Bounded native CDN transport. This uses the obs
 mod wechat_protocol::media_send | - | Final media-message metadata. CDN upload and message submission are separate steps; persist source bytes, generated keys and intent before either step.
 mod wechat_protocol::mmtls | - | Fresh pinned MMTLS handshake and authenticated shortlink exchange.
 mod wechat_protocol::openim | - | Read one exact OpenIM contact through the supported native contact operation.
+mod wechat_protocol::pat | - | Pats (拍一拍, "Tickle" in the English desktop client): CGI 849 `sendpat`.
 mod wechat_protocol::protobuf | - | Bounded numbered protobuf primitives. Unknown fields and full u64 values survive.
 mod wechat_protocol::push | - | Persistent authenticated incoming notifications. The outer longlink command is distinct from the encrypted business CGI: heartbeat 238/518, sync 121/138.
 mod wechat_protocol::quote_send | - | Quoted app-message metadata. Callers resolve the selected message and persist this reference and the final XML before submitting a send attempt.
@@ -2834,6 +2849,7 @@ struct wechat_protocol::mmtls::ShortSession | struct { public fields } | MISSING
 struct wechat_protocol::mmtls::Ticket | struct { public fields } | MISSING DOC
 struct wechat_protocol::openim::OpenImContact | struct { public fields } | Supplied contact fields for one accepted OpenIM identity.
 struct wechat_protocol::openim::OpenImServiceError | struct { public fields } | A service rejection retaining the signed OpenIM response code.
+struct wechat_protocol::pat::SendPatResponse | struct { public fields } | Reply to `sendpat`.
 struct wechat_protocol::protobuf::Field | struct { public fields } | MISSING DOC
 struct wechat_protocol::push::Notification | struct { public fields } | MISSING DOC
 struct wechat_protocol::quote_send::QuoteReference | struct { public fields } | A reference to the immediate selected message. App messages retain raw type 49 here; their application subtype belongs in their serialized content.

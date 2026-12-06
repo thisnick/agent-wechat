@@ -340,6 +340,8 @@ impl Core {
         // Other confirmed operations still keep their receipt when the native
         // profile cannot be read or written.
         let known = source.as_ref().ok().and_then(|s| s.as_ref());
+        // A recalled pat's row is deleted, which its event says.
+        let removes_row = known.is_some_and(|(id, _)| self.is_pat_message(account, id));
         let marker = self.store.record_recall_with_control(
             account,
             thread,
@@ -349,6 +351,7 @@ impl Core {
             recalled_at,
             origin,
             control,
+            removes_row,
         )?;
         ensure!(!marker.awaits_sync_command(), codes::RECALL_SYNC_PENDING);
         source?;
@@ -517,8 +520,14 @@ impl Core {
         receipt: &str,
         transient_notice: Option<&str>,
     ) -> Result<()> {
+        let (thread, server) = (&marker.thread_id, &marker.server_id);
         self.store
-            .begin_recall_projection(account, &marker.thread_id, &marker.server_id)?;
+            .begin_recall_projection(account, thread, server)?;
+        if self.project_pat_recall(account, marker, receipt)? {
+            return self
+                .store
+                .finish_recall_projection(account, thread, server, "applied");
+        }
         let notice = self.recall_projection_notice(account, marker)?;
         let notice = notice
             .as_deref()
@@ -832,23 +841,12 @@ impl Core {
         } else {
             None
         };
-        let payment =
-            (recalled.is_none() && crate::payments::payment_message(&msg)).then(|| msg.clone());
-        let contact_card_msg =
-            (recalled.is_none() && matches!(msg.message_type, 42 | 66 | 67)).then(|| msg.clone());
+        let enrich = (recalled.is_none() && crate::message_enrichment::needs_enrichment(&msg))
+            .then(|| msg.clone());
         let mut value = crate::profile::normalized_message(account, msg, own, reader.generation())?;
-        if let Some(payment) = payment {
-            crate::payments::apply_saved_status(reader, &payment, &mut value);
-        }
-        if let Some(card_msg) = contact_card_msg {
-            self.enrich_contact_card_summary(
-                account,
-                reader,
-                &card_msg,
-                own,
-                include_card_recipient_ref,
-                &mut value,
-            );
+        if let Some(original) = enrich {
+            let card_ref = include_card_recipient_ref;
+            self.enrich_normalized(account, reader, &original, own, card_ref, &mut value);
         }
         if let Some(marker) = recalled {
             value["threadId"] = json!(marker.thread_id);

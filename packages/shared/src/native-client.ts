@@ -17,6 +17,7 @@ export type NativeTextMentionOptions = NativeTextSendOptions & { mentions: TextM
 import type {
   AccountSettings,
   ContactCardSendRequest,
+  PatSendRequest,
   LoginRequest,
   MediaAsset,
   NativeMediaAssets,
@@ -722,6 +723,11 @@ export class NativeWeChatClient {
   }
   /** Start a Group Note (接龙) in a group, or add an entry to one with `joinMessageId`. */
   sendGroupNote(accountId: string, input: import("./native.generated.js").GroupNoteSendRequest, key: string, signal?: AbortSignal): Promise<NativeSendIntent> {
+    if (!key || key.length > 200 || /[\u0000-\u001f\u007f]/.test(key)) throw new Error("An idempotency key is required");
+    return this.request(`v1/accounts/${id(accountId)}/sends`, { method: "POST", headers: { "Idempotency-Key": key }, body: JSON.stringify(input), signal });
+  }
+  /** Pat a member of a chat (拍一拍). `referenceMessageId` is the message whose sender is patted. */
+  sendPat(accountId: string, input: PatSendRequest, key: string, signal?: AbortSignal): Promise<NativeSendIntent> {
     if (!key || key.length > 200 || /[\u0000-\u001f\u007f]/.test(key)) throw new Error("An idempotency key is required");
     return this.request(`v1/accounts/${id(accountId)}/sends`, { method: "POST", headers: { "Idempotency-Key": key }, body: JSON.stringify(input), signal });
   }

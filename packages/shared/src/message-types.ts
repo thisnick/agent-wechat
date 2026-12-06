@@ -30,6 +30,8 @@ export const WECHAT_APP_SUBTYPE = {
   CHANNELS_VIDEO: 51,
   GROUP_NOTE: 53,
   QUOTE_REPLY: 57,
+  /** A pat line (拍一拍), shown as a centred system line. */
+  PAT: 62,
   /** The notice a sender's client posts while it uploads a file. */
   FILE_UPLOAD_NOTICE: 74,
   /** The other file form. No sample of it has been seen on the desktop platforms. */
@@ -44,6 +46,11 @@ export const WECHAT_APP_SUBTYPE = {
   /** Another transfer record form, which the desktop client doesn't open. */
   TRANSFER_VARIANT: 2011,
 } as const;
+
+/** Whether a stored message is a pat line (type 49, subtype 62). */
+export function isPatMessage(message: Pick<NativeMessage, "type" | "appMessageType">): boolean {
+  return message.type === WECHAT_MESSAGE_TYPE.APP && message.appMessageType === WECHAT_APP_SUBTYPE.PAT;
+}
 
 /** Whether a WeChat message type code represents a system notice (`>= 10000`). */
 export function isSystemMessageType(type: number): boolean {

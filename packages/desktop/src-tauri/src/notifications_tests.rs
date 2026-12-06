@@ -1,5 +1,9 @@
 use super::*;
 use serde_json::json;
+
+fn preview(message: &Value) -> Option<String> {
+    preview_in(message, "en")
+}
 #[test]
 fn sound_is_optional_and_bursts_do_not_repeat_it() {
     let now = Instant::now();
@@ -236,6 +240,8 @@ fn previews_never_show_protocol_xml_recalled_content_or_outgoing_messages() {
         Some("Attachment".into())
     );
     assert!(preview(&json!({"type":10002,"body":"<sysmsg/>","direction":"incoming"})).is_none());
+    let pat = json!({"type":49,"appMessageType":62,"summary":{"kind":"pat"},"body":"\"A\" tickled me","direction":"incoming"});
+    assert!(preview(&pat).is_none());
     assert!(
         preview(&json!({"type":1,"body":"secret","direction":"incoming","recall":{}})).is_none()
     );

@@ -67,6 +67,14 @@ fn control_key(thread: &str, server: &str) -> Result<String> {
     ))
 }
 
+/// How a recall marker is written: staged to mask reads before its sync
+/// command is replayed, and whether the recall deletes its target row.
+#[derive(Clone, Copy)]
+struct RecallWrite {
+    mask_only: bool,
+    removes_row: bool,
+}
+
 impl Store {
     /// Look up only the requested page's recall identities in one account DB
     /// read. This is request-local operational evidence, not a new state cache.
@@ -177,9 +185,12 @@ impl Store {
             recalled_at,
             origin,
             None,
+            false,
         )
     }
     /// Record a confirmed recall and retain any notice via its sealed control receipt.
+    /// `removes_row` says the recall deletes its target row (a pat), which the
+    /// first `message.recalled` event reports as `removed: true`.
     #[allow(clippy::too_many_arguments)]
     pub fn record_recall_with_control(
         &self,
@@ -191,6 +202,7 @@ impl Store {
         recalled_at: Option<i64>,
         origin: &str,
         control: Option<RecallControl<'_>>,
+        removes_row: bool,
     ) -> Result<RecallMarker> {
         self.write_recall_marker(
             account,
@@ -201,7 +213,10 @@ impl Store {
             recalled_at,
             origin,
             control,
-            false,
+            RecallWrite {
+                mask_only: false,
+                removes_row,
+            },
         )
     }
 
@@ -228,7 +243,10 @@ impl Store {
             recalled_at,
             origin,
             Some(control),
-            true,
+            RecallWrite {
+                mask_only: true,
+                removes_row: false,
+            },
         )?;
         Ok(())
     }
@@ -244,8 +262,12 @@ impl Store {
         recalled_at: Option<i64>,
         origin: &str,
         control: Option<RecallControl<'_>>,
-        mask_only: bool,
+        write: RecallWrite,
     ) -> Result<RecallMarker> {
+        let RecallWrite {
+            mask_only,
+            removes_row,
+        } = write;
         if control.as_ref().is_some_and(|control| {
             let receipt = control.receipt;
             receipt.is_empty()
@@ -333,6 +355,9 @@ impl Store {
                 }
                 if let Some(time) = result.recalled_at.and_then(|t|chrono::DateTime::from_timestamp(t,0)) {
                     data["recalledAt"] = json!(time.to_rfc3339());
+                }
+                if removes_row {
+                    data["removed"] = json!(true);
                 }
                 tx.execute(
                     "INSERT INTO events VALUES(?1,'message.recalled',?2,?3)",
@@ -507,7 +532,8 @@ mod tests {
                 Some(RecallControl {
                     receipt: "first",
                     has_notice: true
-                })
+                }),
+                false,
             )
             .is_err());
         assert!(store.recall_marker("one", "peer", "12").unwrap().is_none());
@@ -537,6 +563,7 @@ mod tests {
                     receipt: "first",
                     has_notice: true,
                 }),
+                false,
             )
             .unwrap();
         store
@@ -552,6 +579,7 @@ mod tests {
                     receipt: "later",
                     has_notice: true,
                 }),
+                false,
             )
             .unwrap();
         assert_eq!(
@@ -636,7 +664,8 @@ mod tests {
                     Some(RecallControl {
                         receipt,
                         has_notice: true
-                    })
+                    }),
+                    false,
                 )
                 .is_err());
             assert!(store.recall_marker("one", "peer", "12").unwrap().is_none());

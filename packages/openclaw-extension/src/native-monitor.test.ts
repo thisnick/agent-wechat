@@ -69,6 +69,13 @@ test("upload notices, Relative Cards and transfer variants (131, 2002, 2011) nev
     assert.equal(await nativeMayAnswer({ ...value.message, threadId: "u" }, params), false, String(appMessageType));
   }
 });
+test("pats stay in history and never start model work", async (t) => {
+  const value = fixture(t);
+  const summary = { kind: "pat" as const, fromId: "wxid_alice", pattedId: "self", targetsSelf: true, template: `"\${wxid_alice}" tickled me` };
+  Object.assign(value.message, { type: 49, appMessageType: 62, body: '"Alice" tickled me', summary });
+  assert.equal(await dispatchNativeMessage(value), "ignored");
+  assert.equal(value.runs.length, 0);
+});
 test("transfers and red packets do not auto-start model work, while rich summaries reach the model", async (t) => {
   for (const [appMessageType, summary] of [
     [2000, { kind: "transfer", status: "pending", amountText: "¥0.01", isGroup: false }],

@@ -47,6 +47,7 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("invalid_forward_request", StatusCode::BAD_REQUEST),
     ("invalid_group_note_request", StatusCode::BAD_REQUEST),
     ("invalid_language", StatusCode::BAD_REQUEST),
+    ("invalid_pat_request", StatusCode::BAD_REQUEST),
     ("invalid_recipient_reference", StatusCode::BAD_REQUEST),
     ("invalid_sticker_download", StatusCode::BAD_REQUEST),
     ("invalid_sticker_id", StatusCode::BAD_REQUEST),
@@ -59,6 +60,7 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     // "no rows" rule below, such as `GET /threads/{id}` for an unknown chat.
     ("not_found", StatusCode::NOT_FOUND),
     ("one_contact_change_per_request", StatusCode::BAD_REQUEST),
+    ("pat_reference_unavailable", StatusCode::CONFLICT),
     ("source_size_limit", StatusCode::PAYLOAD_TOO_LARGE),
     ("stale_contact_privacy", StatusCode::PRECONDITION_FAILED),
     ("stale_contact_request", StatusCode::PRECONDITION_FAILED),

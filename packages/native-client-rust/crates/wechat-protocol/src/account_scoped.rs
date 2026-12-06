@@ -406,6 +406,9 @@ impl AsyncAccountRequest {
         /// Recall one sent message.
         recall_message(request: &crate::MessageRecall) -> crate::MessageRecallReply);
     scoped!(
+        /// Send one pat. A lost reply is an uncertain outcome; never retry it.
+        send_pat(chat: &str, patted: &str, client_id: &str) -> crate::pat::SendPatResponse);
+    scoped!(
         /// Tell the server a conversation was read.
         notify_read_session(request: &crate::SessionReadNotification) -> crate::SessionReadReply);
     scoped!(

@@ -170,7 +170,17 @@ export async function acceptNativeEvent(
     state.advance(event.cursor);
     return undefined;
   }
-  const message = await client.message(accountId, event.data.messageId);
+  let message: NativeMessage;
+  try {
+    message = await client.message(accountId, event.data.messageId);
+  } catch (error) {
+    // The message is gone, such as a pat recalled before this event was read: nothing to take in.
+    if (error instanceof NativeApiError && error.status === 404) {
+      state.advance(event.cursor);
+      return undefined;
+    }
+    throw error;
+  }
   if (message.id !== event.data.messageId || message.accountId !== accountId || message.threadId !== event.data.threadId)
     throw Error("Native committed message identity mismatch");
   if (message.direction !== "incoming" || (options.answerable && !(await options.answerable(message)))) {
@@ -303,7 +313,7 @@ async function dispatchNativeMessageInput(params: NativeDispatchParams, revision
   }
   if (!custody || custody.state !== "received" || !state.isCurrent(params.message, revision)) return "needs_review";
   const message = withoutRecalledQuote(state, params.message);
-  // Upload notices precede a final attachment, and payment records are only shown; neither is a model turn.
+  // Upload notices precede a final attachment, and payment records and pats are only shown; none is a model turn.
   if (message.type === WECHAT_MESSAGE_TYPE.APP && NON_TRIGGER_APP_SUBTYPES.has(message.appMessageType ?? 0)) {
     state.finish(message.id, revision);
     return "ignored";

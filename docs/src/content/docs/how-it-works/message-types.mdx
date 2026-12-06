@@ -28,6 +28,7 @@ WeChat has many kinds of message. The daemon handles each one in one of three wa
 | Channels live | Host and stream title | A passive summary |
 | Transfer | Status, amount and memo | Read-only text. Doesn't start a turn, and can't accept or reject |
 | Red packet or split bill | Greeting or title, and status or your involvement | Read-only text. Doesn't start a turn, and can't open it |
+| Pat (拍一拍) | The sentence ("Mei patted me"), filled in with current names, and who patted whom; send via CLI, HTTP API or desktop app | In history only. Doesn't start a turn |
 | System notice | The notice text, with no author | Not a new agent turn |
 | Recalled message | "[Message recalled]" | Removed from pending work |
 | Anything else | Marked unsupported | Not sent to the agent |
@@ -80,6 +81,8 @@ Shared text, Channels cards and announcements can be quoted and recalled. You ca
 ## Recalls
 
 When someone recalls a message, the daemon replaces its stored text with a recall notice and keeps the message's place in the chat. Its media can't be fetched any more, even if a copy was cached. You can recall your own messages, but WeChat decides whether a given message is still recallable.
+
+A pat never counts as unread. When a pat is recalled, its line is removed from the chat instead of becoming a notice, as in WeChat. You can recall your own pat for two minutes.
 
 For the chat's search index, recall removes the original entry and its search terms. Other entries stay. If the index layout isn't one the daemon knows, the cleanup waits for you to inspect it.
 

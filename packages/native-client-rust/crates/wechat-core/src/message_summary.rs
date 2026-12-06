@@ -376,6 +376,25 @@ pub enum MessageSummary {
         /// Entries in order, at most 200. Empty in a chat's `lastMessage`.
         entries: Vec<GroupNoteEntry>,
     },
+    /// Pat line (拍一拍; type 49, subtype 62).
+    Pat {
+        /// Account ID of the member who patted.
+        #[serde(rename = "fromId")]
+        from_id: String,
+        /// Account ID of the member who was patted.
+        #[serde(rename = "pattedId")]
+        patted_id: String,
+        /// True when this account was patted.
+        #[serde(rename = "targetsSelf")]
+        targets_self: bool,
+        /// The server's sentence with `${id}` placeholders. `body` holds it
+        /// filled in with current names.
+        template: String,
+        /// The patted member's pat suffix, when the server supplies one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        suffix: Option<String>,
+    },
 }
 
 /// One entry of a Group Note.

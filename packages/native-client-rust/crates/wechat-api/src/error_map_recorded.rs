@@ -54,6 +54,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         409,
         "account_profile_mismatch",
     ),
+    (codes::ACCOUNT_RUNTIME_REQUIRED, 500, "operation_failed"),
     (
         codes::ACCOUNT_SIGN_OUT_REQUIRED,
         409,
@@ -402,6 +403,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "invalid_request",
     ),
     (codes::INVALID_METADATA_IDENTITY, 400, "invalid_request"),
+    (codes::INVALID_PAT_REQUEST, 400, "invalid_pat_request"),
     (codes::INVALID_PIN_RECEIPT, 400, "invalid_request"),
     (
         codes::INVALID_QUOTE_REFERENCE,
@@ -660,6 +662,12 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         409,
         "pagination_cursor_expired",
     ),
+    (
+        codes::PAT_REFERENCE_UNAVAILABLE,
+        409,
+        "pat_reference_unavailable",
+    ),
+    (codes::PAT_SEND_REPLY_UNAVAILABLE, 500, "operation_failed"),
     (
         codes::PIN_PROJECTION_TIMESTAMP_MISSING,
         500,

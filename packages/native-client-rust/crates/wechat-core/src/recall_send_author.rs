@@ -78,7 +78,10 @@ impl Core {
         };
         let expected_type = if let Some(card) = &payload.contact_card {
             i64::from(card.msg_type)
-        } else if payload.share.is_some() || payload.quote.is_some() || payload.group_note.is_some()
+        } else if payload.share.is_some()
+            || payload.quote.is_some()
+            || payload.group_note.is_some()
+            || payload.pat.is_some()
         {
             49
         } else {
@@ -87,7 +90,8 @@ impl Core {
         let rich_kinds = usize::from(payload.share.is_some())
             + usize::from(payload.quote.is_some())
             + usize::from(payload.contact_card.is_some())
-            + usize::from(payload.group_note.is_some());
+            + usize::from(payload.group_note.is_some())
+            + usize::from(payload.pat.is_some());
         // A Group Note's row has the server's time from the reply. It can come before ours when
         // the host clock runs ahead, or well after it when the send waited in the queue; the
         // server ID match identifies the row, so allow some minutes either way.
@@ -202,6 +206,7 @@ mod tests {
             mentions: None,
             contact_card: None,
             group_note: None,
+            pat: None,
         };
         let encrypted = core
             .vault
@@ -346,6 +351,7 @@ mod tests {
                     summary: String::new(),
                     note_id: "1_2".into(),
                 }),
+                pat: None,
             };
             let encrypted = core
                 .vault
@@ -413,6 +419,7 @@ mod tests {
                 mentions: None,
                 contact_card: None,
                 group_note: None,
+                pat: None,
             };
             let encrypted = if changed == "cipher" {
                 b"invalid ciphertext".to_vec()

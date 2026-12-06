@@ -80,6 +80,7 @@ payloads! {
     "ShareSendRequest" => wechat_core::ShareSendRequest,
     "ContactCardSendRequest" => wechat_core::ContactCardSendRequest,
     "GroupNoteSendRequest" => wechat_core::GroupNoteSendRequest,
+    "PatSendRequest" => wechat_core::PatSendRequest,
     "MessageForwardRequest" => wechat_core::MessageForwardRequest,
     "MessageDownloadRequest" => wechat_core::MessageDownloadRequest,
     "MessageDownloadPreview" => wechat_core::MessageDownloadPreview,

@@ -311,6 +311,8 @@ struct SendPayload {
     contact_card: Option<crate::contact_cards::ResolvedContactCardSend>,
     #[serde(default)]
     group_note: Option<crate::group_note_send::ResolvedGroupNoteSend>,
+    #[serde(default)]
+    pat: Option<crate::pats::ResolvedPatSend>,
 }
 #[derive(Default)]
 struct SendOptions {
@@ -319,11 +321,19 @@ struct SendOptions {
     mentions: Option<crate::TextMentions>,
     contact_card: Option<crate::contact_cards::ResolvedContactCardSend>,
     group_note: Option<crate::group_note_send::ResolvedGroupNoteSend>,
+    pat: Option<crate::pats::ResolvedPatSend>,
 }
 #[path = "group_note_intent.rs"]
 mod group_note_intent;
+#[path = "pat_send.rs"]
+mod pat_send;
+#[cfg(test)]
+#[path = "pat_tests.rs"]
+mod pat_tests;
 #[path = "recall_send_author.rs"]
 mod recall_send_author;
+#[path = "send_submit.rs"]
+mod send_submit;
 struct SendReceipt {
     accepted: bool,
     correlated: bool,
@@ -1697,9 +1707,10 @@ impl Core {
             mentions,
             contact_card,
             group_note,
+            pat,
         } = options;
-        let sealed_reference =
-            quote.is_some() || mentions.is_some() || contact_card.is_some() || group_note.is_some();
+        let sealed_target = contact_card.is_some() || group_note.is_some() || pat.is_some();
+        let sealed_reference = quote.is_some() || mentions.is_some() || sealed_target;
         let gate = self.gate(account)?;
         let _guard = if sealed_reference {
             Some(gate.lock().await)
@@ -1725,6 +1736,7 @@ impl Core {
                         != contact_card.as_ref().map(|c| &c.request)
                     || old.group_note.as_ref().map(|n| &n.request)
                         != group_note.as_ref().map(|n| &n.request)
+                    || old.pat.as_ref().map(|p| &p.request) != pat.as_ref().map(|p| &p.request)
                 {
                     bail!(codes::IDEMPOTENCY_CONFLICT);
                 }
@@ -1738,7 +1750,7 @@ impl Core {
         if self.account_status(account)?["authenticated"] != true {
             bail!(codes::AUTH_REQUIRED);
         }
-        if (share.is_none() && contact_card.is_none() && group_note.is_none() && text.is_empty())
+        if (share.is_none() && !sealed_target && text.is_empty())
             || text.len() > 64 * 1024
             || destination.is_empty()
             || destination.len() > 256
@@ -1778,34 +1790,9 @@ impl Core {
             mentions: resolved_mentions,
             contact_card,
             group_note,
+            pat,
         };
-        let hash = format!(
-            "{:x}",
-            Sha256::digest(
-                match (&payload.share, &payload.contact_card, &payload.group_note) {
-                    (Some(share), _, _) => serde_json::to_vec(share)?,
-                    (_, Some(card), _) => serde_json::to_vec(&card.request)?,
-                    (_, _, Some(note)) => serde_json::to_vec(&note.request)?,
-                    (None, None, None) => match &quote {
-                        Some(reference) => {
-                            let mut input =
-                                json!({"threadId":destination,"text":text,"quote":reference});
-                            if let Some(mentions) = &mentions {
-                                input["mentions"] = serde_json::to_value(mentions)?;
-                            }
-                            serde_json::to_vec(&input)?
-                        }
-                        None => match &mentions {
-                            Some(request) => serde_json::to_vec(
-                                &json!({"threadId":destination,"text":text,"mentions":request})
-                            )?,
-                            None =>
-                                serde_json::to_vec(&json!({"threadId":destination,"text":text}))?,
-                        },
-                    },
-                }
-            )
-        );
+        let hash = payload.request_hash(quote.as_ref(), mentions.as_ref())?;
         let encrypted = self
             .vault
             .seal(account, "send-payload", &serde_json::to_vec(&payload)?)?;
@@ -1919,6 +1906,7 @@ impl Core {
                 && payload.mentions.is_none()
                 && payload.contact_card.is_none()
                 && payload.group_note.is_none()
+                && payload.pat.is_none()
                 && native.kind() == crate::upstream::UpstreamKind::Native;
             let plain_authority = if plain_text {
                 Some((
@@ -1941,77 +1929,15 @@ impl Core {
             // Set by the pre-submission guard, which may run on another thread.
             let admission_revoked = Arc::new(AtomicBool::new(false));
             let mut server_time = None;
-            let result = if let Some(note) = &payload.group_note {
-                Core::submit_group_note(&*native, &mut state, &payload, note).map(
-                    |(receipt, time)| {
-                        server_time = time;
-                        receipt
-                    },
-                )
-            } else if let Some(quote) = &payload.quote {
-                native
-                    .send_quote(
-                        &mut state,
-                        &payload.thread_id,
-                        &payload.client_id.to_string(),
-                        payload.created_at,
-                        &quote.xml,
-                        payload.mentions.as_ref().map(|m| m.source.as_str()),
-                    )
-                    .map(|result| SendReceipt {
-                        accepted: result.status
-                            == wechat_protocol::media_send::SendStatus::ServerAccepted,
-                        correlated: result.client_id_matches == Some(true),
-                        server_message_id: result.server_message_id,
-                    })
-            } else if let Some(card) = &payload.contact_card {
-                native
-                    .send_contact_card(
-                        &mut state,
-                        &payload.thread_id,
-                        &card.xml,
-                        card.msg_type,
-                        payload.created_at,
-                        payload.client_id,
-                    )
-                    .map(|result| SendReceipt {
-                        accepted: result.accepted,
-                        correlated: result.returned_destination_matches
-                            && result.returned_client_id_matches,
-                        server_message_id: result.server_message_id,
-                    })
-            } else if let Some(share) = &payload.share {
-                let xml = share.xml(&state.own_username)?;
-                native
-                    .send_share(
-                        &mut state,
-                        &payload.thread_id,
-                        &payload.client_id.to_string(),
-                        payload.created_at,
-                        &xml,
-                    )
-                    .map(|result| SendReceipt {
-                        accepted: result.status
-                            == wechat_protocol::media_send::SendStatus::ServerAccepted,
-                        correlated: result.client_id_matches == Some(true),
-                        server_message_id: result.server_message_id,
-                    })
-            } else if let Some(mentions) = &payload.mentions {
-                native
-                    .send_text_with_source(
-                        &mut state,
-                        &payload.thread_id,
-                        &mentions.text,
-                        payload.created_at,
-                        payload.client_id,
-                        &mentions.source,
-                    )
-                    .map(|result| SendReceipt {
-                        accepted: result.accepted,
-                        correlated: result.returned_destination_matches
-                            && result.returned_client_id_matches,
-                        server_message_id: result.server_message_id,
-                    })
+            let result = if let Some(result) = core.submit_sealed_send(
+                native.as_ref(),
+                &mut state,
+                &payload,
+                &account,
+                &id,
+                &mut server_time,
+            )? {
+                result
             } else if let Some((_, fence)) = &plain_authority {
                 let (guard_core, guard_account, guard_fence, revoked) = (
                     core.clone(),
@@ -2157,6 +2083,8 @@ impl Core {
         let receipt = format!("send-projection:{id}");
         let source = if let Some(note) = &payload.group_note {
             self.project_group_note(account, &payload, note, server, &receipt, server_time)?
+        } else if payload.pat.is_some() {
+            self.project_pat_send(account, id, &payload, server, &receipt)?
         } else if let Some(quote) = &payload.quote {
             self.project_accepted_media_source(
                 account,

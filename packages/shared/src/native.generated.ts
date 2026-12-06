@@ -1636,7 +1636,28 @@ authorId?: string,
 /**
  * Entries in order, at most 200. Empty in a chat's `lastMessage`.
  */
-entries: Array<GroupNoteEntry>, };
+entries: Array<GroupNoteEntry>, } | { "kind": "pat",
+/**
+ * Account ID of the member who patted.
+ */
+fromId: string,
+/**
+ * Account ID of the member who was patted.
+ */
+pattedId: string,
+/**
+ * True when this account was patted.
+ */
+targetsSelf: boolean,
+/**
+ * The server's sentence with `${id}` placeholders. `body` holds it
+ * filled in with current names.
+ */
+template: string,
+/**
+ * The patted member's pat suffix, when the server supplies one.
+ */
+suffix?: string, };
 export type NativeRecallInfo = {
 /**
  * When the daemon first saw the recall, as an RFC 3339 time.
@@ -2601,6 +2622,20 @@ threadId: string,
  * or a `gh_*` Official Account).
  */
 contactId: string, };
+export type PatSendRequest = { "kind": "pat",
+/**
+ * ID of the chat.
+ */
+threadId: string,
+/**
+ * Account ID of the member to pat. Your own ID pats yourself.
+ */
+userId: string,
+/**
+ * Saved message whose sender you are patting, as when you right-click
+ * its avatar. Defaults to that member's latest message in the chat.
+ */
+referenceMessageId?: string, };
 export type MessageForwardMode = "separate" | "combine";
 export type MessageForwardRequest = {
 /**

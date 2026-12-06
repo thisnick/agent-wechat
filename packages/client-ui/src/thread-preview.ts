@@ -32,10 +32,12 @@ export function orderThreads(threads: NativeThread[]): NativeThread[] {
 
 export function messageSummary(message: NativeMessage, senderName: string | null): NativeThreadMessage {
   const kind = messagePresentation(message);
+  // A pat line, like a system notice, shows its sentence with no sender name.
+  const line = kind === "system" || kind === "pat";
   const text =
     kind === "recalled"
       ? recallText(message)
-      : kind === "system"
+      : line
         ? message.body || t("threadPreview.systemMessage")
         : (kind === "summary" || kind === "group_note") && message.summary
           ? formatSummaryPreview(message.summary, message.direction)
@@ -68,9 +70,9 @@ export function messageSummary(message: NativeMessage, senderName: string | null
                             )[message.type] || t("threadPreview.unsupportedMessage");
   return {
     id: message.id,
-    senderId: kind === "system" ? null : message.senderId,
-    senderName: kind === "system" ? null : senderName,
-    direction: kind === "system" ? null : message.direction,
+    senderId: line ? null : message.senderId,
+    senderName: line ? null : senderName,
+    direction: line ? null : message.direction,
     type: kind === "recalled" ? 10000 : message.type,
     text: text.replace(/\s+/g, " ").slice(0, 240),
     ...(kind === "summary" && message.summary ? { summary: message.summary } : {}),
@@ -117,7 +119,8 @@ export function threadPreview(thread: NativeThread): string {
     : message.text.replace(/\s+/g, " ").trim();
   const translated = !hasSummary && Object.hasOwn(PREVIEW_LABELS, normalized) ? PREVIEW_LABELS[normalized]() : normalized;
   const text = emojiText(translated);
-  if (message.type === 10000 || message.type === 10002) return text;
+  // A system notice or a pat (拍一拍) line is its sentence alone, with no sender name.
+  if (message.type === 10000 || message.type === 10002 || message.summary?.kind === "pat") return text;
   if (message.direction === "outgoing") return t("threadPreview.ownMessage", { text });
   if (thread.kind === "group" || thread.id.endsWith("@chatroom"))
     return t("threadPreview.memberMessage", {

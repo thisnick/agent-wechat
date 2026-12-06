@@ -755,8 +755,8 @@ pub(crate) const ROUTES: &[Route] = &[
         query: Body::None,
         response: Body::Untyped,
         status: 202,
-        sdk: &[("request", "NativeTextSendRequest|ShareSendRequest|ContactCardSendRequest|MediaSendRequest|StickerSendRequest|GroupNoteSendRequest"), ("response", "NativeSendIntent|MediaJob")],
-        summary: "Send text, a share card, a contact card, staged media, a stable sticker reference or a Group Note entry. The body shape follows its kind; the same Idempotency-Key returns the original send.",
+        sdk: &[("request", "NativeTextSendRequest|ShareSendRequest|ContactCardSendRequest|MediaSendRequest|StickerSendRequest|GroupNoteSendRequest|PatSendRequest"), ("response", "NativeSendIntent|MediaJob")],
+        summary: "Send text, a share card, a contact card, staged media, a stable sticker reference, a Group Note entry or a pat. The body shape follows its kind; the same Idempotency-Key returns the original send.",
     },
     Route {
         method: "GET",

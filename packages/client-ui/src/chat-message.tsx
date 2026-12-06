@@ -1,6 +1,7 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { NativeMessage, NativeThread } from "@agent-wechat/shared";
 import { HubAvatar } from "./avatars.tsx";
+import { AvatarMenu } from "./avatar-menu.tsx";
 import { ChatHistoryCard } from "./chat-history-viewer.tsx";
 import type { Connection } from "./connection.ts";
 import { messageSenderCardTarget, type ContactCardSummary } from "./contact-card-helpers.ts";
@@ -15,6 +16,8 @@ import { MessageActions } from "./message-actions.tsx";
 import { messagePresentation, recallText, textMessageLink } from "./message-presentation.ts";
 import { MessageSummaryCard } from "./message-summary.tsx";
 import { messageDate as date, messageTime as time } from "./message-time.ts";
+import { PatLine } from "./pat-line.tsx";
+import { patTargetOf } from "./pats.ts";
 import { PendingMessage, type PendingStatus } from "./pending-send.tsx";
 import { quotedText } from "./quote-preview.ts";
 import { QuotedReply } from "./quoted-reply.tsx";
@@ -207,6 +210,7 @@ export function Message({
   onOpenContactCard?: (messageId: string, summary: ContactCardSummary) => void;
 }) {
   const navigation = useConversationNavigation();
+  const article = useRef<HTMLElement>(null);
   const own = m.direction === "outgoing";
   const presentation = messagePresentation(m);
   const textLink = textMessageLink(m);
@@ -220,6 +224,7 @@ export function Message({
       />
     );
   }
+  if (presentation === "pat") return <PatLine message={m} connection={connection} timestamp={time(m.createdAt)} dateTime={date(m.createdAt).toISOString()} />;
   if (presentation === "recalled" && (!m.senderId || !["incoming", "outgoing"].includes(m.direction ?? "")))
     return (
       <article className="message recall-notice" data-message-id={m.id}>
@@ -235,8 +240,10 @@ export function Message({
   const senderName = own ? t("main.you") : name(trimmedSenderId || m.threadId);
   const avatar = <HubAvatar connection={connection} account={m.accountId} username={trimmedSenderId || (!own ? m.threadId : null)} name={senderName} />;
   const senderCardTarget = onOpenSenderCard ? messageSenderCardTarget(m, ownUsername, thread) : null;
+  const patTarget = patTargetOf(m, ownUsername);
   return (
     <article
+      ref={article}
       className={`message ${own ? "own" : ""}${navigation?.target?.id === m.id ? " quote-target" : ""}`}
       data-message-id={m.id}
       data-direction={m.direction}
@@ -254,6 +261,16 @@ export function Message({
       ) : (
         avatar
       )}
+      <AvatarMenu
+        message={m}
+        senderId={patTarget}
+        name={senderName}
+        self={own}
+        connection={connection}
+        disabled={!patTarget || presentation === "recalled"}
+        onViewContact={senderCardTarget && onOpenSenderCard ? () => onOpenSenderCard(senderCardTarget.senderId, senderCardTarget.groupId) : undefined}
+        container={article}
+      />
       <div className="message-body">
         {!own && (
           <div className="message-meta">

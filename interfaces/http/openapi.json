@@ -3660,6 +3660,46 @@
               "entries"
             ],
             "type": "object"
+          },
+          {
+            "description": "Pat line (拍一拍; type 49, subtype 62).",
+            "properties": {
+              "fromId": {
+                "description": "Account ID of the member who patted.",
+                "type": "string"
+              },
+              "kind": {
+                "const": "pat",
+                "type": "string"
+              },
+              "pattedId": {
+                "description": "Account ID of the member who was patted.",
+                "type": "string"
+              },
+              "suffix": {
+                "description": "The patted member's pat suffix, when the server supplies one.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "targetsSelf": {
+                "description": "True when this account was patted.",
+                "type": "boolean"
+              },
+              "template": {
+                "description": "The server's sentence with `${id}` placeholders. `body` holds it\nfilled in with current names.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "fromId",
+              "pattedId",
+              "targetsSelf",
+              "template"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -5926,6 +5966,37 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "PatSendRequest": {
+        "additionalProperties": false,
+        "description": "Pat a member of a chat (拍一拍).",
+        "properties": {
+          "kind": {
+            "const": "pat",
+            "type": "string"
+          },
+          "referenceMessageId": {
+            "description": "Saved message whose sender you are patting, as when you right-click\nits avatar. Defaults to that member's latest message in the chat.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "threadId": {
+            "description": "ID of the chat.",
+            "type": "string"
+          },
+          "userId": {
+            "description": "Account ID of the member to pat. Your own ID pats yourself.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "threadId",
+          "userId"
+        ],
         "type": "object"
       },
       "PeerApplication": {
@@ -12689,7 +12760,7 @@
             ]
           }
         ],
-        "summary": "Send text, a share card, a contact card, staged media, a stable sticker reference or a Group Note entry. The body shape follows its kind; the same Idempotency-Key returns the original send.",
+        "summary": "Send text, a share card, a contact card, staged media, a stable sticker reference, a Group Note entry or a pat. The body shape follows its kind; the same Idempotency-Key returns the original send.",
         "tags": [
           "messages"
         ],
@@ -12712,6 +12783,9 @@
           },
           {
             "$ref": "#/components/schemas/GroupNoteSendRequest"
+          },
+          {
+            "$ref": "#/components/schemas/PatSendRequest"
           }
         ],
         "x-agent-wechat-sdk-response": [

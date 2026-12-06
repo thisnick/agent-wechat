@@ -403,6 +403,20 @@ pub trait Upstream: Send + Sync {
             }
         )
     }
+    /// Send one pat (CGI 849). A lost reply is an uncertain outcome.
+    fn send_pat(
+        &self,
+        _state: &mut AccountState,
+        _chat: &str,
+        _patted: &str,
+        _client_id: &str,
+    ) -> Result<wechat_protocol::pat::SendPatResponse> {
+        bail!(if self.kind() == UpstreamKind::Simulator {
+            codes::UNSUPPORTED_SIMULATOR_OPERATION
+        } else {
+            codes::ACCOUNT_RUNTIME_REQUIRED
+        })
+    }
     fn send_app_msg(
         &self,
         _state: &mut AccountState,

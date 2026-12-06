@@ -133,6 +133,21 @@ test("system-notice previews keep supplied wording without a transport-peer auth
   assert.equal(threadPreview({ id: "example@chatroom", kind: "group", lastMessage }), message.body);
 });
 
+test("pat previews show the sentence with no sender prefix in groups or for our own pat", () => {
+  // The preview shows the stored sentence; the template isn't read here.
+  const summary = { kind: "pat", fromId: "wxid_mei", pattedId: "self", targetsSelf: true, template: "template" };
+  const incoming = { type: 49, text: '"Mei" tickled me', direction: "incoming", senderName: "Mei Chen", summary };
+  assert.equal(threadPreview({ id: "room@chatroom", kind: "group", lastMessage: incoming }), '"Mei" tickled me');
+  const own = {
+    type: 49,
+    text: "I tickled Mei",
+    direction: "outgoing",
+    senderName: null,
+    summary: { ...summary, fromId: "self", pattedId: "wxid_mei", targetsSelf: false },
+  };
+  assert.equal(threadPreview({ id: "wxid_mei", kind: "direct", lastMessage: own }), "I tickled Mei");
+});
+
 test("recalled thread previews show the replacement notice without an inferred sender prefix", () => {
   assert.equal(messageSummary({ type: 49, appMessageType: 8 }, "Bot").text, "Sticker");
   for (const direction of ["incoming", "outgoing", null]) {
