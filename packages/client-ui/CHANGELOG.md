@@ -1,5 +1,11 @@
 # @agent-wechat/client-ui
 
+## 0.13.0-beta.2
+
+### Patch Changes
+
+- [#1016](https://github.com/thisnick/agent-wechat/pull/1016) [`874ee2a`](https://github.com/thisnick/agent-wechat/commit/874ee2a5391b6ee59adea9280dfcf92c29cf6589) Thanks [@thisnick](https://github.com/thisnick)! - Search everything marks its results `aria-busy` from typing until the WeChat lookup for that text answers, so assistive technology knows an "Add someone on WeChat" result may still appear.
+
 ## 0.13.0-beta.1
 
 ### Minor Changes
