@@ -39,7 +39,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
   "$WX/accounts/$ACCOUNT/groups/123456@chatroom/members/refresh"
 ```
 
-Refresh returns `202` with an operation. Poll `GET /accounts/$ACCOUNT/operations/OPERATION_ID` until it finishes.
+Refresh returns `202` with an operation. Poll `GET /accounts/$ACCOUNT/account-operations/OPERATION_ID` until it finishes.
 
 </TabItem>
 </Tabs>
@@ -66,7 +66,7 @@ wx groups clear-announcement '123456@chatroom' --idempotency-key group-clear-001
 wx groups leave '123456@chatroom' --idempotency-key group-leave-001
 ```
 
-Check the result with `wx operations get OPERATION_ID`. `succeeded` means WeChat accepted the request; some members can still fail, so read the per-member results. After a lost response, run the same command with the same key and arguments. If the result is `needs_review`, check the existing operation instead of using a new key.
+Check the result with `wx account-operations get OPERATION_ID`. `succeeded` means WeChat accepted the request; some members can still fail, so read the per-member results. After a lost response, run the same command with the same key and arguments. If the result is `needs_review`, check the existing operation instead of using a new key.
 
 </TabItem>
 <TabItem label="HTTP API">

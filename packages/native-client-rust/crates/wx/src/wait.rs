@@ -4,13 +4,34 @@ use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use std::time::Duration;
 
+/// A daemon resource the CLI polls until it settles.
+#[derive(Clone, Copy)]
+pub enum Polled {
+    Send,
+    MediaJob,
+    Download,
+}
+impl Polled {
+    /// The path segment of the resource's collection.
+    fn segment(self) -> &'static str {
+        match self {
+            Self::Send => "sends",
+            Self::MediaJob => "media-jobs",
+            Self::Download => "downloads",
+        }
+    }
+    /// The longest wait, in seconds, a caller may ask for.
+    fn max_wait(self) -> u64 {
+        match self {
+            Self::MediaJob | Self::Download => 3600,
+            Self::Send => 900,
+        }
+    }
+}
+
 /// Polls a daemon resource until it leaves an active state, the wait expires, or Ctrl-C arrives.
-pub async fn wait_resource(r: &Remote, mut value: Value, kind: &str, wait: u64) -> Result<Value> {
-    let max_wait = if matches!(kind, "jobs" | "downloads") {
-        3600
-    } else {
-        900
-    };
+pub async fn wait_resource(r: &Remote, mut value: Value, kind: Polled, wait: u64) -> Result<Value> {
+    let max_wait = kind.max_wait();
     if wait > max_wait {
         bail!("wait must be at most{max_wait}seconds");
     }
@@ -36,7 +57,7 @@ pub async fn wait_resource(r: &Remote, mut value: Value, kind: &str, wait: u64) 
         }
         let id = value["id"].as_str().context("resource identity missing")?;
         let remaining = deadline.saturating_duration_since(std::time::Instant::now());
-        let request_path = r.path(&format!("{kind}/{}", encode(id)))?;
+        let request_path = r.path(&format!("{}/{}", kind.segment(), encode(id)))?;
         let next = tokio::select! {
             _ = tokio::signal::ctrl_c() => {
                 set_exit(130);

@@ -1046,7 +1046,10 @@ test("completed upload reuse is an explicit option on the original job retry", a
     ...options,
     fetch: async (url, init) => {
       const body = JSON.parse(init.body);
-      assert.equal(String(url), "http://127.0.0.1:6174/v1/accounts/a/jobs/original-job/" + (body.reuseCompletedUpload ? "retry-completed-upload" : "retry"));
+      assert.equal(
+        String(url),
+        "http://127.0.0.1:6174/v1/accounts/a/media-jobs/original-job/" + (body.reuseCompletedUpload ? "retry-completed-upload" : "retry"),
+      );
       assert.equal(init.method, "POST");
       bodies.push(body);
       return Response.json({ id: "original-job", state: "queued", attempts: 1 });
@@ -1063,7 +1066,7 @@ test("an older daemon cannot turn completed-upload reuse into a normal retry", a
     ...options,
     fetch: async (url, init) => {
       calls++;
-      assert.ok(String(url).endsWith("/jobs/original-job/retry-completed-upload"));
+      assert.ok(String(url).endsWith("/media-jobs/original-job/retry-completed-upload"));
       return Response.json({ error: { code: "not_found", retryable: false } }, { status: 404 });
     },
   });

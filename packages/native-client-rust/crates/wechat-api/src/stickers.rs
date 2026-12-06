@@ -102,7 +102,7 @@ fn collection_match(headers: &HeaderMap) -> ApiResult<String> {
     Ok(revision.to_owned())
 }
 fn submitted_job(job: MediaJob) -> Response {
-    let location = format!("/v1/accounts/{}/jobs/{}", job.account_id, job.id);
+    let location = format!("/v1/accounts/{}/media-jobs/{}", job.account_id, job.id);
     (StatusCode::ACCEPTED, [("location", location)], Json(job)).into_response()
 }
 async fn add(

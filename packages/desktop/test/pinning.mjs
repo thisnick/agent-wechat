@@ -277,7 +277,7 @@ export async function pinningAcceptance({ script, invoke, until, resize, key, ho
       const op = operations.get(url.searchParams.get("key"));
       return json(op ?? { error: { code: "not_found" } }, op ? 200 : 404);
     }
-    if (path.includes("/operations/")) {
+    if (path.includes("/account-operations/")) {
       const op = [...operations.values()].find((op) => path.endsWith("/" + op.id));
       return json(op ?? { error: { code: "not_found" } }, op ? 200 : 404);
     }

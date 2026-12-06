@@ -86,7 +86,7 @@ Large files can take a while to upload and verify. A send keeps going after your
 `--wait` is in seconds. The default is 30, and attachment jobs allow up to 3,600. Use `--detach` to return at once. If the wait ends first, inspect the job:
 
 ```bash
-wx jobs get JOB_ID
+wx media-jobs get JOB_ID
 ```
 
 While the daemon checks the uploaded bytes, the output shows `Phase: readback` and `State: running`. Keep the job ID and the idempotency key. Retrying with the same key never sends the file twice.
@@ -97,7 +97,7 @@ While the daemon checks the uploaded bytes, the output shows `Phase: readback` a
 Poll the job until it finishes:
 
 ```bash
-curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/jobs/JOB_ID"
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/media-jobs/JOB_ID"
 ```
 
 Allow up to an hour for large files.
@@ -196,7 +196,7 @@ See the [HTTP messages reference](/reference/http/messages/) for the request and
 - **Upload cleanup.** The daemon deletes an uploaded source a day after every send that used it has finished. To delete one sooner, call `DELETE /v1/accounts/{account}/uploads/{id}`. It fails with `upload_in_use` while a send still needs it.
 - **File types.** A video container can hold a codec the daemon can't prepare. If a video send fails during preparation, export it as MP4 and try again.
 - **What the check covers.** Before the message is sent, the daemon downloads the upload again and compares it with your file. For a file over 25 MiB it fetches only the first 512 KiB, in one request, and doesn't read the rest back.
-- **Retries.** After a verification failure, `wx jobs retry JOB_ID --reuse-completed-upload` reuses the uploaded file. Use it only when the message was never submitted. A send with an uncertain result needs review; the daemon never sends it again on its own.
-- **Pending and failed downloads.** A received attachment shows `pending` while its download waits or runs; each account downloads two at a time. A download that ends without bytes shows `failed` or `cancelled`, with a `reason`. To try a failed image, voice note or sticker again (it reports `retryable: true`), request it again with `wx messages media` or `POST /v1/accounts/{account}/messages/{id}/media-transfers`. A cancelled download keeps its job: run `wx jobs retry JOB_ID` or `POST /jobs/{id}/retry`. In the app, select **Retry**.
+- **Retries.** After a verification failure, `wx media-jobs retry JOB_ID --reuse-completed-upload` reuses the uploaded file. Use it only when the message was never submitted. A send with an uncertain result needs review; the daemon never sends it again on its own.
+- **Pending and failed downloads.** A received attachment shows `pending` while its download waits or runs; each account downloads two at a time. A download that ends without bytes shows `failed` or `cancelled`, with a `reason`. To try a failed image, voice note or sticker again (it reports `retryable: true`), request it again with `wx messages media` or `POST /v1/accounts/{account}/messages/{id}/media-transfers`. A cancelled download keeps its job: run `wx media-jobs retry JOB_ID` or `POST /media-jobs/{id}/retry`. In the app, select **Retry**.
 - **Automatic downloads.** The account setting `--auto-download-max-mb` controls which files download without you asking. See [Settings](/use/settings/).
 </Aside>

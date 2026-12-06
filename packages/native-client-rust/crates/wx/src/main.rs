@@ -25,6 +25,8 @@ mod doctor_discovery;
 mod downloads_cli;
 mod events;
 mod feedback;
+mod job_commands;
+use job_commands::{MediaJobAction, MediaJobsCommand, OperationAction};
 mod login;
 mod messages_send_args;
 mod outcome;
@@ -33,6 +35,7 @@ mod parent_watch;
 mod port_owner;
 mod profile_cli;
 mod profile_export;
+mod renamed_routes;
 mod run_account;
 mod run_commands;
 mod run_startup;
@@ -192,15 +195,17 @@ enum Command {
         #[command(subcommand)]
         command: ChatCommand,
     },
-    /// Inspect background jobs and repair local profile writes.
-    Jobs {
+    /// Inspect, cancel or retry media jobs: file, image, video and voice sends, downloads and sticker work.
+    #[command(alias = "jobs")]
+    MediaJobs {
         #[command(subcommand)]
-        command: JobsAction,
+        command: MediaJobsCommand,
     },
-    /// Inspect, cancel or retry account operations.
-    Operations {
+    /// Inspect or cancel account operations: sign-in, sync, recall, forward, contact and group changes, and media writeback repair.
+    #[command(alias = "operations")]
+    AccountOperations {
         #[command(subcommand)]
-        command: ResourceAction,
+        command: OperationAction,
     },
     /// Sign the selected account in or out of WeChat.
     Auth {
@@ -366,45 +371,6 @@ enum AccountCommand {
     },
     /// Disconnect the selected account while keeping its saved login.
     Disconnect,
-}
-#[derive(Subcommand)]
-enum JobsAction {
-    #[command(flatten)]
-    Resource(ResourceAction),
-    /// Repair local profile writes using saved bytes and receipts.
-    RepairWriteback {
-        /// Repair at most this many saved items in one run (1 to 100).
-        #[arg(long, default_value_t = 25)]
-        limit: usize,
-        /// Return as soon as the work is queued instead of waiting for it.
-        #[arg(long)]
-        detach: bool,
-        /// Seconds to wait for completion; the work keeps running after the wait ends.
-        #[arg(long, default_value_t = 30, conflicts_with = "detach")]
-        wait: u64,
-    },
-}
-#[derive(Subcommand)]
-enum ResourceAction {
-    #[command(alias = "status")]
-    /// Show the current result and state of an item by ID.
-    Get {
-        /// ID printed when the job, operation or login attempt was started.
-        id: String,
-    },
-    /// Request cancellation of an item by ID.
-    Cancel {
-        /// ID printed when the job, operation or login attempt was started.
-        id: String,
-    },
-    /// Retry an eligible failed item by ID.
-    Retry {
-        /// ID printed when the job, operation or login attempt was started.
-        id: String,
-        /// Reuse a completed file upload whose message submission never started.
-        #[arg(long)]
-        reuse_completed_upload: bool,
-    },
 }
 #[derive(Subcommand)]
 enum ContactCommand {
@@ -843,7 +809,7 @@ enum AuthCommand {
     /// Inspect or cancel a WeChat login attempt.
     Attempts {
         #[command(subcommand)]
-        command: ResourceAction,
+        command: OperationAction,
     },
     /// Sign in using saved device trust or a phone-approved QR code.
     Login {
@@ -984,10 +950,10 @@ enum MessageCommand {
         #[command(subcommand)]
         command: SendAction,
     },
-    /// Inspect or cancel outgoing voice jobs.
+    /// Inspect, cancel or retry outgoing voice jobs.
     Voice {
         #[command(subcommand)]
-        command: ResourceAction,
+        command: MediaJobAction,
     },
     /// List messages in a chat.
     List {
@@ -1376,6 +1342,8 @@ struct Remote {
     target: Option<connection::ClientTarget>,
     is_status_command: bool,
     auto_start: Option<AutoStart>,
+    /// Whether the daemon predates the `media-jobs` and `account-operations` paths.
+    older_paths: renamed_routes::OlderPaths,
 }
 impl Remote {
     fn parse_base(endpoint: &str) -> Result<reqwest::Url> {
@@ -1418,6 +1386,7 @@ impl Remote {
             target: None,
             is_status_command: false,
             auto_start: None,
+            older_paths: Default::default(),
         }
     }
     fn new(config: crate::config::ClientConfig) -> Result<Self> {
@@ -1437,6 +1406,7 @@ impl Remote {
             target: None,
             is_status_command: false,
             auto_start: None,
+            older_paths: Default::default(),
         })
     }
     async fn connect(
@@ -1518,6 +1488,7 @@ impl Remote {
             target: Some(target),
             is_status_command,
             auto_start,
+            older_paths: Default::default(),
         })
     }
     fn bearer_token(&self) -> String {
@@ -1593,6 +1564,9 @@ impl Remote {
         timeout: Duration,
         revision: Option<&str>,
     ) -> Result<reqwest::Response> {
+        let older = renamed_routes::older_path(path);
+        let path = self.older_paths.choose(path, older.as_deref());
+        let started = std::time::Instant::now();
         let mut retried_after_start = false;
         let response = loop {
             let request =
@@ -1665,6 +1639,11 @@ impl Remote {
                 }
             }
             let error: Value = response.json().await.unwrap_or(Value::Null);
+            if let Some(older) = self.older_paths.retry(path, older.as_deref(), code, &error) {
+                let left = timeout.saturating_sub(started.elapsed());
+                let retry = self.response_with_revision(method, older, body, key, left, revision);
+                return Box::pin(retry).await;
+            }
             let error_code = error["error"]["code"].as_str().unwrap_or("request_failed");
             let exit = if code.as_u16() == 401 || code.as_u16() == 403 {
                 4
@@ -1992,7 +1971,7 @@ async fn wait_operation_checked(
             .context("operation identity missing")?
             .to_string();
         let remaining = deadline.saturating_duration_since(std::time::Instant::now());
-        let next = tokio::select! {_=tokio::signal::ctrl_c()=>{set_exit(130);op["clientInterrupted"]=json!(true);return Ok(op);},next=tokio::time::timeout(remaining,async{tokio::time::sleep(Duration::from_millis(250)).await;r.get(&r.path(&format!("operations/{}",encode(&id)))?).await})=>next};
+        let next = tokio::select! {_=tokio::signal::ctrl_c()=>{set_exit(130);op["clientInterrupted"]=json!(true);return Ok(op);},next=tokio::time::timeout(remaining,async{tokio::time::sleep(Duration::from_millis(250)).await;r.get(&r.path(&format!("account-operations/{}",encode(&id)))?).await})=>next};
         match next {
             Ok(result) => {
                 op = result.with_context(|| {

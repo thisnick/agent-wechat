@@ -18,6 +18,12 @@ wx --token-file | takes <TOKEN_FILE>, global | Read the API token from a local p
 wx --token-stdin | switch, global | Read this invocation's API key from a private stdin pipe
 wx access-tokens | hidden alias | Alias of wx tokens
 wx account | hidden alias | Alias of wx accounts
+wx account-operations | - | Inspect or cancel account operations: sign-in, sync, recall, forward, contact and group changes, and media writeback repair
+wx account-operations cancel | - | Ask an account operation to stop
+wx account-operations cancel <ID> | position 1, required | Operation ID printed by a sign-in or sign-out, sync, recall, forward, contact or group change, or media writeback repair
+wx account-operations get | - | Show an account operation's current state and result
+wx account-operations get <ID> | position 1, required | Operation ID printed by a sign-in or sign-out, sync, recall, forward, contact or group change, or media writeback repair
+wx account-operations status | hidden alias | Alias of wx account-operations get
 wx accounts | - | Manage accounts and inspect or connect the selected account
 wx accounts alias | - | Rename an account's alias
 wx accounts alias <ALIAS> | position 2, required | New alias for the account
@@ -44,13 +50,10 @@ wx accounts settings --auto-download-max-mb | takes <AUTO_DOWNLOAD_MAX_MB> | Max
 wx accounts status | - | Show authentication and connection state for the selected account
 wx auth | - | Sign the selected account in or out of WeChat
 wx auth attempts | - | Inspect or cancel a WeChat login attempt
-wx auth attempts cancel | - | Request cancellation of an item by ID
-wx auth attempts cancel <ID> | position 1, required | ID printed when the job, operation or login attempt was started
-wx auth attempts get | - | Show the current result and state of an item by ID
-wx auth attempts get <ID> | position 1, required | ID printed when the job, operation or login attempt was started
-wx auth attempts retry | - | Retry an eligible failed item by ID
-wx auth attempts retry --reuse-completed-upload | switch | Reuse a completed file upload whose message submission never started
-wx auth attempts retry <ID> | position 1, required | ID printed when the job, operation or login attempt was started
+wx auth attempts cancel | - | Ask an account operation to stop
+wx auth attempts cancel <ID> | position 1, required | Operation ID printed by a sign-in or sign-out, sync, recall, forward, contact or group change, or media writeback repair
+wx auth attempts get | - | Show an account operation's current state and result
+wx auth attempts get <ID> | position 1, required | Operation ID printed by a sign-in or sign-out, sync, recall, forward, contact or group change, or media writeback repair
 wx auth attempts status | hidden alias | Alias of wx auth attempts get
 wx auth cancel | - | Cancel a login attempt by ID
 wx auth cancel <ID> | position 1, required | Login attempt ID printed by wx auth login
@@ -551,25 +554,26 @@ wx groups rename <NAME> | position 2, required | New shared name for the group
 wx groups sync | - | Refresh the catalog from WeChat
 wx groups sync --detach | switch | Return as soon as the work is queued instead of waiting for it
 wx groups sync --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
-wx jobs | - | Inspect background jobs and repair local profile writes
-wx jobs cancel | - | Request cancellation of an item by ID
-wx jobs cancel <ID> | position 1, required | ID printed when the job, operation or login attempt was started
-wx jobs get | - | Show the current result and state of an item by ID
-wx jobs get <ID> | position 1, required | ID printed when the job, operation or login attempt was started
-wx jobs repair-writeback | - | Repair local profile writes using saved bytes and receipts
-wx jobs repair-writeback --detach | switch | Return as soon as the work is queued instead of waiting for it
-wx jobs repair-writeback --limit | takes <LIMIT>, default 25 | Repair at most this many saved items in one run (1 to 100)
-wx jobs repair-writeback --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
-wx jobs retry | - | Retry an eligible failed item by ID
-wx jobs retry --reuse-completed-upload | switch | Reuse a completed file upload whose message submission never started
-wx jobs retry <ID> | position 1, required | ID printed when the job, operation or login attempt was started
-wx jobs status | hidden alias | Alias of wx jobs get
+wx jobs | hidden alias | Alias of wx media-jobs
 wx licenses | - | Show bundled third-party license notices
 wx lookup-contacts | hidden | Look up known contact IDs on the selected account
 wx lookup-contacts <IDS> | position 1, required, repeatable | One or two distinct contact IDs to look up live on WeChat
 wx lookup-group | hidden | Look up a known group ID on the selected account
 wx lookup-group --version | takes <VERSION>, default 0 | Roster version to request from WeChat; the reply shows the current version
 wx lookup-group <ROOM> | position 1, required | Group ID, ending in @chatroom, to fetch the member roster for
+wx media-jobs | - | Inspect, cancel or retry media jobs: file, image, video and voice sends, downloads and sticker work
+wx media-jobs cancel | - | Ask a media job to stop
+wx media-jobs cancel <ID> | position 1, required | Job ID, starting with job_, printed by a file, image, video or voice send, a download or a sticker command
+wx media-jobs get | - | Show a media job's current state, step and result
+wx media-jobs get <ID> | position 1, required | Job ID, starting with job_, printed by a file, image, video or voice send, a download or a sticker command
+wx media-jobs repair-writeback | - | Repair local profile writes using saved bytes and receipts. It runs as an account operation
+wx media-jobs repair-writeback --detach | switch | Return as soon as the work is queued instead of waiting for it
+wx media-jobs repair-writeback --limit | takes <LIMIT>, default 25 | Repair at most this many saved items in one run (1 to 100)
+wx media-jobs repair-writeback --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
+wx media-jobs retry | - | Retry a failed media job that reports retryable
+wx media-jobs retry --reuse-completed-upload | switch | Reuse a completed file upload whose message submission never started
+wx media-jobs retry <ID> | position 1, required | Job ID, starting with job_, printed by a file, image, video or voice send, a download or a sticker command
+wx media-jobs status | hidden alias | Alias of wx media-jobs get
 wx messages | - | Read or send messages and retrieve their attachments
 wx messages download | - | Download one or more stored messages as a raw file, ZIP archive or extracted directory
 wx messages download --cached-only | switch | Use only rendered text and copies the daemon has already saved; never start a transfer
@@ -662,27 +666,19 @@ wx messages sends get <ID> | position 1, required | Send ID printed by wx messag
 wx messages sends lookup | - | Find an outgoing send by its original idempotency key
 wx messages sends lookup --idempotency-key | required, takes <IDEMPOTENCY_KEY> | Key that was given when the send was submitted
 wx messages sync | - | Fetch new messages for the selected account
-wx messages voice | - | Inspect or cancel outgoing voice jobs
-wx messages voice cancel | - | Request cancellation of an item by ID
-wx messages voice cancel <ID> | position 1, required | ID printed when the job, operation or login attempt was started
-wx messages voice get | - | Show the current result and state of an item by ID
-wx messages voice get <ID> | position 1, required | ID printed when the job, operation or login attempt was started
-wx messages voice retry | - | Retry an eligible failed item by ID
+wx messages voice | - | Inspect, cancel or retry outgoing voice jobs
+wx messages voice cancel | - | Ask a media job to stop
+wx messages voice cancel <ID> | position 1, required | Job ID, starting with job_, printed by a file, image, video or voice send, a download or a sticker command
+wx messages voice get | - | Show a media job's current state, step and result
+wx messages voice get <ID> | position 1, required | Job ID, starting with job_, printed by a file, image, video or voice send, a download or a sticker command
+wx messages voice retry | - | Retry a failed media job that reports retryable
 wx messages voice retry --reuse-completed-upload | switch | Reuse a completed file upload whose message submission never started
-wx messages voice retry <ID> | position 1, required | ID printed when the job, operation or login attempt was started
+wx messages voice retry <ID> | position 1, required | Job ID, starting with job_, printed by a file, image, video or voice send, a download or a sticker command
 wx messages voice status | hidden alias | Alias of wx messages voice get
 wx messages watch | - | Stream message events, optionally saving a resume cursor
 wx messages watch --after | takes <AFTER> | Start after this event cursor, such as the last one you processed. Without it, the watch resumes from --cursor-file or starts from the newest event
 wx messages watch --cursor-file | takes <CURSOR_FILE> | Save the last event cursor to this private file and resume from it next time
-wx operations | - | Inspect, cancel or retry account operations
-wx operations cancel | - | Request cancellation of an item by ID
-wx operations cancel <ID> | position 1, required | ID printed when the job, operation or login attempt was started
-wx operations get | - | Show the current result and state of an item by ID
-wx operations get <ID> | position 1, required | ID printed when the job, operation or login attempt was started
-wx operations retry | - | Retry an eligible failed item by ID
-wx operations retry --reuse-completed-upload | switch | Reuse a completed file upload whose message submission never started
-wx operations retry <ID> | position 1, required | ID printed when the job, operation or login attempt was started
-wx operations status | hidden alias | Alias of wx operations get
+wx operations | hidden alias | Alias of wx account-operations
 wx profile | hidden alias | Alias of wx profiles
 wx profiles | - | Register and read stopped local WeChat profiles
 wx profiles add | - | Register the path and optional key file of a stopped local profile

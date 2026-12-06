@@ -31,7 +31,7 @@ In PowerShell, run `wx completions powershell | Out-String | Invoke-Expression` 
 | 4 | Token rejected or missing a scope |
 | 5 | Login needed |
 | 6 | Needs you: approve on the phone or scan the QR |
-| 7 | Still running when the wait ended; check again later with `wx jobs get JOB_ID` |
+| 7 | Still running when the wait ended; check again later with `wx media-jobs get JOB_ID` or `wx account-operations get OPERATION_ID` |
 | 8 | Unknown outcome (`needs_review`): don't resend |
 | 9 | Failed |
 | 130 | Interrupted (the daemon keeps working) |

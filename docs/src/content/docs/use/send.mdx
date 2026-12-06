@@ -185,7 +185,7 @@ wx messages forward TARGET_CHAT_ID MSG_1 MSG_2 --from SOURCE_CHAT_ID \
   --mode combine --title "Lunch plans"
 ```
 
-The command waits up to 30 seconds for completion (use `--detach` to return immediately, then inspect with `wx operations get OPERATION_ID`).
+The command waits up to 30 seconds for completion (use `--detach` to return immediately, then inspect with `wx account-operations get OPERATION_ID`).
 
 </TabItem>
 <TabItem label="HTTP API">
@@ -199,7 +199,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
   "$WX/accounts/$ACCOUNT/forwards"
 ```
 
-The token needs `read` and `send` scope (plus `media` scope when forwarding media attachments or stickers one by one). The request returns `202` with an operation (`kind: "message_forward"`) to poll with `GET /operations/{id}` or stop unstarted items with `DELETE /operations/{id}`. If a response is lost, look it up with `GET /forwards/by-idempotency-key?key=`.
+The token needs `read` and `send` scope (plus `media` scope when forwarding media attachments or stickers one by one). The request returns `202` with an operation (`kind: "message_forward"`) to poll with `GET /account-operations/{id}` or stop unstarted items with `DELETE /account-operations/{id}`. If a response is lost, look it up with `GET /forwards/by-idempotency-key?key=`.
 
 </TabItem>
 </Tabs>

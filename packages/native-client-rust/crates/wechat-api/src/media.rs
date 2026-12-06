@@ -76,11 +76,11 @@ pub(super) fn routes() -> Router<App> {
         )
         .api_route("/v1/accounts/{a}/media/{id}", get(asset))
         .api_route("/v1/accounts/{a}/media/{id}/content", get(content))
-        .api_route("/v1/accounts/{a}/jobs/{id}", get(job))
-        .api_route("/v1/accounts/{a}/jobs/{id}/cancel", post(cancel_job))
-        .api_route("/v1/accounts/{a}/jobs/{id}/retry", post(retry_job))
+        .api_route("/v1/accounts/{a}/media-jobs/{id}", get(job))
+        .api_route("/v1/accounts/{a}/media-jobs/{id}/cancel", post(cancel_job))
+        .api_route("/v1/accounts/{a}/media-jobs/{id}/retry", post(retry_job))
         .api_route(
-            "/v1/accounts/{a}/jobs/{id}/retry-completed-upload",
+            "/v1/accounts/{a}/media-jobs/{id}/retry-completed-upload",
             post(retry_completed_upload),
         )
         .api_route(
@@ -355,7 +355,7 @@ async fn job(
     State(app): State<App>,
     Extension(c): Extension<Claims>,
     Path((a, id)): Path<(String, String)>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<wechat_core::media_types::MediaJob>> {
     c.require(Some(&a), "media")
         .or_else(|_| c.require(Some(&a), "send"))?;
     let media = app.core.media(&a);
@@ -371,15 +371,13 @@ async fn job(
             "media"
         },
     )?;
-    Ok(Json(
-        serde_json::to_value(job).map_err(anyhow::Error::from)?,
-    ))
+    Ok(Json(job))
 }
 async fn cancel_job(
     State(app): State<App>,
     Extension(c): Extension<Claims>,
     Path((a, id)): Path<(String, String)>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Json<wechat_core::media_types::MediaJob>> {
     c.require(Some(&a), "media")
         .or_else(|_| c.require(Some(&a), "send"))?;
     let media = app.core.media(&a);
@@ -395,16 +393,14 @@ async fn cancel_job(
             "media"
         },
     )?;
-    Ok(Json(
-        serde_json::to_value(media.cancel_job(&id)?).map_err(anyhow::Error::from)?,
-    ))
+    Ok(Json(media.cancel_job(&id)?))
 }
 async fn retry_job(
     State(app): State<App>,
     Extension(c): Extension<Claims>,
     Path((a, id)): Path<(String, String)>,
     request: Option<Json<contracts::NativeMediaJobRetryRequest>>,
-) -> ApiResult<(StatusCode, Json<Value>)> {
+) -> ApiResult<(StatusCode, Json<wechat_core::media_types::MediaJob>)> {
     c.require(Some(&a), "media")
         .or_else(|_| c.require(Some(&a), "send"))?;
     let media = app.core.media(&a);
@@ -429,18 +425,14 @@ async fn retry_job(
             "completed_upload_retry_route_required",
         ));
     }
-    let retried = media.retry_job(&id)?;
-    Ok((
-        StatusCode::ACCEPTED,
-        Json(serde_json::to_value(retried).map_err(anyhow::Error::from)?),
-    ))
+    Ok((StatusCode::ACCEPTED, Json(media.retry_job(&id)?)))
 }
 async fn retry_completed_upload(
     State(app): State<App>,
     Extension(c): Extension<Claims>,
     Path((a, id)): Path<(String, String)>,
     Json(request): Json<contracts::NativeMediaJobRetryRequest>,
-) -> ApiResult<(StatusCode, Json<Value>)> {
+) -> ApiResult<(StatusCode, Json<wechat_core::media_types::MediaJob>)> {
     c.require(Some(&a), "send")?;
     if request.reuse_completed_upload != Some(true) {
         return Err(ApiError(
@@ -449,10 +441,7 @@ async fn retry_completed_upload(
         ));
     }
     let retried = app.core.media(&a).retry_completed_upload(&id).await?;
-    Ok((
-        StatusCode::ACCEPTED,
-        Json(serde_json::to_value(retried).map_err(anyhow::Error::from)?),
-    ))
+    Ok((StatusCode::ACCEPTED, Json(retried)))
 }
 async fn content(
     State(app): State<App>,

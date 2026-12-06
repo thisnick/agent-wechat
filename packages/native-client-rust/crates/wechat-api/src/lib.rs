@@ -16,6 +16,7 @@ mod http_interface_tests;
 mod http_route_table;
 mod media;
 mod read_state;
+mod routing;
 #[cfg(test)]
 mod schema_listing;
 mod stickers;
@@ -33,6 +34,7 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
+use routing::ApiRoute;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -885,37 +887,6 @@ async fn revoke_token(
     }
     Ok(Json(json!({"revoked":app.core.store.revoke_token(&id)?})))
 }
-/// Registers a route. Test builds also record its path, so a test can prove the
-/// route table behind `interfaces/http/routes.txt` lists every route.
-trait ApiRoute {
-    fn api_route(self, path: &'static str, methods: axum::routing::MethodRouter<App>) -> Self;
-}
-impl ApiRoute for Router<App> {
-    fn api_route(self, path: &'static str, methods: axum::routing::MethodRouter<App>) -> Self {
-        #[cfg(test)]
-        recorded_routes::record(path);
-        self.route(path, methods)
-    }
-}
-#[cfg(test)]
-mod recorded_routes {
-    use std::cell::RefCell;
-    thread_local! {
-        static PATHS: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
-    }
-    pub(crate) fn record(path: &'static str) {
-        PATHS.with(|paths| paths.borrow_mut().push(path));
-    }
-    /// Builds with a clean record and returns the paths registered meanwhile.
-    pub(crate) fn capture<T>(build: impl FnOnce() -> T) -> (T, Vec<&'static str>) {
-        PATHS.with(|paths| paths.borrow_mut().clear());
-        let built = build();
-        (
-            built,
-            PATHS.with(|paths| std::mem::take(&mut *paths.borrow_mut())),
-        )
-    }
-}
 fn call_routes() -> Router<App> {
     calls::routes()
 }
@@ -949,10 +920,10 @@ pub fn router(core: Arc<Core>, token: &str) -> Router {
         .api_route("/v1/accounts/{a}/auth/disconnect", post(disconnect))
         .api_route("/v1/accounts/{a}/auth/logout-local", post(local_logout))
         .api_route(
-            "/v1/accounts/{a}/operations/{id}",
+            "/v1/accounts/{a}/account-operations/{id}",
             get(operation).delete(cancel),
         )
-        .api_route("/v1/accounts/{a}/operations/{id}/qr", get(qr))
+        .api_route("/v1/accounts/{a}/account-operations/{id}/qr", get(qr))
         .api_route("/v1/accounts/{a}/sync", post(sync))
         .api_route("/v1/accounts/{a}/threads", get(threads))
         .api_route("/v1/accounts/{a}/contacts", get(contacts::list))
@@ -2200,18 +2171,19 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::ACCEPTED);
         assert_eq!(operation["kind"], "media-writeback");
-        let lookup = format!(
-            "/v1/accounts/one/operations/{}",
-            operation["id"].as_str().unwrap()
-        );
-        assert_eq!(
-            call(app.clone(), "GET", &lookup, Some(media), None).await.0,
-            StatusCode::OK
-        );
-        assert_eq!(
-            call(app.clone(), "GET", &lookup, Some(read), None).await.0,
-            StatusCode::FORBIDDEN
-        );
+        // The current path and the older one answer the same way.
+        for collection in ["account-operations", "operations"] {
+            let id = operation["id"].as_str().unwrap();
+            let lookup = format!("/v1/accounts/one/{collection}/{id}");
+            assert_eq!(
+                call(app.clone(), "GET", &lookup, Some(media), None).await.0,
+                StatusCode::OK
+            );
+            assert_eq!(
+                call(app.clone(), "GET", &lookup, Some(read), None).await.0,
+                StatusCode::FORBIDDEN
+            );
+        }
         assert_eq!(
             call(
                 app,

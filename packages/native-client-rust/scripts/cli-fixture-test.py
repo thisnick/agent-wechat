@@ -44,15 +44,15 @@ with tempfile.TemporaryDirectory(prefix="native-cli-fixture-") as temporary:
                 version = int(parse_qs(urlsplit(self.path).query)["version"][0])
                 return self.reply({"id": "fixture@chatroom", "version": version, "items": []})
             if path.endswith("/sends/by-idempotency-key") or path.endswith("/sends/send-fixture"):return self.reply({"id":"send-fixture","state":state["mode"]})
-            if path.endswith("/operations/login-fixture/qr"):
+            if path.endswith("/account-operations/login-fixture/qr"):
                 assert "generation=1" in self.path
                 return self.reply(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a2ioAAAAASUVORK5CYII="),kind="image/png")
-            if path.endswith("/operations/login-fixture"):
+            if path.endswith("/account-operations/login-fixture"):
                 if state.get("lan_mode"):
                     state["lan_polls"]=state.get("lan_polls",0)+1
                     return self.reply({"id":"login-fixture","state":"succeeded" if state["lan_polls"]>=2 else "awaiting_approval","result":{"qrAvailable":False,"qrGeneration":1,"lanChallenge":"waiting_for_phone"}})
                 return self.reply({"id":"login-fixture","state":"awaiting_scan","result":{"qrAvailable":True,"qrGeneration":1}})
-            if "/operations/recall-" in path:
+            if "/account-operations/recall-" in path:
                 operation=state["recall_operations"][path.split("/")[-1]]
                 return self.reply({**operation,"id":"wrong-operation"} if state["recall_wrong_get"] else operation)
             if path.endswith("/messages/m"):
@@ -108,7 +108,7 @@ with tempfile.TemporaryDirectory(prefix="native-cli-fixture-") as temporary:
                 return self.reply({"id":"login-fixture","state":"awaiting_scan","result":{"qrAvailable":True,"qrGeneration":1}},202)
             self.reply({"error":{"code":"fixture_not_found"}},404)
         def do_DELETE(self):
-            self.authenticated();assert self.path.endswith("/operations/login-fixture");state["cancelled"]+=1;self.reply({"id":"login-fixture","state":"cancelled","result":{}})
+            self.authenticated();assert self.path.endswith("/account-operations/login-fixture");state["cancelled"]+=1;self.reply({"id":"login-fixture","state":"cancelled","result":{}})
     server=ThreadingHTTPServer(("127.0.0.1",0),Fixture);threading.Thread(target=server.serve_forever,daemon=True).start()
     env={k:v for k,v in os.environ.items() if not k.startswith("AGENT_WECHAT_")};env.update(HOME=str(root),XDG_CONFIG_HOME=str(root/"config"))
     args=[binary,"--json","--config",str(config),"--server",f"http://127.0.0.1:{server.server_port}","--token-file",str(token)]

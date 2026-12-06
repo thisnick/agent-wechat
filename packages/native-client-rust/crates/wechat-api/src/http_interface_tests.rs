@@ -7,7 +7,8 @@
 //! without a table entry fails `http_interface_route_table_is_complete`.
 use crate::{
     http_route_table::{Body, Idempotency, Route, Scope, ROUTES},
-    recorded_routes, router,
+    router,
+    routing::{older_path, recorded_routes},
     schema_listing::{
         check_file, collapse_single_alternatives, to_json_text, Components, Direction, Row, Walker,
     },
@@ -263,8 +264,48 @@ fn payload_rows() -> Vec<Row> {
     rows
 }
 
+/// Operation IDs the renamed routes had, which their older paths keep.
+const OLDER_IDS: &[(&str, &str)] = &[
+    ("getMediaJob", "getJob"),
+    ("cancelMediaJob", "cancelJob"),
+    ("retryMediaJob", "retryJob"),
+    ("retryMediaJobCompletedUpload", "retryJobCompletedUpload"),
+    ("getAccountOperation", "getOperation"),
+    ("cancelAccountOperation", "cancelOperation"),
+    ("getAccountOperationQr", "getOperationQr"),
+];
+
+/// Each renamed route with the older path it still answers at and the
+/// operation ID that path keeps.
+fn older_routes() -> impl Iterator<Item = (&'static Route, &'static str, &'static str)> {
+    ROUTES.iter().filter_map(|route| {
+        let older = older_path(route.path)?;
+        let (_, id) = OLDER_IDS
+            .iter()
+            .find(|(current, _)| *current == route.id)
+            .unwrap_or_else(|| panic!("add the older operation ID of {} to OLDER_IDS", route.id));
+        Some((route, older, *id))
+    })
+}
+
+/// The row of a renamed route's older path: the same contract, marked deprecated.
+fn older_route_row(route: &Route, older: &str) -> Row {
+    let current = route_row(route);
+    let mut attributes = vec!["deprecated alias".to_owned()];
+    attributes.extend(current.attributes);
+    Row {
+        item: format!("route {} {older}", route.method),
+        attributes,
+        doc: format!(
+            "Deprecated alias of {} {}. {}",
+            route.method, route.path, current.doc
+        ),
+    }
+}
+
 fn listing() -> String {
     let mut rows: Vec<Row> = ROUTES.iter().map(route_row).collect();
+    rows.extend(older_routes().map(|(route, older, _)| older_route_row(route, older)));
     rows.extend(payload_rows());
     rows.sort_by(|a, b| a.item.cmp(&b.item));
     let mut text = HEADER.to_owned();
@@ -289,14 +330,14 @@ fn param_doc(path: &str, name: &str) -> String {
             let before = path.split("/{id}").next().unwrap_or("");
             match before.rsplit('/').next().unwrap_or("") {
                 "tokens" => "Token ID.",
-                "operations" => "Operation ID.",
+                "account-operations" => "Account operation ID.",
                 "contact-requests" => "Opaque friend request conversation ID from list/get.",
                 "threads" => "Chat ID.",
                 "messages" => "Message ID.",
                 "avatars" | "contacts" => "Contact ID.",
                 "sends" => "Send ID.",
                 "media" => "Media asset ID.",
-                "jobs" => "Job ID.",
+                "media-jobs" => "Media job ID, starting with `job_`.",
                 "groups" => "Group ID.",
                 "sticker-packs" => "Official product identity.",
                 "custom-stickers" => "Stable Saved sticker identity.",
@@ -553,6 +594,19 @@ fn openapi() -> Value {
             operation(&components, route),
         );
     }
+    for (route, older, id) in older_routes() {
+        let mut operation = operation(&components, route);
+        operation["operationId"] = json!(id);
+        operation["summary"] = json!(format!(
+            "Deprecated alias of {} {}. {}",
+            route.method, route.path, route.summary
+        ));
+        operation["deprecated"] = json!(true);
+        paths
+            .entry(older)
+            .or_default()
+            .insert(route.method.to_ascii_lowercase(), operation);
+    }
     json!({
         "openapi": "3.1.1",
         "info": {
@@ -631,12 +685,23 @@ fn http_interface_route_table_has_unique_routes_and_complete_docs() {
             route.tag
         );
     }
+    for (route, older, id) in older_routes() {
+        assert!(
+            routes.insert((route.method, older)),
+            "{older} is listed twice"
+        );
+        assert!(ids.insert(id), "operation id {id} is used twice");
+    }
     // Every payload type resolves to a schema, and the documents hold no gaps.
     assert!(!openapi().to_string().is_empty());
 }
 
 fn paths_in_table() -> BTreeSet<&'static str> {
-    ROUTES.iter().map(|route| route.path).collect()
+    ROUTES
+        .iter()
+        .map(|route| route.path)
+        .chain(older_routes().map(|(_, older, _)| older))
+        .collect()
 }
 
 const OWNER: &str = "synthetic-owner-api-token-for-http-listing-tests";
@@ -677,6 +742,7 @@ fn http_interface_routes_are_registered_through_the_recording_helper() {
         ("groups.rs", include_str!("groups.rs")),
         ("actions.rs", include_str!("actions.rs")),
         ("calls.rs", include_str!("calls.rs")),
+        ("routing.rs", include_str!("routing.rs")),
     ];
     for (file, source) in sources {
         for (number, line) in source.lines().enumerate() {
@@ -700,6 +766,9 @@ async fn http_interface_table_methods_match_the_router() {
     let mut by_path: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     for route in ROUTES {
         by_path.entry(route.path).or_default().insert(route.method);
+    }
+    for (route, older, _) in older_routes() {
+        by_path.entry(older).or_default().insert(route.method);
     }
     for path in registered.into_iter().collect::<BTreeSet<_>>() {
         let concrete = path

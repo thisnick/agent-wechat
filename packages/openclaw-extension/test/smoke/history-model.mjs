@@ -251,8 +251,8 @@ const upstream = createServer(async (req, res) => {
         },
       });
     if (url.pathname === "/v1/accounts/a") return json({ id: "a", authenticated: true, connection: "online" });
-    if (url.pathname === "/v1/accounts/a/operations/login-operation") return json(loginOperation());
-    if (url.pathname === "/v1/accounts/a/operations/login-operation/qr") {
+    if (url.pathname === "/v1/accounts/a/account-operations/login-operation") return json(loginOperation());
+    if (url.pathname === "/v1/accounts/a/account-operations/login-operation/qr") {
       assert.equal(url.searchParams.get("generation"), "1");
       loginQrReads++;
       res.setHeader("content-type", "image/png");

@@ -367,7 +367,7 @@ test("a failed status poll retains the submitted media job without another POST 
           assert.equal(new Headers(init.headers).get("Idempotency-Key"), "stable-poll-key");
           return Response.json(sendJob({ id: "known-submitted-job", state: "running", phase: "readback", serverMessageId: null }), { status: 202 });
         }
-        if (url.pathname === "/v1/accounts/a/jobs/known-submitted-job" && !init?.method) {
+        if (url.pathname === "/v1/accounts/a/media-jobs/known-submitted-job" && !init?.method) {
           polls++;
           throw failure;
         }

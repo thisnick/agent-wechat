@@ -48,7 +48,8 @@ pub(super) async fn send(
     receipt["resourceId"] = result["id"].clone();
     receipt["state"] = json!("accepted_by_daemon");
     client_actions::write_replace(&path, &receipt)?;
-    let mut result = client_actions::wait_resource(r, result, "sends", wait).await?;
+    let mut result =
+        client_actions::wait_resource(r, result, crate::wait::Polled::Send, wait).await?;
     result["receiptPath"] = json!(path);
     Ok((result, false))
 }

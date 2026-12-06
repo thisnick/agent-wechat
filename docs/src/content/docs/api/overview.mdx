@@ -99,7 +99,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
   "$WX/accounts/$ACCOUNT/sends"
 ```
 
-The reply is `202` with a send. Poll `GET /sends/{id}`, or look it up by key with `GET /sends/by-idempotency-key?key=...`. Media sends are jobs: stage the bytes with `POST /uploads`, send the source ID, and poll `GET /jobs/{id}`. Other slow work, such as sign-in, returns an operation to poll at `GET /operations/{id}`. Closing your request does not cancel it.
+The reply is `202` with a send. Poll `GET /sends/{id}`, or look it up by key with `GET /sends/by-idempotency-key?key=...`. Media sends are jobs: stage the bytes with `POST /uploads`, send the source ID, and poll `GET /media-jobs/{id}`. Other slow work, such as sign-in, returns an operation to poll at `GET /account-operations/{id}`. Closing your request does not cancel it. These two routes were called `/jobs/{id}` and `/operations/{id}` before, and the older paths still work.
 
 A send in state `needs_review` has an unknown outcome: WeChat may have accepted it. Check the chat; don't resend with a new key. [Sends and recovery](/how-it-works/sends/) explains the states.
 

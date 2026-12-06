@@ -64,7 +64,7 @@ Idempotency-Key: add-alice-1
 { "recipientRef": "RECIPIENT_REF", "message": "Hello, it's Alice" }
 ```
 
-The response is an operation. Follow it at `GET /v1/accounts/ACCOUNT_ID/operations/OPERATION_ID`. If you lost the operation ID, look it up by key at `contact-mutations/by-idempotency-key?key=add-alice-1`.
+The response is an operation. Follow it at `GET /v1/accounts/ACCOUNT_ID/account-operations/OPERATION_ID`. If you lost the operation ID, look it up by key at `contact-mutations/by-idempotency-key?key=add-alice-1`.
 
 </TabItem>
 </Tabs>
