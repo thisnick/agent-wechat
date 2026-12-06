@@ -234,17 +234,10 @@ async fn auth(
             .await?
         }
         AuthCommand::Operation { id } => {
-            r.get(&r.path(&format!("operations/{}", encode(&id)))?)
-                .await?
+            job_commands::operation(r, OperationAction::Get { id }).await?
         }
         AuthCommand::Cancel { id } => {
-            r.request(
-                Method::DELETE,
-                &r.path(&format!("operations/{}", encode(&id)))?,
-                None,
-                None,
-            )
-            .await?
+            job_commands::operation(r, OperationAction::Cancel { id }).await?
         }
         AuthCommand::Qr { id, output } => login::qr(r, settings, &id, output, json).await?,
         AuthCommand::Disconnect => r.post(&r.path("auth/disconnect")?, json!({})).await?,

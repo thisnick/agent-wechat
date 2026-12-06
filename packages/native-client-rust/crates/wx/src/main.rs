@@ -200,7 +200,7 @@ enum Command {
         #[command(subcommand)]
         command: MediaJobsCommand,
     },
-    /// Inspect or cancel account operations: sign-in, sync, recall, forward, and contact and group changes.
+    /// Inspect or cancel account operations: sign-in, sync, recall, forward, contact and group changes, and media writeback repair.
     #[command(alias = "operations")]
     AccountOperations {
         #[command(subcommand)]

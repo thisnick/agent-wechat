@@ -330,14 +330,14 @@ fn param_doc(path: &str, name: &str) -> String {
             let before = path.split("/{id}").next().unwrap_or("");
             match before.rsplit('/').next().unwrap_or("") {
                 "tokens" => "Token ID.",
-                "operations" => "Operation ID.",
+                "account-operations" => "Account operation ID.",
                 "contact-requests" => "Opaque friend request conversation ID from list/get.",
                 "threads" => "Chat ID.",
                 "messages" => "Message ID.",
                 "avatars" | "contacts" => "Contact ID.",
                 "sends" => "Send ID.",
                 "media" => "Media asset ID.",
-                "jobs" => "Job ID.",
+                "media-jobs" => "Media job ID, starting with `job_`.",
                 "groups" => "Group ID.",
                 "sticker-packs" => "Official product identity.",
                 "custom-stickers" => "Stable Saved sticker identity.",

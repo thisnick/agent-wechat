@@ -15,7 +15,7 @@ const MEDIA_JOB_PREFIX: &str = "job_";
 pub(crate) enum MediaJobsCommand {
     #[command(flatten)]
     Job(MediaJobAction),
-    /// Repair local profile writes using saved bytes and receipts.
+    /// Repair local profile writes using saved bytes and receipts. It runs as an account operation.
     RepairWriteback {
         /// Repair at most this many saved items in one run (1 to 100).
         #[arg(long, default_value_t = 25)]
@@ -57,12 +57,12 @@ pub(crate) enum OperationAction {
     #[command(alias = "status")]
     /// Show an account operation's current state and result.
     Get {
-        /// Operation ID printed by a sign-in or sign-out, sync, recall, forward, or contact or group change.
+        /// Operation ID printed by a sign-in or sign-out, sync, recall, forward, contact or group change, or media writeback repair.
         id: String,
     },
     /// Ask an account operation to stop.
     Cancel {
-        /// Operation ID printed by a sign-in or sign-out, sync, recall, forward, or contact or group change.
+        /// Operation ID printed by a sign-in or sign-out, sync, recall, forward, contact or group change, or media writeback repair.
         id: String,
     },
 }
@@ -89,11 +89,11 @@ pub(crate) async fn media_jobs(r: &Remote, command: MediaJobsCommand) -> Result<
 pub(crate) async fn media_job(r: &Remote, action: MediaJobAction) -> Result<Value> {
     match action {
         MediaJobAction::Get { id } => {
-            expect_media_job(&id, "get")?;
+            expect_media_job(&id, Some("get"))?;
             r.get(&r.path(&format!("jobs/{}", encode(&id)))?).await
         }
         MediaJobAction::Cancel { id } => {
-            expect_media_job(&id, "cancel")?;
+            expect_media_job(&id, Some("cancel"))?;
             let path = r.path(&format!("jobs/{}/cancel", encode(&id)))?;
             r.post(&path, json!({})).await
         }
@@ -101,7 +101,8 @@ pub(crate) async fn media_job(r: &Remote, action: MediaJobAction) -> Result<Valu
             id,
             reuse_completed_upload,
         } => {
-            expect_media_job(&id, "retry")?;
+            // An operation is never retried, so there is no command to suggest.
+            expect_media_job(&id, None)?;
             let (action, body) = if reuse_completed_upload {
                 (
                     "retry-completed-upload",
@@ -131,27 +132,27 @@ pub(crate) async fn operation(r: &Remote, action: OperationAction) -> Result<Val
     }
 }
 
-/// Points an operation ID given to `media-jobs` at `account-operations`.
-fn expect_media_job(id: &str, action: &str) -> Result<()> {
+/// Points an operation ID given to `media-jobs` at `account-operations`,
+/// suggesting the same subcommand there when it has one.
+fn expect_media_job(id: &str, subcommand: Option<&str>) -> Result<()> {
     if id.starts_with(MEDIA_JOB_PREFIX) {
         return Ok(());
     }
-    let next = if action == "retry" {
-        Vec::new()
-    } else {
-        vec![format!("wx account-operations {action} {id}")]
-    };
     Err(failure_with_next(
         2,
         "id_kind_mismatch",
         format!("{id} is not a media job ID, which starts with {MEDIA_JOB_PREFIX}; an account operation is looked up with wx account-operations"),
         false,
-        next,
+        subcommand
+            .map(|subcommand| format!("wx account-operations {subcommand} {id}"))
+            .into_iter()
+            .collect(),
     ))
 }
 
-/// Points a media job ID given to `account-operations` at `media-jobs`.
-fn expect_operation(id: &str, action: &str) -> Result<()> {
+/// Points a media job ID given to `account-operations` at `media-jobs`, with
+/// the same subcommand.
+fn expect_operation(id: &str, subcommand: &str) -> Result<()> {
     if !id.starts_with(MEDIA_JOB_PREFIX) {
         return Ok(());
     }
@@ -160,7 +161,7 @@ fn expect_operation(id: &str, action: &str) -> Result<()> {
         "id_kind_mismatch",
         format!("{id} is a media job ID; media jobs are looked up with wx media-jobs"),
         false,
-        vec![format!("wx media-jobs {action} {id}")],
+        vec![format!("wx media-jobs {subcommand} {id}")],
     ))
 }
 
@@ -170,15 +171,14 @@ mod tests {
 
     #[test]
     fn a_job_id_and_an_operation_id_are_sent_to_their_own_commands() {
-        assert!(expect_media_job("job_0b8f", "get").is_ok());
+        assert!(expect_media_job("job_0b8f", Some("get")).is_ok());
         assert!(expect_operation("6f1c2d3e-0000-4000-8000-000000000000", "get").is_ok());
         assert!(expect_operation("logout-9a8b", "cancel").is_ok());
 
-        let wrong = outcome::describe(&expect_media_job("6f1c2d3e", "cancel").unwrap_err());
+        let wrong = outcome::describe(&expect_media_job("6f1c2d3e", Some("cancel")).unwrap_err());
         assert_eq!((wrong.exit, wrong.code.as_str()), (2, "id_kind_mismatch"));
         assert_eq!(wrong.next, ["wx account-operations cancel 6f1c2d3e"]);
-        // An operation is never retried, so there is no command to suggest.
-        let retry = outcome::describe(&expect_media_job("6f1c2d3e", "retry").unwrap_err());
+        let retry = outcome::describe(&expect_media_job("6f1c2d3e", None).unwrap_err());
         assert!(retry.next.is_empty());
 
         let wrong = outcome::describe(&expect_operation("job_0b8f", "get").unwrap_err());
