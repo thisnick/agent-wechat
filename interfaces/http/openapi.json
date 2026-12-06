@@ -11423,8 +11423,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {},
-                "x-agent-wechat-untyped": true
+                "schema": {
+                  "$ref": "#/components/schemas/MediaJob"
+                }
               }
             },
             "description": "Success."
@@ -11482,8 +11483,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {},
-                "x-agent-wechat-untyped": true
+                "schema": {
+                  "$ref": "#/components/schemas/MediaJob"
+                }
               }
             },
             "description": "Success."
@@ -11551,8 +11553,9 @@
           "202": {
             "content": {
               "application/json": {
-                "schema": {},
-                "x-agent-wechat-untyped": true
+                "schema": {
+                  "$ref": "#/components/schemas/MediaJob"
+                }
               }
             },
             "description": "Accepted. The work continues in the background."
@@ -11619,8 +11622,9 @@
           "202": {
             "content": {
               "application/json": {
-                "schema": {},
-                "x-agent-wechat-untyped": true
+                "schema": {
+                  "$ref": "#/components/schemas/MediaJob"
+                }
               }
             },
             "description": "Accepted. The work continues in the background."
@@ -11743,8 +11747,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {},
-                "x-agent-wechat-untyped": true
+                "schema": {
+                  "$ref": "#/components/schemas/MediaJob"
+                }
               }
             },
             "description": "Success."
@@ -11801,8 +11806,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {},
-                "x-agent-wechat-untyped": true
+                "schema": {
+                  "$ref": "#/components/schemas/MediaJob"
+                }
               }
             },
             "description": "Success."
@@ -11869,8 +11875,9 @@
           "202": {
             "content": {
               "application/json": {
-                "schema": {},
-                "x-agent-wechat-untyped": true
+                "schema": {
+                  "$ref": "#/components/schemas/MediaJob"
+                }
               }
             },
             "description": "Accepted. The work continues in the background."
@@ -11936,8 +11943,9 @@
           "202": {
             "content": {
               "application/json": {
-                "schema": {},
-                "x-agent-wechat-untyped": true
+                "schema": {
+                  "$ref": "#/components/schemas/MediaJob"
+                }
               }
             },
             "description": "Accepted. The work continues in the background."
