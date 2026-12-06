@@ -2,6 +2,7 @@
 // simulator's control port. Everything a scene sees is created here, in a fixed
 // order, on a simulator clock that only moves when a scene advances it.
 import { join } from "node:path";
+import { test } from "@playwright/test";
 import { NativeWeChatClient } from "@agent-wechat/shared";
 import { ACCOUNT, SPARE } from "./accounts.mjs";
 
@@ -77,6 +78,10 @@ export function seeder(stack, { templates } = {}) {
       if (!templates) return seed(sim);
       let saved = templates.saved.get(name);
       if (!saved) {
+        // Building a world runs several of the waits above in a row, inside this scene's
+        // test. Give the test room for them, so a slow one fails with its own message
+        // instead of the test's timeout.
+        test.info().setTimeout(test.info().timeout + 120_000);
         const world = await seed(sim);
         const accounts = await accountStates();
         const dir = join(templates.root, name);
