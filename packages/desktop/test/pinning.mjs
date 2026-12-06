@@ -572,6 +572,10 @@ export async function pinningAcceptance({ script, invoke, until, resize, key, ho
     if (connection) await invoke("desktop_forget", { id: connection.id }).catch(() => {});
     await invoke("desktop_select", { id: "local" });
     await reloadPage(script, until);
+    // The reloaded page re-activates the saved hub through desktop_bootstrap.
+    // Wait for that to finish so a hub switch in the next check isn't undone
+    // when the page's activation of "local" completes after it.
+    await until("return document.body.innerText", (text) => text.includes("Add WeChat account"));
     backend.closeAllConnections();
     await new Promise((resolve) => backend.close(resolve));
   }
