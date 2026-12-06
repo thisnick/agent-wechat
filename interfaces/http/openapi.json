@@ -3477,7 +3477,7 @@
             "type": "object"
           },
           {
-            "description": "Passive file-upload placeholder notice (type 49, subtype 74).",
+            "description": "Upload notice the sender's client posts while it uploads a file (type 49, subtype 74, or\nits variant 131). The file that follows replaces it: the same message ID becomes the file.",
             "properties": {
               "filename": {
                 "description": "Supplied filename when present.",
@@ -3489,6 +3489,15 @@
               "kind": {
                 "const": "file_upload",
                 "type": "string"
+              },
+              "size": {
+                "description": "Size in bytes of the file being uploaded, from the notice. Omitted when absent.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
               }
             },
             "required": [

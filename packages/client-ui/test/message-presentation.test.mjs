@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { messagePresentation, recallText, textMessageLink } from "../src/message-presentation.ts";
+import { formatSummaryPreview } from "../src/message-summary-text.ts";
 
 test("application text shares display as text and only whole safe URLs become links", () => {
   const message = {
@@ -32,6 +33,19 @@ test("Channels cards, upload notices, and announcements have bounded presentatio
     assert.equal(messagePresentation({ ...message, body: null }), "unsupported");
   }
   assert.equal(messagePresentation({ ...channel, recall: {} }), "recalled");
+});
+
+test("a file still uploading is a summary card until the file replaces it", () => {
+  const notice = {
+    type: 49,
+    appMessageType: 74,
+    body: "[File uploading] report.pdf",
+    summary: { kind: "file_upload", filename: "report.pdf", size: 31457280 },
+  };
+  assert.equal(messagePresentation(notice), "summary");
+  assert.equal(formatSummaryPreview(notice.summary), "[File] report.pdf");
+  assert.equal(formatSummaryPreview({ kind: "file_upload" }), "[File]");
+  assert.equal(messagePresentation({ ...notice, appMessageType: 6, body: null, summary: undefined }), "media");
 });
 
 test("static locations use a card without map downloads and recalls suppress coordinates", () => {

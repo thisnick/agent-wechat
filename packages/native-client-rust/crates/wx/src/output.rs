@@ -152,6 +152,10 @@ fn message_row(message: &Value) -> [String; 4] {
             Some(wechat_core::app_subtypes::MESSAGE_TYPE) => app_message_label(message),
             _ => "[Message text unavailable]",
         });
+    let body = match upload_size(message) {
+        Some(size) => format!("{body} ({})", format_size(size)),
+        None => body.to_owned(),
+    };
     let id = message["id"]
         .as_str()
         .or_else(|| message["observationId"].as_str())
@@ -169,6 +173,14 @@ fn message_row(message: &Value) -> [String; 4] {
         one_line(timestamp.as_deref().unwrap_or("—")),
         id,
     ]
+}
+
+/// The size of the file an upload notice announces, from its summary.
+fn upload_size(message: &Value) -> Option<u64> {
+    match serde_json::from_value(message["summary"].clone()).ok()? {
+        wechat_core::MessageSummary::FileUpload { size, .. } => size,
+        _ => None,
+    }
 }
 
 /// What a type-49 row with no text shows, by its subtype, in the words the daemon's own
@@ -445,6 +457,21 @@ mod tests {
         let text = serde_json::json!({"type":49,"appMessageType":6,"body":"[File] q3.pdf"});
         assert_eq!(body(text), "[File] q3.pdf");
         assert_eq!(body(serde_json::json!({"type":49})), "[Shared content]");
+    }
+
+    #[test]
+    fn an_upload_notice_prints_its_size_until_the_file_replaces_it() {
+        let notice = serde_json::json!({"type":49,"appMessageType":74,"body":"[File uploading] q3.pdf",
+            "summary":{"kind":"file_upload","filename":"q3.pdf","size":31_457_280}});
+        assert_eq!(
+            message_row(&notice)[1],
+            "[File uploading] q3.pdf (30.0 MiB)"
+        );
+        let unsized_notice = serde_json::json!({"type":49,"appMessageType":74,"body":"[File uploading] q3.pdf",
+            "summary":{"kind":"file_upload","filename":"q3.pdf"}});
+        assert_eq!(message_row(&unsized_notice)[1], "[File uploading] q3.pdf");
+        let file = serde_json::json!({"type":49,"appMessageType":6,"body":null});
+        assert_eq!(message_row(&file)[1], "[File]");
     }
 
     #[test]

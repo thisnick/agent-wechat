@@ -1,4 +1,5 @@
 import { desktop, saveDesktopFile } from "./desktop.ts";
+import { fileSize } from "./file-size.ts";
 import { type ReactNode, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { type MediaAsset, type MediaJob, type NativeMessage } from "@agent-wechat/shared";
 import type { Connection } from "./connection.ts";
@@ -15,7 +16,6 @@ import { useMediaViewer } from "./media-viewer-context.ts";
 import type { IncomingMedia } from "./media-inbox.ts";
 
 const ended = new Set(["available", "accepted", "failed", "cancelled", "needs_review", "partial", "expired", "unsupported"]);
-const size = (bytes: number) => (bytes < 1024 * 1024 ? `${Math.ceil(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
 
 export function PendingAttachments({
   connection,
@@ -111,7 +111,7 @@ function PendingContent({ item, file }: { item: PendingMedia; file?: string }) {
         <Icon name="file" />
         <span>
           <strong>{item.name}</strong>
-          <small>{size(item.size)}</small>
+          <small>{fileSize(item.size)}</small>
         </span>
       </div>
     );
@@ -538,7 +538,7 @@ function MediaDownloadAction({ asset, model, connection }: { asset: MediaAsset; 
       </button>
       <span className="download-disclosure" id={id} role="tooltip">
         {quality ? (quality === "original" ? t("media.original") : t("media.compressed")) : asset.filename || t("media.file2")}
-        {downloadBytes ? ` · ${size(downloadBytes)}` : t("media.sizeUnknown")}
+        {downloadBytes ? ` · ${fileSize(downloadBytes)}` : t("media.sizeUnknown")}
         {quality === "standard" && !state.assets.some((item) => item.variant === "original") ? t("media.originalUnavailable2") : ""}
         {!ready && canRetrieve(asset) ? (original ? t("media.makeOriginalAvailableDownload") : t("media.makeAvailableDownload")) : ""}
       </span>

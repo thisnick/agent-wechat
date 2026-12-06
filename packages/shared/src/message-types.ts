@@ -57,3 +57,11 @@ export function isDownloadableMessage(message: Pick<NativeMessage, "type" | "rec
   if (message.recall) return false;
   return !isSystemMessageType(message.type);
 }
+
+/** Why a saved message changed, sent as `change` in the data of a `message.updated` event. */
+export const NATIVE_MESSAGE_CHANGE = {
+  /** An upload notice became the file it announced; the message ID stays the same. */
+  FILE_UPLOAD_COMPLETED: "file_upload_completed",
+  /** An upload notice was deleted because its file was already saved or recalled; the message no longer exists. */
+  FILE_UPLOAD_REMOVED: "file_upload_removed",
+} as const;

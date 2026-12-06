@@ -332,12 +332,17 @@ pub enum MessageSummary {
         #[ts(optional)]
         title: Option<String>,
     },
-    /// Passive file-upload placeholder notice (type 49, subtype 74).
+    /// Upload notice the sender's client posts while it uploads a file (type 49, subtype 74, or
+    /// its variant 131). The file that follows replaces it: the same message ID becomes the file.
     FileUpload {
         /// Supplied filename when present.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         filename: Option<String>,
+        /// Size in bytes of the file being uploaded, from the notice. Omitted when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional, type = "number")]
+        size: Option<u64>,
     },
     /// Plain-text group announcement notice (type 49, subtype 87).
     GroupAnnouncement {
@@ -506,8 +511,9 @@ impl MessageSummary {
             Self::LocationSharing { title } => Self::LocationSharing {
                 title: bound_opt_preview(title),
             },
-            Self::FileUpload { filename } => Self::FileUpload {
+            Self::FileUpload { filename, size } => Self::FileUpload {
                 filename: bound_opt_preview(filename),
+                size: *size,
             },
             Self::GroupAnnouncement { text } => Self::GroupAnnouncement {
                 text: bound_preview_text(text),
@@ -647,9 +653,9 @@ impl MessageSummary {
                 }
                 _ => "[Location sharing notice]".to_owned(),
             },
-            Self::FileUpload { filename } => match filename.as_deref() {
-                Some(text) if !text.trim().is_empty() => format!("[File upload notice]\n{text}"),
-                _ => "[File upload notice]".to_owned(),
+            Self::FileUpload { filename, .. } => match filename.as_deref() {
+                Some(text) if !text.trim().is_empty() => format!("[File uploading] {text}"),
+                _ => "[File uploading]".to_owned(),
             },
             Self::GroupAnnouncement { text } => format!("[Group announcement]\n{text}"),
         }
@@ -712,9 +718,10 @@ impl MessageSummary {
                 }
                 _ => "Location sharing notice".to_owned(),
             },
-            Self::FileUpload { filename } => match filename.as_deref() {
-                Some(text) if !text.trim().is_empty() => format!("[File upload notice] {text}"),
-                _ => "File upload notice".to_owned(),
+            // The official client previews a notice like the file it becomes.
+            Self::FileUpload { filename, .. } => match filename.as_deref() {
+                Some(text) if !text.trim().is_empty() => format!("[File] {text}"),
+                _ => "File".to_owned(),
             },
             Self::GroupAnnouncement { text } => format!("[Group announcement] {text}"),
         }
@@ -750,9 +757,10 @@ pub(crate) fn parse_app_notice_summary(
         17 => crate::links::text(app, "title", 16384)
             .map(|title| MessageSummary::LocationSharing { title: Some(title) }),
         // A retained notice does not establish the current transfer state.
-        74 => crate::links::text(app, "title", 16384).map(|filename| MessageSummary::FileUpload {
-            filename: Some(filename),
-        }),
+        crate::app_subtypes::FILE_UPLOAD_NOTICE
+        | crate::app_subtypes::FILE_UPLOAD_NOTICE_VARIANT => {
+            crate::upload_notices::notice_summary(app)
+        }
         // The companion announcement field contains editor HTML. Read only
         // the plain-text field rather than exposing that document as markup.
         87 => crate::links::text(app, "textannouncement", 16384)
@@ -882,7 +890,12 @@ mod tests {
             (
                 "<msg><appmsg><type>74</type><title>report.pdf</title></appmsg></msg>",
                 "file_upload",
-                "[File upload notice]\nreport.pdf",
+                "[File uploading] report.pdf",
+            ),
+            (
+                "<msg><appmsg><type>131</type><title>slides.key</title><appattach><totallen>4096</totallen></appattach></appmsg></msg>",
+                "file_upload",
+                "[File uploading] slides.key",
             ),
             (
                 "<msg><appmsg><type>87</type><textannouncement>Meeting at 3pm</textannouncement></appmsg></msg>",

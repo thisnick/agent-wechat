@@ -135,7 +135,8 @@ export function seeder(stack) {
       stack.control({ op: "inbound", account: ACCOUNT.id, peer, body, self_sent: self, notify, sender }),
     /**
      * An image, file, video, voice note, sticker or forwarded chat history (`chat_history`) from
-     * a contact, or from `sender` in a group.
+     * a contact, or from `sender` in a group. `file_upload_notice` posts the upload notice for the
+     * file fixture, and `uploaded_file` then posts that file, which replaces the chat's latest notice.
      */
     media: (peer, kind, { sender } = {}) => stack.control({ op: "receive_media", account: ACCOUNT.id, peer, kind, sender }),
     /** Creates a group and returns its conversation ID. */

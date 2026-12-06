@@ -175,7 +175,8 @@ export function formatSummaryPreview(summary: MessageSummary, direction?: string
     case "location_sharing":
       return bracket(t("messageSummary.locationSharing"), summary.title);
     case "file_upload":
-      return bracket(t("messageSummary.fileUpload"), summary.filename);
+      // As in WeChat, a file still uploading previews like the file it becomes.
+      return bracket(t("threadPreview.labelFile"), summary.filename);
     case "group_announcement":
       return bracket(t("messageSummary.groupAnnouncement"), summary.text);
     default:
