@@ -87,7 +87,9 @@ async function holdSends(page, states) {
     sends.push({ media: "kind" in route.request().postDataJSON(), state: states.shift() ?? {} });
     return route.fulfill({ status: 202, json: reply(String(sends.length - 1)) });
   });
-  await page.route(/\/v1\/accounts\/[^/]+\/(jobs|sends)\/\d+$/, (route) =>
+  // The client polls media jobs at `media-jobs`; an unanswered poll would reach the simulator,
+  // which doesn't know these IDs and answers not_found.
+  await page.route(/\/v1\/accounts\/[^/]+\/(media-jobs|sends)\/\d+$/, (route) =>
     route.fulfill({ json: reply(new URL(route.request().url()).pathname.split("/").at(-1)) }),
   );
 }
