@@ -9,8 +9,13 @@ export { ACCOUNT, SPARE };
 
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 
-/** Polls `read` until `done(value)` holds. Short intervals; fails instead of hanging. */
-async function until(what, read, done, timeoutMs = 15_000) {
+/**
+ * Polls `read` until `done(value)` holds. Short intervals; fails instead of hanging. The
+ * limit is generous because the hub's work queues for the CPU while other workers build
+ * their worlds at the same time: signing in derives the profile's database keys, several
+ * CPU-seconds, and each worker signs in when it starts, or restarts after a failure.
+ */
+async function until(what, read, done, timeoutMs = 60_000) {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     const value = await read();
