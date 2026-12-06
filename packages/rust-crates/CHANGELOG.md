@@ -1,5 +1,19 @@
 # @agent-wechat/rust-crates
 
+## 4.0.0-beta.1
+
+### Minor Changes
+
+- [#997](https://github.com/thisnick/agent-wechat/pull/997) [`5b998a2`](https://github.com/thisnick/agent-wechat/commit/5b998a20b587814445cb14eb04e0dbf1bd53a478) Thanks [@thisnick](https://github.com/thisnick)! - `wechat-protocol` gains `forward::app_msg_send_request_with_source`, which also sends AppMsg field 12 (msgsource) as the official client does for a Group Note, `forward::decode_app_msg_send` and `forward::AppMsgSendReply`, which read the server create time from the reply as well as the result, and `NativeClient::send_app_msg_with_source`. `app_msg_send_request` is unchanged.
+
+- [#1000](https://github.com/thisnick/agent-wechat/pull/1000) [`68b0890`](https://github.com/thisnick/agent-wechat/commit/68b0890f32403141e423e37f7f9831cbe83eb515) Thanks [@thisnick](https://github.com/thisnick)! - `wechat-protocol` gains the `pat` module, with `send_pat_request`, `decode_send_pat_response`, `pat_client_id` and `SendPatResponse` for CGI 849 `sendpat`, and `NativeClient::send_pat` and `AsyncAccountRequest::send_pat`. `wechat-profile` gains `PAT_LOCAL_TYPE` and `delete_projected_message`, which deletes one message row of a given type and moves its chat's session back to the previous row. `apply_message_projection` accepts an empty sender for a pat row, which stores the empty-username ID as the official client does, and `apply_message_session_projection` never counts a pat as unread and records the session's first unread pat.
+
+- [#994](https://github.com/thisnick/agent-wechat/pull/994) [`c1ff5f0`](https://github.com/thisnick/agent-wechat/commit/c1ff5f0272e36335ebc16d405b81e5e86d9cc5db) Thanks [@thisnick](https://github.com/thisnick)! - A received file now replaces its upload notice in place, as the official client does, instead of showing as a second message. While the sender uploads, the notice reads `[File uploading] name` with `summary.size`, the chat list shows `[File] name`, and asking for its attachment returns `file_upload_pending` (409). When the file arrives, the same message ID becomes the file, the chat keeps its place and unread count, and the daemon emits `message.updated` with `change: "file_upload_completed"`. A notice whose file arrived first, or in the same sync, or that is delivered again after its file, is dropped; when the file was already saved or was recalled first, the notice is deleted and announced with `change: "file_upload_removed"`; a file that names a message that isn't a notice is skipped with its raw bytes kept; a recall aimed at the replaced notice within 300 seconds reaches the file. Only new messages are reconciled: notices already saved stay as they are.
+
+  The client shows a file still uploading as a file card marked "Uploading…" with no actions, which turns into the normal file card. `wx messages list` prints the notice's size. OpenClaw never starts a turn for the notice and takes in the completed file as one incoming file.
+
+  `wechat-profile` gains `apply_file_upload_completion` with `FileUploadCompletion`, which overwrites an upload-notice row with its file, and `apply_file_upload_notice_removal`.
+
 ## 4.0.0-beta.0
 
 ### Major Changes
