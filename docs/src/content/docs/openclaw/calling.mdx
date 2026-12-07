@@ -123,10 +123,15 @@ Set `realtime.model` to choose a speech model, or leave it out for the provider'
 For Gemini Live, set `"provider": "google"` and a model such as `gemini-4-live`. The key
 comes from `realtime.providers.google.apiKey`, or else OpenClaw's Google key
 (`models.providers.google.apiKey`, `GEMINI_API_KEY` or `GOOGLE_API_KEY` in the Gateway
-environment):
+environment). To use a SecretRef, allow the variable in the secrets provider:
 
 ```json
 {
+  "secrets": {
+    "providers": {
+      "voiceenv": { "source": "env", "allowlist": ["GEMINI_API_KEY"] }
+    }
+  },
   "calls": {
     "voice": {
       "realtime": {
@@ -145,8 +150,10 @@ environment):
 
 Gemini Live takes turns, stops when the caller interrupts, and asks your agent through
 the consult tool, like `gpt-realtime-2.1`. `gemini-4-live` needs OpenClaw 2026.12.4 or
-later. The translation model `gemini-4-live-translate` can't take calls, because it has
-no tools.
+later. OpenClaw 2026.12.4 doesn't finish `gemini-4-live`'s transcript of the caller until
+the session ends, so `consultPolicy: "always"` adds no consults and the caller's side is
+missing from the call's live transcript. OpenClaw fixed this after 2026.12.4. The
+translation model `gemini-4-live-translate` can't take calls, because it has no tools.
 
 ## Models and behavior
 

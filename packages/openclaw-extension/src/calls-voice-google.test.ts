@@ -146,3 +146,22 @@ test("Google Live calls take their own key, label unlabeled reply audio and cons
     await session.close();
   }
 });
+
+test("a call runs only on the configured provider, never a fallback to another supported one", async () => {
+  const voicePath: string = "openclaw/plugin-sdk/realtime-voice";
+  const audioPath: string = "openclaw/plugin-sdk/realtime-voice-provider";
+  const [host, audio] = await Promise.all([import(voicePath), import(audioPath)]);
+  const calls = resolveWeChatCallsConfig({ voice: { enabled: true, agentId: "agent", realtime: { provider: "openai" } } });
+  assert.ok(calls?.voice);
+  const capabilities = { inputAudioFormats: [pcm], outputAudioFormats: [pcm], supportsBargeIn: true, supportsToolCalls: true };
+  await assert.rejects(
+    prepareOpenClawCallVoice(calls.voice, {}, {} as PluginRuntime, {
+      voiceSdk: {
+        ...host,
+        resolveConfiguredRealtimeVoiceProvider: () => ({ provider: { id: "google", createBridge() {} }, providerConfig: {}, capabilities }),
+      },
+      audioSdk: audio,
+    }),
+    /provider unsupported/,
+  );
+});

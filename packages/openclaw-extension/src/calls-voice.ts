@@ -294,7 +294,9 @@ export async function prepareOpenClawCallVoice(
   // and consult through a tool. Continuous models such as GPT-Live stream
   // without reply boundaries, handle interruption and delegate to the agent.
   const continuous = capabilities?.supportsBargeIn === false && capabilities.handlesInputAudioBargeIn === true;
-  if (!agentMode && !isCallRealtimeProvider((selected.provider as { id?: string })?.id)) throw Error("Calling provider unsupported");
+  // Only the configured provider, and only a supported one: never a fallback with another provider's key or model.
+  const selectedId = (selected.provider as { id?: string })?.id;
+  if (!agentMode && (!isCallRealtimeProvider(config.realtime.provider) || selectedId !== config.realtime.provider)) throw Error("Calling provider unsupported");
   if (
     !capabilities ||
     !fits(capabilities.inputAudioFormats) ||
