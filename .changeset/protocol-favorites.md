@@ -2,4 +2,4 @@
 "@agent-wechat/rust-crates": minor
 ---
 
-Add Favorites and Notes protocol codecs and async account operations to `wechat-protocol`.
+`wechat-protocol` reads Favorites: `NativeClient::favorites_info` (storage usage), `favorites_sync_page` (one page of the item or tag sync stream, with skipped commands returned with their raw bytes) and `favorites_batch_get` (item details, with each item's edit count). The push decoder now reports Favorites change notices (push command 192); `Notification::favorite_streams` names the stream that changed.

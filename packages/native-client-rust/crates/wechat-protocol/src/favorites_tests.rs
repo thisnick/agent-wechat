@@ -236,14 +236,15 @@ fn batch_request_packs_ids_and_checks_them() {
 }
 
 /// A detail reply for ids 42, 0x80000001 and 77, in a different order: the
-/// item 0x80000001 with per-item status -5, the item 42 with its XML, an
-/// unrequested id 99, and the item 77 with XML that is not UTF-8.
+/// item 0x80000001 with per-item status -5, the item 42 with its XML and
+/// edit count 2, an unrequested id 99, and the item 77 with XML that is not
+/// UTF-8.
 #[test]
 fn batch_reply_matches_by_id_and_reports_per_item_results() {
     let raw = hex("0a02 0800
          1003
          1a11 088180808008 10fbffffffffffffffff01
-         1a16 082a 1000 1a0a 3c6661766974656d2f3e 2000 2832 3003
+         1a18 082a 1000 1a0a 3c6661766974656d2f3e 2000 2832 3003 3802
          1a04 0863 1000
          1a07 084d 1000 1a01 ff");
     let batch = decode_batch(&raw, &[42, 0x8000_0001, 77]).unwrap();
@@ -257,6 +258,8 @@ fn batch_reply_matches_by_id_and_reports_per_item_results() {
         (42, 0, "<favitem/>")
     );
     assert_eq!((second.update_time, second.update_seq), (50, 3));
+    assert_eq!(second.edit_count, 2);
+    assert_eq!(first.edit_count, 0);
     assert!(!second.deleted());
     let skipped: Vec<_> = batch
         .skipped

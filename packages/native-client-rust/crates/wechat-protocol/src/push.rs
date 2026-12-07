@@ -2,6 +2,7 @@
 //! is distinct from the encrypted business CGI: heartbeat 238/518, sync 121/138.
 use crate::{
     business::AuthenticatedPacket,
+    favorites::FavoriteSyncSelector,
     mmtls::{AsyncSession, Longlink},
     transport::{Clock, StreamTransport},
     wire, AccountState,
@@ -15,14 +16,39 @@ const NOOP_SEQUENCE: u32 = u32::MAX;
 const KEEPALIVE_INTERVAL_MS: u64 = 30_000;
 const KEEPALIVE_TIMEOUT_MS: u64 = 15_000;
 
+/// Push command announcing a Favorites change. Its payload is the favsync
+/// selector of the changed stream, four bytes big-endian.
+pub const FAVORITES_NOTIFY_COMMAND: u32 = 192;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Notification {
     pub command: u32,
     pub selector: u32,
 }
 
+impl Notification {
+    /// The Favorites streams a [`FAVORITES_NOTIFY_COMMAND`] notification names,
+    /// tags first; empty for every other command. Coalesced notifications can
+    /// name both streams.
+    pub fn favorite_streams(&self) -> Vec<FavoriteSyncSelector> {
+        if self.command != FAVORITES_NOTIFY_COMMAND {
+            return Vec::new();
+        }
+        [FavoriteSyncSelector::Tags, FavoriteSyncSelector::Items]
+            .into_iter()
+            .filter(|stream| u64::from(self.selector) & stream.wire() != 0)
+            .collect()
+    }
+}
+
+/// The selector bits of every Favorites stream.
+fn favorite_bits() -> u32 {
+    (FavoriteSyncSelector::Items.wire() | FavoriteSyncSelector::Tags.wire()) as u32
+}
+
 /// Unknown commands are retained as transport traffic, not interpreted as sync
-/// work. Command 24 has a four-byte big-endian selector, not protobuf data.
+/// work. Commands 24 and 192 have a four-byte big-endian selector, not
+/// protobuf data.
 fn notification(packet: &Longlink) -> Result<Option<Notification>> {
     if packet.sequence != 0 {
         return Ok(None);
@@ -61,13 +87,17 @@ fn notification(packet: &Longlink) -> Result<Option<Notification>> {
             selector,
         }));
     }
-    if packet.command != 24 {
-        return Ok(None);
-    }
+    // Message work is selectors 1, 2 and 4; Favorites names its stream with
+    // the favsync selector. Other bits announce nothing this build syncs.
+    let wanted = match packet.command {
+        24 => 7,
+        FAVORITES_NOTIFY_COMMAND => favorite_bits(),
+        _ => return Ok(None),
+    };
     ensure!(packet.payload.len() == 4, "Invalid native push selector");
     let selector = u32::from_be_bytes(packet.payload.as_slice().try_into()?);
-    Ok((selector & 7 != 0).then_some(Notification {
-        command: 24,
+    Ok((selector & wanted != 0).then_some(Notification {
+        command: packet.command,
         selector,
     }))
 }
@@ -322,6 +352,34 @@ mod tests {
         for invalid in [&[][..], &[6][..], &[0, 0, 6][..], &[0; 5][..]] {
             assert!(notification(&push(0, invalid)).is_err());
         }
+    }
+    /// Hand-built from the official client's layout: command 192 carries the
+    /// favsync selector as four big-endian bytes, 1 for items and 4 for tags.
+    #[test]
+    fn favorites_notices_name_their_stream_and_coalesce_apart_from_messages() {
+        let favorites = |payload: &[u8]| Longlink {
+            command: FAVORITES_NOTIFY_COMMAND,
+            sequence: 0,
+            payload: payload.to_vec(),
+        };
+        let items = notification(&favorites(&[0, 0, 0, 1])).unwrap().unwrap();
+        assert_eq!(items.favorite_streams(), [FavoriteSyncSelector::Items]);
+        let tags = notification(&favorites(&[0, 0, 0, 4])).unwrap().unwrap();
+        assert_eq!(tags.favorite_streams(), [FavoriteSyncSelector::Tags]);
+        assert!(notification(&favorites(&[0, 0, 0, 2])).unwrap().is_none());
+        assert!(notification(&favorites(&[0, 0, 1])).is_err());
+        let mut inbox = Inbox::default();
+        inbox.observe(&favorites(&[0, 0, 0, 1])).unwrap();
+        inbox.observe(&push(0, &2u32.to_be_bytes())).unwrap();
+        inbox.observe(&favorites(&[0, 0, 0, 4])).unwrap();
+        let both = inbox.pending.pop_front().unwrap();
+        assert_eq!(
+            both.favorite_streams(),
+            [FavoriteSyncSelector::Tags, FavoriteSyncSelector::Items]
+        );
+        let messages = inbox.pending.pop_front().unwrap();
+        assert_eq!((messages.command, messages.selector), (24, 2));
+        assert!(messages.favorite_streams().is_empty());
     }
     #[test]
     fn unmapped_contact_notices_without_selectors_leave_the_inbox_intact() {

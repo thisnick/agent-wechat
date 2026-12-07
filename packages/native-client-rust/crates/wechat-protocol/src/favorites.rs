@@ -38,6 +38,12 @@ const TAG_COMMAND: i32 = 229;
 /// of this size.
 pub const BATCH_GET_LIMIT: usize = 50;
 
+/// Service code of a detail read the server refused until the account passes a
+/// security check on the phone. The official client stops reading details
+/// when it gets this code and does not retry. It arrives as a
+/// [`ServiceRejected`] with [`Service::Favorites`].
+pub const BATCH_GET_SECURITY_CHECK: i32 = 3006;
+
 const MAX_SYNC_KEY: usize = 65536;
 const MAX_SYNC_COMMANDS: usize = 4096;
 const MAX_BATCH_RECORDS: usize = 1024;
@@ -56,7 +62,7 @@ pub enum FavoriteSyncSelector {
 }
 
 impl FavoriteSyncSelector {
-    fn wire(self) -> u64 {
+    pub(crate) fn wire(self) -> u64 {
         match self {
             Self::Items => 1,
             Self::Tags => 4,
@@ -222,6 +228,9 @@ pub struct FavoriteObject {
     pub update_time: u32,
     /// The item's update sequence number.
     pub update_seq: u32,
+    /// How many times the item has been changed: 1 when it is created, one
+    /// more for each later change on the server.
+    pub edit_count: u32,
 }
 
 impl FavoriteObject {
@@ -480,7 +489,7 @@ fn object(record: &[u8]) -> Result<FavoriteObject> {
         xml.len() <= MAX_ITEM_XML,
         "Favorites item XML exceeds limit"
     );
-    // Fields 7 to 10 are not read.
+    // Fields 8 to 10 are not read.
     Ok(FavoriteObject {
         id: uint32(&fields, 1)?,
         status: int32(&fields, 2)?,
@@ -488,6 +497,7 @@ fn object(record: &[u8]) -> Result<FavoriteObject> {
         flag: uint32(&fields, 4)?,
         update_time: uint32(&fields, 5)?,
         update_seq: uint32(&fields, 6)?,
+        edit_count: uint32(&fields, 7)?,
     })
 }
 
