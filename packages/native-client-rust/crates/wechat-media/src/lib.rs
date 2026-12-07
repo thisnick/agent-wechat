@@ -1,10 +1,10 @@
 //! Bounded media inspection shared by native transport and official profiles.
 //! Inspection retains source bytes, including application trailers. Explicit
 //! sticker preparation returns a separately validated output and previews.
-//! WXGF inspection validates the v2 container and HEVC framing without an
-//! external decoder; preview decoding produces a representative still only,
-//! while animation timing, frame count and alpha semantics remain unknown and
-//! the original stays WXGF.
+//! WXGF inspection checks the container header (versions 0 to 5); the preview
+//! and `wxgf_hevc_still` read the frame records the way the official client
+//! does and produce the first frame as a still only, without animation or
+//! alpha, and the original stays WXGF.
 
 pub mod channels;
 mod image;
@@ -17,6 +17,7 @@ mod sticker_video;
 mod stickers;
 mod video;
 mod wxgf;
+mod wxgf_container;
 
 pub use image::ImageInspection;
 #[cfg(not(target_arch = "wasm32"))]
@@ -29,6 +30,7 @@ pub use stickers::*;
 pub use video::{inspect_video_container, inspect_video_reader};
 #[cfg(not(target_arch = "wasm32"))]
 pub use wxgf::wxgf_preview;
+pub use wxgf_container::{wxgf_hevc_still, WxgfHevcStill};
 
 pub const MAX_IMAGE_BYTES: usize = 16 * 1024 * 1024;
 /// Native ordinary-file plaintext limit, shared by transport and local storage.
@@ -44,9 +46,10 @@ pub struct DecodedImage {
     pub inspection: ImageInspection,
 }
 
-/// Inspect the retained source. For WXGF, validates the v2 container and HEVC
-/// framing and reports container dimensions without invoking an external
-/// decoder; `frames` does not establish the source's animation frame count.
+/// Inspect the retained source. For WXGF, checks the container header and reports
+/// its dimensions without invoking an external decoder; frame records are read
+/// only when a preview or still is made. `frames` is 1 because only the first
+/// frame is previewed.
 pub fn inspect_image(bytes: &[u8]) -> anyhow::Result<ImageInspection> {
     if bytes.starts_with(b"wxgf") {
         return wxgf::inspect_wxgf(bytes);
