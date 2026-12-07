@@ -18,13 +18,22 @@ pub enum FavoriteCommand {
         #[arg(long)]
         cursor: Option<String>,
     },
-    /// Show one favorite with the fields of its type.
-    Show {
+    /// Get one favorite with the fields of its type.
+    Get {
         /// Favorite ID from favorites list.
         id: u32,
     },
+    /// Read Favorites tags.
+    Tags {
+        #[command(subcommand)]
+        command: FavoriteTagCommand,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum FavoriteTagCommand {
     /// List Favorites tags with how many favorites carry each.
-    Tags,
+    List,
 }
 
 pub async fn run(remote: &Remote, command: FavoriteCommand) -> Result<Value> {
@@ -51,8 +60,10 @@ pub async fn run(remote: &Remote, command: FavoriteCommand) -> Result<Value> {
                 ))
                 .await
         }
-        FavoriteCommand::Show { id } => remote.get(&remote.path(&format!("favorites/{id}"))?).await,
-        FavoriteCommand::Tags => remote.get(&remote.path("favorite-tags")?).await,
+        FavoriteCommand::Get { id } => remote.get(&remote.path(&format!("favorites/{id}"))?).await,
+        FavoriteCommand::Tags {
+            command: FavoriteTagCommand::List,
+        } => remote.get(&remote.path("favorite-tags")?).await,
     }
 }
 
