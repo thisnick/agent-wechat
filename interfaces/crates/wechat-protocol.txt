@@ -28,6 +28,7 @@ const wechat_protocol::file_upload::MAX_RESERVED_FILE_BYTES | usize | MISSING DO
 const wechat_protocol::forward::MAX_COMBINE_FORWARD_ITEMS | usize | Maximum number of source messages packaged into one combine-and-forward (`49/19`) record.
 const wechat_protocol::forward::MAX_FORWARD_APP_MSG_XML_BYTES | usize | Maximum serialized byte length of a forwarded or combined type-`49` app-message XML payload.
 const wechat_protocol::forward::MAX_LOCATION_XML_BYTES | usize | Maximum serialized byte length of a forwarded type-`48` location XML payload.
+const wechat_protocol::forwarded::MAX_FORWARDED_XML_BYTES | usize | Maximum expanded payload supported by the direct attachment protocol.
 const wechat_protocol::media::MAX_CDN_TRANSFER_BYTES | usize | MISSING DOC
 const wechat_protocol::media::MAX_CHANNELS_VIDEO_BYTES | usize | Upper bound on a Channels video download.
 const wechat_protocol::media::MAX_LARGE_FILE_BYTES | usize | MISSING DOC
@@ -68,6 +69,7 @@ enum wechat_protocol::calls::personal::HostOperation | enum | Host operation ide
 enum wechat_protocol::calls::personal::RemoteExitReason | enum | Remote-last-member cleanup uses a distinct source table from local Hangup.
 enum wechat_protocol::calls::relay::RelayProgress | enum | MISSING DOC
 enum wechat_protocol::calls::signaling::CallOperation | enum | Fixed command/path pairs; these do not select audio versus video.
+enum wechat_protocol::calls::system_message::NotificationFamily | enum | Top-level call system message family.
 enum wechat_protocol::calls::video_packet::RsmIngestOutcome | enum | Outcome of feeding one RSM video packet into [`RsmVideoReassembler`].
 enum wechat_protocol::calls::video_packet::VideoChannelPayload | enum<'a> | Dispatched payload category on inbound `0x20..0x2f` video channels.
 enum wechat_protocol::calls::video_packet::VideoRotation | enum | Clockwise display rotation derived from the `EncFecHeader` kind-3 orientation code.
@@ -542,6 +544,11 @@ field wechat_protocol::calls::signaling::CommonRequest::unknown_fields | alloc::
 field wechat_protocol::calls::signaling::CommonResponse::base_response | core::option::Option<alloc::vec::Vec<u8>> | MISSING DOC
 field wechat_protocol::calls::signaling::CommonResponse::body | core::option::Option<alloc::vec::Vec<u8>> | MISSING DOC
 field wechat_protocol::calls::signaling::CommonResponse::unknown_fields | alloc::vec::Vec<wechat_protocol::protobuf::Field> | MISSING DOC
+field wechat_protocol::calls::system_message::DecodedCallControl::carrier | wechat_protocol::calls::incoming::NotificationCarrier | Outer notification carrier layer.
+field wechat_protocol::calls::system_message::DecodedCallControl::conference | wechat_protocol::calls::incoming::ConferenceNotification | Conference notification routing layer.
+field wechat_protocol::calls::system_message::DecodedCallControl::family | wechat_protocol::calls::system_message::NotificationFamily | Matched system-message family (`ilinkvoip` or `voipmt`).
+field wechat_protocol::calls::system_message::DecodedCallControl::payload | wechat_protocol::calls::incoming::NotificationPayload | Inner signaling payload layer.
+field wechat_protocol::calls::system_message::DecodedCallControl::source_sender | core::option::Option<alloc::string::String> | Group transport prefix, without granting caller or membership authority.
 field wechat_protocol::calls::vcodec1::ConvertedFrame::annexb | alloc::vec::Vec<u8> | Standard H.264 Annex-B bytes (SPS/PPS when present, then slice NAL units).
 field wechat_protocol::calls::vcodec1::ConvertedFrame::has_codec_config | bool | True when the frame carried a parameter header (SPS/PPS were emitted).
 field wechat_protocol::calls::vcodec1::ConvertedFrame::is_keyframe | bool | True when the frame is an IDR picture.
@@ -754,6 +761,41 @@ field wechat_protocol::forward::RecordWebUrlItem::clean_url | alloc::string::Str
 field wechat_protocol::forward::RecordWebUrlItem::page_desc | alloc::string::String | Page description (`<pagedesc>`).
 field wechat_protocol::forward::RecordWebUrlItem::page_thumb_url | core::option::Option<alloc::string::String> | Optional thumbnail URL (`<pagethumb_url>`).
 field wechat_protocol::forward::RecordWebUrlItem::page_title | alloc::string::String | Page title (`<pagetitle>`).
+field wechat_protocol::forwarded::ForwardedItem::data_type | u32 | Protocol `<dataitem datatype="...">` code.
+field wechat_protocol::forwarded::ForwardedItem::depth | u8 | Nesting depth (`0` for top-level items).
+field wechat_protocol::forwarded::ForwardedItem::desc | core::option::Option<alloc::string::String> | Text body or description.
+field wechat_protocol::forwarded::ForwardedItem::file_ext | core::option::Option<alloc::string::String> | File extension (for file items).
+field wechat_protocol::forwarded::ForwardedItem::file_size | core::option::Option<u64> | Declared payload size in bytes.
+field wechat_protocol::forwarded::ForwardedItem::has_media | bool | Whether this item carries downloadable full-media metadata.
+field wechat_protocol::forwarded::ForwardedItem::has_thumb | bool | Whether this item carries downloadable thumbnail metadata.
+field wechat_protocol::forwarded::ForwardedItem::link_url | core::option::Option<alloc::string::String> | Validated HTTP/HTTPS link URL, if applicable.
+field wechat_protocol::forwarded::ForwardedItem::nested_items | alloc::vec::Vec<wechat_protocol::forwarded::ForwardedItem> | Child items for nested forwarded-record bundles.
+field wechat_protocol::forwarded::ForwardedItem::path | alloc::string::String | Dot-separated item path inside the forwarded tree (for example `"0"` or `"0.1"`).
+field wechat_protocol::forwarded::ForwardedItem::sender_avatar_url | core::option::Option<alloc::string::String> | Optional sender avatar URL.
+field wechat_protocol::forwarded::ForwardedItem::sender_id | core::option::Option<alloc::string::String> | Original sender username or identifier.
+field wechat_protocol::forwarded::ForwardedItem::sender_name | core::option::Option<alloc::string::String> | Display name of the original sender.
+field wechat_protocol::forwarded::ForwardedItem::timestamp_epoch | core::option::Option<u64> | Unix timestamp in seconds, if present.
+field wechat_protocol::forwarded::ForwardedItem::timestamp_text | core::option::Option<alloc::string::String> | Formatted timestamp string from the record.
+field wechat_protocol::forwarded::ForwardedItem::title | core::option::Option<alloc::string::String> | Item title or filename.
+field wechat_protocol::forwarded::ForwardedMediaLocator::aes_key | core::option::Option<alloc::string::String> | Hex-encoded AES-128 key for CDN decryption.
+field wechat_protocol::forwarded::ForwardedMediaLocator::data_type | u32 | Protocol `<dataitem datatype="...">` code.
+field wechat_protocol::forwarded::ForwardedMediaLocator::expected_bytes | core::option::Option<u64> | Expected plaintext byte size, if declared.
+field wechat_protocol::forwarded::ForwardedMediaLocator::file_ext | core::option::Option<alloc::string::String> | File extension hint.
+field wechat_protocol::forwarded::ForwardedMediaLocator::file_id | core::option::Option<alloc::string::String> | CDN file identifier.
+field wechat_protocol::forwarded::ForwardedMediaLocator::is_thumb | bool | Whether this locator refers to the thumbnail rather than the primary payload.
+field wechat_protocol::forwarded::ForwardedMediaLocator::title | core::option::Option<alloc::string::String> | Display title or filename.
+field wechat_protocol::forwarded::ForwardedMediaLocator::tp_auth_key | core::option::Option<alloc::string::String> | TP media authorization key, if supplied.
+field wechat_protocol::forwarded::ForwardedMediaLocator::tp_url | core::option::Option<alloc::string::String> | TP media URL, if supplied.
+field wechat_protocol::forwarded::ForwardedPreview::download | core::option::Option<wechat_protocol::forwarded::ForwardedStub> | Present only on an unambiguous subtype-40 stub with subtype-19 content.
+field wechat_protocol::forwarded::ForwardedPreview::items | alloc::vec::Vec<wechat_protocol::forwarded::ForwardedItem> | Structured items with sender, timestamp, and media availability flags.
+field wechat_protocol::forwarded::ForwardedPreview::summary | core::option::Option<alloc::string::String> | Sender-supplied summary, kept distinct from decoded record entries.
+field wechat_protocol::forwarded::ForwardedPreview::title | core::option::Option<alloc::string::String> | Title of the forwarded bundle.
+field wechat_protocol::forwarded::ForwardedPreview::transcript | core::option::Option<alloc::string::String> | Entries rendered as plain text in original order.
+field wechat_protocol::forwarded::ForwardedPreview::truncated | bool | Whether entries were clipped to the portable renderer's resource limits.
+field wechat_protocol::forwarded::ForwardedStub::app_id | alloc::string::String | App ID, empty when omitted by the stub.
+field wechat_protocol::forwarded::ForwardedStub::media_id | alloc::string::String | Attachment ID, empty when omitted by the stub.
+field wechat_protocol::forwarded::ForwardedStub::sdk_version | u32 | SDK version, zero when omitted by the stub.
+field wechat_protocol::forwarded::ForwardedStub::total_length | u32 | Nonzero length hint when the stub provides it.
 field wechat_protocol::media::CdnConfig::auth_key | alloc::vec::Vec<u8> | MISSING DOC
 field wechat_protocol::media::CdnConfig::client_os_type | alloc::string::String | MISSING DOC
 field wechat_protocol::media::CdnConfig::client_version | u32 | MISSING DOC
@@ -878,6 +920,18 @@ field wechat_protocol::media_send::MediaSendResult::client_id_matches | core::op
 field wechat_protocol::media_send::MediaSendResult::server_message_id | core::option::Option<alloc::string::String> | MISSING DOC
 field wechat_protocol::media_send::MediaSendResult::service_code | i32 | MISSING DOC
 field wechat_protocol::media_send::MediaSendResult::status | wechat_protocol::media_send::SendStatus | MISSING DOC
+field wechat_protocol::message_cards::SharedContact::alias | core::option::Option<alloc::string::String> | Optional WeChat alias.
+field wechat_protocol::message_cards::SharedContact::avatar_url | core::option::Option<alloc::string::String> | Optional avatar URL.
+field wechat_protocol::message_cards::SharedContact::can_add_friend | bool | Whether the card includes an `antispamticket` enabling add-friend flows.
+field wechat_protocol::message_cards::SharedContact::nickname | core::option::Option<alloc::string::String> | Display nickname.
+field wechat_protocol::message_cards::SharedContact::username | alloc::string::String | Contact username (`wxid_...`, `@openim`, or alias).
+field wechat_protocol::message_cards::StaticLocation::address | core::option::Option<alloc::string::String> | Optional street/address text.
+field wechat_protocol::message_cards::StaticLocation::latitude | f64 | Latitude in decimal degrees.
+field wechat_protocol::message_cards::StaticLocation::longitude | f64 | Longitude in decimal degrees.
+field wechat_protocol::message_cards::StaticLocation::map_type | core::option::Option<alloc::string::String> | Optional map provider identifier.
+field wechat_protocol::message_cards::StaticLocation::name | core::option::Option<alloc::string::String> | Optional place label.
+field wechat_protocol::message_cards::StaticLocation::poi_id | core::option::Option<alloc::string::String> | Optional POI identifier.
+field wechat_protocol::message_cards::StaticLocation::scale | core::option::Option<i32> | Optional map zoom scale.
 field wechat_protocol::mmtls::AsyncSession::certificate_region | u32 | Server certificate region advertised during the handshake.
 field wechat_protocol::mmtls::AsyncSession::certificate_version | u32 | Server certificate pin version verified during the handshake.
 field wechat_protocol::mmtls::AsyncSession::short | wechat_protocol::mmtls::ShortSession | Resumption ticket and access PSK issued by this long-link handshake.
@@ -1131,6 +1185,7 @@ fn wechat_protocol::AsyncPushConnection::send_sticker_chunk_raw | async fn(&mut 
 fn wechat_protocol::AsyncPushConnection::sync | async fn(&mut self, cursor: &[u8], scene: u32) -> anyhow::Result<wechat_protocol::wire::SyncBatch> | Fetch one NewSync page over this long-link connection (CGI 138 / command 121).
 fn wechat_protocol::ChannelsMedia::decode_key | fn(&self) -> u64 | Seed of the prefix keystream.
 fn wechat_protocol::ChannelsMedia::transport | fn(&self) -> (&str, &str) | Address and token as returned, for building the download request.
+fn wechat_protocol::ChannelsPost::from_video_feed | fn(finder: roxmltree::Node<'_, '_>) -> core::option::Option<Self> | Select a single-video post from a received `finderFeed` XML node.
 fn wechat_protocol::ChannelsPost::nonce_number | fn(&self) -> anyhow::Result<u64> | Numeric prefix of the nonce, before the first `_`.
 fn wechat_protocol::ChannelsPost::page_url | fn(&self) -> anyhow::Result<alloc::string::String> | The unsigned page address for the post, as the client builds it locally.
 fn wechat_protocol::ContactPrivacySettings::contact_flags | const fn(&self) -> u32 | Selected privacy bits in the canonical contact flag representation.
@@ -1392,6 +1447,7 @@ fn wechat_protocol::calls::signaling::CommonResponse::decode | fn(input: &[u8]) 
 fn wechat_protocol::calls::signaling::CommonResponse::encode | fn(&self) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::calls::signaling::CommonResponse::return_code | fn(&self) -> anyhow::Result<i32> | Preserve negative failures and reject an absent return code.
 fn wechat_protocol::calls::signaling::decode_fields | fn(input: &[u8]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::protobuf::Field>> | Decode a size- and field-count-limited signaling envelope.
+fn wechat_protocol::calls::system_message::decode_system_control | fn(message: &wechat_protocol::wire::AddMessage) -> anyhow::Result<core::option::Option<wechat_protocol::calls::system_message::DecodedCallControl>> | Decode a type-10002 call control, leaving type-50 history and every runtime effect to their separate owners. Unknown XML children fail closed, rather than treating a known child as proof the whole control has been handled.
 fn wechat_protocol::calls::vcodec1::Vcodec1Converter::convert_frame | fn(&mut self, framed: &[u8]) -> anyhow::Result<wechat_protocol::calls::vcodec1::ConvertedFrame> | Convert one reassembled Vcodec1 frame (including WeChat's 4-byte framing prefix).
 fn wechat_protocol::calls::vcodec1::Vcodec1Converter::new | fn() -> Self | Create a converter with no parameter header yet; P-frames fail until a keyframe carrying the header arrives.
 fn wechat_protocol::calls::video_arq::VideoArqSendCache::answer | fn(&mut self, nack: &wechat_protocol::calls::video_packet::VideoNack, stream_id: u8, now_ms: u64) -> alloc::vec::Vec<alloc::vec::Vec<u8>> | Return the `0x67` ARQ responses that answer `nack` at `now_ms`, oldest first.
@@ -1525,6 +1581,12 @@ fn wechat_protocol::forward::decode_app_msg_send | fn(input: &[u8], client_id: &
 fn wechat_protocol::forward::forward_app_msg_xml | fn(sender: &str, raw_xml: &str) -> anyhow::Result<(u32, alloc::string::String)> | Extract the `<appmsg ...>...</appmsg>` subtree from a stored type-`49` message XML, enforce `<disableforward>` restrictions, and append a sibling `<fromusername>` naming `sender` (without an outer `<msg>` wrapper) for CGI `222` submission.
 fn wechat_protocol::forward::location_send_request | fn(destination: &str, content_xml: &str, created_at: u32, client_id: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a CGI `522` (`/cgi-bin/micromsg-bin/newsendmsg`) request for a type-`48` static location pin.
 fn wechat_protocol::forward::validate_location_xml | fn(raw_xml: &str) -> anyhow::Result<alloc::string::String> | Validate a static location XML document (`<msg><location x="..." y="..." .../></msg>`) and return the trimmed canonical XML string.
+fn wechat_protocol::forwarded::expanded | fn(raw: &[u8]) -> core::option::Option<wechat_protocol::forwarded::ForwardedPreview> | Decode the completed subtype-19 payload of a direct attachment fetch. The native operation may return an app fragment followed by sender metadata.
+fn wechat_protocol::forwarded::media_locator | fn(content: &str, item_path: &str, thumbnail: bool) -> core::option::Option<wechat_protocol::forwarded::ForwardedMediaLocator> | Extract a media locator for the item at `item_path` (e.g. `"0"` or `"2.1"`).
+fn wechat_protocol::forwarded::media_locators | fn(content: &str, item_path: &str) -> alloc::vec::Vec<wechat_protocol::forwarded::ForwardedMediaLocator> | Extract both thumbnail and full media locators (deduplicated) for `item_path`.
+fn wechat_protocol::forwarded::preview | fn(content: &str) -> core::option::Option<wechat_protocol::forwarded::ForwardedPreview> | Inspect a full received message after the caller strips its verified group envelope, if any. Unknown and conflicting message types are not recognized.
+fn wechat_protocol::forwarded::render | fn(content: &str) -> core::option::Option<alloc::string::String> | None means this is not a well-formed outer subtype-19 message. Other appmsg types retain their existing formatting. Missing/invalid records use a title fallback, not raw XML; missing nested records are labeled explicitly.
+fn wechat_protocol::forwarded::render_big_xml | fn(content: &str) -> core::option::Option<alloc::string::String> | Render an unexpanded subtype-40 ("BigXml") forwarded chat-history stub.
 fn wechat_protocol::group_detail_request | fn(state: &wechat_protocol::client::AccountState, group: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::group_inventory_request | fn(state: &wechat_protocol::client::AccountState, cursor: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::group_mutation_requests | fn(state: &wechat_protocol::client::AccountState, action: &wechat_protocol::client::group_mutation::GroupMutation, minimized: bool) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::client::group_mutation::GroupRpc>> | Steps are separate requests. An uncertain step must stop the entire flow. A known cleanup rejection can be retained while a later quit is attempted.
@@ -1614,6 +1676,11 @@ fn wechat_protocol::media_send::local_voice_xml | fn(encoded_bytes: usize, durat
 fn wechat_protocol::media_send::share_send_request | fn(state: &wechat_protocol::client::AccountState, destination: &str, client_id: &str, created_at: u32, content: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::media_send::share_xml | fn(sender: &str, title: &str, url: &str, description: core::option::Option<&str>, thumbnail_url: core::option::Option<&str>) -> anyhow::Result<alloc::string::String> | Generic URL shares use app subtype 5. Metadata is supplied by the caller; composing or sending a card never fetches the target page or thumbnail.
 fn wechat_protocol::media_send::video_send_request | fn(state: &wechat_protocol::client::AccountState, destination: &str, client_id: &str, video: &wechat_protocol::media::UploadedVideo, play_seconds: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
+fn wechat_protocol::message_cards::build_shared_contact_xml | #[deprecated] fn(username: &str, nickname: &str, alias: &str, big_head_url: &str, small_head_url: &str, antispam_ticket: &str) -> core::option::Option<alloc::string::String> | Build an official type-42 contact-card `<msg .../>` XML payload.
+fn wechat_protocol::message_cards::message_send_request_with_type | fn(destination: &str, content: &str, msg_type: u32, created_at: u32, client_id: u32, source: core::option::Option<&str>) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a CGI `522` (`newsendmsg`) request with an explicit message `Type` and optional `msgsource`.
+fn wechat_protocol::message_cards::parse_shared_contact | fn(content: &str) -> core::option::Option<wechat_protocol::message_cards::SharedContact> | Recognize the attribute-only shared-contact form; don't retain photo URLs or any extra fields in `SharedContact`.
+fn wechat_protocol::message_cards::parse_shared_contact_ticket | fn(content: &str) -> core::option::Option<(wechat_protocol::message_cards::SharedContact, core::option::Option<alloc::string::String>)> | Extract both display-safe `SharedContact` and optional private `antispamticket` for Rust-side friend verification. Never serialize the ticket to display models.
+fn wechat_protocol::message_cards::parse_static_location | fn(content: &str) -> core::option::Option<wechat_protocol::message_cards::StaticLocation> | Recognize one exact static pin. Live location messages and ambiguous XML are not valid pins. The numeric coordinates are returned without conversion.
 fn wechat_protocol::mmtls::AsyncSession::close | async fn(self) -> anyhow::Result<()> | Best-effort graceful close of the underlying stream.
 fn wechat_protocol::mmtls::AsyncSession::connect | async fn(host: &str, timeout: core::time::Duration, receive_budget: usize, streams: &dyn wechat_protocol::transport::StreamTransport, clock: alloc::sync::Arc<dyn wechat_protocol::transport::Clock>) -> anyhow::Result<Self> | Open and authenticate an MMTLS long-link session over `streams`, enforcing host allowlists, pinned ECDSA verification, Finished MACs, and the handshake receive budget.
 fn wechat_protocol::mmtls::AsyncSession::poll_application | async fn(&mut self, timeout: core::time::Duration) -> anyhow::Result<core::option::Option<wechat_protocol::mmtls::Longlink>> | Bounded async wait for the next decrypted long-link packet. Partial encrypted records and application packets survive a timeout.
@@ -1825,6 +1892,7 @@ impl core::clone::Clone for wechat_protocol::calls::relay::RelayTarget | impl | 
 impl core::clone::Clone for wechat_protocol::calls::relay::RoomInputs | impl | -
 impl core::clone::Clone for wechat_protocol::calls::rudp::RudpData | impl | -
 impl core::clone::Clone for wechat_protocol::calls::signaling::CallOperation | impl | -
+impl core::clone::Clone for wechat_protocol::calls::system_message::NotificationFamily | impl | -
 impl core::clone::Clone for wechat_protocol::calls::vcodec1::ConvertedFrame | impl | -
 impl core::clone::Clone for wechat_protocol::calls::video_packet::ParsedS2p | impl | -
 impl core::clone::Clone for wechat_protocol::calls::video_packet::ReassembledVideoFrame | impl | -
@@ -1852,6 +1920,8 @@ impl core::clone::Clone for wechat_protocol::forward::RecordDataItem | impl | -
 impl core::clone::Clone for wechat_protocol::forward::RecordLocationItem | impl | -
 impl core::clone::Clone for wechat_protocol::forward::RecordReferMsgItem | impl | -
 impl core::clone::Clone for wechat_protocol::forward::RecordWebUrlItem | impl | -
+impl core::clone::Clone for wechat_protocol::forwarded::ForwardedItem | impl | -
+impl core::clone::Clone for wechat_protocol::forwarded::ForwardedMediaLocator | impl | -
 impl core::clone::Clone for wechat_protocol::media::CdnConfig | impl | -
 impl core::clone::Clone for wechat_protocol::media::CdnLocation | impl | -
 impl core::clone::Clone for wechat_protocol::media::ChannelsDownloadFacts | impl | -
@@ -1880,6 +1950,8 @@ impl core::clone::Clone for wechat_protocol::media::VideoRepresentationMismatch 
 impl core::clone::Clone for wechat_protocol::media::VoiceCdnDescriptor | impl | -
 impl core::clone::Clone for wechat_protocol::media_send::MediaSendResult | impl | -
 impl core::clone::Clone for wechat_protocol::media_send::SendStatus | impl | -
+impl core::clone::Clone for wechat_protocol::message_cards::SharedContact | impl | -
+impl core::clone::Clone for wechat_protocol::message_cards::StaticLocation | impl | -
 impl core::clone::Clone for wechat_protocol::mmtls::Record | impl | -
 impl core::clone::Clone for wechat_protocol::mmtls::ShortSession | impl | -
 impl core::clone::Clone for wechat_protocol::mmtls::Ticket | impl | -
@@ -1966,6 +2038,7 @@ impl core::cmp::Eq for wechat_protocol::calls::relay::RelayProgress | impl | -
 impl core::cmp::Eq for wechat_protocol::calls::relay::RelayTarget | impl | -
 impl core::cmp::Eq for wechat_protocol::calls::rudp::RudpData | impl | -
 impl core::cmp::Eq for wechat_protocol::calls::signaling::CallOperation | impl | -
+impl core::cmp::Eq for wechat_protocol::calls::system_message::NotificationFamily | impl | -
 impl core::cmp::Eq for wechat_protocol::calls::vcodec1::ConvertedFrame | impl | -
 impl core::cmp::Eq for wechat_protocol::calls::video_packet::ParsedS2p | impl | -
 impl core::cmp::Eq for wechat_protocol::calls::video_packet::ReassembledVideoFrame | impl | -
@@ -2057,6 +2130,7 @@ impl core::cmp::PartialEq for wechat_protocol::calls::relay::RelayProgress | imp
 impl core::cmp::PartialEq for wechat_protocol::calls::relay::RelayTarget | impl | -
 impl core::cmp::PartialEq for wechat_protocol::calls::rudp::RudpData | impl | -
 impl core::cmp::PartialEq for wechat_protocol::calls::signaling::CallOperation | impl | -
+impl core::cmp::PartialEq for wechat_protocol::calls::system_message::NotificationFamily | impl | -
 impl core::cmp::PartialEq for wechat_protocol::calls::vcodec1::ConvertedFrame | impl | -
 impl core::cmp::PartialEq for wechat_protocol::calls::video_packet::ParsedS2p | impl | -
 impl core::cmp::PartialEq for wechat_protocol::calls::video_packet::ReassembledVideoFrame | impl | -
@@ -2080,6 +2154,7 @@ impl core::cmp::PartialEq for wechat_protocol::forward::RecordDataItem | impl | 
 impl core::cmp::PartialEq for wechat_protocol::forward::RecordLocationItem | impl | -
 impl core::cmp::PartialEq for wechat_protocol::forward::RecordReferMsgItem | impl | -
 impl core::cmp::PartialEq for wechat_protocol::forward::RecordWebUrlItem | impl | -
+impl core::cmp::PartialEq for wechat_protocol::forwarded::ForwardedItem | impl | -
 impl core::cmp::PartialEq for wechat_protocol::media::ChannelsDownloadFacts | impl | -
 impl core::cmp::PartialEq for wechat_protocol::media::LargeCdnRoute | impl | -
 impl core::cmp::PartialEq for wechat_protocol::media::LargeFileDownloadControl | impl | -
@@ -2090,6 +2165,8 @@ impl core::cmp::PartialEq for wechat_protocol::media::MediaQuality | impl | -
 impl core::cmp::PartialEq for wechat_protocol::media::SourceEvidence | impl | -
 impl core::cmp::PartialEq for wechat_protocol::media::VideoRepresentationMismatch | impl | -
 impl core::cmp::PartialEq for wechat_protocol::media_send::SendStatus | impl | -
+impl core::cmp::PartialEq for wechat_protocol::message_cards::SharedContact | impl | -
+impl core::cmp::PartialEq for wechat_protocol::message_cards::StaticLocation | impl | -
 impl core::cmp::PartialEq for wechat_protocol::openim::OpenImContact | impl | -
 impl core::cmp::PartialEq for wechat_protocol::openim::OpenImServiceError | impl | -
 impl core::cmp::PartialEq for wechat_protocol::pat::SendPatResponse | impl | -
@@ -2202,6 +2279,7 @@ impl core::fmt::Debug for wechat_protocol::calls::relay::RelayProgress | impl | 
 impl core::fmt::Debug for wechat_protocol::calls::rudp::RudpAckTracker | impl | -
 impl core::fmt::Debug for wechat_protocol::calls::rudp::RudpData | impl | -
 impl core::fmt::Debug for wechat_protocol::calls::signaling::CallOperation | impl | -
+impl core::fmt::Debug for wechat_protocol::calls::system_message::NotificationFamily | impl | -
 impl core::fmt::Debug for wechat_protocol::calls::vcodec1::ConvertedFrame | impl | -
 impl core::fmt::Debug for wechat_protocol::calls::vcodec1::Vcodec1Converter | impl | -
 impl core::fmt::Debug for wechat_protocol::calls::video_packet::ParsedS2p | impl | -
@@ -2228,6 +2306,8 @@ impl core::fmt::Debug for wechat_protocol::forward::RecordDataItem | impl | -
 impl core::fmt::Debug for wechat_protocol::forward::RecordLocationItem | impl | -
 impl core::fmt::Debug for wechat_protocol::forward::RecordReferMsgItem | impl | -
 impl core::fmt::Debug for wechat_protocol::forward::RecordWebUrlItem | impl | -
+impl core::fmt::Debug for wechat_protocol::forwarded::ForwardedItem | impl | -
+impl core::fmt::Debug for wechat_protocol::forwarded::ForwardedMediaLocator | impl | -
 impl core::fmt::Debug for wechat_protocol::media::CdnConfig | impl | -
 impl core::fmt::Debug for wechat_protocol::media::ChannelsDownloadFacts | impl | -
 impl core::fmt::Debug for wechat_protocol::media::ChannelsDownloadFailure | impl | -
@@ -2249,6 +2329,8 @@ impl core::fmt::Debug for wechat_protocol::media::VideoRepresentationMismatch | 
 impl core::fmt::Debug for wechat_protocol::media::VoiceCdnDescriptor | impl | -
 impl core::fmt::Debug for wechat_protocol::media_send::MediaSendResult | impl | -
 impl core::fmt::Debug for wechat_protocol::media_send::SendStatus | impl | -
+impl core::fmt::Debug for wechat_protocol::message_cards::SharedContact | impl | -
+impl core::fmt::Debug for wechat_protocol::message_cards::StaticLocation | impl | -
 impl core::fmt::Debug for wechat_protocol::openim::OpenImContact | impl | -
 impl core::fmt::Debug for wechat_protocol::openim::OpenImServiceError | impl | -
 impl core::fmt::Debug for wechat_protocol::pat::SendPatResponse | impl | -
@@ -2314,6 +2396,7 @@ impl core::marker::Copy for wechat_protocol::calls::personal::VoiceRoom | impl |
 impl core::marker::Copy for wechat_protocol::calls::relay::RelayEpoch | impl | -
 impl core::marker::Copy for wechat_protocol::calls::relay::RelayProgress | impl | -
 impl core::marker::Copy for wechat_protocol::calls::signaling::CallOperation | impl | -
+impl core::marker::Copy for wechat_protocol::calls::system_message::NotificationFamily | impl | -
 impl core::marker::Copy for wechat_protocol::calls::video_packet::RsmPacketHeader | impl | -
 impl core::marker::Copy for wechat_protocol::calls::video_packet::VideoIRequest | impl | -
 impl core::marker::Copy for wechat_protocol::calls::video_packet::VideoP2sReport | impl | -
@@ -2382,6 +2465,7 @@ impl core::marker::StructuralPartialEq for wechat_protocol::calls::relay::RelayP
 impl core::marker::StructuralPartialEq for wechat_protocol::calls::relay::RelayTarget | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::calls::rudp::RudpData | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::calls::signaling::CallOperation | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::calls::system_message::NotificationFamily | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::calls::vcodec1::ConvertedFrame | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::calls::video_packet::ParsedS2p | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::calls::video_packet::ReassembledVideoFrame | impl | -
@@ -2405,6 +2489,7 @@ impl core::marker::StructuralPartialEq for wechat_protocol::forward::RecordDataI
 impl core::marker::StructuralPartialEq for wechat_protocol::forward::RecordLocationItem | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::forward::RecordReferMsgItem | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::forward::RecordWebUrlItem | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::forwarded::ForwardedItem | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::media::ChannelsDownloadFacts | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::media::LargeCdnRoute | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::media::LargeFileDownloadControl | impl | -
@@ -2415,6 +2500,8 @@ impl core::marker::StructuralPartialEq for wechat_protocol::media::MediaQuality 
 impl core::marker::StructuralPartialEq for wechat_protocol::media::SourceEvidence | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::media::VideoRepresentationMismatch | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::media_send::SendStatus | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::message_cards::SharedContact | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::message_cards::StaticLocation | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::openim::OpenImContact | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::openim::OpenImServiceError | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::pat::SendPatResponse | impl | -
@@ -2596,6 +2683,7 @@ impl serde_core::ser::Serialize for wechat_protocol::forward::RecordDataItem | i
 impl serde_core::ser::Serialize for wechat_protocol::forward::RecordLocationItem | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::forward::RecordReferMsgItem | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::forward::RecordWebUrlItem | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::forwarded::ForwardedItem | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::media::CdnConfig | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::media::CdnLocation | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::media::MediaDescriptor | impl | -
@@ -2612,6 +2700,8 @@ impl serde_core::ser::Serialize for wechat_protocol::media::UploadedVideo | impl
 impl serde_core::ser::Serialize for wechat_protocol::media::VoiceCdnDescriptor | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::media_send::MediaSendResult | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::media_send::SendStatus | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::message_cards::SharedContact | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::message_cards::StaticLocation | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::mmtls::ShortSession | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::mmtls::Ticket | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::openim::OpenImContact | impl | -
@@ -2656,6 +2746,7 @@ mod wechat_protocol::calls::personal | - | Personal-call request codecs. Prepara
 mod wechat_protocol::calls::relay | - | Selected IPv4/IPv6 relay setup: initial check-in, at most one learned continuation (or direct 1-RTT merged check-in) and explicit Ready. CRC/TEA structural checks are not media AEAD. The host owns sockets, current account/key generations, time and randomness.
 mod wechat_protocol::calls::rudp | - | In-band reliable `0x50` messages and their acknowledgements. In-band reliable messages on Live96 packed kind `0x50` (relay command `0xd9`).
 mod wechat_protocol::calls::signaling | - | Experimental offline call-signaling codecs.
+mod wechat_protocol::calls::system_message | - | Strict offline decoding of a supported subset of call system messages.
 mod wechat_protocol::calls::vcodec1 | - | Rewrap of WeChat's Vcodec1 video packaging as standard H.264. Rewrap WeChat "Vcodec1" video (RSM `codecType = 0x00`) as standard H.264 Annex-B.
 mod wechat_protocol::calls::video_arq | - | Sender side of video ARQ: answering a peer's `0x06` NACK with `0x67` retransmissions.
 mod wechat_protocol::calls::video_packet | - | Video packetization, reassembly and video RTCP/QoS codecs. MP/iLink (`workMode = 3`) video packetization, Annex-B framing and video RTCP/QoS codecs.
@@ -2667,8 +2758,10 @@ mod wechat_protocol::crypto | - | Cryptographic primitives shared by MMTLS, busi
 mod wechat_protocol::custom_stickers | - | Custom collection reads and mutations, separate from sticker chat sends.
 mod wechat_protocol::file_upload | - | File-upload message reservation. This authenticated request can affect the account's message state; callers must persist its receipt and never retry an uncertain response automatically.
 mod wechat_protocol::forward | - | Wire codecs and XML builders for native message forwarding: - Static location pins (type `48`) over CGI `522` (`/cgi-bin/micromsg-bin/newsendmsg`). - Preserved application messages (type `49` subtypes) and combine-and-forward chat history records (type `49` / subtype `19`) over CGI `222` (`/cgi-bin/micromsg-bin/sendappmsg`).
+mod wechat_protocol::forwarded | - | Display-only rendering of appmsg subtype 19 (Combine and Forward). Parse each XML layer once; message text is never searched for metadata.
 mod wechat_protocol::media | - | Bounded native CDN transport. This uses the observed HTTP carrier on port 443, not HTTPS. Media encryption and advertised size/digests are checked separately.
 mod wechat_protocol::media_send | - | Final media-message metadata. CDN upload and message submission are separate steps; persist source bytes, generated keys and intent before either step.
+mod wechat_protocol::message_cards | - | Read-only forms from authenticated messages. Parsing does not fetch a profile, contact a map provider, or assume any coordinate system.
 mod wechat_protocol::mmtls | - | Fresh pinned MMTLS handshake and authenticated shortlink exchange.
 mod wechat_protocol::openim | - | Read one exact OpenIM contact through the supported native contact operation.
 mod wechat_protocol::pat | - | Pats (拍一拍, "Tickle" in the English desktop client): CGI 849 `sendpat`.
@@ -2783,6 +2876,7 @@ struct wechat_protocol::calls::rudp::RudpData | struct { public fields } | One i
 struct wechat_protocol::calls::signaling::CloudRequest | struct { public fields } | Conference-to-host callback envelope. Bodies can contain private data, so this and the network envelopes intentionally do not implement `Debug`.
 struct wechat_protocol::calls::signaling::CommonRequest | struct { public fields } | Standard base request plus an opaque inner operation body. The existing [`crate::wire::base_request`] prepares the standard base message. Validation checks wire kinds and widths, not credential or account suitability.
 struct wechat_protocol::calls::signaling::CommonResponse | struct { public fields } | Standard base response plus an opaque inner response. Decoding does not establish success: inspect the return code before admitting an inner reply.
+struct wechat_protocol::calls::system_message::DecodedCallControl | struct { public fields } | All three protobuf layers remain available; unknown fields are not discarded. No audio/video interpretation or account/call authority is inferred here.
 struct wechat_protocol::calls::vcodec1::ConvertedFrame | struct { public fields } | One Vcodec1 frame rewrapped as an H.264 Annex-B access unit.
 struct wechat_protocol::calls::vcodec1::Vcodec1Converter | struct { private fields } | Stateful per-stream converter: parameter header, IDR numbering and the mapping from Vcodec1 reference frame numbers to the synthesized H.264 frame numbers.
 struct wechat_protocol::calls::video_arq::VideoArqSendCache | struct { private fields } | Recently sent RSM video packets that a peer's NACK can ask for again.
@@ -2815,6 +2909,10 @@ struct wechat_protocol::forward::RecordDataItem | struct { public fields } | One
 struct wechat_protocol::forward::RecordLocationItem | struct { public fields } | Location sub-element (`<locitem>`) embedded inside a combine-and-forward `<dataitem datatype="6">`.
 struct wechat_protocol::forward::RecordReferMsgItem | struct { public fields } | Quoted-reference sub-element (`<refermsgitem>`) embedded inside a combine-and-forward quote item.
 struct wechat_protocol::forward::RecordWebUrlItem | struct { public fields } | Web-link sub-element (`<weburlitem>`) embedded inside a combine-and-forward `<dataitem datatype="5">`.
+struct wechat_protocol::forwarded::ForwardedItem | struct { public fields } | Structured item decoded from `<recordinfo><datalist><dataitem>` for rich UI rendering. One structured item decoded from a forwarded chat-history bundle (`49/19`).
+struct wechat_protocol::forwarded::ForwardedMediaLocator | struct { public fields } | Rust-internal media locator for one `<dataitem>` inside an authenticated forwarded message.
+struct wechat_protocol::forwarded::ForwardedPreview | struct { public fields } | Metadata from a recognized forwarding record. No nested attachment locator or link is emitted for display.
+struct wechat_protocol::forwarded::ForwardedStub | struct { public fields } | Locator fields only; the authenticated message supplies peer and server ID.
 struct wechat_protocol::media::CdnClient | struct { private fields } | MISSING DOC
 struct wechat_protocol::media::CdnConfig | struct { public fields } | MISSING DOC
 struct wechat_protocol::media::CdnLocation | struct { public fields } | MISSING DOC
@@ -2841,6 +2939,8 @@ struct wechat_protocol::media::VideoRepresentationMismatch | struct { public fie
 struct wechat_protocol::media::VoiceCdnDescriptor | struct { public fields } | Descriptor for an incoming voice note downloaded over WeChat CDN (`filetype = 15`).
 struct wechat_protocol::media_send::MediaSendResult | struct { public fields } | MISSING DOC
 struct wechat_protocol::media_send::VoiceUpload | struct<'a> { private fields } | One voice note submitted through `uploadvoice`. A note of at most [`VOICE_UPLOAD_CHUNK_BYTES`] uses a single request with the end flag set. A larger note is sent as consecutive byte ranges (offset/length) under the same client message ID; only the last range sets the end flag, and later ranges carry a server message ID returned for an earlier range. Each range is submitted once: an error after any submission is an uncertain outcome.
+struct wechat_protocol::message_cards::SharedContact | struct { public fields } | Decoded contact card (`Type` 42/66/67) display metadata.
+struct wechat_protocol::message_cards::StaticLocation | struct { public fields } | Decoded static location message (`Type` 48) metadata.
 struct wechat_protocol::mmtls::AsyncSession | struct { private fields } | Asynchronous MMTLS long-link session backed by a pluggable [`AsyncByteStream`].
 struct wechat_protocol::mmtls::Cursor | struct<'a> { private fields } | MISSING DOC
 struct wechat_protocol::mmtls::Longlink | struct { public fields } | MISSING DOC
@@ -3004,6 +3104,8 @@ variant wechat_protocol::calls::signaling::CallOperation::Join | - | MISSING DOC
 variant wechat_protocol::calls::signaling::CallOperation::Reject | - | MISSING DOC
 variant wechat_protocol::calls::signaling::CallOperation::Subscribe | - | Conference video and screen subscription update (`3359`).
 variant wechat_protocol::calls::signaling::CallOperation::SwitchAv | - | MISSING DOC
+variant wechat_protocol::calls::system_message::NotificationFamily::ILinkVoip | - | `<sysmsg type="ilinkvoip">` notification.
+variant wechat_protocol::calls::system_message::NotificationFamily::VoipMt | - | `<sysmsg type="voipmt">` notification.
 variant wechat_protocol::calls::video_packet::RsmIngestOutcome::Frame | (wechat_protocol::calls::video_packet::ReassembledVideoFrame) | A complete frame was assembled.
 variant wechat_protocol::calls::video_packet::RsmIngestOutcome::FrameDroppedNeedKeyframe | - | An older incomplete frame had to be evicted; caller may request a keyframe.
 variant wechat_protocol::calls::video_packet::RsmIngestOutcome::Pending | - | Packet accepted into an in-progress frame assembly or skipped as parity/probe.

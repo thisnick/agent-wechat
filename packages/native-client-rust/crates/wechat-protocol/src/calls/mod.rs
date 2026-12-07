@@ -18,6 +18,7 @@ pub mod relay;
 /// In-band reliable `0x50` messages and their acknowledgements.
 pub mod rudp;
 pub mod signaling;
+pub mod system_message;
 /// Rewrap of WeChat's Vcodec1 video packaging as standard H.264.
 pub mod vcodec1;
 mod vcodec1_cabac;
