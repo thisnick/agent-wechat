@@ -1129,6 +1129,7 @@ fn wechat_protocol::AsyncPushConnection::heartbeat | async fn(&mut self, cursor:
 fn wechat_protocol::AsyncPushConnection::poll | async fn(&mut self, timeout: core::time::Duration) -> anyhow::Result<core::option::Option<wechat_protocol::push::Notification>> | Wait up to `timeout` (at most 300s) for the next push notification while observing account shutdown and credential renewals promptly.
 fn wechat_protocol::AsyncPushConnection::send_sticker_chunk_raw | async fn(&mut self, chunk: &wechat_protocol::sticker_send::StickerSendChunk<'_>) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit one journaled sticker probe or byte continuation on this long link, returning raw bytes for durable retention before validating.
 fn wechat_protocol::AsyncPushConnection::sync | async fn(&mut self, cursor: &[u8], scene: u32) -> anyhow::Result<wechat_protocol::wire::SyncBatch> | Fetch one NewSync page over this long-link connection (CGI 138 / command 121).
+fn wechat_protocol::AsyncPushConnection::with_mobile_notifications | fn(self) -> Self | Also recognize foreground mobile sync hints (`0x307` selector mask) on this connection.
 fn wechat_protocol::ChannelsMedia::decode_key | fn(&self) -> u64 | Seed of the prefix keystream.
 fn wechat_protocol::ChannelsMedia::transport | fn(&self) -> (&str, &str) | Address and token as returned, for building the download request.
 fn wechat_protocol::ChannelsPost::nonce_number | fn(&self) -> anyhow::Result<u64> | Numeric prefix of the nonce, before the first `_`.
@@ -1140,6 +1141,7 @@ fn wechat_protocol::DeviceProfile::generate | fn(device_type: alloc::string::Str
 fn wechat_protocol::DeviceProfile::validate | fn(&self) -> anyhow::Result<()> | MISSING DOC
 fn wechat_protocol::GroupMutation::target | fn(&self) -> core::option::Option<&str> | MISSING DOC
 fn wechat_protocol::GroupMutation::validate | fn(&self, own: &str) -> anyhow::Result<()> | MISSING DOC
+fn wechat_protocol::LanLoginPeer::new | fn(local: core::net::ip_addr::Ipv4Addr, scanner: core::net::ip_addr::Ipv4Addr) -> anyhow::Result<Self> | Construct a validated private IPv4 LAN peer pair (`local != scanner`).
 fn wechat_protocol::LoginAttempt::lan_login_state | fn(&self) -> core::option::Option<&'static str> | MISSING DOC
 fn wechat_protocol::LoginAttempt::qr_svg | fn(&self) -> anyhow::Result<alloc::string::String> | MISSING DOC
 fn wechat_protocol::MessageRecall::for_source | fn(peer_username: alloc::string::String, server_id: alloc::string::String, local_id: u32, create_time: u32) -> Self | The native nonzero-local-ID formatter is peer_time_localId, with both numbers rendered as unsigned decimal. Keep it with the frozen target.
@@ -1189,6 +1191,7 @@ fn wechat_protocol::NativeClient::notify_read_session | async fn(&self, notifica
 fn wechat_protocol::NativeClient::open_push_connection | async fn(&self) -> anyhow::Result<wechat_protocol::client::account::push::AsyncPushConnection> | Open an authenticated asynchronous notification connection using this client's [`crate::transport::ProtocolTransport`].
 fn wechat_protocol::NativeClient::poll_login_async | async fn(&self, attempt: &mut wechat_protocol::client::LoginAttempt) -> anyhow::Result<wechat_protocol::client::LoginStatus> | Asynchronously poll an issued login challenge using this client's [`crate::transport::ProtocolTransport`].
 fn wechat_protocol::NativeClient::poll_login_guarded_async | #[cfg(not(target_arch = \"wasm32\"))] async fn(&self, attempt: &mut wechat_protocol::client::LoginAttempt, deadline: std::time::Instant, cancelled: impl core::ops::function::Fn() -> bool + core::marker::Send + core::marker::Sync + 'static) -> anyhow::Result<wechat_protocol::client::LoginStatus> | As [`Self::poll_login_async`], with a bound on any LAN risk-challenge listener: it closes at `deadline` (or the attempt's 15-minute limit, whichever is first) or as soon as `cancelled` returns true. The guard is polled while the listener runs; it must not block.
+fn wechat_protocol::NativeClient::poll_login_with_lan_async | async fn(&self, attempt: &mut wechat_protocol::client::LoginAttempt, peer: wechat_protocol::lan_login::LanLoginPeer, cancelled: impl core::ops::function::Fn() -> bool + core::marker::Send + core::marker::Sync + core::clone::Clone + 'static) -> anyhow::Result<wechat_protocol::client::LoginStatus> | Poll one QR login attempt while constraining any LAN risk-challenge listener to `peer` (local bind IPv4 and expected scanner IPv4) and a 120s timeout.
 fn wechat_protocol::NativeClient::prepare_logout | fn(&self) -> anyhow::Result<wechat_protocol::client::account::PendingLogout> | Reserve one terminal operation before the embedding application commits its own local inhibition. No network work is started by reservation.
 fn wechat_protocol::NativeClient::quiesce_and_export | async fn(&self) -> anyhow::Result<wechat_protocol::client::AccountState> | Stop and drain the client, then move its credentials out exactly once. All cloned handles remain stopped and cannot export the transferred state.
 fn wechat_protocol::NativeClient::recall_message | async fn(&self, request: &wechat_protocol::client::revoke::MessageRecall) -> anyhow::Result<wechat_protocol::client::revoke::MessageRecallReply> | MISSING DOC
@@ -1639,6 +1642,8 @@ fn wechat_protocol::ordinary_identity | fn(value: &str) -> anyhow::Result<()> | 
 fn wechat_protocol::pat::decode_send_pat_response | fn(reply: &[u8]) -> anyhow::Result<wechat_protocol::pat::SendPatResponse> | Read the result code, the server-filled pat sysmsg XML and the pat's server message ID from a `sendpat` reply. Fields 4 and 6, whose meaning is unknown, are checked for type and otherwise ignored.
 fn wechat_protocol::pat::pat_client_id | fn(chat: &str, anchor_created_at: u32, anchor_local_id: u32, sent_at_ms: u64) -> alloc::string::String | The client ID the official client sends: the chat, the stored create time (seconds) and local ID of the message whose avatar was clicked, and the send time in milliseconds, joined by `_`.
 fn wechat_protocol::pat::send_pat_request | fn(state: &wechat_protocol::client::AccountState, chat: &str, patted: &str, client_id: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Build the CGI 849 `sendpat` request: sender (this account), chat, patted member, client ID and a zero field 6, as the official Linux client sends. `chat` is the peer in a direct chat and the chatroom in a group.
+fn wechat_protocol::peer_identity::is_builtin_peer | fn(id: &str) -> bool | Recognize a built-in system peer before applying group or contact filters.
+fn wechat_protocol::peer_identity::is_group_peer | fn(id: &str) -> bool | Recognize a group-shaped identity across the supported namespaces.
 fn wechat_protocol::protobuf::base_code | fn(fields: &[wechat_protocol::protobuf::Field]) -> anyhow::Result<i32> | MISSING DOC
 fn wechat_protocol::protobuf::buffer | fn(value: &[u8]) -> alloc::vec::Vec<u8> | MISSING DOC
 fn wechat_protocol::protobuf::bytes | fn(number: u32, value: &[u8]) -> alloc::vec::Vec<u8> | MISSING DOC
@@ -1779,6 +1784,7 @@ impl core::clone::Clone for wechat_protocol::GroupMutationReply | impl | -
 impl core::clone::Clone for wechat_protocol::GroupRpc | impl | -
 impl core::clone::Clone for wechat_protocol::Heartbeat | impl | -
 impl core::clone::Clone for wechat_protocol::InitContactPage | impl | -
+impl core::clone::Clone for wechat_protocol::LanLoginPeer | impl | -
 impl core::clone::Clone for wechat_protocol::LoginAttempt | impl | -
 impl core::clone::Clone for wechat_protocol::LoginStatus | impl | -
 impl core::clone::Clone for wechat_protocol::LogoutReply | impl | -
@@ -1935,6 +1941,7 @@ impl core::cmp::Eq for wechat_protocol::ContactPrivacySettings | impl | -
 impl core::cmp::Eq for wechat_protocol::GroupMemberPinyin | impl | -
 impl core::cmp::Eq for wechat_protocol::GroupMemberResult | impl | -
 impl core::cmp::Eq for wechat_protocol::GroupMutation | impl | -
+impl core::cmp::Eq for wechat_protocol::LanLoginPeer | impl | -
 impl core::cmp::Eq for wechat_protocol::LoginStatus | impl | -
 impl core::cmp::Eq for wechat_protocol::LogoutReply | impl | -
 impl core::cmp::Eq for wechat_protocol::MessageRecall | impl | -
@@ -2026,6 +2033,7 @@ impl core::cmp::PartialEq for wechat_protocol::ContactPrivacySettings | impl | -
 impl core::cmp::PartialEq for wechat_protocol::GroupMemberPinyin | impl | -
 impl core::cmp::PartialEq for wechat_protocol::GroupMemberResult | impl | -
 impl core::cmp::PartialEq for wechat_protocol::GroupMutation | impl | -
+impl core::cmp::PartialEq for wechat_protocol::LanLoginPeer | impl | -
 impl core::cmp::PartialEq for wechat_protocol::LoginStatus | impl | -
 impl core::cmp::PartialEq for wechat_protocol::LogoutReply | impl | -
 impl core::cmp::PartialEq for wechat_protocol::MessageRecall | impl | -
@@ -2167,6 +2175,7 @@ impl core::fmt::Debug for wechat_protocol::ContactRequestReply | impl | -
 impl core::fmt::Debug for wechat_protocol::DeviceProfile | impl | -
 impl core::fmt::Debug for wechat_protocol::GroupMemberPinyin | impl | -
 impl core::fmt::Debug for wechat_protocol::Heartbeat | impl | -
+impl core::fmt::Debug for wechat_protocol::LanLoginPeer | impl | -
 impl core::fmt::Debug for wechat_protocol::LoginAttempt | impl | -
 impl core::fmt::Debug for wechat_protocol::LoginStatus | impl | -
 impl core::fmt::Debug for wechat_protocol::LogoutReply | impl | -
@@ -2294,6 +2303,7 @@ impl core::hash::Hash for wechat_protocol::StickerPackId | impl | -
 impl core::marker::Copy for wechat_protocol::AccountInterrupted | impl | -
 impl core::marker::Copy for wechat_protocol::AccountLifecycle | impl | -
 impl core::marker::Copy for wechat_protocol::ContactPrivacySettings | impl | -
+impl core::marker::Copy for wechat_protocol::LanLoginPeer | impl | -
 impl core::marker::Copy for wechat_protocol::LoginStatus | impl | -
 impl core::marker::Copy for wechat_protocol::OpenImServiceError | impl | -
 impl core::marker::Copy for wechat_protocol::Service | impl | -
@@ -2351,6 +2361,7 @@ impl core::marker::StructuralPartialEq for wechat_protocol::ContactPrivacySettin
 impl core::marker::StructuralPartialEq for wechat_protocol::GroupMemberPinyin | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::GroupMemberResult | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::GroupMutation | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::LanLoginPeer | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::LoginStatus | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::LogoutReply | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::MessageRecall | impl | -
@@ -2672,6 +2683,7 @@ mod wechat_protocol::media_send | - | Final media-message metadata. CDN upload a
 mod wechat_protocol::mmtls | - | Fresh pinned MMTLS handshake and authenticated shortlink exchange.
 mod wechat_protocol::openim | - | Read one exact OpenIM contact through the supported native contact operation.
 mod wechat_protocol::pat | - | Pats (拍一拍, "Tickle" in the English desktop client): CGI 849 `sendpat`.
+mod wechat_protocol::peer_identity | - | Identifier-only presentation facts; these grant no membership or send permission.
 mod wechat_protocol::protobuf | - | Bounded numbered protobuf primitives. Unknown fields and full u64 values survive.
 mod wechat_protocol::push | - | Persistent authenticated incoming notifications. The outer longlink command is distinct from the encrypted business CGI: heartbeat 238/518, sync 121/138.
 mod wechat_protocol::quote_send | - | Quoted app-message metadata. Callers resolve the selected message and persist this reference and the final XML before submitting a send attempt.
@@ -2716,6 +2728,7 @@ struct wechat_protocol::GroupMutationReply | struct { public fields } | MISSING 
 struct wechat_protocol::GroupRpc | struct { public fields } | MISSING DOC
 struct wechat_protocol::Heartbeat | struct { public fields } | MISSING DOC
 struct wechat_protocol::InitContactPage | struct { public fields } | MISSING DOC
+struct wechat_protocol::LanLoginPeer | #[cfg(not(target_arch = \"wasm32\"))] struct { private fields } | Exact addresses consented to for a single, local QR attempt. An IP address is a routing constraint, not proof of the scanner's identity.
 struct wechat_protocol::LoginAttempt | struct { private fields } | MISSING DOC
 struct wechat_protocol::LogoutReply | struct { public fields } | MISSING DOC
 struct wechat_protocol::MessageRecall | struct { public fields } | MISSING DOC

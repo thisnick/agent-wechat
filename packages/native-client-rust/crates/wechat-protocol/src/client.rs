@@ -354,7 +354,7 @@ pub struct LoginAttempt {
     // Socket/token ownership never survives serialization or daemon restart.
     #[cfg(not(target_arch = "wasm32"))]
     #[serde(skip)]
-    lan_challenge: Option<std::sync::Arc<crate::lan_login::Challenge>>,
+    pub(crate) lan_challenge: Option<std::sync::Arc<crate::lan_login::Challenge>>,
 }
 impl fmt::Debug for LoginAttempt {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -497,7 +497,7 @@ impl Default for NativeOptions {
 pub struct NativeClient {
     options: NativeOptions,
     account: Option<std::sync::Arc<account::OwnedAccount>>,
-    transport: crate::transport::ProtocolTransport,
+    pub(crate) transport: crate::transport::ProtocolTransport,
     /// Set on the handle inside [`NativeClient::request`]: account operations
     /// borrow that request's exchange instead of beginning their own.
     scope: Option<std::sync::Arc<account::RequestScope>>,
@@ -921,7 +921,7 @@ impl NativeClient {
 
     /// Submit one QR poll. Returns the decoded notification, or the attempt's
     /// final status when it expired locally without a request.
-    async fn poll_login_notification_async(
+    pub(crate) async fn poll_login_notification_async(
         &self,
         attempt: &mut LoginAttempt,
     ) -> Result<std::result::Result<wire::PollResponse, LoginStatus>> {
@@ -1247,7 +1247,7 @@ fn refuse_lan_challenge(attempt: &mut LoginAttempt) {
 
 /// Apply a poll notification on a transport that cannot open a local
 /// listener: a LAN risk challenge fails closed.
-fn apply_login_notification_without_lan(
+pub(crate) fn apply_login_notification_without_lan(
     attempt: &mut LoginAttempt,
     response: wire::PollResponse,
 ) -> Result<LoginStatus> {
@@ -1261,7 +1261,7 @@ fn apply_login_notification_without_lan(
 
 /// The LAN upload request advertising `challenge`'s addresses for `attempt`.
 #[cfg(not(target_arch = "wasm32"))]
-fn lan_upload_request(
+pub(crate) fn lan_upload_request(
     challenge: &crate::lan_login::Challenge,
     attempt: &LoginAttempt,
 ) -> Result<zeroize::Zeroizing<Vec<u8>>> {
@@ -1276,7 +1276,7 @@ fn lan_upload_request(
 /// Arm `challenge` with the token from a verified LAN upload reply and adopt
 /// the reply's cookie.
 #[cfg(not(target_arch = "wasm32"))]
-fn accept_lan_upload(
+pub(crate) fn accept_lan_upload(
     challenge: &crate::lan_login::Challenge,
     attempt: &mut LoginAttempt,
     reply: Vec<u8>,
@@ -1295,7 +1295,7 @@ fn accept_lan_upload(
 /// Stop and drop a LAN challenge without blocking an async executor: dropping
 /// the last handle joins its listener thread.
 #[cfg(not(target_arch = "wasm32"))]
-fn release_lan_challenge(challenge: std::sync::Arc<crate::lan_login::Challenge>) {
+pub(crate) fn release_lan_challenge(challenge: std::sync::Arc<crate::lan_login::Challenge>) {
     challenge.stop();
     match tokio::runtime::Handle::try_current() {
         Ok(runtime) => {
@@ -1307,7 +1307,7 @@ fn release_lan_challenge(challenge: std::sync::Arc<crate::lan_login::Challenge>)
 
 /// What a QR poll notification asks the caller to do next.
 #[cfg(not(target_arch = "wasm32"))]
-enum LoginStep {
+pub(crate) enum LoginStep {
     /// The attempt is at this status; nothing else to start.
     Status(LoginStatus),
     /// Open the LAN risk-challenge listener and upload its addresses. The
@@ -1316,7 +1316,7 @@ enum LoginStep {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn login_notification_step(
+pub(crate) fn login_notification_step(
     attempt: &mut LoginAttempt,
     response: wire::PollResponse,
 ) -> Result<LoginStep> {

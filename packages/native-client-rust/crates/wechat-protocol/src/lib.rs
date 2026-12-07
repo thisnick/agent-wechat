@@ -94,6 +94,9 @@ pub mod mmtls;
 mod notice;
 pub mod openim;
 pub mod pat;
+pub mod peer_identity;
+#[cfg(not(target_arch = "wasm32"))]
+pub use lan_login::LanLoginPeer;
 pub use openim::{OpenImContact, OpenImServiceError};
 pub mod protobuf;
 pub mod push;

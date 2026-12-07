@@ -15,6 +15,7 @@ mod sticker_export;
 #[cfg(not(target_arch = "wasm32"))]
 mod sticker_video;
 mod stickers;
+mod still_image;
 mod video;
 mod wxgf;
 
@@ -26,6 +27,7 @@ pub use sticker_export::*;
 #[cfg(not(target_arch = "wasm32"))]
 pub use sticker_video::{prepare_sticker, prepare_sticker_file};
 pub use stickers::*;
+pub use still_image::inspect_still_image;
 pub use video::{inspect_video_container, inspect_video_reader};
 #[cfg(not(target_arch = "wasm32"))]
 pub use wxgf::wxgf_preview;

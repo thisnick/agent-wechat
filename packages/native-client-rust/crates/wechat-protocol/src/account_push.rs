@@ -57,6 +57,12 @@ impl NativeClient {
 }
 
 impl AsyncPushConnection {
+    /// Also recognize foreground mobile sync hints (`0x307` selector mask) on this connection.
+    pub fn with_mobile_notifications(mut self) -> Self {
+        self.connection.enable_mobile_notifications();
+        self
+    }
+
     /// Send a long-link heartbeat (CGI 518 / command 238) and associate the
     /// authenticated account with this persistent connection.
     pub async fn heartbeat(&mut self, cursor: &[u8]) -> Result<wire::Heartbeat> {
