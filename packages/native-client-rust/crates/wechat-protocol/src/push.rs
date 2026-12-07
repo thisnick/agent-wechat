@@ -15,10 +15,10 @@ const NOOP_SEQUENCE: u32 = u32::MAX;
 const KEEPALIVE_INTERVAL_MS: u64 = 30_000;
 const KEEPALIVE_TIMEOUT_MS: u64 = 15_000;
 
-/// Push command announcing a Favorites change. Its payload is the favsync
-/// selector of the changed stream, four bytes big-endian. The official client
-/// syncs tags, then items, then details after every one, whatever the
-/// selector names.
+/// Push command announcing a Favorites change. The official client syncs
+/// tags, then items, then details after every one, so every notice is kept
+/// whatever its payload holds. A four-byte payload is read as the notice's
+/// selector, big-endian; any other payload gives selector 0.
 pub const FAVORITES_NOTIFY_COMMAND: u32 = 192;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,8 +35,7 @@ impl Notification {
 }
 
 /// Unknown commands are retained as transport traffic, not interpreted as sync
-/// work. Commands 24 and 192 have a four-byte big-endian selector, not
-/// protobuf data.
+/// work. Command 24 has a four-byte big-endian selector, not protobuf data.
 fn notification(packet: &Longlink) -> Result<Option<Notification>> {
     if packet.sequence != 0 {
         return Ok(None);
@@ -75,17 +74,22 @@ fn notification(packet: &Longlink) -> Result<Option<Notification>> {
             selector,
         }));
     }
-    // Message work is selectors 1, 2 and 4; other bits announce nothing this
-    // build syncs. Every Favorites notice starts a full Favorites sync.
-    let wanted = match packet.command {
-        24 => 7,
-        FAVORITES_NOTIFY_COMMAND => u32::MAX,
-        _ => return Ok(None),
-    };
+    if packet.command == FAVORITES_NOTIFY_COMMAND {
+        let selector = <[u8; 4]>::try_from(packet.payload.as_slice()).map_or(0, u32::from_be_bytes);
+        return Ok(Some(Notification {
+            command: FAVORITES_NOTIFY_COMMAND,
+            selector,
+        }));
+    }
+    if packet.command != 24 {
+        return Ok(None);
+    }
     ensure!(packet.payload.len() == 4, "Invalid native push selector");
     let selector = u32::from_be_bytes(packet.payload.as_slice().try_into()?);
-    Ok((selector & wanted != 0).then_some(Notification {
-        command: packet.command,
+    // Message work is selectors 1, 2 and 4; other bits announce nothing this
+    // build syncs.
+    Ok((selector & 7 != 0).then_some(Notification {
+        command: 24,
         selector,
     }))
 }
@@ -343,8 +347,9 @@ mod tests {
     }
     /// Hand-built from the official client's layout: command 192 carries the
     /// favsync selector as four big-endian bytes, 1 for items and 4 for tags.
+    /// Any other payload is kept as a notice too, and never fails the inbox.
     #[test]
-    fn favorites_notices_are_kept_whatever_their_selector_and_coalesce_apart() {
+    fn favorites_notices_are_kept_whatever_their_payload_and_coalesce_apart() {
         let favorites = |payload: &[u8]| Longlink {
             command: FAVORITES_NOTIFY_COMMAND,
             sequence: 0,
@@ -357,8 +362,14 @@ mod tests {
             assert!(notice.is_favorites_notice());
             assert_eq!(notice.selector, selector);
         }
-        assert!(notification(&favorites(&[0, 0, 0, 0])).unwrap().is_none());
-        assert!(notification(&favorites(&[0, 0, 1])).is_err());
+        for payload in [&[][..], &[0, 0, 0, 0], &[0, 0, 1], &[0, 0, 0, 0, 4]] {
+            let notice = notification(&favorites(payload)).unwrap().unwrap();
+            assert!(notice.is_favorites_notice());
+            assert_eq!(notice.selector, 0);
+            let mut inbox = Inbox::default();
+            inbox.observe(&favorites(payload)).unwrap();
+            assert_eq!(inbox.pending.pop_front(), Some(notice));
+        }
         let mut inbox = Inbox::default();
         inbox.observe(&favorites(&[0, 0, 0, 1])).unwrap();
         inbox.observe(&push(0, &2u32.to_be_bytes())).unwrap();

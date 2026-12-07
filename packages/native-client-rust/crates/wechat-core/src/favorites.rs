@@ -157,6 +157,45 @@ fn profile_key(selector: FavoriteSyncSelector) -> Result<wechat_profile::Favorit
     })
 }
 
+/// One step's credentials and session fence, held with the account lock.
+/// Network work goes through [`FavoritesCall::fetch`].
+struct FavoritesCall {
+    permit: crate::account_network::AccountNetworkPermit,
+    state: AccountState,
+    /// The sealed credentials last read or saved, for the next save.
+    expected: Vec<u8>,
+    fence: SessionFence,
+}
+
+impl FavoritesCall {
+    /// Run `request` with the account lock released, then take the lock
+    /// again and validate the session fence before returning, as
+    /// [`crate::account_network::AccountNetworkPermit::transfer`] requires.
+    /// A logout or a new login during the request fails the outer result,
+    /// so the step stops before it writes anything. Credentials returned by
+    /// a successful request are saved. The inner result is the request's.
+    #[track_caller]
+    fn fetch<R>(
+        &mut self,
+        core: &Core,
+        account: &str,
+        request: impl FnOnce(&mut AccountState) -> Result<R>,
+    ) -> Result<Result<R>> {
+        let state = &mut self.state;
+        let result = self.permit.transfer(core, account, || Ok(request(state)))?;
+        if result.is_err() {
+            core.push_state(account, &self.fence)?;
+            return Ok(result);
+        }
+        core.save_push_state(account, &self.state, &self.expected, &self.fence)?;
+        self.expected = core
+            .store
+            .runtime(account, "account-state")?
+            .context(codes::AUTH_REQUIRED)?;
+        Ok(result)
+    }
+}
+
 /// The code an upstream failure is reported with: its own, or `fallback`.
 fn failure_code(error: &anyhow::Error, fallback: wechat_error::ErrorCode) -> &'static str {
     wechat_error::ErrorCode::of(error)
@@ -166,37 +205,34 @@ fn failure_code(error: &anyhow::Error, fallback: wechat_error::ErrorCode) -> &'s
 
 impl Core {
     /// Run one blocking step with the account lock and the push session's
-    /// credentials; `action` releases the lock around network work through
-    /// its permit.
+    /// credentials, after validating the session fence. `action` does its
+    /// network work through [`FavoritesCall::fetch`], which validates the
+    /// fence again before the step writes what it read.
     async fn favorites_step<T: Send + 'static>(
         self: &Arc<Self>,
         account: &str,
         fence: &SessionFence,
-        action: impl FnOnce(
-                &Core,
-                &str,
-                &mut crate::account_network::AccountNetworkPermit,
-                &mut AccountState,
-            ) -> Result<T>
-            + Send
-            + 'static,
+        action: impl FnOnce(&Core, &str, &mut FavoritesCall) -> Result<T> + Send + 'static,
     ) -> Result<T> {
         let guard = self.lock_account(account).await?;
         let core = self.clone();
         let owned = account.to_owned();
         let active = fence.clone();
         blocking(move || {
-            let mut permit = crate::account_network::AccountNetworkPermit {
-                guard: Some(guard),
-                runtime: tokio::runtime::Handle::current(),
+            let mut call = FavoritesCall {
+                permit: crate::account_network::AccountNetworkPermit {
+                    guard: Some(guard),
+                    runtime: tokio::runtime::Handle::current(),
+                },
+                state: core.push_state(&owned, &active)?,
+                expected: core
+                    .store
+                    .runtime(&owned, "account-state")?
+                    .context(codes::AUTH_REQUIRED)?,
+                fence: active,
             };
-            let mut state = core.push_state(&owned, &active)?;
-            let expected = core
-                .store
-                .runtime(&owned, "account-state")?
-                .context(codes::AUTH_REQUIRED)?;
-            let value = action(&core, &owned, &mut permit, &mut state)?;
-            core.save_push_state(&owned, &state, &expected, &active)?;
+            let value = action(&core, &owned, &mut call)?;
+            core.save_push_state(&owned, &call.state, &call.expected, &call.fence)?;
             Ok(value)
         })
         .await
@@ -248,7 +284,7 @@ impl Core {
             }
         }
         let (reindex, pending) = self
-            .favorites_step(account, &fence, move |core, account, _, _| {
+            .favorites_step(account, &fence, move |core, account, _| {
                 let reindex = if replaced {
                     Some(core.reindex_favorite_search(account)?)
                 } else {
@@ -274,34 +310,31 @@ impl Core {
         fence: &SessionFence,
         report: &mut FavoritesReport,
     ) -> Result<()> {
-        let info = self
-            .favorites_step(account, fence, |core, account, permit, state| {
+        report.usage_error = self
+            .favorites_step(account, fence, |core, account, call| {
                 core.ensure_profile_database(
                     account,
                     INTENT,
                     wechat_profile::FAVORITE_DATABASE,
                     wechat_profile::apply_initialize_favorites,
                 )?;
-                match permit.transfer(core, account, || {
+                match call.fetch(core, account, |state| {
                     core.account_upstream(account)?.favorites_info(state)
-                }) {
-                    Ok(info) => Ok(Ok(info)),
+                })? {
+                    Ok(info) => {
+                        core.update_favorites_memory(account, |entry| {
+                            entry.usage = Some(FavoriteUsage {
+                                used_bytes: info.used_bytes,
+                                total_bytes: info.total_bytes,
+                            });
+                        });
+                        Ok(None)
+                    }
                     Err(error) if authentication_required(&error) => Err(error),
-                    Err(error) => Ok(Err(error)),
+                    Err(error) => Ok(Some(failure_code(&error, codes::FAVORITES_USAGE_FAILED))),
                 }
             })
             .await?;
-        match info {
-            Ok(info) => self.update_favorites_memory(account, |entry| {
-                entry.usage = Some(FavoriteUsage {
-                    used_bytes: info.used_bytes,
-                    total_bytes: info.total_bytes,
-                });
-            }),
-            Err(error) => {
-                report.usage_error = Some(failure_code(&error, codes::FAVORITES_USAGE_FAILED));
-            }
-        }
         Ok(())
     }
 
@@ -316,15 +349,15 @@ impl Core {
     ) -> Result<()> {
         for _ in 0..MAX_PAGES {
             let (more, counts) = self
-                .favorites_step(account, fence, move |core, account, permit, state| {
+                .favorites_step(account, fence, move |core, account, call| {
                     let key = core
                         .profile_reader(account)?
                         .favorite_sync_key(profile_key(selector)?)?
                         .unwrap_or_default();
-                    let page = permit.transfer(core, account, || {
+                    let page = call.fetch(core, account, |state| {
                         core.account_upstream(account)?
                             .favorites_sync_page(state, selector, &key, scene)
-                    })?;
+                    })??;
                     core.retain_favorite_skips(account, selector, &page.skipped)?;
                     let counts = if page.stores_key() {
                         Some(core.apply_favorite_page(account, selector, &page)?)
@@ -448,8 +481,8 @@ impl Core {
         let mut pass = DetailPass::default();
         for _ in 0..MAX_DETAIL_BATCHES {
             let (returned, step) = self
-                .favorites_step(account, fence, move |core, account, permit, state| {
-                    let step = core.read_favorite_batch(account, permit, state, &mut cursor)?;
+                .favorites_step(account, fence, move |core, account, call| {
+                    let step = core.read_favorite_batch(account, call, &mut cursor)?;
                     Ok((cursor, step))
                 })
                 .await?;
@@ -461,17 +494,13 @@ impl Core {
                     replaced,
                     unknown_tags,
                 } => {
-                    self.update_favorites_memory(account, |entry| entry.security_check = false);
                     report.details_applied += applied;
                     pass.replaced |= replaced;
                     pass.unknown_tags.extend(unknown_tags);
                 }
                 DetailStep::Failed(error) => {
-                    let code = failure_code(&error, codes::FAVORITE_DETAILS_FAILED);
-                    if codes::FAVORITES_SECURITY_CHECK_REQUIRED.is_in(&error) {
-                        self.update_favorites_memory(account, |entry| entry.security_check = true);
-                    }
-                    report.details_error = Some(code);
+                    report.details_error =
+                        Some(failure_code(&error, codes::FAVORITE_DETAILS_FAILED));
                     pass.failed = true;
                     return Ok(pass);
                 }
@@ -497,33 +526,37 @@ impl Core {
     fn read_favorite_batch(
         &self,
         account: &str,
-        permit: &mut crate::account_network::AccountNetworkPermit,
-        state: &mut AccountState,
+        call: &mut FavoritesCall,
         cursor: &mut DetailCursor,
     ) -> Result<DetailStep> {
         let ids = self.next_favorite_ids(account, cursor)?;
         if ids.is_empty() {
             return Ok(DetailStep::Done);
         }
-        let batch = match permit.transfer(self, account, || {
+        let batch = match call.fetch(self, account, |state| {
             self.account_upstream(account)?
                 .favorites_batch_get(state, &ids)
-        }) {
-            Ok(batch) => batch,
+        })? {
+            Ok(batch) => {
+                self.update_favorites_memory(account, |entry| entry.security_check = false);
+                batch
+            }
             Err(error) if authentication_required(&error) => return Err(error),
             Err(error) => {
                 // The official client sends a client check with this read that
                 // this build does not; when the server asks for a security
                 // check on the phone instead, reading stops for this run.
-                let code =
-                    if wechat_protocol::ServiceRejected::find(&error).is_some_and(|rejected| {
+                let security_check =
+                    wechat_protocol::ServiceRejected::find(&error).is_some_and(|rejected| {
                         rejected.service == wechat_protocol::Service::Favorites
                             && rejected.code == BATCH_GET_SECURITY_CHECK
-                    }) {
-                        codes::FAVORITES_SECURITY_CHECK_REQUIRED
-                    } else {
-                        codes::FAVORITE_DETAILS_FAILED
-                    };
+                    });
+                let code = if security_check {
+                    self.update_favorites_memory(account, |entry| entry.security_check = true);
+                    codes::FAVORITES_SECURITY_CHECK_REQUIRED
+                } else {
+                    codes::FAVORITE_DETAILS_FAILED
+                };
                 return Ok(DetailStep::Failed(error.context(code)));
             }
         };

@@ -26,6 +26,29 @@ struct Server {
     fail_up_to: u32,
     /// Tags each item's details name; tag 7 when not listed.
     item_tags: BTreeMap<u32, Vec<u32>>,
+    /// The request during which the account is logged out, as a logout
+    /// that takes the account lock while a request is in flight does.
+    logout_during: Mutex<Option<(Arc<Store>, Request)>>,
+}
+
+/// One kind of Favorites request.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Request {
+    Usage,
+    Page(FavoriteSyncSelector),
+    Details,
+}
+
+impl Server {
+    fn observe(&self, request: Request) {
+        if let Some((store, during)) = &*self.logout_during.lock().unwrap() {
+            if *during == request {
+                store
+                    .put_runtime("one", "logout-epoch", b"newer-epoch")
+                    .unwrap();
+            }
+        }
+    }
 }
 
 fn page(next_key: &[u8], more: bool) -> FavoriteSyncPage {
@@ -63,6 +86,7 @@ impl crate::upstream::Upstream for Server {
         crate::upstream::UpstreamKind::Native
     }
     fn favorites_info(&self, _: &mut AccountState) -> Result<FavoritesInfo> {
+        self.observe(Request::Usage);
         if let Some(code) = self.reject_usage {
             return Err(ServiceRejected::new(Service::Favorites, code).into());
         }
@@ -80,6 +104,7 @@ impl crate::upstream::Upstream for Server {
         key: &[u8],
         scene: FavoriteSyncScene,
     ) -> Result<FavoriteSyncPage> {
+        self.observe(Request::Page(selector));
         self.requests
             .lock()
             .unwrap()
@@ -91,6 +116,7 @@ impl crate::upstream::Upstream for Server {
         }
     }
     fn favorites_batch_get(&self, _: &mut AccountState, ids: &[u32]) -> Result<FavoriteBatch> {
+        self.observe(Request::Details);
         let read = {
             let mut batches = self.batches.lock().unwrap();
             batches.push(ids.to_vec());
@@ -337,6 +363,94 @@ async fn a_failed_detail_read_keeps_pages_and_leaves_items_pending() {
         // The failed read is not repeated within the run.
         assert_eq!(server.batches.lock().unwrap().len(), 1);
     }
+}
+
+fn sync_key(core: &Core, key: wechat_profile::FavoriteSyncKey) -> Option<Vec<u8>> {
+    core.profile_reader("one")
+        .unwrap()
+        .favorite_sync_key(key)
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_logout_during_a_usage_or_page_read_stores_nothing_it_read() {
+    use wechat_profile::FavoriteSyncKey::{Items, Tags};
+    for during in [Request::Usage, Request::Page(FavoriteSyncSelector::Items)] {
+        let server = Server::default();
+        script(&server);
+        let (_temporary, store, core, server) = fixture(server);
+        *server.logout_during.lock().unwrap() = Some((store.clone(), during));
+        let fence = core.session_fence("one").unwrap();
+        let error = core
+            .sync_favorites("one", fence, LOGIN)
+            .await
+            .err()
+            .unwrap();
+        assert!(codes::PUSH_SESSION_SUPERSEDED.is_in(&error));
+        // The first item page is neither stored nor has its cursor or its
+        // skipped command kept; nothing is asked for after it.
+        assert_eq!(sync_key(&core, Items), None);
+        assert!(store
+            .runtime_prefix("one", SKIPPED_PREFIX, 10)
+            .unwrap()
+            .is_empty());
+        assert!(core
+            .stored_favorites("one", &FavoriteFilter::default())
+            .unwrap()
+            .items
+            .is_empty());
+        assert!(server.batches.lock().unwrap().is_empty());
+        let requests = server.requests.lock().unwrap().len();
+        if during == Request::Usage {
+            assert_eq!((core.favorites_usage("one"), requests), (None, 0));
+            assert_eq!(sync_key(&core, Tags), None);
+        } else {
+            assert!(core.favorites_usage("one").is_some());
+            assert_eq!(requests, 2);
+            assert_eq!(sync_key(&core, Tags).as_deref(), Some(&b"tag-1"[..]));
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_logout_during_a_detail_read_stores_no_details() {
+    let server = Server::default();
+    script(&server);
+    let (_temporary, store, core, server) = fixture(server);
+    *server.logout_during.lock().unwrap() = Some((store.clone(), Request::Details));
+    let fence = core.session_fence("one").unwrap();
+    let error = core
+        .sync_favorites("one", fence, LOGIN)
+        .await
+        .err()
+        .unwrap();
+    assert!(codes::PUSH_SESSION_SUPERSEDED.is_in(&error));
+    assert_eq!(*server.batches.lock().unwrap(), [vec![1, 3]]);
+    // The pages read before stay; the details read during the logout do not.
+    assert_eq!(
+        sync_key(&core, wechat_profile::FavoriteSyncKey::Items).as_deref(),
+        Some(&b"item-2"[..])
+    );
+    let pending: BTreeSet<_> = core
+        .profile_reader("one")
+        .unwrap()
+        .favorite_pending_ids(0, MAX_PENDING_SCAN)
+        .unwrap()
+        .into_iter()
+        .map(|row| row.id)
+        .collect();
+    assert_eq!(pending, BTreeSet::from([1, 3]));
+    let shown: BTreeMap<_, _> = core
+        .stored_favorites("one", &FavoriteFilter::default())
+        .unwrap()
+        .items
+        .iter()
+        .map(|item| (item.id, item.status))
+        .collect();
+    assert_eq!(
+        shown,
+        BTreeMap::from([(1, FavoriteStatus::Pending), (3, FavoriteStatus::Pending)])
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
