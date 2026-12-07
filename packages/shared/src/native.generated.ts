@@ -566,6 +566,50 @@ export type FavoriteTags = {
  * The tags.
  */
 tags: Array<FavoriteTag>, };
+export type FavoriteTagName = number | string;
+export type FavoriteChangeOutcome = "applied" | "refused" | "unconfirmed";
+export type FavoriteChange = {
+/**
+ * Favorite or tag ID.
+ */
+id: number,
+/**
+ * What happened.
+ */
+outcome: FavoriteChangeOutcome,
+/**
+ * WeChat's result code when it refused the change; null otherwise.
+ */
+serviceCode: number | null, };
+export type FavoriteTagAction = "add" | "remove";
+export type FavoriteTagEdit = {
+/**
+ * Tag ID; null for a new tag WeChat did not report back.
+ */
+id: number | null,
+/**
+ * Tag name.
+ */
+name: string,
+/**
+ * Added or removed.
+ */
+action: FavoriteTagAction,
+/**
+ * `applied` when WeChat accepted it, or `unconfirmed` for a new tag WeChat
+ * did not report back. The favorite's tag list updates with the sync
+ * that follows.
+ */
+outcome: FavoriteChangeOutcome, };
+export type FavoriteTagsChange = {
+/**
+ * Favorite ID.
+ */
+id: number,
+/**
+ * Each tag added or removed, adds first, in request order.
+ */
+tags: Array<FavoriteTagEdit>, };
 export type CallClientHello = { "type": "call.hello",
 /**
  * One to eight distinct positive version numbers. The daemon picks the

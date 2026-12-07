@@ -1,16 +1,58 @@
-//! Favorites, read-only: the list, one favorite and the tags, read from the
-//! account's official profile. Reading the list's first page also starts
-//! reading changes from WeChat in the background, as opening the Favorites
-//! view does.
+//! Favorites: the list, one favorite and the tags, read from the account's
+//! official profile, and deleting favorites and changing tags on WeChat.
+//! Reading the list's first page also starts reading changes from WeChat in
+//! the background, as opening the Favorites view does. A change is sent once
+//! and never retried; see `wechat_core`'s `favorites_writes.rs`.
 use super::*;
-use wechat_core::{FavoriteFilter, FavoriteList, FavoriteTags, FavoriteType};
+use axum::routing::patch;
+use wechat_core::{
+    FavoriteChange, FavoriteFilter, FavoriteList, FavoriteTagName, FavoriteTags,
+    FavoriteTagsChange, FavoriteType,
+};
 use wechat_error::codes;
 
 pub(super) fn routes() -> Router<App> {
     Router::new()
         .api_route("/v1/accounts/{a}/favorites", get(list))
-        .api_route("/v1/accounts/{a}/favorites/{id}", get(item))
+        .api_route(
+            "/v1/accounts/{a}/favorites/{id}",
+            get(item).patch(update_tags).delete(delete),
+        )
         .api_route("/v1/accounts/{a}/favorite-tags", get(tags))
+        .api_route(
+            "/v1/accounts/{a}/favorite-tags/{id}",
+            patch(rename_tag).delete(delete_tag),
+        )
+}
+
+/// Tags to add to a favorite and to remove from it, sent to WeChat together.
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct FavoriteTagsUpdate {
+    /// Tags to add: a stored tag's ID, or a name. A name no stored tag has
+    /// creates the tag; it may have at most 28 characters.
+    #[serde(default)]
+    add_tags: Vec<FavoriteTagName>,
+    /// Tags to remove: a stored tag's ID or exact name.
+    #[serde(default)]
+    remove_tags: Vec<FavoriteTagName>,
+}
+
+/// A tag's new name.
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct FavoriteTagUpdate {
+    /// The new name, 1 to 28 characters.
+    name: String,
+}
+
+/// A favorite or tag ID from the path; anything else is not found.
+fn path_id(id: &str, missing: wechat_error::ErrorCode) -> ApiResult<u32> {
+    Ok(id
+        .parse::<u32>()
+        .ok()
+        .filter(|id| *id != 0)
+        .ok_or_else(|| anyhow::Error::from(missing))?)
 }
 
 /// Filters and paging for the Favorites list.
@@ -57,11 +99,7 @@ async fn item(
     Path((a, id)): Path<(String, String)>,
 ) -> ApiResult<Json<wechat_core::Favorite>> {
     c.require(Some(&a), "read")?;
-    let id = id
-        .parse::<u32>()
-        .ok()
-        .filter(|id| *id != 0)
-        .ok_or_else(|| anyhow::Error::from(codes::FAVORITE_NOT_FOUND))?;
+    let id = path_id(&id, codes::FAVORITE_NOT_FOUND)?;
     let core = app.core.clone();
     Ok(Json(work(move || core.favorite(&a, id)).await?))
 }
@@ -74,4 +112,52 @@ async fn tags(
     c.require(Some(&a), "read")?;
     let core = app.core.clone();
     Ok(Json(work(move || core.favorite_tags(&a)).await?))
+}
+
+async fn delete(
+    State(app): State<App>,
+    Extension(c): Extension<Claims>,
+    Path((a, id)): Path<(String, String)>,
+) -> ApiResult<Json<FavoriteChange>> {
+    c.require(Some(&a), "admin")?;
+    let id = path_id(&id, codes::FAVORITE_NOT_FOUND)?;
+    Ok(Json(app.core.delete_favorite(&a, id).await?))
+}
+
+async fn update_tags(
+    State(app): State<App>,
+    Extension(c): Extension<Claims>,
+    Path((a, id)): Path<(String, String)>,
+    Json(input): Json<FavoriteTagsUpdate>,
+) -> ApiResult<Json<FavoriteTagsChange>> {
+    c.require(Some(&a), "admin")?;
+    let id = path_id(&id, codes::FAVORITE_NOT_FOUND)?;
+    Ok(Json(
+        app.core
+            .update_favorite_tags(&a, id, input.add_tags, input.remove_tags)
+            .await?,
+    ))
+}
+
+async fn rename_tag(
+    State(app): State<App>,
+    Extension(c): Extension<Claims>,
+    Path((a, id)): Path<(String, String)>,
+    Json(input): Json<FavoriteTagUpdate>,
+) -> ApiResult<Json<FavoriteChange>> {
+    c.require(Some(&a), "admin")?;
+    let id = path_id(&id, codes::FAVORITE_TAG_NOT_FOUND)?;
+    Ok(Json(
+        app.core.rename_favorite_tag(&a, id, input.name).await?,
+    ))
+}
+
+async fn delete_tag(
+    State(app): State<App>,
+    Extension(c): Extension<Claims>,
+    Path((a, id)): Path<(String, String)>,
+) -> ApiResult<Json<FavoriteChange>> {
+    c.require(Some(&a), "admin")?;
+    let id = path_id(&id, codes::FAVORITE_TAG_NOT_FOUND)?;
+    Ok(Json(app.core.delete_favorite_tag(&a, id).await?))
 }

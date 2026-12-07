@@ -2016,6 +2016,55 @@
         ],
         "type": "object"
       },
+      "FavoriteChange": {
+        "description": "The outcome of deleting a favorite, or renaming or deleting a tag.",
+        "properties": {
+          "id": {
+            "description": "Favorite or tag ID.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/FavoriteChangeOutcome",
+            "description": "What happened."
+          },
+          "serviceCode": {
+            "description": "WeChat's result code when it refused the change; null otherwise.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "outcome",
+          "serviceCode"
+        ],
+        "type": "object"
+      },
+      "FavoriteChangeOutcome": {
+        "description": "What happened to one favorite or tag of a change.",
+        "oneOf": [
+          {
+            "const": "applied",
+            "description": "WeChat made the change.",
+            "type": "string"
+          },
+          {
+            "const": "refused",
+            "description": "WeChat refused this favorite or tag; `serviceCode` gives its result.",
+            "type": "string"
+          },
+          {
+            "const": "unconfirmed",
+            "description": "WeChat accepted the request but did not report this favorite or tag.\nThe sync that follows shows whether it changed.",
+            "type": "string"
+          }
+        ]
+      },
       "FavoriteChatMessage": {
         "description": "One message of a saved chat history.",
         "properties": {
@@ -2498,6 +2547,69 @@
         ],
         "type": "object"
       },
+      "FavoriteTagAction": {
+        "description": "Whether a tag was added to a favorite or removed from it.",
+        "oneOf": [
+          {
+            "const": "add",
+            "description": "The tag was added.",
+            "type": "string"
+          },
+          {
+            "const": "remove",
+            "description": "The tag was removed. Removing a tag from its last favorite deletes it.",
+            "type": "string"
+          }
+        ]
+      },
+      "FavoriteTagEdit": {
+        "description": "One tag added to or removed from a favorite.",
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/FavoriteTagAction",
+            "description": "Added or removed."
+          },
+          "id": {
+            "description": "Tag ID; null for a new tag WeChat did not report back.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "Tag name.",
+            "type": "string"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/FavoriteChangeOutcome",
+            "description": "`applied` when WeChat accepted it, or `unconfirmed` for a new tag WeChat\ndid not report back. The favorite's tag list updates with the sync\nthat follows."
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "action",
+          "outcome"
+        ],
+        "type": "object"
+      },
+      "FavoriteTagName": {
+        "anyOf": [
+          {
+            "description": "The ID of a stored tag, from `GET /favorite-tags`.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          {
+            "description": "A tag name, matched exactly. Adding a name no stored tag has creates\na tag; it may have at most 28 characters.",
+            "type": "string"
+          }
+        ],
+        "description": "A tag named in a change: a stored tag's ID, or a tag name."
+      },
       "FavoriteTagRef": {
         "description": "A tag on a favorite.",
         "properties": {
@@ -2521,6 +2633,20 @@
         ],
         "type": "object"
       },
+      "FavoriteTagUpdate": {
+        "additionalProperties": false,
+        "description": "A tag's new name.",
+        "properties": {
+          "name": {
+            "description": "The new name, 1 to 28 characters.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
       "FavoriteTags": {
         "description": "Every Favorites tag, in WeChat's order.",
         "properties": {
@@ -2535,6 +2661,52 @@
         "required": [
           "tags"
         ],
+        "type": "object"
+      },
+      "FavoriteTagsChange": {
+        "description": "The outcome of adding and removing a favorite's tags.",
+        "properties": {
+          "id": {
+            "description": "Favorite ID.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "tags": {
+            "description": "Each tag added or removed, adds first, in request order.",
+            "items": {
+              "$ref": "#/components/schemas/FavoriteTagEdit"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "tags"
+        ],
+        "type": "object"
+      },
+      "FavoriteTagsUpdate": {
+        "additionalProperties": false,
+        "description": "Tags to add to a favorite and to remove from it, sent to WeChat together.",
+        "properties": {
+          "addTags": {
+            "default": [],
+            "description": "Tags to add: a stored tag's ID, or a name. A name no stored tag has\ncreates the tag; it may have at most 28 characters.",
+            "items": {
+              "$ref": "#/components/schemas/FavoriteTagName"
+            },
+            "type": "array"
+          },
+          "removeTags": {
+            "default": [],
+            "description": "Tags to remove: a stored tag's ID or exact name.",
+            "items": {
+              "$ref": "#/components/schemas/FavoriteTagName"
+            },
+            "type": "array"
+          }
+        },
         "type": "object"
       },
       "FavoriteType": {
@@ -11102,6 +11274,132 @@
         ]
       }
     },
+    "/v1/accounts/{a}/favorite-tags/{id}": {
+      "delete": {
+        "operationId": "deleteFavoriteTag",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Favorites tag ID, from the tag list.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FavoriteChange"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Delete a Favorites tag on WeChat, which removes it from every favorite.",
+        "tags": [
+          "favorites"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/FavoriteChange"
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "renameFavoriteTag",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Favorites tag ID, from the tag list.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FavoriteTagUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FavoriteChange"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Rename a Favorites tag on WeChat.",
+        "tags": [
+          "favorites"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/FavoriteChange"
+          }
+        ]
+      }
+    },
     "/v1/accounts/{a}/favorites": {
       "get": {
         "operationId": "favorites",
@@ -11163,6 +11461,63 @@
       }
     },
     "/v1/accounts/{a}/favorites/{id}": {
+      "delete": {
+        "operationId": "deleteFavorite",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Favorite ID, from the Favorites list.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FavoriteChange"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Delete a favorite on WeChat. The profile drops it once WeChat confirms.",
+        "tags": [
+          "favorites"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/FavoriteChange"
+          }
+        ]
+      },
       "get": {
         "operationId": "favorite",
         "parameters": [
@@ -11217,6 +11572,73 @@
         "x-agent-wechat-sdk-response": [
           {
             "$ref": "#/components/schemas/Favorite"
+          }
+        ]
+      },
+      "patch": {
+        "operationId": "updateFavoriteTags",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Favorite ID, from the Favorites list.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FavoriteTagsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FavoriteTagsChange"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Add tags to a favorite and remove tags from it on WeChat, in one request. Names no tag has create tags.",
+        "tags": [
+          "favorites"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/FavoriteTagsChange"
           }
         ]
       }
@@ -16320,7 +16742,7 @@
       "name": "events"
     },
     {
-      "description": "Saved Favorites and their tags, read from the account's profile.",
+      "description": "Saved Favorites and their tags, read from the account's profile; deleting and tagging them on WeChat.",
       "name": "favorites"
     },
     {
