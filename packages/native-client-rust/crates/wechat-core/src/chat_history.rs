@@ -359,6 +359,14 @@ pub(crate) struct ItemMedia {
     /// `datasize` and `thumbsize`.
     pub data_size: Option<u64>,
     pub thumb_size: Option<u64>,
+    /// `tpdataurl`, `tpaeskey`, `tpthumburl` and `tpthumbaeskey`: WeCom (Enterprise WeChat) HTTPS
+    /// copies, for an item from a WeCom sender that has no CDN reference.
+    pub tp_data_url: Option<String>,
+    pub tp_data_key: Option<String>,
+    pub tp_thumb_url: Option<String>,
+    pub tp_thumb_key: Option<String>,
+    /// `tpauthkey`: sent in the `authkey` header of WeCom downloads.
+    pub tp_auth_key: Option<String>,
 }
 
 /// One listed item and its download fields. None when `id` names no item `read` lists, so an
@@ -425,6 +433,11 @@ fn locate_in(record: Node<'_, '_>, path: &[usize], budget: &mut usize) -> Option
             .filter(|v| *v != 0),
         data_size: size("datasize"),
         thumb_size: size("thumbsize"),
+        tp_data_url: field(node, "tpdataurl"),
+        tp_data_key: field(node, "tpaeskey"),
+        tp_thumb_url: field(node, "tpthumburl"),
+        tp_thumb_key: field(node, "tpthumbaeskey"),
+        tp_auth_key: field(node, "tpauthkey"),
     })
 }
 
