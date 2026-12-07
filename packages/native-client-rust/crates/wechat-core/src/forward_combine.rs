@@ -3,6 +3,9 @@
 //! Each supported message type maps to one record item. Media items reuse the source message's
 //! transfer references; nothing is downloaded or uploaded while the record is planned.
 use super::*;
+#[path = "forward_combine_emoji.rs"]
+mod emoji;
+use emoji::{emoji_item, EmojiItem};
 
 /// The fields an application message (type 49) shares across subtypes.
 struct AppFields {
@@ -162,20 +165,11 @@ fn sticker_item(item: &mut RecordDataItem, content: &str) -> Result<String> {
     );
     item.datatype = 37;
     item.data_desc = Some("[Sticker]".into());
-    if let Some(doc) = parse_xml_bounded(content.trim(), 128 * 1024) {
-        if let Some(emoji) = xml_child(doc.root_element(), "emoji") {
-            item.full_md5 = emoji.attribute("md5").and_then(valid_hex32);
-            item.cdn_data_url =
-                sanitize_opt_single_line(emoji.attribute("cdnurl").map(str::to_owned), 8192);
-            item.cdn_data_key =
-                sanitize_opt_single_line(emoji.attribute("aeskey").map(str::to_owned), 128);
-            item.data_size = emoji.attribute("len").and_then(|v| v.parse::<u64>().ok());
-        }
-    }
-    ensure!(
-        item.full_md5.is_some() || item.cdn_data_url.is_some(),
-        codes::UNSUPPORTED_COMBINE_MESSAGE_TYPE
-    );
+    let emoji = parse_xml_bounded(content.trim(), 128 * 1024)
+        .and_then(|doc| emoji_item(doc.root_element()))
+        .context(codes::UNSUPPORTED_COMBINE_MESSAGE_TYPE)?;
+    // The record writer passes an `<emojiitem>` child through as is.
+    item.preserved_child_xml = Some(emoji.to_xml());
     Ok("[Sticker]".into())
 }
 
@@ -361,26 +355,27 @@ fn app_file_item(
     ))
 }
 
+/// A shared sticker (49/8). The official client writes it like a sticker message, with an
+/// `<emojiitem>` holding only the MD5 (a recipient loads the sticker by it) and the size from the
+/// attachment, and without CDN fields.
 fn app_sticker_item(item: &mut RecordDataItem, app: roxmltree::Node<'_, '_>) -> Result<String> {
     item.datatype = 37;
     item.data_desc = Some("[Sticker]".into());
-    if let Some(attach) = xml_child(app, "appattach") {
-        item.cdn_data_url = sanitize_opt_single_line(xml_field(attach, "cdnattachurl"), 8192);
-        item.cdn_data_key = sanitize_opt_single_line(xml_field(attach, "aeskey"), 128);
-        item.cdn_thumb_url = sanitize_opt_single_line(xml_field(attach, "cdnthumburl"), 8192);
-        item.cdn_thumb_key = sanitize_opt_single_line(
-            xml_field(attach, "cdnthumbaeskey").or_else(|| xml_field(attach, "aeskey")),
-            128,
-        );
-        item.data_size = xml_field(attach, "totallen").and_then(|v| v.parse::<u64>().ok());
-        item.full_md5 = xml_field(attach, "emoticonmd5").and_then(|v| valid_hex32(&v));
-    }
-    if item.full_md5.is_none() {
-        item.full_md5 = xml_field(app, "md5").and_then(|v| valid_hex32(&v));
-    }
-    ensure!(
-        item.full_md5.is_some() || item.cdn_data_url.is_some(),
-        codes::UNSUPPORTED_COMBINE_MESSAGE_TYPE
+    let attach = xml_child(app, "appattach");
+    let md5 = attach
+        .and_then(|attach| xml_field(attach, "emoticonmd5"))
+        .and_then(|v| valid_hex32(&v))
+        .or_else(|| xml_field(app, "md5").and_then(|v| valid_hex32(&v)))
+        .context(codes::UNSUPPORTED_COMBINE_MESSAGE_TYPE)?;
+    item.data_size = attach
+        .and_then(|attach| xml_field(attach, "totallen"))
+        .and_then(|v| v.trim().parse::<u64>().ok());
+    item.preserved_child_xml = Some(
+        EmojiItem {
+            md5,
+            ..Default::default()
+        }
+        .to_xml(),
     );
     Ok("[Sticker]".into())
 }
