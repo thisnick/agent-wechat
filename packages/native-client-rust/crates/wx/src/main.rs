@@ -699,6 +699,29 @@ enum GroupCommand {
         #[command(flatten)]
         options: MutationOptions,
     },
+    /// Set your private name for a group, which only this account sees.
+    Remark {
+        /// Group ID from wx groups list.
+        id: String,
+        /// Your private name for the group; outer spaces are removed. A remark cannot be cleared.
+        remark: String,
+        #[command(flatten)]
+        options: MutationOptions,
+    },
+    /// List a group under Contacts → Groups in WeChat. Membership is unchanged.
+    SaveToContacts {
+        /// Group ID from wx groups list.
+        id: String,
+        #[command(flatten)]
+        options: MutationOptions,
+    },
+    /// Stop listing a group under Contacts → Groups. You stay a member of the group.
+    RemoveFromContacts {
+        /// Group ID from wx groups list.
+        id: String,
+        #[command(flatten)]
+        options: MutationOptions,
+    },
     /// Leave a group while retaining local history.
     Leave {
         /// Group ID from wx groups list.

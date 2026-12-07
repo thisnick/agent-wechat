@@ -130,8 +130,10 @@ request NativeGroupMembersRequest | object, rejects unknown fields | Members to 
 request NativeGroupMembersRequest.members | array of string, required | IDs of the contacts, from 1 to 40, without repeats and without this account's own ID.
 request NativeGroupMyNameRequest | object, rejects unknown fields | Request to change this account's display name in a group.
 request NativeGroupMyNameRequest.displayName | string, required | The new display name, up to 512 bytes.
-request NativeGroupNameRequest | object, rejects unknown fields | Request to rename a group.
-request NativeGroupNameRequest.name | string, required | The new group name. It must not be blank and can be up to 512 bytes.
+request NativeGroupUpdate | object, rejects unknown fields | Change one setting of a group: its shared name, your private remark for it, or whether it is saved to Contacts. Send exactly one field.
+request NativeGroupUpdate.name | string, nullable | New shared group name that every member sees. It must not be blank and can be up to 512 bytes.
+request NativeGroupUpdate.remark | string, nullable | Your private name for the group, which only this account sees, up to 256 bytes with no outer whitespace. A remark can be set or changed but not cleared.
+request NativeGroupUpdate.savedToContacts | boolean, nullable | True to show the group under Contacts → Groups in WeChat, false to hide it there. Membership is unchanged either way.
 request NativeMediaBatchRequest | object, rejects unknown fields | Messages whose attachments to list without downloading anything.
 request NativeMediaBatchRequest.messageIds | array of string, required | IDs of the messages to look up, from 1 to 40 per request.
 request NativeMediaJobRetryRequest | object, rejects unknown fields | Options for retrying a media job.
@@ -753,6 +755,7 @@ response NativeGroup.name | string, required, nullable | The group's own shared 
 response NativeGroup.ownerId | string, required, nullable | ID of the member who owns the group. Null when the saved data does not say.
 response NativeGroup.remark | string, required, nullable | Your private name for the group. Null when none is saved.
 response NativeGroup.roomId | string, required | Group ID, the same as `id`.
+response NativeGroup.savedToContacts | boolean, required, nullable | True when the group is saved to Contacts, so WeChat lists it under Contacts → Groups, and false when it is not. Null when the saved data does not say.
 response NativeGroupMemberLookup | object | Result of looking up one person in a group's saved member list.
 response NativeGroupMemberLookup.coverage | string, required | How the answer was obtained. It is currently always `cached`, meaning saved data only.
 response NativeGroupMemberLookup.groupId | string, required | ID of the group that was searched.
@@ -855,6 +858,7 @@ response NativeGroupPage.items[]<NativeGroup>.name | string, required, nullable 
 response NativeGroupPage.items[]<NativeGroup>.ownerId | string, required, nullable | ID of the member who owns the group. Null when the saved data does not say.
 response NativeGroupPage.items[]<NativeGroup>.remark | string, required, nullable | Your private name for the group. Null when none is saved.
 response NativeGroupPage.items[]<NativeGroup>.roomId | string, required | Group ID, the same as `id`.
+response NativeGroupPage.items[]<NativeGroup>.savedToContacts | boolean, required, nullable | True when the group is saved to Contacts, so WeChat lists it under Contacts → Groups, and false when it is not. Null when the saved data does not say.
 response NativeGroupPage.items[]<NativeTombstone> | object | Stands in for a resource that was in the list when it was first read but is no longer in the saved profile. It keeps the resource's place in the list.
 response NativeGroupPage.items[]<NativeTombstone>.deleted | boolean, required | Always true, marking the resource as removed.
 response NativeGroupPage.items[]<NativeTombstone>.id | string, required | ID of the removed resource.
@@ -1961,7 +1965,7 @@ route GET /v1/tokens | scope owner token, response untyped | List the API tokens
 route PATCH /v1/accounts/{a} | scope admin, request UpdateAccountRequest, response untyped | Change an account alias or whether it connects automatically when the daemon starts.
 route PATCH /v1/accounts/{a}/contacts/{id} | scope admin, idempotency key required, request NativeContactUpdate, response NativeOperation, status 202, sdk response NativeOperation | Change relationship privacy or the remark against the inspected version.
 route PATCH /v1/accounts/{a}/custom-stickers/{id} | scope send, idempotency key required, request MoveCustomStickerRequest, response MediaJob, status 202, sdk request MoveCustomStickerRequest, sdk response MediaJob | Change Saved placement using If-Match and a relative anchor.
-route PATCH /v1/accounts/{a}/groups/{id} | scope admin, idempotency key required, request NativeGroupNameRequest, response NativeOperation, status 202, sdk response NativeOperation | Rename a group.
+route PATCH /v1/accounts/{a}/groups/{id} | scope admin, idempotency key required, request NativeGroupUpdate, response NativeOperation, status 202, sdk response NativeOperation | Change one group setting: rename it, set your private remark for it, or save it to or remove it from Contacts.
 route PATCH /v1/accounts/{a}/settings | scope media, request AccountSettings, response AccountSettings, sdk request AccountSettings, sdk response AccountSettings | Replace the account settings, such as the largest file to download automatically.
 route POST /v1/accounts | scope admin, request CreateAccountRequest, response untyped, status 201 | Register a new account, optionally with an ID and alias. The token must cover every account.
 route POST /v1/accounts/{a}/auth/disconnect | scope login, response untyped | Close the connection to WeChat but keep the saved login trust.

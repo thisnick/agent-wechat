@@ -122,7 +122,7 @@ payloads! {
     "NativeContactRequestPage" => crate::contracts::NativeContactRequestPage,
     "NativeContactRequestQuery" => crate::contracts::NativeContactRequestQuery,
     "NativeGroupCreateRequest" => crate::contracts::NativeGroupCreateRequest,
-    "NativeGroupNameRequest" => crate::contracts::NativeGroupNameRequest,
+    "NativeGroupUpdate" => crate::contracts::NativeGroupUpdate,
     "NativeGroupMembersRequest" => crate::contracts::NativeGroupMembersRequest,
     "NativeGroupMyNameRequest" => crate::contracts::NativeGroupMyNameRequest,
     "NativeThreadNotificationsRequest" => crate::contracts::NativeThreadNotificationsRequest,
