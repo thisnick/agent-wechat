@@ -1,12 +1,12 @@
 ---
 title: Rust Crate 架构
 description: Rust 工作区如何拆分微信传输、Profile 访问、账号处理和客户端适配器。
-sourceHash: "8ddb8d9e905b"
+sourceHash: "acaf577172d6"
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
-Rust 工作区这样拆分，是为了让微信传输、Profile 访问、账号处理和 HTTP 层可以各自变化而互不影响。其中五个库公开发布，可直接使用；Daemon、CLI 和其余运行时 Crate 仅供内部使用。
+Rust 工作区这样拆分，是为了让微信传输、Profile 访问、账号处理和 HTTP 层可以各自变化而互不影响。其中五个库公开发布，可直接使用；另有 `wechat-hub` 可在另一个 Rust 程序中启动完整的后端。Daemon、CLI 和其余运行时 Crate 仅供内部使用。
 
 ## Crate 之间的依赖关系 \{#how-the-crates-depend-on-each-other}
 

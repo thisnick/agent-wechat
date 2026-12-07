@@ -1,12 +1,12 @@
 ---
 title: 使用 Rust 库
-description: 在 Rust 中读取已停止的 Profile、发送文字消息，并处理媒体和通话，无需 Daemon。
-sourceHash: "453bc43cea74"
+description: 在 Rust 中读取已停止的 Profile、发送文字消息，并处理媒体和通话，无需 Daemon，也可以在你自己的程序中运行后端。
+sourceHash: "ba58d50cc481"
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
-使用这些 crate，可以在你自己的 Rust 程序中与微信通信，无需 Daemon，也不需要官方微信可执行程序。要调用正在运行的 Daemon，请改用 [HTTP API](/api/overview/)。每个 crate 的完整 API 见 docs.rs。
+使用这些 crate，可以在你自己的 Rust 程序中与微信通信，无需 Daemon，也不需要官方微信可执行程序。要调用正在运行的 Daemon，请改用 [HTTP API](/api/overview/)。要在你自己的程序中运行 Daemon，请参见[在你的程序中运行后端](#run-the-backend-in-your-program)。每个 crate 的完整 API 见 docs.rs。
 
 | Crate | 用途 | API |
 | --- | --- | --- |
@@ -103,6 +103,37 @@ cargo run --manifest-path packages/native-client-rust/Cargo.toml -p wechat-proto
 ## Profile 写入 \{#profile-writes}
 
 `stage_*` 函数准备字节数据。`apply_*` 函数应用逻辑更新。`publish_*` 函数把字节安装到 Profile 中的路径。这些名称是本库自己的，不是官方客户端的。`apply_*` 和 `publish_*` 不会对整个 Profile 提供单一的原子操作。MMKV 暂存会写入加密数据和匹配的 `.crc` 文件。发布会经过临时文件。请把 `WriteOptions::durable_intent_id` 设为你已保存的恢复记录的 ID。该库无法检查这条记录是否存在。
+
+## 在你的程序中运行后端 \{#run-the-backend-in-your-program}
+
+`wechat-hub` 在你的程序内启动与 `wx serve` 相同的后端，并使用它自己的 Tokio 运行时。之后，你的程序会像其他客户端一样，通过回环端口使用 [HTTP API](/api/overview/)。`wechat-hub` 和 HTTP API 是受支持的接口。它依赖的 crate 属于内部实现，会随版本变化，因此不要直接调用，并应为 JSON 编写你自己的类型。
+
+`wechat-hub` 未发布到 crates.io。请使用 Git 按发布标签添加，并将 `VERSION` 替换为[发布页面](https://github.com/thisnick/agent-wechat/releases)中的版本：
+
+```toml
+[dependencies]
+wechat-hub = { git = "https://github.com/thisnick/agent-wechat", tag = "vVERSION" }
+anyhow = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal"] }
+```
+
+```rust
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let hub = wechat_hub::start(wechat_hub::Options::new("/path/to/data")).await?;
+    println!("API at http://{}", hub.address());
+    // 发送请求时带上请求头 `Authorization: Bearer <hub.token()>`
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {}
+        _ = hub.stopped() => {}
+    }
+    hub.shutdown().await
+}
+```
+
+`start` 会打开数据目录、启动账号工作任务，并在 127.0.0.1 的一个空闲端口上监听。除非你通过 `Options::token` 传入令牌，否则每次都会生成新的令牌。`Options` 还接受监听地址和其他 `wx serve` 设置。同一时间，一个数据目录只能被一个后端使用，无论它运行在你的程序中还是以 `wx serve` 方式运行。`shutdown` 会让进行中的请求完成、停止后端的任务，并释放数据目录。如果后端自行停止（例如收到 `POST /v1/daemon/shutdown` 请求之后），`stopped` 就会完成。
+
+它会构建完整的后端，因此需要[添加依赖](#add-dependencies)中列出的工具，包括 CMake 和 C++ 编译器。
 
 <Aside title="须知">
 - 4.0 版移除了阻塞式的登录、请求、推送、CDN 和下载方法，以及 `wechat-protocol` 的 OpenSSL 后端。更新日志列出了每项对应的异步替代方法。
