@@ -76,9 +76,15 @@
 //!   interruption without it has an unknown outcome.
 
 pub mod business;
+mod business_contacts;
+pub use business_contacts::{business_contact_metadata, BusinessContactMetadata};
 
+#[cfg(not(target_arch = "wasm32"))]
+mod account_extensions;
 pub mod calls;
 mod client;
+mod contact_profile;
+pub use contact_profile::ContactProfileDetails;
 mod errors;
 pub use errors::{is_session_rejected, AccountInterrupted, Service, ServiceRejected};
 mod lan_login;
@@ -94,7 +100,10 @@ pub mod mmtls;
 mod notice;
 pub mod openim;
 pub mod pat;
-pub use openim::{OpenImContact, OpenImServiceError};
+pub use openim::{
+    OpenImContact, OpenImContactDetail, OpenImCustomField, OpenImResourceWording,
+    OpenImServiceError, OpenImSyncPage,
+};
 pub mod protobuf;
 pub mod push;
 pub mod quote_send;

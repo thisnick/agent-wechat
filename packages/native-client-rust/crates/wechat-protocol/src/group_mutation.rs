@@ -235,12 +235,22 @@ pub fn contact_notification_request(record: &ContactRecord, muted: bool) -> Resu
             0 => {
                 p::read_varint(&record.raw, &mut at)?;
             }
-            1 => at += 8,
+            1 => {
+                at = at
+                    .checked_add(8)
+                    .ok_or_else(|| anyhow::anyhow!("invalid_contact_snapshot"))?
+            }
             2 => {
                 let length = usize::try_from(p::read_varint(&record.raw, &mut at)?)?;
-                at += length;
+                at = at
+                    .checked_add(length)
+                    .ok_or_else(|| anyhow::anyhow!("invalid_contact_snapshot"))?;
             }
-            5 => at += 4,
+            5 => {
+                at = at
+                    .checked_add(4)
+                    .ok_or_else(|| anyhow::anyhow!("invalid_contact_snapshot"))?
+            }
             _ => bail!("invalid_contact_snapshot"),
         }
         ensure!(at <= record.raw.len(), "invalid_contact_snapshot");
@@ -312,12 +322,22 @@ pub fn contact_pinning_requests(record: &ContactRecord, pinned: bool) -> Result<
             0 => {
                 p::read_varint(&record.raw, &mut at)?;
             }
-            1 => at += 8,
+            1 => {
+                at = at
+                    .checked_add(8)
+                    .ok_or_else(|| anyhow::anyhow!("invalid_contact_snapshot"))?
+            }
             2 => {
                 let length = usize::try_from(p::read_varint(&record.raw, &mut at)?)?;
-                at += length;
+                at = at
+                    .checked_add(length)
+                    .ok_or_else(|| anyhow::anyhow!("invalid_contact_snapshot"))?;
             }
-            5 => at += 4,
+            5 => {
+                at = at
+                    .checked_add(4)
+                    .ok_or_else(|| anyhow::anyhow!("invalid_contact_snapshot"))?
+            }
             _ => bail!("invalid_contact_snapshot"),
         }
         ensure!(at <= record.raw.len(), "invalid_contact_snapshot");
@@ -338,6 +358,116 @@ pub fn contact_pinning_requests(record: &ContactRecord, pinned: bool) -> Result<
     }
     requests.push(oplog(2, payload)?);
     Ok(requests)
+}
+
+fn rewrite_chatroom_fields<F>(record: &ContactRecord, mut transform: F) -> Result<Vec<u8>>
+where
+    F: FnMut(u32, &[u8]) -> Result<Option<Vec<u8>>>,
+{
+    group(&record.username)?;
+    ensure!(
+        wire::decode_contact_record(&record.raw)?.username == record.username,
+        "contact_identity_mismatch"
+    );
+    let mut payload = Vec::with_capacity(record.raw.len() + 32);
+    let mut at = 0usize;
+    while at < record.raw.len() {
+        let start = at;
+        let tag = p::read_varint(&record.raw, &mut at)?;
+        match tag & 7 {
+            0 => {
+                p::read_varint(&record.raw, &mut at)?;
+            }
+            1 => {
+                at = at
+                    .checked_add(8)
+                    .ok_or_else(|| anyhow::anyhow!("invalid_contact_snapshot"))?
+            }
+            2 => {
+                let length = usize::try_from(p::read_varint(&record.raw, &mut at)?)?;
+                at = at
+                    .checked_add(length)
+                    .ok_or_else(|| anyhow::anyhow!("invalid_contact_snapshot"))?;
+            }
+            5 => {
+                at = at
+                    .checked_add(4)
+                    .ok_or_else(|| anyhow::anyhow!("invalid_contact_snapshot"))?
+            }
+            _ => bail!("invalid_contact_snapshot"),
+        }
+        ensure!(at <= record.raw.len(), "invalid_contact_snapshot");
+        let field_number = u32::try_from(tag >> 3)?;
+        if let Some(replacement) = transform(field_number, &record.raw[start..at])? {
+            payload.extend_from_slice(&replacement);
+        } else {
+            payload.extend_from_slice(&record.raw[start..at]);
+        }
+    }
+    Ok(payload)
+}
+
+/// Build an oplog2 (`ModContact`) CGI `681` request updating a group's local remark (field 10).
+pub fn group_remark_oplog_request(record: &ContactRecord, remark: &str) -> Result<GroupRpc> {
+    title(remark, true)?;
+    let mut replaced = false;
+    let remark_bytes = p::bytes(10, &sk(remark));
+    let mut payload = rewrite_chatroom_fields(record, |number, _| {
+        if number == 10 {
+            replaced = true;
+            Ok(Some(remark_bytes.clone()))
+        } else {
+            Ok(None)
+        }
+    })?;
+    if !replaced {
+        payload.extend_from_slice(&remark_bytes);
+    }
+    oplog(2, payload)
+}
+
+/// Build an oplog2 (`ModContact`) CGI `681` request toggling bit `0x1` (Save to Contacts)
+/// on a `@chatroom` contact record while preserving all other fields.
+pub fn group_save_to_contacts_oplog_request(
+    record: &ContactRecord,
+    saved: bool,
+) -> Result<GroupRpc> {
+    let fields = p::decode(&record.raw)?;
+    let current_flag = match p::optional(&fields, 8)? {
+        Some(p::Value::Varint(v)) => u32::try_from(*v)?,
+        _ => bail!("contact_flags_unresolved"),
+    };
+    let next_flag = if saved {
+        current_flag | 0x1
+    } else {
+        current_flag & !0x1
+    };
+    let current_mask = match p::optional(&fields, 7)? {
+        Some(p::Value::Varint(v)) => u32::try_from(*v).unwrap_or(u32::MAX),
+        _ => u32::MAX,
+    };
+    let next_mask = current_mask | 0x1;
+
+    let mut replaced_mask = false;
+    let mut replaced_flag = false;
+    let mut payload = rewrite_chatroom_fields(record, |number, _| match number {
+        7 => {
+            replaced_mask = true;
+            Ok(Some(p::uint(7, u64::from(next_mask))))
+        }
+        8 => {
+            replaced_flag = true;
+            Ok(Some(p::uint(8, u64::from(next_flag))))
+        }
+        _ => Ok(None),
+    })?;
+    if !replaced_mask {
+        payload.extend_from_slice(&p::uint(7, u64::from(next_mask)));
+    }
+    if !replaced_flag {
+        payload.extend_from_slice(&p::uint(8, u64::from(next_flag)));
+    }
+    oplog(2, payload)
 }
 /// Steps are separate requests. An uncertain step must stop the entire flow.
 /// A known cleanup rejection can be retained while a later quit is attempted.
@@ -886,5 +1016,37 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn group_remark_and_save_to_contacts_oplogs_preserve_other_fields() {
+        let raw = p::message(&[
+            p::bytes(1, &sk("room@chatroom")),
+            p::bytes(2, &sk("Original Group")),
+            p::uint(7, u64::from(u32::MAX)),
+            p::uint(8, 0x800),
+        ])
+        .unwrap();
+        let record = ContactRecord {
+            username: "room@chatroom".into(),
+            nickname: Some("Original Group".into()),
+            remark: None,
+            alias: None,
+            large_avatar_url: None,
+            small_avatar_url: None,
+            raw,
+        };
+
+        let remark_rpc = group_remark_oplog_request(&record, "Team Room").unwrap();
+        validate_group_rpc(&remark_rpc).unwrap();
+        assert_eq!(remark_rpc.opcode, Some(2));
+
+        let save_rpc = group_save_to_contacts_oplog_request(&record, true).unwrap();
+        validate_group_rpc(&save_rpc).unwrap();
+        let outer = p::decode(&save_rpc.body).unwrap();
+        let list = p::decode(p::data(&outer, 1).unwrap()).unwrap();
+        let item = p::decode(p::data(&list, 2).unwrap()).unwrap();
+        let mod_contact = p::decode(&p::unbuffer(p::data(&item, 2).unwrap()).unwrap()).unwrap();
+        assert_eq!(p::scalar(&mod_contact, 8).unwrap(), 0x801);
     }
 }
