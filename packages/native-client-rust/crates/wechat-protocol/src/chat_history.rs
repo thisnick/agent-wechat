@@ -12,7 +12,8 @@ const MAX_PARSED_BYTES: usize = 2 * MAX_XML_BYTES;
 pub const MAX_XML_NODES: u32 = 20_000;
 /// Most items read from one message, counting every nesting level.
 pub const MAX_ITEMS: usize = 500;
-/// Deepest nesting level whose items are read; deeper histories are marked `depth_limit`.
+/// Deepest nesting level whose items are read; deeper histories are marked
+/// `ChatHistoryUnavailable::DepthLimit`.
 pub const MAX_DEPTH: usize = 4;
 /// Longest text kept in one item field; longer text is cut at a character boundary.
 const MAX_FIELD_BYTES: usize = 64 * 1024;
