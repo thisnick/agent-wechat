@@ -1,7 +1,10 @@
 //! The `<dataitem>` of one selected message in a combine-and-forward (`49/19`) record.
 //!
 //! Each supported message type maps to one record item. Media items reuse the source message's
-//! transfer references; nothing is downloaded or uploaded while the record is planned.
+//! transfer references; nothing is downloaded or uploaded while the record is planned. An image,
+//! video or file from a WeCom sender has only WeCom addresses: its item is built without CDN
+//! references, and the forward copies its media to the WeChat CDN before it sends the record
+//! (`forward_media.rs`).
 use super::*;
 #[path = "forward_combine_emoji.rs"]
 mod emoji;
@@ -15,15 +18,16 @@ struct AppFields {
     url: Option<String>,
 }
 
-/// The record item for message `index` of combine forward `op_id`, and its one-line preview
-/// (`sender: summary`) for the card description.
+/// The record item for message `index` of combine forward `op_id`, its one-line preview
+/// (`sender: summary`) for the card description, and the kind of media to copy to the WeChat CDN
+/// for a WeCom item.
 pub(super) fn build_combine_data_item(
     op_id: &str,
     index: usize,
     msg: &wechat_profile::Message,
     own_username: &str,
     reader: &wechat_profile::ProfileReader,
-) -> Result<(RecordDataItem, String)> {
+) -> Result<(RecordDataItem, String, Option<MediaKind>)> {
     let peer = msg.peer.as_deref();
     let sender_id = msg
         .sender
@@ -70,7 +74,34 @@ pub(super) fn build_combine_data_item(
         _ => bail!(codes::UNSUPPORTED_FORWARD_MESSAGE_TYPE),
     };
     let preview = sanitize_single_line(&preview, 120);
-    Ok((item, format!("{source_name}: {preview}")))
+    let wecom = take_wecom_media(&mut item);
+    Ok((item, format!("{source_name}: {preview}"), wecom))
+}
+
+/// The media of an image, video or file item built without a CDN reference, because its source
+/// has only WeCom addresses. The forward copies it to the WeChat CDN before it sends the record.
+/// The item's keys, read from the source, belong to its WeCom copy and are dropped: the upload
+/// brings new ones.
+fn take_wecom_media(item: &mut RecordDataItem) -> Option<MediaKind> {
+    if item.cdn_data_url.is_some() || item.cdn_thumb_url.is_some() {
+        return None;
+    }
+    let kind = match item.datatype {
+        2 => MediaKind::Image,
+        4 => MediaKind::Video,
+        8 => MediaKind::File,
+        _ => return None,
+    };
+    item.cdn_data_key = None;
+    item.cdn_thumb_key = None;
+    Some(kind)
+}
+
+/// Whether `node` names one of the WeCom (Enterprise WeChat) HTTPS addresses in `attributes`.
+fn has_wecom_address(node: roxmltree::Node<'_, '_>, attributes: &[&str]) -> bool {
+    attributes
+        .iter()
+        .any(|name| node.attribute(*name).is_some_and(|v| !v.trim().is_empty()))
 }
 
 fn text_item(item: &mut RecordDataItem, content: &str) -> Result<String> {
@@ -85,8 +116,10 @@ fn image_item(item: &mut RecordDataItem, content: &str) -> Result<String> {
     item.datatype = 2;
     item.data_fmt = Some("jpg".into());
     item.cdn_encry_ver = Some(1);
+    let mut wecom = false;
     if let Some(doc) = parse_xml_bounded(content.trim(), 256 * 1024) {
         if let Some(img) = xml_child(doc.root_element(), "img") {
+            wecom = has_wecom_address(img, &["tpurl", "tphdurl", "tpthumburl"]);
             item.cdn_data_url = sanitize_opt_single_line(
                 img.attribute("cdnmidimgurl")
                     .or_else(|| img.attribute("cdnbigimgurl"))
@@ -114,7 +147,7 @@ fn image_item(item: &mut RecordDataItem, content: &str) -> Result<String> {
         }
     }
     ensure!(
-        item.cdn_data_url.is_some() || item.cdn_thumb_url.is_some(),
+        item.cdn_data_url.is_some() || item.cdn_thumb_url.is_some() || wecom,
         codes::UNSUPPORTED_COMBINE_MESSAGE_TYPE
     );
     Ok("[Image]".into())
@@ -124,8 +157,10 @@ fn video_item(item: &mut RecordDataItem, content: &str) -> Result<String> {
     item.datatype = 4;
     item.data_fmt = Some("mp4".into());
     item.cdn_encry_ver = Some(1);
+    let mut wecom = false;
     if let Some(doc) = parse_xml_bounded(content.trim(), 256 * 1024) {
         if let Some(video) = xml_child(doc.root_element(), "videomsg") {
+            wecom = has_wecom_address(video, &["tpvideourl"]);
             item.cdn_data_url =
                 sanitize_opt_single_line(video.attribute("cdnvideourl").map(str::to_owned), 8192);
             item.cdn_data_key =
@@ -152,7 +187,7 @@ fn video_item(item: &mut RecordDataItem, content: &str) -> Result<String> {
         }
     }
     ensure!(
-        item.cdn_data_url.is_some() || item.cdn_thumb_url.is_some(),
+        item.cdn_data_url.is_some() || item.cdn_thumb_url.is_some() || wecom,
         codes::UNSUPPORTED_COMBINE_MESSAGE_TYPE
     );
     Ok("[Video]".into())
@@ -338,15 +373,17 @@ fn app_file_item(
     item.datatype = 8;
     item.data_title = fields.title.clone();
     item.cdn_encry_ver = Some(1);
+    let mut wecom = false;
     if let Some(attach) = xml_child(app, "appattach") {
         item.data_fmt = sanitize_opt_single_line(xml_field(attach, "fileext"), 64);
         item.cdn_data_url = sanitize_opt_single_line(xml_field(attach, "cdnattachurl"), 8192);
         item.cdn_data_key = sanitize_opt_single_line(xml_field(attach, "aeskey"), 128);
         item.data_size = xml_field(attach, "totallen").and_then(|v| v.parse::<u64>().ok());
+        wecom = xml_field(attach, "tpurl").is_some_and(|v| !v.trim().is_empty());
     }
     item.full_md5 = xml_field(app, "md5").and_then(|v| valid_hex32(&v));
     ensure!(
-        item.cdn_data_url.is_some() || item.cdn_thumb_url.is_some(),
+        item.cdn_data_url.is_some() || item.cdn_thumb_url.is_some() || wecom,
         codes::UNSUPPORTED_COMBINE_MESSAGE_TYPE
     );
     Ok(sanitize_single_line(

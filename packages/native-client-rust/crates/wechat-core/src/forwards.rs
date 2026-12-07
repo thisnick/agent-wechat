@@ -20,13 +20,14 @@ use wechat_protocol::forward::{
 #[path = "forward_combine.rs"]
 mod combine;
 use combine::build_combine_data_item;
+#[path = "forward_media.rs"]
+mod media;
+use media::{PendingRecord, RecordReady, RecordReupload};
 
 const MAX_NOTE_BYTES: usize = 64 * 1024;
 const MAX_TITLE_BYTES: usize = 1024;
 const MAX_MESSAGE_ID_BYTES: usize = 8192;
 const MAX_FORWARD_XML_NODES: u32 = 20_000;
-const MEDIA_JOB_POLL_STEP: Duration = Duration::from_millis(50);
-const ACCEPTED_PROJECTION_WAIT_LIMIT: Duration = Duration::from_secs(5);
 
 /// How selected messages are forwarded to the destination chat.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
@@ -182,6 +183,9 @@ enum ForwardStepPayload {
         wire_xml: String,
         summary: String,
         created_at: u32,
+        /// A combined record with WeCom items, whose `wire_xml` is made before submission.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pending: Option<PendingRecord>,
     },
     Media {
         source_message_id: String,
@@ -1081,6 +1085,7 @@ impl Core {
                                                 title.as_deref(),
                                             ),
                                             created_at,
+                                            pending: None,
                                         },
                                     )
                                 }
@@ -1100,13 +1105,19 @@ impl Core {
             MessageForwardMode::Combine => {
                 let mut record_items = Vec::with_capacity(messages.len());
                 let mut preview_lines = Vec::new();
-                for (idx, (_, msg)) in messages.iter().enumerate() {
-                    let (item, line) =
+                let mut reuploads = Vec::new();
+                for (idx, (opaque_id, msg)) in messages.iter().enumerate() {
+                    let (item, line, reupload) =
                         build_combine_data_item(&op_id, idx, msg, &state.own_username, &reader)?;
                     if preview_lines.len() < 4 {
                         preview_lines.push(line);
                     }
                     record_items.push(item);
+                    reuploads.extend(reupload.map(|kind| RecordReupload {
+                        index: idx,
+                        source_message_id: opaque_id.clone(),
+                        kind,
+                    }));
                 }
                 let is_chatroom = resolved_source_thread.as_deref().is_some_and(is_group_chat);
                 let raw_title = if let Some(override_title) = &request.title {
@@ -1137,6 +1148,13 @@ impl Core {
                     items: record_items,
                 };
                 let wire_xml = combine_record_xml(&state.own_username, &payload)?;
+                // A record with WeCom items gets its XML once their media is on the WeChat CDN.
+                let (wire_xml, pending) = if reuploads.is_empty() {
+                    (wire_xml, None)
+                } else {
+                    let record = payload;
+                    (String::new(), Some(PendingRecord { record, reuploads }))
+                };
                 steps.push(ForwardStepPlan {
                     index: 0,
                     kind: "combined_record".into(),
@@ -1147,6 +1165,7 @@ impl Core {
                         wire_xml,
                         summary: app_session_summary(19, Some(&title)),
                         created_at: base_time,
+                        pending,
                     },
                 });
             }
@@ -1175,7 +1194,12 @@ impl Core {
             && steps.iter().any(|s| {
                 matches!(
                     s.payload,
-                    ForwardStepPayload::Media { .. } | ForwardStepPayload::Sticker { .. }
+                    ForwardStepPayload::Media { .. }
+                        | ForwardStepPayload::Sticker { .. }
+                        | ForwardStepPayload::AppMsg {
+                            pending: Some(_),
+                            ..
+                        }
                 )
             })
         {
@@ -1312,158 +1336,7 @@ impl Core {
     }
 }
 
-fn pick_forward_cached_asset(assets: &[crate::MediaAsset]) -> Option<crate::MediaAsset> {
-    let preferred = [
-        MediaVariant::Original,
-        MediaVariant::Standard,
-        MediaVariant::Normal,
-        MediaVariant::Best,
-    ];
-    for variant in preferred {
-        if let Some(asset) = assets
-            .iter()
-            .find(|a| a.state == "available" && a.variant == variant)
-        {
-            return Some(asset.clone());
-        }
-    }
-    None
-}
-
-fn pick_forward_download_candidates(assets: &[crate::MediaAsset]) -> Vec<crate::MediaAsset> {
-    let mut out = Vec::new();
-    for variant in [
-        MediaVariant::Original,
-        MediaVariant::Standard,
-        MediaVariant::Normal,
-    ] {
-        for asset in assets.iter().filter(|a| {
-            a.variant == variant && !matches!(a.state.as_str(), "expired" | "unsupported")
-        }) {
-            out.push(asset.clone());
-        }
-    }
-    out
-}
-
 impl Core {
-    async fn resolve_source_media_asset(
-        self: &Arc<Self>,
-        account: &str,
-        source_message_id: &str,
-        cancel: &AtomicBool,
-    ) -> Result<crate::MediaAsset> {
-        // First check if a full (non-thumbnail) asset is already cached locally.
-        let assets = {
-            let core = self.clone();
-            let account = account.to_owned();
-            let msg_id = source_message_id.to_owned();
-            blocking(move || core.media_assets(&account, &msg_id)).await?
-        };
-        if let Some(cached) = pick_forward_cached_asset(&assets) {
-            return Ok(cached);
-        }
-        // Otherwise trigger a download of an explicit non-thumbnail variant so a cached
-        // thumbnail never short-circuits `MediaVariant::Best`.
-        let candidates = pick_forward_download_candidates(&assets);
-        ensure!(!candidates.is_empty(), codes::FORWARD_MEDIA_UNAVAILABLE);
-        for candidate in candidates {
-            if cancel.load(Ordering::SeqCst) {
-                bail!(codes::CANCELLED);
-            }
-            if self.stopping.load(Ordering::Acquire) {
-                bail!(codes::FORWARD_OPERATION_INTERRUPTED);
-            }
-            let guard = self.lock_account(account).await?;
-            let job = {
-                let core = self.clone();
-                let account = account.to_owned();
-                let msg_id = source_message_id.to_owned();
-                let candidate_id = candidate.id.clone();
-                let candidate_variant = candidate.variant;
-                blocking(move || {
-                    let _guard = guard;
-                    core.start_media_transfer(
-                        &account,
-                        MediaTransferRequest {
-                            message_id: msg_id,
-                            asset_id: Some(candidate_id),
-                            quality: candidate_variant,
-                        },
-                    )
-                })
-                .await
-            };
-            let Ok(job) = job else {
-                continue;
-            };
-            let job = self.wait_media_job(account, &job.id, cancel).await?;
-            if job.state == "cancelled" || cancel.load(Ordering::SeqCst) {
-                bail!(codes::CANCELLED);
-            }
-            if self.stopping.load(Ordering::Acquire) {
-                bail!(codes::FORWARD_OPERATION_INTERRUPTED);
-            }
-            if job.state != "available" {
-                continue;
-            }
-            let Some(asset_id) = job.asset_id else {
-                continue;
-            };
-            let core = self.clone();
-            let account_s = account.to_owned();
-            if let Ok(asset) = blocking(move || core.media_asset(&account_s, &asset_id)).await {
-                if asset.variant != MediaVariant::Thumbnail {
-                    return Ok(asset);
-                }
-            }
-        }
-        bail!(codes::FORWARD_MEDIA_UNAVAILABLE)
-    }
-
-    async fn wait_media_job(
-        self: &Arc<Self>,
-        account: &str,
-        job_id: &str,
-        cancel: &AtomicBool,
-    ) -> Result<crate::MediaJob> {
-        let mut cancel_sent = false;
-        let mut accepted_since: Option<Instant> = None;
-        loop {
-            let job = {
-                let core = self.clone();
-                let account = account.to_owned();
-                let job_id = job_id.to_owned();
-                blocking(move || core.media_job(&account, &job_id)).await?
-            };
-            if job.state == "accepted" {
-                if media_job_projection_settled(&job) {
-                    return Ok(job);
-                }
-                let started = *accepted_since.get_or_insert_with(Instant::now);
-                if started.elapsed() >= ACCEPTED_PROJECTION_WAIT_LIMIT {
-                    return Ok(job);
-                }
-            } else if !matches!(job.state.as_str(), "queued" | "running") {
-                return Ok(job);
-            }
-            if self.stopping.load(Ordering::Acquire) {
-                return Ok(job);
-            }
-            if cancel.load(Ordering::SeqCst)
-                && !cancel_sent
-                && matches!(job.state.as_str(), "queued" | "running")
-            {
-                cancel_sent = true;
-                let core = self.clone();
-                let account = account.to_owned();
-                let job_id = job_id.to_owned();
-                let _ = blocking(move || core.cancel_media_job(&account, &job_id)).await;
-            }
-            tokio::time::sleep(MEDIA_JOB_POLL_STEP).await;
-        }
-    }
-
     #[expect(clippy::too_many_lines)]
     async fn execute_forward(
         self: &Arc<Self>,
@@ -1482,7 +1355,7 @@ impl Core {
             return Ok(());
         }
         let start_step = record.step;
-        let (plan, mut receipts) = {
+        let (mut plan, mut receipts) = {
             let core = self.clone();
             blocking(move || core.load_forward_plan(&record)).await?
         };
@@ -1491,8 +1364,6 @@ impl Core {
         let mut stop_state: Option<&'static str> = None;
 
         for idx in start_step..plan.steps.len() {
-            let step = &plan.steps[idx];
-
             // Honor user cancellation vs daemon shutdown BEFORE starting the next unstarted step.
             if cancel.load(Ordering::SeqCst) {
                 for item in receipts.items.iter_mut().skip(idx) {
@@ -1507,6 +1378,18 @@ impl Core {
             if self.stopping.load(Ordering::Acquire) {
                 bail!(codes::FORWARD_OPERATION_INTERRUPTED);
             }
+            // Copy a combined record's WeCom media to the WeChat CDN and save its final XML.
+            let ready =
+                self.prepare_combined_record(account, id, &mut plan, idx, &mut receipts, &cancel);
+            match ready.await? {
+                RecordReady::Submit => {}
+                RecordReady::Settled => return Ok(()),
+                RecordReady::Stop { state, code } => {
+                    (overall_code, stop_state) = (Some(code), Some(state));
+                    break;
+                }
+            }
+            let step = &plan.steps[idx];
 
             // For media/sticker steps, fetch & stage verified bytes BEFORE fencing `submitting`,
             // so a missing/expired source fails cleanly without marking remote submission unknown.

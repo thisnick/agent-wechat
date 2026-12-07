@@ -602,3 +602,80 @@ fn a_combined_record_carries_the_sticker_emojiitem_unchanged() {
         assert!(!recorditem.contains(absent), "{absent} in {recorditem}");
     }
 }
+
+/// A synthetic WeCom file-host address. Messages from WeCom senders carry such HTTPS addresses
+/// and a `tpauthkey` instead of WeChat CDN references.
+const WECOM_URL: &str = "https://wwfile.work.weixin.qq.com/cgi-bin/download?f=0a&amp;t=0b&amp;p=2";
+
+#[test]
+fn wecom_media_items_are_built_without_cdn_references_and_marked_for_upload() {
+    // Hand-written in the shape of a received WeCom image (empty CDN attributes, `tp*` copies);
+    // values are synthetic.
+    let image = format!(
+        "<msg><img aeskey=\"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a\" encryver=\"0\" cdnthumbaeskey=\"\" \
+         cdnthumburl=\"\" cdnthumblength=\"0\" cdnmidimgurl=\"\" length=\"0\" \
+         tpthumburl=\"{WECOM_URL}\" tpthumblength=\"5420\" tpthumbaeskey=\"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a\" \
+         tpurl=\"{WECOM_URL}\" tplength=\"24013\" tpauthkey=\"0A2B3C\" \
+         md5=\"0123456789abcdef0123456789abcdef\"/></msg>"
+    );
+    let mut item = RecordDataItem::default();
+    assert_eq!(image_item(&mut item, &image).unwrap(), "[Image]");
+    assert_eq!(take_wecom_media(&mut item), Some(MediaKind::Image));
+    assert_eq!((item.datatype, item.data_fmt.as_deref()), (2, Some("jpg")));
+    assert_eq!((&item.cdn_data_url, &item.cdn_thumb_url), (&None, &None));
+    // The WeCom key is not carried into the record.
+    assert_eq!((&item.cdn_data_key, &item.cdn_thumb_key), (&None, &None));
+
+    let video = format!(
+        "<msg><videomsg aeskey=\"0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b\" cdnvideourl=\"\" length=\"9000\" \
+         playlength=\"4\" tpvideourl=\"{WECOM_URL}\" tpthumburl=\"{WECOM_URL}\" tpauthkey=\"0A2B3C\"/></msg>"
+    );
+    let mut item = RecordDataItem::default();
+    assert_eq!(video_item(&mut item, &video).unwrap(), "[Video]");
+    assert_eq!(take_wecom_media(&mut item), Some(MediaKind::Video));
+    assert_eq!(
+        (item.duration, item.cdn_data_key.as_deref()),
+        (Some(4), None)
+    );
+
+    let mut item = RecordDataItem::default();
+    let file = app_file_item_from(&format!(
+        "<title>a.xlsx</title><type>6</type><md5>0123456789abcdef0123456789abcdef</md5>\
+         <appattach><totallen>65124</totallen><attachid/><fileext>xlsx</fileext><cdnattachurl/>\
+         <aeskey>0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c</aeskey><tpurl>{WECOM_URL}</tpurl>\
+         <tpauthkey>0A2B3C</tpauthkey></appattach>"
+    ));
+    assert_eq!(
+        app_item(&mut item, &file).unwrap(),
+        app_session_summary(6, Some("a.xlsx"))
+    );
+    assert_eq!(take_wecom_media(&mut item), Some(MediaKind::File));
+    assert_eq!(
+        (
+            item.datatype,
+            item.data_title.as_deref(),
+            item.cdn_data_key.as_deref()
+        ),
+        (8, Some("a.xlsx"), None)
+    );
+
+    // An item with CDN references is left as it is.
+    let mut cdn = RecordDataItem::default();
+    image_item(
+        &mut cdn,
+        "<msg><img aeskey=\"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a\" cdnmidimgurl=\"mid-id\" \
+         tpurl=\"https://wwfile.work.weixin.qq.com/x\"/></msg>",
+    )
+    .unwrap();
+    assert_eq!(take_wecom_media(&mut cdn), None);
+    assert_eq!(cdn.cdn_data_url.as_deref(), Some("mid-id"));
+    assert!(cdn.cdn_data_key.is_some());
+    // Text and stickers have no media to copy.
+    let mut text = RecordDataItem::default();
+    text_item(&mut text, "hi").unwrap();
+    assert_eq!(take_wecom_media(&mut text), None);
+}
+
+fn app_file_item_from(body: &str) -> String {
+    format!("<msg><appmsg>{body}</appmsg></msg>")
+}
