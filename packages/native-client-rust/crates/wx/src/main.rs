@@ -24,6 +24,7 @@ mod doctor;
 mod doctor_discovery;
 mod downloads_cli;
 mod events;
+mod favorites_cli;
 mod feedback;
 mod job_commands;
 use job_commands::{MediaJobAction, MediaJobsCommand, OperationAction};
@@ -114,6 +115,11 @@ enum Command {
     Stickers {
         #[command(subcommand)]
         command: stickers_cli::StickerCommand,
+    },
+    /// Read saved Favorites and their tags.
+    Favorites {
+        #[command(subcommand)]
+        command: favorites_cli::FavoriteCommand,
     },
     /// Show the CLI version, build target and API capabilities.
     Version,
