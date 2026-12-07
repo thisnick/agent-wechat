@@ -139,6 +139,23 @@ fn group_remark_and_save_to_contacts_save_only_what_wechat_accepted() {
     assert_eq!(done.state, "succeeded");
     assert_eq!(text(&core, "flag"), SqlValue::Integer("3".into()));
     assert_eq!(text(&core, "local_type"), SqlValue::Integer("1".into()));
+    wechat_profile::apply_group_patch(
+        &location,
+        &keys,
+        &GroupProjection {
+            username: ROOM.into(),
+            fields: RawFields::new(),
+            detail_fields: None,
+            members: vec![],
+            complete_roster: false,
+        },
+        &core.write_options("one", "room-catalog").unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        core.group_info("one", ROOM).unwrap()["savedToContacts"],
+        true
+    );
 
     // WeChat now reports the group saved, and a refresh stores local_type 1
     // for it. A saved group still takes changes; removing it from Contacts
