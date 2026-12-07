@@ -14,6 +14,8 @@ mod tests;
 #[path = "moments_crypto.rs"]
 mod moments_crypto;
 
+pub use crate::media::large_cdn_config::{decode_sns_normal_cdn_config, SnsNormalCdnRoute};
+
 #[path = "moments_media.rs"]
 mod media;
 pub use media::{

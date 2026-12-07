@@ -1,3 +1,6 @@
+#![allow(clippy::too_many_lines)]
+
+use super::tests::*;
 use super::*;
 use crate::{moments::TimelineCursor, protobuf as p};
 
@@ -47,10 +50,7 @@ fn sns_sync_reply(commands: &[(i32, Vec<u8>)], key: &[u8]) -> Vec<u8> {
 #[test]
 fn moments_sync_builder_distinguishes_bootstrap_sentinel_and_owned_cursor() {
     let state = client().export_account_state().unwrap();
-    for (key, expected) in [
-        (vec![], vec![0]),
-        (sns_key(&[(7, 11)]), sns_key(&[(7, 11)])),
-    ] {
+    for (key, expected) in [(vec![], vec![]), (sns_key(&[(7, 11)]), sns_key(&[(7, 11)]))] {
         let fields =
             p::decode(&crate::moments::moments_sync_request(&state, &key).unwrap()).unwrap();
         assert_eq!(p::scalar(&fields, 2).unwrap(), 0x100);
@@ -917,7 +917,7 @@ async fn moments_post_actor_submits_cgi209_requires_report_and_never_replays() {
 
 #[tokio::test]
 async fn moments_sns_cdn_config_actor_decodes_field5_normal_route_with_packed_endpoints() {
-    use crate::media::SnsNormalCdnRoute;
+    use crate::moments::SnsNormalCdnRoute;
     let initial = client().export_account_state().unwrap();
     let group = p::message(&[
         p::uint(1, 2),

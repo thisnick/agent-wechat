@@ -1088,6 +1088,10 @@ field wechat_protocol::moments::SnsCdnKvEntry::value | &'a [u8] | Raw value byte
 field wechat_protocol::moments::SnsCdnRsaPublicKey::exponent_be | alloc::vec::Vec<u8> | Big-endian RSA public exponent bytes (for example `[0x01, 0x00, 0x01]`).
 field wechat_protocol::moments::SnsCdnRsaPublicKey::modulus_be | alloc::vec::Vec<u8> | Big-endian RSA modulus bytes without leading zero padding (128..=512 bytes).
 field wechat_protocol::moments::SnsCdnRsaPublicKey::version | alloc::string::String | Server key version string sent in `rsaver` (for example `"1"`).
+field wechat_protocol::moments::SnsNormalCdnRoute::app_protocol | u32 | Application protocol selector (`3` for normal SNS HTTP CDN).
+field wechat_protocol::moments::SnsNormalCdnRoute::file_type | u32 | Media file type selector.
+field wechat_protocol::moments::SnsNormalCdnRoute::operation | u32 | Transfer operation selector (`1` = upload).
+field wechat_protocol::moments::SnsNormalCdnRoute::scene | u32 | Upload/download scene identifier.
 field wechat_protocol::moments::SnsUploadError::ServerRejected::0 | i32 | -
 field wechat_protocol::moments::SnsUploadReceipt::biz_rsp_payload | core::option::Option<alloc::vec::Vec<u8>> | Optional opaque `biz_rsp_payload` reported by the CDN.
 field wechat_protocol::moments::SnsUploadReceipt::ext_md5 | core::option::Option<alloc::string::String> | Optional `extmd5` reported by the CDN.
@@ -1408,6 +1412,19 @@ fn wechat_protocol::NativeClient::lookup_openim_contact_raw | async fn(&self, us
 fn wechat_protocol::NativeClient::lookup_room | async fn(&self, room_id: &str, version: u32) -> anyhow::Result<wechat_protocol::wire::RoomRoster> | MISSING DOC
 fn wechat_protocol::NativeClient::lookup_room_raw | async fn(&self, room_id: &str, version: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::NativeClient::lookup_room_receipt | async fn(&self, room_id: &str, version: u32) -> anyhow::Result<wechat_protocol::client::group_inventory::MetadataReply<wechat_protocol::wire::RoomRoster>> | MISSING DOC
+fn wechat_protocol::NativeClient::moments_action_guarded | async fn<F>(&self, id: u64, publisher: alloc::string::String, display: alloc::string::String, content: alloc::string::String, action_type: u32, created_at: u32, sequence: u64, before_submit: F) -> anyhow::Result<wechat_protocol::moments::MomentPost> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + wechat_protocol::transport::MaybeSend + 'static | Submit one frozen ordinary like/comment intent. Transport failures are never replayed.
+fn wechat_protocol::NativeClient::moments_delete_own_post_guarded | async fn<F>(&self, selected: wechat_protocol::moments::MomentPost, before_submit: F) -> anyhow::Result<()> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + wechat_protocol::transport::MaybeSend + 'static | Submit one confirmed deletion of an owned post through the async actor. The selected object must come from a fresh authenticated detail read; the encoder rechecks its raw and displayed identities against the actor's account. The guard runs immediately before the one-shot submission. A validated operation acknowledgement does not prove a later readback or authorize local history removal; uncertain transport outcomes are not retried.
+fn wechat_protocol::NativeClient::moments_detail_guarded | async fn<F>(&self, id: u64, before_submit: F) -> anyhow::Result<wechat_protocol::moments::MomentPost> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + wechat_protocol::transport::MaybeSend + 'static | Read one exact Moments object; validates response target and account scope.
+fn wechat_protocol::NativeClient::moments_detail_or_deleted_guarded | async fn<F>(&self, id: u64, before_submit: F) -> anyhow::Result<core::option::Option<wechat_protocol::moments::MomentPost>> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + wechat_protocol::transport::MaybeSend + 'static | Read one exact Moments object; returns `Ok(None)` when the server reports `Ret == 0` with an absent or zero-ID deleted object.
+fn wechat_protocol::NativeClient::moments_operation_guarded | async fn<F>(&self, id: u64, comment: core::option::Option<i32>, before_submit: F) -> anyhow::Result<()> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + wechat_protocol::transport::MaybeSend + 'static | Submit unlike or deletion of one caller-authorized own comment; no retries. The host must recheck the comment author against an authenticated object.
+fn wechat_protocol::NativeClient::moments_post_guarded | async fn<F>(&self, intent: wechat_protocol::moments::post::MomentPostIntent, before_submit: F) -> anyhow::Result<wechat_protocol::moments::MomentPost> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + wechat_protocol::transport::MaybeSend + 'static | Submit one frozen Moments post intent through CGI 209 (`/cgi-bin/micromsg-bin/mmsnspost`). Requires a fresh host-supplied platform report and never replays uncertain transport failures.
+fn wechat_protocol::NativeClient::moments_reply_comment_guarded | async fn<F>(&self, id: u64, publisher: alloc::string::String, display: alloc::string::String, content: alloc::string::String, reply_username: alloc::string::String, reply_display_name: alloc::string::String, reply_comment_id: i32, created_at: u32, sequence: u64, before_submit: F) -> anyhow::Result<wechat_protocol::moments::MomentPost> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + wechat_protocol::transport::MaybeSend + 'static | Submit one frozen reply to an existing Moments comment. Transport failures are never replayed.
+fn wechat_protocol::NativeClient::moments_sns_cdn_config_guarded | async fn<F>(&self, route: wechat_protocol::media::large_cdn_config::SnsNormalCdnRoute, before_submit: F) -> anyhow::Result<wechat_protocol::media::CdnConfig> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + wechat_protocol::transport::MaybeSend + 'static | Fetch one normal-domain Moments CDN upload route through CGI 379 (`/cgi-bin/micromsg-bin/getcdndns`), bound to this account's normal CDN group. Does not fall back to safe field 6 or legacy endpoints.
+fn wechat_protocol::NativeClient::moments_sync_guarded | async fn<F>(&self, key: alloc::vec::Vec<u8>, before_submit: F) -> anyhow::Result<wechat_protocol::moments::sync::MomentsSyncBatch> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + wechat_protocol::transport::MaybeSend + 'static | Fetch one Moments notification batch without committing any sync key. The host must bind `key` to this account/generation, retain the returned raw receipt and handle or retain all commands before committing its merged key. This is separate from chat sync and never automatically drains/retries.
+fn wechat_protocol::NativeClient::moments_sync_with_mode_guarded | async fn<F>(&self, key: alloc::vec::Vec<u8>, mode: wechat_protocol::moments::sync::MomentsSyncWireMode, before_submit: F) -> anyhow::Result<wechat_protocol::moments::sync::MomentsSyncBatch> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + wechat_protocol::transport::MaybeSend + 'static | Fetch one Moments notification batch with an explicit wire layout.
+fn wechat_protocol::NativeClient::moments_timeline_guarded | async fn<F>(&self, cursor: wechat_protocol::moments::TimelineCursor, ad_json: alloc::string::String, before_submit: F) -> anyhow::Result<wechat_protocol::moments::MomentsPage> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + wechat_protocol::transport::MaybeSend + 'static | Read one account-owned Moments page through the authenticated async actor.
+fn wechat_protocol::NativeClient::moments_upload_media_guarded | async fn<F, G>(&self, route: wechat_protocol::media::large_cdn_config::SnsNormalCdnRoute, request: wechat_protocol::moments::upload::SnsUploadRequest, before_config: F, before_chunk: G) -> anyhow::Result<wechat_protocol::moments::upload::SnsUploadReceipt> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + wechat_protocol::transport::MaybeSend + 'static, G: core::ops::function::FnMut(u64, u64) -> anyhow::Result<()> | Fetch a fresh normal-domain Moments CDN route (CGI 379 field 5) and upload one prepared media asset over the client's async `StreamTransport`. Calls `before_config` before CGI 379 and `before_chunk` before each CDN chunk.
+fn wechat_protocol::NativeClient::moments_user_page_guarded | async fn<F>(&self, username: alloc::string::String, cursor: wechat_protocol::moments::UserPageCursor, before_submit: F) -> anyhow::Result<wechat_protocol::moments::MomentsUserPage> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + wechat_protocol::transport::MaybeSend + 'static | Read one account-owned or friend Moments album page (`mmsnsuserpage`, CGI 212).
 fn wechat_protocol::NativeClient::mutate_custom_sticker | async fn(&self, id: &str, action: &wechat_protocol::custom_stickers::CustomStickerMutation) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit one journaled Saved mutation and return the original response even on service rejection. Retain it before decoding and then refresh the list. A transport error after submission leaves an uncertain outcome.
 fn wechat_protocol::NativeClient::notify_read_session | async fn(&self, notification: &wechat_protocol::client::status_notify::SessionReadNotification) -> anyhow::Result<wechat_protocol::client::status_notify::SessionReadReply> | MISSING DOC
 fn wechat_protocol::NativeClient::open_push_connection | async fn(&self) -> anyhow::Result<wechat_protocol::client::account::push::AsyncPushConnection> | Open an authenticated asynchronous notification connection using this client's [`crate::transport::ProtocolTransport`].
@@ -1899,6 +1916,8 @@ fn wechat_protocol::moments::SnsCdnUploadResponse::file_url | const fn(&self) ->
 fn wechat_protocol::moments::SnsCdnUploadResponse::received_bytes | const fn(&self) -> core::option::Option<u64> | Server acknowledged byte offset (`recvlen`).
 fn wechat_protocol::moments::SnsCdnUploadResponse::return_code | const fn(&self) -> i32 | Explicit server status code (`retcode`).
 fn wechat_protocol::moments::SnsCdnUploadResponse::thumbnail_url | const fn(&self) -> core::option::Option<&'a [u8]> | Returned thumbnail/poster URL bytes, if present.
+fn wechat_protocol::moments::SnsNormalCdnRoute::ordinary_image_upload | const fn(scene: u32, file_type: u32) -> Self | Ordinary IPv4 Moments image upload selector (`app_protocol = 3`, `operation = 1`).
+fn wechat_protocol::moments::SnsNormalCdnRoute::ordinary_video_upload | const fn(scene: u32, file_type: u32) -> Self | Ordinary IPv4 Moments video upload selector (`app_protocol = 3`, `operation = 1`).
 fn wechat_protocol::moments::SnsUploadError::diagnostic_code | const fn(self) -> i32 | Non-sensitive numeric code suitable for user diagnostic messages.
 fn wechat_protocol::moments::action_request | fn(state: &wechat_protocol::client::AccountState, action: &wechat_protocol::moments::MomentAction<'_>) -> anyhow::Result<alloc::vec::Vec<u8>> | Build a single like, plain comment, or reply to an existing comment.
 fn wechat_protocol::moments::build_moment_platform_report | fn(input: &wechat_protocol::moments::report::MomentPlatformReportInput, key: &wechat_protocol::moments::report::MomentPlatformReportKey) -> anyhow::Result<alloc::vec::Vec<u8>> | Build the complete `wc_report` outer protobuf envelope ready for `WCExtInfo.field 3`.
@@ -1908,6 +1927,7 @@ fn wechat_protocol::moments::decode_moments_sync | fn(input: &[u8], prior_key: &
 fn wechat_protocol::moments::decode_operation | fn(raw: &[u8]) -> anyhow::Result<()> | Verify a one-operation response, including valid explicit zero-result acknowledgements.
 fn wechat_protocol::moments::decode_post | fn(raw: &[u8], own: &str) -> anyhow::Result<wechat_protocol::moments::MomentPost> | Decode a post, including bounded plain text and separately typed comments.
 fn wechat_protocol::moments::decode_post_response | fn(raw: &[u8], own: &str) -> anyhow::Result<wechat_protocol::moments::MomentPost> | Decode one CGI 209 response, requiring explicit `ret == 0` and a returned `SnsObject` whose publisher matches the submitting account.
+fn wechat_protocol::moments::decode_sns_normal_cdn_config | fn(input: &[u8], account: &wechat_protocol::client::AccountState, route: wechat_protocol::media::large_cdn_config::SnsNormalCdnRoute) -> anyhow::Result<wechat_protocol::media::CdnConfig> | Decode one normal-domain Moments route from `GetCDNDnsResponse` field 5 (`CDNDnsRoute`), bound to the authenticated account's normal CDN group (field 2). Does not fall back to safe field 6 or legacy group endpoints.
 fn wechat_protocol::moments::decode_timeline | fn(raw: &[u8], prior: &wechat_protocol::moments::TimelineCursor, own: &str) -> anyhow::Result<wechat_protocol::moments::MomentsPage> | Decode one successful timeline page. Empty objects do not by themselves prove EOF.
 fn wechat_protocol::moments::decode_user_page | fn(raw: &[u8], prior: &wechat_protocol::moments::UserPageCursor, own: &str) -> anyhow::Result<wechat_protocol::moments::MomentsUserPage> | Decode one `mmsnsuserpage` response.
 fn wechat_protocol::moments::delete_own_post_request | fn(state: &wechat_protocol::client::AccountState, selected: &wechat_protocol::moments::MomentPost) -> anyhow::Result<alloc::vec::Vec<u8>> | Build deletion of one explicitly selected own post, not an unlike or a comment deletion. The caller must obtain the selected object through an authenticated fresh read and recheck user confirmation/account scope before submission. Raw identity and displayed identity must agree; cached display names or mutable UI flags do not establish ownership. This function does no I/O.
@@ -2202,6 +2222,7 @@ impl core::clone::Clone for wechat_protocol::moments::SnsCdnFileMode | impl | -
 impl core::clone::Clone for wechat_protocol::moments::SnsCdnHeader | impl | -
 impl core::clone::Clone for wechat_protocol::moments::SnsCdnKvEntry | impl<'a> | -
 impl core::clone::Clone for wechat_protocol::moments::SnsCdnRsaPublicKey | impl | -
+impl core::clone::Clone for wechat_protocol::moments::SnsNormalCdnRoute | impl | -
 impl core::clone::Clone for wechat_protocol::moments::SnsUploadError | impl | -
 impl core::clone::Clone for wechat_protocol::moments::SnsUploadReceipt | impl | -
 impl core::clone::Clone for wechat_protocol::moments::SnsUploadRequest | impl | -
@@ -2328,6 +2349,7 @@ impl core::cmp::Eq for wechat_protocol::moments::MomentsSyncWireMode | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::SnsCdnFileMode | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::SnsCdnHeader | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::SnsCdnKvEntry | impl<'a> | -
+impl core::cmp::Eq for wechat_protocol::moments::SnsNormalCdnRoute | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::SnsUploadError | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::SnsUploadReceipt | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::UserPageCursor | impl | -
@@ -2429,6 +2451,7 @@ impl core::cmp::PartialEq for wechat_protocol::moments::MomentsSyncWireMode | im
 impl core::cmp::PartialEq for wechat_protocol::moments::SnsCdnFileMode | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::SnsCdnHeader | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::SnsCdnKvEntry | impl<'a> | -
+impl core::cmp::PartialEq for wechat_protocol::moments::SnsNormalCdnRoute | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::SnsUploadError | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::SnsUploadReceipt | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::UserPageCursor | impl | -
@@ -2601,6 +2624,7 @@ impl core::fmt::Debug for wechat_protocol::moments::MomentPostVisibility | impl 
 impl core::fmt::Debug for wechat_protocol::moments::MomentsSyncWireMode | impl | -
 impl core::fmt::Debug for wechat_protocol::moments::SnsCdnFileMode | impl | -
 impl core::fmt::Debug for wechat_protocol::moments::SnsCdnRsaPublicKey | impl | -
+impl core::fmt::Debug for wechat_protocol::moments::SnsNormalCdnRoute | impl | -
 impl core::fmt::Debug for wechat_protocol::moments::SnsUploadError | impl | -
 impl core::fmt::Debug for wechat_protocol::moments::SnsUploadReceipt | impl | -
 impl core::fmt::Debug for wechat_protocol::moments::UserPageCursor | impl | -
@@ -2692,6 +2716,7 @@ impl core::marker::Copy for wechat_protocol::moments::MomentsSyncWireMode | impl
 impl core::marker::Copy for wechat_protocol::moments::SnsCdnFileMode | impl | -
 impl core::marker::Copy for wechat_protocol::moments::SnsCdnHeader | impl | -
 impl core::marker::Copy for wechat_protocol::moments::SnsCdnKvEntry | impl<'a> | -
+impl core::marker::Copy for wechat_protocol::moments::SnsNormalCdnRoute | impl | -
 impl core::marker::Copy for wechat_protocol::moments::SnsUploadError | impl | -
 impl core::marker::Copy for wechat_protocol::openim::OpenImServiceError | impl | -
 impl core::marker::Copy for wechat_protocol::push::Notification | impl | -
@@ -2783,6 +2808,7 @@ impl core::marker::StructuralPartialEq for wechat_protocol::moments::MomentsSync
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsCdnFileMode | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsCdnHeader | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsCdnKvEntry | impl<'a> | -
+impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsNormalCdnRoute | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsUploadError | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsUploadReceipt | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::UserPageCursor | impl | -
@@ -3269,6 +3295,7 @@ struct wechat_protocol::moments::SnsCdnKvEntry | struct<'a> { public fields } | 
 struct wechat_protocol::moments::SnsCdnRsaPublicKey | struct { public fields } | Caller-supplied RSA public key parameters used to wrap the per-upload 16-byte key.
 struct wechat_protocol::moments::SnsCdnUploadKey | struct { private fields } | Per-intent 16-byte binary upload key and its PKCS#1 v1.5 RSA wrapping. Zeroizes key bytes on drop and omits `Debug`/`Clone`.
 struct wechat_protocol::moments::SnsCdnUploadResponse | struct<'a> { private fields } | Decoded SNS CDN upload response KV view.
+struct wechat_protocol::moments::SnsNormalCdnRoute | struct { public fields } | Normal-domain CDN routing selector for Moments media transfers (`GetCDNDnsResponse` field 5).
 struct wechat_protocol::moments::SnsUploadReceipt | struct { public fields } | Verified upload receipt returned by [`upload_sns_media_async`].
 struct wechat_protocol::moments::SnsUploadRequest | struct { public fields } | Complete host-prepared SNS CDN upload request for one image or video asset.
 struct wechat_protocol::moments::TimelineCursor | struct { public fields } | Account-owned continuation data. Do not log or reuse across accounts.

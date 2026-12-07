@@ -258,7 +258,7 @@ impl NativeClient {
     /// group. Does not fall back to safe field 6 or legacy endpoints.
     pub async fn moments_sns_cdn_config_guarded<F>(
         &self,
-        route: crate::media::SnsNormalCdnRoute,
+        route: moments::SnsNormalCdnRoute,
         before_submit: F,
     ) -> Result<crate::media::CdnConfig>
     where
@@ -275,7 +275,7 @@ impl NativeClient {
                     ),
                 ))
             },
-            move |state, reply| crate::media::decode_sns_normal_cdn_config(&reply, state, route),
+            move |state, reply| moments::decode_sns_normal_cdn_config(&reply, state, route),
             before_submit,
         )
         .await
@@ -286,7 +286,7 @@ impl NativeClient {
     /// Calls `before_config` before CGI 379 and `before_chunk` before each CDN chunk.
     pub async fn moments_upload_media_guarded<F, G>(
         &self,
-        route: crate::media::SnsNormalCdnRoute,
+        route: moments::SnsNormalCdnRoute,
         request: moments::SnsUploadRequest,
         before_config: F,
         before_chunk: G,
@@ -295,7 +295,7 @@ impl NativeClient {
         F: FnOnce() -> Result<()> + crate::transport::MaybeSend + 'static,
         G: FnMut(u64, u64) -> Result<()>,
     {
-        let transport = self.require_transport()?.clone();
+        let transport = self.transport.clone();
         let config = self
             .moments_sns_cdn_config_guarded(route, before_config)
             .await?;

@@ -202,9 +202,9 @@ fn concurrent_renewal_and_identity_replacement_are_rejected() {
     );
 }
 
-struct RecordingPersistence {
-    fail: AtomicBool,
-    cookies: Mutex<Vec<(Vec<u8>, Vec<u8>)>>,
+pub(super) struct RecordingPersistence {
+    pub(super) fail: AtomicBool,
+    pub(super) cookies: Mutex<Vec<(Vec<u8>, Vec<u8>)>>,
 }
 
 impl AccountPersistence for RecordingPersistence {
@@ -496,7 +496,7 @@ fn heartbeat_sync_and_envelope_rejections_carry_a_typed_session_error() {
     }
 }
 
-fn synthetic_business_reply(
+pub(super) fn synthetic_business_reply(
     state: &AccountState,
     cgi: u64,
     cookie: &[u8],
@@ -518,7 +518,7 @@ fn synthetic_business_reply(
     reply
 }
 
-struct UnusedStreamTransport;
+pub(super) struct UnusedStreamTransport;
 impl crate::transport::StreamTransport for UnusedStreamTransport {
     fn connect<'a>(
         &'a self,
@@ -535,7 +535,7 @@ impl crate::transport::StreamTransport for UnusedStreamTransport {
     }
 }
 
-struct MockClock(AtomicU64);
+pub(super) struct MockClock(pub(super) AtomicU64);
 impl crate::transport::Clock for MockClock {
     fn monotonic_ms(&self) -> u64 {
         self.0.load(Ordering::Acquire)
@@ -545,11 +545,11 @@ impl crate::transport::Clock for MockClock {
     }
 }
 
-struct ScriptedShortHttp {
-    session: crate::mmtls::ShortSession,
-    responses: Mutex<std::collections::VecDeque<Result<Vec<u8>>>>,
-    seen_paths: Mutex<Vec<String>>,
-    seen_packets: Mutex<Vec<Vec<u8>>>,
+pub(super) struct ScriptedShortHttp {
+    pub(super) session: crate::mmtls::ShortSession,
+    pub(super) responses: Mutex<std::collections::VecDeque<Result<Vec<u8>>>>,
+    pub(super) seen_paths: Mutex<Vec<String>>,
+    pub(super) seen_packets: Mutex<Vec<Vec<u8>>>,
 }
 
 impl crate::transport::HttpTransport for ScriptedShortHttp {
@@ -1200,7 +1200,7 @@ impl crate::transport::HttpTransport for GatedHttp {
 }
 
 /// A scripted transport client whose persistence can be made to fail.
-fn scoped_fixture(
+pub(super) fn scoped_fixture(
     replies: Vec<Result<Vec<u8>>>,
     fail_storage: bool,
 ) -> (
