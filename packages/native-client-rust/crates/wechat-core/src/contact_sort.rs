@@ -101,14 +101,7 @@ pub(crate) fn derived_pinyin(text: &str) -> (String, String) {
 /// space-stripped, lowercase sort string whose leading byte determines bucket.
 fn normalize_primary(stored_pinyin: Option<&str>, fallback_text: &str) -> (u8, String) {
     let source = non_empty(stored_pinyin).unwrap_or_else(|| fallback_text.trim());
-    let mut primary = String::with_capacity(source.len());
-    for ch in source.chars() {
-        if let Some(py) = ch.to_pinyin() {
-            primary.push_str(py.plain());
-        } else if !ch.is_whitespace() {
-            push_folded(ch, &mut primary);
-        }
-    }
+    let (primary, _) = derived_pinyin(source);
     let bucket = if primary
         .bytes()
         .next()

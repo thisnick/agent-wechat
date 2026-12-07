@@ -16,11 +16,12 @@
 //!
 //! Nothing is written: no index, no profile change, no sidecar copy.
 use crate::contact_sort::{derived_pinyin, non_empty, raw_text};
+use crate::runtime::contact_labels::{saved_label_ids, saved_label_names};
 use anyhow::{bail, Result};
+use pinyin::ToPinyin;
 use serde_json::Value;
 use std::collections::HashMap;
 use wechat_profile::{ListQuery, ProfileReader};
-use wechat_protocol::contact_labels::parse_label_ids;
 
 /// Fields consulted by the saved-catalog text search.
 const CATALOG_SEARCH_FIELDS: [&str; 7] = [
@@ -85,13 +86,9 @@ pub(crate) fn search_keys(
 }
 
 fn contact_search_keys(reader: &ProfileReader) -> Result<SearchKeys> {
-    // A label table this build can't read leaves label names unsearchable;
-    // it never fails the search, as with the labels on returned contacts.
-    let label_names: HashMap<u32, String> = reader
-        .contact_labels()
-        .unwrap_or_default()
+    let label_names: HashMap<u32, String> = saved_label_names(reader)
         .into_iter()
-        .map(|label| (label.id, label.name.to_lowercase()))
+        .map(|(id, name)| (id, name.to_lowercase()))
         .collect();
     let mut keys = SearchKeys::new();
     let mut cursor = None;
@@ -114,11 +111,7 @@ fn contact_search_keys(reader: &ProfileReader) -> Result<SearchKeys> {
                 raw_text(fields, "remark_pin_yin_initial"),
             ));
             own.extend(non_empty(raw_text(fields, "description")).map(str::to_lowercase));
-            let ids = wechat_profile::contact_label_list(contact)
-                .ok()
-                .flatten()
-                .and_then(|list| parse_label_ids(&list).ok())
-                .unwrap_or_default();
+            let ids = saved_label_ids(contact);
             own.extend(ids.iter().filter_map(|id| label_names.get(id)).cloned());
             if !own.is_empty() {
                 keys.insert(contact.username.clone(), own);
@@ -157,13 +150,20 @@ fn group_search_keys(reader: &ProfileReader) -> Result<SearchKeys> {
 
 /// The pinyin keys of one name: the stored full pinyin and initials, each
 /// lowercased without spaces, or derived from the name when its column is
-/// empty. A missing name has none.
+/// empty and the name has Hanzi. A name without Hanzi derives nothing: its
+/// own text already matches, and joined words would match across spaces.
+/// Derivation takes each character's most common reading only.
 fn name_keys(name: Option<&str>, full: Option<&str>, initials: Option<&str>) -> Vec<String> {
     let Some(name) = non_empty(name) else {
         return Vec::new();
     };
+    let derive = name.chars().any(|ch| ch.to_pinyin().is_some());
     let (full, initials) = match (non_empty(full), non_empty(initials)) {
         (Some(full), Some(initials)) => (pinyin_key(full), pinyin_key(initials)),
+        (full, initials) if !derive => (
+            full.map(pinyin_key).unwrap_or_default(),
+            initials.map(pinyin_key).unwrap_or_default(),
+        ),
         (full, initials) => {
             let (derived_full, derived_initials) = derived_pinyin(name);
             (

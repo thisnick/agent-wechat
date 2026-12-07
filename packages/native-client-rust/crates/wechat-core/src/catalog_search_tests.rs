@@ -106,6 +106,12 @@ fn name_keys_prefer_stored_pinyin_and_ignore_case_and_spaces() {
         vec!["haogangli", "hgli"]
     );
     assert!(name_keys(None, Some("haogang"), Some("HG")).is_empty());
+    // A name without Hanzi derives nothing, so "ma" can't match "Team Alpha".
+    assert!(name_keys(Some("Team Alpha"), None, None).is_empty());
+    assert_eq!(
+        name_keys(Some("Alpha Team"), Some("AlphaTeam"), None),
+        vec!["alphateam"]
+    );
 }
 
 /// A profile with contacts and groups the search tests read.
