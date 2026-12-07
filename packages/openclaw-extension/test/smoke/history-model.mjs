@@ -15,7 +15,7 @@ import { basename, dirname, join, resolve } from "node:path";
 const root = resolve(dirname(new URL(import.meta.url).pathname), "../../../..");
 const { build } = createRequire(join(root, "packages/openclaw-extension/package.json"))("esbuild");
 const sdk = await realpath(join(root, "packages/openclaw-extension/node_modules/openclaw"));
-assert.equal(JSON.parse(await readFile(join(sdk, "package.json"), "utf8")).version, "2026.11.12");
+assert.equal(JSON.parse(await readFile(join(sdk, "package.json"), "utf8")).version, "2026.12.4");
 const temporary = await mkdtemp(join(tmpdir(), "native-history-model-"));
 const requests = [],
   queries = [],
@@ -488,6 +488,8 @@ try {
     update: { checkOnStart: false },
     session: { dmScope: "per-channel-peer" },
     // The longer tool/quote transcript must fit without unrelated auto-compaction.
+    // OpenClaw 2026.12.1 and later compact at the request boundary once the estimated prompt nears
+    // the window's prompt budget, so the synthetic window leaves room for the full transcript.
     models: {
       mode: "merge",
       catalogRefresh: { enabled: false },
@@ -502,7 +504,7 @@ try {
               name: "Fixture",
               reasoning: false,
               input: ["text", "image"],
-              contextWindow: 65536,
+              contextWindow: 131072,
               maxTokens: 256,
               cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
             },
@@ -675,7 +677,7 @@ try {
   assert.ok(contextReads >= 1);
   console.log(
     JSON.stringify({
-      gatewayVersion: "2026.11.12",
+      gatewayVersion: "2026.12.4",
       groupContextSurvivedRestart: true,
       groupOriginalAttachmentPaths: 6,
       groupVisionImages: 1,
