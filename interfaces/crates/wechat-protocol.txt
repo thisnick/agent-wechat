@@ -224,10 +224,14 @@ field wechat_protocol::GroupMutation::MyName::display_name | alloc::string::Stri
 field wechat_protocol::GroupMutation::MyName::group_id | alloc::string::String | MISSING DOC
 field wechat_protocol::GroupMutation::Pin::pinned | bool | MISSING DOC
 field wechat_protocol::GroupMutation::Pin::thread_id | alloc::string::String | MISSING DOC
+field wechat_protocol::GroupMutation::Remark::group_id | alloc::string::String | The joined group, ending in `@chatroom`.
+field wechat_protocol::GroupMutation::Remark::remark | alloc::string::String | New remark, up to 256 bytes with no outer whitespace.
 field wechat_protocol::GroupMutation::RemoveMembers::group_id | alloc::string::String | MISSING DOC
 field wechat_protocol::GroupMutation::RemoveMembers::members | alloc::vec::Vec<alloc::string::String> | MISSING DOC
 field wechat_protocol::GroupMutation::Rename::group_id | alloc::string::String | MISSING DOC
 field wechat_protocol::GroupMutation::Rename::name | alloc::string::String | MISSING DOC
+field wechat_protocol::GroupMutation::SaveToContacts::group_id | alloc::string::String | The joined group, ending in `@chatroom`.
+field wechat_protocol::GroupMutation::SaveToContacts::saved | bool | True to save the group to Contacts, false to remove it.
 field wechat_protocol::GroupMutationReply::accepted | bool | MISSING DOC
 field wechat_protocol::GroupMutationReply::command_results | alloc::vec::Vec<i32> | MISSING DOC
 field wechat_protocol::GroupMutationReply::declared_count | core::option::Option<u32> | MISSING DOC
@@ -1525,6 +1529,7 @@ fn wechat_protocol::forward::decode_app_msg_send | fn(input: &[u8], client_id: &
 fn wechat_protocol::forward::forward_app_msg_xml | fn(sender: &str, raw_xml: &str) -> anyhow::Result<(u32, alloc::string::String)> | Extract the `<appmsg ...>...</appmsg>` subtree from a stored type-`49` message XML, enforce `<disableforward>` restrictions, and append a sibling `<fromusername>` naming `sender` (without an outer `<msg>` wrapper) for CGI `222` submission.
 fn wechat_protocol::forward::location_send_request | fn(destination: &str, content_xml: &str, created_at: u32, client_id: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a CGI `522` (`/cgi-bin/micromsg-bin/newsendmsg`) request for a type-`48` static location pin.
 fn wechat_protocol::forward::validate_location_xml | fn(raw_xml: &str) -> anyhow::Result<alloc::string::String> | Validate a static location XML document (`<msg><location x="..." y="..." .../></msg>`) and return the trimmed canonical XML string.
+fn wechat_protocol::group_contact_request | fn(record: &wechat_protocol::wire::ContactRecord, action: &wechat_protocol::client::group_mutation::GroupMutation) -> anyhow::Result<wechat_protocol::client::group_mutation::GroupRpc> | Build the Linux full-contact write (oplog opcode 2, `ModContact`) for a group remark or save-to-contacts change. `record` must be WeChat's current copy of the group from an exact lookup.
 fn wechat_protocol::group_detail_request | fn(state: &wechat_protocol::client::AccountState, group: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::group_inventory_request | fn(state: &wechat_protocol::client::AccountState, cursor: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::group_mutation_requests | fn(state: &wechat_protocol::client::AccountState, action: &wechat_protocol::client::group_mutation::GroupMutation, minimized: bool) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::client::group_mutation::GroupRpc>> | Steps are separate requests. An uncertain step must stop the entire flow. A known cleanup rejection can be retained while a later quit is attempted.
@@ -2915,8 +2920,10 @@ variant wechat_protocol::GroupMutation::Leave | { public fields } | MISSING DOC
 variant wechat_protocol::GroupMutation::Mute | { public fields } | MISSING DOC
 variant wechat_protocol::GroupMutation::MyName | { public fields } | MISSING DOC
 variant wechat_protocol::GroupMutation::Pin | { public fields } | MISSING DOC
+variant wechat_protocol::GroupMutation::Remark | { public fields } | Set this account's private name for a joined group. Only this account sees it. Clearing a remark is not supported: Linux sending one was never observed.
 variant wechat_protocol::GroupMutation::RemoveMembers | { public fields } | MISSING DOC
 variant wechat_protocol::GroupMutation::Rename | { public fields } | MISSING DOC
+variant wechat_protocol::GroupMutation::SaveToContacts | { public fields } | Show or hide a joined group under Contacts → Groups. Membership is unchanged either way.
 variant wechat_protocol::LoginStatus::Approved | - | MISSING DOC
 variant wechat_protocol::LoginStatus::Cancelled | - | MISSING DOC
 variant wechat_protocol::LoginStatus::Completed | - | MISSING DOC
