@@ -639,6 +639,9 @@ pub(super) fn chat_history_item_media(
         ),
         _ => return Ok(vec![]),
     };
+    if media.data_url.is_none() && media.thumb_url.is_none() {
+        return chat_history_item_tp_media(kind, variant, quality, filename, media);
+    }
     // Each copy is planned on its own: a bad key on one copy leaves the other listed. Only when
     // no copy can be planned is the first problem returned.
     let mut out = vec![];
@@ -692,6 +695,87 @@ pub(super) fn chat_history_item_media(
                     },
                     retry: (quality != MediaQuality::Thumbnail).then_some(MediaQuality::Thumbnail),
                 },
+                (kind == MediaKind::Video).then(|| "video-thumbnail.jpg".to_owned()),
+            )),
+            Err(error) => {
+                problem.get_or_insert(error);
+            }
+        }
+    }
+    match problem {
+        Some(error) if out.is_empty() => Err(error),
+        _ => Ok(out),
+    }
+}
+
+/// An item from a WeCom (Enterprise WeChat) sender, with `tp*` HTTPS addresses instead of CDN
+/// references. The official record viewer falls back to the same addresses and sends `tpauthkey`
+/// in the `authkey` header. Each copy is planned on its own, as for CDN copies.
+fn chat_history_item_tp_media(
+    kind: MediaKind,
+    variant: MediaVariant,
+    quality: MediaQuality,
+    filename: Option<String>,
+    media: &crate::chat_history::ItemMedia,
+) -> Result<Vec<DiscoveredMedia>> {
+    if media.tp_data_url.is_none() && media.tp_thumb_url.is_none() {
+        return Ok(vec![]);
+    }
+    // A WeCom address can't be downloaded without the key its `authkey` header carries.
+    let auth_key = media
+        .tp_auth_key
+        .as_deref()
+        .context(codes::MEDIA_METADATA_INVALID)?;
+    // A WeCom image item's `tpdataurl` is the image's standard copy (`tpurl`) or its original
+    // (`tphdurl`), and the item doesn't say which: list it as the standard copy, so the checks
+    // that only an original passes don't apply to it.
+    let (variant, quality) = match kind {
+        MediaKind::Image => (MediaVariant::Standard, MediaQuality::Standard),
+        _ => (variant, quality),
+    };
+    wechat_protocol::media::validate_tp_auth_key(auth_key)?;
+    let plan = |url: &str, aes: Option<&str>, quality, expected_bytes, strict_size| {
+        wechat_protocol::media::validate_tp_media_url(url)?;
+        anyhow::Ok(DownloadPlan::TpHttp {
+            descriptor: TpMediaDescriptor {
+                url: url.into(),
+                auth_key: auth_key.into(),
+                aes_key: item_key(aes)?,
+                quality,
+                expected_bytes,
+                expected_md5: None,
+                strict_size,
+                expires_at: None,
+            },
+        })
+    };
+    let mut out = vec![];
+    let mut problem = None;
+    if let Some(url) = media.tp_data_url.as_deref() {
+        let expected = media.data_size.filter(|size| *size > 0);
+        match plan(
+            url,
+            media.tp_data_key.as_deref(),
+            quality,
+            expected,
+            kind == MediaKind::File,
+        ) {
+            Ok(plan) => out.push((kind, variant, plan, filename)),
+            Err(error) => problem = Some(error),
+        }
+    }
+    if let (Some(url), MediaKind::Image | MediaKind::Video) = (media.tp_thumb_url.as_deref(), kind)
+    {
+        let aes = media
+            .tp_thumb_key
+            .as_deref()
+            .or(media.tp_data_key.as_deref());
+        let expected = media.thumb_size.filter(|size| *size > 0);
+        match plan(url, aes, MediaQuality::Thumbnail, expected, false) {
+            Ok(plan) => out.push((
+                kind,
+                MediaVariant::Thumbnail,
+                plan,
                 (kind == MediaKind::Video).then(|| "video-thumbnail.jpg".to_owned()),
             )),
             Err(error) => {
