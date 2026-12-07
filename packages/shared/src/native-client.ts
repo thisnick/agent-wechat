@@ -10,6 +10,8 @@ import type {
   NativeContactRequestSend,
   NativeContactRequestAccept,
   NativeContactUpdate,
+  NativeTransferPage,
+  TransferDirection,
   TextMentions,
 } from "./native.generated.js";
 export type NativeTextSendOptions = { quote?: QuoteSendReference; mentions?: TextMentions };
@@ -323,6 +325,11 @@ export class NativeWeChatClient {
     )
       throw new Error("Native recall operation identity is invalid");
     return operation;
+  }
+  /** Transfers still waiting for their receiver, newest first, read from the saved profile. */
+  pendingTransfers(accountId: string, direction?: TransferDirection, signal?: AbortSignal): Promise<NativeTransferPage> {
+    const query = direction ? `?${new URLSearchParams({ direction })}` : "";
+    return this.request(`v1/accounts/${id(accountId)}/transfers${query}`, { signal });
   }
   /**
    * Accept or send back the transfer in a received message. It is sent once and never again:

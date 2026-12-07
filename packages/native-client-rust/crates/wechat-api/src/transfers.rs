@@ -1,10 +1,11 @@
-//! Accepting and refusing a received transfer: actions on the message that
-//! carries it.
+//! Transfers: the pending list, and accepting or refusing a received transfer
+//! through the message that carries it.
 use super::*;
 use wechat_core::TransferAction;
 
 pub(super) fn routes() -> Router<App> {
     Router::new()
+        .api_route("/v1/accounts/{a}/transfers", get(pending))
         .api_route(
             "/v1/accounts/{a}/messages/{id}/transfer/accept",
             post(accept),
@@ -53,4 +54,19 @@ async fn act(
             serde_json::to_value(operation).map_err(anyhow::Error::from)?,
         )?,
     ))
+}
+async fn pending(
+    State(app): State<App>,
+    Extension(c): Extension<Claims>,
+    Path(a): Path<String>,
+    Query(q): Query<contracts::NativeTransferQuery>,
+) -> ApiResult<Json<Value>> {
+    c.require(Some(&a), "read")?;
+    let value = app
+        .core
+        .read(&a.clone(), move |core| {
+            core.pending_transfers(&a, q.direction)
+        })
+        .await?;
+    checked::<contracts::NativeTransferPage>(value)
 }

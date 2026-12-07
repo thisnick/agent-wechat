@@ -125,6 +125,8 @@ payloads! {
     "NativeThreadPinRequest" => crate::contracts::NativeThreadPinRequest,
     "NativeRecallRequest" => crate::contracts::NativeRecallRequest,
     "NativeTransferActionRequest" => crate::contracts::NativeTransferActionRequest,
+    "NativeTransferQuery" => crate::contracts::NativeTransferQuery,
+    "NativeTransferPage" => crate::contracts::NativeTransferPage,
     "NativeForgetRequest" => crate::contracts::NativeForgetRequest,
     "NativeTextSendRequest" => crate::contracts::NativeTextSendRequest,
     "NativeSendIntent" => crate::contracts::NativeSendIntent,

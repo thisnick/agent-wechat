@@ -82,6 +82,8 @@ pub use sticker_types::*;
 mod recall_evidence;
 mod recalls;
 mod thread_summaries;
+mod transfer_list;
+pub use transfer_list::TransferDirection;
 mod upload_notices;
 pub use media_types::*;
 mod runtime;

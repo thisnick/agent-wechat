@@ -191,6 +191,11 @@ enum Command {
         #[arg(long, default_value_t = 30, conflicts_with = "detach")]
         wait: u64,
     },
+    /// List transfers still waiting for their receiver.
+    Transfers {
+        #[command(subcommand)]
+        command: transfer_commands::TransfersCommand,
+    },
     /// Find chats and change their read state and settings.
     Chats {
         #[command(subcommand)]

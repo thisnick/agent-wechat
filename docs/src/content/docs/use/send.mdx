@@ -208,7 +208,7 @@ Text, photos, videos, files, stickers, locations, links, quoted replies, forward
 
 ## Accept or send back a transfer
 
-Accept a WeChat Pay transfer someone sent you, or send it back to them. This moves real money. You need the transfer message's full `id` and `serverId` from `wx messages list CHAT_ID --json`.
+Accept a WeChat Pay transfer someone sent you, or send it back to them. This moves real money. You need the transfer message's full `id` and `serverId`. `wx transfers list --direction received` (`GET /transfers?direction=received`) lists the transfers waiting for you with their messages; `--direction sent` lists the ones you sent that haven't been accepted yet. You can also find the message with `wx messages list CHAT_ID --json`.
 
 <Tabs syncKey="client">
 <TabItem label="CLI">
