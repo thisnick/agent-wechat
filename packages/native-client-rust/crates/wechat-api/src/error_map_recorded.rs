@@ -216,6 +216,18 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     (codes::EMPTY_CDN_VOICE, 500, "operation_failed"),
     (codes::EMPTY_VOICE_PAYLOAD, 500, "operation_failed"),
     (codes::EVENT_CURSOR_EXPIRED, 410, "event_cursor_expired"),
+    (codes::FAVORITE_DETAILS_FAILED, 500, "operation_failed"),
+    (codes::FAVORITE_NOT_FOUND, 404, "favorite_not_found"),
+    (
+        codes::FAVORITES_SECURITY_CHECK_REQUIRED,
+        500,
+        "operation_failed",
+    ),
+    (
+        codes::FAVORITES_SYNC_CURSOR_DID_NOT_PROGRESS,
+        500,
+        "operation_failed",
+    ),
     (
         codes::FILE_RESERVATION_NEEDS_REVIEW,
         500,
@@ -361,6 +373,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         400,
         "invalid_request",
     ),
+    (codes::INVALID_FAVORITE_TYPE, 400, "invalid_favorite_type"),
     (codes::INVALID_FORWARD_OPERATION, 400, "invalid_request"),
     (
         codes::INVALID_FORWARD_REQUEST,

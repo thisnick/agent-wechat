@@ -1,5 +1,7 @@
 use super::*;
 use wechat_error::codes;
+use wechat_protocol::favorites::FavoriteSyncSelector;
+use wechat_protocol::push::FAVORITES_NOTIFY_COMMAND;
 use wechat_protocol::wire::{Heartbeat, SyncBatch};
 
 fn heartbeat_interval(heartbeat: &Heartbeat) -> Duration {
@@ -149,6 +151,13 @@ impl Core {
             .await?;
         self.drain_contact_sync(account, &fence).await?;
         ready.store(true, Ordering::Release);
+        self.start_favorites_sync(
+            account,
+            favorites::FavoritesRun {
+                scene: wechat_protocol::favorites::FavoriteSyncScene::Login,
+                tags: true,
+            },
+        );
         // Exit any longer polling sleep so push-connected housekeeping and
         // backed-off background work resume on the shorter push cadence.
         self.wake_account(account);
@@ -221,6 +230,17 @@ impl Core {
                 self.store.append_event(account,"account.push",&json!({"state":"notified","command":notification.command,"selector":notification.selector}))?;
                 if notification.command == 356 {
                     self.drain_contact_sync(account, &fence).await?;
+                } else if notification.command == FAVORITES_NOTIFY_COMMAND {
+                    let tags = notification
+                        .favorite_streams()
+                        .contains(&FavoriteSyncSelector::Tags);
+                    self.start_favorites_sync(
+                        account,
+                        favorites::FavoritesRun {
+                            scene: wechat_protocol::favorites::FavoriteSyncScene::Notified,
+                            tags,
+                        },
+                    );
                 } else {
                     connection = self
                         .drain_push_sync(account, connection, &fence, 1, "native_push")
