@@ -3419,6 +3419,7 @@ dependencies = [
  "openssl",
  "pbkdf2",
  "quick-xml",
+ "roxmltree",
  "rusqlite",
  "serde",
  "serde_json",

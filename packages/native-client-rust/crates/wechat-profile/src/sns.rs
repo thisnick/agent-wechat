@@ -1,0 +1,144 @@
+//! Moments in the official `sns/sns.db` and the profile's Moments media cache,
+//! as the official Linux 4.1.13.26 client stores them.
+//!
+//! - `SnsTimeLine` holds one row per post: the post ID as a signed 64-bit
+//!   integer, the author, the post as `<SnsDataItem>` XML (a rebuilt
+//!   `<TimelineObject>` and a `<LocalExtraInfo>`, see [`stage_moment`]) and a
+//!   two-byte `pack_info_buf`.
+//! - `SnsMainTimeLineBreakFlag` lists the feed's posts and
+//!   `SnsUserTimeLineBreakFlagV2` each album's, with the ID split into its
+//!   unsigned high and low 32 bits so SQLite can order IDs above 2^63, and a
+//!   break flag: 1 when older posts below that row have not been read.
+//! - Photos are cached as V2 `.dat` files encrypted with the account's image
+//!   key, videos as plain MP4 files (see [`moment_media_path`]).
+use crate::{ProfileError, Result};
+
+#[path = "sns_db.rs"]
+mod db;
+#[path = "sns_media.rs"]
+mod media;
+#[path = "sns_model.rs"]
+mod model;
+#[path = "sns_post.rs"]
+mod post;
+#[path = "sns_reader.rs"]
+mod reader;
+#[path = "sns_xml.rs"]
+mod sns_xml;
+#[cfg(test)]
+#[path = "sns_tests.rs"]
+mod tests;
+#[path = "sns_timeline_xml.rs"]
+mod timeline_xml;
+
+pub use db::*;
+pub use media::*;
+pub use model::*;
+pub use post::*;
+pub use reader::*;
+
+use sns_xml::{Src, Xml};
+use timeline_xml::{write_timeline, TimelineOverlay};
+
+/// Largest `SnsTimeLine.content` read or written.
+pub const MAX_CONTENT_BYTES: usize = 1024 * 1024;
+
+/// One `SnsTimeLine` row prepared from a server post object.
+#[derive(Clone, PartialEq, Eq)]
+pub struct StagedMoment {
+    /// Post ID.
+    pub tid: u64,
+    /// The `user_name` column: the post XML's author.
+    pub user_name: String,
+    /// The `content` column, or `None` for an object the server marked
+    /// unchanged, whose stored row is kept as it is.
+    pub content: Option<String>,
+}
+
+/// The `<TimelineObject>` and, for a stored row, `<LocalExtraInfo>` of a
+/// document whose root is `<SnsDataItem>` or a bare `<TimelineObject>`.
+fn split_item<'a, 'i>(doc: &'a roxmltree::Document<'i>) -> Result<(Src<'a, 'i>, Src<'a, 'i>)> {
+    let root = doc.root_element();
+    if root.has_tag_name("TimelineObject") {
+        return Ok((Src(Some(root)), Src(None)));
+    }
+    if !root.has_tag_name("SnsDataItem") {
+        return Err(ProfileError::InvalidMetadata);
+    }
+    let root = Src(Some(root));
+    let timeline = root.child("TimelineObject");
+    if !timeline.present() {
+        return Err(ProfileError::InvalidMetadata);
+    }
+    Ok((timeline, root.child("LocalExtraInfo")))
+}
+
+fn write_item(t: Src<'_, '_>, overlay: &TimelineOverlay, extra: &MomentLocalExtra) -> String {
+    let mut x = Xml::default();
+    x.open("SnsDataItem");
+    write_timeline(&mut x, t, overlay);
+    extra.write(&mut x);
+    x.close("SnsDataItem");
+    x.out
+}
+
+/// Prepare the `SnsTimeLine` row the official client writes for a server post
+/// object: the post XML is parsed and written again with the object's ID,
+/// creation time, pinned and top-guide values and (for a video) pre-download
+/// hints, and `<LocalExtraInfo>` is built from the object's likes, comments,
+/// tagged friends, visibility lists and flags. `is_bidirectional_fan` is
+/// whether the author and this account are friends of each other, which the
+/// official client fills in from its contacts.
+///
+/// An object marked unchanged gives a row with no content. Post XML that is
+/// not `<TimelineObject>` or `<SnsDataItem>` is refused.
+pub fn stage_moment(object: &MomentObject, is_bidirectional_fan: bool) -> Result<StagedMoment> {
+    if object.id == 0 {
+        return Err(ProfileError::InvalidMetadata);
+    }
+    if object.no_change != 0 {
+        return Ok(StagedMoment {
+            tid: object.id,
+            user_name: String::new(),
+            content: None,
+        });
+    }
+    if object.object_desc.len() > MAX_CONTENT_BYTES {
+        return Err(ProfileError::ResourceLimit);
+    }
+    let text =
+        std::str::from_utf8(&object.object_desc).map_err(|_| ProfileError::InvalidMetadata)?;
+    let doc = roxmltree::Document::parse(text).map_err(|_| ProfileError::InvalidMetadata)?;
+    let (timeline, _) = split_item(&doc)?;
+    let overlay = TimelineOverlay {
+        id: object.id,
+        create_time: object.create_time,
+        is_top: object.is_top != 0,
+        guide_top: object.guide_top,
+        predownload: object.predownload.clone().unwrap_or_default(),
+    };
+    let extra = MomentLocalExtra::from_object(object, is_bidirectional_fan);
+    let content = write_item(timeline, &overlay, &extra);
+    if content.len() > MAX_CONTENT_BYTES {
+        return Err(ProfileError::ResourceLimit);
+    }
+    Ok(StagedMoment {
+        tid: object.id,
+        user_name: timeline.str("username").to_owned(),
+        content: Some(content),
+    })
+}
+
+/// Write a stored row again from its own values, as the official client does
+/// when it rewrites a row it already holds.
+#[cfg(test)]
+fn restage_stored(content: &str) -> Result<String> {
+    let doc = roxmltree::Document::parse(content).map_err(|_| ProfileError::InvalidMetadata)?;
+    let (timeline, local) = split_item(&doc)?;
+    let overlay = TimelineOverlay::from_stored(timeline);
+    Ok(write_item(
+        timeline,
+        &overlay,
+        &MomentLocalExtra::parse(local),
+    ))
+}
