@@ -255,14 +255,16 @@ fn album_and_detail_requests_set_the_linux_fields() {
         &UserPageRequest {
             username: "wxid_friend".into(),
             max_id: ID,
-            first_page_md5: "ignored on later pages".into(),
+            first_page_md5: "resent in a continuation".into(),
             ..Default::default()
         },
     )
     .unwrap();
     assert_eq!(numbers(&album), [1, 2, 3, 4, 5, 6, 7, 9]);
     let fields = p::decode(&album).unwrap();
-    assert_eq!(p::data(&fields, 2).unwrap(), b"");
+    // The hash is sent as given, with a later MaxId too: the official client's
+    // continuation loop changes only MaxId on the first request.
+    assert_eq!(p::data(&fields, 2).unwrap(), b"resent in a continuation");
     assert_eq!(p::data(&fields, 3).unwrap(), b"wxid_friend");
     assert_eq!(p::scalar(&fields, 4).unwrap(), ID);
     let detail = object_detail_request(&state(), ID).unwrap();
@@ -539,6 +541,43 @@ fn a_post_that_cannot_be_decoded_is_skipped_and_the_rest_are_kept() {
     let album = decode_user_page(&raw).unwrap();
     assert_eq!(album.objects.len(), 2);
     assert_eq!(album.skipped[0].id, Some(5));
+}
+
+#[test]
+fn a_skipped_post_keeps_its_leading_id_when_its_fields_do_not_parse() {
+    // SnsTimeLineResponse {1 BaseResponse {1 Ret 0},
+    // 4 {1 Id 9, 2 Username: a 5-byte length, 2 bytes left},
+    // 4 {2 Username: a 5-byte length, 2 bytes left},
+    // 4 {1 Id 7, 2 "wxid"}}.
+    let raw = [
+        hex("0a020800"),
+        hex("2206080912057778"),
+        hex("220412057778"),
+        hex("22080807120477786964"),
+    ]
+    .concat();
+    let page = decode_timeline(&raw).unwrap();
+    let ids: Vec<_> = page.objects.iter().map(|o| o.id).collect();
+    assert_eq!(ids, [7]);
+    let skipped: Vec<_> = page.skipped.iter().map(|s| (s.index, s.id)).collect();
+    // The first post's ID is read from its leading field 1; the second has
+    // none to read.
+    assert_eq!(skipped, [(0, Some(9)), (1, None)]);
+}
+
+#[test]
+fn a_packed_list_is_limited_while_it_is_read() {
+    // SnsObject {1 Id 5, 43 BlackContactTagIdList packed: 10,001 ones}.
+    let raw = [hex("0805da02914e"), vec![1u8; 10_001]].concat();
+    assert_eq!(
+        SnsObject::decode(&raw).err().unwrap().to_string(),
+        "SnsObject.BlackContactTagIdList (field 43): more than 10000 entries"
+    );
+    let raw = [hex("0805da02904e"), vec![1u8; 10_000]].concat();
+    assert_eq!(
+        SnsObject::decode(&raw).unwrap().black_contact_tags.len(),
+        10_000
+    );
 }
 
 #[test]

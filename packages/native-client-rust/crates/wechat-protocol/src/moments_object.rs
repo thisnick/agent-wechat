@@ -214,6 +214,23 @@ fn varint(raw: &[u8], offset: &mut usize) -> Option<u64> {
     None
 }
 
+/// A post's ID (field 1) from its raw bytes when the post itself could not be
+/// decoded: from its fields when they parse, else from a leading field 1
+/// varint. `None` when neither gives a nonzero ID.
+pub(crate) fn object_id(raw: &[u8]) -> Option<u64> {
+    let id = match Message::decode(raw, "SnsObject") {
+        Ok(m) => m.u64(1),
+        Err(_) => {
+            let mut offset = 0;
+            match varint(raw, &mut offset) {
+                Some(8) => varint(raw, &mut offset)?,
+                _ => return None,
+            }
+        }
+    };
+    (id != 0).then_some(id)
+}
+
 /// The fields of one message, read with the official parsers' rules, and the
 /// message's path for error messages (such as `SnsObject.CommentUserList[2]`).
 pub(crate) struct Message<'a> {
@@ -376,6 +393,15 @@ impl<'a> Message<'a> {
             .transpose()
     }
     /// A repeated `uint32`, packed or not.
+    fn check_list(&self, number: u32, name: &str, len: usize) -> Result<()> {
+        if len > MAX_LIST {
+            bail!(
+                "{}.{name} (field {number}): more than {MAX_LIST} entries",
+                self.path
+            );
+        }
+        Ok(())
+    }
     fn packed_u32(&self, number: u32, name: &str) -> Result<Vec<u32>> {
         let mut out = Vec::new();
         for value in self.occurrences(number) {
@@ -391,16 +417,12 @@ impl<'a> Message<'a> {
                             );
                         };
                         out.push(v as u32);
+                        self.check_list(number, name, out.len())?;
                     }
                 }
                 Wire::Fixed => {}
             }
-            if out.len() > MAX_LIST {
-                bail!(
-                    "{}.{name} (field {number}): more than {MAX_LIST} entries",
-                    self.path
-                );
-            }
+            self.check_list(number, name, out.len())?;
         }
         Ok(out)
     }

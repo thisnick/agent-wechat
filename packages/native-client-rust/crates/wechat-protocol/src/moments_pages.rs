@@ -16,7 +16,9 @@ const REPLY_INVALID: &str = "moments_reply_invalid";
 pub struct SkippedObject {
     /// Its position among the reply's posts.
     pub index: usize,
-    /// Its ID, when that much could be read.
+    /// Its ID (field 1), when that much could be read: from its fields when
+    /// they parse, otherwise from a leading field 1, which the official
+    /// serializer writes first.
     pub id: Option<u64>,
     /// Why, as the decoder's messages: field numbers and limits, never post
     /// content.
@@ -92,7 +94,9 @@ pub struct UserPageRequest {
     /// already read.
     pub max_id: u64,
     /// Field 2: the album's first-page hash from the previous first-page reply,
-    /// or empty. Sent empty with later pages.
+    /// or empty. Sent as given: the official client leaves it empty when it
+    /// asks for a later page, and resends it in a `ContinueId` continuation,
+    /// which reuses the first request with only `MaxId` changed.
     pub first_page_md5: String,
     /// Field 6.
     pub min_filter_id: u64,
@@ -197,10 +201,7 @@ fn objects(m: &Message) -> Result<(Vec<SnsObject>, Vec<SkippedObject>)> {
             Ok(object) => objects.push(object),
             Err(error) => skipped.push(SkippedObject {
                 index,
-                id: Message::decode(raw, "SnsObject")
-                    .ok()
-                    .map(|m| m.u64(1))
-                    .filter(|id| *id != 0),
+                id: super::object::object_id(raw),
                 error: format!("{error:#}"),
             }),
         }
@@ -289,14 +290,9 @@ pub fn user_page_request(state: &AccountState, request: &UserPageRequest) -> Res
         "Moments request input too large"
     );
     let base = crate::wire::base_request(&state.device, state.uin, 0)?;
-    let md5 = if request.max_id == 0 {
-        request.first_page_md5.as_bytes()
-    } else {
-        b""
-    };
     p::message(&[
         p::bytes(1, &base),
-        p::bytes(2, md5),
+        p::bytes(2, request.first_page_md5.as_bytes()),
         p::bytes(3, request.username.as_bytes()),
         p::uint(4, request.max_id),
         p::uint(5, 0),

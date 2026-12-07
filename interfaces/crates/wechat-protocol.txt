@@ -908,7 +908,7 @@ field wechat_protocol::mmtls::Ticket::nonce | alloc::vec::Vec<u8> | MISSING DOC
 field wechat_protocol::mmtls::Ticket::opaque | alloc::vec::Vec<u8> | MISSING DOC
 field wechat_protocol::mmtls::Ticket::reserved | u32 | MISSING DOC
 field wechat_protocol::moments::SkippedObject::error | alloc::string::String | Why, as the decoder's messages: field numbers and limits, never post content.
-field wechat_protocol::moments::SkippedObject::id | core::option::Option<u64> | Its ID, when that much could be read.
+field wechat_protocol::moments::SkippedObject::id | core::option::Option<u64> | Its ID (field 1), when that much could be read: from its fields when they parse, otherwise from a leading field 1, which the official serializer writes first.
 field wechat_protocol::moments::SkippedObject::index | usize | Its position among the reply's posts.
 field wechat_protocol::moments::SnsCommentImageInfo::enc_idx | alloc::string::String | Photo encryption index (field 4).
 field wechat_protocol::moments::SnsCommentImageInfo::file_size | u32 | File size (field 12).
@@ -1012,7 +1012,7 @@ field wechat_protocol::moments::UserPage::ret_tips | alloc::string::String | Fie
 field wechat_protocol::moments::UserPage::skipped | alloc::vec::Vec<wechat_protocol::moments::pages::SkippedObject> | Posts in field 4 that could not be decoded and are left out of `objects`.
 field wechat_protocol::moments::UserPage::status | wechat_protocol::moments::pages::UserPageStatus | How the official client classifies this reply.
 field wechat_protocol::moments::UserPageRequest::filter_type | u32 | Field 9.
-field wechat_protocol::moments::UserPageRequest::first_page_md5 | alloc::string::String | Field 2: the album's first-page hash from the previous first-page reply, or empty. Sent empty with later pages.
+field wechat_protocol::moments::UserPageRequest::first_page_md5 | alloc::string::String | Field 2: the album's first-page hash from the previous first-page reply, or empty. Sent as given: the official client leaves it empty when it asks for a later page, and resends it in a `ContinueId` continuation, which reuses the first request with only `MaxId` changed.
 field wechat_protocol::moments::UserPageRequest::max_id | u64 | Field 4: zero for the first page, otherwise the ID of the oldest post already read.
 field wechat_protocol::moments::UserPageRequest::min_filter_id | u64 | Field 6.
 field wechat_protocol::moments::UserPageRequest::username | alloc::string::String | Field 3: whose album.
