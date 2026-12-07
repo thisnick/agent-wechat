@@ -190,6 +190,8 @@ pub struct CoreShared {
     pub(crate) message_downloads: Mutex<crate::downloads::DownloadRegistry>,
     /// What the upload-notice rule remembers, in memory only as the official client does.
     pub(crate) upload_notices: Mutex<crate::upload_notices::UploadNoticeMemory>,
+    /// Moments page hashes and session, in memory as the official client keeps the hashes.
+    pub(crate) moments: Mutex<crate::moments::MomentsMemory>,
 }
 pub(crate) struct DownloadPermit {
     _account: tokio::sync::OwnedSemaphorePermit,
@@ -453,6 +455,7 @@ impl Core {
                 card_avatars: Mutex::new(Default::default()),
                 message_downloads: Mutex::new(Default::default()),
                 upload_notices: Mutex::new(Default::default()),
+                moments: Mutex::new(Default::default()),
             }),
         });
         for account in core.store.accounts()? {

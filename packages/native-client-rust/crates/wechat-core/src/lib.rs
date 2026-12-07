@@ -45,6 +45,11 @@ pub use message_summary::{
     RedPacketScene, RedPacketStatus, SplitBillInvolvement, TransferStatus,
 };
 mod mention_send;
+mod moments;
+pub use moments::MomentQuery;
+mod moments_types;
+pub use moments_types::*;
+mod moments_view;
 pub use mention_send::{TextMentionPosition, TextMentions};
 pub mod media_types;
 #[cfg(test)]

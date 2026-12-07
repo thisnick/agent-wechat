@@ -47,6 +47,7 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("invalid_forward_request", StatusCode::BAD_REQUEST),
     ("invalid_group_note_request", StatusCode::BAD_REQUEST),
     ("invalid_language", StatusCode::BAD_REQUEST),
+    ("invalid_moments_request", StatusCode::BAD_REQUEST),
     ("invalid_pat_request", StatusCode::BAD_REQUEST),
     ("invalid_recipient_reference", StatusCode::BAD_REQUEST),
     ("invalid_sticker_download", StatusCode::BAD_REQUEST),
@@ -55,6 +56,15 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("invalid_sticker_placement", StatusCode::BAD_REQUEST),
     ("invalid_sticker_source", StatusCode::BAD_REQUEST),
     ("message_not_found", StatusCode::NOT_FOUND),
+    ("moment_media_unavailable", StatusCode::NOT_FOUND),
+    ("moment_not_found", StatusCode::NOT_FOUND),
+    ("moments_media_download_failed", StatusCode::BAD_GATEWAY),
+    ("moments_media_integrity_failed", StatusCode::BAD_GATEWAY),
+    ("moments_media_key_missing", StatusCode::BAD_GATEWAY),
+    ("moments_media_source_invalid", StatusCode::BAD_GATEWAY),
+    ("moments_media_source_not_allowed", StatusCode::BAD_GATEWAY),
+    ("moments_media_too_large", StatusCode::BAD_GATEWAY),
+    ("moments_rejected", StatusCode::BAD_GATEWAY),
     ("no_contact_change", StatusCode::BAD_REQUEST),
     // The public code a lookup of an unknown item already reports through the
     // "no rows" rule below, such as `GET /threads/{id}` for an unknown chat.
