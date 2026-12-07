@@ -466,12 +466,20 @@ export function renderComment({ reports, changesets, baseline, openapi }) {
       "",
     );
   }
+  const pushDiff = (diff) => {
+    lines.push("```diff", ...diff.slice(0, DIFF_LIMIT), "```");
+    if (diff.length > DIFF_LIMIT) lines.push(`${diff.length - DIFF_LIMIT} more lines; see the Files changed tab.`);
+    lines.push("");
+  };
   for (const report of changed) {
     const { result, surface: s, file, head, base } = report;
     if (report.baseline) {
       const undocumented = [...head.values()].filter((row) => isMissing(row.doc)).length;
       const docs = s.kind === "sql" ? "" : undocumented ? `, ${undocumented} without documentation yet` : ", all documented";
       lines.push(`### ${s.title}`, `New listing ${code(file)}: ${head.size} items${docs}. ${overview(s.kind, head)}`.trim(), "");
+      // A file added next to existing listings is reviewed row by row. The first run, when no
+      // listing existed yet, would print every interface, so it keeps to the overview.
+      if (!baseline) pushDiff([...head.values()].map((row) => `+ ${row.line}`));
       continue;
     }
     lines.push(
@@ -484,9 +492,7 @@ export function renderComment({ reports, changesets, baseline, openapi }) {
       if (base?.has(item)) diff.push(`- ${base.get(item).line}`);
       if (head.has(item)) diff.push(`+ ${head.get(item).line}`);
     }
-    lines.push("```diff", ...diff.slice(0, DIFF_LIMIT), "```");
-    if (diff.length > DIFF_LIMIT) lines.push(`${diff.length - DIFF_LIMIT} more lines; see the Files changed tab.`);
-    lines.push("");
+    pushDiff(diff);
   }
   let body = lines.join("\n");
   if (body.length > 60000) {

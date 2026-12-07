@@ -149,6 +149,40 @@ test("the comment lists breaking changes, missing docs and changeset gaps with a
   assert.match(body, /\+ wx chats list --new \| switch \| MISSING HELP/);
 });
 
+test("a listing file added next to existing ones shows its rows", () => {
+  const file = "interfaces/crates/wechat-hub.txt";
+  const rows = ["fn wechat_hub::start | async fn() | Start the backend.", "mod wechat_hub | - | Start the backend in your program."];
+  const head = listing(rows);
+  const body = renderComment({
+    baseline: false,
+    changesets: new Map([["@agent-wechat/cli", "minor"]]),
+    reports: [{ file, surface: surface(file), head, baseline: true, result: compareListing("crate", undefined, head) }],
+  });
+  assert.match(body, /New listing `interfaces\/crates\/wechat-hub.txt`: 2 items, all documented/);
+  assert.match(body, /```diff\n\+ fn wechat_hub::start \| async fn\(\) \| Start the backend\.\n\+ mod wechat_hub/);
+
+  const long = listing(Array.from({ length: 130 }, (_, i) => `fn wechat_hub::f${String(i).padStart(3, "0")} | fn() | Item ${i}.`));
+  const capped = renderComment({
+    baseline: false,
+    changesets: new Map([["@agent-wechat/cli", "minor"]]),
+    reports: [{ file, surface: surface(file), head: long, baseline: true, result: compareListing("crate", undefined, long) }],
+  });
+  assert.match(capped, /\+ fn wechat_hub::f119 /);
+  assert.doesNotMatch(capped, /\+ fn wechat_hub::f120 /);
+  assert.match(capped, /10 more lines; see the Files changed tab/);
+});
+
+test("the first listings ever keep to an overview instead of every row", () => {
+  const head = listing(cli);
+  const file = "interfaces/cli/wx.txt";
+  const body = renderComment({
+    baseline: true,
+    changesets: new Map(),
+    reports: [{ file, surface: surface(file), head, baseline: true, result: compareListing("cli", undefined, head) }],
+  });
+  assert.doesNotMatch(body, /```diff/);
+});
+
 test("a PR without listing changes gets a short note", () => {
   const head = listing(cli);
   const file = "interfaces/cli/wx.txt";

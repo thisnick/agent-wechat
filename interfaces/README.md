@@ -69,7 +69,7 @@ tool wechat_history.limit | integer, min 1, max 50, default 20 | Maximum number 
 | Interface docs | A row added or changed in this PR says `MISSING …`. Gaps from before a listing existed stay allowed until someone fixes them |
 | Interface approval | The PR changes `interfaces/` and the `interfaces-approved` label doesn't cover the current listings |
 
-A bot comment on the PR lists the added, changed and removed rows and flags breaking changes:
+A bot comment on the PR lists the added, changed and removed rows, including every row of a newly added listing file (up to 120 lines per file), and flags breaking changes:
 
 - **CLI:** a removed command, flag or alias; a new required argument on an existing command; a removed short flag or alias; a changed default or position; removed allowed values; a flag that changes between switch and value.
 - **Crates:** a removed item or changed signature; a new field on a struct with public fields; a new variant on an exhaustive enum; a new required trait method.
