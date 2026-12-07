@@ -75,9 +75,19 @@ fn mix(v: &mut [u64; 8]) {
 impl Isaac64Keystream {
     /// Seed the generator with a media key.
     pub fn new(seed: u64) -> Self {
-        let mut result = [0u64; WORDS];
-        result[0] = seed;
-        let mut memory = [0u64; WORDS];
+        // Built in place, so no copy of the seeded words is left behind on
+        // the stack; the struct's Drop clears them.
+        let mut stream = Self {
+            memory: [0; WORDS],
+            result: [0; WORDS],
+            aa: 0,
+            bb: 0,
+            cc: 0,
+            left: 0,
+            word: [0; 8],
+            used: 8,
+        };
+        stream.result[0] = seed;
         let mut state = [MASK_GOLDEN; 8];
         for _ in 0..4 {
             mix(&mut state);
@@ -86,27 +96,18 @@ impl Isaac64Keystream {
             for start in (0..WORDS).step_by(8) {
                 for (j, word) in state.iter_mut().enumerate() {
                     let source = if pass == 0 {
-                        result[start + j]
+                        stream.result[start + j]
                     } else {
-                        memory[start + j]
+                        stream.memory[start + j]
                     };
                     *word = word.wrapping_add(source);
                 }
                 mix(&mut state);
-                memory[start..start + 8].copy_from_slice(&state);
+                stream.memory[start..start + 8].copy_from_slice(&state);
             }
         }
         state.fill(0);
-        Self {
-            memory,
-            result,
-            aa: 0,
-            bb: 0,
-            cc: 0,
-            left: 0,
-            word: [0; 8],
-            used: 8,
-        }
+        stream
     }
 
     /// One ISAAC64 round: 256 new result words.
