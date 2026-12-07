@@ -515,11 +515,12 @@ fn a_continuation_reply_names_the_next_max_id() {
 #[test]
 fn a_post_that_cannot_be_decoded_is_skipped_and_the_rest_are_kept() {
     // SnsTimeLineResponse {1 BaseResponse {1 Ret 0}, 4 the object above,
-    // 4 {1 Id 5, 3 Nickname as a varint (wrong wire type)}, 4 {1 Id 7, 2 "wxid"}}.
+    // 4 {1 Id 5, 12 CommentUserList {5 Content: a 5-byte length, 1 byte left}},
+    // 4 {1 Id 7, 2 "wxid"}}.
     let raw = [
         hex("0a020800"),
         album_object(),
-        hex("220408051801"),
+        hex("2207080562032a0541"),
         hex("22080807120477786964"),
     ]
     .concat();
@@ -528,7 +529,12 @@ fn a_post_that_cannot_be_decoded_is_skipped_and_the_rest_are_kept() {
     assert_eq!(ids, [ID, 7]);
     assert_eq!(page.skipped.len(), 1);
     assert_eq!((page.skipped[0].index, page.skipped[0].id), (1, Some(5)));
-    assert!(page.skipped[0].error.contains("field 3"));
+    // The error names the message path, the field and what was found.
+    assert_eq!(
+        page.skipped[0].error,
+        "SnsTimeLineResponse.ObjectList[1].CommentUserList[0] field 5: length-delimited value \
+         of 5 bytes at byte 0 runs past the end (1 left)"
+    );
     // The same in an album reply.
     let album = decode_user_page(&raw).unwrap();
     assert_eq!(album.objects.len(), 2);
@@ -551,11 +557,15 @@ fn a_reply_that_cannot_be_decoded_has_its_own_code() {
             "moments_reply_invalid"
         );
     }
-    // A post that cannot be decoded makes a single-post reply invalid.
-    let reply = [hex("0a0208001204"), hex("08051801")].concat();
+    // A post that cannot be decoded makes a single-post reply invalid:
+    // {1 BaseResponse {1 Ret 0}, 2 {1 Id 5, then a field-3 tag with no length}}.
+    let error = decode_object_detail(&hex("0a020800120308051a"), 5)
+        .err()
+        .unwrap();
+    assert_eq!(error.to_string(), "moments_reply_invalid");
     assert_eq!(
-        decode_object_detail(&reply, 5).err().unwrap().to_string(),
-        "moments_reply_invalid"
+        format!("{error:#}"),
+        "moments_reply_invalid: SnsObjectDetailResponse.Object field 3: truncated length at byte 2"
     );
 }
 
@@ -564,4 +574,41 @@ fn string_fields_need_not_be_utf8() {
     // {1 Id 9, 3 Nickname "A" then the invalid byte 0xff}.
     let object = SnsObject::decode(&hex("08091a0241ff")).unwrap();
     assert_eq!(object.nickname, "A\u{FFFD}");
+}
+
+#[test]
+fn fields_are_read_as_the_official_generated_parsers_read_them() {
+    // SnsObject {1 Id 11, 3 Nickname sent as a varint (skipped: wrong wire
+    // type), 12 CommentUserList {1 "wxid_c", 3 Source sent as bytes (skipped),
+    // 4 Type 2, 15 SnsEmojiInfo {1 "m", 3 Width -5 as a 10-byte varint}},
+    // 99 a group holding {1 1} (skipped), 4 CreateTime as a fixed32 (skipped),
+    // 4 CreateTime 1700000000}.
+    let object = SnsObject::decode(&hex(concat!(
+        "080b1807621d0a06777869645f631a017820027a0e0a016d18fbffffffffffffffff01",
+        "9b0608019c0625010203042080e2cfaa06"
+    )))
+    .unwrap();
+    assert_eq!((object.id, object.nickname.as_str()), (11, ""));
+    assert_eq!(object.create_time, 1_700_000_000);
+    let comment = &object.comments[0];
+    assert_eq!(
+        (comment.username.as_str(), comment.source, comment.kind),
+        ("wxid_c", 0, 2)
+    );
+    assert_eq!(
+        (comment.emojis[0].md5.as_str(), comment.emojis[0].width),
+        ("m", -5)
+    );
+    // Structural errors still fail, naming where.
+    for (raw, message) in [
+        ("0805a8", "SnsObject: truncated field tag at byte 2"),
+        ("0805a301", "SnsObject field 20: group without an end"),
+        ("08059c06", "SnsObject field 99: end of a group never started at byte 2"),
+        ("08050f", "SnsObject field 1: invalid wire type 7 at byte 2"),
+        ("1201", "SnsObject field 2: length-delimited value of 1 bytes at byte 0 runs past the end (0 left)"),
+        ("1201aa", "SnsObject field 1: missing Id"),
+    ] {
+        let error = SnsObject::decode(&hex(raw)).err().unwrap();
+        assert_eq!(format!("{error:#}"), message, "{raw}");
+    }
 }

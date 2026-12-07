@@ -1,18 +1,21 @@
 //! The post protobufs Moments replies carry: `micromsg.SnsObject` and the like,
 //! comment and tagged-friend entries in it (`micromsg.SnsCommentInfo`).
 //!
-//! Field numbers follow the official Linux 4.1.13.26 client. As in its
-//! protobuf runtime, a repeated scalar field keeps its last value, 32-bit
-//! fields keep the low 32 bits of the varint, string fields need not be UTF-8,
-//! and unknown fields are ignored.
-use crate::protobuf::{self as p, Field, Value};
-use anyhow::{bail, ensure, Result};
+//! Field numbers follow the official Linux 4.1.13.26 client. Fields are read
+//! as its generated protobuf parsers read them: a repeated scalar field keeps
+//! its last value, 32-bit fields keep the low 32 bits of the varint (so an
+//! `int32` sent as a 10-byte negative varint reads back), repeated scalars
+//! may be packed or not, string fields need not be UTF-8, and a field with an
+//! unknown number, or a known number but an unexpected wire type, is skipped,
+//! groups included. Only a message whose bytes do not parse fails; its error
+//! names the message's path, the field and what was found, never data.
+use anyhow::{bail, Result};
 
 /// Largest post XML (`ObjectDesc`) accepted from one object.
 pub const MAX_OBJECT_DESC_BYTES: usize = 1024 * 1024;
 /// Most entries accepted in one like, comment or tagged-friend list.
 pub const MAX_INTERACTIONS: usize = 10_000;
-const MAX_TEXT_BYTES: usize = 64 * 1024;
+const MAX_TEXT_BYTES: usize = 1024 * 1024;
 const MAX_LIST: usize = 10_000;
 const MAX_COMMENT_MEDIA: usize = 64;
 
@@ -187,99 +190,241 @@ pub struct SnsPreDownloadInfo {
     pub no_pre_download_range: String,
 }
 
-/// The fields of one message, read with the official runtime's rules.
-pub(crate) struct Message(Vec<Field>);
+/// One field's value as the wire format carries it.
+#[derive(Clone, Copy)]
+enum Wire<'a> {
+    Varint(u64),
+    Fixed,
+    Bytes(&'a [u8]),
+}
 
-impl Message {
-    pub(crate) fn decode(raw: &[u8]) -> Result<Self> {
-        Ok(Self(p::decode(raw)?))
+const MAX_FIELDS: usize = 65_536;
+const MAX_GROUP_DEPTH: usize = 32;
+
+fn varint(raw: &[u8], offset: &mut usize) -> Option<u64> {
+    let mut value = 0u64;
+    for i in 0..10 {
+        let byte = *raw.get(*offset)?;
+        *offset += 1;
+        value |= u64::from(byte & 0x7f) << (7 * i);
+        if byte & 0x80 == 0 {
+            return Some(value);
+        }
     }
-    fn last(&self, number: u32) -> Option<&Value> {
-        self.0
+    None
+}
+
+/// The fields of one message, read with the official parsers' rules, and the
+/// message's path for error messages (such as `SnsObject.CommentUserList[2]`).
+pub(crate) struct Message<'a> {
+    path: String,
+    fields: Vec<(u32, Wire<'a>)>,
+}
+
+impl<'a> Message<'a> {
+    /// Parse a message's fields. Groups are skipped; a malformed tag, length
+    /// or wire type fails, naming where.
+    pub(crate) fn decode(raw: &'a [u8], path: impl Into<String>) -> Result<Self> {
+        let path = path.into();
+        let mut fields = Vec::new();
+        let mut offset = 0;
+        let mut groups: Vec<u32> = Vec::new();
+        while offset < raw.len() {
+            let at = offset;
+            let Some(key) = varint(raw, &mut offset) else {
+                bail!("{path}: truncated field tag at byte {at}");
+            };
+            let number = key >> 3;
+            if number == 0 || number >= 1 << 29 {
+                bail!("{path}: field number {number} at byte {at} is out of range");
+            }
+            let number = number as u32;
+            let value = match key & 7 {
+                0 => match varint(raw, &mut offset) {
+                    Some(v) => Wire::Varint(v),
+                    None => bail!("{path} field {number}: truncated varint at byte {at}"),
+                },
+                wire @ (1 | 5) => {
+                    let width = if wire == 1 { 8 } else { 4 };
+                    if raw.len() - offset < width {
+                        bail!("{path} field {number}: truncated {width}-byte value at byte {at}");
+                    }
+                    offset += width;
+                    Wire::Fixed
+                }
+                2 => {
+                    let Some(length) = varint(raw, &mut offset) else {
+                        bail!("{path} field {number}: truncated length at byte {at}");
+                    };
+                    let left = raw.len() - offset;
+                    if length > left as u64 {
+                        bail!(
+                            "{path} field {number}: length-delimited value of {length} bytes at byte {at} runs past the end ({left} left)"
+                        );
+                    }
+                    let value = &raw[offset..offset + length as usize];
+                    offset += length as usize;
+                    Wire::Bytes(value)
+                }
+                3 => {
+                    if groups.len() >= MAX_GROUP_DEPTH {
+                        bail!("{path} field {number}: groups nested too deep at byte {at}");
+                    }
+                    groups.push(number);
+                    continue;
+                }
+                4 => {
+                    if groups.pop() != Some(number) {
+                        bail!("{path} field {number}: end of a group never started at byte {at}");
+                    }
+                    continue;
+                }
+                wire => bail!("{path} field {number}: invalid wire type {wire} at byte {at}"),
+            };
+            // Fields inside a group belong to it, which no Moments message
+            // uses: skip them with the group.
+            if groups.is_empty() {
+                if fields.len() >= MAX_FIELDS {
+                    bail!("{path}: more than {MAX_FIELDS} fields");
+                }
+                fields.push((number, value));
+            }
+        }
+        if let Some(number) = groups.last() {
+            bail!("{path} field {number}: group without an end");
+        }
+        Ok(Self { path, fields })
+    }
+    fn occurrences(&self, number: u32) -> impl DoubleEndedIterator<Item = Wire<'a>> + '_ {
+        self.fields
             .iter()
+            .filter(move |(n, _)| *n == number)
+            .map(|(_, value)| *value)
+    }
+    /// The last varint value of a scalar field, or 0.
+    pub(crate) fn u64(&self, number: u32) -> u64 {
+        self.occurrences(number)
             .rev()
-            .find(|f| f.number == number)
-            .map(|f| &f.value)
+            .find_map(|value| match value {
+                Wire::Varint(v) => Some(v),
+                _ => None,
+            })
+            .unwrap_or(0)
     }
-    pub(crate) fn u64(&self, number: u32) -> Result<u64> {
-        match self.last(number) {
-            None => Ok(0),
-            Some(Value::Varint(v)) => Ok(*v),
-            Some(_) => bail!("Invalid Moments field {number}"),
-        }
+    pub(crate) fn u32(&self, number: u32) -> u32 {
+        self.u64(number) as u32
     }
-    pub(crate) fn u32(&self, number: u32) -> Result<u32> {
-        Ok(self.u64(number)? as u32)
+    pub(crate) fn i32(&self, number: u32) -> i32 {
+        self.u64(number) as u32 as i32
     }
-    pub(crate) fn i32(&self, number: u32) -> Result<i32> {
-        Ok(self.u64(number)? as u32 as i32)
-    }
+    /// Whether a scalar field is present.
     pub(crate) fn has(&self, number: u32) -> bool {
-        self.last(number).is_some()
+        self.occurrences(number)
+            .any(|value| matches!(value, Wire::Varint(_)))
     }
-    pub(crate) fn bytes(&self, number: u32) -> Result<Option<&[u8]>> {
-        match self.last(number) {
-            None => Ok(None),
-            Some(Value::Bytes(v)) => Ok(Some(v)),
-            Some(_) => bail!("Invalid Moments field {number}"),
-        }
+    /// The last length-delimited value of a field.
+    pub(crate) fn bytes(&self, number: u32) -> Option<&'a [u8]> {
+        self.occurrences(number)
+            .rev()
+            .find_map(|value| match value {
+                Wire::Bytes(v) => Some(v),
+                _ => None,
+            })
     }
     /// A string field. As in the official client's proto2 runtime, its bytes
     /// are not required to be UTF-8; invalid sequences read as U+FFFD.
     pub(crate) fn text(&self, number: u32) -> Result<String> {
-        let bytes = self.bytes(number)?.unwrap_or_default();
-        ensure!(bytes.len() <= MAX_TEXT_BYTES, "Moments text too large");
+        let bytes = self.bytes(number).unwrap_or_default();
+        if bytes.len() > MAX_TEXT_BYTES {
+            bail!(
+                "{} field {number}: string of {} bytes over the {MAX_TEXT_BYTES}-byte limit",
+                self.path,
+                bytes.len()
+            );
+        }
         Ok(String::from_utf8_lossy(bytes).into_owned())
     }
-    pub(crate) fn all_bytes(&self, number: u32, limit: usize) -> Result<Vec<&[u8]>> {
+    /// The entries of a repeated message field, with each one's path.
+    pub(crate) fn entries(
+        &self,
+        number: u32,
+        name: &str,
+        limit: usize,
+    ) -> Result<Vec<(String, &'a [u8])>> {
         let mut out = Vec::new();
-        for field in self.0.iter().filter(|f| f.number == number) {
-            let Value::Bytes(v) = &field.value else {
-                bail!("Invalid Moments field {number}");
-            };
-            ensure!(out.len() < limit, "Too many Moments entries");
-            out.push(v.as_slice());
+        for value in self.occurrences(number) {
+            if let Wire::Bytes(raw) = value {
+                if out.len() == limit {
+                    bail!(
+                        "{}.{name} (field {number}): more than {limit} entries",
+                        self.path
+                    );
+                }
+                out.push((format!("{}.{name}[{}]", self.path, out.len()), raw));
+            }
         }
         Ok(out)
+    }
+    /// Where this message sits, for error messages.
+    pub(crate) fn path(&self) -> &str {
+        &self.path
+    }
+    /// A nested message field, with its path.
+    pub(crate) fn child(&self, number: u32, name: &str) -> Result<Option<Message<'a>>> {
+        self.bytes(number)
+            .map(|raw| Message::decode(raw, format!("{}.{name}", self.path)))
+            .transpose()
     }
     /// A repeated `uint32`, packed or not.
-    fn packed_u32(&self, number: u32) -> Result<Vec<u32>> {
+    fn packed_u32(&self, number: u32, name: &str) -> Result<Vec<u32>> {
         let mut out = Vec::new();
-        for field in self.0.iter().filter(|f| f.number == number) {
-            match &field.value {
-                Value::Varint(v) => out.push(*v as u32),
-                Value::Bytes(packed) => {
+        for value in self.occurrences(number) {
+            match value {
+                Wire::Varint(v) => out.push(v as u32),
+                Wire::Bytes(packed) => {
                     let mut offset = 0;
                     while offset < packed.len() {
-                        out.push(p::read_varint(packed, &mut offset)? as u32);
-                        ensure!(out.len() <= MAX_LIST, "Too many Moments entries");
+                        let Some(v) = varint(packed, &mut offset) else {
+                            bail!(
+                                "{}.{name} (field {number}): malformed packed list",
+                                self.path
+                            );
+                        };
+                        out.push(v as u32);
                     }
                 }
-                _ => bail!("Invalid Moments field {number}"),
+                Wire::Fixed => {}
             }
-            ensure!(out.len() <= MAX_LIST, "Too many Moments entries");
+            if out.len() > MAX_LIST {
+                bail!(
+                    "{}.{name} (field {number}): more than {MAX_LIST} entries",
+                    self.path
+                );
+            }
         }
         Ok(out)
     }
-    /// An `SKBuiltinBuffer_t`: field 1 its length, field 2 its bytes.
-    pub(crate) fn buffer(&self, number: u32, limit: usize) -> Result<Option<Vec<u8>>> {
-        let Some(raw) = self.bytes(number)? else {
+    /// An `SKBuiltinBuffer_t`: its bytes (field 2). Its length field (1) is
+    /// not checked against them.
+    pub(crate) fn buffer(&self, number: u32, name: &str, limit: usize) -> Result<Option<Vec<u8>>> {
+        let Some(buffer) = self.child(number, name)? else {
             return Ok(None);
         };
-        let buffer = Message::decode(raw)?;
-        let data = buffer.bytes(2)?.unwrap_or_default();
-        ensure!(data.len() <= limit, "Moments buffer too large");
-        ensure!(
-            !buffer.has(1) || buffer.u64(1)? == data.len() as u64,
-            "Moments buffer length mismatch"
-        );
+        let data = buffer.bytes(2).unwrap_or_default();
+        if data.len() > limit {
+            bail!(
+                "{} field 2: {} bytes over the {limit}-byte limit",
+                buffer.path,
+                data.len()
+            );
+        }
         Ok(Some(data.to_vec()))
     }
     /// Repeated `SKBuiltinString_t`: field 1 of each is the string.
-    fn strings(&self, number: u32) -> Result<Vec<String>> {
-        self.all_bytes(number, MAX_LIST)?
+    fn strings(&self, number: u32, name: &str) -> Result<Vec<String>> {
+        self.entries(number, name, MAX_LIST)?
             .into_iter()
-            .map(|raw| Message::decode(raw)?.text(1))
+            .map(|(path, raw)| Message::decode(raw, path)?.text(1))
             .collect()
     }
 }
@@ -287,56 +432,60 @@ impl Message {
 impl SnsObject {
     /// Decode one `SnsObject`. A zero ID is refused.
     pub fn decode(raw: &[u8]) -> Result<Self> {
-        let m = Message::decode(raw)?;
-        let id = m.u64(1)?;
-        ensure!(id != 0, "Missing Moments object ID");
-        let entries = |number| -> Result<Vec<SnsCommentInfo>> {
-            m.all_bytes(number, MAX_INTERACTIONS)?
+        Self::decode_at(raw, "SnsObject")
+    }
+
+    pub(crate) fn decode_at(raw: &[u8], path: impl Into<String>) -> Result<Self> {
+        let m = Message::decode(raw, path)?;
+        let id = m.u64(1);
+        if id == 0 {
+            bail!("{} field 1: missing Id", m.path);
+        }
+        let entries = |number, name| -> Result<Vec<SnsCommentInfo>> {
+            m.entries(number, name, MAX_INTERACTIONS)?
                 .into_iter()
-                .map(SnsCommentInfo::decode)
+                .map(|(path, raw)| SnsCommentInfo::decode_at(raw, path))
                 .collect()
         };
         let group_ids = m
-            .all_bytes(19, MAX_LIST)?
+            .entries(19, "GroupList", MAX_LIST)?
             .into_iter()
-            .map(|raw| Message::decode(raw)?.u64(1))
+            .map(|(path, raw)| Ok(Message::decode(raw, path)?.u64(1)))
             .collect::<Result<_>>()?;
-        let predownload = m
-            .bytes(30)?
-            .map(|raw| -> Result<_> {
-                let info = Message::decode(raw)?;
-                Ok(SnsPreDownloadInfo {
-                    percent: info.u32(1)?,
-                    net_type: info.u32(2)?,
-                    no_pre_download_range: info.text(3)?,
-                })
+        let predownload = m.child(30, "PreDownloadInfo")?.map(|info| -> Result<_> {
+            Ok(SnsPreDownloadInfo {
+                percent: info.u32(1),
+                net_type: info.u32(2),
+                no_pre_download_range: info.text(3)?,
             })
-            .transpose()?;
+        });
         Ok(Self {
             id,
             username: m.text(2)?,
             nickname: m.text(3)?,
-            create_time: m.u32(4)?,
-            object_desc: m.buffer(5, MAX_OBJECT_DESC_BYTES)?.unwrap_or_default(),
-            like_flag: m.u32(6)?,
-            like_count: m.u32(7)?,
-            likes: entries(9)?,
-            comment_count: m.u32(10)?,
-            comments: entries(12)?,
-            with_user_count: m.u32(13)?,
-            with_users: entries(15)?,
-            ext_flag: m.u32(16)?,
-            no_change: m.u32(17)?,
+            create_time: m.u32(4),
+            object_desc: m
+                .buffer(5, "ObjectDesc", MAX_OBJECT_DESC_BYTES)?
+                .unwrap_or_default(),
+            like_flag: m.u32(6),
+            like_count: m.u32(7),
+            likes: entries(9, "LikeUserList")?,
+            comment_count: m.u32(10),
+            comments: entries(12, "CommentUserList")?,
+            with_user_count: m.u32(13),
+            with_users: entries(15, "WithUserList")?,
+            ext_flag: m.u32(16),
+            no_change: m.u32(17),
             group_ids,
-            is_not_rich_text: m.u32(20)?,
-            black_list: m.strings(24)?,
-            delete_flag: m.u32(25)?,
-            group_users: m.strings(27)?,
-            predownload,
-            black_contact_tags: m.packed_u32(43)?,
-            group_contact_tags: m.packed_u32(45)?,
-            guide_top: m.u32(51)?,
-            is_top: m.u32(52)?,
+            is_not_rich_text: m.u32(20),
+            black_list: m.strings(24, "BlackList")?,
+            delete_flag: m.u32(25),
+            group_users: m.strings(27, "GroupUser")?,
+            predownload: predownload.transpose()?,
+            black_contact_tags: m.packed_u32(43, "BlackContactTagIdList")?,
+            group_contact_tags: m.packed_u32(45, "GroupContactTagIdList")?,
+            guide_top: m.u32(51),
+            is_top: m.u32(52),
         })
     }
 }
@@ -344,37 +493,41 @@ impl SnsObject {
 impl SnsCommentInfo {
     /// Decode one `SnsCommentInfo`.
     pub fn decode(raw: &[u8]) -> Result<Self> {
-        let m = Message::decode(raw)?;
+        Self::decode_at(raw, "SnsCommentInfo".into())
+    }
+
+    fn decode_at(raw: &[u8], path: String) -> Result<Self> {
+        let m = Message::decode(raw, path)?;
         let emojis = m
-            .all_bytes(15, MAX_COMMENT_MEDIA)?
+            .entries(15, "SnsEmojiInfoList", MAX_COMMENT_MEDIA)?
             .into_iter()
-            .map(SnsEmojiInfo::decode)
+            .map(|(path, raw)| SnsEmojiInfo::decode_at(raw, path))
             .collect::<Result<_>>()?;
         let images = m
-            .all_bytes(21, MAX_COMMENT_MEDIA)?
+            .entries(21, "SnsCommentImageInfoList", MAX_COMMENT_MEDIA)?
             .into_iter()
-            .map(SnsCommentImageInfo::decode)
+            .map(|(path, raw)| SnsCommentImageInfo::decode_at(raw, path))
             .collect::<Result<_>>()?;
         Ok(Self {
             username: m.text(1)?,
             nickname: m.text(2)?,
-            source: m.u32(3)?,
-            kind: m.u32(4)?,
+            source: m.u32(3),
+            kind: m.u32(4),
             content: m.text(5)?,
-            create_time: m.u32(6)?,
-            comment_id: m.i32(7)?,
-            reply_comment_id: m.i32(8)?,
+            create_time: m.u32(6),
+            comment_id: m.i32(7),
+            reply_comment_id: m.i32(8),
             reply_username: m.text(9)?,
-            is_not_rich_text: m.u32(10)?,
-            reply_comment_id2: m.u64(11)?,
-            comment_id2: m.u64(12)?,
-            delete_flag: m.u32(13)?,
-            comment_flag: m.u32(14)?,
+            is_not_rich_text: m.u32(10),
+            reply_comment_id2: m.u64(11),
+            comment_id2: m.u64(12),
+            delete_flag: m.u32(13),
+            comment_flag: m.u32(14),
             emojis,
-            emoji_count: m.u32(16)?,
-            remind_friends_info: m.buffer(17, MAX_TEXT_BYTES)?,
-            content_type: m.i32(19)?,
-            image_count: m.u32(20)?,
+            emoji_count: m.u32(16),
+            remind_friends_info: m.buffer(17, "RemindFriendsInfo", MAX_TEXT_BYTES)?,
+            content_type: m.i32(19),
+            image_count: m.u32(20),
             images,
         })
     }
@@ -383,16 +536,22 @@ impl SnsCommentInfo {
 impl SnsEmojiInfo {
     /// Decode one `SnsEmojiInfo`.
     pub fn decode(raw: &[u8]) -> Result<Self> {
-        let m = Message::decode(raw)?;
+        Self::decode_at(raw, "SnsEmojiInfo".into())
+    }
+
+    fn decode_at(raw: &[u8], path: String) -> Result<Self> {
+        let m = Message::decode(raw, path)?;
         Ok(Self {
             md5: m.text(1)?,
-            info: m.buffer(2, MAX_TEXT_BYTES)?.unwrap_or_default(),
-            width: m.i32(3)?,
-            height: m.i32(4)?,
-            size: m.i32(5)?,
+            info: m
+                .buffer(2, "EmojiInfoBuf", MAX_TEXT_BYTES)?
+                .unwrap_or_default(),
+            width: m.i32(3),
+            height: m.i32(4),
+            size: m.i32(5),
             desc: m.text(6)?,
-            ret: m.i32(7)?,
-            expired_time: m.u32(8)?,
+            ret: m.i32(7),
+            expired_time: m.u32(8),
         })
     }
 }
@@ -400,7 +559,11 @@ impl SnsEmojiInfo {
 impl SnsCommentImageInfo {
     /// Decode one `SnsCommentImageInfo`.
     pub fn decode(raw: &[u8]) -> Result<Self> {
-        let m = Message::decode(raw)?;
+        Self::decode_at(raw, "SnsCommentImageInfo".into())
+    }
+
+    fn decode_at(raw: &[u8], path: String) -> Result<Self> {
+        let m = Message::decode(raw, path)?;
         Ok(Self {
             url: m.text(1)?,
             url_token: m.text(2)?,
@@ -410,11 +573,11 @@ impl SnsCommentImageInfo {
             thumb_url_token: m.text(6)?,
             thumb_key: m.text(7)?,
             thumb_enc_idx: m.text(8)?,
-            width: m.u32(9)?,
-            height: m.u32(10)?,
-            height_percentage: m.u32(11)?,
-            file_size: m.u32(12)?,
-            min_area: m.u32(13)?,
+            width: m.u32(9),
+            height: m.u32(10),
+            height_percentage: m.u32(11),
+            file_size: m.u32(12),
+            min_area: m.u32(13),
             media_id: m.text(14)?,
             md5: m.text(15)?,
         })

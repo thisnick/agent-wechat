@@ -176,11 +176,10 @@ impl UserPage {
 }
 
 fn base_code(m: &Message) -> Result<i32> {
-    let base = Message::decode(
-        m.bytes(1)?
-            .ok_or_else(|| anyhow::anyhow!("Missing Moments BaseResponse"))?,
-    )?;
-    base.i32(1)
+    let Some(base) = m.child(1, "BaseResponse")? else {
+        anyhow::bail!("{} field 1: missing BaseResponse", m.path());
+    };
+    Ok(base.i32(1))
 }
 
 fn check_ret(m: &Message) -> Result<()> {
@@ -192,14 +191,15 @@ fn check_ret(m: &Message) -> Result<()> {
 fn objects(m: &Message) -> Result<(Vec<SnsObject>, Vec<SkippedObject>)> {
     let mut objects = Vec::new();
     let mut skipped = Vec::new();
-    for (index, raw) in m.all_bytes(4, MAX_PAGE_OBJECTS)?.into_iter().enumerate() {
-        match SnsObject::decode(raw) {
+    let entries = m.entries(4, "ObjectList", MAX_PAGE_OBJECTS)?;
+    for (index, (path, raw)) in entries.into_iter().enumerate() {
+        match SnsObject::decode_at(raw, path) {
             Ok(object) => objects.push(object),
             Err(error) => skipped.push(SkippedObject {
                 index,
-                id: Message::decode(raw)
-                    .and_then(|m| m.u64(1))
+                id: Message::decode(raw, "SnsObject")
                     .ok()
+                    .map(|m| m.u64(1))
                     .filter(|id| *id != 0),
                 error: format!("{error:#}"),
             }),
@@ -252,25 +252,29 @@ pub fn timeline_request(state: &AccountState, request: &TimelineRequest) -> Resu
 /// decoded is raised with the code `moments_reply_invalid`. A post that cannot
 /// be decoded is skipped (see [`TimelinePage::skipped`]).
 pub fn decode_timeline(raw: &[u8]) -> Result<TimelinePage> {
-    let m = reply(raw)?;
+    let m = reply(raw, "SnsTimeLineResponse")?;
     check_ret(&m)?;
     let page = || -> Result<TimelinePage> {
         let (objects, skipped) = objects(&m)?;
         Ok(TimelinePage {
             first_page_md5: hash(&m, 2)?,
             objects,
-            object_count_for_same_md5: m.u32(6)?,
-            session: m.buffer(11, MAX_SESSION_BYTES)?,
+            object_count_for_same_md5: m.u32(6),
+            session: m.buffer(11, "Session", MAX_SESSION_BYTES)?,
             skipped,
         })
     };
     page().context(REPLY_INVALID)
 }
 
-fn reply(raw: &[u8]) -> Result<Message> {
-    let decode = || -> Result<Message> {
-        ensure!(raw.len() <= MAX_REPLY_BYTES, "Moments reply too large");
-        let m = Message::decode(raw)?;
+fn reply<'a>(raw: &'a [u8], name: &str) -> Result<Message<'a>> {
+    let decode = || -> Result<Message<'a>> {
+        ensure!(
+            raw.len() <= MAX_REPLY_BYTES,
+            "{name}: {} bytes over the {MAX_REPLY_BYTES}-byte limit",
+            raw.len()
+        );
+        let m = Message::decode(raw, name)?;
         base_code(&m)?;
         Ok(m)
     };
@@ -309,7 +313,7 @@ pub fn user_page_request(state: &AccountState, request: &UserPageRequest) -> Res
 /// `moments_reply_invalid`. A post that cannot be decoded is skipped (see
 /// [`UserPage::skipped`]). Pinned posts are not read.
 pub fn decode_user_page(raw: &[u8]) -> Result<UserPage> {
-    let m = reply(raw)?;
+    let m = reply(raw, "SnsUserPageResponse")?;
     let code = base_code(&m)?;
     if UserPageStatus::from_code(code, 0).is_none() {
         return Err(crate::ServiceRejected::new(crate::Service::Moments, code).into());
@@ -320,9 +324,9 @@ pub fn decode_user_page(raw: &[u8]) -> Result<UserPage> {
         Ok(UserPage {
             first_page_md5: hash(&m, 2)?,
             objects,
-            object_total_count: m.has(5).then(|| m.u32(5)).transpose()?,
-            limited_id: m.u64(10)?,
-            continue_id: m.u64(11)?,
+            object_total_count: m.has(5).then(|| m.u32(5)),
+            limited_id: m.u64(10),
+            continue_id: m.u64(11),
             ret_tips: m.text(12)?,
             code,
             status,
@@ -347,16 +351,17 @@ pub fn object_detail_request(state: &AccountState, id: u64) -> Result<Vec<u8>> {
 /// post without an ID. A reply that cannot be decoded, or whose post cannot
 /// be or has another ID, is raised with the code `moments_reply_invalid`.
 pub fn decode_object_detail(raw: &[u8], id: u64) -> Result<Option<SnsObject>> {
-    let m = reply(raw)?;
+    let m = reply(raw, "SnsObjectDetailResponse")?;
     check_ret(&m)?;
     let post = || -> Result<Option<SnsObject>> {
-        let Some(object) = m.bytes(2)?.filter(|raw| !raw.is_empty()) else {
+        let Some(object) = m.bytes(2).filter(|raw| !raw.is_empty()) else {
             return Ok(None);
         };
-        if Message::decode(object)?.u64(1)? == 0 {
+        let path = format!("{}.Object", m.path());
+        if Message::decode(object, path.as_str())?.u64(1) == 0 {
             return Ok(None);
         }
-        let object = SnsObject::decode(object)?;
+        let object = SnsObject::decode_at(object, path)?;
         ensure!(object.id == id, "Moments reply target mismatch");
         Ok(Some(object))
     };
