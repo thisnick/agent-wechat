@@ -135,6 +135,43 @@ pub fn unbuffer(input: &[u8]) -> Result<Vec<u8>> {
     ensure!(scalar(&f, 1)? == raw.len() as u64, "Buffer length mismatch");
     Ok(raw.to_vec())
 }
+/// Copy a message field by field, keeping each field's original bytes unless
+/// `replace` returns new encoded bytes for its field number. Field order,
+/// repeated fields and unknown fields survive. Input is bounded exactly as
+/// [`decode`] bounds it, so a declared length past the end is an error.
+pub(crate) fn rewrite_fields(
+    input: &[u8],
+    mut replace: impl FnMut(u32) -> Option<Vec<u8>>,
+) -> Result<Vec<u8>> {
+    ensure!(input.len() <= MAX_MESSAGE_BYTES, "Message too large");
+    let mut out = Vec::with_capacity(input.len());
+    let mut offset = 0;
+    while offset < input.len() {
+        let start = offset;
+        let key = read_varint(input, &mut offset)?;
+        let number = key >> 3;
+        ensure!(number > 0 && number < 1 << 29, "Invalid field tag");
+        let length = match key & 7 {
+            0 => {
+                read_varint(input, &mut offset)?;
+                0
+            }
+            1 => 8,
+            2 => usize::try_from(read_varint(input, &mut offset)?)?,
+            5 => 4,
+            _ => bail!("Unsupported wire type"),
+        };
+        // `offset <= input.len()` here, so this subtraction cannot underflow
+        // and the addition below cannot pass the end of the input.
+        ensure!(length <= input.len() - offset, "Truncated field");
+        offset += length;
+        match replace(number as u32) {
+            Some(encoded) => out.extend(encoded),
+            None => out.extend_from_slice(&input[start..offset]),
+        }
+    }
+    Ok(out)
+}
 pub fn base_code(fields: &[Field]) -> Result<i32> {
     let base = decode(data(fields, 1)?)?;
     Ok(scalar(&base, 1)? as u32 as i32)
@@ -150,6 +187,40 @@ mod tests {
         assert_eq!(f.len(), 3);
         assert!(scalar(&f, 1).is_err());
         assert!(matches!(f[0].value, Value::Varint(u64::MAX)));
+    }
+    #[test]
+    fn rewrite_replaces_only_the_chosen_fields() {
+        // Hand-written: field 1 varint 150, field 2 "hi", field 3 fixed32,
+        // field 900 unknown bytes, field 1 again.
+        let input = [
+            0x08, 0x96, 0x01, 0x12, 0x02, b'h', b'i', 0x1d, 1, 2, 3, 4, 0xa2, 0x38, 0x01, 0xff,
+            0x08, 0x07,
+        ];
+        let out = rewrite_fields(&input, |n| (n == 2).then(|| bytes(2, b"hey"))).unwrap();
+        assert_eq!(
+            out,
+            [
+                0x08, 0x96, 0x01, 0x12, 0x03, b'h', b'e', b'y', 0x1d, 1, 2, 3, 4, 0xa2, 0x38, 0x01,
+                0xff, 0x08, 0x07,
+            ]
+        );
+        assert_eq!(rewrite_fields(&input, |_| None).unwrap(), input);
+    }
+    #[test]
+    fn rewrite_rejects_lengths_past_the_end() {
+        // Field 2 declaring a length of u64::MAX - 1 would overflow an
+        // unchecked offset; it must be an error, never a panic or a wrap.
+        let mut huge = vec![0x12];
+        huge.extend(varint(u64::MAX - 1));
+        for x in [
+            huge,
+            vec![0x12, 0x05, 0],
+            vec![0x09, 0, 0],
+            vec![0x0b],
+            vec![0],
+        ] {
+            assert!(rewrite_fields(&x, |_| None).is_err());
+        }
     }
     #[test]
     fn malformed_rejected() {
