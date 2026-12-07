@@ -1,7 +1,7 @@
 ---
 title: 发送消息
 description: 发送文本、引用回复、@ 提醒和链接卡片，并撤回你发出的消息。
-sourceHash: "2f34d92fb33a"
+sourceHash: "2181ea446f6b"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -200,7 +200,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
   "$WX/accounts/$ACCOUNT/forwards"
 ```
 
-令牌需要 `read` 和 `send` 权限范围（逐条转发媒体附件或表情时还需要 `media` 权限范围）。请求返回 `202` 以及一个操作（`kind: "message_forward"`），可使用 `GET /account-operations/{id}` 轮询，或使用 `DELETE /account-operations/{id}` 停止尚未开始的项目。如果响应丢失，请使用 `GET /forwards/by-idempotency-key?key=` 查询。
+令牌需要 `read` 和 `send` 权限范围（逐条转发媒体附件或表情，或合并转发来自企业微信发送者的照片、视频或文件时，还需要 `media` 权限范围）。请求返回 `202` 以及一个操作（`kind: "message_forward"`），可使用 `GET /account-operations/{id}` 轮询，或使用 `DELETE /account-operations/{id}` 停止尚未开始的项目。如果响应丢失，请使用 `GET /forwards/by-idempotency-key?key=` 查询。
 
 </TabItem>
 </Tabs>
