@@ -1034,11 +1034,11 @@ pub(crate) fn validate_short_route(path: &str) -> Result<()> {
         && path
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'/' || b == b'-');
-    if ordinary || path == "/cgi-bin/micromsg-bin/mm_ilink_cloud_app_auth" {
-        Ok(())
-    } else {
-        Err(UnsupportedNativeRoute.into())
-    }
+    let ok = ordinary
+        || path == "/cgi-bin/micromsg-bin/mm_ilink_cloud_app_auth"
+        || crate::payments::is_allowed_short_route(path);
+    ok.then_some(())
+        .ok_or_else(|| UnsupportedNativeRoute.into())
 }
 
 /// Asynchronous MMTLS short-link exchange using a pluggable [`HttpTransport`]

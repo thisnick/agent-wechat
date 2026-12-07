@@ -13,6 +13,15 @@ pub const DEFAULT_WCPAY_SIGN_KEY: &str = "3ECA2F6FFA6D4952ABBACA5A7B067D23";
 
 const MAX_BODY: usize = 256 * 1024;
 
+pub(crate) fn is_allowed_short_route(path: &str) -> bool {
+    matches!(
+        path,
+        "/cgi-bin/mmpay-bin/receivewxhb"
+            | "/cgi-bin/mmpay-bin/openwxhb"
+            | "/cgi-bin/mmpay-bin/qrydetailwxhb"
+    )
+}
+
 /// URL-encode one form parameter value (`application/x-www-form-urlencoded` / RFC 3986 unreserved).
 fn url_encode(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
@@ -587,5 +596,29 @@ mod tests {
         assert_eq!(decoded.service_code, 0);
         assert_eq!(decoded.json["retcode"], 2);
         assert_eq!(decoded.json["retmsg"], "param invalid");
+    }
+
+    #[test]
+    fn red_packet_short_routes_require_an_exact_match() {
+        assert!(crate::mmtls::validate_short_route("/cgi-bin/micromsg-bin/tenpay").is_ok());
+        for path in [
+            "/cgi-bin/mmpay-bin/receivewxhb",
+            "/cgi-bin/mmpay-bin/openwxhb",
+            "/cgi-bin/mmpay-bin/qrydetailwxhb",
+        ] {
+            assert!(crate::mmtls::validate_short_route(path).is_ok());
+            for suffix in ["2", "/", "/extra", "?x=1", "#x"] {
+                assert!(crate::mmtls::validate_short_route(&format!("{path}{suffix}")).is_err());
+            }
+        }
+        for bad in [
+            "/cgi-bin/mmpay-bin/",
+            "/cgi-bin/mmpay-bin/other",
+            "/cgi-bin/mmpay-bin/Openwxhb",
+            "/cgi-bin/mmpay-bin//openwxhb",
+            "/cgi-bin/mmpay-bin/../x",
+        ] {
+            assert!(crate::mmtls::validate_short_route(bad).is_err());
+        }
     }
 }
