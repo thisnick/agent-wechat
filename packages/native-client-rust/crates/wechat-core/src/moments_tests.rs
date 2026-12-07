@@ -126,47 +126,31 @@ async fn continuous_stored_rows_are_served_without_the_server() {
 async fn a_remembered_end_settles_the_last_page_until_it_is_forgotten() {
     let (_temporary, core) = fixture();
     let t = |n: u64| BIG + n;
-    store_page(&core, &[t(3), t(2), t(1)]);
-    // As if a request below t1 had returned nothing.
+    let album = MomentTimeline::Album("wxid_friend".into());
+    store_list(&core, &album, &[t(3), t(2), t(1)]);
+    // As if an album reply below t1 had returned nothing.
     core.remember_moments("one", |m| {
         m.ends.insert(
-            String::new(),
+            "wxid_friend".into(),
             ListEnd {
                 below: t(1),
                 notice: None,
             },
         );
     });
-    let before = t(3).to_string();
-    let page = core
-        .moments_page(
-            "one",
-            MomentQuery::new(None, Some(&before), Some(10)).unwrap(),
-        )
-        .await
-        .unwrap();
+    let query = |before: u64| {
+        let before = before.to_string();
+        MomentQuery::new(Some("wxid_friend"), Some(&before), Some(10)).unwrap()
+    };
+    let page = core.moments_page("one", query(t(3))).await.unwrap();
     assert_eq!(page.items.len(), 2);
     assert_eq!(page.next, None);
-    let before = t(1).to_string();
-    let page = core
-        .moments_page(
-            "one",
-            MomentQuery::new(None, Some(&before), Some(10)).unwrap(),
-        )
-        .await
-        .unwrap();
+    let page = core.moments_page("one", query(t(1))).await.unwrap();
     assert!(page.items.is_empty() && page.next.is_none());
     // Signing out (or binding the profile again) forgets it.
     core.clear_ephemeral_account_caches("one");
     assert!(core.moments_memory("one").ends.is_empty());
-    let before = t(3).to_string();
-    let page = core
-        .moments_page(
-            "one",
-            MomentQuery::new(None, Some(&before), Some(10)).unwrap(),
-        )
-        .await
-        .unwrap();
+    let page = core.moments_page("one", query(t(3))).await.unwrap();
     assert_eq!(page.next, Some(t(1).to_string()));
 }
 
@@ -233,6 +217,7 @@ fn fetched(objects: Vec<SnsObject>, skipped: Vec<SkippedObject>) -> FetchedPage 
     FetchedPage {
         objects: Some(objects),
         first_page_md5: None,
+        session: None,
         album: None,
         skipped,
     }
@@ -297,4 +282,106 @@ async fn posts_that_cannot_be_read_never_empty_a_page() {
     assert_eq!(stored.len(), 3);
     assert_eq!(stored[0].1.as_deref(), Some("new"));
     assert_eq!(stored[1], (t(4), Some(format!("post {}", t(4)))));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unchanged_posts_and_posts_without_an_id_keep_stored_rows() {
+    let (_temporary, core) = fixture();
+    let t = |n: u64| BIG + n;
+    store_page(&core, &[t(5), t(4), t(3)]);
+    let feed = MomentTimeline::Feed;
+    let unchanged = |id: u64| SnsObject {
+        no_change: 1,
+        ..server_post(id, "")
+    };
+    let rows = |core: &Core| {
+        core.profile_reader("one")
+            .unwrap()
+            .moments(&feed, None, 10)
+            .unwrap()
+            .into_iter()
+            .map(|r| (r.tid, r.post.map(|p| p.content_desc)))
+            .collect::<Vec<_>>()
+    };
+    // A page whose posts are all unchanged is no failure.
+    let page = fetched(
+        vec![unchanged(t(5)), unchanged(t(4)), unchanged(t(3))],
+        vec![],
+    );
+    core.store_moments("one", "wxid_self", &feed, 0, false, page)
+        .unwrap();
+    assert_eq!(rows(&core).len(), 3);
+    assert_eq!(rows(&core)[1], (t(4), Some(format!("post {}", t(4)))));
+    // One unchanged and one unstorable post: stored, the unstorable one kept.
+    let page = fetched(vec![unchanged(t(5)), server_post(t(4), "<broken")], vec![]);
+    core.store_moments("one", "wxid_self", &feed, 0, false, page)
+        .unwrap();
+    assert_eq!(rows(&core).len(), 3);
+    // A post that could not be read and has no ID: nothing in the window is
+    // removed, though t4 is not on the page.
+    let good = "<TimelineObject><username>wxid_friend</username><contentDesc>new</contentDesc></TimelineObject>";
+    let nameless = SkippedObject {
+        index: 1,
+        id: None,
+        error: "SnsObject field 2: length-delimited value runs past the end".into(),
+    };
+    let page = fetched(
+        vec![server_post(t(5), good), server_post(t(3), good)],
+        vec![nameless],
+    );
+    core.store_moments("one", "wxid_self", &feed, 0, false, page)
+        .unwrap();
+    let stored = rows(&core);
+    assert_eq!(stored.len(), 3);
+    assert_eq!(stored[1], (t(4), Some(format!("post {}", t(4)))));
+    assert_eq!(stored[0].1.as_deref(), Some("new"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_feed_session_is_kept_once_its_reply_is_stored_and_the_feed_has_no_end() {
+    let (_temporary, core) = fixture();
+    let t = |n: u64| BIG + n;
+    store_page(&core, &[t(3), t(2), t(1)]);
+    let feed = MomentTimeline::Feed;
+    let with_session = |objects: Vec<SnsObject>, session: &[u8]| FetchedPage {
+        session: Some(session.to_vec()),
+        ..fetched(objects, vec![])
+    };
+    // An empty page below t1: stored, its session kept, and no end remembered,
+    // so the next request below t1 asks the server again.
+    let refreshed = core
+        .store_moments(
+            "one",
+            "wxid_self",
+            &feed,
+            t(1),
+            false,
+            with_session(vec![], b"s1"),
+        )
+        .unwrap();
+    assert!(!refreshed.found);
+    let memory = core.moments_memory("one");
+    assert_eq!(memory.session, b"s1");
+    assert!(memory.ends.is_empty());
+    assert_eq!(
+        core.profile_reader("one")
+            .unwrap()
+            .moment_break_flag(&feed, t(1))
+            .unwrap(),
+        Some(1)
+    );
+    // A reply that is not stored leaves the session as it was.
+    let broken = with_session(vec![server_post(t(9), "<broken")], b"s2");
+    assert!(core
+        .store_moments("one", "wxid_self", &feed, 0, false, broken)
+        .is_err());
+    assert_eq!(core.moments_memory("one").session, b"s1");
+    // An unchanged first page keeps its session.
+    let unchanged = FetchedPage {
+        objects: None,
+        ..with_session(vec![], b"s3")
+    };
+    core.store_moments("one", "wxid_self", &feed, 0, false, unchanged)
+        .unwrap();
+    assert_eq!(core.moments_memory("one").session, b"s3");
 }

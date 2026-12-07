@@ -46,13 +46,14 @@ struct AccountMoments {
     feed_md5: String,
     session: Vec<u8>,
     albums: BTreeMap<String, String>,
-    /// Per list (empty for the feed, else the author): where the server said
-    /// the list ends. The stored break flag stays set, as the official client
-    /// leaves it; this only stops the walk there.
+    /// Per album author: where the server said the album ends. The stored
+    /// break flag stays set, as the official client leaves it; this only stops
+    /// the walk there. The feed has none: the official client asks the server
+    /// again at the end of the feed.
     ends: BTreeMap<String, ListEnd>,
 }
 
-/// The post a list ends at (inclusive) and the album's footer text.
+/// The post an album ends at (inclusive) and its footer text.
 #[derive(Clone)]
 struct ListEnd {
     below: u64,
@@ -60,11 +61,12 @@ struct ListEnd {
 }
 
 /// One page reply: its posts, or `None` when the server says the first page
-/// is unchanged, the first-page hash to remember once the page is stored, and
-/// for an album how its code ends it.
+/// is unchanged, the first-page hash and feed session buffer to remember once
+/// the page is stored, and for an album how its code ends it.
 struct FetchedPage {
     objects: Option<Vec<SnsObject>>,
     first_page_md5: Option<String>,
+    session: Option<Vec<u8>>,
     album: Option<AlbumReply>,
     /// Posts the reply carried that could not be decoded.
     skipped: Vec<SkippedObject>,
@@ -90,13 +92,6 @@ fn kept(tid: u64) -> StagedMoment {
         tid,
         user_name: String::new(),
         content: None,
-    }
-}
-
-fn list_key(timeline: &MomentTimeline) -> String {
-    match timeline {
-        MomentTimeline::Feed => String::new(),
-        MomentTimeline::Album(author) => author.clone(),
     }
 }
 
@@ -213,6 +208,45 @@ impl Core {
         }
     }
 
+    /// Where the server said an album ends; never for the feed.
+    fn album_end(&self, account: &str, timeline: &MomentTimeline) -> Option<ListEnd> {
+        match timeline {
+            MomentTimeline::Album(author) => self.moments_memory(account).ends.get(author).cloned(),
+            MomentTimeline::Feed => None,
+        }
+    }
+
+    /// Remember where an album reply ended the album; a reply that does not
+    /// end it clears an earlier end. Returns the reply's footer text.
+    fn remember_album_end(
+        &self,
+        account: &str,
+        author: &str,
+        album: AlbumReply,
+        oldest: Option<u64>,
+        anchor: u64,
+    ) -> Option<String> {
+        let end = oldest.or((anchor != 0).then_some(anchor));
+        self.remember_moments(account, |m| match (album.ends, end) {
+            (true, Some(below)) => {
+                let notice = album.notice.clone();
+                m.ends.insert(author.to_owned(), ListEnd { below, notice });
+            }
+            (false, _) => {
+                m.ends.remove(author);
+            }
+            (true, None) => {}
+        });
+        album.notice
+    }
+
+    /// Remember the feed session buffer a stored reply returned.
+    fn remember_session(&self, account: &str, session: Option<Vec<u8>>) {
+        if let Some(session) = session {
+            self.remember_moments(account, |m| m.session = session);
+        }
+    }
+
     /// Remember a first-page hash once its page is stored.
     fn remember_first_page(&self, account: &str, timeline: &MomentTimeline, md5: String) {
         self.remember_moments(account, |m| match timeline {
@@ -269,9 +303,8 @@ impl Core {
         Ok(())
     }
 
-    /// Request one page. The session buffer is kept at once, as the server
-    /// returned it; the first-page hash is returned for the caller to keep
-    /// after the page is stored.
+    /// Request one page. The session buffer and first-page hash are returned
+    /// for the caller to keep after the page is stored.
     fn fetch_moments_page(
         &self,
         account: &str,
@@ -300,12 +333,10 @@ impl Core {
                     && page.objects.is_empty()
                     && !request.first_page_md5.is_empty()
                     && page.first_page_md5 == request.first_page_md5;
-                if let Some(session) = &page.session {
-                    self.remember_moments(account, |m| m.session = session.clone());
-                }
                 log_skipped("feed", &page.skipped);
                 Ok(FetchedPage {
                     first_page_md5: (anchor == 0).then(|| page.first_page_md5.clone()),
+                    session: page.session,
                     objects: (!unchanged).then_some(page.objects),
                     album: None,
                     skipped: page.skipped,
@@ -329,6 +360,9 @@ impl Core {
                     })
                     .map_err(failed("album"))?;
                 let page = moments_album::collect(first, |max_id| {
+                    // As the official client's continuation loop, which
+                    // changes only MaxId on the first request: the first-page
+                    // hash, when one was sent, is sent again.
                     let request = UserPageRequest {
                         max_id,
                         ..request.clone()
@@ -350,6 +384,7 @@ impl Core {
                 log_skipped("album", &page.skipped);
                 Ok(FetchedPage {
                     first_page_md5: (anchor == 0).then(|| page.first_page_md5.clone()),
+                    session: None,
                     objects: (!unchanged).then_some(page.objects),
                     album: Some(album),
                     skipped: page.skipped,
@@ -358,9 +393,9 @@ impl Core {
         }
     }
 
-    /// Prepare rows for server objects, and how many could be stored. A post
-    /// whose XML cannot be read, or that could not be decoded but has an ID,
-    /// keeps its stored row as if unchanged (its failure is logged), so the
+    /// Prepare rows for server objects, and how many failed to be prepared. A
+    /// post whose XML cannot be read, or that could not be decoded but has an
+    /// ID, keeps its stored row as if unchanged (its failure is logged), so the
     /// page's window write does not drop it as deleted on the server.
     fn stage_moments(
         &self,
@@ -373,6 +408,7 @@ impl Core {
         let reader = self.profile_reader_owned(account).ok();
         let mut friends: BTreeMap<String, bool> = BTreeMap::new();
         let mut rows = Vec::with_capacity(objects.len());
+        let mut failed = 0;
         for object in objects {
             let author = &object.username;
             // The official client fills this from its contacts; a saved contact
@@ -390,13 +426,13 @@ impl Core {
                     eprintln!(
                         "[wechat-moments] could not store a post of a {request} reply: {error:#}"
                     );
+                    failed += 1;
                     rows.push(kept(object.id));
                 }
             }
         }
-        let staged = rows.iter().filter(|r| r.content.is_some()).count();
         rows.extend(skipped.iter().filter_map(|s| s.id).map(kept));
-        (rows, staged)
+        (rows, failed)
     }
 
     /// Store what a request returned: one post's row, or a page with the
@@ -410,8 +446,16 @@ impl Core {
         detail: bool,
         fetched: FetchedPage,
     ) -> Result<Refreshed> {
-        let Some(objects) = fetched.objects else {
+        let FetchedPage {
+            objects,
+            first_page_md5,
+            session,
+            album,
+            skipped,
+        } = fetched;
+        let Some(objects) = objects else {
             // The first page is unchanged: nothing needs writing.
+            self.remember_session(account, session);
             return Ok(Refreshed {
                 found: true,
                 notice: None,
@@ -424,15 +468,21 @@ impl Core {
         };
         // Posts none of which could be read are not an empty page: writing
         // none would remove the stored rows below the anchor.
-        if objects.is_empty() && !fetched.skipped.is_empty() {
+        if objects.is_empty() && !skipped.is_empty() {
             bail!(codes::MOMENTS_REPLY_INVALID);
         }
-        let (rows, staged) = self.stage_moments(account, own, request, &objects, &fetched.skipped);
-        if staged == 0 && !objects.is_empty() {
+        let (rows, failed) = self.stage_moments(account, own, request, &objects, &skipped);
+        // Nor are posts every one of which failed to store; a post the server
+        // marked unchanged is no failure.
+        if failed != 0 && failed == objects.len() {
             bail!(codes::MOMENTS_REPLY_INVALID);
         }
         let (location, keys) = self.profile_location_keys(account)?;
         let options = self.write_options(account, INTENT)?;
+        // An accepted reply without posts, whatever its code (an album's 2002
+        // included), removes the stored rows below the anchor and ends the
+        // page with `next` null: the official client's handler does the same
+        // for every empty accepted reply.
         let found = !objects.is_empty();
         if detail {
             let Some(row) = rows.first() else {
@@ -447,10 +497,12 @@ impl Core {
                 notice: None,
             });
         }
-        let album = fetched.album;
+        // A post that could not be read and has no ID cannot be told apart
+        // from one deleted on the server: this page removes nothing.
+        let unknown = skipped.iter().any(|s| s.id.is_none());
         let oldest = rows.iter().map(|r| r.tid).min();
         let extra = match &album {
-            Some(album) => {
+            Some(album) if !unknown => {
                 let below = (anchor != 0).then_some(anchor);
                 let stored_below = album.prunes_older
                     && oldest.is_none()
@@ -460,42 +512,36 @@ impl Core {
                         .is_empty();
                 moments_album::extra_delete(album.prunes_older, oldest, anchor, stored_below)
             }
-            None => None,
+            _ => None,
         };
-        wechat_profile::apply_moments_page(&location, &keys, timeline, anchor, &rows, &options)?;
+        if unknown {
+            eprintln!(
+                "[wechat-moments] a {request} reply held a post without a readable ID; \
+                 no stored post is removed for this page"
+            );
+            wechat_profile::apply_moments_page_keeping_window(
+                &location, &keys, timeline, anchor, &rows, &options,
+            )?;
+        } else {
+            wechat_profile::apply_moments_page(
+                &location, &keys, timeline, anchor, &rows, &options,
+            )?;
+        }
         if let Some(below) = extra {
             wechat_profile::apply_moments_page(&location, &keys, timeline, below, &[], &options)?;
         }
-        // Only a stored page may be answered with "unchanged" later.
-        if let Some(md5) = fetched.first_page_md5 {
+        // Only a stored page may be answered with "unchanged" later, and only
+        // its session is sent again.
+        if let Some(md5) = first_page_md5 {
             self.remember_first_page(account, timeline, md5);
         }
-        let key = list_key(timeline);
-        let is_album = album.is_some();
-        let ends = album.as_ref().map_or(!found, |a| a.ends);
-        let notice = album.and_then(|a| a.notice);
-        let end = if ends {
-            oldest.or((anchor != 0).then_some(anchor))
-        } else {
-            None
+        self.remember_session(account, session);
+        let notice = match (album, timeline) {
+            (Some(album), MomentTimeline::Album(author)) => {
+                self.remember_album_end(account, author, album, oldest, anchor)
+            }
+            _ => None,
         };
-        self.remember_moments(account, |m| match end {
-            Some(below) => {
-                m.ends.insert(
-                    key,
-                    ListEnd {
-                        below,
-                        notice: notice.clone(),
-                    },
-                );
-            }
-            // An album reply that does not end the album clears an
-            // earlier end; nothing older appears in the feed later.
-            None if !ends && is_album => {
-                m.ends.remove(&key);
-            }
-            None => {}
-        });
         Ok(Refreshed { found, notice })
     }
 
@@ -536,6 +582,7 @@ impl Core {
                     .map(|object| FetchedPage {
                         objects: Some(object.into_iter().collect()),
                         first_page_md5: None,
+                        session: None,
                         album: None,
                         skipped: Vec::new(),
                     }),
@@ -573,8 +620,7 @@ impl Core {
             before,
             limit,
         } = query;
-        let key = list_key(&timeline);
-        let end = self.moments_memory(account).ends.get(&key).cloned();
+        let end = self.album_end(account, &timeline);
         if let Some(end) = end.filter(|end| before == Some(end.below)) {
             return Ok(MomentPage {
                 items: vec![],
@@ -609,8 +655,8 @@ impl Core {
                 });
             }
         }
-        // The reply may have set where the list ends.
-        let end = self.moments_memory(account).ends.get(&key).cloned();
+        // The reply may have set where the album ends.
+        let end = self.album_end(account, &timeline);
         let a = account.to_owned();
         self.read(account, move |core| {
             let own = core.profile_username(&a)?;

@@ -4,15 +4,16 @@
 use anyhow::Result;
 use wechat_protocol::moments::{UserPage, UserPageStatus};
 
-/// Requests after which a reply with posts stops the continuation.
+/// Requests after which the continuation stops once any posts were merged.
 const CONTINUE_WITH_POSTS: usize = 5;
 /// Requests after which one final request ends a continuation without posts.
 const CONTINUE_WITHOUT_POSTS: usize = 20;
 
 /// Read on from `page` while each reply names a `ContinueId`, requesting
 /// `next(continue_id)` and merging its posts, as the official client does
-/// before it shows the page: it stops once 5 requests have returned posts,
-/// and after 20 requests without posts it makes one final request. The code,
+/// before it shows the page: once 5 requests have been made in all, it stops
+/// as soon as the merged replies hold any posts, and after 20 requests with
+/// none it makes one final request. The code,
 /// footer text and status come from the last reply, the status counting the
 /// merged posts; the first-page hash stays the first reply's.
 pub(crate) fn collect(
