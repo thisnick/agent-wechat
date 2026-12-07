@@ -2323,6 +2323,12 @@ export type NativeGroupMyNameRequest = {
  * The new display name, up to 512 bytes.
  */
 displayName: string, };
+export type NativeGroupAnnouncementRequest = {
+/**
+ * Announcement text, at most 2000 characters. Outer spaces and line breaks are removed; line
+ * breaks inside are kept.
+ */
+text: string, };
 export type NativeThreadNotificationsRequest = {
 /**
  * True to mute the chat and false to turn its notifications back on.

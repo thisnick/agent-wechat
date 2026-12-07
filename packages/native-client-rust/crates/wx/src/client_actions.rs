@@ -201,6 +201,11 @@ pub async fn group(r: &Remote, config: &settings::File, command: GroupCommand) -
             let body = json!({"remark": remark.as_deref().unwrap_or("").trim()});
             group_update(r, config, &id, body, options).await
         }
+        GroupCommand::Announce { id, text, options } => {
+            let path = format!("groups/{}/announcement", encode(&id));
+            let body = json!({"text": text.trim_matches([' ', '\n', '\r'])});
+            mutation(r, config, reqwest::Method::PUT, &path, body, options).await
+        }
         GroupCommand::QrCode { id, output } => {
             let path = r.path(&format!("groups/{}/qr-code", encode(&id)))?;
             let response = r.response(reqwest::Method::GET, &path, None, None).await?;

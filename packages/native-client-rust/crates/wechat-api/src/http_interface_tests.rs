@@ -6,7 +6,7 @@
 //! The router records every path it registers in test builds, so a route added
 //! without a table entry fails `http_interface_route_table_is_complete`.
 use crate::{
-    http_route_table::{Body, Idempotency, Route, Scope, ROUTES},
+    http_route_table::{routes, Body, Idempotency, Route, Scope},
     router,
     routing::{older_path, recorded_routes},
     schema_listing::{
@@ -121,6 +121,7 @@ payloads! {
     "NativeGroupUpdate" => crate::contracts::NativeGroupUpdate,
     "NativeGroupMembersRequest" => crate::contracts::NativeGroupMembersRequest,
     "NativeGroupMyNameRequest" => crate::contracts::NativeGroupMyNameRequest,
+    "NativeGroupAnnouncementRequest" => crate::contracts::NativeGroupAnnouncementRequest,
     "NativeThreadNotificationsRequest" => crate::contracts::NativeThreadNotificationsRequest,
     "NativeThreadPinRequest" => crate::contracts::NativeThreadPinRequest,
     "NativeRecallRequest" => crate::contracts::NativeRecallRequest,
@@ -163,7 +164,7 @@ fn body_types(body: &Body) -> Vec<String> {
 /// Types the daemon accepts, and types it returns, across every route.
 fn payload_types() -> (BTreeSet<String>, BTreeSet<String>) {
     let (mut requests, mut responses) = (BTreeSet::new(), BTreeSet::new());
-    for route in ROUTES {
+    for route in routes() {
         requests.extend(body_types(&route.request));
         requests.extend(body_types(&route.query));
         responses.extend(body_types(&route.response));
@@ -278,7 +279,7 @@ const OLDER_IDS: &[(&str, &str)] = &[
 /// Each renamed route with the older path it still answers at and the
 /// operation ID that path keeps.
 fn older_routes() -> impl Iterator<Item = (&'static Route, &'static str, &'static str)> {
-    ROUTES.iter().filter_map(|route| {
+    routes().filter_map(|route| {
         let older = older_path(route.path)?;
         let (_, id) = OLDER_IDS
             .iter()
@@ -304,7 +305,7 @@ fn older_route_row(route: &Route, older: &str) -> Row {
 }
 
 fn listing() -> String {
-    let mut rows: Vec<Row> = ROUTES.iter().map(route_row).collect();
+    let mut rows: Vec<Row> = routes().map(route_row).collect();
     rows.extend(older_routes().map(|(route, older, _)| older_route_row(route, older)));
     rows.extend(payload_rows());
     rows.sort_by(|a, b| a.item.cmp(&b.item));
@@ -588,7 +589,7 @@ fn openapi() -> Value {
         }),
     );
     let mut paths: BTreeMap<&str, Map<String, Value>> = BTreeMap::new();
-    for route in ROUTES {
+    for route in routes() {
         paths.entry(route.path).or_default().insert(
             route.method.to_ascii_lowercase(),
             operation(&components, route),
@@ -659,11 +660,11 @@ fn http_interface_listing_rows_have_unique_sorted_items() {
 
 #[test]
 fn http_interface_route_table_has_unique_routes_and_complete_docs() {
-    let mut routes = BTreeSet::new();
+    let mut seen = BTreeSet::new();
     let mut ids = BTreeSet::new();
-    for route in ROUTES {
+    for route in routes() {
         assert!(
-            routes.insert((route.method, route.path)),
+            seen.insert((route.method, route.path)),
             "{} {} is listed twice",
             route.method,
             route.path
@@ -687,7 +688,7 @@ fn http_interface_route_table_has_unique_routes_and_complete_docs() {
     }
     for (route, older, id) in older_routes() {
         assert!(
-            routes.insert((route.method, older)),
+            seen.insert((route.method, older)),
             "{older} is listed twice"
         );
         assert!(ids.insert(id), "operation id {id} is used twice");
@@ -697,8 +698,7 @@ fn http_interface_route_table_has_unique_routes_and_complete_docs() {
 }
 
 fn paths_in_table() -> BTreeSet<&'static str> {
-    ROUTES
-        .iter()
+    routes()
         .map(|route| route.path)
         .chain(older_routes().map(|(_, older, _)| older))
         .collect()
@@ -764,7 +764,7 @@ async fn http_interface_table_methods_match_the_router() {
     use tower::ServiceExt;
     let (app, registered, _temp) = built_router();
     let mut by_path: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-    for route in ROUTES {
+    for route in routes() {
         by_path.entry(route.path).or_default().insert(route.method);
     }
     for (route, older, _) in older_routes() {

@@ -399,13 +399,16 @@ pub(super) fn mutate(db: &mut Connection, session: &Session, rpc: &GroupRpc) -> 
         993 => {
             let room = text(&fields, 2)?;
             validate_destination(&tx, &session.account, &room)?;
+            // A publish carries text in field 3 and its XML in field 5; a
+            // clear sends both empty.
+            let announcement = text(&fields, 3)?;
             ensure!(
-                text(&fields, 3)?.is_empty(),
+                announcement.is_empty() == text(&fields, 5)?.is_empty(),
                 "unsupported_simulator_group_operation"
             );
             tx.execute(
-                "UPDATE groups SET announcement='' WHERE account=?1 AND room=?2",
-                params![session.account, room],
+                "UPDATE groups SET announcement=?3 WHERE account=?1 AND room=?2",
+                params![session.account, room, announcement],
             )?;
         }
         _ => bail!("unsupported_simulator_group_operation"),

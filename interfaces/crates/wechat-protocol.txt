@@ -1,6 +1,7 @@
 # Public API of the wechat-protocol crate (default features, x86_64-unknown-linux-gnu). Generated from rustdoc JSON; do not edit.
 # Run `pnpm interfaces` after changing the crate. Format: ITEM | SIGNATURE | DOC SUMMARY
 const wechat_protocol::MAX_CONTACT_REMARK_BYTES | usize | Longest personal remark accepted for submission, in UTF-8 bytes.
+const wechat_protocol::MAX_GROUP_ANNOUNCEMENT_CHARS | usize | Longest announcement the Linux editor saves, in characters.
 const wechat_protocol::MAX_MESSAGE_BYTES | usize | MISSING DOC
 const wechat_protocol::ServiceRejected::SESSION_REJECTED | i32 | Code the session boundaries return when they no longer accept the account's credentials.
 const wechat_protocol::calls::app_session::AUTH_COMMAND | u16 | MISSING DOC
@@ -232,6 +233,8 @@ field wechat_protocol::GroupMutation::Rename::group_id | alloc::string::String |
 field wechat_protocol::GroupMutation::Rename::name | alloc::string::String | MISSING DOC
 field wechat_protocol::GroupMutation::SaveToContacts::group_id | alloc::string::String | The joined group, ending in `@chatroom`.
 field wechat_protocol::GroupMutation::SaveToContacts::saved | bool | True to save the group to Contacts, false to remove it.
+field wechat_protocol::GroupMutation::SetAnnouncement::group_id | alloc::string::String | The joined group, ending in `@chatroom`.
+field wechat_protocol::GroupMutation::SetAnnouncement::text | alloc::string::String | Announcement text, at most 2000 characters, with no outer spaces or line breaks.
 field wechat_protocol::GroupMutationReply::accepted | bool | MISSING DOC
 field wechat_protocol::GroupMutationReply::command_results | alloc::vec::Vec<i32> | MISSING DOC
 field wechat_protocol::GroupMutationReply::declared_count | core::option::Option<u32> | MISSING DOC
@@ -1534,6 +1537,8 @@ fn wechat_protocol::forward::decode_app_msg_send | fn(input: &[u8], client_id: &
 fn wechat_protocol::forward::forward_app_msg_xml | fn(sender: &str, raw_xml: &str) -> anyhow::Result<(u32, alloc::string::String)> | Extract the `<appmsg ...>...</appmsg>` subtree from a stored type-`49` message XML, enforce `<disableforward>` restrictions, and append a sibling `<fromusername>` naming `sender` (without an outer `<msg>` wrapper) for CGI `222` submission.
 fn wechat_protocol::forward::location_send_request | fn(destination: &str, content_xml: &str, created_at: u32, client_id: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a CGI `522` (`/cgi-bin/micromsg-bin/newsendmsg`) request for a type-`48` static location pin.
 fn wechat_protocol::forward::validate_location_xml | fn(raw_xml: &str) -> anyhow::Result<alloc::string::String> | Validate a static location XML document (`<msg><location x="..." y="..." .../></msg>`) and return the trimmed canonical XML string.
+fn wechat_protocol::group_announcement_request | fn(state: &wechat_protocol::client::AccountState, action: &wechat_protocol::client::group_mutation::GroupMutation, edit_time: u32, source_id: &str, data_id: &str) -> anyhow::Result<wechat_protocol::client::group_mutation::GroupRpc> | Build the Linux text-only announcement publish: CGI 993 with the group in field 2, the text in field 3, a one-item `<group_notice_item>` XML in field 5, no attachments (field 6 = 0, field 7 absent) and field 8 = 1, which Linux sets when every item is text. Field 4 is never sent. `source_id` and `data_id` are 32 lowercase hex characters; see [`group_announcement_source_id`].
+fn wechat_protocol::group_announcement_source_id | fn(group: &str, own: &str, micros: u64) -> alloc::string::String | The `<sourceid>` Linux writes into an announcement: the MD5, in lowercase hex, of the group ID, this account's ID and the realtime clock in microseconds as decimal text, concatenated.
 fn wechat_protocol::group_contact_request | fn(record: &wechat_protocol::wire::ContactRecord, action: &wechat_protocol::client::group_mutation::GroupMutation) -> anyhow::Result<wechat_protocol::client::group_mutation::GroupRpc> | Build the Linux full-contact write (oplog opcode 2, `ModContact`) for a group remark or save-to-contacts change. `record` must be WeChat's current copy of the group from an exact lookup.
 fn wechat_protocol::group_detail_request | fn(state: &wechat_protocol::client::AccountState, group: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::group_inventory_request | fn(state: &wechat_protocol::client::AccountState, cursor: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
@@ -2936,6 +2941,7 @@ variant wechat_protocol::GroupMutation::Remark | { public fields } | Set or clea
 variant wechat_protocol::GroupMutation::RemoveMembers | { public fields } | MISSING DOC
 variant wechat_protocol::GroupMutation::Rename | { public fields } | MISSING DOC
 variant wechat_protocol::GroupMutation::SaveToContacts | { public fields } | Show or hide a joined group under Contacts → Groups. Membership is unchanged either way.
+variant wechat_protocol::GroupMutation::SetAnnouncement | { public fields } | Publish a text-only announcement, as the Linux editor's publisher sends it without attachments. Built with [`group_announcement_request`].
 variant wechat_protocol::LoginStatus::Approved | - | MISSING DOC
 variant wechat_protocol::LoginStatus::Cancelled | - | MISSING DOC
 variant wechat_protocol::LoginStatus::Completed | - | MISSING DOC

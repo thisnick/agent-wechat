@@ -483,6 +483,14 @@ pub struct NativeGroupMembersRequest {
     /// IDs of the contacts, from 1 to 40, without repeats and without this account's own ID.
     pub members: Vec<String>,
 }
+/// Request to publish a text-only group announcement.
+#[derive(Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NativeGroupAnnouncementRequest {
+    /// Announcement text, at most 2000 characters. Outer spaces and line breaks are removed; line
+    /// breaks inside are kept.
+    pub text: String,
+}
 /// Request to change this account's display name in a group.
 #[derive(Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -880,6 +888,7 @@ pub fn typescript() -> String {
         NativeGroupUpdate::decl(),
         NativeGroupMembersRequest::decl(),
         NativeGroupMyNameRequest::decl(),
+        NativeGroupAnnouncementRequest::decl(),
         NativeThreadNotificationsRequest::decl(),
         NativeThreadPinRequest::decl(),
         NativeTombstone::decl(),

@@ -706,6 +706,15 @@ enum GroupCommand {
         #[command(flatten)]
         options: MutationOptions,
     },
+    /// Publish a text-only group announcement. WeChat lets only the owner and administrators publish.
+    Announce {
+        /// Group ID from wx groups list.
+        id: String,
+        /// Announcement text, at most 2000 characters; outer spaces and line breaks are removed.
+        text: String,
+        #[command(flatten)]
+        options: MutationOptions,
+    },
     /// Save a joined group's invite QR code, fetched live from WeChat. It is valid for about 7 days.
     QrCode {
         /// Group ID from wx groups list.

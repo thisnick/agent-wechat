@@ -172,6 +172,24 @@ fn group_remark_and_save_to_contacts_save_only_what_wechat_accepted() {
         true
     );
 
+    // A text announcement WeChat accepts is saved where a refresh saves it.
+    let announce = GroupMutation::SetAnnouncement {
+        group_id: ROOM.into(),
+        text: "Hike on Saturday".into(),
+    };
+    let (operation, _) = core.admit_group("one", announce, "announce-1").unwrap();
+    let done = core
+        .execute_group("one", &operation.id, |_, rpc| {
+            assert_eq!(rpc.cgi, 993);
+            Ok(p::bytes(1, &p::int32(1, 0)))
+        })
+        .unwrap();
+    assert_eq!(done.state, "succeeded");
+    assert_eq!(
+        core.group_info("one", ROOM).unwrap()["announcement"],
+        "Hike on Saturday"
+    );
+
     // WeChat now reports the group saved, and a refresh stores local_type 1
     // for it. A saved group still takes changes; removing it from Contacts
     // stores local_type 3, as Linux does, and it still takes changes after.

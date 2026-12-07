@@ -118,6 +118,8 @@ request NativeContactUpdate.privacy.hideTheirPosts | boolean, required | Hide th
 request NativeContactUpdate.remark | string, nullable | New personal remark: a string sets it, `null` clears it, and omitting it keeps the current remark. Outer whitespace is removed.
 request NativeForgetRequest | object, rejects unknown fields | Request to delete the account's saved login credentials.
 request NativeForgetRequest.confirm | boolean, required | Must be true. It confirms that the credentials should be deleted.
+request NativeGroupAnnouncementRequest | object, rejects unknown fields | Request to publish a text-only group announcement.
+request NativeGroupAnnouncementRequest.text | string, required | Announcement text, at most 2000 characters. Outer spaces and line breaks are removed; line breaks inside are kept.
 request NativeGroupCreateRequest | object, rejects unknown fields | Request to create a group chat.
 request NativeGroupCreateRequest.members | array of string, required | IDs of the contacts to add, from 2 to 40, without repeats and without this account's own ID.
 request NativeGroupCreateRequest.name | string, nullable, default null | Name for the new group, up to 512 bytes. Optional.
@@ -1940,6 +1942,7 @@ route POST /v1/accounts/{a}/uploads | scope send, request multipart, response un
 route POST /v1/daemon/shutdown | scope owner token, request untyped, response untyped | Stop the daemon. The body repeats the process ID, server ID and ownership generation from the status route, so a stale caller cannot stop a newer daemon.
 route POST /v1/profiles/official | scope admin, request OfficialProfileRequest, response OfficialProfileSelection, sdk request OfficialProfileRequest, sdk response OfficialProfileSelection | Find and attach an official WeChat profile on the daemon host as a new account. The token must cover every account.
 route POST /v1/tokens | scope owner token, request TokenRequest, response untyped | Create an API token limited to chosen accounts and scopes. The secret token value is returned only in this response.
+route PUT /v1/accounts/{a}/groups/{id}/announcement | scope admin, idempotency key required, request NativeGroupAnnouncementRequest, response NativeOperation, status 202, sdk response NativeOperation | Publish a text-only announcement in a group. WeChat lets only the owner and administrators publish.
 route PUT /v1/accounts/{a}/groups/{id}/my-name | scope admin, idempotency key required, request NativeGroupMyNameRequest, response NativeOperation, status 202, sdk response NativeOperation | Set your own display name in a group.
 route PUT /v1/accounts/{a}/sticker-packs/{id}/membership | scope send, idempotency key required, request StickerPackMembershipRequest, response MediaJob, status 202, sdk response MediaJob | Establish eligible-free pack membership, independently of content acquisition.
 route PUT /v1/accounts/{a}/threads/{id}/notifications | scope admin, idempotency key required, request NativeThreadNotificationsRequest, response NativeOperation, status 202, sdk response NativeOperation | Mute or unmute notifications for a chat.

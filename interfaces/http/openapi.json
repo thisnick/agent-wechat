@@ -4458,6 +4458,20 @@
         ],
         "type": "object"
       },
+      "NativeGroupAnnouncementRequest": {
+        "additionalProperties": false,
+        "description": "Request to publish a text-only group announcement.",
+        "properties": {
+          "text": {
+            "description": "Announcement text, at most 2000 characters. Outer spaces and line breaks are removed; line\nbreaks inside are kept.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object"
+      },
       "NativeGroupCreateRequest": {
         "additionalProperties": false,
         "description": "Request to create a group chat.",
@@ -10785,6 +10799,84 @@
           }
         ],
         "summary": "Clear the announcement of a group.",
+        "tags": [
+          "groups"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/NativeOperation"
+          }
+        ]
+      },
+      "put": {
+        "operationId": "setGroupAnnouncement",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Group ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Repeating a request with the same key returns the original result instead of repeating the work.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NativeGroupAnnouncementRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeOperation"
+                }
+              }
+            },
+            "description": "Accepted. The work continues in the background."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Publish a text-only announcement in a group. WeChat lets only the owner and administrators publish.",
         "tags": [
           "groups"
         ],

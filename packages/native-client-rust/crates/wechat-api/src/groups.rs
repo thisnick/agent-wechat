@@ -32,7 +32,7 @@ pub(super) fn routes() -> Router<App> {
         )
         .api_route(
             "/v1/accounts/{a}/groups/{id}/announcement",
-            axum::routing::delete(clear_announcement),
+            axum::routing::delete(clear_announcement).put(set_announcement),
         )
         .api_route(
             "/v1/accounts/{a}/threads/{id}/notifications",
@@ -270,6 +270,17 @@ async fn my_name(
         },
     )
     .await
+}
+async fn set_announcement(
+    State(app): State<App>,
+    Extension(c): Extension<Claims>,
+    Path((a, id)): Path<(String, String)>,
+    headers: HeaderMap,
+    Json(input): Json<contracts::NativeGroupAnnouncementRequest>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let text = input.text.trim_matches([' ', '\n', '\r']).to_owned();
+    let action = GroupMutation::SetAnnouncement { group_id: id, text };
+    submit(app, c, a, headers, action).await
 }
 async fn clear_announcement(
     State(app): State<App>,

@@ -239,6 +239,13 @@ fn cases() -> Vec<Case> {
         case("DELETE", &room("/announcement"), None, k, changed),
         case(
             "PUT",
+            &room("/announcement"),
+            Some(json!({"text":"Hike on Saturday"})),
+            k,
+            changed,
+        ),
+        case(
+            "PUT",
             &format!("threads/{ROOM}/notifications"),
             Some(json!({"muted":true})),
             k,
@@ -397,6 +404,11 @@ async fn every_group_mutation_requires_account_admin_and_a_key() {
         ("DELETE", "groups/room%40chatroom/announcement", json!({})),
         (
             "PUT",
+            "groups/room%40chatroom/announcement",
+            json!({"text":"Hike on Saturday"}),
+        ),
+        (
+            "PUT",
             "threads/room%40chatroom/notifications",
             json!({"muted":true}),
         ),
@@ -480,6 +492,6 @@ async fn every_group_change_during_shutdown_reports_service_stopping() {
             ));
         }
     }
-    assert_eq!(expected.len(), 28);
+    assert_eq!(expected.len(), 30);
     assert_eq!(actual, expected);
 }

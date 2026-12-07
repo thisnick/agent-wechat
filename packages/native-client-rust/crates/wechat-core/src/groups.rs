@@ -57,6 +57,7 @@ fn action_name(action: &GroupMutation) -> &'static str {
         GroupMutation::RemoveMembers { .. } => "remove_members",
         GroupMutation::MyName { .. } => "my_name",
         GroupMutation::ClearAnnouncement { .. } => "clear_announcement",
+        GroupMutation::SetAnnouncement { .. } => "set_announcement",
         GroupMutation::Mute { .. } => "mute",
         GroupMutation::Pin { .. } => "pin",
         GroupMutation::Remark { .. } => "remark",
