@@ -2,7 +2,7 @@ import type { OpenClawConfig, PluginRuntime } from "openclaw/plugin-sdk/core";
 import { createHash } from "node:crypto";
 import { prepareCallAgentProvider } from "./calls-agent.ts";
 import { resolveCallVoiceApiKey } from "./calls-secrets.ts";
-import { resolveConferenceGroupConfig, type ResolvedWeChatVoiceCallsConfig } from "./calls-config.ts";
+import { isCallRealtimeProvider, resolveConferenceGroupConfig, type ResolvedWeChatVoiceCallsConfig } from "./calls-config.ts";
 import { resolveCallVoiceContext } from "./calls-voice-context.ts";
 import {
   callSessionExists,
@@ -94,7 +94,7 @@ type HostSession = Pick<CallVoiceSession, "sendAudio" | "setMediaTimestamp" | "c
   handleBargeIn(options: { force: boolean; audioPlaybackActive: boolean }): void;
   submitToolResult(id: string, result: unknown, options?: { suppressResponse?: boolean }): void | Promise<void>;
   sendUserMessage?(text: string): void;
-  bridge: { outputAudioMode?: string; isConnected(): boolean };
+  bridge: { outputAudioMode?: string; isConnected(): boolean; supportsToolResultSuppression?: boolean };
 };
 type ProviderCapabilities = {
   inputAudioFormats?: Array<{ encoding: string; sampleRateHz: number; channels: number }>;
@@ -267,7 +267,8 @@ export async function prepareOpenClawCallVoice(
         meetingSdk: dependencies?.meetingSdk,
       })
     : undefined;
-  const apiKey = agentMode ? undefined : await resolveCallVoiceApiKey(config, cfg);
+  // An unsupported provider fails preflight below; it never receives a key.
+  const apiKey = agentMode || !isCallRealtimeProvider(config.realtime.provider) ? undefined : await resolveCallVoiceApiKey(config, cfg);
   let selected: { provider: unknown; providerConfig: unknown; capabilities?: ProviderCapabilities };
   try {
     selected = agent
@@ -277,7 +278,7 @@ export async function prepareOpenClawCallVoice(
           configuredProviderId: config.realtime.provider,
           agentId: config.agentId,
           surface: "gateway-relay",
-          providerConfigs: apiKey === undefined ? undefined : { openai: { apiKey } },
+          providerConfigs: apiKey === undefined ? undefined : { [config.realtime.provider]: { apiKey } },
           providerConfigOverrides: {
             ...(config.realtime.model ? { model: config.realtime.model } : {}),
             ...(config.realtime.voice ? { voice: config.realtime.voice } : {}),
@@ -293,7 +294,7 @@ export async function prepareOpenClawCallVoice(
   // and consult through a tool. Continuous models such as GPT-Live stream
   // without reply boundaries, handle interruption and delegate to the agent.
   const continuous = capabilities?.supportsBargeIn === false && capabilities.handlesInputAudioBargeIn === true;
-  if (!agentMode && (selected.provider as { id?: string })?.id !== "openai") throw Error("Calling provider unsupported");
+  if (!agentMode && !isCallRealtimeProvider((selected.provider as { id?: string })?.id)) throw Error("Calling provider unsupported");
   if (
     !capabilities ||
     !fits(capabilities.inputAudioFormats) ||
@@ -311,6 +312,13 @@ export async function prepareOpenClawCallVoice(
     continuous,
     resampler: (inputRate, outputRate) => audioSdk.createStreamingPcmResampler(inputRate, outputRate) as StreamingPcmResampler,
     async open(callbacks, context) {
+      // Google Live labels no reply items: each unlabeled reply gets its own label, and
+      // every clear starts a new one, so a clear fences only the audio it cut off.
+      let unlabeledReply = 0;
+      const clearOutput = (reason?: string) => {
+        unlabeledReply++;
+        callbacks.clear(reason);
+      };
       const signal = context.signal;
       // Re-enter the owning plugin instance for detached provider callbacks.
       // Returning their promise keeps host resources available across awaits.
@@ -475,7 +483,7 @@ export async function prepareOpenClawCallVoice(
           const reduced = restrictCallPolicy(permission, access.toolPolicy);
           if (reduced !== permission) {
             policyReason = "permission_reduced";
-            if (reduced === "none" && !scope.isOwner && !closed && !signal.aborted) callbacks.clear();
+            if (reduced === "none" && !scope.isOwner && !closed && !signal.aborted) clearOutput();
           }
           permission = reduced;
         }
@@ -491,7 +499,7 @@ export async function prepareOpenClawCallVoice(
             forced.close();
             forced = createForced(scope);
           }
-          if (!closed && !signal.aborted) callbacks.clear();
+          if (!closed && !signal.aborted) clearOutput();
         }
         return {
           scope,
@@ -656,7 +664,7 @@ export async function prepareOpenClawCallVoice(
               return consult(question, requestSignal);
             }),
           active: () => inBackground(() => scopeIsCurrent(expected)),
-          clearAudio: callbacks.clear,
+          clearAudio: clearOutput,
           speak: (text, fastContextResult) =>
             inBackground(() => {
               if (scopeIsCurrent(expected))
@@ -693,9 +701,14 @@ export async function prepareOpenClawCallVoice(
           markStrategy: "ignore",
           audioSink: {
             isOpen: () => ready && !closed && !signal.aborted,
-            sendAudio: callbacks.audio,
-            clearAudio: (reason?: string) => callbacks.clear(budgetInterruption ? "output-budget" : reason),
+            sendAudio: continuous
+              ? callbacks.audio
+              : (audio: Buffer, metadata?: { itemId?: string }) => callbacks.audio(audio, { itemId: metadata?.itemId || `reply-${unlabeledReply}` }),
+            clearAudio: (reason?: string) => clearOutput(budgetInterruption ? "output-budget" : reason),
             ...(continuous ? {} : { getPlaybackState: callbacks.playbackState }),
+          },
+          onResponseDone: () => {
+            unlabeledReply++;
           },
           onReady: () => {
             if (!closed && !signal.aborted) {
@@ -719,7 +732,7 @@ export async function prepareOpenClawCallVoice(
             consults.clear();
             forced?.close();
             if (alwaysConsult) forced = createForced(scope);
-            callbacks.clear();
+            clearOutput();
           },
           onTranscript: (role: string, text: string, isFinal: boolean, meta?: { textMode?: string }) => {
             if ((role === "user" || role === "assistant") && typeof text === "string")
@@ -777,8 +790,9 @@ export async function prepareOpenClawCallVoice(
               consults.add(event.callId);
               toolConsulting = true;
               try {
-                // Complete the tool acknowledgment without requesting speech.
-                // Input remains responsive while the result arrives separately.
+                // Complete the tool acknowledgment without requesting speech where the
+                // provider allows it (Google Live doesn't). Input remains responsive
+                // while the result arrives separately.
                 await session.submitToolResult(
                   event.callId,
                   {
@@ -786,7 +800,7 @@ export async function prepareOpenClawCallVoice(
                     message:
                       "The lookup is running. Its result will arrive separately. Do not repeat an acknowledgment; stay quiet unless the caller asks for status or asks another question.",
                   },
-                  { suppressResponse: true },
+                  session.bridge.supportsToolResultSuppression === false ? undefined : { suppressResponse: true },
                 );
               } catch (error) {
                 toolConsulting = false;

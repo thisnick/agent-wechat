@@ -82,7 +82,8 @@ answering of incoming calls does not need it:
 
 ## 3. Add speech provider credentials
 
-Realtime speech uses an OpenAI key. Set `OPENAI_API_KEY` in the **Gateway's
+Realtime speech uses OpenAI (`"provider": "openai"`, the default) or Google
+Gemini Live (`"provider": "google"`). For OpenAI, use an OpenAI key. Set `OPENAI_API_KEY` in the **Gateway's
 environment**, then point the channel at it with a SecretRef:
 
 ```json
@@ -118,6 +119,34 @@ Set `realtime.model` to choose a speech model, or leave it out for the provider'
 | `gpt-realtime-2.1` and its variants | Takes turns. Stops when the caller interrupts. | OpenAI API key |
 | `gpt-live-1` | Talks and listens at once, with the agent's name and persona. | OpenAI API key |
 | `gpt-live-1-codex` | Talks and listens at once. Introduces itself as ChatGPT, without the agent's persona. | ChatGPT sign-in in OpenClaw (2026.10.10 or later), then the API key |
+
+For Gemini Live, set `"provider": "google"` and a model such as `gemini-4-live`. The key
+comes from `realtime.providers.google.apiKey`, or else OpenClaw's Google key
+(`models.providers.google.apiKey`, `GEMINI_API_KEY` or `GOOGLE_API_KEY` in the Gateway
+environment):
+
+```json
+{
+  "calls": {
+    "voice": {
+      "realtime": {
+        "provider": "google",
+        "model": "gemini-4-live",
+        "providers": {
+          "google": {
+            "apiKey": { "source": "env", "provider": "voiceenv", "id": "GEMINI_API_KEY" }
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+Gemini Live takes turns, stops when the caller interrupts, and asks your agent through
+the consult tool, like `gpt-realtime-2.1`. `gemini-4-live` needs OpenClaw 2026.12.4 or
+later. The translation model `gemini-4-live-translate` can't take calls, because it has
+no tools.
 
 ## Models and behavior
 

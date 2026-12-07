@@ -15,6 +15,7 @@ export function callsConfigurationKey(config: ResolvedWeChatCallsConfig): string
     .update(JSON.stringify([config, config.voice && secrets.get(config.voice)]))
     .digest("hex");
 }
+/** The key configured under calls.voice.realtime.providers.<provider>.apiKey. */
 export async function resolveCallVoiceApiKey(
   config: ResolvedWeChatVoiceCallsConfig,
   cfg: unknown,
@@ -27,13 +28,13 @@ export async function resolveCallVoiceApiKey(
       config: (cfg ?? {}) as SecretConfig,
       env,
       value,
-      path: "calls.voice.realtime.providers.openai.apiKey",
+      path: `calls.voice.realtime.providers.${config.realtime.provider}.apiKey`,
       unresolvedReasonStyle: "generic",
     });
     if (resolved.unresolvedRefReason || !resolved.value || resolved.value.length > 8192 || !/^[\x21-\x7e]+$/.test(resolved.value)) throw Error("unresolved");
     return resolved.value;
   } catch {
-    throw Error("Calling OpenAI API key could not be resolved; check OpenClaw secret configuration");
+    throw Error("Calling realtime API key could not be resolved; check OpenClaw secret configuration");
   }
 }
 

@@ -16,6 +16,10 @@ export type ResolvedCallFastContextConfig = {
   fallbackToConsult: boolean;
 };
 export const callSessionScopes = ["per-contact", "per-call"] as const;
+/** Realtime speech providers a bidi call can use; each keeps its key under realtime.providers.<id>. */
+export const callRealtimeProviders = ["openai", "google"] as const;
+export type CallRealtimeProvider = (typeof callRealtimeProviders)[number];
+export const isCallRealtimeProvider = (value: unknown): value is CallRealtimeProvider => callRealtimeProviders.includes(value as CallRealtimeProvider);
 export type CallSessionScope = (typeof callSessionScopes)[number];
 export type WeChatConferenceGroupConfig = {
   autoJoin?: boolean;
@@ -56,7 +60,7 @@ export type WeChatVoiceCallsConfig = {
     consultThinkingLevel?: ConsultThinkingLevel;
     consultFastMode?: boolean;
     fastContext?: { enabled?: boolean; timeoutMs?: number; maxResults?: number; sources?: FastContextSource[]; fallbackToConsult?: boolean };
-    providers?: { openai?: { apiKey?: unknown } };
+    providers?: { openai?: { apiKey?: unknown }; google?: { apiKey?: unknown } };
   };
   toolPolicy?: "none" | "safe-read-only" | "owner";
   /** Host agent consultation creates its own session; opt in to that retention. */
@@ -157,6 +161,14 @@ function fastContextConfig(value: unknown): ResolvedCallFastContextConfig {
     fallbackToConsult: fast.fallbackToConsult === true,
   };
 }
+/**
+ * The selected provider's configured key. An unsupported provider is never given a key
+ * (preflight rejects it); its OpenAI key still counts towards the configuration key.
+ */
+function realtimeProviderApiKey(realtime: NonNullable<WeChatVoiceCallsConfig["realtime"]>): unknown {
+  const provider = realtime.provider ?? "openai";
+  return realtime.providers?.[isCallRealtimeProvider(provider) ? provider : "openai"]?.apiKey;
+}
 function voiceConfig(value: WeChatVoiceCallsConfig | undefined): ResolvedWeChatVoiceCallsConfig | undefined {
   if (!value || value.enabled !== true) return undefined;
   const mode = value.mode ?? "bidi";
@@ -244,7 +256,7 @@ function voiceConfig(value: WeChatVoiceCallsConfig | undefined): ResolvedWeChatV
       sessionScope: value.sessionScope ?? "per-contact",
       maxDurationSeconds,
     },
-    realtime.providers?.openai?.apiKey,
+    realtimeProviderApiKey(realtime),
     transcription.apiKey,
   );
 }
@@ -363,10 +375,11 @@ export const callsConfigSchema = {
           type: "object",
           additionalProperties: false,
           properties: {
-            provider: { ...nameSchema, description: "Use openai. Other providers fail preflight without fallback." },
+            provider: { ...nameSchema, description: "Use openai or google. Other providers fail preflight without fallback." },
             model: {
               ...nameSchema,
-              description: "Speech model, such as gpt-realtime-2.1 or the continuous gpt-live-1-codex; omitted uses the selected provider's default.",
+              description:
+                "Speech model, such as gpt-realtime-2.1, the continuous gpt-live-1-codex or Google's gemini-4-live; omitted uses the selected provider's default.",
             },
             voice: { ...nameSchema, description: "Spoken voice; omitted uses the selected provider's default." },
             instructions: { type: "string", maxLength: 4000, description: "Additional conversation guidance; does not grant tool or account-owner authority." },
@@ -445,6 +458,17 @@ export const callsConfigSchema = {
                     apiKey: {
                       description:
                         "Optional OpenClaw SecretRef or API-key string. Omitted uses the selected agent's OpenAI auth profile or Gateway environment.",
+                    },
+                  },
+                },
+                google: {
+                  type: "object",
+                  additionalProperties: false,
+                  description: "Settings for the google provider (Gemini Live).",
+                  properties: {
+                    apiKey: {
+                      description:
+                        "Optional OpenClaw SecretRef or Gemini API-key string. Omitted uses models.providers.google.apiKey or GEMINI_API_KEY or GOOGLE_API_KEY in the Gateway environment.",
                     },
                   },
                 },
