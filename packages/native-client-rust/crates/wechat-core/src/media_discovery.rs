@@ -718,9 +718,14 @@ fn chat_history_item_tp_media(
     filename: Option<String>,
     media: &crate::chat_history::ItemMedia,
 ) -> Result<Vec<DiscoveredMedia>> {
-    let Some(auth_key) = media.tp_auth_key.as_deref() else {
+    if media.tp_data_url.is_none() && media.tp_thumb_url.is_none() {
         return Ok(vec![]);
-    };
+    }
+    // A WeCom address can't be downloaded without the key its `authkey` header carries.
+    let auth_key = media
+        .tp_auth_key
+        .as_deref()
+        .context(codes::MEDIA_METADATA_INVALID)?;
     // A WeCom image item's `tpdataurl` is the image's standard copy (`tpurl`) or its original
     // (`tphdurl`), and the item doesn't say which: list it as the standard copy, so the checks
     // that only an original passes don't apply to it.

@@ -379,6 +379,21 @@ fn wecom_items_download_from_their_https_addresses() {
     assert_eq!(plans[0].1, format!("{host}?f=std&p=2"));
     assert_eq!(plans[0].3, Some(300));
 
+    // A WeCom address without its auth key can't be downloaded; no address at all lists nothing.
+    let keyless = content.replace("&lt;tpauthkey&gt;3044020100043d&lt;/tpauthkey&gt;", "");
+    let (item, media) = crate::chat_history::item_media(&keyless, "0").unwrap();
+    let Err(error) = discovery::chat_history_item_media(&item, &media) else {
+        panic!("a keyless WeCom address is refused");
+    };
+    assert!(codes::MEDIA_METADATA_INVALID.is(&error), "{error:#}");
+    let addressless = crate::chat_history::ItemMedia {
+        tp_auth_key: Some("3044020100043d".into()),
+        ..Default::default()
+    };
+    assert!(discovery::chat_history_item_media(&item, &addressless)
+        .unwrap()
+        .is_empty());
+
     // An address off the WeCom file host is not offered.
     let off_host = content.replace("wwfile.work.weixin.qq.com", "files.example.com");
     let (item, media) = crate::chat_history::item_media(&off_host, "0").unwrap();
