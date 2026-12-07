@@ -69,9 +69,18 @@ impl std::fmt::Debug for ReceivedContactCard {
             .field("organization", &self.organization)
             .field("city", &self.city)
             .field("province", &self.province)
-            .field("small_head_url", &self.small_head_url.as_ref().map(|_| "[redacted]"))
-            .field("big_head_url", &self.big_head_url.as_ref().map(|_| "[redacted]"))
-            .field("antispam_ticket", &self.antispam_ticket.as_ref().map(|_| "[redacted]"))
+            .field(
+                "small_head_url",
+                &self.small_head_url.as_ref().map(|_| "[redacted]"),
+            )
+            .field(
+                "big_head_url",
+                &self.big_head_url.as_ref().map(|_| "[redacted]"),
+            )
+            .field(
+                "antispam_ticket",
+                &self.antispam_ticket.as_ref().map(|_| "[redacted]"),
+            )
             .finish()
     }
 }
@@ -183,9 +192,9 @@ pub fn parse_contact_card(message_type: u32, content: &str) -> Option<ReceivedCo
             None,
             None,
         ),
-        ReceivedCardKind::Personal | ReceivedCardKind::PhotoAccount | ReceivedCardKind::Channels => {
-            (None, None, None)
-        }
+        ReceivedCardKind::Personal
+        | ReceivedCardKind::PhotoAccount
+        | ReceivedCardKind::Channels => (None, None, None),
     };
     Some(ReceivedContactCard {
         kind,
@@ -256,7 +265,10 @@ mod tests {
         assert_eq!(card.username, "wxid_card");
         assert_eq!(card.alias.as_deref(), Some("alice_id"));
         assert_eq!(card.antispam_ticket.as_deref(), Some("secret-ticket"));
-        assert_eq!(card.big_head_url.as_deref(), Some("https://example.invalid/avatar"));
+        assert_eq!(
+            card.big_head_url.as_deref(),
+            Some("https://example.invalid/avatar")
+        );
         let printed = format!("{card:?}");
         assert!(!printed.contains("secret-ticket") && !printed.contains("example.invalid"));
 
@@ -275,11 +287,15 @@ mod tests {
         assert_eq!(wecom.kind, ReceivedCardKind::Wecom);
         assert_eq!(wecom.organization.as_deref(), Some("Acme"));
         assert_eq!(
-            parse_contact_card(67, "<msg username='desk' nickname='Help'/>").unwrap().kind,
+            parse_contact_card(67, "<msg username='desk' nickname='Help'/>")
+                .unwrap()
+                .kind,
             ReceivedCardKind::CustomerSupport
         );
         assert_eq!(
-            parse_contact_card(42, "<msg username='phacct_1' nickname='Studio'/>").unwrap().kind,
+            parse_contact_card(42, "<msg username='phacct_1' nickname='Studio'/>")
+                .unwrap()
+                .kind,
             ReceivedCardKind::PhotoAccount
         );
     }
@@ -291,9 +307,15 @@ mod tests {
             (42, "<msg nickname='No username'/>".to_owned()),
             (42, "<msg username='wxid card'/>".to_owned()),
             (42, "<msg username='wxid_card'><child/></msg>".to_owned()),
-            (42, "<msg xmlns:x='urn:x' x:username='wxid_card' username='a'/>".to_owned()),
+            (
+                42,
+                "<msg xmlns:x='urn:x' x:username='wxid_card' username='a'/>".to_owned(),
+            ),
             (42, "<!DOCTYPE msg><msg username='wxid_card'/>".to_owned()),
-            (42, format!("<msg username='wxid_card'/>{}", " ".repeat(128 * 1024))),
+            (
+                42,
+                format!("<msg username='wxid_card'/>{}", " ".repeat(128 * 1024)),
+            ),
         ] {
             assert!(parse_contact_card(kind, &xml).is_none(), "{xml:.80}");
         }
@@ -308,7 +330,13 @@ mod tests {
         assert_eq!(card.verified, Some(true));
         assert_eq!(card.cert_info.as_deref(), Some("Music creator"));
         assert!(card.small_head_url.is_some() && card.antispam_ticket.is_none());
-        assert!(parse_channels_card(&CHANNELS_CARD.replace("<type>50</type>", "<type>5</type>")).is_none());
-        assert!(parse_channels_card(&CHANNELS_CARD.replace("<username>v2_synthetic0000@finder</username>", "")).is_none());
+        assert!(
+            parse_channels_card(&CHANNELS_CARD.replace("<type>50</type>", "<type>5</type>"))
+                .is_none()
+        );
+        assert!(parse_channels_card(
+            &CHANNELS_CARD.replace("<username>v2_synthetic0000@finder</username>", "")
+        )
+        .is_none());
     }
 }

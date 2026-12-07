@@ -124,7 +124,10 @@ mod tests {
             "<sysmsg type='trackmsg'><trackmsg/></sysmsg>".into(),
             "<msg><appmsg><type>17</type><title>Location sharing</title></appmsg></msg>".into(),
         ] {
-            assert!(parse_static_location(&xml).is_none(), "accepted malformed location");
+            assert!(
+                parse_static_location(&xml).is_none(),
+                "accepted malformed location"
+            );
         }
     }
 }

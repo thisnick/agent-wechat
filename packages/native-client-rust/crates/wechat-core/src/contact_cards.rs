@@ -6,11 +6,11 @@
 //! element structure. Only display-safe fields are exposed in [`MessageSummary::ContactCard`];
 //! raw avatar URLs, anti-spam tickets, opaque `@stranger` tokens, and OpenIM payloads stay internal.
 use crate::{ContactCardKind, MessageSummary};
-use wechat_protocol::contact_card::{ReceivedCardKind, ReceivedContactCard};
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use wechat_error::codes;
+use wechat_protocol::contact_card::{ReceivedCardKind, ReceivedContactCard};
 
 /// Send a native WeChat contact card to a chat.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]

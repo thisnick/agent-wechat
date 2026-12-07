@@ -4,7 +4,10 @@ use roxmltree::Node;
 
 /// The one child element named `name`, without a namespace. None when there is
 /// no such child or more than one.
-pub(crate) fn only_child<'a, 'input>(node: Node<'a, 'input>, name: &str) -> Option<Node<'a, 'input>> {
+pub(crate) fn only_child<'a, 'input>(
+    node: Node<'a, 'input>,
+    name: &str,
+) -> Option<Node<'a, 'input>> {
     let mut matches = node
         .children()
         .filter(|n| n.is_element() && n.tag_name().name() == name);

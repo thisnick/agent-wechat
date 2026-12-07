@@ -7,9 +7,9 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use wechat_protocol::chat_history as protocol;
 
+pub(crate) use protocol::ItemMedia;
 #[cfg(test)]
 pub(crate) use protocol::{MAX_DEPTH, MAX_ITEMS, MAX_XML_NODES};
-pub(crate) use protocol::ItemMedia;
 
 /// A forwarded chat history, the messages a Combine and Forward message carries.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]

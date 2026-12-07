@@ -126,10 +126,16 @@ mod tests {
         assert_eq!(card.description.as_deref(), Some("Post & description"));
         assert_eq!(card.publisher.as_deref(), Some("Publisher"));
         assert_eq!(card.duration_seconds, Some(96));
-        assert_eq!(card.cover_url.as_deref(), Some("https://example.invalid/private-cover"));
+        assert_eq!(
+            card.cover_url.as_deref(),
+            Some("https://example.invalid/private-cover")
+        );
         let video = card.video.unwrap();
         assert_eq!(video.object_id, 18446744073709551000);
-        assert_eq!(video.nonce, "12345678901234567890_0_38_12_4_private-context");
+        assert_eq!(
+            video.nonce,
+            "12345678901234567890_0_38_12_4_private-context"
+        );
     }
 
     #[test]
@@ -145,8 +151,13 @@ mod tests {
             let card = parse_channels_post_card(&xml).unwrap();
             assert!(card.video.is_none(), "{xml}");
         }
-        assert!(parse_channels_post_card(&CARD.replace("<type>51</type>", "<type>5</type>")).is_none());
-        assert!(parse_channels_post_card(&CARD.replace("<finderFeed>", "<finderFeed/><finderFeed>")).is_none());
+        assert!(
+            parse_channels_post_card(&CARD.replace("<type>51</type>", "<type>5</type>")).is_none()
+        );
+        assert!(parse_channels_post_card(
+            &CARD.replace("<finderFeed>", "<finderFeed/><finderFeed>")
+        )
+        .is_none());
         assert!(parse_channels_post_card(&CARD.replace("finderFeed", "unknownFeed")).is_none());
     }
 }

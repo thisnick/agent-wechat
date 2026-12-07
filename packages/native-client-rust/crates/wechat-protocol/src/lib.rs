@@ -78,8 +78,8 @@
 pub mod business;
 
 pub mod calls;
-pub mod chat_history;
 pub mod channels_card;
+pub mod chat_history;
 mod client;
 mod errors;
 pub use errors::{is_session_rejected, AccountInterrupted, Service, ServiceRejected};

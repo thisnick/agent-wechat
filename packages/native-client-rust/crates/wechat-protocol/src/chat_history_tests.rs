@@ -119,7 +119,10 @@ fn fields_are_read_from_the_item_and_its_source() {
     assert_eq!(file.advertised_byte_length, Some(31_457_280));
     assert_eq!(file.duration_seconds, None);
     let printed = format!("{parsed:?}");
-    assert!(!printed.contains("private") && !printed.contains("abc"), "{printed}");
+    assert!(
+        !printed.contains("private") && !printed.contains("abc"),
+        "{printed}"
+    );
     let video = &parsed.items[1];
     assert_eq!(video.kind, ChatHistoryItemKind::Video);
     assert_eq!(video.duration_seconds, Some(12));
@@ -327,7 +330,11 @@ fn item_media_reaches_only_listed_items_and_redacts_debug() {
 #[test]
 fn reads_redacted_real_message_fixtures() {
     let flat = history(include_str!("../fixtures/merged-forward.xml"));
-    let senders: Vec<_> = flat.items.iter().map(|i| i.sender_name.as_deref().unwrap()).collect();
+    let senders: Vec<_> = flat
+        .items
+        .iter()
+        .map(|i| i.sender_name.as_deref().unwrap())
+        .collect();
     assert_eq!(senders, ["Alice", "Bob", "Alice", "Carol"]);
     let kinds: Vec<_> = flat.items.iter().map(|i| i.kind).collect();
     assert_eq!(

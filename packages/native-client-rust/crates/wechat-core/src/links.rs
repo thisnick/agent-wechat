@@ -168,7 +168,11 @@ pub(crate) fn text(node: roxmltree::Node<'_, '_>, name: &str, max: usize) -> Opt
 }
 /// `content` is the message XML that `app` was parsed from; the Channels card reader in
 /// `wechat-protocol` reads it again rather than taking a `roxmltree` node.
-pub(crate) fn parse(content: &str, app: roxmltree::Node<'_, '_>, subtype: i32) -> Option<ParsedLink> {
+pub(crate) fn parse(
+    content: &str,
+    app: roxmltree::Node<'_, '_>,
+    subtype: i32,
+) -> Option<ParsedLink> {
     match subtype {
         3..=5 => {}
         51 => return parse_channels(content, app),
