@@ -8,6 +8,8 @@ pub use contact_requests::{ContactRequestQuery, ContactUpdate};
 pub use wechat_protocol::{ContactPrivacySettings, MAX_CONTACT_REMARK_BYTES};
 #[path = "checkpoint.rs"]
 mod checkpoint;
+#[path = "contact_labels.rs"]
+mod contact_labels;
 #[path = "contact_remarks.rs"]
 mod contact_remarks;
 #[path = "contact_sync.rs"]
@@ -2573,6 +2575,9 @@ impl Core {
                     )?;
                 }
                 core.refresh_contact_remarks(&owned, true)?;
+                // A failed label refresh is kept with its reason and retried
+                // later; it never stops the tick.
+                let _ = core.refresh_due_contact_labels(&owned, true, Some(&mut permit));
                 if core.store.pending_sync_count(&owned)? == 0 {
                     if core.push_connected(&owned) {
                         core.publish_profile_checkpoint(&owned)?;

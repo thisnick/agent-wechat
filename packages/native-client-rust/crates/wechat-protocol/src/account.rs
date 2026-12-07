@@ -864,7 +864,7 @@ impl NativeClient {
             .await
     }
 
-    pub(crate) async fn account_single_rpc_guarded<T, Build, Decode, Guard>(
+    async fn account_single_rpc_guarded<T, Build, Decode, Guard>(
         &self,
         build: Build,
         decode: Decode,

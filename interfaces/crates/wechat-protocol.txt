@@ -23,6 +23,13 @@ const wechat_protocol::calls::video_packet::P2S_SCENE_FLOATING | u32 | `video_p2
 const wechat_protocol::calls::video_packet::P2S_SCENE_NORMAL | u32 | `video_p2s.u32IsFloatingWindow` (field 46) while the receiver shows the picture normally.
 const wechat_protocol::calls::video_packet::VIDEO_ARQ_RESPONSE_PREFIX | u8 | First byte of a `0x67` ARQ response (retransmitted RSM video packet).
 const wechat_protocol::calls::video_qos::POST_DROP_KEYFRAME_HOLD_MS | u64 | Longest time received P-frames are held after an unrecovered frame loss while waiting for a keyframe. Shared by the receive path, which keeps showing the last good picture, and by P2S telemetry, so both agree on frames lost in the network. Frames the daemon drops from its own queue are held by the receive path only.
+const wechat_protocol::contact_labels::ADD_CGI | (u16, &str) | CGI and path of the label create request.
+const wechat_protocol::contact_labels::DELETE_CGI | (u16, &str) | CGI and path of the label delete request.
+const wechat_protocol::contact_labels::FORBIDDEN_LABEL_CHARS | [char; 5] | Characters the official Contacts Manager refuses in a label name; the ASCII comma also separates IDs on the wire.
+const wechat_protocol::contact_labels::LIST_CGI | (u16, &str) | CGI and path of the label list request.
+const wechat_protocol::contact_labels::MAX_LABEL_NAME_UTF16 | usize | Longest label name the official Contacts Manager accepts, in UTF-16 units.
+const wechat_protocol::contact_labels::MODIFY_CGI | (u16, &str) | CGI and path of the request that replaces contacts' label sets.
+const wechat_protocol::contact_labels::UPDATE_CGI | (u16, &str) | CGI and path of the label rename request.
 const wechat_protocol::contact_sync::CONTACT_SELECTOR | u64 | MISSING DOC
 const wechat_protocol::file_upload::MAX_RESERVED_FILE_BYTES | usize | MISSING DOC
 const wechat_protocol::forward::MAX_COMBINE_FORWARD_ITEMS | usize | Maximum number of source messages packaged into one combine-and-forward (`49/19`) record.
@@ -83,7 +90,6 @@ enum wechat_protocol::media::MediaQuality | enum | MISSING DOC
 enum wechat_protocol::media_send::SendStatus | enum | MISSING DOC
 enum wechat_protocol::protobuf::Value | enum | MISSING DOC
 enum wechat_protocol::sticker_packs::StickerPackFeed | enum | Feed selected by the supported Linux pack-list producer.
-enum wechat_protocol::thread_preferences::LoginCompletionStage | enum | Login completion stage marker for diagnostics without exposing secrets.
 enum wechat_protocol::transport::DestinationPolicy | #[non_exhaustive] enum | Which network addresses a [`NativeHttpTransport`] may connect to.
 enum wechat_protocol::transport::HttpMethod | enum | HTTP request method supported by protocol and media exchanges.
 enum wechat_protocol::transport::ReadOutcome | enum | Result of a bounded [`AsyncByteStream::read`] call.
@@ -679,8 +685,10 @@ field wechat_protocol::contact_card::ContactCardProfile::short_py | alloc::strin
 field wechat_protocol::contact_card::ContactCardProfile::signature | alloc::string::String | Bio/signature text, when set.
 field wechat_protocol::contact_card::ContactCardProfile::small_head_url | alloc::string::String | Small avatar URL advertised by the contact record, if any.
 field wechat_protocol::contact_card::ContactCardProfile::username | alloc::string::String | Canonical WeChat username (`wxid_*`, `gh_*`, `weixin`, etc.).
-field wechat_protocol::contact_labels::ContactLabel::id | u32 | Numeric server-assigned contact label identifier.
-field wechat_protocol::contact_labels::ContactLabel::name | alloc::string::String | Human-readable label name.
+field wechat_protocol::contact_labels::ContactLabel::id | u32 | Server-assigned label ID; never 0.
+field wechat_protocol::contact_labels::ContactLabel::name | alloc::string::String | Label name as the server returned it.
+field wechat_protocol::contact_labels::ContactLabelAssignment::label_ids | alloc::vec::Vec<u32> | Complete replacement set of label IDs; empty clears all labels.
+field wechat_protocol::contact_labels::ContactLabelAssignment::username | alloc::string::String | Contact username.
 field wechat_protocol::contact_sync::ContactSyncBatch::commands | alloc::vec::Vec<wechat_protocol::wire::SyncCommand> | MISSING DOC
 field wechat_protocol::contact_sync::ContactSyncBatch::continuation | alloc::vec::Vec<u64> | MISSING DOC
 field wechat_protocol::contact_sync::ContactSyncBatch::cursor | alloc::vec::Vec<u8> | MISSING DOC
@@ -922,16 +930,8 @@ field wechat_protocol::quote_send::QuoteReference::from_user | alloc::string::St
 field wechat_protocol::quote_send::QuoteReference::message_type | i32 | MISSING DOC
 field wechat_protocol::quote_send::QuoteReference::msg_source | core::option::Option<alloc::string::String> | MISSING DOC
 field wechat_protocol::quote_send::QuoteReference::server_id | alloc::string::String | MISSING DOC
-field wechat_protocol::status_notify::RemoteThreadRead::created_at | u32 | Notification creation timestamp in Unix seconds.
-field wechat_protocol::status_notify::RemoteThreadRead::message_id | alloc::string::String | Server message ID reported as last read.
-field wechat_protocol::status_notify::RemoteThreadRead::thread | alloc::string::String | Target peer or room username.
-field wechat_protocol::status_notify::RemoteThreadRead::through_time | u64 | Monotonic read-through timestamp in Unix seconds.
-field wechat_protocol::status_notify::SessionReadNotification::client_message_id | alloc::string::String | A stable request identity retained with the durable frozen boundary.
-field wechat_protocol::status_notify::SessionReadNotification::last_message_create_time | u32 | Creation timestamp (Unix seconds) of that message.
-field wechat_protocol::status_notify::SessionReadNotification::last_message_server_id | alloc::string::String | Decimal server message ID of the last read message.
-field wechat_protocol::status_notify::SessionReadNotification::peer_username | alloc::string::String | Target peer or group username.
-field wechat_protocol::status_notify::SessionReadReply::accepted | bool | Whether `service_code == 0`.
-field wechat_protocol::status_notify::SessionReadReply::service_code | i32 | Service return code from `BaseResponse`.
+field wechat_protocol::read_control::RemoteThreadRead::thread | alloc::string::String | Peer or group username of the conversation.
+field wechat_protocol::read_control::RemoteThreadRead::through_time | i64 | Read-through cutoff in Unix seconds. The official handler uses the AddMsg notification time as its local clear cutoff; the JSON last-message time is not that cutoff.
 field wechat_protocol::sticker_packs::StickerPackCaption::captions | alloc::vec::Vec<(alloc::string::String, alloc::string::String)> | Official language/text pairs; empty values are omitted.
 field wechat_protocol::sticker_packs::StickerPackCaption::id | alloc::string::String | Content MD5 used to join the row to an item.
 field wechat_protocol::sticker_packs::StickerPackCaptions::items | alloc::vec::Vec<wechat_protocol::sticker_packs::StickerPackCaption> | Caption rows in service order.
@@ -968,11 +968,6 @@ field wechat_protocol::sticker_send::StickerSendChunk::source | &'a [u8] | Compl
 field wechat_protocol::sticker_upload::StickerUploadAcknowledgement::next_offset | u32 | First byte not yet acknowledged by the service.
 field wechat_protocol::sticker_upload::StickerUploadAcknowledgement::raw | alloc::vec::Vec<u8> | Original response, including unassigned optional fields. Protect at rest.
 field wechat_protocol::sticker_upload::StickerUploadAcknowledgement::total_bytes | u32 | Source size echoed by the service.
-field wechat_protocol::thread_preferences::LanLoginPeer::local | core::net::ip_addr::IpAddr | Local device IPv4 address.
-field wechat_protocol::thread_preferences::LanLoginPeer::scanner | core::net::ip_addr::IpAddr | Scanning peer device IPv4 address.
-field wechat_protocol::thread_preferences::ThreadPreferenceFlags::group_folded | core::option::Option<bool> | Whether the group is folded in the chat list.
-field wechat_protocol::thread_preferences::ThreadPreferenceFlags::muted | core::option::Option<bool> | Whether notifications are muted for this conversation.
-field wechat_protocol::thread_preferences::ThreadPreferenceFlags::pinned | core::option::Option<bool> | Whether the conversation is pinned/sticky.
 field wechat_protocol::transport::HttpRequest::body | alloc::vec::Vec<u8> | Request body bytes (empty for `GET`).
 field wechat_protocol::transport::HttpRequest::headers | alloc::vec::Vec<(alloc::string::String, alloc::string::String)> | Additional request headers `(name, value)`.
 field wechat_protocol::transport::HttpRequest::max_response_bytes | usize | Maximum response body bytes permitted before failing closed.
@@ -1177,7 +1172,6 @@ fn wechat_protocol::NativeClient::channels_media | async fn(&self, post: &wechat
 fn wechat_protocol::NativeClient::channels_page | async fn(&self, post: &wechat_protocol::client::channels::ChannelsPost) -> anyhow::Result<wechat_protocol::client::channels::ChannelsPage> | Request the authenticated page address for a Channels post. Submitted once.
 fn wechat_protocol::NativeClient::channels_ticket | async fn(&self) -> anyhow::Result<wechat_protocol::client::channels::ChannelsTicket> | Request a new H5 ticket for Channels post lookups. Submitted once, without renewal or retry.
 fn wechat_protocol::NativeClient::complete_login_async | async fn(&self, attempt: &mut wechat_protocol::client::LoginAttempt) -> anyhow::Result<wechat_protocol::client::AccountState> | Asynchronously exchange an approved challenge for secret account credentials once using this client's [`crate::transport::ProtocolTransport`].
-fn wechat_protocol::NativeClient::contact_labels_guarded | async fn<F>(&self, before_submit: F) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::contact_labels::ContactLabel>> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + wechat_protocol::transport::MaybeSend + 'static | Fetch saved contact labels through CGI 639 (`/cgi-bin/micromsg-bin/getcontactlabellist`).
 fn wechat_protocol::NativeClient::contact_rpc_raw | async fn(&self, request: &wechat_protocol::client::contact_requests::ContactRpc) -> anyhow::Result<alloc::vec::Vec<u8>> | Return authenticated contact reply bytes for protected caller-owned receipt storage.
 fn wechat_protocol::NativeClient::contact_sync | async fn(&self, cursor: &[u8], message_cursor: &[u8], continuation: bool) -> anyhow::Result<wechat_protocol::contact_sync::ContactSyncBatch> | MISSING DOC
 fn wechat_protocol::NativeClient::custom_stickers_raw | async fn(&self, request: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | Return one custom-list or metadata reply for caller-owned receipt retention. The request must come from the bounded custom-sticker builders.
@@ -1203,7 +1197,6 @@ fn wechat_protocol::NativeClient::lookup_openim_contact_raw | async fn(&self, us
 fn wechat_protocol::NativeClient::lookup_room | async fn(&self, room_id: &str, version: u32) -> anyhow::Result<wechat_protocol::wire::RoomRoster> | MISSING DOC
 fn wechat_protocol::NativeClient::lookup_room_raw | async fn(&self, room_id: &str, version: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::NativeClient::lookup_room_receipt | async fn(&self, room_id: &str, version: u32) -> anyhow::Result<wechat_protocol::client::group_inventory::MetadataReply<wechat_protocol::wire::RoomRoster>> | MISSING DOC
-fn wechat_protocol::NativeClient::mobile_heartbeat_guarded | async fn<F>(&self, cursor: &[u8], now_secs: u32, before_submit: F) -> anyhow::Result<wechat_protocol::wire::Heartbeat> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + wechat_protocol::transport::MaybeSend + 'static | Send CGI `518` (`/cgi-bin/micromsg-bin/heartbeat`) using [`decode_mobile_heartbeat`].
 fn wechat_protocol::NativeClient::mutate_custom_sticker | async fn(&self, id: &str, action: &wechat_protocol::custom_stickers::CustomStickerMutation) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit one journaled Saved mutation and return the original response even on service rejection. Retain it before decoding and then refresh the list. A transport error after submission leaves an uncertain outcome.
 fn wechat_protocol::NativeClient::notify_read_session | async fn(&self, notification: &wechat_protocol::client::status_notify::SessionReadNotification) -> anyhow::Result<wechat_protocol::client::status_notify::SessionReadReply> | MISSING DOC
 fn wechat_protocol::NativeClient::open_push_connection | async fn(&self) -> anyhow::Result<wechat_protocol::client::account::push::AsyncPushConnection> | Open an authenticated asynchronous notification connection using this client's [`crate::transport::ProtocolTransport`].
@@ -1496,10 +1489,21 @@ fn wechat_protocol::calls::voice_offer::VoiceOffer::internal_channel_identity | 
 fn wechat_protocol::calls::voice_offer::VoiceOffer::sdk_info | fn(&self) -> &[u8] | MISSING DOC
 fn wechat_protocol::contact_card::contact_card_xml | fn(profile: &wechat_protocol::contact_card::ContactCardProfile) -> anyhow::Result<alloc::string::String> | Serialize a [`ContactCardProfile`] into the `<msg .../>` XML payload expected by WeChat's type-`42` contact-card send handler.
 fn wechat_protocol::contact_card::decode_contact_card_profile | fn(raw_mod_contact: &[u8]) -> anyhow::Result<wechat_protocol::contact_card::ContactCardProfile> | Extract contact-card fields from a raw protobuf-encoded `ModContact` message.
-fn wechat_protocol::contact_labels::contact_label_list_request | fn(state: &wechat_protocol::client::AccountState) -> anyhow::Result<alloc::vec::Vec<u8>> | Build a CGI 639 (`/cgi-bin/micromsg-bin/getcontactlabellist`) request body.
-fn wechat_protocol::contact_labels::decode_contact_label_list | fn(input: &[u8]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::contact_labels::ContactLabel>> | Decode a CGI 639 (`/cgi-bin/micromsg-bin/getcontactlabellist`) response body.
-fn wechat_protocol::contact_labels::decode_deleted_contact | fn(payload: &[u8]) -> anyhow::Result<alloc::string::String> | Decode the identity in an authenticated DelContact (sync command 4).
-fn wechat_protocol::contact_labels::label_ids | fn(record: &wechat_protocol::wire::ContactRecord) -> anyhow::Result<alloc::vec::Vec<u32>> | Extract deduplicated numeric label IDs from field 61 of a `ContactRecord`.
+fn wechat_protocol::contact_fields::contact_mute_patch | fn(record: &wechat_protocol::wire::ContactRecord) -> anyhow::Result<core::option::Option<bool>> | Whether a ModContact mutes a direct chat, when it says so. Only the understood masks (field 7 `0x200` or `0xa00`) are read from flag field 8; groups, other partial masks and version-controlled flag updates return `None` so the caller keeps their sync receipt.
+fn wechat_protocol::contact_fields::contact_pin_patch | fn(record: &wechat_protocol::wire::ContactRecord) -> anyhow::Result<core::option::Option<bool>> | Whether a ModContact pins the chat, when it says so: mask `u32::MAX` or `0x800`, or `0xa00` for a direct chat, then bit `0x800` of flag field 8. Version-controlled flag updates return `None`.
+fn wechat_protocol::contact_fields::decode_deleted_contact | fn(payload: &[u8]) -> anyhow::Result<alloc::string::String> | The username a DelContact (sync command 4) removes: field 1 is a nested SKBuiltinString whose field 1 is the username; optional fields 2 and 3 must be 32-bit varints.
+fn wechat_protocol::contact_labels::add_labels_request | fn(state: &wechat_protocol::client::AccountState, names: &[&str]) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactRpc> | CGI 635 request: `{1: BaseRequest, 2: count, 3: repeated {1: name, 2: 0xffffffff}}`.
+fn wechat_protocol::contact_labels::contact_label_list | fn(record: &wechat_protocol::wire::ContactRecord) -> anyhow::Result<core::option::Option<alloc::string::String>> | The label ID string a ModContact carries in field 61, verbatim. `None` when the command does not carry the field, which is not the same as an empty string (no labels).
+fn wechat_protocol::contact_labels::decode_added_labels | fn(input: &[u8]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::contact_labels::ContactLabel>> | Decode a CGI 635 reply into the created labels with their new IDs.
+fn wechat_protocol::contact_labels::decode_label_ack | fn(input: &[u8]) -> anyhow::Result<()> | Decode a reply that carries only `{1: BaseResponse}` (CGIs 636, 637, 638).
+fn wechat_protocol::contact_labels::decode_label_list | fn(input: &[u8]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::contact_labels::ContactLabel>> | Decode a CGI 639 reply into the account's labels in server order.
+fn wechat_protocol::contact_labels::delete_labels_request | fn(state: &wechat_protocol::client::AccountState, ids: &[u32]) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactRpc> | CGI 636 request: `{1: BaseRequest, 2: "id,id,..."}`.
+fn wechat_protocol::contact_labels::join_label_ids | fn(ids: &[u32]) -> anyhow::Result<alloc::string::String> | Join label IDs as the official client does: decimal, comma-separated, no trailing comma; an empty set is the empty string.
+fn wechat_protocol::contact_labels::label_list_request | fn(state: &wechat_protocol::client::AccountState) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactRpc> | CGI 639 request: `{1: BaseRequest}`. Submit it with [`NativeClient::contact_rpc_raw`](crate::NativeClient::contact_rpc_raw).
+fn wechat_protocol::contact_labels::modify_contact_labels_request | fn(state: &wechat_protocol::client::AccountState, assignments: &[wechat_protocol::contact_labels::ContactLabelAssignment]) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactRpc> | CGI 638 request: `{1: BaseRequest, 2: count, 3: repeated {1: username, 2: "id,id,..."}}`. Field 2 of each entry is always written, as the empty string to clear.
+fn wechat_protocol::contact_labels::parse_label_ids | fn(list: &str) -> anyhow::Result<alloc::vec::Vec<u32>> | Parse a comma-separated label ID string (ModContact field 61, or the profile's copy of it). Empty tokens are skipped; repeated IDs keep their first position; anything else that is not a non-zero `u32` is an error.
+fn wechat_protocol::contact_labels::rename_label_request | fn(state: &wechat_protocol::client::AccountState, label: &wechat_protocol::contact_labels::ContactLabel) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactRpc> | CGI 637 request: `{1: BaseRequest, 2: {1: name, 2: id}}`.
+fn wechat_protocol::contact_labels::validate_label_name | fn(name: &str) -> anyhow::Result<()> | Check a label name against the official Contacts Manager rules: not blank, at most [`MAX_LABEL_NAME_UTF16`] UTF-16 units, no control characters and none of [`FORBIDDEN_LABEL_CHARS`]. Duplicate names need the current list and are the caller's check.
 fn wechat_protocol::contact_notification_request | fn(record: &wechat_protocol::wire::ContactRecord, muted: bool) -> anyhow::Result<wechat_protocol::client::group_mutation::GroupRpc> | Direct contact writes use the official full-contact oplog shape. Fetch a current record first; change only the mute bit and preserve all other bytes.
 fn wechat_protocol::contact_pinning_requests | fn(record: &wechat_protocol::wire::ContactRecord, pinned: bool) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::client::group_mutation::GroupRpc>> | Ordinary Linux pin/unpin copies the complete contact, changes primary bit 0x800, and sends ModContact through oplog2. The secondary mask is a uint64. A folded group is removed from its message box in a preceding oplog74 step.
 fn wechat_protocol::contact_privacy_request | fn(state: &wechat_protocol::client::AccountState, username: &str, before: &wechat_protocol::client::contact_privacy::ContactPrivacySettings, after: &wechat_protocol::client::contact_privacy::ContactPrivacySettings) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactRpc> | Prepare changed privacy masks only; an unchanged selection is not a request. Each mutation is submitted once, with its original request and reply retained by the caller.
@@ -1681,6 +1685,9 @@ fn wechat_protocol::quote_send::QuoteReference::validate | fn(&self) -> anyhow::
 fn wechat_protocol::quote_send::quote_send_request | fn(state: &wechat_protocol::client::AccountState, destination: &str, client_id: &str, created_at: u32, content: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit the persisted quote XML with the reply subtype in AppMsg.Type. Reference MsgSource inside the XML is separate from outgoing MsgSource.
 fn wechat_protocol::quote_send::quote_send_request_with_source | fn(state: &wechat_protocol::client::AccountState, destination: &str, client_id: &str, created_at: u32, content: &str, source: core::option::Option<&str>) -> anyhow::Result<alloc::vec::Vec<u8>> | Outgoing source belongs to this reply; embedded reference source stays in XML.
 fn wechat_protocol::quote_send::quote_xml | fn(sender: &str, text: &str, reference: &wechat_protocol::quote_send::QuoteReference) -> anyhow::Result<alloc::string::String> | Build an appmsg fragment, followed by fromusername, as required by the app-message carrier. Embedded source XML remains text inside content.
+fn wechat_protocol::read_control::parse_remote_thread_entry_read | fn(message: &wechat_protocol::wire::AddMessage, own_username: &str) -> core::option::Option<wechat_protocol::read_control::RemoteThreadRead> | Project only the shared unread component for the strict own-to-peer entry form. Linux 4.1.13.26's 0x61f92c0 -> 0x638ce60 -> 0x638dd10 uses the outer AddMsg time. Session preparation, recent handling and observers stay pending.
+fn wechat_protocol::read_control::parse_remote_thread_exit_read | fn(message: &wechat_protocol::wire::AddMessage, own_username: &str) -> core::option::Option<wechat_protocol::read_control::RemoteThreadRead> | Opcode 5 includes a bounded unread-clear side effect, plus distinct session exit behavior. Parsing this form does not mark its complete control applied.
+fn wechat_protocol::read_control::parse_remote_thread_read | fn(message: &wechat_protocol::wire::AddMessage, own_username: &str) -> core::option::Option<wechat_protocol::read_control::RemoteThreadRead> | Return only the observed own-account -> peer opcode 1 lastMessage form. Missing, ambiguous, foreign-account and other opcode controls remain blocked by the caller; opcodes 2 and 5 are not aliases for opcode 1.
 fn wechat_protocol::remove_contact_request | fn(username: &str) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactRpc> | Prepare account-scoped contact removal; preserves the other account's relationship.
 fn wechat_protocol::send_contact_request_rpc | fn(state: &wechat_protocol::client::AccountState, input: &wechat_protocol::client::contact_requests::SendContactRequest) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactRpc> | Prepare operation 2 using the discovery ticket; no automatic fallback or retry.
 fn wechat_protocol::silk::decode | #[cfg(feature = \"voice-silk\")] fn(input: &[u8]) -> anyhow::Result<alloc::vec::Vec<i16>> | Decode a validated `#!SILK_V3` voice note into mono 16 kHz signed 16-bit PCM using the bundled SILK C decoder. Requires the `voice-silk` feature.
@@ -1688,9 +1695,6 @@ fn wechat_protocol::silk::encode | #[cfg(feature = \"voice-silk\")] fn(pcm: &[i1
 fn wechat_protocol::silk::is_silk | fn(input: &[u8]) -> bool | Returns true when `input` begins with a WeChat SILK v3 header (either with its leading byte prefix or bare `#!SILK_V3`).
 fn wechat_protocol::silk::validate_framing | fn(input: &[u8]) -> anyhow::Result<u32> | Validate a WeChat-prefixed `#!SILK_V3` stream's header, packet lengths and duration bounds, returning the total duration in milliseconds.
 fn wechat_protocol::silk::wav | fn(pcm: &[i16]) -> anyhow::Result<alloc::vec::Vec<u8>> | Wrap mono 16 kHz signed 16-bit PCM samples in an uncompressed RIFF/WAVE container.
-fn wechat_protocol::status_notify::parse_remote_thread_entry_read | fn(message: &wechat_protocol::wire::AddMessage, own_username: &str) -> core::option::Option<wechat_protocol::client::status_notify::RemoteThreadRead> | Strictly parse a remote thread-entry read notification (type 51, `<op id="2">`).
-fn wechat_protocol::status_notify::parse_remote_thread_exit_read | fn(message: &wechat_protocol::wire::AddMessage, own_username: &str) -> core::option::Option<wechat_protocol::client::status_notify::RemoteThreadRead> | Strictly parse a remote thread-exit read notification (type 51, `<op id="5">`).
-fn wechat_protocol::status_notify::parse_remote_thread_read | fn(message: &wechat_protocol::wire::AddMessage, own_username: &str) -> core::option::Option<wechat_protocol::client::status_notify::RemoteThreadRead> | Strictly parse a remote thread-read notification (type 51, `<op id="1">`).
 fn wechat_protocol::sticker_packs::decode_sticker_pack_acquisition | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::media::MediaDescriptor> | Decode the response-bound file-ID, AES key and exact plaintext archive size. The result contains credentials and must not appear in logs or public results.
 fn wechat_protocol::sticker_packs::decode_sticker_pack_captions | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::sticker_packs::StickerPackCaptions> | Decode captions by MD5/language rather than assuming positional correspondence.
 fn wechat_protocol::sticker_packs::decode_sticker_pack_detail | fn(raw: &[u8], expected: &str) -> anyhow::Result<wechat_protocol::sticker_packs::StickerPackDetail> | Decode a detail and its per-item extension, checking requested product identity.
@@ -1705,9 +1709,6 @@ fn wechat_protocol::sticker_send::sticker_send_request | fn(state: &wechat_proto
 fn wechat_protocol::sticker_send::sticker_wire_type | fn(bytes: &[u8]) -> i32 | Official CGI 175 (`sendemoji`) and `<emoji type="...">` format code derived from verified sticker bytes: PNG is `1`, JPEG is `5`, and GIF, WXGF or any other fallback is `2`.
 fn wechat_protocol::sticker_upload::decode_sticker_upload | fn(raw: &[u8], offset: u32, total: u32, expected_md5: &str) -> anyhow::Result<wechat_protocol::sticker_upload::StickerUploadAcknowledgement> | Validate chunk progress or identity-bound completion of an existing upload. Rejected, stale, nonadvancing and mismatched replies never grant a resend.
 fn wechat_protocol::sticker_upload::sticker_upload_request | fn(source: &[u8], offset: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode one direct upload chunk from an owned source. Unlike chat sticker sends this request carries raw bytes immediately, without a BaseRequest or a nested builtin buffer. Offsets are bounded signed-32-bit wire scalars.
-fn wechat_protocol::thread_preferences::LanLoginPeer::new | fn(local: core::net::ip_addr::IpAddr, scanner: core::net::ip_addr::IpAddr) -> anyhow::Result<Self> | Construct a validated IPv4-only LAN peer pair.
-fn wechat_protocol::thread_preferences::decode_mobile_heartbeat | fn(input: &[u8]) -> anyhow::Result<wechat_protocol::wire::Heartbeat> | Mobile heartbeat replies may omit zero defaults for `next_interval` (field 2) or `selector` (field 3).
-fn wechat_protocol::thread_preferences::thread_preference_flags | fn(record: &wechat_protocol::wire::ContactRecord) -> anyhow::Result<wechat_protocol::thread_preferences::ThreadPreferenceFlags> | Read known conversation flags without interpreting omitted or controlled fields as false.
 fn wechat_protocol::transport::AsyncByteStream::close | required fn<'a>(&'a mut self) -> wechat_protocol::transport::TransportFuture<'a, anyhow::Result<()>> | Best-effort prompt teardown of the underlying stream.
 fn wechat_protocol::transport::AsyncByteStream::read | required fn<'a>(&'a mut self, buf: &'a mut [u8], timeout: core::time::Duration) -> wechat_protocol::transport::TransportFuture<'a, anyhow::Result<wechat_protocol::transport::ReadOutcome>> | Read at least one byte (up to `buf.len()`) before `timeout` elapses.
 fn wechat_protocol::transport::AsyncByteStream::write_all | required fn<'a>(&'a mut self, buf: &'a [u8], timeout: core::time::Duration) -> wechat_protocol::transport::TransportFuture<'a, anyhow::Result<()>> | Write every byte in `buf` before `timeout` elapses.
@@ -1870,6 +1871,7 @@ impl core::clone::Clone for wechat_protocol::calls::video_qos::ScheduledIRequest
 impl core::clone::Clone for wechat_protocol::calls::voice_offer::VideoOfferOptions | impl | -
 impl core::clone::Clone for wechat_protocol::contact_card::ContactCardProfile | impl | -
 impl core::clone::Clone for wechat_protocol::contact_labels::ContactLabel | impl | -
+impl core::clone::Clone for wechat_protocol::contact_labels::ContactLabelAssignment | impl | -
 impl core::clone::Clone for wechat_protocol::contact_sync::ContactSyncBatch | impl | -
 impl core::clone::Clone for wechat_protocol::crypto::Curve | impl | -
 impl core::clone::Clone for wechat_protocol::custom_stickers::CustomStickerMetadata | impl | -
@@ -1921,9 +1923,7 @@ impl core::clone::Clone for wechat_protocol::protobuf::Field | impl | -
 impl core::clone::Clone for wechat_protocol::protobuf::Value | impl | -
 impl core::clone::Clone for wechat_protocol::push::Notification | impl | -
 impl core::clone::Clone for wechat_protocol::quote_send::QuoteReference | impl | -
-impl core::clone::Clone for wechat_protocol::status_notify::RemoteThreadRead | impl | -
-impl core::clone::Clone for wechat_protocol::status_notify::SessionReadNotification | impl | -
-impl core::clone::Clone for wechat_protocol::status_notify::SessionReadReply | impl | -
+impl core::clone::Clone for wechat_protocol::read_control::RemoteThreadRead | impl | -
 impl core::clone::Clone for wechat_protocol::sticker_packs::StickerPackCaption | impl | -
 impl core::clone::Clone for wechat_protocol::sticker_packs::StickerPackCaptions | impl | -
 impl core::clone::Clone for wechat_protocol::sticker_packs::StickerPackDetail | impl | -
@@ -1932,9 +1932,6 @@ impl core::clone::Clone for wechat_protocol::sticker_packs::StickerPackItem | im
 impl core::clone::Clone for wechat_protocol::sticker_packs::StickerPackPage | impl | -
 impl core::clone::Clone for wechat_protocol::sticker_packs::StickerPackSummary | impl | -
 impl core::clone::Clone for wechat_protocol::sticker_upload::StickerUploadAcknowledgement | impl | -
-impl core::clone::Clone for wechat_protocol::thread_preferences::LanLoginPeer | impl | -
-impl core::clone::Clone for wechat_protocol::thread_preferences::LoginCompletionStage | impl | -
-impl core::clone::Clone for wechat_protocol::thread_preferences::ThreadPreferenceFlags | impl | -
 impl core::clone::Clone for wechat_protocol::transport::DestinationPolicy | impl | -
 impl core::clone::Clone for wechat_protocol::transport::HttpMethod | impl | -
 impl core::clone::Clone for wechat_protocol::transport::HttpRequest | impl | -
@@ -2020,6 +2017,7 @@ impl core::cmp::Eq for wechat_protocol::calls::video_qos::ScheduledIRequest | im
 impl core::cmp::Eq for wechat_protocol::calls::voice_offer::VideoOfferOptions | impl | -
 impl core::cmp::Eq for wechat_protocol::contact_card::ContactCardProfile | impl | -
 impl core::cmp::Eq for wechat_protocol::contact_labels::ContactLabel | impl | -
+impl core::cmp::Eq for wechat_protocol::contact_labels::ContactLabelAssignment | impl | -
 impl core::cmp::Eq for wechat_protocol::crypto::Curve | impl | -
 impl core::cmp::Eq for wechat_protocol::forward::AppMsgSendParams | impl | -
 impl core::cmp::Eq for wechat_protocol::forward::CombineRecordPayload | impl | -
@@ -2044,12 +2042,7 @@ impl core::cmp::Eq for wechat_protocol::protobuf::Field | impl | -
 impl core::cmp::Eq for wechat_protocol::protobuf::Value | impl | -
 impl core::cmp::Eq for wechat_protocol::push::Notification | impl | -
 impl core::cmp::Eq for wechat_protocol::quote_send::QuoteReference | impl | -
-impl core::cmp::Eq for wechat_protocol::status_notify::RemoteThreadRead | impl | -
-impl core::cmp::Eq for wechat_protocol::status_notify::SessionReadNotification | impl | -
-impl core::cmp::Eq for wechat_protocol::status_notify::SessionReadReply | impl | -
-impl core::cmp::Eq for wechat_protocol::thread_preferences::LanLoginPeer | impl | -
-impl core::cmp::Eq for wechat_protocol::thread_preferences::LoginCompletionStage | impl | -
-impl core::cmp::Eq for wechat_protocol::thread_preferences::ThreadPreferenceFlags | impl | -
+impl core::cmp::Eq for wechat_protocol::read_control::RemoteThreadRead | impl | -
 impl core::cmp::Eq for wechat_protocol::transport::DestinationPolicy | impl | -
 impl core::cmp::Eq for wechat_protocol::transport::HttpMethod | impl | -
 impl core::cmp::Eq for wechat_protocol::transport::ReadOutcome | impl | -
@@ -2118,6 +2111,7 @@ impl core::cmp::PartialEq for wechat_protocol::calls::video_qos::ScheduledIReque
 impl core::cmp::PartialEq for wechat_protocol::calls::voice_offer::VideoOfferOptions | impl | -
 impl core::cmp::PartialEq for wechat_protocol::contact_card::ContactCardProfile | impl | -
 impl core::cmp::PartialEq for wechat_protocol::contact_labels::ContactLabel | impl | -
+impl core::cmp::PartialEq for wechat_protocol::contact_labels::ContactLabelAssignment | impl | -
 impl core::cmp::PartialEq for wechat_protocol::crypto::Curve | impl | -
 impl core::cmp::PartialEq for wechat_protocol::forward::AppMsgSendParams | impl | -
 impl core::cmp::PartialEq for wechat_protocol::forward::CombineRecordPayload | impl | -
@@ -2142,12 +2136,7 @@ impl core::cmp::PartialEq for wechat_protocol::protobuf::Field | impl | -
 impl core::cmp::PartialEq for wechat_protocol::protobuf::Value | impl | -
 impl core::cmp::PartialEq for wechat_protocol::push::Notification | impl | -
 impl core::cmp::PartialEq for wechat_protocol::quote_send::QuoteReference | impl | -
-impl core::cmp::PartialEq for wechat_protocol::status_notify::RemoteThreadRead | impl | -
-impl core::cmp::PartialEq for wechat_protocol::status_notify::SessionReadNotification | impl | -
-impl core::cmp::PartialEq for wechat_protocol::status_notify::SessionReadReply | impl | -
-impl core::cmp::PartialEq for wechat_protocol::thread_preferences::LanLoginPeer | impl | -
-impl core::cmp::PartialEq for wechat_protocol::thread_preferences::LoginCompletionStage | impl | -
-impl core::cmp::PartialEq for wechat_protocol::thread_preferences::ThreadPreferenceFlags | impl | -
+impl core::cmp::PartialEq for wechat_protocol::read_control::RemoteThreadRead | impl | -
 impl core::cmp::PartialEq for wechat_protocol::transport::DestinationPolicy | impl | -
 impl core::cmp::PartialEq for wechat_protocol::transport::HttpMethod | impl | -
 impl core::cmp::PartialEq for wechat_protocol::transport::ReadOutcome | impl | -
@@ -2198,7 +2187,6 @@ impl core::error::Error for wechat_protocol::media::LargeFileDownloadError | imp
 impl core::error::Error for wechat_protocol::media::LargeFileUploadFailure | impl | -
 impl core::error::Error for wechat_protocol::media::VideoRepresentationMismatch | impl | -
 impl core::error::Error for wechat_protocol::openim::OpenImServiceError | impl | -
-impl core::error::Error for wechat_protocol::thread_preferences::LoginCompletionStage | impl | -
 impl core::error::Error for wechat_protocol::transport::TransportError | impl | -
 impl core::fmt::Debug for wechat_protocol::AccountIdentity | impl | -
 impl core::fmt::Debug for wechat_protocol::AccountInterrupted | impl | -
@@ -2272,6 +2260,7 @@ impl core::fmt::Debug for wechat_protocol::calls::video_qos::ScheduledIRequest |
 impl core::fmt::Debug for wechat_protocol::calls::voice_offer::VideoOfferOptions | impl | -
 impl core::fmt::Debug for wechat_protocol::contact_card::ContactCardProfile | impl | -
 impl core::fmt::Debug for wechat_protocol::contact_labels::ContactLabel | impl | -
+impl core::fmt::Debug for wechat_protocol::contact_labels::ContactLabelAssignment | impl | -
 impl core::fmt::Debug for wechat_protocol::crypto::Curve | impl | -
 impl core::fmt::Debug for wechat_protocol::file_upload::FileUploadReservation | impl | -
 impl core::fmt::Debug for wechat_protocol::forward::AppMsgSendParams | impl | -
@@ -2307,14 +2296,9 @@ impl core::fmt::Debug for wechat_protocol::openim::OpenImServiceError | impl | -
 impl core::fmt::Debug for wechat_protocol::pat::SendPatResponse | impl | -
 impl core::fmt::Debug for wechat_protocol::push::Notification | impl | -
 impl core::fmt::Debug for wechat_protocol::quote_send::QuoteReference | impl | -
-impl core::fmt::Debug for wechat_protocol::status_notify::RemoteThreadRead | impl | -
-impl core::fmt::Debug for wechat_protocol::status_notify::SessionReadNotification | impl | -
-impl core::fmt::Debug for wechat_protocol::status_notify::SessionReadReply | impl | -
+impl core::fmt::Debug for wechat_protocol::read_control::RemoteThreadRead | impl | -
 impl core::fmt::Debug for wechat_protocol::sticker_packs::StickerPackFeed | impl | -
 impl core::fmt::Debug for wechat_protocol::sticker_upload::StickerUploadAcknowledgement | impl | -
-impl core::fmt::Debug for wechat_protocol::thread_preferences::LanLoginPeer | impl | -
-impl core::fmt::Debug for wechat_protocol::thread_preferences::LoginCompletionStage | impl | -
-impl core::fmt::Debug for wechat_protocol::thread_preferences::ThreadPreferenceFlags | impl | -
 impl core::fmt::Debug for wechat_protocol::transport::DestinationPolicy | impl | -
 impl core::fmt::Debug for wechat_protocol::transport::HttpMethod | impl | -
 impl core::fmt::Debug for wechat_protocol::transport::HttpRequest | impl | -
@@ -2345,7 +2329,6 @@ impl core::fmt::Display for wechat_protocol::media::LargeFileDownloadError | imp
 impl core::fmt::Display for wechat_protocol::media::LargeFileUploadFailure | impl | -
 impl core::fmt::Display for wechat_protocol::media::VideoRepresentationMismatch | impl | -
 impl core::fmt::Display for wechat_protocol::openim::OpenImServiceError | impl | -
-impl core::fmt::Display for wechat_protocol::thread_preferences::LoginCompletionStage | impl | -
 impl core::fmt::Display for wechat_protocol::transport::TransportError | impl | -
 impl core::hash::Hash for wechat_protocol::AccountInterrupted | impl | -
 impl core::hash::Hash for wechat_protocol::Service | impl | -
@@ -2395,9 +2378,6 @@ impl core::marker::Copy for wechat_protocol::media::VideoRepresentationMismatch 
 impl core::marker::Copy for wechat_protocol::openim::OpenImServiceError | impl | -
 impl core::marker::Copy for wechat_protocol::push::Notification | impl | -
 impl core::marker::Copy for wechat_protocol::sticker_packs::StickerPackFeed | impl | -
-impl core::marker::Copy for wechat_protocol::thread_preferences::LanLoginPeer | impl | -
-impl core::marker::Copy for wechat_protocol::thread_preferences::LoginCompletionStage | impl | -
-impl core::marker::Copy for wechat_protocol::thread_preferences::ThreadPreferenceFlags | impl | -
 impl core::marker::Copy for wechat_protocol::transport::DestinationPolicy | impl | -
 impl core::marker::Copy for wechat_protocol::transport::HttpMethod | impl | -
 impl core::marker::Copy for wechat_protocol::transport::ReadOutcome | impl | -
@@ -2462,6 +2442,7 @@ impl core::marker::StructuralPartialEq for wechat_protocol::calls::video_qos::Sc
 impl core::marker::StructuralPartialEq for wechat_protocol::calls::voice_offer::VideoOfferOptions | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::contact_card::ContactCardProfile | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::contact_labels::ContactLabel | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::contact_labels::ContactLabelAssignment | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::crypto::Curve | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::forward::AppMsgSendParams | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::forward::CombineRecordPayload | impl | -
@@ -2486,12 +2467,7 @@ impl core::marker::StructuralPartialEq for wechat_protocol::protobuf::Field | im
 impl core::marker::StructuralPartialEq for wechat_protocol::protobuf::Value | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::push::Notification | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::quote_send::QuoteReference | impl | -
-impl core::marker::StructuralPartialEq for wechat_protocol::status_notify::RemoteThreadRead | impl | -
-impl core::marker::StructuralPartialEq for wechat_protocol::status_notify::SessionReadNotification | impl | -
-impl core::marker::StructuralPartialEq for wechat_protocol::status_notify::SessionReadReply | impl | -
-impl core::marker::StructuralPartialEq for wechat_protocol::thread_preferences::LanLoginPeer | impl | -
-impl core::marker::StructuralPartialEq for wechat_protocol::thread_preferences::LoginCompletionStage | impl | -
-impl core::marker::StructuralPartialEq for wechat_protocol::thread_preferences::ThreadPreferenceFlags | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::read_control::RemoteThreadRead | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::transport::DestinationPolicy | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::transport::HttpMethod | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::transport::ReadOutcome | impl | -
@@ -2592,7 +2568,6 @@ impl serde_core::de::Deserialize<'de> for wechat_protocol::mmtls::ShortSession |
 impl serde_core::de::Deserialize<'de> for wechat_protocol::mmtls::Ticket | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::openim::OpenImContact | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::quote_send::QuoteReference | impl<'de> | -
-impl serde_core::de::Deserialize<'de> for wechat_protocol::status_notify::SessionReadNotification | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::sticker_packs::StickerPackCaption | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::sticker_packs::StickerPackCaptions | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::sticker_packs::StickerPackDetail | impl<'de> | -
@@ -2689,7 +2664,6 @@ impl serde_core::ser::Serialize for wechat_protocol::mmtls::ShortSession | impl 
 impl serde_core::ser::Serialize for wechat_protocol::mmtls::Ticket | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::openim::OpenImContact | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::quote_send::QuoteReference | impl | -
-impl serde_core::ser::Serialize for wechat_protocol::status_notify::SessionReadNotification | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::sticker_packs::StickerPackCaption | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::sticker_packs::StickerPackCaptions | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::sticker_packs::StickerPackDetail | impl | -
@@ -2736,7 +2710,8 @@ mod wechat_protocol::calls::video_packet | - | Video packetization, reassembly a
 mod wechat_protocol::calls::video_qos | - | Deterministic video ARQ/NACK, P2S QoS telemetry and keyframe-recovery state machines.
 mod wechat_protocol::calls::voice_offer | - | Local voice advertisements are distinct from returned selected capabilities. A fresh offer advertises only the supported Opus17 bit. The server's selected codec number, packet format and channel flags require separate admission.
 mod wechat_protocol::contact_card | - | Contact-card metadata extraction and XML serialization for CGI `522` (`/cgi-bin/micromsg-bin/newsendmsg`) sends.
-mod wechat_protocol::contact_labels | - | Contact label (CGI 639) and deleted-contact helpers.
+mod wechat_protocol::contact_fields | - | Readers for individual fields of contact sync commands (ModContact, command 2, and DelContact, command 4) on Linux 4.1.13.26.
+mod wechat_protocol::contact_labels | - | Contact labels ("tags") as the official Linux 4.1.13.26 client manages them.
 mod wechat_protocol::contact_sync | - | Linux 4.1.13.26 contact stream (CGI8674). This stream has its own `rs_config`/`sync_11` cursor; the message SyncKey is only request context.
 mod wechat_protocol::crypto | - | Cryptographic primitives shared by MMTLS, business envelopes, media transfers and call packets.
 mod wechat_protocol::custom_stickers | - | Custom collection reads and mutations, separate from sticker chat sends.
@@ -2750,12 +2725,11 @@ mod wechat_protocol::pat | - | Pats (拍一拍, "Tickle" in the English desktop 
 mod wechat_protocol::protobuf | - | Bounded numbered protobuf primitives. Unknown fields and full u64 values survive.
 mod wechat_protocol::push | - | Persistent authenticated incoming notifications. The outer longlink command is distinct from the encrypted business CGI: heartbeat 238/518, sync 121/138.
 mod wechat_protocol::quote_send | - | Quoted app-message metadata. Callers resolve the selected message and persist this reference and the final XML before submitting a send attempt.
+mod wechat_protocol::read_control | - | Strict parsers for the read notices another device of the same account sends as AddMsg type 51 (`statusnotify` XML). Only the observed own-account to peer `lastMessage` form is recognized; every other control returns `None` so the caller can keep it opaque.
 mod wechat_protocol::silk | - | Bounded independent SILK SDK wrapper. Public source/license pins are under vendor/silk; no WeChat codec library is linked or loaded.
-mod wechat_protocol::status_notify | - | One-attempt native read-session notifications for the supported profile.
 mod wechat_protocol::sticker_packs | - | Official pack metadata reads and membership requests. Media acquisition and profile installation are separate operations; these records contain private URLs.
 mod wechat_protocol::sticker_send | - | Single-intent sticker sends with a probe and bounded byte continuations.
 mod wechat_protocol::sticker_upload | - | Direct custom-sticker upload chunks. This operation does not send a chat message.
-mod wechat_protocol::thread_preferences | - | Thread preference flags, mobile heartbeat defaults, and LAN/login stage helpers.
 mod wechat_protocol::transport | - | Pluggable async stream, HTTP, and clock abstractions for native and WebAssembly (`wasm32-unknown-unknown`) hosts.
 mod wechat_protocol::wire | - | Typed numbered business messages for the supported native profile.
 struct wechat_protocol::AcceptContactRequest | struct { public fields } | Acceptance input, bound to the latest received request.
@@ -2880,7 +2854,8 @@ struct wechat_protocol::calls::video_qos::VideoP2sAccumulator | struct { private
 struct wechat_protocol::calls::voice_offer::VideoOfferOptions | struct { public fields } | Advertised standard video codec capabilities for an engine capability offer.
 struct wechat_protocol::calls::voice_offer::VoiceOffer | struct { private fields } | Owned request metadata for one call generation. It intentionally has no `Clone` or `Debug`: create a fresh identity for each new call. The embedding owner must supply new random bytes and keep this value until that call ends.
 struct wechat_protocol::contact_card::ContactCardProfile | struct { public fields } | Contact attributes serialized into a WeChat type-`42` contact-card `<msg .../>` payload.
-struct wechat_protocol::contact_labels::ContactLabel | struct { public fields } | One saved contact label returned by `/cgi-bin/micromsg-bin/getcontactlabellist`.
+struct wechat_protocol::contact_labels::ContactLabel | struct { public fields } | One contact label of this account.
+struct wechat_protocol::contact_labels::ContactLabelAssignment | struct { public fields } | The label set to give one contact in a CGI 638 request.
 struct wechat_protocol::contact_sync::ContactSyncBatch | struct { public fields } | MISSING DOC
 struct wechat_protocol::crypto::Ecdh | struct { private fields } | Ephemeral or fixed-scalar ECDH key pair for NIST P-224 or P-256.
 struct wechat_protocol::custom_stickers::CustomStickerMetadata | struct { public fields } | Private transport metadata. These URLs and keys must not be exposed by an API.
@@ -2931,9 +2906,7 @@ struct wechat_protocol::pat::SendPatResponse | struct { public fields } | Reply 
 struct wechat_protocol::protobuf::Field | struct { public fields } | MISSING DOC
 struct wechat_protocol::push::Notification | struct { public fields } | MISSING DOC
 struct wechat_protocol::quote_send::QuoteReference | struct { public fields } | A reference to the immediate selected message. App messages retain raw type 49 here; their application subtype belongs in their serialized content.
-struct wechat_protocol::status_notify::RemoteThreadRead | struct { public fields } | Decoded remote thread-read status-notify payload (type 51 opcodes 1, 2, 5).
-struct wechat_protocol::status_notify::SessionReadNotification | struct { public fields } | Frozen conversation read-session notification boundary for `statusnotify`.
-struct wechat_protocol::status_notify::SessionReadReply | struct { public fields } | Decoded response from `statusnotify`.
+struct wechat_protocol::read_control::RemoteThreadRead | struct { public fields } | A conversation another device of this account marked read.
 struct wechat_protocol::sticker_packs::StickerPackCaption | struct { public fields } | Localized captions supplied for one pack item.
 struct wechat_protocol::sticker_packs::StickerPackCaptions | struct { public fields } | Caption response retained separately from pack content readiness.
 struct wechat_protocol::sticker_packs::StickerPackDetail | struct { public fields } | Pack detail, independent of account membership and downloaded content.
@@ -2943,8 +2916,6 @@ struct wechat_protocol::sticker_packs::StickerPackSummary | struct { public fiel
 struct wechat_protocol::sticker_send::StickerSendAcknowledgement | struct { public fields } | Validated progress. A server ID alone does not establish final acceptance.
 struct wechat_protocol::sticker_send::StickerSendChunk | struct<'a> { public fields } | Journaled request identity and bytes, shared by the probe and all continuations.
 struct wechat_protocol::sticker_upload::StickerUploadAcknowledgement | struct { public fields } | A validated acknowledgement for one direct upload chunk.
-struct wechat_protocol::thread_preferences::LanLoginPeer | struct { public fields } | Validated local + scanner IPv4 peer pair for mobile LAN pairing.
-struct wechat_protocol::thread_preferences::ThreadPreferenceFlags | struct { public fields } | Decoded per-conversation preference flags from a `ContactRecord`.
 struct wechat_protocol::transport::HttpOverStream | struct<S> { private fields } | Strict plaintext HTTP/1.1 client layered on top of a [`StreamTransport`].
 struct wechat_protocol::transport::HttpRequest | struct { public fields } | Bounded HTTP request prepared by `wechat-protocol` after host, route, and payload validation.
 struct wechat_protocol::transport::HttpResponse | struct { public fields } | Bounded HTTP response returned by an [`HttpTransport`].
@@ -3140,13 +3111,6 @@ variant wechat_protocol::protobuf::Value::Fixed64 | ([u8; 8]) | MISSING DOC
 variant wechat_protocol::protobuf::Value::Varint | (u64) | MISSING DOC
 variant wechat_protocol::sticker_packs::StickerPackFeed::Added | - | Complete account membership, including packs absent from the public feed.
 variant wechat_protocol::sticker_packs::StickerPackFeed::Catalog | - | Available public feed; reaching its end does not imply a global inventory.
-variant wechat_protocol::thread_preferences::LoginCompletionStage::Account | - | Accepted account response committed.
-variant wechat_protocol::thread_preferences::LoginCompletionStage::Challenge | - | Approved login challenge received.
-variant wechat_protocol::thread_preferences::LoginCompletionStage::Exchange | - | Initial credential exchange in progress.
-variant wechat_protocol::thread_preferences::LoginCompletionStage::RedirectExchange | - | Redirected credential exchange in progress.
-variant wechat_protocol::thread_preferences::LoginCompletionStage::RedirectMap | - | Authentication redirect response received.
-variant wechat_protocol::thread_preferences::LoginCompletionStage::Request | - | Credential request prepared.
-variant wechat_protocol::thread_preferences::LoginCompletionStage::Response | - | Credential response received.
 variant wechat_protocol::transport::DestinationPolicy::PublicOnly | - | Require every address a host resolves to, and any IP address written in the URL, to be a public unicast address, and connect only to those checked addresses. A refused destination fails with [`TransportError::DestinationNotAllowed`] before any connection is made. Use this for media URLs carried in messages: avatars, stickers, link thumbnails, Enterprise WeChat media and Channels videos.
 variant wechat_protocol::transport::DestinationPolicy::System | - | Connect to whatever the system resolver returns. Use this for WeChat service endpoints that `wechat-protocol` validates itself: MMTLS short links on allowlisted hosts and CDN addresses from a server-signed configuration.
 variant wechat_protocol::transport::HttpMethod::Get | - | HTTP `GET`.

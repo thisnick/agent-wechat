@@ -1,177 +1,283 @@
-//! Contact label (CGI 639) and deleted-contact helpers.
-
+//! Contact labels ("tags") as the official Linux 4.1.13.26 client manages them.
+//!
+//! Five authenticated short-link requests: CGI 639 lists the account's labels,
+//! 635 creates, 637 renames, 636 deletes and 638 replaces the label set of one
+//! or more contacts. A contact's own label IDs arrive in ModContact field 61 as
+//! a comma-separated decimal string. There is no paging and no push for
+//! label-list changes; callers refresh the list with CGI 639.
+//!
+//! The request builders return a [`ContactRpc`]; submit it with
+//! [`NativeClient::contact_rpc_raw`](crate::NativeClient::contact_rpc_raw) and
+//! decode the reply with the matching `decode_*` function.
 use crate::{
-    protobuf as p, transport::MaybeSend, wire, AccountState, ContactRecord, NativeClient, Service,
-    ServiceRejected, MAX_MESSAGE_BYTES,
+    protobuf as p, wire, AccountState, ContactRecord, ContactRpc, Service, ServiceRejected,
+    MAX_MESSAGE_BYTES,
 };
-use anyhow::{ensure, Result};
+use anyhow::{bail, ensure, Result};
 use serde::{Deserialize, Serialize};
-use std::borrow::Cow;
 use std::collections::HashSet;
 
-/// One saved contact label returned by `/cgi-bin/micromsg-bin/getcontactlabellist`.
+/// CGI and path of the label list request.
+pub const LIST_CGI: (u16, &str) = (639, "/cgi-bin/micromsg-bin/getcontactlabellist");
+/// CGI and path of the label create request.
+pub const ADD_CGI: (u16, &str) = (635, "/cgi-bin/micromsg-bin/addcontactlabel");
+/// CGI and path of the label rename request.
+pub const UPDATE_CGI: (u16, &str) = (637, "/cgi-bin/micromsg-bin/updatecontactlabel");
+/// CGI and path of the label delete request.
+pub const DELETE_CGI: (u16, &str) = (636, "/cgi-bin/micromsg-bin/delcontactlabel");
+/// CGI and path of the request that replaces contacts' label sets.
+pub const MODIFY_CGI: (u16, &str) = (638, "/cgi-bin/micromsg-bin/modifycontactlabellist");
+
+/// Longest label name the official Contacts Manager accepts, in UTF-16 units.
+pub const MAX_LABEL_NAME_UTF16: usize = 36;
+/// Characters the official Contacts Manager refuses in a label name; the
+/// ASCII comma also separates IDs on the wire.
+pub const FORBIDDEN_LABEL_CHARS: [char; 5] = ['、', '，', '；', ',', ';'];
+/// Label ID the official client sends for a label it asks the server to create.
+const NEW_LABEL_ID: u32 = u32::MAX;
+const MAX_ENTRIES: usize = 4096;
+const MAX_NAME_BYTES: usize = 1024;
+const MAX_ID_LIST_BYTES: usize = 64 * 1024;
+
+/// One contact label of this account.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContactLabel {
-    /// Numeric server-assigned contact label identifier.
+    /// Server-assigned label ID; never 0.
     pub id: u32,
-    /// Human-readable label name.
+    /// Label name as the server returned it.
     pub name: String,
 }
 
-/// Extract deduplicated numeric label IDs from field 61 of a `ContactRecord`.
-pub fn label_ids(record: &ContactRecord) -> Result<Vec<u32>> {
-    let f = p::decode(&record.raw)?;
-    let Some(bytes) = p::optional_data(&f, 61)? else {
-        return Ok(Vec::new());
-    };
-    let raw = std::str::from_utf8(bytes)?;
+/// The label set to give one contact in a CGI 638 request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContactLabelAssignment {
+    /// Contact username.
+    pub username: String,
+    /// Complete replacement set of label IDs; empty clears all labels.
+    pub label_ids: Vec<u32>,
+}
+
+/// Check a label name against the official Contacts Manager rules: not blank,
+/// at most [`MAX_LABEL_NAME_UTF16`] UTF-16 units, no control characters and
+/// none of [`FORBIDDEN_LABEL_CHARS`]. Duplicate names need the current list
+/// and are the caller's check.
+pub fn validate_label_name(name: &str) -> Result<()> {
+    ensure!(!name.trim().is_empty(), "contact_label_name_empty");
+    ensure!(
+        name.encode_utf16().count() <= MAX_LABEL_NAME_UTF16,
+        "contact_label_name_too_long"
+    );
+    ensure!(
+        !name
+            .chars()
+            .any(|c| c.is_control() || FORBIDDEN_LABEL_CHARS.contains(&c)),
+        "contact_label_name_invalid_character"
+    );
+    Ok(())
+}
+
+/// Join label IDs as the official client does: decimal, comma-separated, no
+/// trailing comma; an empty set is the empty string.
+pub fn join_label_ids(ids: &[u32]) -> Result<String> {
+    let mut seen = HashSet::new();
+    for id in ids {
+        ensure!(*id != 0 && *id != NEW_LABEL_ID, "contact_label_id_invalid");
+        ensure!(seen.insert(*id), "contact_label_id_repeated");
+    }
+    Ok(ids.iter().map(u32::to_string).collect::<Vec<_>>().join(","))
+}
+
+/// Parse a comma-separated label ID string (ModContact field 61, or the
+/// profile's copy of it). Empty tokens are skipped; repeated IDs keep their
+/// first position; anything else that is not a non-zero `u32` is an error.
+pub fn parse_label_ids(list: &str) -> Result<Vec<u32>> {
+    ensure!(
+        list.len() <= MAX_ID_LIST_BYTES,
+        "contact_label_list_too_long"
+    );
     let mut out = Vec::new();
     let mut seen = HashSet::new();
-    for token in raw.split(',') {
-        let trimmed = token.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let Ok(id) = trimmed.parse::<u32>() else {
-            continue;
-        };
-        if id != 0 && seen.insert(id) {
+    for token in list.split(',').map(str::trim).filter(|t| !t.is_empty()) {
+        ensure!(
+            token.bytes().all(|b| b.is_ascii_digit()),
+            "contact_label_id_invalid"
+        );
+        let id: u32 = token.parse()?;
+        ensure!(id != 0, "contact_label_id_invalid");
+        if seen.insert(id) {
             out.push(id);
-            if out.len() >= 256 {
-                break;
-            }
         }
     }
     Ok(out)
 }
 
-/// Build a CGI 639 (`/cgi-bin/micromsg-bin/getcontactlabellist`) request body.
-pub fn contact_label_list_request(state: &AccountState) -> Result<Vec<u8>> {
-    p::message(&[p::bytes(
-        1,
-        &wire::base_request(&state.device, state.uin, 0)?,
-    )])
+/// The label ID string a ModContact carries in field 61, verbatim. `None`
+/// when the command does not carry the field, which is not the same as an
+/// empty string (no labels).
+pub fn contact_label_list(record: &ContactRecord) -> Result<Option<String>> {
+    let fields = p::decode(&record.raw)?;
+    let Some(raw) = p::optional_data(&fields, 61)? else {
+        return Ok(None);
+    };
+    ensure!(
+        raw.len() <= MAX_ID_LIST_BYTES,
+        "contact_label_list_too_long"
+    );
+    Ok(Some(std::str::from_utf8(raw)?.to_owned()))
 }
 
-/// Decode a CGI 639 (`/cgi-bin/micromsg-bin/getcontactlabellist`) response body.
-pub fn decode_contact_label_list(input: &[u8]) -> Result<Vec<ContactLabel>> {
+fn rpc((cgi, path): (u16, &str), body: Vec<u8>) -> ContactRpc {
+    ContactRpc {
+        cgi,
+        path: path.into(),
+        body,
+    }
+}
+
+fn base(state: &AccountState) -> Result<Vec<u8>> {
+    wire::base_request(&state.device, state.uin, 0)
+}
+
+fn label_pair(id: u32, name: &str) -> Result<Vec<u8>> {
+    ensure!(name.len() <= MAX_NAME_BYTES, "contact_label_name_too_long");
+    p::message(&[p::bytes(1, name.as_bytes()), p::uint(2, u64::from(id))])
+}
+
+/// CGI 639 request: `{1: BaseRequest}`. Submit it with
+/// [`NativeClient::contact_rpc_raw`](crate::NativeClient::contact_rpc_raw).
+pub fn label_list_request(state: &AccountState) -> Result<ContactRpc> {
+    Ok(rpc(LIST_CGI, p::message(&[p::bytes(1, &base(state)?)])?))
+}
+
+/// CGI 635 request: `{1: BaseRequest, 2: count, 3: repeated {1: name, 2: 0xffffffff}}`.
+pub fn add_labels_request(state: &AccountState, names: &[&str]) -> Result<ContactRpc> {
+    ensure!(
+        !names.is_empty() && names.len() <= MAX_ENTRIES,
+        "contact_label_count_invalid"
+    );
+    let mut parts = vec![p::bytes(1, &base(state)?), p::uint(2, names.len() as u64)];
+    for name in names {
+        validate_label_name(name)?;
+        parts.push(p::bytes(3, &label_pair(NEW_LABEL_ID, name)?));
+    }
+    Ok(rpc(ADD_CGI, p::message(&parts)?))
+}
+
+/// CGI 637 request: `{1: BaseRequest, 2: {1: name, 2: id}}`.
+pub fn rename_label_request(state: &AccountState, label: &ContactLabel) -> Result<ContactRpc> {
+    validate_label_name(&label.name)?;
+    ensure!(
+        label.id != 0 && label.id != NEW_LABEL_ID,
+        "contact_label_id_invalid"
+    );
+    Ok(rpc(
+        UPDATE_CGI,
+        p::message(&[
+            p::bytes(1, &base(state)?),
+            p::bytes(2, &label_pair(label.id, &label.name)?),
+        ])?,
+    ))
+}
+
+/// CGI 636 request: `{1: BaseRequest, 2: "id,id,..."}`.
+pub fn delete_labels_request(state: &AccountState, ids: &[u32]) -> Result<ContactRpc> {
+    ensure!(!ids.is_empty(), "contact_label_count_invalid");
+    Ok(rpc(
+        DELETE_CGI,
+        p::message(&[
+            p::bytes(1, &base(state)?),
+            p::bytes(2, join_label_ids(ids)?.as_bytes()),
+        ])?,
+    ))
+}
+
+/// CGI 638 request: `{1: BaseRequest, 2: count, 3: repeated {1: username, 2: "id,id,..."}}`.
+/// Field 2 of each entry is always written, as the empty string to clear.
+pub fn modify_contact_labels_request(
+    state: &AccountState,
+    assignments: &[ContactLabelAssignment],
+) -> Result<ContactRpc> {
+    ensure!(
+        !assignments.is_empty() && assignments.len() <= MAX_ENTRIES,
+        "contact_label_count_invalid"
+    );
+    let mut users = HashSet::new();
+    let mut parts = vec![
+        p::bytes(1, &base(state)?),
+        p::uint(2, assignments.len() as u64),
+    ];
+    for entry in assignments {
+        crate::ordinary_identity(&entry.username)?;
+        ensure!(
+            users.insert(entry.username.as_str()),
+            "contact_label_user_repeated"
+        );
+        parts.push(p::bytes(
+            3,
+            &p::message(&[
+                p::bytes(1, entry.username.as_bytes()),
+                p::bytes(2, join_label_ids(&entry.label_ids)?.as_bytes()),
+            ])?,
+        ));
+    }
+    Ok(rpc(MODIFY_CGI, p::message(&parts)?))
+}
+
+fn checked_reply(input: &[u8]) -> Result<Vec<p::Field>> {
     ensure!(
         input.len() <= MAX_MESSAGE_BYTES,
         "Contact label response exceeds bound"
     );
-    let f = p::decode(input)?;
-    let code = p::base_code(&f)?;
-    ServiceRejected::check(Service::Contact, code)?;
-    let declared = p::optional(&f, 2)?
-        .map(|v| match v {
-            p::Value::Varint(n) => Ok(u32::try_from(*n)?),
-            _ => anyhow::bail!("Invalid contact label count"),
-        })
-        .transpose()?;
+    let fields = p::decode(input)?;
+    ServiceRejected::check(Service::Contact, p::base_code(&fields)?)?;
+    Ok(fields)
+}
+
+/// Decode the label list of a CGI 639 or 635 reply:
+/// `{1: BaseResponse, 2: count, 3: repeated {1: name, 2: id}}`. Labels keep
+/// the server's order, which the official client stores as `sort_order_`.
+fn decode_labels(fields: &[p::Field]) -> Result<Vec<ContactLabel>> {
+    let declared = usize::try_from(p::scalar(fields, 2)?)?;
     let mut labels = Vec::new();
     let mut seen = HashSet::new();
-    let mut slot_count = 0usize;
-    for field in f.iter().filter(|field| field.number == 3) {
+    for field in fields.iter().filter(|field| field.number == 3) {
+        ensure!(labels.len() < MAX_ENTRIES, "Too many contact labels");
         let p::Value::Bytes(raw) = &field.value else {
-            anyhow::bail!("Invalid contact label entry");
+            bail!("Invalid contact label entry");
         };
-        slot_count += 1;
-        ensure!(slot_count <= 4096, "Too many contact labels");
         let pair = p::decode(raw)?;
-        let name = p::optional_data(&pair, 1)?
-            .map(std::str::from_utf8)
-            .transpose()?
-            .unwrap_or_default()
-            .to_owned();
+        let name = p::optional_data(&pair, 1)?.unwrap_or_default();
+        ensure!(name.len() <= MAX_NAME_BYTES, "Invalid contact label name");
         let id = u32::try_from(p::scalar(&pair, 2)?)?;
-        if id == 0 || name.trim().is_empty() || name.len() > 512 {
-            continue;
-        }
-        if seen.insert(id) {
-            labels.push(ContactLabel { id, name });
-        }
+        ensure!(
+            id != 0 && id != NEW_LABEL_ID,
+            "Invalid contact label identity"
+        );
+        ensure!(seen.insert(id), "Repeated contact label identity");
+        labels.push(ContactLabel {
+            id,
+            name: std::str::from_utf8(name)?.to_owned(),
+        });
     }
-    if let Some(count) = declared {
-        ensure!(count as usize == slot_count, "Contact label count mismatch");
-    }
+    ensure!(declared == labels.len(), "Contact label count mismatch");
     Ok(labels)
 }
 
-impl NativeClient {
-    /// Fetch saved contact labels through CGI 639 (`/cgi-bin/micromsg-bin/getcontactlabellist`).
-    pub async fn contact_labels_guarded<F>(&self, before_submit: F) -> Result<Vec<ContactLabel>>
-    where
-        F: FnOnce() -> Result<()> + MaybeSend + 'static,
-    {
-        self.account_single_rpc_guarded(
-            |state| {
-                Ok((
-                    639,
-                    Cow::Borrowed("/cgi-bin/micromsg-bin/getcontactlabellist"),
-                    contact_label_list_request(state)?,
-                ))
-            },
-            |_, reply| decode_contact_label_list(&reply),
-            before_submit,
-        )
-        .await
-    }
+/// Decode a CGI 639 reply into the account's labels in server order.
+pub fn decode_label_list(input: &[u8]) -> Result<Vec<ContactLabel>> {
+    decode_labels(&checked_reply(input)?)
 }
 
-/// Decode the identity in an authenticated DelContact (sync command 4).
-pub fn decode_deleted_contact(payload: &[u8]) -> Result<String> {
-    let fields = p::decode(payload)?;
-    let nested = p::decode(p::data(&fields, 1)?)?;
-    let username = std::str::from_utf8(p::data(&nested, 1)?)?.to_string();
-    ensure!(
-        !username.is_empty() && username.len() <= 512 && !username.chars().any(char::is_control),
-        "Invalid deleted contact identity"
-    );
-    Ok(username)
+/// Decode a CGI 635 reply into the created labels with their new IDs.
+pub fn decode_added_labels(input: &[u8]) -> Result<Vec<ContactLabel>> {
+    decode_labels(&checked_reply(input)?)
+}
+
+/// Decode a reply that carries only `{1: BaseResponse}` (CGIs 636, 637, 638).
+pub fn decode_label_ack(input: &[u8]) -> Result<()> {
+    checked_reply(input).map(|_| ())
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn decodes_raw_wire_contact_label_list_and_filters_empty() {
-        // BaseResponse { ret = 0 }, count = 1, label { name = "VIP", id = 7 }
-        let raw_reply: &[u8] = &[
-            0x0a, 0x02, 0x08, 0x00, // field 1: BaseResponse { ret = 0 }
-            0x10, 0x01, // field 2: count = 1
-            0x1a, 0x07, // field 3: label entry (len 7)
-            0x0a, 0x03, b'V', b'I', b'P', // name = "VIP"
-            0x10, 0x07, // id = 7
-        ];
-        let labels = decode_contact_label_list(raw_reply).unwrap();
-        assert_eq!(
-            labels,
-            vec![ContactLabel {
-                id: 7,
-                name: "VIP".to_string(),
-            }]
-        );
-    }
-
-    #[test]
-    fn label_ids_and_deleted_contact_roundtrip() {
-        let record = ContactRecord {
-            username: "wxid_friend".into(),
-            nickname: None,
-            remark: None,
-            alias: None,
-            large_avatar_url: None,
-            small_avatar_url: None,
-            raw: p::message(&[p::bytes(61, b" 12, 0, bad, 34 ,12 ")]).unwrap(),
-        };
-        assert_eq!(label_ids(&record).unwrap(), vec![12, 34]);
-
-        let deleted = p::message(&[p::bytes(
-            1,
-            &p::message(&[p::bytes(1, b"wxid_removed")]).unwrap(),
-        )])
-        .unwrap();
-        assert_eq!(decode_deleted_contact(&deleted).unwrap(), "wxid_removed");
-    }
-}
+#[path = "contact_labels_tests.rs"]
+mod tests;

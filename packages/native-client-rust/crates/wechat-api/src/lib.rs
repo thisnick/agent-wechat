@@ -3,6 +3,7 @@ mod actions;
 mod calls;
 #[cfg(test)]
 mod calls_interface_tests;
+mod contact_labels;
 mod contact_requests;
 mod contacts;
 pub mod contracts;
@@ -951,6 +952,7 @@ pub fn router(core: Arc<Core>, token: &str) -> Router {
         .merge(forwards::routes())
         .merge(groups::routes())
         .merge(contact_requests::routes())
+        .merge(contact_labels::routes())
         .merge(call_routes())
         .with_state(app.clone());
     // Resolve aliases before route matching so scope checks and vault AAD always

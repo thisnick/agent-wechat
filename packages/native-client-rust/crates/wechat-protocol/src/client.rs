@@ -22,7 +22,7 @@ mod logout;
 #[path = "revoke.rs"]
 mod revoke;
 #[path = "status_notify.rs"]
-pub mod status_notify;
+mod status_notify;
 use crate::errors::{Service, ServiceRejected};
 pub use crate::wire::{
     AddMessage, AppAttachChunk, AppAttachRequest, AvatarBytes, ContactLookup, ContactRecord,

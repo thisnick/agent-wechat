@@ -248,6 +248,11 @@ pub(crate) fn validate_contact_rpc(request: &ContactRpc) -> Result<()> {
         137 => "verifyuser",
         3990 => "batchmodcontacttype",
         681 => "oplog",
+        635 => "addcontactlabel",
+        636 => "delcontactlabel",
+        637 => "updatecontactlabel",
+        638 => "modifycontactlabellist",
+        639 => "getcontactlabellist",
         _ => bail!("invalid_contact_rpc"),
     };
     ensure!(

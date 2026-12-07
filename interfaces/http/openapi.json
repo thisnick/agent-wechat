@@ -3785,6 +3785,14 @@
             "description": "Contact ID. It is the same as `username`.",
             "type": "string"
           },
+          "labels": {
+            "default": [],
+            "description": "The contact's labels (tags), in the order the contact's saved list names\nthem. Empty when none are saved.",
+            "items": {
+              "$ref": "#/components/schemas/NativeContactLabelRef"
+            },
+            "type": "array"
+          },
           "nickname": {
             "description": "The name the contact chose for themselves. Null when none is saved.",
             "type": [
@@ -3854,7 +3862,78 @@
           "nickname",
           "remark",
           "alias",
-          "relation"
+          "relation",
+          "labels"
+        ],
+        "type": "object"
+      },
+      "NativeContactLabel": {
+        "description": "One of the account's contact labels (tags), as saved in the profile.",
+        "properties": {
+          "id": {
+            "description": "Label ID assigned by WeChat.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "description": "Label name.",
+            "type": "string"
+          },
+          "sortOrder": {
+            "description": "Position in the list WeChat last returned, from 0.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "sortOrder"
+        ],
+        "type": "object"
+      },
+      "NativeContactLabelList": {
+        "description": "The account's contact labels, read from the profile without asking WeChat.",
+        "properties": {
+          "items": {
+            "description": "Every label, in `sortOrder` order.",
+            "items": {
+              "$ref": "#/components/schemas/NativeContactLabel"
+            },
+            "type": "array"
+          },
+          "refreshPending": {
+            "description": "True while a refresh from WeChat is queued. WeChat doesn't announce label\nchanges made on other devices; `POST /contact-labels/refresh` fetches them.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "refreshPending"
+        ],
+        "type": "object"
+      },
+      "NativeContactLabelRef": {
+        "description": "A label on one contact.",
+        "properties": {
+          "id": {
+            "description": "Label ID, as in `GET /contact-labels`.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "description": "Label name. Null until the account's label list includes this ID\n(a refresh is queued when a contact names an unknown label).",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name"
         ],
         "type": "object"
       },
@@ -8436,6 +8515,105 @@
         "summary": "Record how far a named consumer has read the event stream. It never marks messages read.",
         "tags": [
           "events"
+        ]
+      }
+    },
+    "/v1/accounts/{a}/contact-labels": {
+      "get": {
+        "operationId": "contactLabels",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeContactLabelList"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "List the account's contact labels as saved in the profile, without asking WeChat.",
+        "tags": [
+          "contacts"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/NativeContactLabelList"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/contact-labels/refresh": {
+      "post": {
+        "operationId": "refreshContactLabels",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {},
+                "x-agent-wechat-untyped": true
+              }
+            },
+            "description": "Accepted. The work continues in the background."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Fetch the account's contact labels from WeChat and save them in the profile. Poll the returned operation.",
+        "tags": [
+          "contacts"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/NativeOperation"
+          }
         ]
       }
     },
