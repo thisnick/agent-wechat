@@ -183,24 +183,21 @@ impl Store {
         self.control(account, |db| by_key(db, account, key, request_hash))
     }
 
-    /// Admit an action. An action already holding the transfer conflicts; a
-    /// replayed key returns its operation. Returns the record and whether it
-    /// was created. An operation admitted already settled (`failed`) holds no
-    /// claim.
+    /// Admit an action, `queued` or already `failed`. An action already
+    /// holding the transfer conflicts; a replayed key returns its operation.
+    /// Returns the record and whether it was created. An action admitted as
+    /// `failed` holds no claim.
     pub fn create_payment_action(
         &self,
         op: &Operation,
+        phase: PaymentPhase,
         key: &str,
         request_hash: &str,
         target_key: &str,
         encrypted: &[u8],
     ) -> Result<(StoredPaymentAction, bool)> {
-        let phase = match op.state.as_str() {
-            "queued" => PaymentPhase::Queued,
-            "failed" => PaymentPhase::Failed,
-            _ => bail!(codes::INVALID_TRANSFER_ACTION_REQUEST),
-        };
-        if op.kind != TRANSFER_ACTION
+        if !matches!(phase, PaymentPhase::Queued | PaymentPhase::Failed)
+            || op.kind != TRANSFER_ACTION
             || !valid_key(key)
             || ![request_hash, target_key].into_iter().all(valid_hash)
             || encrypted.is_empty()

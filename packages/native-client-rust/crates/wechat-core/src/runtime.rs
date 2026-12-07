@@ -852,7 +852,8 @@ impl Core {
     }
     pub fn cancel_operation(&self, account: &str, id: &str) -> Result<Operation> {
         let mut op = self.store.operation(account, id)?;
-        if op.kind == "message_recall" {
+        // A recall or transfer action is one submission that can't be taken back.
+        if op.kind == "message_recall" || op.kind == wechat_store::TRANSFER_ACTION {
             bail!(codes::OPERATION_CANNOT_CANCEL);
         }
         if op.kind == "contact_mutation" {

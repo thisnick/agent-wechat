@@ -23,8 +23,14 @@ fn op(id: &str, action: &str, state: &str) -> Operation {
     }
 }
 fn create(store: &Store, op: &Operation, key: &str) -> Result<(StoredPaymentAction, bool)> {
+    let phase = if op.state == "failed" {
+        PaymentPhase::Failed
+    } else {
+        PaymentPhase::Queued
+    };
     store.create_payment_action(
         op,
+        phase,
         key,
         &digest(&format!("request:{key}:{}", op.result["action"])),
         &digest("target:t1"),
@@ -99,6 +105,7 @@ fn a_restart_fails_unsent_actions_and_holds_sent_ones() {
     store
         .create_payment_action(
             &other,
+            PaymentPhase::Queued,
             "k2",
             &digest("request:k2"),
             &digest("target:t2"),
@@ -120,6 +127,7 @@ fn a_restart_fails_unsent_actions_and_holds_sent_ones() {
         store
             .create_payment_action(
                 &retry,
+                PaymentPhase::Queued,
                 "k3",
                 &digest("request:k3"),
                 &digest("target:t2"),

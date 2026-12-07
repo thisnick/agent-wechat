@@ -136,6 +136,12 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("push_session_superseded", StatusCode::SERVICE_UNAVAILABLE),
     ("service_stopping", StatusCode::SERVICE_UNAVAILABLE),
     ("session_superseded", StatusCode::SERVICE_UNAVAILABLE),
+    // Accepting or refusing a transfer: a bad request, a transfer another
+    // action holds, or a message that isn't a pending received transfer.
+    ("invalid_transfer_action_request", StatusCode::BAD_REQUEST),
+    ("transfer_action_conflict", StatusCode::CONFLICT),
+    ("transfer_target_changed", StatusCode::CONFLICT),
+    ("transfer_target_unavailable", StatusCode::CONFLICT),
 ];
 
 /// Any cause in the chain is exactly this code. Remote message metadata
@@ -235,26 +241,6 @@ const BY_SUBSTRING: &[(&str, StatusCode, &str)] = &[
         "invalid_recall_request",
         StatusCode::BAD_REQUEST,
         "invalid_recall_request",
-    ),
-    (
-        "invalid_transfer_action_request",
-        StatusCode::BAD_REQUEST,
-        "invalid_transfer_action_request",
-    ),
-    (
-        "transfer_action_conflict",
-        StatusCode::CONFLICT,
-        "transfer_action_conflict",
-    ),
-    (
-        "transfer_target_changed",
-        StatusCode::CONFLICT,
-        "transfer_target_changed",
-    ),
-    (
-        "transfer_target_unavailable",
-        StatusCode::CONFLICT,
-        "transfer_target_unavailable",
     ),
     (
         "unsupported_media_variant",

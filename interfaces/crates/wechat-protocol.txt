@@ -1664,6 +1664,7 @@ fn wechat_protocol::pat::pat_client_id | fn(chat: &str, anchor_created_at: u32, 
 fn wechat_protocol::pat::send_pat_request | fn(state: &wechat_protocol::client::AccountState, chat: &str, patted: &str, client_id: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Build the CGI 849 `sendpat` request: sender (this account), chat, patted member, client ID and a zero field 6, as the official Linux client sends. `chat` is the peer in a direct chat and the chatroom in a group.
 fn wechat_protocol::payments::TenpayResult::succeeded | fn(&self) -> bool | Whether the service carried out the command: the test the official client applies to an accept or refuse.
 fn wechat_protocol::payments::TransferQuery::succeeded | fn(&self) -> bool | Whether the reply describes the transfer: a service result of 0 and a `retcode` the official client accepts for a query.
+fn wechat_protocol::payments::TransferRef::validate | fn(&self) -> anyhow::Result<()> | Check the transfer can be sent: identities without spaces or control characters, and an attachment of at most 4096 bytes.
 fn wechat_protocol::payments::TransferState::pay_sub_type | fn(self) -> i64 | The `pay_sub_type` the official client saves in `transferTable` for this status.
 fn wechat_protocol::protobuf::base_code | fn(fields: &[wechat_protocol::protobuf::Field]) -> anyhow::Result<i32> | MISSING DOC
 fn wechat_protocol::protobuf::buffer | fn(value: &[u8]) -> alloc::vec::Vec<u8> | MISSING DOC

@@ -17,7 +17,7 @@ pub(crate) struct TransferArgs {
     /// Exact server ID of the message, from wx messages list --json (serverId).
     #[arg(long)]
     server_id: String,
-    /// Reuse this key when retrying so the daemon applies the request only once.
+    /// Reuse this key when retrying so the daemon applies the request only once. After WeChat refuses the action, pass a new key to try again.
     #[arg(long)]
     idempotency_key: Option<String>,
     /// Return as soon as the work is queued instead of waiting for it.

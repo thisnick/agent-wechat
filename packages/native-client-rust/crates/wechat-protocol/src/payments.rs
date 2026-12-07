@@ -51,7 +51,9 @@ pub struct TransferRef {
 }
 
 impl TransferRef {
-    fn validate(&self) -> Result<()> {
+    /// Check the transfer can be sent: identities without spaces or control
+    /// characters, and an attachment of at most 4096 bytes.
+    pub fn validate(&self) -> Result<()> {
         let identity = |value: &str| {
             !value.is_empty()
                 && value.len() <= 512

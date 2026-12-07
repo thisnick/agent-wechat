@@ -58,6 +58,13 @@ fn carried_out(action: TransferAction, state: TransferState) -> bool {
         TransferAction::Refuse => state == TransferState::Refused,
     }
 }
+/// The operation status of an action that took effect.
+fn done_status(action: TransferAction) -> &'static str {
+    match action {
+        TransferAction::Accept => "accepted",
+        TransferAction::Refuse => "rejected",
+    }
+}
 fn state_name(state: TransferState) -> &'static str {
     match state {
         TransferState::Pending => "pending",
@@ -112,6 +119,16 @@ impl Core {
             bail!(codes::INVALID_TRANSFER_ACTION_REQUEST);
         }
         crate::source_message_id(message)?;
+        // A replayed key answers at once, without waiting for a running attempt.
+        let request_hash = hash(&(account, message, expected_server_id, action_name(action)))?;
+        let (core, owned, replay) = (self.clone(), account.to_owned(), key.to_owned());
+        let prior = blocking(move || {
+            core.store
+                .payment_action_by_key(&owned, &replay, &request_hash)
+        });
+        if let Some(prior) = prior.await? {
+            return Ok(prior.operation);
+        }
         let operation_guard = self.lock_operation(account, "transfer_action").await?;
         let guard = self.lock_account(account).await?;
         let (core, owned) = (self.clone(), account.to_owned());
@@ -237,12 +254,18 @@ impl Core {
             ownership_generation: self.ownership_generation.clone(),
             logout_epoch: self.store.runtime(account, "logout-epoch")?,
         };
+        // Refuse here what the request builder would refuse after the claim.
+        attempt
+            .transfer
+            .validate()
+            .context(codes::TRANSFER_TARGET_UNAVAILABLE)?;
         let settled = saved.is_some_and(|status| SETTLED.contains(&status));
-        let (op_state, status) = if settled {
-            ("failed", "settled")
+        let (phase, status) = if settled {
+            (PaymentPhase::Failed, "settled")
         } else {
-            ("queued", "pending")
+            (PaymentPhase::Queued, "pending")
         };
+        let op_state = if settled { "failed" } else { "queued" };
         if !settled
             && (self
                 .store
@@ -281,6 +304,7 @@ impl Core {
             .seal(account, &purpose(&op.id), &serde_json::to_vec(&attempt)?)?;
         let (record, created) = self.store.create_payment_action(
             &op,
+            phase,
             key,
             &request_hash,
             &hash(&(account, &attempt.transfer.transfer_id))?,
@@ -387,7 +411,7 @@ impl Core {
             .is_ok();
         op.result["authorizationSaved"] = json!(installed);
         if let Some(reply) = &reply {
-            self.record_transfer_reply(&mut op, reply)?;
+            self.record_transfer_reply(&mut op, attempt.action, reply)?;
             if !reply.result.succeeded() {
                 return Ok(op);
             }
@@ -402,18 +426,19 @@ impl Core {
     }
 
     /// Save a definite reply: success, or a refusal that frees the transfer.
-    fn record_transfer_reply(&self, op: &mut Operation, reply: &TransferActionReply) -> Result<()> {
+    fn record_transfer_reply(
+        &self,
+        op: &mut Operation,
+        action: TransferAction,
+        reply: &TransferActionReply,
+    ) -> Result<()> {
         op.result["serviceCode"] = json!(reply.result.service_code);
         op.result["retcode"] = json!(reply.result.retcode);
         if !reply.result.error_message.is_empty() {
             op.result["errorMessage"] = json!(reply.result.error_message);
         }
         if reply.result.succeeded() {
-            let status = match op.result["action"].as_str() {
-                Some("refuse") => "rejected",
-                _ => "accepted",
-            };
-            settle(op, "succeeded", status, "accepted");
+            settle(op, "succeeded", done_status(action), "accepted");
             self.store
                 .save_payment_action_progress(op, PaymentPhase::Succeeded, false)
         } else {
@@ -433,7 +458,11 @@ impl Core {
     ) -> Result<Operation> {
         if let Some(query) = &query {
             op.result["transferStatus"] = json!(state_name(query.state));
-            if let Err(error) = self.save_transfer_query(account, &op.id, attempt, query) {
+            let thread = op.result["threadId"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
+            if let Err(error) = self.save_transfer_query(account, &op.id, &thread, attempt, query) {
                 op.result["profileWrite"] = json!(wechat_error::ErrorCode::of(&error)
                     .map_or("transfer_status_unsaved", |code| code.as_str()));
             }
@@ -447,12 +476,12 @@ impl Core {
         op.result["code"] = json!("transfer_outcome_unknown");
         match query.map(|query| query.state) {
             Some(state) if carried_out(attempt.action, state) => {
-                let status = if attempt.action == TransferAction::Refuse {
-                    "rejected"
-                } else {
-                    "accepted"
-                };
-                settle(&mut op, "succeeded", status, "confirmed_by_query");
+                settle(
+                    &mut op,
+                    "succeeded",
+                    done_status(attempt.action),
+                    "confirmed_by_query",
+                );
                 self.store
                     .save_payment_action_progress(&op, PaymentPhase::Succeeded, false)?;
             }
@@ -482,6 +511,7 @@ impl Core {
         &self,
         account: &str,
         id: &str,
+        thread: &str,
         attempt: &TransferAttempt,
         query: &TransferQuery,
     ) -> Result<()> {
@@ -491,18 +521,30 @@ impl Core {
         let intent = purpose(id);
         self.ensure_request_database(account, &intent)?;
         let (location, keys) = self.profile_location_keys(account)?;
-        let saved = wechat_profile::apply_transfer_query(
-            &location,
-            &keys,
-            &attempt.transfer.transfer_id,
-            wechat_profile::TransferQueryUpdate {
-                status: query.state.pay_sub_type(),
-                modified_time: i64::try_from(query.modified_at).unwrap_or(0),
-                updated_time: chrono::Utc::now().timestamp(),
-                delay_confirm_flag: i64::from(query.delay_confirm_flag),
-            },
-            &self.write_options(account, &intent)?,
-        )?;
+        let update = wechat_profile::TransferQueryUpdate {
+            status: query.state.pay_sub_type(),
+            modified_time: i64::try_from(query.modified_at).unwrap_or(0),
+            updated_time: chrono::Utc::now().timestamp(),
+            delay_confirm_flag: i64::from(query.delay_confirm_flag),
+        };
+        let transfer = &attempt.transfer.transfer_id;
+        let options = self.write_options(account, &intent)?;
+        let mut saved =
+            wechat_profile::apply_transfer_query(&location, &keys, transfer, update, &options)?;
+        if saved.is_none() {
+            // As the official client does, record a transfer that has no row
+            // yet from its saved messages, then save the queried status.
+            let chats = [thread.to_owned()];
+            let own = &attempt.own_username;
+            if self
+                .recover_transfer(account, transfer, &chats, own, &intent)?
+                .is_some()
+            {
+                saved = wechat_profile::apply_transfer_query(
+                    &location, &keys, transfer, update, &options,
+                )?;
+            }
+        }
         if let Some(saved) = saved {
             self.announce_transfer(
                 account,

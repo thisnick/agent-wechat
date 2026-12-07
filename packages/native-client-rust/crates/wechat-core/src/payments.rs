@@ -676,7 +676,7 @@ impl Core {
         Ok(expire()?)
     }
     /// Record a transfer from its own saved messages.
-    fn recover_transfer(
+    pub(crate) fn recover_transfer(
         &self,
         account: &str,
         transfer_id: &str,

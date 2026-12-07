@@ -20,11 +20,14 @@ fn fixture() -> (tempfile::TempDir, Arc<Store>, Arc<Core>) {
 }
 /// A pending transfer from `from` to `to`, and its message ID.
 fn transfer(core: &Core, from: &str, to: &str, server: u64) -> String {
+    transfer_with(core, from, to, server, "")
+}
+fn transfer_with(core: &Core, from: &str, to: &str, server: u64, extra: &str) -> String {
     let command = add(
         49,
         from,
         to,
-        format!("<msg><appmsg><type>2000</type><title>Transfer</title><wcpayinfo><paysubtype>1</paysubtype><feedesc>￥0.01</feedesc><transcationid>tx1</transcationid><transferid>tr1</transferid><begintransfertime>100</begintransfertime><invalidtime>{LATER}</invalidtime></wcpayinfo></appmsg></msg>").as_bytes(),
+        format!("<msg><appmsg><type>2000</type><title>Transfer</title><wcpayinfo><paysubtype>1</paysubtype><feedesc>￥0.01</feedesc><transcationid>tx1</transcationid><transferid>tr1</transferid><begintransfertime>100</begintransfertime><invalidtime>{LATER}</invalidtime>{extra}</wcpayinfo></appmsg></msg>").as_bytes(),
         server,
         100,
     );
@@ -182,4 +185,21 @@ fn only_a_pending_transfer_this_account_received_is_admitted() {
     let id = transfer(&core, "other", ME, 502);
     let changed = core.admit_transfer_action("one", &id, "999", TransferAction::Accept, "k2");
     assert!(codes::TRANSFER_TARGET_CHANGED.is(&changed.err().unwrap()));
+}
+
+#[test]
+fn a_transfer_that_cannot_be_sent_is_refused_before_it_is_claimed() {
+    let (_dir, _store, core) = fixture();
+    let id = transfer_with(&core, "peer", ME, 501, "<attach>a\tb</attach>");
+    let refused = admit(&core, &id, TransferAction::Accept, "k1");
+    assert!(codes::TRANSFER_TARGET_UNAVAILABLE.is(&refused.err().unwrap()));
+}
+
+#[test]
+fn a_transfer_action_cannot_be_cancelled() {
+    let (_dir, _store, core) = fixture();
+    let id = transfer(&core, "peer", ME, 501);
+    let (op, _) = admit(&core, &id, TransferAction::Accept, "k1").unwrap();
+    let cancel = core.cancel_operation("one", &op.id);
+    assert!(codes::OPERATION_CANNOT_CANCEL.is(&cancel.err().unwrap()));
 }
