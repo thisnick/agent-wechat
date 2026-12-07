@@ -226,40 +226,9 @@ pub fn contact_notification_request(record: &ContactRecord, muted: bool) -> Resu
     let flag = u32::try_from(p::scalar(&fields, 8)?)?;
     ensure!(flag & 1 != 0, "ordinary_contact_required");
     let flag = (flag & !0x200) | if muted { 0x200 } else { 0 };
-    let mut payload = Vec::new();
-    let mut at = 0;
-    while at < record.raw.len() {
-        let start = at;
-        let tag = p::read_varint(&record.raw, &mut at)?;
-        match tag & 7 {
-            0 => {
-                p::read_varint(&record.raw, &mut at)?;
-            }
-            1 => {
-                at = at
-                    .checked_add(8)
-                    .ok_or_else(|| anyhow::anyhow!("invalid_contact_snapshot"))?
-            }
-            2 => {
-                let length = usize::try_from(p::read_varint(&record.raw, &mut at)?)?;
-                at = at
-                    .checked_add(length)
-                    .ok_or_else(|| anyhow::anyhow!("invalid_contact_snapshot"))?;
-            }
-            5 => {
-                at = at
-                    .checked_add(4)
-                    .ok_or_else(|| anyhow::anyhow!("invalid_contact_snapshot"))?
-            }
-            _ => bail!("invalid_contact_snapshot"),
-        }
-        ensure!(at <= record.raw.len(), "invalid_contact_snapshot");
-        if tag >> 3 == 8 {
-            payload.extend(p::uint(8, flag.into()));
-        } else {
-            payload.extend_from_slice(&record.raw[start..at]);
-        }
-    }
+    let payload = p::rewrite_fields(&record.raw, |number| {
+        (number == 8).then(|| p::uint(8, flag.into()))
+    })?;
     oplog(2, payload)
 }
 
@@ -313,42 +282,13 @@ pub fn contact_pinning_requests(record: &ContactRecord, pinned: bool) -> Result<
         // restores the prior secondary value, unlike notification unmute.
         new_flag &= !0x10000080;
     }
-    let mut payload = Vec::new();
-    let mut at = 0;
-    while at < record.raw.len() {
-        let start = at;
-        let tag = p::read_varint(&record.raw, &mut at)?;
-        match tag & 7 {
-            0 => {
-                p::read_varint(&record.raw, &mut at)?;
-            }
-            1 => {
-                at = at
-                    .checked_add(8)
-                    .ok_or_else(|| anyhow::anyhow!("invalid_contact_snapshot"))?
-            }
-            2 => {
-                let length = usize::try_from(p::read_varint(&record.raw, &mut at)?)?;
-                at = at
-                    .checked_add(length)
-                    .ok_or_else(|| anyhow::anyhow!("invalid_contact_snapshot"))?;
-            }
-            5 => {
-                at = at
-                    .checked_add(4)
-                    .ok_or_else(|| anyhow::anyhow!("invalid_contact_snapshot"))?
-            }
-            _ => bail!("invalid_contact_snapshot"),
-        }
-        ensure!(at <= record.raw.len(), "invalid_contact_snapshot");
-        match tag >> 3 {
-            7 => payload.extend(p::uint(7, u64::from(u32::MAX))),
-            8 => payload.extend(p::uint(8, new_flag.into())),
-            82 => payload.extend(p::uint(82, u64::MAX)),
-            83 => payload.extend(p::uint(83, secondary.into())),
-            _ => payload.extend_from_slice(&record.raw[start..at]),
-        }
-    }
+    let payload = p::rewrite_fields(&record.raw, |number| match number {
+        7 => Some(p::uint(7, u64::from(u32::MAX))),
+        8 => Some(p::uint(8, new_flag.into())),
+        82 => Some(p::uint(82, u64::MAX)),
+        83 => Some(p::uint(83, secondary.into())),
+        _ => None,
+    })?;
     let mut requests = Vec::new();
     if group && pinned && folded {
         requests.push(oplog(
@@ -360,51 +300,16 @@ pub fn contact_pinning_requests(record: &ContactRecord, pinned: bool) -> Result<
     Ok(requests)
 }
 
-fn rewrite_chatroom_fields<F>(record: &ContactRecord, mut transform: F) -> Result<Vec<u8>>
+fn rewrite_chatroom_fields<F>(record: &ContactRecord, transform: F) -> Result<Vec<u8>>
 where
-    F: FnMut(u32, &[u8]) -> Result<Option<Vec<u8>>>,
+    F: FnMut(u32) -> Option<Vec<u8>>,
 {
     group(&record.username)?;
     ensure!(
         wire::decode_contact_record(&record.raw)?.username == record.username,
         "contact_identity_mismatch"
     );
-    let mut payload = Vec::with_capacity(record.raw.len() + 32);
-    let mut at = 0usize;
-    while at < record.raw.len() {
-        let start = at;
-        let tag = p::read_varint(&record.raw, &mut at)?;
-        match tag & 7 {
-            0 => {
-                p::read_varint(&record.raw, &mut at)?;
-            }
-            1 => {
-                at = at
-                    .checked_add(8)
-                    .ok_or_else(|| anyhow::anyhow!("invalid_contact_snapshot"))?
-            }
-            2 => {
-                let length = usize::try_from(p::read_varint(&record.raw, &mut at)?)?;
-                at = at
-                    .checked_add(length)
-                    .ok_or_else(|| anyhow::anyhow!("invalid_contact_snapshot"))?;
-            }
-            5 => {
-                at = at
-                    .checked_add(4)
-                    .ok_or_else(|| anyhow::anyhow!("invalid_contact_snapshot"))?
-            }
-            _ => bail!("invalid_contact_snapshot"),
-        }
-        ensure!(at <= record.raw.len(), "invalid_contact_snapshot");
-        let field_number = u32::try_from(tag >> 3)?;
-        if let Some(replacement) = transform(field_number, &record.raw[start..at])? {
-            payload.extend_from_slice(&replacement);
-        } else {
-            payload.extend_from_slice(&record.raw[start..at]);
-        }
-    }
-    Ok(payload)
+    p::rewrite_fields(&record.raw, transform)
 }
 
 /// Build an oplog2 (`ModContact`) CGI `681` request updating a group's local remark (field 10).
@@ -412,12 +317,12 @@ pub fn group_remark_oplog_request(record: &ContactRecord, remark: &str) -> Resul
     title(remark, true)?;
     let mut replaced = false;
     let remark_bytes = p::bytes(10, &sk(remark));
-    let mut payload = rewrite_chatroom_fields(record, |number, _| {
+    let mut payload = rewrite_chatroom_fields(record, |number| {
         if number == 10 {
             replaced = true;
-            Ok(Some(remark_bytes.clone()))
+            Some(remark_bytes.clone())
         } else {
-            Ok(None)
+            None
         }
     })?;
     if !replaced {
@@ -450,16 +355,16 @@ pub fn group_save_to_contacts_oplog_request(
 
     let mut replaced_mask = false;
     let mut replaced_flag = false;
-    let mut payload = rewrite_chatroom_fields(record, |number, _| match number {
+    let mut payload = rewrite_chatroom_fields(record, |number| match number {
         7 => {
             replaced_mask = true;
-            Ok(Some(p::uint(7, u64::from(next_mask))))
+            Some(p::uint(7, u64::from(next_mask)))
         }
         8 => {
             replaced_flag = true;
-            Ok(Some(p::uint(8, u64::from(next_flag))))
+            Some(p::uint(8, u64::from(next_flag)))
         }
-        _ => Ok(None),
+        _ => None,
     })?;
     if !replaced_mask {
         payload.extend_from_slice(&p::uint(7, u64::from(next_mask)));
