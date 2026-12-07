@@ -18,9 +18,9 @@
 //!   i32 BE length-prefixed colour payload. An animation's colour payloads form
 //!   one HEVC stream, so frame 1 is the still picture.
 //!
-//! Grid-tiled and VVC images are valid but are not previewed: inspection accepts
-//! them from their header, and the still and preview refuse them rather than show
-//! them wrong. Alpha payloads (JBIG or HEVC) are located but not decoded.
+//! Inspection checks only the header, so it never refuses an original the old
+//! reader stored. The still and preview walk the records and refuse grid-tiled
+//! and VVC images, and anything they cannot read, rather than show them wrong. Alpha payloads (JBIG or HEVC) are located but not decoded.
 use crate::MAX_IMAGE_BYTES;
 use anyhow::{bail, ensure, Result};
 use std::ops::Range;
@@ -65,16 +65,7 @@ pub(crate) struct Container {
 /// does not show (grid tiles or VVC). The original is still a valid WXGF image.
 pub(crate) enum Layout {
     Frames(Container),
-    Unsupported(Header),
-}
-
-impl Layout {
-    pub fn header(self) -> Header {
-        match self {
-            Self::Frames(container) => container.header,
-            Self::Unsupported(header) => header,
-        }
-    }
+    Unsupported,
 }
 
 struct Bits<'a> {
@@ -288,7 +279,7 @@ pub(crate) fn read(bytes: &[u8]) -> Result<Layout> {
     };
     if header.version >= 2 {
         if !skip_atoms(&mut cursor)? {
-            return Ok(Layout::Unsupported(header));
+            return Ok(Layout::Unsupported);
         }
     } else {
         cursor.take(header.palette_len)?;
@@ -312,7 +303,7 @@ pub(crate) fn read(bytes: &[u8]) -> Result<Layout> {
 pub(crate) fn read_frames(bytes: &[u8]) -> Result<Container> {
     match read(bytes)? {
         Layout::Frames(container) => Ok(container),
-        Layout::Unsupported(_) => bail!("wxgf_unsupported"),
+        Layout::Unsupported => bail!("wxgf_unsupported"),
     }
 }
 

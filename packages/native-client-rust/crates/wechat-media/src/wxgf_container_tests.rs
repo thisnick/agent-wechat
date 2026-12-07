@@ -283,10 +283,7 @@ fn grid_and_vvc_images_are_valid_but_not_previewed() {
         vec![9, 0, 5, 1, 0, 0, 0, 0],
     ] {
         let bytes = v2_with_atoms(&atoms, shape);
-        assert!(
-            matches!(read(&bytes), Ok(Layout::Unsupported(_))),
-            "{atoms:?}"
-        );
+        assert!(matches!(read(&bytes), Ok(Layout::Unsupported)), "{atoms:?}");
         let inspected = crate::inspect_image(&bytes).unwrap();
         assert_eq!((inspected.width, inspected.height), (32, 24));
         assert_eq!(
@@ -493,4 +490,25 @@ fn hevc_still_needs_a_key_picture_and_all_parameter_sets() {
         wxgf_hevc_still(&bytes).err().unwrap().to_string(),
         "wxgf_key_picture_missing"
     );
+}
+
+/// Main's old synthetic fixture put a length prefix where the version-2 frame header goes.
+/// The old reader stored such files, so inspection still accepts them from the header;
+/// the still and preview refuse them.
+#[test]
+fn inspection_accepts_a_valid_header_whose_records_do_not_parse() {
+    let mut old_layout = FIXTURE[..19].to_vec();
+    old_layout[16..19].copy_from_slice(&[0, 0, 0]);
+    payload(&mut old_layout, hevc());
+    let inspected = crate::inspect_image(&old_layout).unwrap();
+    assert_eq!((inspected.width, inspected.height), (32, 24));
+    assert_eq!(
+        read_frames(&old_layout).err().unwrap().to_string(),
+        "wxgf_invalid"
+    );
+    assert!(wxgf_hevc_still(&old_layout).is_err());
+    // A bad header is still refused.
+    let mut bad = old_layout.clone();
+    bad[6] = 6;
+    assert!(crate::inspect_image(&bad).is_err());
 }

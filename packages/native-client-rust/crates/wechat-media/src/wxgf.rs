@@ -26,12 +26,13 @@ const MAX_DECODED_PIXELS: u64 = 16_777_216;
 #[cfg(not(target_arch = "wasm32"))]
 const DECODE_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Read the WXGF container (versions 0 to 5) and check the first frame's HEVC framing
-/// without invoking an external decoder. Grid-tiled and VVC images, valid but not
-/// previewed, are accepted from their header. Dimensions come from the container
-/// header; `frames` stays 1 because only the first frame is previewed.
+/// Check the WXGF header (magic, version 0 to 5, dimensions and limits) without invoking
+/// an external decoder. `inspect_image` decides whether an original is stored, so it is
+/// no stricter than the header: frame records are read only by the preview and
+/// `wxgf_hevc_still`, which refuse what they cannot show. `frames` stays 1 because only
+/// the first frame is previewed.
 pub(crate) fn inspect_wxgf(bytes: &[u8]) -> Result<ImageInspection> {
-    let header = container::read(bytes)?.header();
+    let header = container::header(bytes)?;
     Ok(ImageInspection {
         content_type: "image/x-wxgf".into(),
         width: header.width,

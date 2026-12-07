@@ -1,10 +1,10 @@
 //! Bounded media inspection shared by native transport and official profiles.
 //! Inspection retains source bytes, including application trailers. Explicit
 //! sticker preparation returns a separately validated output and previews.
-//! WXGF inspection reads the container (versions 0 to 5) the way the official
-//! client does and checks the first frame's HEVC framing without an external
-//! decoder; preview decoding produces that frame as a still only, without
-//! animation or alpha, and the original stays WXGF.
+//! WXGF inspection checks the container header (versions 0 to 5); the preview
+//! and `wxgf_hevc_still` read the frame records the way the official client
+//! does and produce the first frame as a still only, without animation or
+//! alpha, and the original stays WXGF.
 
 pub mod channels;
 mod image;
@@ -46,9 +46,10 @@ pub struct DecodedImage {
     pub inspection: ImageInspection,
 }
 
-/// Inspect the retained source. For WXGF, reads the container and checks the first
-/// frame's HEVC framing, and reports container dimensions without invoking an
-/// external decoder; `frames` is 1 because only the first frame is previewed.
+/// Inspect the retained source. For WXGF, checks the container header and reports
+/// its dimensions without invoking an external decoder; frame records are read
+/// only when a preview or still is made. `frames` is 1 because only the first
+/// frame is previewed.
 pub fn inspect_image(bytes: &[u8]) -> anyhow::Result<ImageInspection> {
     if bytes.starts_with(b"wxgf") {
         return wxgf::inspect_wxgf(bytes);
