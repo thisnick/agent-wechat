@@ -196,6 +196,7 @@ impl Core {
         if let Ok(mut cache) = self.card_avatars.lock() {
             cache.clear_account(account);
         }
+        self.forget_moments(account);
         if let Ok(mut reg) = self.message_downloads.lock() {
             reg.clear_account(account);
         }

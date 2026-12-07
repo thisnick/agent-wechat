@@ -117,3 +117,45 @@ async fn continuous_stored_rows_are_served_without_the_server() {
         .unwrap();
     assert!(codes::MOMENT_MEDIA_UNAVAILABLE.is(&error));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_remembered_end_settles_the_last_page_until_it_is_forgotten() {
+    let (_temporary, core) = fixture();
+    let t = |n: u64| BIG + n;
+    store_page(&core, &[t(3), t(2), t(1)]);
+    // As if a request below t1 had returned nothing.
+    core.remember_moments("one", |m| {
+        m.ends.insert(String::new(), t(1));
+    });
+    let before = t(3).to_string();
+    let page = core
+        .moments_page(
+            "one",
+            MomentQuery::new(None, Some(&before), Some(10)).unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(page.items.len(), 2);
+    assert_eq!(page.next, None);
+    let before = t(1).to_string();
+    let page = core
+        .moments_page(
+            "one",
+            MomentQuery::new(None, Some(&before), Some(10)).unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(page.items.is_empty() && page.next.is_none());
+    // Signing out (or binding the profile again) forgets it.
+    core.clear_ephemeral_account_caches("one");
+    assert!(core.moments_memory("one").ends.is_empty());
+    let before = t(3).to_string();
+    let page = core
+        .moments_page(
+            "one",
+            MomentQuery::new(None, Some(&before), Some(10)).unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(page.next, Some(t(1).to_string()));
+}

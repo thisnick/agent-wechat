@@ -36,7 +36,8 @@ const NETWORK_TYPE: u32 = 1;
 /// What the official client keeps in memory between Moments requests: the
 /// first-page hashes, and the feed's session buffer. The client also keeps
 /// the session in its account settings; here it lives only as long as the
-/// daemon.
+/// daemon. It is cleared when the account signs out or its profile is bound
+/// again.
 #[derive(Default)]
 pub(crate) struct MomentsMemory {
     accounts: BTreeMap<String, AccountMoments>,
@@ -47,6 +48,24 @@ struct AccountMoments {
     feed_md5: String,
     session: Vec<u8>,
     albums: BTreeMap<String, String>,
+    /// Per list (empty for the feed, else the author): the post below which
+    /// the server returned nothing. The stored break flag stays set, as the
+    /// official client leaves it; this only stops the walk from asking again.
+    ends: BTreeMap<String, u64>,
+}
+
+/// One page reply: its posts, or `None` when the server says the first page
+/// is unchanged, and the first-page hash to remember once the page is stored.
+struct FetchedPage {
+    objects: Option<Vec<SnsObject>>,
+    first_page_md5: Option<String>,
+}
+
+fn list_key(timeline: &MomentTimeline) -> String {
+    match timeline {
+        MomentTimeline::Feed => String::new(),
+        MomentTimeline::Album(author) => author.clone(),
+    }
 }
 
 /// One page request, checked.
@@ -119,7 +138,27 @@ impl Core {
             if entry.albums.len() > MAX_REMEMBERED_ALBUMS {
                 entry.albums.clear();
             }
+            if entry.ends.len() > MAX_REMEMBERED_ALBUMS {
+                entry.ends.clear();
+            }
         }
+    }
+
+    /// Forget the account's Moments hashes, session and list ends.
+    pub(crate) fn forget_moments(&self, account: &str) {
+        if let Ok(mut memory) = self.moments.lock() {
+            memory.accounts.remove(account);
+        }
+    }
+
+    /// Remember a first-page hash once its page is stored.
+    fn remember_first_page(&self, account: &str, timeline: &MomentTimeline, md5: String) {
+        self.remember_moments(account, |m| match timeline {
+            MomentTimeline::Feed => m.feed_md5 = md5,
+            MomentTimeline::Album(author) => {
+                m.albums.insert(author.clone(), md5);
+            }
+        });
     }
 
     /// Make sure the profile has `sns/sns.db`, creating it with the official
@@ -168,15 +207,16 @@ impl Core {
         Ok(())
     }
 
-    /// Request one page; `None` when the server says the first page has not
-    /// changed since the hash sent with it.
+    /// Request one page. The session buffer is kept at once, as the server
+    /// returned it; the first-page hash is returned for the caller to keep
+    /// after the page is stored.
     fn fetch_moments_page(
         &self,
         account: &str,
         state: &mut AccountState,
         timeline: &MomentTimeline,
         anchor: u64,
-    ) -> Result<Option<Vec<SnsObject>>> {
+    ) -> Result<FetchedPage> {
         let memory = self.moments_memory(account);
         match timeline {
             MomentTimeline::Feed => {
@@ -198,15 +238,13 @@ impl Core {
                     && page.objects.is_empty()
                     && !request.first_page_md5.is_empty()
                     && page.first_page_md5 == request.first_page_md5;
-                self.remember_moments(account, |m| {
-                    if anchor == 0 {
-                        m.feed_md5 = page.first_page_md5.clone();
-                    }
-                    if let Some(session) = &page.session {
-                        m.session = session.clone();
-                    }
-                });
-                Ok((!unchanged).then_some(page.objects))
+                if let Some(session) = &page.session {
+                    self.remember_moments(account, |m| m.session = session.clone());
+                }
+                Ok(FetchedPage {
+                    first_page_md5: (anchor == 0).then(|| page.first_page_md5.clone()),
+                    objects: (!unchanged).then_some(page.objects),
+                })
             }
             MomentTimeline::Album(author) => {
                 let sent = if anchor == 0 {
@@ -229,12 +267,10 @@ impl Core {
                     && page.objects.is_empty()
                     && !sent.is_empty()
                     && page.first_page_md5 == sent;
-                if anchor == 0 {
-                    self.remember_moments(account, |m| {
-                        m.albums.insert(author.clone(), page.first_page_md5.clone());
-                    });
-                }
-                Ok((!unchanged).then_some(page.objects))
+                Ok(FetchedPage {
+                    first_page_md5: (anchor == 0).then(|| page.first_page_md5.clone()),
+                    objects: (!unchanged).then_some(page.objects),
+                })
             }
         }
     }
@@ -281,7 +317,7 @@ impl Core {
                 guard: Some(guard),
                 runtime,
             };
-            let mut state = core.account_state(&account)?;
+            let state = core.account_state(&account)?;
             ensure!(
                 core.upstream.uses_account_owner(),
                 codes::UNSUPPORTED_SIMULATOR_OPERATION
@@ -289,6 +325,8 @@ impl Core {
             // Refuse a profile this daemon may not write before asking WeChat.
             core.write_options(&account, INTENT)?;
             core.ensure_moments_database(&account, &state)?;
+            let fence = core.session_fence(&account)?;
+            let mut state = core.session_state(&account, &fence)?;
             let own = state.own_username.clone();
             let fetched = permit.transfer(&core, &account, || match detail {
                 Some(id) => core
@@ -296,12 +334,17 @@ impl Core {
                         r.moments_object_detail(id).await
                     })
                     .map_err(rejected)
-                    .map(|object| Some(object.into_iter().collect::<Vec<_>>())),
+                    .map(|object| FetchedPage {
+                        objects: Some(object.into_iter().collect()),
+                        first_page_md5: None,
+                    }),
                 None => core.fetch_moments_page(&account, &mut state, &timeline, anchor),
             })?;
-            // The account may have signed out while the request was out.
-            core.account_state(&account)?;
-            let Some(objects) = fetched else {
+            // Nothing is written for a session that signed out or changed
+            // while the request was out.
+            core.session_state(&account, &fence)?;
+            let Some(objects) = fetched.objects else {
+                // The first page is unchanged: nothing needs writing.
                 return Ok(true);
             };
             let rows = core.stage_moments(&account, &own, &objects);
@@ -317,9 +360,15 @@ impl Core {
                 // Posts none of which could be read are not an empty page:
                 // writing none would remove the stored rows below the anchor.
                 None if rows.is_empty() && !objects.is_empty() => {}
-                None => wechat_profile::apply_moments_page(
-                    &location, &keys, &timeline, anchor, &rows, &options,
-                )?,
+                None => {
+                    wechat_profile::apply_moments_page(
+                        &location, &keys, &timeline, anchor, &rows, &options,
+                    )?;
+                    // Only a stored page may be answered with "unchanged" later.
+                    if let Some(md5) = fetched.first_page_md5 {
+                        core.remember_first_page(&account, &timeline, md5);
+                    }
+                }
             }
             Ok(!objects.is_empty())
         })
@@ -338,6 +387,14 @@ impl Core {
             before,
             limit,
         } = query;
+        let key = list_key(&timeline);
+        let end = self.moments_memory(account).ends.get(&key).copied();
+        if before.is_some() && before == end {
+            return Ok(MomentPage {
+                items: vec![],
+                next: None,
+            });
+        }
         let fetch = match before {
             None => true,
             Some(before) => {
@@ -357,7 +414,10 @@ impl Core {
             let found = self
                 .refresh_moments(account, timeline.clone(), before.unwrap_or(0), None)
                 .await?;
-            if before.is_some() && !found {
+            if let (Some(below), false) = (before, found) {
+                self.remember_moments(account, |m| {
+                    m.ends.insert(key.clone(), below);
+                });
                 return Ok(MomentPage {
                     items: vec![],
                     next: None,
@@ -384,6 +444,8 @@ impl Core {
                 }
             }
             let next = match last {
+                // The server already said nothing is older than this post.
+                Some((tid, true)) if Some(tid) == end => None,
                 Some((tid, gap)) if gap || full => Some(tid.to_string()),
                 _ => None,
             };
@@ -458,7 +520,7 @@ impl Core {
             .get(index)
             .cloned()
             .context(codes::MOMENT_MEDIA_UNAVAILABLE)?;
-        let video = media.kind == 6;
+        let video = media.is_video();
         let variant = match (thumb, video) {
             (true, _) => MomentMediaVariant::Thumb,
             (false, true) => MomentMediaVariant::Video,
@@ -498,13 +560,14 @@ impl Core {
             key: address.key,
             enc_idx: address.enc_idx,
             token: address.token.clone(),
-            enc_key: (media.enc == 1).then_some(media.enc_key),
+            enc_key: media.enc_key(),
             // The address MD5 is the plain file's for videos; for photos it
             // is not established, so it is not checked.
             md5: (variant == MomentMediaVariant::Video && !address.md5.is_empty())
                 .then(|| address.md5.clone()),
         };
         crate::upstream::require_native(self.upstream.kind())?;
+        let fence = self.session_fence(account)?;
         let _permit = self.download_permit(account).await?;
         let http = crate::upstream::public_media_http(&*self.upstream)?;
         let bytes = wechat_protocol::moments::download_sns_media_async(&source, &*http).await?;
@@ -518,20 +581,23 @@ impl Core {
         let guard = self.lock_account(account).await?;
         let core = self.clone();
         let a = account.to_owned();
-        let plain = bytes.clone();
-        tokio::task::spawn_blocking(move || -> Result<()> {
+        // The bytes move into the write and come back, so a video is held once.
+        let bytes = tokio::task::spawn_blocking(move || -> Result<Vec<u8>> {
             let _guard = guard;
+            // Nothing is cached for a session that signed out or changed
+            // during the download.
+            core.session_state(&a, &fence)?;
             let (location, keys) = core.profile_location_keys(&a)?;
             if keys.image_dat.is_none() && variant != MomentMediaVariant::Video {
                 // Without the image key a photo cannot be cached in the
                 // official format; it is served without caching.
-                return Ok(());
+                return Ok(bytes);
             }
             let options = core.write_options(&a, INTENT)?;
             wechat_profile::apply_moment_media(
-                &location, &keys, &post, index, variant, &plain, &options,
+                &location, &keys, &post, index, variant, &bytes, &options,
             )?;
-            Ok(())
+            Ok(bytes)
         })
         .await
         .context("account worker stopped")??;

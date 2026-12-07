@@ -2371,6 +2371,8 @@ impl Core {
                 &serde_json::to_vec(&binding)?,
             )?,
         )?;
+        // A newly bound profile has its own Moments rows.
+        self.forget_moments(account);
         self.store.retry_blocked(account)
     }
     #[cfg(test)]

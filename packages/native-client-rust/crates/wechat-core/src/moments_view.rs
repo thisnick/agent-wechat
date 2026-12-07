@@ -1,7 +1,10 @@
 //! Turning stored Moments posts into API payloads, and server post objects
 //! into the profile's input.
 use crate::moments_types::*;
-use wechat_profile::{MomentObject, MomentObjectComment, MomentObjectEmoji, MomentPost};
+use wechat_profile::{
+    MomentObject, MomentObjectComment, MomentObjectEmoji, MomentPost, MOMENT_CONTENT_LINK,
+    MOMENT_CONTENT_PHOTOS, MOMENT_CONTENT_TEXT, MOMENT_CONTENT_VIDEO,
+};
 use wechat_protocol::moments::{SnsCommentInfo, SnsObject};
 
 /// Copy a server post object field for field into the profile's input.
@@ -90,14 +93,6 @@ fn comment_input(c: &SnsCommentInfo) -> MomentObjectComment {
     }
 }
 
-/// Video media type in the post XML.
-const MEDIA_VIDEO: i32 = 6;
-/// `ContentObject` types the API names.
-const CONTENT_PHOTOS: u32 = 1;
-const CONTENT_TEXT: u32 = 2;
-const CONTENT_LINK: u32 = 3;
-const CONTENT_VIDEO: u32 = 15;
-
 fn non_empty(value: &str) -> Option<String> {
     (!value.is_empty()).then(|| value.to_owned())
 }
@@ -157,7 +152,7 @@ fn share(post: &MomentPost) -> Option<MomentShare> {
             url: Some(url),
         });
     }
-    (post.content_type == CONTENT_LINK).then(|| MomentShare {
+    (post.content_type == MOMENT_CONTENT_LINK).then(|| MomentShare {
         kind: MomentShareKind::Link,
         title: post.title.clone(),
         source: non_empty(&post.source_nickname),
@@ -170,9 +165,9 @@ fn kind(post: &MomentPost, share: Option<&MomentShare>) -> MomentKind {
         (Some(MomentShareKind::Channels), _) => MomentKind::Channels,
         (Some(MomentShareKind::Article), _) => MomentKind::Article,
         (Some(MomentShareKind::Link), _) => MomentKind::Link,
-        (None, CONTENT_PHOTOS) => MomentKind::Images,
-        (None, CONTENT_VIDEO) => MomentKind::Video,
-        (None, CONTENT_TEXT) => MomentKind::Text,
+        (None, MOMENT_CONTENT_PHOTOS) => MomentKind::Images,
+        (None, MOMENT_CONTENT_VIDEO) => MomentKind::Video,
+        (None, MOMENT_CONTENT_TEXT) => MomentKind::Text,
         _ => MomentKind::Other,
     }
 }
@@ -192,7 +187,7 @@ pub(crate) fn moment(post: &MomentPost, own: Option<&str>) -> Moment {
         .enumerate()
         .map(|(index, m)| MomentMediaItem {
             index: index as u32,
-            kind: if m.kind == MEDIA_VIDEO {
+            kind: if m.is_video() {
                 MomentMediaKind::Video
             } else {
                 MomentMediaKind::Image
