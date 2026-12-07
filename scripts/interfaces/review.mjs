@@ -466,12 +466,28 @@ export function renderComment({ reports, changesets, baseline, openapi }) {
       "",
     );
   }
-  for (const report of changed) {
+  const pushDiff = (diff) => {
+    lines.push("```diff", ...diff.slice(0, DIFF_LIMIT), "```");
+    if (diff.length > DIFF_LIMIT) lines.push(`${diff.length - DIFF_LIMIT} more lines; see the Files changed tab.`);
+    lines.push("");
+  };
+  // Changed listings come first: new files print their rows too, and the comment is
+  // truncated at its size limit, so a change to an existing interface must not be the part cut.
+  for (const report of [...changed.filter((r) => !r.baseline), ...changed.filter((r) => r.baseline)]) {
     const { result, surface: s, file, head, base } = report;
     if (report.baseline) {
       const undocumented = [...head.values()].filter((row) => isMissing(row.doc)).length;
       const docs = s.kind === "sql" ? "" : undocumented ? `, ${undocumented} without documentation yet` : ", all documented";
-      lines.push(`### ${s.title}`, `New listing ${code(file)}: ${head.size} items${docs}. ${overview(s.kind, head)}`.trim(), "");
+      // A file added next to existing listings is reviewed row by row. The first run, when no
+      // listing existed yet, would print every interface, so it keeps to the overview. The
+      // overview stays too when the rows are cut short, since they no longer cover the file.
+      const rows = baseline ? [] : [...head.values()].map((row) => `+ ${row.line}`);
+      lines.push(
+        `### ${s.title}`,
+        `New listing ${code(file)}: ${head.size} items${docs}. ${rows.length && rows.length <= DIFF_LIMIT ? "" : overview(s.kind, head)}`.trim(),
+        "",
+      );
+      if (rows.length) pushDiff(rows);
       continue;
     }
     lines.push(
@@ -484,9 +500,7 @@ export function renderComment({ reports, changesets, baseline, openapi }) {
       if (base?.has(item)) diff.push(`- ${base.get(item).line}`);
       if (head.has(item)) diff.push(`+ ${head.get(item).line}`);
     }
-    lines.push("```diff", ...diff.slice(0, DIFF_LIMIT), "```");
-    if (diff.length > DIFF_LIMIT) lines.push(`${diff.length - DIFF_LIMIT} more lines; see the Files changed tab.`);
-    lines.push("");
+    pushDiff(diff);
   }
   let body = lines.join("\n");
   if (body.length > 60000) {
