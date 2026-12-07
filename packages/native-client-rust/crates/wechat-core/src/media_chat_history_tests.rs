@@ -230,6 +230,7 @@ fn item_plans_follow_the_official_file_types() {
         thumb_file_type: thumb_type,
         data_size: Some(size),
         thumb_size: None,
+        ..Default::default()
     };
     let plans = |kind, title, size, thumb_type| {
         discovery::chat_history_item_media(&item(kind, title), &media(size, thumb_type))
@@ -314,4 +315,87 @@ fn item_plans_follow_the_official_file_types() {
     // A thumbnail stored as a type an image copy does not use is not offered.
     assert_eq!(plans(Kind::Image, None, 10, Some(4)).len(), 1);
     assert_eq!(plans(Kind::Image, None, 10, Some(1))[1].2, Original);
+}
+
+/// The download plans of item `id` of a chat-history message's content.
+fn tp_plans(content: &str, id: &str) -> Vec<(MediaVariant, String, Vec<u8>, Option<u64>)> {
+    let (item, media) = crate::chat_history::item_media(content, id).expect("listed item");
+    discovery::chat_history_item_media(&item, &media)
+        .unwrap()
+        .into_iter()
+        .map(|(_, variant, plan, _)| {
+            let DownloadPlan::TpHttp { descriptor } = plan else {
+                panic!("expected a WeCom HTTPS plan");
+            };
+            assert_eq!(descriptor.auth_key, "3044020100043d");
+            (
+                variant,
+                descriptor.url.clone(),
+                descriptor.aes_key.clone(),
+                descriptor.expected_bytes,
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn wecom_items_download_from_their_https_addresses() {
+    let host = "https://wwfile.work.weixin.qq.com/cgi-bin/download";
+    // Hand-written, not produced by our writer: an image item from a WeCom sender with the record
+    // item fields the official client's chat-history parser reads (`tpdataurl`, `tpaeskey`,
+    // `tpthumburl`, `tpthumbaeskey`, `tpauthkey`) and no CDN reference. Values are synthetic.
+    let record = format!(
+        "<recordinfo><datalist><dataitem datatype=\"2\" dataid=\"d0\"><sourcename>Wei</sourcename>\
+         <datafmt>jpg</datafmt><tpdataurl>{host}?f=std&amp;p=2</tpdataurl><tpaeskey>{KEY}</tpaeskey>\
+         <tpthumburl>{host}?f=th&amp;p=3</tpthumburl><tpthumbaeskey>{KEY}</tpthumbaeskey>\
+         <tpauthkey>3044020100043d</tpauthkey><datasize>300</datasize><thumbsize>40</thumbsize>\
+         </dataitem></datalist></recordinfo>"
+    );
+    let content = format!(
+        "<msg><appmsg><title>Chat History</title><type>19</type><recorditem>{}</recorditem>\
+         </appmsg></msg>",
+        escape(&record)
+    );
+    let plans = tp_plans(&content, "0");
+    assert_eq!(plans.len(), 2);
+    assert_eq!(plans[0].0, MediaVariant::Standard);
+    assert_eq!(plans[0].1, format!("{host}?f=std&p=2"));
+    assert_eq!(plans[0].2.len(), 16);
+    assert_eq!(plans[0].3, Some(300));
+    assert_eq!(plans[1].0, MediaVariant::Thumbnail);
+    assert_eq!(plans[1].1, format!("{host}?f=th&p=3"));
+    assert_eq!(plans[1].3, Some(40));
+
+    // A file item of the same shape lists its one copy, as the original.
+    let file = content
+        .replace("datatype=&quot;2&quot;", "datatype=&quot;8&quot;")
+        .replace(
+            "&lt;datafmt&gt;jpg",
+            "&lt;datatitle&gt;a.pdf&lt;/datatitle&gt;&lt;datafmt&gt;pdf",
+        );
+    let plans = tp_plans(&file, "0");
+    assert_eq!(plans.len(), 1);
+    assert_eq!(plans[0].0, MediaVariant::Original);
+    assert_eq!(plans[0].1, format!("{host}?f=std&p=2"));
+    assert_eq!(plans[0].3, Some(300));
+
+    // A WeCom address without its auth key can't be downloaded; no address at all lists nothing.
+    let keyless = content.replace("&lt;tpauthkey&gt;3044020100043d&lt;/tpauthkey&gt;", "");
+    let (item, media) = crate::chat_history::item_media(&keyless, "0").unwrap();
+    let Err(error) = discovery::chat_history_item_media(&item, &media) else {
+        panic!("a keyless WeCom address is refused");
+    };
+    assert!(codes::MEDIA_METADATA_INVALID.is(&error), "{error:#}");
+    let addressless = crate::chat_history::ItemMedia {
+        tp_auth_key: Some("3044020100043d".into()),
+        ..Default::default()
+    };
+    assert!(discovery::chat_history_item_media(&item, &addressless)
+        .unwrap()
+        .is_empty());
+
+    // An address off the WeCom file host is not offered.
+    let off_host = content.replace("wwfile.work.weixin.qq.com", "files.example.com");
+    let (item, media) = crate::chat_history::item_media(&off_host, "0").unwrap();
+    assert!(discovery::chat_history_item_media(&item, &media).is_err());
 }

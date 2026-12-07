@@ -297,7 +297,7 @@ struct SendPlan {
     reuse_completed_upload: Option<CompletedUploadReuse>,
 }
 #[derive(Clone, Copy, Default, Serialize, Deserialize)]
-enum ImageVariantSizing {
+pub(crate) enum ImageVariantSizing {
     #[default]
     Legacy,
     DownscaleOnly,
@@ -2839,10 +2839,10 @@ impl Core {
         Ok(extract(&refreshed))
     }
 }
-fn hex_string(bytes: &[u8]) -> String {
+pub(crate) fn hex_string(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
-fn image_variants(
+pub(crate) fn image_variants(
     bytes: &[u8],
     standard: Option<Vec<u8>>,
     thumbnail: Option<Vec<u8>>,
@@ -3318,15 +3318,9 @@ const VIDEO_THUMBNAIL_OPTIONS: &[&str] = &[
     "-q:v",
     "5",
 ];
-fn video_thumbnail(bytes: &[u8], cancelled: impl FnMut() -> Result<()>) -> Result<Vec<u8>> {
+pub(crate) fn video_thumbnail(bytes: &[u8], stop: impl FnMut() -> Result<()>) -> Result<Vec<u8>> {
     wechat_media::inspect_video_container(bytes)?;
-    let jpeg = run_ffmpeg(
-        bytes,
-        "thumb.jpg",
-        "mov",
-        VIDEO_THUMBNAIL_OPTIONS,
-        cancelled,
-    )?;
+    let jpeg = run_ffmpeg(bytes, "thumb.jpg", "mov", VIDEO_THUMBNAIL_OPTIONS, stop)?;
     wechat_protocol::media::inspect_image(&jpeg)?;
     Ok(jpeg)
 }
