@@ -40,6 +40,8 @@
 // API naming policy for future changes is recorded in this crate's AGENTS.md.
 mod big_xml;
 pub use big_xml::*;
+mod contact_labels;
+pub use contact_labels::*;
 mod contact_requests;
 pub use contact_requests::*;
 mod dat;
@@ -50,6 +52,7 @@ pub use file_uploads::*;
 mod images;
 mod initialize;
 mod keys;
+mod known_tables;
 mod login_storage;
 mod media;
 mod mmkv;

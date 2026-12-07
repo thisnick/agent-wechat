@@ -2217,7 +2217,47 @@ remarkPending?: boolean,
  * `ordinary_contact_required` (not supported for this contact),
  * `profile_identity_unavailable` or `contact_flags_unresolved`.
  */
-privacyUnavailable?: string, };
+privacyUnavailable?: string,
+/**
+ * The contact's labels (tags), in the order the contact's saved list names
+ * them. Empty when none are saved.
+ */
+labels: Array<NativeContactLabelRef>, };
+export type NativeContactLabelRef = {
+/**
+ * Label ID, as in `GET /contact-labels`.
+ */
+id: number,
+/**
+ * Label name. Null until the account's label list includes this ID
+ * (a refresh is queued when a contact names an unknown label).
+ */
+name: string | null, };
+export type NativeContactLabel = {
+/**
+ * Label ID assigned by WeChat.
+ */
+id: number,
+/**
+ * Label name.
+ */
+name: string,
+/**
+ * Position in the list WeChat last returned, from 0.
+ */
+sortOrder: bigint, };
+export type NativeContactLabelList = {
+/**
+ * Every label, in `sortOrder` order.
+ */
+items: Array<NativeContactLabel>,
+/**
+ * True while a fetch from WeChat is queued: after the daemon starts, or when a
+ * contact names a label not in this list. It runs once the account is
+ * connected. WeChat doesn't announce label changes made on other devices;
+ * `POST /contact-labels/refresh` fetches them.
+ */
+refreshPending: boolean, };
 export type NativeGroup = {
 /**
  * Group ID, ending with `@chatroom`. It is the same as `roomId`.
