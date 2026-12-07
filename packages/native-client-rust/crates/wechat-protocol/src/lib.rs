@@ -86,6 +86,7 @@ pub use errors::{is_session_rejected, AccountInterrupted, Service, ServiceReject
 mod lan_login;
 pub use lan_login::login_lan_error_reason;
 pub mod contact_card;
+pub mod contact_fields;
 pub mod contact_sync;
 pub mod crypto;
 pub mod file_upload;
@@ -101,6 +102,7 @@ pub use openim::{OpenImContact, OpenImServiceError};
 pub mod protobuf;
 pub mod push;
 pub mod quote_send;
+pub mod read_control;
 pub mod silk;
 pub mod transport;
 pub mod wire;
@@ -116,4 +118,5 @@ pub mod sticker_send;
 pub use sticker_id::{StickerId, StickerPackId};
 pub mod sticker_upload;
 
+pub mod contact_labels;
 pub mod custom_stickers;

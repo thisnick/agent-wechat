@@ -222,22 +222,6 @@ fn message_blocker(message: &AddMessage) -> ProjectionBlocked {
     result
 }
 
-fn deleted_contact_username(payload: &[u8]) -> Result<String> {
-    use wechat_protocol::protobuf as p;
-    let fields = p::decode(payload)?;
-    let nested = p::decode(p::data(&fields, 1)?)?;
-    let username = std::str::from_utf8(p::data(&nested, 1)?)?.to_string();
-    identity(&username)?;
-    for number in [2, 3] {
-        if let Some(value) = p::optional(&fields, number)? {
-            let p::Value::Varint(value) = value else {
-                bail!(codes::INVALID_DELETE_CONTACT_METADATA)
-            };
-            u32::try_from(*value)?;
-        }
-    }
-    Ok(username)
-}
 fn contact_absent(reader: &wechat_profile::ProfileReader, username: &str) -> Result<bool> {
     // A hidden catalog entry still exists. Check the retained identity across
     // all categories before treating a deletion command as an absent-row no-op.
@@ -783,15 +767,6 @@ mod tests {
             assert!(!contact_absent(&reader, name).unwrap());
         }
         assert_eq!(std::fs::read(path).unwrap(), before);
-        use wechat_protocol::protobuf as p;
-        let payload = p::message(&[
-            p::bytes(1, &p::bytes(1, b"synthetic")),
-            p::uint(2, 0),
-            p::uint(3, 1),
-        ])
-        .unwrap();
-        assert_eq!(deleted_contact_username(&payload).unwrap(), "synthetic");
-        assert!(deleted_contact_username(&p::bytes(1, b"not nested")).is_err());
     }
     #[test]
     fn control_ignored_policy_seals_raw_once_and_never_extends_to_other_commands() {

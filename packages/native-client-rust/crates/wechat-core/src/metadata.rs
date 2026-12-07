@@ -36,6 +36,8 @@ pub enum MetadataAction {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         room_id: Option<String>,
     },
+    /// Fetch the account's contact labels and rewrite the profile's list.
+    ContactLabels {},
 }
 #[derive(Serialize, Deserialize)]
 enum ReceiptBody {
@@ -176,45 +178,6 @@ fn valid_name(value: &str) -> Result<()> {
         bail!(codes::INVALID_METADATA_IDENTITY)
     };
     Ok(())
-}
-/// Only understood direct mute/pin masks are handled here. Other partial masks
-/// and version-controlled flag updates retain their sync receipt.
-pub(super) fn contact_mute_patch(record: &ContactRecord) -> Result<Option<bool>> {
-    if record.username.ends_with("@chatroom")
-        || wechat_protocol::controlled_contact_fields(&record.raw)?.contains(&8)
-    {
-        return Ok(None);
-    }
-    let fields = p::decode(&record.raw)?;
-    if !matches!(
-        p::optional(&fields, 7)?,
-        Some(p::Value::Varint(0x200 | 0xa00))
-    ) {
-        return Ok(None);
-    }
-    Ok(match p::optional(&fields, 8)? {
-        Some(p::Value::Varint(value)) => u32::try_from(*value).ok().map(|value| value & 0x200 != 0),
-        _ => None,
-    })
-}
-pub(super) fn contact_pin_patch(record: &ContactRecord) -> Result<Option<bool>> {
-    if wechat_protocol::controlled_contact_fields(&record.raw)?.contains(&8) {
-        return Ok(None);
-    }
-    let fields = p::decode(&record.raw)?;
-    let mask = match p::optional(&fields, 7)? {
-        Some(p::Value::Varint(mask)) => u32::try_from(*mask)?,
-        _ => return Ok(None),
-    };
-    match mask {
-        u32::MAX | 0x800 => {}
-        0xa00 if !record.username.ends_with("@chatroom") => {}
-        _ => return Ok(None),
-    }
-    Ok(match p::optional(&fields, 8)? {
-        Some(p::Value::Varint(value)) => Some(u32::try_from(*value)? & 0x800 != 0),
-        _ => None,
-    })
 }
 fn contact_pin_relevant(record: &ContactRecord) -> Result<bool> {
     let fields = p::decode(&record.raw)?;
@@ -510,6 +473,7 @@ impl Core {
                     bail!(codes::METADATA_PAGE_LIMIT)
                 }
             }
+            MetadataAction::ContactLabels {} => {}
         }
         self.account_state(account)?;
         let (tx, rx) = tokio::sync::oneshot::channel::<String>();
@@ -592,7 +556,7 @@ impl Core {
             if exact_lookup {
                 patch.fields.extend(controlled_remark_fields(record)?);
             }
-            let pin = contact_pin_patch(record)?;
+            let pin = wechat_protocol::contact_fields::contact_pin_patch(record)?;
             // Inspect the previous flag and update ordering before a full flag
             // replacement can erase evidence that pin state transitioned.
             let pin_projection = if let Some(pinned) = pin {
@@ -615,6 +579,13 @@ impl Core {
             } else {
                 wechat_profile::apply_contact_patch(&location, &keys, &patch, &options)?;
             }
+            self.save_contact_label_list(
+                account,
+                (&location, &keys, &options),
+                record,
+                exact_lookup,
+                id,
+            )?;
             self.settle_contact_privacy_projection(account, record, &patch, id)?;
             self.settle_contact_notifications(account, record, &patch, false, id)?;
             self.settle_contact_pinning(account, record, &patch, pin_projection.is_some(), id)?;
@@ -1035,6 +1006,10 @@ impl Core {
             }
             MetadataAction::GroupSync { max_pages } => {
                 self.sync_metadata_groups(account, operation, max_pages, deadline)
+            }
+            MetadataAction::ContactLabels {} => {
+                let fetched = self.fetch_contact_labels(account, None)?;
+                Ok(json!({"labelCount":fetched.len(),"profileProjection":"complete"}))
             }
         }
     }
