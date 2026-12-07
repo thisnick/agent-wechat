@@ -113,4 +113,3 @@ pub use sticker_id::{StickerId, StickerPackId};
 pub mod sticker_upload;
 
 pub mod custom_stickers;
-pub mod favorites;

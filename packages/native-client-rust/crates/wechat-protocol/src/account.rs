@@ -970,10 +970,3 @@ mod cancellation_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "account_logout_tests.rs"]
 mod logout_tests;
-
-#[path = "favorites_account.rs"]
-mod favorites_account;
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "favorites_account_tests.rs"]
-mod favorites_account_tests;
