@@ -1,0 +1,237 @@
+//! Feed, album and single-post requests and their replies.
+//!
+//! The fields each request sets, and their values, follow the official Linux
+//! 4.1.13.26 client. Values that client takes from its own state (cursors,
+//! page hashes, session buffers) are inputs here; the caller keeps them.
+use super::object::{Message, SnsObject};
+use crate::{protobuf as p, AccountState};
+use anyhow::{ensure, Result};
+
+/// CGI number of the feed request (`mmsnstimeline`).
+pub const TIMELINE_CGI: u16 = 211;
+/// Path of the feed request.
+pub const TIMELINE_PATH: &str = "/cgi-bin/micromsg-bin/mmsnstimeline";
+/// CGI number of the album request (`mmsnsuserpage`).
+pub const USER_PAGE_CGI: u16 = 212;
+/// Path of the album request.
+pub const USER_PAGE_PATH: &str = "/cgi-bin/micromsg-bin/mmsnsuserpage";
+/// CGI number of the single-post request (`mmsnsobjectdetail`).
+pub const OBJECT_DETAIL_CGI: u16 = 210;
+/// Path of the single-post request.
+pub const OBJECT_DETAIL_PATH: &str = "/cgi-bin/micromsg-bin/mmsnsobjectdetail";
+
+/// Most posts accepted in one page reply.
+pub const MAX_PAGE_OBJECTS: usize = 512;
+const MAX_REPLY_BYTES: usize = 16 * 1024 * 1024;
+const MAX_HASH_BYTES: usize = 4096;
+const MAX_SESSION_BYTES: usize = 64 * 1024;
+
+/// One feed request (`SnsTimeLineRequest`, CGI 211).
+#[derive(Clone, Default)]
+pub struct TimelineRequest {
+    /// Field 3: zero for the first page, otherwise the ID of the oldest post
+    /// already read; the reply holds older posts.
+    pub max_id: u64,
+    /// Field 4.
+    pub min_filter_id: u64,
+    /// Field 2, sent only with the first page: the first-page hash the
+    /// previous first-page reply returned, or empty. The official client keeps
+    /// it in memory only.
+    pub first_page_md5: String,
+    /// Field 5.
+    pub last_request_time: u32,
+    /// Field 7: the session buffer the previous reply returned, or empty.
+    pub session: Vec<u8>,
+    /// Field 8: the network type.
+    pub network_type: u32,
+    /// Field 14: 1 when the user pulls the feed down to refresh, otherwise 0.
+    pub pull_type: u32,
+    /// Field 15.
+    pub min_id_for_get_pre_page: u64,
+    /// Field 29: the business-account session buffer, or empty.
+    pub weishang_session: Vec<u8>,
+}
+
+/// One feed reply (`SnsTimeLineResponse`).
+#[derive(Clone, Default)]
+pub struct TimelinePage {
+    /// Field 2: the first-page hash to send with the next first-page request.
+    pub first_page_md5: String,
+    /// Field 4: posts, newest first as the server orders them.
+    pub objects: Vec<SnsObject>,
+    /// Field 6: the server's count of posts unchanged since the hash it was sent.
+    pub object_count_for_same_md5: u32,
+    /// Field 11: the session buffer to send with the next request, when returned.
+    pub session: Option<Vec<u8>>,
+}
+
+/// One album request (`SnsUserPageRequest`, CGI 212).
+#[derive(Clone, Default)]
+pub struct UserPageRequest {
+    /// Field 3: whose album.
+    pub username: String,
+    /// Field 4: zero for the first page, otherwise the ID of the oldest post
+    /// already read.
+    pub max_id: u64,
+    /// Field 2: the album's first-page hash from the previous first-page reply,
+    /// or empty. Sent empty with later pages.
+    pub first_page_md5: String,
+    /// Field 6.
+    pub min_filter_id: u64,
+    /// Field 9.
+    pub filter_type: u32,
+}
+
+/// One album reply (`SnsUserPageResponse`).
+#[derive(Clone, Default)]
+pub struct UserPage {
+    /// Field 2: the album's first-page hash.
+    pub first_page_md5: String,
+    /// Field 4: posts, newest first as the server orders them.
+    pub objects: Vec<SnsObject>,
+    /// Field 5: the album's total post count, when returned.
+    pub object_total_count: Option<u32>,
+    /// Field 10.
+    pub limited_id: u64,
+    /// Field 11.
+    pub continue_id: u64,
+    /// Field 12: a notice to show with the album, such as a visibility limit.
+    pub ret_tips: String,
+}
+
+fn check_ret(m: &Message) -> Result<()> {
+    let base = Message::decode(
+        m.bytes(1)?
+            .ok_or_else(|| anyhow::anyhow!("Missing Moments BaseResponse"))?,
+    )?;
+    crate::ServiceRejected::check(crate::Service::Moments, base.i32(1)?)
+}
+
+fn objects(m: &Message) -> Result<Vec<SnsObject>> {
+    m.all_bytes(4, MAX_PAGE_OBJECTS)?
+        .into_iter()
+        .map(SnsObject::decode)
+        .collect()
+}
+
+fn hash(m: &Message, number: u32) -> Result<String> {
+    let value = m.text(number)?;
+    ensure!(value.len() <= MAX_HASH_BYTES, "Moments page hash too large");
+    Ok(value)
+}
+
+/// Build a feed request. Field 20 (advertising data) is never sent.
+pub fn timeline_request(state: &AccountState, request: &TimelineRequest) -> Result<Vec<u8>> {
+    ensure!(
+        request.first_page_md5.len() <= MAX_HASH_BYTES
+            && request.session.len() <= MAX_SESSION_BYTES
+            && request.weishang_session.len() <= MAX_SESSION_BYTES,
+        "Moments request input too large"
+    );
+    let base = crate::wire::base_request(&state.device, state.uin, 0)?;
+    let mut parts = vec![p::bytes(1, &base)];
+    if request.max_id == 0 {
+        parts.push(p::bytes(2, request.first_page_md5.as_bytes()));
+    }
+    parts.extend([
+        p::uint(3, request.max_id),
+        p::uint(4, request.min_filter_id),
+        p::uint(5, u64::from(request.last_request_time)),
+        p::uint(6, 0),
+        p::bytes(7, &p::buffer(&request.session)),
+        p::uint(8, u64::from(request.network_type)),
+        p::uint(11, 0),
+        p::uint(13, 0),
+        p::uint(14, u64::from(request.pull_type)),
+        p::uint(15, request.min_id_for_get_pre_page),
+        p::uint(16, 0),
+        // The official client also sends field 20, advertising request data;
+        // ads are out of scope, and whether the server accepts a request
+        // without it is still to be confirmed against the live service.
+        p::bytes(29, &p::buffer(&request.weishang_session)),
+    ]);
+    p::message(&parts)
+}
+
+/// Decode a feed reply. A nonzero `BaseResponse` code is a
+/// [`ServiceRejected`](crate::ServiceRejected) error.
+pub fn decode_timeline(raw: &[u8]) -> Result<TimelinePage> {
+    ensure!(raw.len() <= MAX_REPLY_BYTES, "Moments page too large");
+    let m = Message::decode(raw)?;
+    check_ret(&m)?;
+    Ok(TimelinePage {
+        first_page_md5: hash(&m, 2)?,
+        objects: objects(&m)?,
+        object_count_for_same_md5: m.u32(6)?,
+        session: m.buffer(11, MAX_SESSION_BYTES)?,
+    })
+}
+
+/// Build an album request.
+pub fn user_page_request(state: &AccountState, request: &UserPageRequest) -> Result<Vec<u8>> {
+    crate::ordinary_identity(&request.username)?;
+    ensure!(
+        request.first_page_md5.len() <= MAX_HASH_BYTES,
+        "Moments request input too large"
+    );
+    let base = crate::wire::base_request(&state.device, state.uin, 0)?;
+    let md5 = if request.max_id == 0 {
+        request.first_page_md5.as_bytes()
+    } else {
+        b""
+    };
+    p::message(&[
+        p::bytes(1, &base),
+        p::bytes(2, md5),
+        p::bytes(3, request.username.as_bytes()),
+        p::uint(4, request.max_id),
+        p::uint(5, 0),
+        p::uint(6, request.min_filter_id),
+        p::uint(7, 0),
+        p::uint(9, u64::from(request.filter_type)),
+    ])
+}
+
+/// Decode an album reply. A nonzero `BaseResponse` code is a
+/// [`ServiceRejected`](crate::ServiceRejected) error. Pinned posts are not read.
+pub fn decode_user_page(raw: &[u8]) -> Result<UserPage> {
+    ensure!(raw.len() <= MAX_REPLY_BYTES, "Moments page too large");
+    let m = Message::decode(raw)?;
+    check_ret(&m)?;
+    Ok(UserPage {
+        first_page_md5: hash(&m, 2)?,
+        objects: objects(&m)?,
+        object_total_count: m.has(5).then(|| m.u32(5)).transpose()?,
+        limited_id: m.u64(10)?,
+        continue_id: m.u64(11)?,
+        ret_tips: m.text(12)?,
+    })
+}
+
+/// Build a single-post request (`SnsObjectDetailRequest`, CGI 210): field 2
+/// the post ID and field 3 (`GroupDetail`) zero.
+pub fn object_detail_request(state: &AccountState, id: u64) -> Result<Vec<u8>> {
+    ensure!(id != 0, "Missing Moments object ID");
+    p::message(&[
+        p::bytes(1, &crate::wire::base_request(&state.device, state.uin, 0)?),
+        p::uint(2, id),
+        p::uint(3, 0),
+    ])
+}
+
+/// Decode a single-post reply. `None` when the reply carries no post, or a
+/// post without an ID; a post with another ID is refused.
+pub fn decode_object_detail(raw: &[u8], id: u64) -> Result<Option<SnsObject>> {
+    ensure!(raw.len() <= MAX_REPLY_BYTES, "Moments detail too large");
+    let m = Message::decode(raw)?;
+    check_ret(&m)?;
+    let Some(object) = m.bytes(2)?.filter(|raw| !raw.is_empty()) else {
+        return Ok(None);
+    };
+    if Message::decode(object)?.u64(1)? == 0 {
+        return Ok(None);
+    }
+    let object = SnsObject::decode(object)?;
+    ensure!(object.id == id, "Moments reply target mismatch");
+    Ok(Some(object))
+}
