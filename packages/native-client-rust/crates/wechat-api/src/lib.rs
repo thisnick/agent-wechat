@@ -15,6 +15,7 @@ mod http_interface_tests;
 #[cfg(test)]
 mod http_route_table;
 mod media;
+mod moments;
 mod read_state;
 mod routing;
 #[cfg(test)]
@@ -951,6 +952,7 @@ pub fn router(core: Arc<Core>, token: &str) -> Router {
         .merge(forwards::routes())
         .merge(groups::routes())
         .merge(contact_requests::routes())
+        .merge(moments::routes())
         .merge(call_routes())
         .with_state(app.clone());
     // Resolve aliases before route matching so scope checks and vault AAD always

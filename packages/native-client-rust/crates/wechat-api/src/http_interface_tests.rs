@@ -54,6 +54,11 @@ payloads! {
     "StickerPackStickers" => wechat_core::StickerPackStickers,
     "StickerPackQuery" => crate::stickers::StickerPackQuery,
     "StickerLanguageQuery" => crate::stickers::StickerLanguageQuery,
+    "MomentsQuery" => crate::moments::MomentsQuery,
+    "MomentQuery" => crate::moments::MomentQuery,
+    "MomentMediaQuery" => crate::moments::MomentMediaQuery,
+    "MomentPage" => wechat_core::MomentPage,
+    "Moment" => wechat_core::Moment,
     "CustomSticker" => wechat_core::CustomSticker,
     "CustomStickerList" => wechat_core::CustomStickerList,
     "StickerPreparationRequest" => wechat_core::StickerPreparationRequest,
@@ -326,6 +331,7 @@ fn param_doc(path: &str, name: &str) -> String {
         "call" => "Call ID.",
         "stickerId" => "Stable content identity of an item in the selected pack.",
         "item" => "Item ID inside the message's forwarded chat history, from `chatHistory`, such as `3_0`.",
+        "index" => "Position of the photo or video in the post, from 0.",
         "id" => {
             let before = path.split("/{id}").next().unwrap_or("");
             match before.rsplit('/').next().unwrap_or("") {
@@ -344,6 +350,7 @@ fn param_doc(path: &str, name: &str) -> String {
                 "sticker-preparations" => "Preparation job ID.",
                 "uploads" => "Upload source ID.",
                 "downloads" => "Ephemeral download bundle ID.",
+                "moments" => "Moments post ID, an unsigned 64-bit number in decimal.",
                 other => panic!("describe the {{id}} parameter after /{other}/"),
             }
         }
@@ -551,6 +558,10 @@ const TAGS: &[(&str, &str)] = &[
         "Saved stickers, official packs and temporary media preparation.",
     ),
     ("messages", "Saved messages, sending and recall."),
+    (
+        "moments",
+        "Moments: the feed, albums, posts and their photos and videos.",
+    ),
     ("system", "Daemon health, status and shutdown."),
     ("threads", "Chats, read state and chat settings."),
     (
