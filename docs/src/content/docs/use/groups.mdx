@@ -87,6 +87,18 @@ Find a change by its key with `GET /accounts/$ACCOUNT/group-mutations/by-idempot
 </TabItem>
 </Tabs>
 
+### Remark and Contacts
+
+A remark is your private name for a group. Only this account sees it, and WeChat shows it in place of the shared group name. A remark can be set or changed, but not cleared. Saving a group to Contacts lists it under **Contacts → Groups** in WeChat, so it is easy to find after its chat leaves the chat list. You stay a member whether the group is saved or not, and `wx groups get` shows the setting as `savedToContacts`.
+
+```bash
+wx groups remark '123456@chatroom' 'Weekend hikes' --idempotency-key group-remark-001
+wx groups save-to-contacts '123456@chatroom' --idempotency-key group-save-001
+wx groups remove-from-contacts '123456@chatroom' --idempotency-key group-unsave-001
+```
+
+Over HTTP, send `PATCH /accounts/$ACCOUNT/groups/GROUP_ID` with exactly one of `{"name": ...}`, `{"remark": ...}` or `{"savedToContacts": true}` (`false` to remove it from Contacts).
+
 ### Notifications
 
 Mute or unmute a group chat with `wx chats mute` and `wx chats unmute`, using the same `--idempotency-key` option. Over HTTP, send `PUT /accounts/$ACCOUNT/threads/GROUP_ID/notifications` with `{"muted": true}` or `{"muted": false}`.

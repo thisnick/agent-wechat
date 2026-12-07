@@ -9,6 +9,10 @@
 
 pub(crate) use crate::http_route_types::{Body, Idempotency, Route, Scope};
 
+/// Every route: this table, then the tables kept beside their handlers.
+pub(crate) fn all_routes() -> impl Iterator<Item = &'static Route> {
+    ROUTES.iter().chain(crate::contact_labels::ROUTES)
+}
 pub(crate) const ROUTES: &[Route] = &[
     Route {method:"POST",path:"/v1/accounts/{a}/search/contacts",id:"searchContacts",tag:"contacts",scope:Scope::One("read"),idempotency:Idempotency::No,request:Body::Type("NativeContactSearchRequest"),query:Body::None,response:Body::Type("NativeContactSearch"),status:200,sdk:&[("response","NativeContactSearch")],summary:"Discover a person on WeChat and return an opaque send reference."},
     Route {method:"GET",path:"/v1/accounts/{a}/contact-requests",id:"contactRequests",tag:"contacts",scope:Scope::One("read"),idempotency:Idempotency::No,request:Body::None,query:Body::Type("NativeContactRequestQuery"),response:Body::Type("NativeContactRequestPage"),status:200,sdk:&[("response","NativeContactRequestPage")],summary:"List saved incoming and outgoing request conversations."},
@@ -956,16 +960,16 @@ pub(crate) const ROUTES: &[Route] = &[
     Route {
         method: "PATCH",
         path: "/v1/accounts/{a}/groups/{id}",
-        id: "renameGroup",
+        id: "updateGroup",
         tag: "groups",
         scope: Scope::One("admin"),
         idempotency: Idempotency::Required,
-        request: Body::Type("NativeGroupNameRequest"),
+        request: Body::Type("NativeGroupUpdate"),
         query: Body::None,
         response: Body::Type("NativeOperation"),
         status: 202,
         sdk: &[("response", "NativeOperation")],
-        summary: "Rename a group.",
+        summary: "Change one group setting: rename it, set your private remark for it, or save it to or remove it from Contacts.",
     },
     Route {
         method: "POST",

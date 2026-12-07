@@ -111,9 +111,9 @@ impl Core {
         let DownloadJob {
             account,
             id,
-            asset_id,
             asset,
             progress,
+            ..
         } = job;
         // Persisted plans from older releases also marked normal videos
         // and CDN original images strict. Normal videos still verify a
@@ -169,9 +169,6 @@ impl Core {
                 }
                 let (bytes, receipt) = cdn.download(&descriptor, progress)?.into_parts();
                 let (mime, frames) = validate_asset_bytes(asset.kind, asset.variant, &bytes)?;
-                if mime == "image/x-wxgf" {
-                    self.cache_wxgf_preview(account, asset_id, &bytes)?;
-                }
                 Ok((OwnedPayload::Bytes(bytes), receipt, mime, frames))
             })?;
         if let Some(fence) = fence {
@@ -229,9 +226,9 @@ impl Core {
         let DownloadJob {
             account,
             id,
-            asset_id,
             asset,
             progress,
+            ..
         } = job;
         let unlocked = permit.is_some();
         let fence = unlocked
@@ -264,9 +261,6 @@ impl Core {
                     .download_tp_media(&descriptor, progress)?
                     .into_parts();
                 let (mime, frames) = validate_asset_bytes(asset.kind, asset.variant, &bytes)?;
-                if mime == "image/x-wxgf" {
-                    self.cache_wxgf_preview(account, asset_id, &bytes)?;
-                }
                 Ok((OwnedPayload::Bytes(bytes), receipt, mime, frames))
             })?;
         if let Some(fence) = fence {

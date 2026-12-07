@@ -92,7 +92,7 @@ impl Core {
         // Ordinary existing rows use the supported membership/category transition.
         // Other deletion paths remain blocked until their writer is supported.
         self.account_state(account)?;
-        let username = deleted_contact_username(&command.payload)?;
+        let username = wechat_protocol::contact_fields::decode_deleted_contact(&command.payload)?;
         if self.apply_received_contact_removal(account, &username, receipt, origin)? {
             return Ok(());
         }
@@ -361,8 +361,8 @@ impl Core {
                 );
             }
         };
-        let mute = crate::runtime::metadata::contact_mute_patch(&contact)?;
-        let pin = crate::runtime::metadata::contact_pin_patch(&contact)?;
+        let mute = wechat_protocol::contact_fields::contact_mute_patch(&contact)?;
+        let pin = wechat_protocol::contact_fields::contact_pin_patch(&contact)?;
         let wire = wechat_protocol::protobuf::decode(&contact.raw)?;
         let partial_mask = match wechat_protocol::protobuf::optional(&wire, 7)? {
             Some(wechat_protocol::protobuf::Value::Varint(n)) => *n != u64::from(u32::MAX),
@@ -498,6 +498,7 @@ impl Core {
         } else {
             wechat_profile::apply_contact_patch(location, keys, &patch, options)?;
         }
+        self.save_contact_label_list(account, (location, keys, options), contact, false, receipt)?;
         let mut applied_mute = false;
         if let Some(muted) = mute {
             if self.store.runtime(account, mute_applied)?.is_none()

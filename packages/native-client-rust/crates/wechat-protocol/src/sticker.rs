@@ -43,8 +43,17 @@ pub const STICKER_HOSTS: &[&str] = &[
 
 /// Tencent CDN domain suffixes accepted for sticker downloads. Each entry
 /// requires at least one non-empty subdomain label before the suffix so bare
-/// apex domains and lookalike suffixes are refused.
-const STICKER_HOST_SUFFIXES: &[&str] = &[".qpic.cn", ".tc.qq.com", ".tc.qq.com.cn", ".wechat.com"];
+/// apex domains and lookalike suffixes are refused. `.weixin.qq.com` and
+/// `.qlogo.cn` come from a mobile client's sticker sources; the official Linux
+/// client applies no host list to sticker downloads.
+const STICKER_HOST_SUFFIXES: &[&str] = &[
+    ".qpic.cn",
+    ".tc.qq.com",
+    ".tc.qq.com.cn",
+    ".wechat.com",
+    ".weixin.qq.com",
+    ".qlogo.cn",
+];
 
 fn matches_host_suffix(host: &str, suffix: &str) -> bool {
     let Some(prefix) = host.strip_suffix(suffix) else {
@@ -70,8 +79,8 @@ fn allowed_sticker_source(url: &url::Url) -> bool {
 
 /// Validates a sticker source URL before download: HTTP or HTTPS on
 /// [`STICKER_HOSTS`] or a subdomain of `.qpic.cn`, `.tc.qq.com`,
-/// `.tc.qq.com.cn` or `.wechat.com`; default port only, with no credentials or
-/// fragment.
+/// `.tc.qq.com.cn`, `.wechat.com`, `.weixin.qq.com` or `.qlogo.cn`; default
+/// port only, with no credentials or fragment.
 pub fn validate_sticker_url(value: &str) -> Result<url::Url> {
     ensure!(
         value.len() <= 8192 && !value.chars().any(|c| c.is_control()),
@@ -221,6 +230,8 @@ mod tests {
             "mmsns.qpic.cn",
             "sub.emoji.qpic.cn",
             "cdn.wechat.com",
+            "sticker.weixin.qq.com",
+            "wx.qlogo.cn",
         ] {
             for base in [format!("http://{host}:80"), format!("https://{host}:443")] {
                 let url = format!("{base}/sticker?fixture=1");
@@ -236,6 +247,10 @@ mod tests {
             "https://tc.qq.com/x",
             "https://tc.qq.com.cn/x",
             "https://wechat.com/x",
+            "https://weixin.qq.com/x",
+            "https://qlogo.cn/x",
+            "https://a..qlogo.cn/x",
+            "https://evilweixin.qq.com/x",
             "http://evilqpic.cn/x",
             "http://eviltc.qq.com/x",
             "http://wxapp.tc.qq.com.evil/x",

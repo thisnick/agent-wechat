@@ -189,15 +189,21 @@ pub async fn group(r: &Remote, config: &settings::File, command: GroupCommand) -
             .await
         }
         GroupCommand::Rename { id, name, options } => {
-            mutation(
-                r,
-                config,
-                reqwest::Method::PATCH,
-                &format!("groups/{}", encode(&id)),
-                json!({"name":name}),
-                options,
-            )
-            .await
+            group_update(r, config, &id, json!({"name":name}), options).await
+        }
+        GroupCommand::Remark {
+            id,
+            remark,
+            options,
+        } => {
+            let body = json!({"remark": remark.trim()});
+            group_update(r, config, &id, body, options).await
+        }
+        GroupCommand::SaveToContacts { id, options } => {
+            group_update(r, config, &id, json!({"savedToContacts": true}), options).await
+        }
+        GroupCommand::RemoveFromContacts { id, options } => {
+            group_update(r, config, &id, json!({"savedToContacts": false}), options).await
         }
         GroupCommand::Leave { id, options } => {
             mutation(
@@ -254,6 +260,17 @@ pub async fn pin_thread(
         options,
     )
     .await
+}
+/// Change one group setting through `PATCH /groups/{id}`.
+async fn group_update(
+    r: &Remote,
+    config: &settings::File,
+    id: &str,
+    body: Value,
+    options: MutationOptions,
+) -> Result<Value> {
+    let path = format!("groups/{}", encode(id));
+    mutation(r, config, reqwest::Method::PATCH, &path, body, options).await
 }
 pub async fn mutation(
     r: &Remote,

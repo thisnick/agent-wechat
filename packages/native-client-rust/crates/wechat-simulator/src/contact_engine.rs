@@ -48,6 +48,8 @@ pub(super) fn mutate(db: &mut Connection, session: &Session, rpc: &ContactRpc) -
     let reply = match rpc.cgi {
         681 => remark(&tx, &session.account, &fields)?,
         3990 => privacy(&tx, &session.account, &fields)?,
+        // The simulated account has no contact labels: an empty label list.
+        639 => p::message(&[p::bytes(1, &p::uint(1, 0)), p::uint(2, 0)])?,
         _ => bail!("unsupported_simulator_contact_operation"),
     };
     tx.commit()?;

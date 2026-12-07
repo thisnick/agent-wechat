@@ -3785,6 +3785,14 @@
             "description": "Contact ID. It is the same as `username`.",
             "type": "string"
           },
+          "labels": {
+            "default": [],
+            "description": "The contact's labels (tags), in the order the contact's saved list names\nthem. Empty when none are saved.",
+            "items": {
+              "$ref": "#/components/schemas/NativeContactLabelRef"
+            },
+            "type": "array"
+          },
           "nickname": {
             "description": "The name the contact chose for themselves. Null when none is saved.",
             "type": [
@@ -3854,7 +3862,78 @@
           "nickname",
           "remark",
           "alias",
-          "relation"
+          "relation",
+          "labels"
+        ],
+        "type": "object"
+      },
+      "NativeContactLabel": {
+        "description": "One of the account's contact labels (tags), as saved in the profile.",
+        "properties": {
+          "id": {
+            "description": "Label ID assigned by WeChat.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "description": "Label name.",
+            "type": "string"
+          },
+          "sortOrder": {
+            "description": "Position in the list WeChat last returned, from 0.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "sortOrder"
+        ],
+        "type": "object"
+      },
+      "NativeContactLabelList": {
+        "description": "The account's contact labels, read from the profile without asking WeChat.",
+        "properties": {
+          "items": {
+            "description": "Every label, in `sortOrder` order.",
+            "items": {
+              "$ref": "#/components/schemas/NativeContactLabel"
+            },
+            "type": "array"
+          },
+          "refreshPending": {
+            "description": "True while a fetch from WeChat is queued: after the daemon starts, or when a\ncontact names a label not in this list. It runs once the account is\nconnected. WeChat doesn't announce label changes made on other devices;\n`POST /contact-labels/refresh` fetches them.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "refreshPending"
+        ],
+        "type": "object"
+      },
+      "NativeContactLabelRef": {
+        "description": "A label on one contact.",
+        "properties": {
+          "id": {
+            "description": "Label ID, as in `GET /contact-labels`.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "description": "Label name. Null until the account's label list includes this ID\n(a refresh is queued when a contact names an unknown label).",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name"
         ],
         "type": "object"
       },
@@ -4430,6 +4509,14 @@
           "roomId": {
             "description": "Group ID, the same as `id`.",
             "type": "string"
+          },
+          "savedToContacts": {
+            "default": null,
+            "description": "True when the group is saved to Contacts, so WeChat lists it under Contacts → Groups, and\nfalse when it is not. Null when the saved data does not say.",
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         },
         "required": [
@@ -4444,6 +4531,7 @@
           "remark",
           "muted",
           "minimized",
+          "savedToContacts",
           "isInGroup",
           "myDisplayName"
         ],
@@ -4656,20 +4744,6 @@
         ],
         "type": "object"
       },
-      "NativeGroupNameRequest": {
-        "additionalProperties": false,
-        "description": "Request to rename a group.",
-        "properties": {
-          "name": {
-            "description": "The new group name. It must not be blank and can be up to 512 bytes.",
-            "type": "string"
-          }
-        },
-        "required": [
-          "name"
-        ],
-        "type": "object"
-      },
       "NativeGroupPage": {
         "description": "One page of a list. `items` holds the resources, `nextCursor` continues the list, and the other\nfields describe the saved data the list was read from.",
         "properties": {
@@ -4710,6 +4784,34 @@
           "sourceGeneration",
           "asOfEventCursor"
         ],
+        "type": "object"
+      },
+      "NativeGroupUpdate": {
+        "additionalProperties": false,
+        "description": "Change one setting of a group: its shared name, your private remark for\nit, or whether it is saved to Contacts. Send exactly one field.",
+        "properties": {
+          "name": {
+            "description": "New shared group name that every member sees. It must not be blank and can be up to 512 bytes.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "remark": {
+            "description": "Your private name for the group, which only this account sees, up to\n256 bytes with no outer whitespace. A remark can be set or changed but\nnot cleared.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "savedToContacts": {
+            "description": "True to show the group under Contacts → Groups in WeChat, false to\nhide it there. Membership is unchanged either way.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "NativeIdentity": {
@@ -8526,6 +8628,106 @@
         ]
       }
     },
+    "/v1/accounts/{a}/contact-labels": {
+      "get": {
+        "operationId": "contactLabels",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeContactLabelList"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "List the account's contact labels as saved in the profile, without asking WeChat.",
+        "tags": [
+          "contacts"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/NativeContactLabelList"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/contact-labels/refresh": {
+      "post": {
+        "operationId": "refreshContactLabels",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeOperation"
+                }
+              }
+            },
+            "description": "Accepted. The work continues in the background."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Fetch the account's contact labels from WeChat and save them in the profile. Poll the returned operation.",
+        "tags": [
+          "contacts"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/NativeOperation"
+          }
+        ]
+      }
+    },
     "/v1/accounts/{a}/contact-mutations/by-idempotency-key": {
       "get": {
         "operationId": "contactMutationByKey",
@@ -10711,7 +10913,7 @@
         ]
       },
       "patch": {
-        "operationId": "renameGroup",
+        "operationId": "updateGroup",
         "parameters": [
           {
             "description": "Account ID or alias.",
@@ -10747,7 +10949,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/NativeGroupNameRequest"
+                "$ref": "#/components/schemas/NativeGroupUpdate"
               }
             }
           },
@@ -10778,7 +10980,7 @@
             ]
           }
         ],
-        "summary": "Rename a group.",
+        "summary": "Change one group setting: rename it, set your private remark for it, or save it to or remove it from Contacts.",
         "tags": [
           "groups"
         ],
