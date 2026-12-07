@@ -78,6 +78,7 @@
 pub mod business;
 
 pub mod calls;
+pub mod channels_card;
 mod client;
 mod errors;
 pub use errors::{is_session_rejected, AccountInterrupted, Service, ServiceRejected};
@@ -89,9 +90,9 @@ pub mod crypto;
 pub mod file_upload;
 pub mod forward;
 pub mod forwarded;
+pub mod location;
 pub mod media;
 pub mod media_send;
-pub mod message_cards;
 pub mod mmtls;
 mod notice;
 pub mod openim;
@@ -104,6 +105,7 @@ pub mod silk;
 pub mod transport;
 pub mod wire;
 pub(crate) mod xml;
+pub(crate) mod xml_read;
 pub use client::*;
 
 pub const MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;

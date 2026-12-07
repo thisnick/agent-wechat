@@ -4,6 +4,10 @@ use crate::{protobuf as p, xml::XmlWriter};
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 
+#[path = "contact_card_read.rs"]
+mod read;
+pub use read::*;
+
 /// Contact attributes serialized into a WeChat type-`42` contact-card `<msg .../>` payload.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContactCardProfile {

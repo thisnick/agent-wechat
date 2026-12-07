@@ -6,6 +6,7 @@
 //! element structure. Only display-safe fields are exposed in [`MessageSummary::ContactCard`];
 //! raw avatar URLs, anti-spam tickets, opaque `@stranger` tokens, and OpenIM payloads stay internal.
 use crate::{ContactCardKind, MessageSummary};
+use wechat_protocol::contact_card::{ReceivedCardKind, ReceivedContactCard};
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -128,39 +129,6 @@ pub(crate) fn contact_card_echo_matches(
     true
 }
 
-fn optional_text(raw: Option<&str>, max_bytes: usize, allow_multiline: bool) -> Option<String> {
-    let raw = raw?;
-    if raw.len() > max_bytes
-        || raw.chars().any(|c| {
-            if allow_multiline {
-                c.is_control() && !matches!(c, '\n' | '\r' | '\t')
-            } else {
-                c.is_control()
-            }
-        })
-    {
-        return None;
-    }
-    (!raw.trim().is_empty()).then(|| raw.to_owned())
-}
-
-fn optional_token(raw: Option<&str>, max_bytes: usize) -> Option<String> {
-    let raw = raw?;
-    if raw.is_empty()
-        || raw.len() > max_bytes
-        || raw.chars().any(|c| c.is_control() || c.is_whitespace())
-    {
-        return None;
-    }
-    Some(raw.to_owned())
-}
-
-fn optional_http_url(raw: Option<&str>) -> Option<String> {
-    let url = optional_token(raw, 4096)?;
-    let lower = url.to_ascii_lowercase();
-    (lower.starts_with("https://") || lower.starts_with("http://")).then_some(url)
-}
-
 fn format_region(city: Option<String>, province: Option<String>) -> Option<String> {
     match (city, province) {
         (Some(c), Some(p)) if c.eq_ignore_ascii_case(&p) => Some(c),
@@ -168,20 +136,6 @@ fn format_region(city: Option<String>, province: Option<String>) -> Option<Strin
         (Some(c), None) => Some(c),
         (None, Some(p)) => Some(p),
         (None, None) => None,
-    }
-}
-
-fn classify_contact_card(kind: i64, username: &str, certflag: u32) -> ContactCardKind {
-    if username.ends_with("@kefu.openim") || kind == 67 {
-        ContactCardKind::CustomerSupport
-    } else if username.ends_with("@openim") || kind == 66 {
-        ContactCardKind::Wecom
-    } else if username.starts_with("phacct_") {
-        ContactCardKind::PhotoAccount
-    } else if username.starts_with("gh_") || (certflag & 8) != 0 || username == "weixin" {
-        ContactCardKind::OfficialAccount
-    } else {
-        ContactCardKind::Personal
     }
 }
 
@@ -212,168 +166,72 @@ pub(crate) fn strip_card_sender_prefix<'a>(
     content
 }
 
-pub(crate) fn parse_contact_card_detail(kind: i64, content: &str) -> Option<ParsedContactCard> {
-    if !matches!(kind, 42 | 66 | 67) {
-        return None;
+fn card_kind(kind: ReceivedCardKind) -> ContactCardKind {
+    match kind {
+        ReceivedCardKind::Personal => ContactCardKind::Personal,
+        ReceivedCardKind::OfficialAccount => ContactCardKind::OfficialAccount,
+        ReceivedCardKind::PhotoAccount => ContactCardKind::PhotoAccount,
+        ReceivedCardKind::Wecom => ContactCardKind::Wecom,
+        ReceivedCardKind::CustomerSupport => ContactCardKind::CustomerSupport,
+        ReceivedCardKind::Channels => ContactCardKind::Channels,
     }
-    if content.len() > 128 * 1024
-        || content.to_ascii_uppercase().contains("<!DOCTYPE")
-        || content.to_ascii_uppercase().contains("<!ENTITY")
-    {
-        return None;
-    }
-    let trimmed = content.trim();
-    let doc = roxmltree::Document::parse_with_options(
-        trimmed,
-        roxmltree::ParsingOptions {
-            allow_dtd: false,
-            nodes_limit: 4096,
-            ..Default::default()
-        },
-    )
-    .ok()?;
-    let root = doc.root_element();
-    if root.tag_name().name() != "msg"
-        || root.tag_name().namespace().is_some()
-        || root
-            .children()
-            .any(|n| n.is_element() || n.text().is_some_and(|s| !s.trim().is_empty()))
-        || root.attributes().any(|a| a.namespace().is_some())
-    {
-        return None;
-    }
+}
 
-    let raw_username = optional_token(root.attribute("username"), 512)?;
-    let nickname_raw = root.attribute("nickname").unwrap_or("");
-    if nickname_raw.len() > 4096 || nickname_raw.chars().any(char::is_control) {
-        return None;
-    }
-    let nickname = (!nickname_raw.trim().is_empty()).then(|| nickname_raw.to_owned());
-    let alias = optional_token(root.attribute("alias"), 256);
-    let certflag = root
-        .attribute("certflag")
-        .and_then(|value| value.trim().parse::<u32>().ok())
-        .unwrap_or(0);
-
-    let card_kind = classify_contact_card(kind, &raw_username, certflag);
-    let (organization, verified, cert_info) = match card_kind {
-        ContactCardKind::OfficialAccount => (
-            None,
-            ((certflag & 8) != 0).then_some(true),
-            optional_text(root.attribute("certinfo"), 4096, true),
-        ),
-        ContactCardKind::Wecom | ContactCardKind::CustomerSupport => (
-            optional_text(root.attribute("openimdesc"), 4096, false),
-            None,
-            None,
-        ),
-        ContactCardKind::Personal | ContactCardKind::PhotoAccount | ContactCardKind::Channels => {
-            (None, None, None)
-        }
-    };
-
-    let region = format_region(
-        optional_text(root.attribute("city"), 128, false),
-        optional_text(root.attribute("province"), 128, false),
-    );
-    let small_head_url = optional_http_url(root.attribute("smallheadimgurl"));
-    let big_head_url = optional_http_url(root.attribute("bigheadimgurl"));
-    let antispam_ticket = optional_token(root.attribute("antispamticket"), 65536);
-
+/// Builds the API summary and the private fields from a card the protocol crate read.
+fn parsed_card(card: ReceivedContactCard) -> ParsedContactCard {
+    let card_kind = card_kind(card.kind);
     // Hide opaque server-rewritten `@stranger` tokens from public display fields.
-    let public_username = (!raw_username.ends_with("@stranger")).then(|| raw_username.clone());
-    let avatar_available = (small_head_url.is_some() || big_head_url.is_some()).then_some(true);
-
+    let public_username = (card_kind == ContactCardKind::Channels
+        || !card.username.ends_with("@stranger"))
+    .then(|| card.username.clone());
+    let avatar_available =
+        (card.small_head_url.is_some() || card.big_head_url.is_some()).then_some(true);
     let summary = MessageSummary::ContactCard {
         card_kind,
-        nickname: nickname.clone(),
+        nickname: card.nickname.clone(),
         username: public_username,
-        alias,
-        organization,
-        verified,
-        cert_info,
-        region,
+        alias: card.alias,
+        organization: card.organization,
+        verified: card.verified,
+        cert_info: card.cert_info,
+        region: format_region(card.city, card.province),
         contact_id: None,
         is_self: None,
         avatar_available,
         recipient_ref: None,
     };
-
-    Some(ParsedContactCard {
+    ParsedContactCard {
         summary,
         card_kind,
-        raw_username,
-        nickname,
-        antispam_ticket,
-        small_head_url,
-        big_head_url,
-    })
+        raw_username: card.username,
+        nickname: card.nickname,
+        antispam_ticket: card.antispam_ticket,
+        small_head_url: card.small_head_url,
+        big_head_url: card.big_head_url,
+    }
+}
+
+pub(crate) fn parse_contact_card_detail(kind: i64, content: &str) -> Option<ParsedContactCard> {
+    wechat_protocol::contact_card::parse_contact_card(u32::try_from(kind).ok()?, content)
+        .map(parsed_card)
 }
 
 /// App-message subtype of a Channels account card (`49/50`).
-pub(crate) const CHANNELS_CARD_SUBTYPE: i32 = 50;
+pub(crate) const CHANNELS_CARD_SUBTYPE: i32 = wechat_protocol::contact_card::CHANNELS_CARD_SUBTYPE;
 
-/// A Channels account card (`49/50`) from its app message's `<findernamecard>`. A Channels
-/// account is not a WeChat contact: the card has no friend-request ticket or contact match.
-pub(crate) fn parse_channels_card(app: roxmltree::Node<'_, '_>) -> Option<ParsedContactCard> {
-    use crate::quotes::{child, leaf};
-    let card = child(app, "findernamecard")?;
-    let field = |name: &str| child(card, name).and_then(leaf);
-    let raw_username = optional_token(field("username").as_deref().map(str::trim), 512)?;
-    let nickname = optional_text(field("nickname").as_deref(), 4096, false);
-    let avatar = optional_http_url(field("avatar").as_deref().map(str::trim));
-    let verified = (field("auth_icon").as_deref().map(str::trim) == Some("1")).then_some(true);
-    let summary = MessageSummary::ContactCard {
-        card_kind: ContactCardKind::Channels,
-        nickname: nickname.clone(),
-        username: Some(raw_username.clone()),
-        alias: None,
-        organization: None,
-        verified,
-        cert_info: optional_text(field("auth_job").as_deref(), 4096, false),
-        region: None,
-        contact_id: None,
-        is_self: None,
-        avatar_available: avatar.is_some().then_some(true),
-        recipient_ref: None,
-    };
-    Some(ParsedContactCard {
-        summary,
-        card_kind: ContactCardKind::Channels,
-        raw_username,
-        nickname,
-        antispam_ticket: None,
-        small_head_url: avatar,
-        big_head_url: None,
-    })
+/// A Channels account card (`49/50`) from the full app-message XML. A Channels account is not
+/// a WeChat contact: the card has no friend-request ticket or contact match.
+pub(crate) fn parse_channels_card(content: &str) -> Option<ParsedContactCard> {
+    wechat_protocol::contact_card::parse_channels_card(content).map(parsed_card)
 }
 
 /// The card a stored message carries: a contact card (`42`, `66`, `67`) or a Channels card
 /// (`49/50`). `content` has no group sender prefix.
 pub(crate) fn parse_message_card_detail(kind: i64, content: &str) -> Option<ParsedContactCard> {
-    use crate::quotes::{child, leaf};
     if kind != 49 {
         return parse_contact_card_detail(kind, content);
     }
-    let upper = content.to_ascii_uppercase();
-    if content.len() > 256 * 1024 || upper.contains("<!DOCTYPE") || upper.contains("<!ENTITY") {
-        return None;
-    }
-    let doc = roxmltree::Document::parse_with_options(
-        content.trim_start(),
-        roxmltree::ParsingOptions {
-            allow_dtd: false,
-            nodes_limit: 4096,
-            ..Default::default()
-        },
-    )
-    .ok()?;
-    let root = doc.root_element();
-    let app = (root.tag_name().name() == "msg" && root.tag_name().namespace().is_none())
-        .then(|| child(root, "appmsg"))??;
-    (leaf(child(app, "type")?)?.trim().parse::<i32>().ok()? == CHANNELS_CARD_SUBTYPE)
-        .then(|| parse_channels_card(app))
-        .flatten()
+    parse_channels_card(content)
 }
 
 pub(crate) fn parse_contact_card(kind: i64, content: &str) -> Option<MessageSummary> {

@@ -166,10 +166,12 @@ pub(crate) fn text(node: roxmltree::Node<'_, '_>, name: &str, max: usize) -> Opt
             .any(|c| c.is_control() && !matches!(c, '\n' | '\t')))
     .then(|| value.to_owned())
 }
-pub(crate) fn parse(app: roxmltree::Node<'_, '_>, subtype: i32) -> Option<ParsedLink> {
+/// `content` is the message XML that `app` was parsed from; the Channels card reader in
+/// `wechat-protocol` reads it again rather than taking a `roxmltree` node.
+pub(crate) fn parse(content: &str, app: roxmltree::Node<'_, '_>, subtype: i32) -> Option<ParsedLink> {
     match subtype {
         3..=5 => {}
-        51 => return parse_channels(app),
+        51 => return parse_channels(content, app),
         _ => return None,
     }
     let card = LinkCard {
@@ -190,57 +192,27 @@ pub(crate) fn parse(app: roxmltree::Node<'_, '_>, subtype: i32) -> Option<Parsed
     })
 }
 
-fn canonical_u64(value: &str) -> Option<u64> {
-    let number = value.parse::<u64>().ok()?;
-    (number != 0 && number.to_string() == value).then_some(number)
-}
-
 /// A Channels card's own `title` and `url` hold WeChat's upgrade notice for clients that cannot
-/// render the post, so the card is built from `finderFeed` instead.
-fn parse_channels(app: roxmltree::Node<'_, '_>) -> Option<ParsedLink> {
-    let finder = child(app, "finderFeed")?;
-    let media = child(finder, "mediaList").and_then(|list| child(list, "media"));
-    let number = |node: roxmltree::Node<'_, '_>, name: &str| {
-        text(node, name, 20).and_then(|value| value.parse::<u64>().ok())
-    };
-    let duration_seconds = media
-        .and_then(|media| number(media, "videoPlayDuration"))
-        .filter(|seconds| *seconds > 0)
-        .and_then(|seconds| u32::try_from(seconds).ok());
+/// render the post, so `wechat-protocol` reads the card from `finderFeed` instead.
+fn parse_channels(content: &str, app: roxmltree::Node<'_, '_>) -> Option<ParsedLink> {
+    let post = wechat_protocol::channels_card::parse_channels_post_card(content)?;
     let card = LinkCard {
         title: None,
-        description: text(finder, "desc", 16384),
+        description: post.description,
         url: None,
-        source_name: text(finder, "nickname", 1024),
-        duration_seconds,
+        source_name: post.publisher,
+        duration_seconds: post.duration_seconds,
     };
-    let video = (|| {
-        let object_id = canonical_u64(&text(finder, "objectId", 20)?)?;
-        let nonce = text(finder, "objectNonceId", 256)?;
-        let prefix = nonce.split('_').next()?;
-        if prefix.is_empty() || !prefix.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-        prefix.parse::<u64>().ok()?;
-        let media = media?;
-        let video_shape = number(finder, "feedType") == Some(4)
-            && number(finder, "mediaCount") == Some(1)
-            && number(media, "mediaType") == Some(4);
-        video_shape.then_some(ChannelsVideo { object_id, nonce })
-    })();
-    if card.description.is_none() && card.source_name.is_none() && video.is_none() {
-        return None;
-    }
-    let cover = media.and_then(|media| {
-        ["coverUrl", "thumbUrl"].into_iter().find_map(|name| {
-            text(media, name, 8192)
-                .filter(|url| wechat_protocol::media::validate_link_thumbnail_url(url).is_ok())
-        })
-    });
     Some(ParsedLink {
         card,
-        thumbnail: cover.map(LinkThumbnail::Http).or_else(|| thumbnail(app)),
-        channels: Some(video),
+        thumbnail: post
+            .cover_url
+            .map(LinkThumbnail::Http)
+            .or_else(|| thumbnail(app)),
+        channels: Some(post.video.map(|video| ChannelsVideo {
+            object_id: video.object_id,
+            nonce: video.nonce,
+        })),
     })
 }
 
