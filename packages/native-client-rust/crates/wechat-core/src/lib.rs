@@ -7,6 +7,7 @@ mod business_contacts;
 pub mod call_types;
 
 pub mod calls;
+mod catalog_search;
 mod contact_cards;
 pub use contact_cards::ContactCardSendRequest;
 mod contact_sort;

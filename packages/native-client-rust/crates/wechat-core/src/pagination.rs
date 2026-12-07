@@ -1,4 +1,5 @@
 //! Online views retain membership/order independently of mutable official files.
+use crate::catalog_search::{catalog_item_matches, catalog_search_terms, search_keys, SearchKeys};
 use crate::Core;
 use anyhow::{bail, Context, Result};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
@@ -169,23 +170,7 @@ impl Core {
         {
             bail!(codes::INVALID_REQUEST);
         }
-        let query = format!(
-            "{:x}",
-            Sha256::digest(serde_json::to_vec(&(
-                kind,
-                subject,
-                &q.search,
-                &q.thread_kind
-            ))?)
-        );
-        let query = if kind == "contacts" {
-            format!(
-                "{:x}",
-                Sha256::digest(serde_json::to_vec(&(&query, relation))?)
-            )
-        } else {
-            query
-        };
+        let query = catalog_query_hash(kind, subject, q, relation)?;
         let limit = q.limit.unwrap_or(50);
         if !(1..=200).contains(&limit) {
             bail!(codes::INVALID_REQUEST);
@@ -289,7 +274,8 @@ impl Core {
             rows
         };
         let metadata = json!({"sourceGeneration":reader.generation(),"coverage":reader.coverage(),"order":rows.iter().map(|r|r["id"].clone()).collect::<Vec<_>>()});
-        let mut page = self.paginate_values(account, &query, q, rows, metadata)?;
+        let keys = search_keys(kind, q.search.as_deref(), q.cursor.is_some(), &reader)?;
+        let mut page = self.paginate_values(account, &query, q, rows, metadata, &keys)?;
         if kind == "threads" {
             self.thread_summaries(
                 account,
@@ -320,6 +306,7 @@ impl Core {
         q: &CatalogQuery,
         rows: Vec<Value>,
         metadata: Value,
+        search_keys: &SearchKeys,
     ) -> Result<Value> {
         let limit = q.limit.unwrap_or(50);
         if !(1..=200).contains(&limit) {
@@ -355,7 +342,8 @@ impl Core {
                 let Some(item) = current.get(id) else {
                     bail!("resource identity missing");
                 };
-                let matches_search = catalog_item_matches(item, &terms);
+                let extra = search_keys.get(id).map_or(&[][..], Vec::as_slice);
+                let matches_search = catalog_item_matches(item, extra, &terms);
                 let matches_kind = q
                     .thread_kind
                     .as_ref()
@@ -645,50 +633,36 @@ impl Core {
         Ok(result)
     }
 }
+/// The hash a catalog view and its cursors are bound to.
+fn catalog_query_hash(
+    kind: &str,
+    subject: Option<&str>,
+    q: &CatalogQuery,
+    relation: &str,
+) -> Result<String> {
+    let query = format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(&(
+            kind,
+            subject,
+            &q.search,
+            &q.thread_kind
+        ))?)
+    );
+    Ok(if kind == "contacts" {
+        format!(
+            "{:x}",
+            Sha256::digest(serde_json::to_vec(&(&query, relation))?)
+        )
+    } else {
+        query
+    })
+}
 fn metadata_version(metadata: &Value) -> Value {
     metadata
         .get("sourceGeneration")
         .cloned()
         .unwrap_or(Value::Null)
-}
-
-/// Fields consulted by the saved-catalog text search.
-const CATALOG_SEARCH_FIELDS: [&str; 7] = [
-    "id",
-    "displayName",
-    "roomDisplayName",
-    "nickname",
-    "remark",
-    "alias",
-    "body",
-];
-
-/// Split a user query into lowercased terms. Whitespace-separated terms are
-/// combined with AND semantics, so a nickname and a WeChat ID can be supplied
-/// together (for example `"Mira wxid_example"`). An empty query matches all.
-fn catalog_search_terms(search: Option<&str>) -> Vec<String> {
-    search
-        .map(|s| {
-            s.split_whitespace()
-                .map(str::to_lowercase)
-                .filter(|t| !t.is_empty())
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// True when every term is a case-insensitive substring of at least one
-/// searchable field. Single-term queries keep the original behavior of matching
-/// any field; multiple terms may match different fields.
-fn catalog_item_matches(item: &Value, terms: &[String]) -> bool {
-    terms.is_empty()
-        || terms.iter().all(|term| {
-            CATALOG_SEARCH_FIELDS.iter().any(|key| {
-                item[*key]
-                    .as_str()
-                    .is_some_and(|v| v.to_lowercase().contains(term.as_str()))
-            })
-        })
 }
 
 #[cfg(test)]

@@ -490,6 +490,7 @@ impl Core {
             },
             items,
             metadata,
+            &crate::catalog_search::SearchKeys::new(),
         )
     }
 
