@@ -479,9 +479,14 @@ export function renderComment({ reports, changesets, baseline, openapi }) {
       const undocumented = [...head.values()].filter((row) => isMissing(row.doc)).length;
       const docs = s.kind === "sql" ? "" : undocumented ? `, ${undocumented} without documentation yet` : ", all documented";
       // A file added next to existing listings is reviewed row by row. The first run, when no
-      // listing existed yet, would print every interface, so it keeps to the overview.
+      // listing existed yet, would print every interface, so it keeps to the overview. The
+      // overview stays too when the rows are cut short, since they no longer cover the file.
       const rows = baseline ? [] : [...head.values()].map((row) => `+ ${row.line}`);
-      lines.push(`### ${s.title}`, `New listing ${code(file)}: ${head.size} items${docs}. ${rows.length ? "" : overview(s.kind, head)}`.trim(), "");
+      lines.push(
+        `### ${s.title}`,
+        `New listing ${code(file)}: ${head.size} items${docs}. ${rows.length && rows.length <= DIFF_LIMIT ? "" : overview(s.kind, head)}`.trim(),
+        "",
+      );
       if (rows.length) pushDiff(rows);
       continue;
     }

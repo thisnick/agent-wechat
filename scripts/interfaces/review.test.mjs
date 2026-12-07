@@ -170,6 +170,8 @@ test("a listing file added next to existing ones shows its rows", () => {
   assert.match(capped, /\+ fn wechat_hub::f119 /);
   assert.doesNotMatch(capped, /\+ fn wechat_hub::f120 /);
   assert.match(capped, /10 more lines; see the Files changed tab/);
+  assert.match(capped, /130 items, all documented\. Items by kind: fn 130\./);
+  assert.doesNotMatch(body, /Items by kind/);
 });
 
 test("changed listings come before new ones, and an empty new file shows no rows", () => {
