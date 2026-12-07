@@ -165,7 +165,8 @@ fn write_content(x: &mut Xml, c: Src<'_, '_>, overlay: &TimelineOverlay) {
     } else {
         x.open("mediaList");
         for (index, item) in media.into_iter().enumerate() {
-            let predownload = (index == 0 && kind == 15).then_some(&overlay.predownload);
+            let predownload =
+                (index == 0 && kind == super::MOMENT_CONTENT_VIDEO).then_some(&overlay.predownload);
             write_media(x, item, predownload);
         }
         x.close("mediaList");

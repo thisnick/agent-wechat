@@ -14,9 +14,12 @@ pub struct MomentRow {
     /// Post ID.
     pub tid: u64,
     /// The row's break flag: nonzero when older posts below it have not been
-    /// read from the server. A missing value reads as 1.
+    /// read from the server. A missing value reads as 0, as the official
+    /// client's database layer reads it. It also reads as 1 when the next
+    /// older listed post has no `SnsTimeLine` row (another list's write removed
+    /// it), so that post is read from the server again.
     pub break_flag: i64,
-    /// The stored post, or `None` when its row is missing or unreadable.
+    /// The stored post, or `None` when its row is unreadable.
     pub post: Option<MomentPost>,
 }
 
@@ -40,8 +43,10 @@ impl ProfileReader {
 
     /// List up to `limit` (at most [`MAX_MOMENT_ROWS`]) rows of the feed or an
     /// album, newest first by unsigned post ID, starting below `before` when
-    /// given. Rows are returned whatever their break flags; the caller stops
-    /// at a row whose flag is set. An absent `sns.db` lists nothing.
+    /// given. The caller stops at a row whose flag is set. A listed post with
+    /// no `SnsTimeLine` row ends the list: the row above it reads as a gap and
+    /// the post itself is not returned; one at the top of the read is skipped.
+    /// An absent `sns.db` lists nothing.
     pub fn moments(
         &self,
         timeline: &MomentTimeline,
@@ -72,10 +77,11 @@ impl ProfileReader {
             values.push(Value::Text(user.to_owned()));
             conditions.push(format!("b.user_name=?{}", values.len()));
         }
-        values.push(Value::Integer(limit as i64));
+        // One more row shows whether the post below the last one is missing.
+        values.push(Value::Integer(limit as i64 + 1));
         let sql = format!(
-            "SELECT b.tid,b.tid_heigh_bit,b.tid_low_bit,b.break_flag,t.content FROM {table} b \
-             LEFT JOIN SnsTimeLine t ON t.tid=b.tid WHERE {} \
+            "SELECT b.tid,b.tid_heigh_bit,b.tid_low_bit,b.break_flag,t.content,t.tid IS NULL \
+             FROM {table} b LEFT JOIN SnsTimeLine t ON t.tid=b.tid WHERE {} \
              ORDER BY b.tid_heigh_bit DESC,b.tid_low_bit DESC LIMIT ?{}",
             conditions.join(" AND "),
             values.len()
@@ -89,35 +95,69 @@ impl ProfileReader {
                     r.get::<_, Option<i64>>(2)?,
                     r.get::<_, Option<i64>>(3)?,
                     r.get::<_, Option<String>>(4)?,
+                    r.get::<_, bool>(5)?,
                 ))
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
-        Ok(rows
-            .into_iter()
-            .filter_map(|(tid, high, low, flag, content)| {
-                let tid = match (high, low, tid) {
-                    (Some(high), Some(low), _) => {
-                        ((high as u64) << 32) | (low as u64 & 0xffff_ffff)
+        let mut out: Vec<MomentRow> = Vec::new();
+        for (tid, high, low, flag, content, missing) in rows {
+            let tid = match (high, low, tid) {
+                (Some(high), Some(low), _) => ((high as u64) << 32) | (low as u64 & 0xffff_ffff),
+                (_, _, Some(tid)) => tid as u64,
+                _ => continue,
+            };
+            if missing {
+                match out.last_mut() {
+                    Some(above) => {
+                        above.break_flag = 1;
+                        break;
                     }
-                    (_, _, Some(tid)) => tid as u64,
-                    _ => return None,
-                };
-                Some(MomentRow {
-                    tid,
-                    break_flag: flag.unwrap_or(1),
-                    post: content.and_then(|c| MomentPost::parse(&c).ok()),
-                })
-            })
-            .collect())
+                    // Nothing above it in this read to mark.
+                    None => continue,
+                }
+            }
+            if out.len() == limit {
+                break;
+            }
+            out.push(MomentRow {
+                tid,
+                break_flag: flag.unwrap_or(0),
+                post: content.and_then(|c| MomentPost::parse(&c).ok()),
+            });
+        }
+        Ok(out)
     }
 
-    /// The break flag of one post's row in the feed or an album, or `None`
-    /// when the post is not listed there.
+    /// The break flag of one post's row in the feed or an album, as
+    /// [`MomentRow::break_flag`] reads it, or `None` when the post is not
+    /// listed there.
     pub fn moment_break_flag(&self, timeline: &MomentTimeline, tid: u64) -> Result<Option<i64>> {
         let Some(db) = self.sns()? else {
             return Ok(None);
         };
         let (_, high, low) = tid_parts(tid);
+        let (table, scope, user) = match timeline {
+            MomentTimeline::Feed => ("SnsMainTimeLineBreakFlag", "", Value::Null),
+            MomentTimeline::Album(user) => (
+                "SnsUserTimeLineBreakFlagV2",
+                " AND b.user_name=?3",
+                Value::Text(user.clone()),
+            ),
+        };
+        let below = format!(
+            "SELECT t.tid IS NULL FROM {table} b LEFT JOIN SnsTimeLine t ON t.tid=b.tid \
+             WHERE {}{scope} ORDER BY b.tid_heigh_bit DESC,b.tid_low_bit DESC LIMIT 1",
+            compare("<", 1, 2)
+        );
+        let mut query = db.prepare(&below)?;
+        let used = query.parameter_count();
+        let values = [Value::Integer(high), Value::Integer(low), user];
+        let next_missing: Option<bool> = query
+            .query_row(rusqlite::params_from_iter(values.iter().take(used)), |r| {
+                r.get(0)
+            })
+            .optional()?;
+        drop(query);
         let found: Option<Option<i64>> = match timeline {
             MomentTimeline::Feed => db
                 .query_row(
@@ -134,7 +174,13 @@ impl ProfileReader {
                 )
                 .optional()?,
         };
-        Ok(found.map(|flag| flag.unwrap_or(1)))
+        Ok(found.map(|flag| {
+            if next_missing == Some(true) {
+                1
+            } else {
+                flag.unwrap_or(0)
+            }
+        }))
     }
 
     /// One stored post by ID, or `None` when it is not stored or unreadable.

@@ -7,6 +7,12 @@ const wechat_profile::MAX_MOMENT_CONTENT_BYTES | usize | Largest `SnsTimeLine.co
 const wechat_profile::MAX_MOMENT_IMAGE_BYTES | usize | Largest photo or thumbnail cached.
 const wechat_profile::MAX_MOMENT_ROWS | usize | Most rows one page read returns.
 const wechat_profile::MAX_MOMENT_VIDEO_BYTES | usize | Largest video cached.
+const wechat_profile::MOMENT_CONTENT_LINK | u32 | `ContentObject` type of a shared web page.
+const wechat_profile::MOMENT_CONTENT_PHOTOS | u32 | `ContentObject` type of a photo post.
+const wechat_profile::MOMENT_CONTENT_TEXT | u32 | `ContentObject` type of a text post.
+const wechat_profile::MOMENT_CONTENT_VIDEO | u32 | `ContentObject` type of a video post.
+const wechat_profile::MOMENT_MEDIA_ENC_WITH_KEY | i32 | `<enc>` value saying the media is decrypted with `<enc key>`.
+const wechat_profile::MOMENT_MEDIA_VIDEO | i32 | `<media><type>` of a video.
 const wechat_profile::MOMENT_PACK_INFO | &str | `pack_info_buf` of a post outside a business-account group: a serialized `SnsTimeLinePackedInfo` holding one empty field 1, stored as two bytes of TEXT.
 const wechat_profile::PAT_LOCAL_TYPE | u64 | The stored `local_type` of a pat line: `(62 << 32) | 49`.
 const wechat_profile::TRANSFER_EXPIRED | i64 | Stored transfer status that means the transfer expired.
@@ -403,8 +409,8 @@ field wechat_profile::MomentPost::media | alloc::vec::Vec<wechat_profile::sns::p
 field wechat_profile::MomentPost::source_nickname | alloc::string::String | Source account's name for a shared article.
 field wechat_profile::MomentPost::title | alloc::string::String | Shared title.
 field wechat_profile::MomentPost::username | alloc::string::String | Author.
-field wechat_profile::MomentRow::break_flag | i64 | The row's break flag: nonzero when older posts below it have not been read from the server. A missing value reads as 1.
-field wechat_profile::MomentRow::post | core::option::Option<wechat_profile::sns::post::MomentPost> | The stored post, or `None` when its row is missing or unreadable.
+field wechat_profile::MomentRow::break_flag | i64 | The row's break flag: nonzero when older posts below it have not been read from the server. A missing value reads as 0, as the official client's database layer reads it. It also reads as 1 when the next older listed post has no `SnsTimeLine` row (another list's write removed it), so that post is read from the server again.
+field wechat_profile::MomentRow::post | core::option::Option<wechat_profile::sns::post::MomentPost> | The stored post, or `None` when its row is unreadable.
 field wechat_profile::MomentRow::tid | u64 | Post ID.
 field wechat_profile::MomentTimeline::Album::0 | alloc::string::String | -
 field wechat_profile::NativeFieldPatch::Set::0 | T | -
@@ -630,6 +636,8 @@ fn wechat_profile::MmkvRecords::is_empty | fn(&self) -> bool | MISSING DOC
 fn wechat_profile::MmkvRecords::len | fn(&self) -> usize | MISSING DOC
 fn wechat_profile::MmkvRecords::raw_value | fn(&self, name: &str) -> core::option::Option<&[u8]> | MISSING DOC
 fn wechat_profile::MmkvRecords::string_value | fn(&self, name: &str) -> wechat_profile::Result<core::option::Option<zeroize::Zeroizing<alloc::vec::Vec<u8>>>> | MISSING DOC
+fn wechat_profile::MomentMedia::enc_key | fn(&self) -> core::option::Option<u64> | The `<enc key>` that decrypts the download, when `<enc>` says to use it.
+fn wechat_profile::MomentMedia::is_video | fn(&self) -> bool | Whether this item is a video.
 fn wechat_profile::MomentMediaVariant::kind | fn(self) -> u32 | The kind number in the cache file name.
 fn wechat_profile::MomentPost::parse | fn(content: &str) -> wechat_profile::Result<Self> | Read a stored `<SnsDataItem>` (or a bare `<TimelineObject>`).
 fn wechat_profile::OwnedReaderCache::read | fn(&mut self, location: wechat_profile::snapshot::ProfileLocation, keys: wechat_profile::keys::KeyFile, options: wechat_profile::snapshot::ReadOptions) -> wechat_profile::Result<wechat_profile::reader::ProfileReader> | The caller must own the profile and hold its account gate until the returned reader is dropped. This path may update SQLite's WAL index. Offline inspection must continue to use `ProfileReader::open` instead.
@@ -665,9 +673,9 @@ fn wechat_profile::ProfileReader::messages | fn(&self, q: &wechat_profile::model
 fn wechat_profile::ProfileReader::messages_by_ids | fn(&self, ids: &[wechat_profile::model::SourceMessageId], own_username: core::option::Option<&str>) -> wechat_profile::Result<alloc::vec::Vec<wechat_profile::model::Message>> | Resolve at most one page without decoding unrelated history. Missing rows are omitted; unreadable databases and incompatible records remain errors. Source-qualified IDs preserve each shard's own sender namespace.
 fn wechat_profile::ProfileReader::messages_by_server_id | fn(&self, chat: &str, server_id: &str, own_username: core::option::Option<&str>) -> wechat_profile::Result<alloc::vec::Vec<wechat_profile::model::Message>> | Resolve an unsigned server ID in one conversation only. Return up to two observations so callers can reject ambiguous IDs across shards.
 fn wechat_profile::ProfileReader::moment | fn(&self, tid: u64) -> wechat_profile::Result<core::option::Option<wechat_profile::sns::post::MomentPost>> | One stored post by ID, or `None` when it is not stored or unreadable.
-fn wechat_profile::ProfileReader::moment_break_flag | fn(&self, timeline: &wechat_profile::sns::db::MomentTimeline, tid: u64) -> wechat_profile::Result<core::option::Option<i64>> | The break flag of one post's row in the feed or an album, or `None` when the post is not listed there.
+fn wechat_profile::ProfileReader::moment_break_flag | fn(&self, timeline: &wechat_profile::sns::db::MomentTimeline, tid: u64) -> wechat_profile::Result<core::option::Option<i64>> | The break flag of one post's row in the feed or an album, as [`MomentRow::break_flag`] reads it, or `None` when the post is not listed there.
 fn wechat_profile::ProfileReader::moment_media | fn(&self, post: &wechat_profile::sns::post::MomentPost, index: usize, variant: wechat_profile::sns::media::MomentMediaVariant) -> wechat_profile::Result<wechat_profile::model::CachedBytes> | Read one cached media file of a stored post: a photo's `.dat` is decrypted with the account's image key. [`ProfileError::NotCached`] when it is not cached.
-fn wechat_profile::ProfileReader::moments | fn(&self, timeline: &wechat_profile::sns::db::MomentTimeline, before: core::option::Option<u64>, limit: usize) -> wechat_profile::Result<alloc::vec::Vec<wechat_profile::sns::reader::MomentRow>> | List up to `limit` (at most [`MAX_MOMENT_ROWS`]) rows of the feed or an album, newest first by unsigned post ID, starting below `before` when given. Rows are returned whatever their break flags; the caller stops at a row whose flag is set. An absent `sns.db` lists nothing.
+fn wechat_profile::ProfileReader::moments | fn(&self, timeline: &wechat_profile::sns::db::MomentTimeline, before: core::option::Option<u64>, limit: usize) -> wechat_profile::Result<alloc::vec::Vec<wechat_profile::sns::reader::MomentRow>> | List up to `limit` (at most [`MAX_MOMENT_ROWS`]) rows of the feed or an album, newest first by unsigned post ID, starting below `before` when given. The caller stops at a row whose flag is set. A listed post with no `SnsTimeLine` row ends the list: the row above it reads as a gap and the post itself is not returned; one at the top of the read is skipped. An absent `sns.db` lists nothing.
 fn wechat_profile::ProfileReader::open | fn(location: wechat_profile::snapshot::ProfileLocation, keys: wechat_profile::keys::KeyFile, options: wechat_profile::snapshot::ReadOptions) -> wechat_profile::Result<Self> | MISSING DOC
 fn wechat_profile::ProfileReader::peer_metadata | fn(&self, peers: &[alloc::string::String]) -> wechat_profile::Result<alloc::collections::btree::map::BTreeMap<alloc::string::String, wechat_profile::peer_metadata::PeerMetadata>> | Read one page's saved metadata without refreshing contacts or catalogs. Missing peers are omitted. A malformed extra buffer affects only its peer; an incompatible database schema remains an error.
 fn wechat_profile::ProfileReader::recent_transfer_messages | fn(&self, chat: &str, own: core::option::Option<&str>) -> wechat_profile::Result<alloc::vec::Vec<wechat_profile::model::Message>> | The conversation's latest transfer messages, newest first, up to a fixed limit. Used to find a transfer recorded before its status was.

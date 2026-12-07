@@ -171,13 +171,18 @@ pub fn apply_moment(
 ///    read), otherwise 1.
 /// 2. Listed rows inside the page's window, and their posts, are removed: IDs
 ///    from the oldest post up (first page), or from the oldest post up to but
-///    not including the anchor. This drops posts deleted on the server.
+///    not including the anchor. This drops posts deleted on the server. Their
+///    note voices are kept, as the official client keeps them here.
 /// 3. The anchor's break flag is cleared, and the page's rows and posts are
 ///    written.
 ///
 /// An empty page removes every listed row older than the anchor (all of
-/// them for a first page) with their posts and note voices. A post the
-/// server marked unchanged keeps its stored row.
+/// them for a first page) with their posts and, only here, their note
+/// voices. A post the server marked unchanged keeps its stored row.
+///
+/// As in the official writer, a removed post's `SnsTimeLine` row goes even
+/// when the other list (the feed or an album) still lists it; the reader then
+/// treats that row as a gap so the post is read from the server again.
 ///
 /// Writes only `sns/sns.db` and is safe to repeat. Requires exclusive
 /// ownership and a durable intent.

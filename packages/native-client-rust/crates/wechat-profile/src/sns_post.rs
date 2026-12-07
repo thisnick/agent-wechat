@@ -19,6 +19,19 @@ pub struct MomentMediaUrl {
     pub token: String,
 }
 
+/// `<media><type>` of a video.
+pub const MOMENT_MEDIA_VIDEO: i32 = 6;
+/// `<enc>` value saying the media is decrypted with `<enc key>`.
+pub const MOMENT_MEDIA_ENC_WITH_KEY: i32 = 1;
+/// `ContentObject` type of a photo post.
+pub const MOMENT_CONTENT_PHOTOS: u32 = 1;
+/// `ContentObject` type of a text post.
+pub const MOMENT_CONTENT_TEXT: u32 = 2;
+/// `ContentObject` type of a shared web page.
+pub const MOMENT_CONTENT_LINK: u32 = 3;
+/// `ContentObject` type of a video post.
+pub const MOMENT_CONTENT_VIDEO: u32 = 15;
+
 /// One photo or video of a stored post (`<media>`).
 #[derive(Clone, Default, PartialEq)]
 pub struct MomentMedia {
@@ -46,6 +59,17 @@ pub struct MomentMedia {
     pub enc: i32,
     /// `<enc>`'s `key`, used to decrypt when `enc` is 1.
     pub enc_key: u64,
+}
+
+impl MomentMedia {
+    /// Whether this item is a video.
+    pub fn is_video(&self) -> bool {
+        self.kind == MOMENT_MEDIA_VIDEO
+    }
+    /// The `<enc key>` that decrypts the download, when `<enc>` says to use it.
+    pub fn enc_key(&self) -> Option<u64> {
+        (self.enc == MOMENT_MEDIA_ENC_WITH_KEY).then_some(self.enc_key)
+    }
 }
 
 /// A stored post's location (`<location>`).
@@ -122,7 +146,10 @@ impl MomentPost {
         if content.len() > super::MAX_MOMENT_CONTENT_BYTES {
             return Err(crate::ProfileError::ResourceLimit);
         }
-        let doc = roxmltree::Document::parse(content)
+        // The official writer stores control characters as `&#NN;`, which an
+        // XML 1.0 parser refuses; read them as U+FFFD instead.
+        let content = without_invalid_references(content);
+        let doc = roxmltree::Document::parse(&content)
             .map_err(|_| crate::ProfileError::InvalidMetadata)?;
         let (t, l) = super::split_item(&doc)?;
         let c = t.child("ContentObject");
@@ -181,4 +208,43 @@ impl MomentPost {
             extra: MomentLocalExtra::parse(l),
         })
     }
+}
+
+/// Whether XML 1.0 allows this character.
+fn xml_char(c: u32) -> bool {
+    matches!(c, 0x9 | 0xA | 0xD | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF)
+}
+
+/// Replace character references to characters XML does not allow, such as
+/// `&#01;`, with U+FFFD. Other text is unchanged.
+fn without_invalid_references(content: &str) -> std::borrow::Cow<'_, str> {
+    if !content.contains("&#") {
+        return std::borrow::Cow::Borrowed(content);
+    }
+    let mut out = String::with_capacity(content.len());
+    let mut rest = content;
+    while let Some(start) = rest.find("&#") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        let (radix, digits) = match after.strip_prefix(['x', 'X']) {
+            Some(hex) => (16, hex),
+            None => (10, after),
+        };
+        let end = digits.find(';');
+        let value = end
+            .filter(|end| *end > 0 && *end <= 8)
+            .and_then(|end| u32::from_str_radix(&digits[..end], radix).ok());
+        match (value, end) {
+            (Some(value), Some(end)) if !xml_char(value) => {
+                out.push('\u{FFFD}');
+                rest = &digits[end + 1..];
+            }
+            _ => {
+                out.push_str("&#");
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    std::borrow::Cow::Owned(out)
 }

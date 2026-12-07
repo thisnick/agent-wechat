@@ -505,3 +505,82 @@ fn media_files_use_the_official_cache_names_and_formats() {
     )
     .is_err());
 }
+
+#[test]
+fn control_characters_are_written_as_pugixml_does_and_read_back_as_replacements() {
+    let (_temp, location, keys, options) = profile();
+    let mut object = server_object();
+    object.nickname = "Au\u{1}thor".into();
+    object.comments[0].content = "hi\u{2}there".into();
+    object.comments[0].nickname = "Fri\u{1f}end".into();
+    let staged = stage_moment(&object, true).unwrap();
+    let content = staged.content.clone().unwrap();
+    assert!(content.contains("<nickname>Au&#01;thor</nickname>"));
+    assert!(content.contains("<content>hi&#02;there</content>"));
+    assert!(content.contains("<nickname>Fri&#31;end</nickname>"));
+    apply_moment(&location, &keys, &staged, &options).unwrap();
+    let post = reader(&location, &keys)
+        .moment(staged.tid)
+        .unwrap()
+        .unwrap();
+    assert_eq!(post.extra.nickname, "Au\u{FFFD}thor");
+    assert_eq!(post.extra.comments[0].content, "hi\u{FFFD}there");
+    assert_eq!(post.extra.comments[0].nickname, "Fri\u{FFFD}end");
+    // Allowed references are left to the parser.
+    let row = fixtures::TEXT_POST.replace("Sample text post", "a&#x26;b &#233;");
+    assert_eq!(MomentPost::parse(&row).unwrap().content_desc, "a&b é");
+}
+
+#[test]
+fn a_post_removed_by_another_list_reads_as_a_gap() {
+    let (_temp, location, keys, options) = profile();
+    let feed = MomentTimeline::Feed;
+    let album = MomentTimeline::Album("wxid_b".into());
+    let rows = [
+        post(BIG + 5, "wxid_a"),
+        post(BIG + 4, "wxid_b"),
+        post(BIG + 3, "wxid_a"),
+    ];
+    apply_moments_page(&location, &keys, &feed, 0, &rows, &options).unwrap();
+    apply_moments_page(
+        &location,
+        &keys,
+        &album,
+        0,
+        &[post(BIG + 4, "wxid_b")],
+        &options,
+    )
+    .unwrap();
+    // The album's empty page removes its rows and their posts, as the
+    // official writer does, though the feed still lists that post.
+    apply_moments_page(&location, &keys, &album, 0, &[], &options).unwrap();
+    let r = reader(&location, &keys);
+    assert!(r.moment(BIG + 4).unwrap().is_none());
+    assert_eq!(flags(&listed(&location, &keys, &feed)), [(BIG + 5, 1)]);
+    assert_eq!(r.moment_break_flag(&feed, BIG + 5).unwrap(), Some(1));
+    // Below the missing post the feed reads on as stored.
+    let below = r.moments(&feed, Some(BIG + 4), 10).unwrap();
+    assert_eq!(below.iter().map(|r| r.tid).collect::<Vec<_>>(), [BIG + 3]);
+}
+
+#[test]
+fn a_null_break_flag_reads_as_joined() {
+    let (_temp, location, keys, options) = profile();
+    let feed = MomentTimeline::Feed;
+    let rows = [post(BIG + 2, "wxid_a"), post(BIG + 1, "wxid_a")];
+    apply_moments_page(&location, &keys, &feed, 0, &rows, &options).unwrap();
+    let relative = crate::writer::find_database(&location, "sns.db").unwrap();
+    let db = crate::writer::open_write(&location, &relative, &keys, false).unwrap();
+    db.execute("UPDATE SnsMainTimeLineBreakFlag SET break_flag=NULL", [])
+        .unwrap();
+    assert_eq!(
+        flags(&listed(&location, &keys, &feed)),
+        [(BIG + 2, 0), (BIG + 1, 0)]
+    );
+    assert_eq!(
+        reader(&location, &keys)
+            .moment_break_flag(&feed, BIG + 1)
+            .unwrap(),
+        Some(0)
+    );
+}
