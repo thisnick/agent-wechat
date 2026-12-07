@@ -864,7 +864,7 @@ impl NativeClient {
             .await
     }
 
-    pub(crate) async fn account_single_rpc_guarded<T, Build, Decode, Guard>(
+    async fn account_single_rpc_guarded<T, Build, Decode, Guard>(
         &self,
         build: Build,
         decode: Decode,
@@ -944,6 +944,8 @@ mod operations;
 mod app_msg;
 #[path = "account_pat.rs"]
 mod pat_operations;
+#[path = "account_payments.rs"]
+mod payment_operations;
 
 async fn wait_for_poll<R, C, S>(reply: R, cancellation: C, stopped: S) -> Result<Vec<u8>>
 where
