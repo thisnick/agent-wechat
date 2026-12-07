@@ -2009,8 +2009,10 @@ export type NativeContactLabelList = {
  */
 items: Array<NativeContactLabel>,
 /**
- * True while a refresh from WeChat is queued. WeChat doesn't announce label
- * changes made on other devices; `POST /contact-labels/refresh` fetches them.
+ * True while a fetch from WeChat is queued: after the daemon starts, or when a
+ * contact names a label not in this list. It runs once the account is
+ * connected. WeChat doesn't announce label changes made on other devices;
+ * `POST /contact-labels/refresh` fetches them.
  */
 refreshPending: boolean, };
 export type NativeGroup = {

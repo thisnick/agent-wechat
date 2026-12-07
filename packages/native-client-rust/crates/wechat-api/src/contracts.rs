@@ -369,8 +369,10 @@ pub struct NativeContactLabel {
 pub struct NativeContactLabelList {
     /// Every label, in `sortOrder` order.
     pub items: Vec<NativeContactLabel>,
-    /// True while a refresh from WeChat is queued. WeChat doesn't announce label
-    /// changes made on other devices; `POST /contact-labels/refresh` fetches them.
+    /// True while a fetch from WeChat is queued: after the daemon starts, or when a
+    /// contact names a label not in this list. It runs once the account is
+    /// connected. WeChat doesn't announce label changes made on other devices;
+    /// `POST /contact-labels/refresh` fetches them.
     pub refresh_pending: bool,
 }
 /// A group chat saved in the account's profile.

@@ -23,9 +23,11 @@ const MAX_ATTEMPTS: u8 = 8;
 /// One queued label list fetch.
 #[derive(Clone, Debug)]
 pub(crate) struct LabelRefresh {
-    source: String,
-    /// The account's logout epoch when queued.
-    epoch: Option<Vec<u8>>,
+    /// Unique per queued job, so a finishing attempt only updates its own job.
+    id: u64,
+    /// The account's logout epoch when queued; `None` when it couldn't be read
+    /// then, in which case the first attempt reads it.
+    epoch: Option<Option<Vec<u8>>>,
     attempts: u8,
     not_before: i64,
     /// Why the last attempt failed, kept for diagnosis.
@@ -44,10 +46,16 @@ impl Core {
         self.label_refreshes().get(account).cloned()
     }
 
+    /// Forget an account's queued fetch, when its worker stops.
+    pub(super) fn drop_contact_label_refresh(&self, account: &str) {
+        self.label_refreshes().remove(account);
+    }
+
     /// Queue a label list fetch on the account's tick. Repeated triggers
     /// share one job, and a job already waiting out a retry delay keeps it.
-    pub(crate) fn queue_contact_label_refresh(&self, account: &str, source: &str) {
-        let epoch = self.store.runtime(account, "logout-epoch").ok().flatten();
+    pub(crate) fn queue_contact_label_refresh(&self, account: &str) {
+        static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let epoch = self.store.runtime(account, "logout-epoch").ok();
         let queued = {
             let mut jobs = self.label_refreshes();
             if jobs.contains_key(account) {
@@ -56,7 +64,7 @@ impl Core {
                 jobs.insert(
                     account.to_owned(),
                     LabelRefresh {
-                        source: source.to_owned(),
+                        id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
                         epoch,
                         attempts: 0,
                         not_before: 0,
@@ -86,46 +94,42 @@ impl Core {
         else {
             return Ok(false);
         };
-        if job.epoch != self.store.runtime(account, "logout-epoch")? {
+        let epoch = self.store.runtime(account, "logout-epoch")?;
+        if job.epoch.as_ref().is_some_and(|queued| *queued != epoch) {
             // Queued under an earlier authorization; never use it after logout.
-            self.clear_contact_label_refresh(account, &job.source);
+            self.update_contact_label_refresh(account, job.id, None);
             return Ok(false);
         }
+        job.epoch = Some(epoch);
         match self.fetch_contact_labels(account, permit) {
-            Ok(_) => {
-                self.clear_contact_label_refresh(account, &job.source);
-                Ok(true)
-            }
+            // A successful fetch clears the job itself.
+            Ok(_) => Ok(true),
             Err(error) => {
                 job.attempts = job.attempts.saturating_add(1);
                 job.last_error = Some(wechat_error::ErrorCode::of(&error).map_or_else(
                     || "contact_labels_fetch_failed".into(),
                     |code| code.to_string(),
                 ));
+                let id = job.id;
                 if job.attempts >= MAX_ATTEMPTS {
-                    self.clear_contact_label_refresh(account, &job.source);
+                    self.update_contact_label_refresh(account, id, None);
                 } else {
                     job.not_before = now + (30i64 << (job.attempts - 1)).min(3600);
-                    let mut jobs = self.label_refreshes();
-                    if jobs
-                        .get(account)
-                        .is_some_and(|current| current.source == job.source)
-                    {
-                        jobs.insert(account.to_owned(), job);
-                    }
+                    self.update_contact_label_refresh(account, id, Some(job));
                 }
                 Ok(false)
             }
         }
     }
 
-    fn clear_contact_label_refresh(&self, account: &str, source: &str) {
+    /// Replace (or with `None`, remove) the account's job if it is still job `id`.
+    fn update_contact_label_refresh(&self, account: &str, id: u64, job: Option<LabelRefresh>) {
         let mut jobs = self.label_refreshes();
-        if jobs
-            .get(account)
-            .is_some_and(|current| current.source == source)
-        {
-            jobs.remove(account);
+        if jobs.get(account).is_some_and(|current| current.id == id) {
+            match job {
+                Some(job) => jobs.insert(account.to_owned(), job),
+                None => jobs.remove(account),
+            };
         }
     }
 
@@ -175,6 +179,8 @@ impl Core {
             .iter()
             .map(|label| (label.id, label.name.clone()))
             .collect();
+        // Any queued fetch is now answered, whoever asked for it.
+        self.drop_contact_label_refresh(account);
         if wechat_profile::replace_contact_labels(&location, &keys, &rows, &options)? {
             self.store.append_event(
                 account,
@@ -204,7 +210,7 @@ impl Core {
         source: &str,
     ) -> Result<()> {
         if let Err(error) =
-            self.try_save_contact_label_list(account, target, contact, allow_controlled, source)
+            self.try_save_contact_label_list(account, target, contact, allow_controlled)
         {
             let code = wechat_error::ErrorCode::of(&error).map_or_else(
                 || "contact_label_list_unsaved".into(),
@@ -226,7 +232,6 @@ impl Core {
         (location, keys, options): (&ProfileLocation, &KeyFile, &WriteOptions),
         contact: &ContactRecord,
         allow_controlled: bool,
-        source: &str,
     ) -> Result<()> {
         let Some(list) = labels::contact_label_list(contact)? else {
             return Ok(());
@@ -258,7 +263,7 @@ impl Core {
             .map(|label| label.id)
             .collect();
         if ids.iter().any(|id| !known.contains(id)) {
-            self.queue_contact_label_refresh(account, source);
+            self.queue_contact_label_refresh(account);
         }
         Ok(())
     }

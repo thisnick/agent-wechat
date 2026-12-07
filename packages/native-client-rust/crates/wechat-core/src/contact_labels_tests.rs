@@ -100,7 +100,7 @@ fn a_version_controlled_label_list_is_left_to_the_exact_lookup() {
 #[test]
 fn a_refresh_queued_before_logout_is_dropped_without_fetching() {
     let (_temp, core) = super::super::groups::tests::fixture();
-    core.queue_contact_label_refresh("one", "test");
+    core.queue_contact_label_refresh("one");
     core.store
         .put_runtime("one", "logout-epoch", b"later-generation")
         .unwrap();
@@ -129,15 +129,15 @@ fn a_label_list_that_cannot_be_saved_never_holds_the_contact_update() {
 #[test]
 fn a_new_trigger_keeps_a_retry_delay_already_running() {
     let (_temp, core) = super::super::groups::tests::fixture();
-    core.queue_contact_label_refresh("one", "first");
+    core.queue_contact_label_refresh("one");
     // The fixture's upstream refuses the request: the job waits with a delay.
     assert!(!core.refresh_due_contact_labels("one", None).unwrap());
     let waiting = core.contact_label_refresh("one").unwrap();
     assert_eq!(waiting.attempts, 1);
     assert!(waiting.not_before > 0);
     assert!(waiting.last_error.is_some());
-    core.queue_contact_label_refresh("one", "second");
+    core.queue_contact_label_refresh("one");
     let kept = core.contact_label_refresh("one").unwrap();
-    assert_eq!((kept.source.as_str(), kept.attempts), ("first", 1));
+    assert_eq!((kept.id, kept.attempts), (waiting.id, 1));
     assert_eq!(kept.not_before, waiting.not_before);
 }

@@ -64,7 +64,7 @@ impl Core {
     pub(super) fn spawn_account_worker(self: &Arc<Self>, account: String) {
         // Fetch the contact label list once per worker start, as the official
         // client does at initialization; it runs on the first connected tick.
-        self.queue_contact_label_refresh(&account, "connected");
+        self.queue_contact_label_refresh(&account);
         let core = self.clone();
         let waker = self.account_waker(&account);
         tokio::spawn(async move {
@@ -82,6 +82,7 @@ impl Core {
                     break;
                 }
             }
+            core.drop_contact_label_refresh(&account);
         });
     }
 

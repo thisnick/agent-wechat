@@ -3904,7 +3904,7 @@
             "type": "array"
           },
           "refreshPending": {
-            "description": "True while a refresh from WeChat is queued. WeChat doesn't announce label\nchanges made on other devices; `POST /contact-labels/refresh` fetches them.",
+            "description": "True while a fetch from WeChat is queued: after the daemon starts, or when a\ncontact names a label not in this list. It runs once the account is\nconnected. WeChat doesn't announce label changes made on other devices;\n`POST /contact-labels/refresh` fetches them.",
             "type": "boolean"
           }
         },
