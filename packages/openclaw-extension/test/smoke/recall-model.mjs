@@ -14,7 +14,7 @@ import { dirname, join, resolve } from "node:path";
 const root = resolve(dirname(new URL(import.meta.url).pathname), "../../../..");
 const { build } = createRequire(join(root, "packages/openclaw-extension/package.json"))("esbuild");
 const sdk = await realpath(join(root, "packages/openclaw-extension/node_modules/openclaw"));
-assert.equal(JSON.parse(await readFile(join(sdk, "package.json"), "utf8")).version, "2026.11.12");
+assert.equal(JSON.parse(await readFile(join(sdk, "package.json"), "utf8")).version, "2026.12.4");
 const temporary = await mkdtemp(join(tmpdir(), "native-recall-model-"));
 const token = "synthetic-native-token-".repeat(3),
   serverId = "18446744073709551614";
@@ -367,6 +367,9 @@ try {
     discovery: { mdns: { mode: "off" } },
     update: { checkOnStart: false },
     session: { dmScope: "per-channel-peer" },
+    // The recall transcript must fit without unrelated auto-compaction.
+    // OpenClaw 2026.12.1 and later compact at the request boundary once the estimated prompt nears
+    // the window's prompt budget, so the synthetic window leaves room for the full transcript.
     models: {
       mode: "merge",
       catalogRefresh: { enabled: false },
@@ -381,7 +384,7 @@ try {
               name: "Fixture",
               reasoning: false,
               input: ["text", "image"],
-              contextWindow: 32768,
+              contextWindow: 131072,
               maxTokens: 256,
               cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
             },
@@ -508,7 +511,7 @@ try {
   assert.ok(!persisted.includes("Late original must not be delivered"));
   console.log(
     JSON.stringify({
-      gatewayVersion: "2026.11.12",
+      gatewayVersion: "2026.12.4",
       actualRegisteredRecallTool: true,
       actualSendReceiptReachedProvider: true,
       exactServerIdPreserved: true,

@@ -14,7 +14,7 @@ import { dirname, join, resolve } from "node:path";
 const root = resolve(dirname(new URL(import.meta.url).pathname), "../../../..");
 const { build } = createRequire(join(root, "packages/openclaw-extension/package.json"))("esbuild");
 const sdk = await realpath(join(root, "packages/openclaw-extension/node_modules/openclaw"));
-assert.equal(JSON.parse(await readFile(join(sdk, "package.json"), "utf8")).version, "2026.11.12");
+assert.equal(JSON.parse(await readFile(join(sdk, "package.json"), "utf8")).version, "2026.12.4");
 const temporary = await mkdtemp(join(tmpdir(), "native-archive-policy-"));
 const token = "synthetic-native-token-".repeat(3),
   streams = new Set(),
@@ -397,7 +397,7 @@ try {
   assert.ok(!JSON.stringify(requests).includes("private transport XML"));
   console.log(
     JSON.stringify({
-      gatewayVersion: "2026.11.12",
+      gatewayVersion: "2026.12.4",
       startupEventReplay: true,
       sourceInputRechecks: true,
       optionalToolsAbsentWithoutGrant: true,
