@@ -212,9 +212,11 @@ pub struct FavoriteSummary {
     pub favorite_type: FavoriteType,
     /// WeChat's number for the type, also for types this build does not name.
     pub type_code: i32,
-    /// Title. Null when the favorite has none or is pending.
+    /// Title; a link's page title when the favorite has none of its own.
+    /// Null when there is none or the favorite is pending.
     pub title: Option<String>,
-    /// Description or text. Null when the favorite has none or is pending.
+    /// Description or text; a link's page description when the favorite has
+    /// none of its own. Null when there is none or the favorite is pending.
     pub description: Option<String>,
     /// The favorite's tags, in the order WeChat lists them.
     pub tags: Vec<FavoriteTagRef>,
@@ -427,12 +429,14 @@ fn parse(xml: &str) -> Parsed {
     {
         return Parsed::default();
     }
+    // The official client stores a link's page as `pagetitle`, `pagedesc`
+    // and `clean_url`, with the address also in `source/link`.
     let link = child(root, "weburlitem").map(|web| FavoriteLink {
-        url: field(web, "link")
-            .or_else(|| field(web, "clean_url"))
-            .or_else(|| child(root, "source").and_then(|source| field(source, "link"))),
-        title: field(web, "title"),
-        description: field(web, "desc"),
+        url: field(web, "clean_url")
+            .or_else(|| child(root, "source").and_then(|source| field(source, "link")))
+            .or_else(|| field(web, "link")),
+        title: field(web, "pagetitle").or_else(|| field(web, "title")),
+        description: field(web, "pagedesc").or_else(|| field(web, "desc")),
     });
     let location = child(root, "locitem").map(|place| FavoriteLocation {
         label: field(place, "label"),
@@ -458,9 +462,13 @@ fn parse(xml: &str) -> Parsed {
             sent_at: number(item, "srcmsgcreatetime"),
         })
         .collect();
+    // A link has no title or description of its own; its page's are shown.
+    let (page_title, page_description) = link.as_ref().map_or((None, None), |page| {
+        (page.title.clone(), page.description.clone())
+    });
     Parsed {
-        title: field(root, "title"),
-        description: field(root, "desc"),
+        title: field(root, "title").or(page_title),
+        description: field(root, "desc").or(page_description),
         created_at: child(root, "source").and_then(|source| number(source, "createtime")),
         link,
         location,

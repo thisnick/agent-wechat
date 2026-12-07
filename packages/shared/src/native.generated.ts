@@ -362,11 +362,13 @@ type: FavoriteType,
  */
 typeCode: number,
 /**
- * Title. Null when the favorite has none or is pending.
+ * Title; a link's page title when the favorite has none of its own.
+ * Null when there is none or the favorite is pending.
  */
 title: string | null,
 /**
- * Description or text. Null when the favorite has none or is pending.
+ * Description or text; a link's page description when the favorite has
+ * none of its own. Null when there is none or the favorite is pending.
  */
 description: string | null,
 /**
@@ -517,11 +519,13 @@ type: FavoriteType,
  */
 typeCode: number,
 /**
- * Title. Null when the favorite has none or is pending.
+ * Title; a link's page title when the favorite has none of its own.
+ * Null when there is none or the favorite is pending.
  */
 title: string | null,
 /**
- * Description or text. Null when the favorite has none or is pending.
+ * Description or text; a link's page description when the favorite has
+ * none of its own. Null when there is none or the favorite is pending.
  */
 description: string | null,
 /**

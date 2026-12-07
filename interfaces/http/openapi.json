@@ -1926,7 +1926,7 @@
             "type": "array"
           },
           "description": {
-            "description": "Description or text. Null when the favorite has none or is pending.",
+            "description": "Description or text; a link's page description when the favorite has\nnone of its own. Null when there is none or the favorite is pending.",
             "type": [
               "string",
               "null"
@@ -1976,7 +1976,7 @@
             "type": "array"
           },
           "title": {
-            "description": "Title. Null when the favorite has none or is pending.",
+            "description": "Title; a link's page title when the favorite has none of its own.\nNull when there is none or the favorite is pending.",
             "type": [
               "string",
               "null"
@@ -2407,7 +2407,7 @@
             ]
           },
           "description": {
-            "description": "Description or text. Null when the favorite has none or is pending.",
+            "description": "Description or text; a link's page description when the favorite has\nnone of its own. Null when there is none or the favorite is pending.",
             "type": [
               "string",
               "null"
@@ -2435,7 +2435,7 @@
             "type": "array"
           },
           "title": {
-            "description": "Title. Null when the favorite has none or is pending.",
+            "description": "Title; a link's page title when the favorite has none of its own.\nNull when there is none or the favorite is pending.",
             "type": [
               "string",
               "null"

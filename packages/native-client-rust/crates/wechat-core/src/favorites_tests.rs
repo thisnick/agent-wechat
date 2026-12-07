@@ -801,17 +801,47 @@ fn the_view_reads_the_fields_of_each_type() {
     let link = view::favorite(
         &stored(
             5,
-            "<favitem type=\"5\"><title>Page</title><weburlitem><title>Page</title>\
-             <desc>About it</desc><link>https://example.com/a</link></weburlitem></favitem>",
+            "<favitem type=\"5\"><source sourcetype=\"1\"><link>https://example.com/a?from=1</link>\
+             </source><weburlitem><pagetitle>Page</pagetitle><pagedesc>About it</pagedesc>\
+             <clean_url>https://example.com/a</clean_url></weburlitem></favitem>",
         ),
         &tags,
     );
     assert_eq!(link.summary.favorite_type, FavoriteType::Link);
+    // The root has no title or description; the page's are shown.
     assert_eq!(
-        link.link.unwrap().url.as_deref(),
-        Some("https://example.com/a")
+        (
+            link.summary.title.as_deref(),
+            link.summary.description.as_deref()
+        ),
+        (Some("Page"), Some("About it"))
+    );
+    assert_eq!(
+        link.link,
+        Some(FavoriteLink {
+            url: Some("https://example.com/a".into()),
+            title: Some("Page".into()),
+            description: Some("About it".into()),
+        })
     );
     assert_eq!(link.summary.tags, [FavoriteTagRef { id: 4, name: None }]);
+    // Without `clean_url`, the address comes from `source/link`.
+    let bare = view::favorite(
+        &stored(
+            5,
+            "<favitem type=\"5\"><source><link>https://example.com/b</link></source>\
+             <weburlitem><pagetitle>Other</pagetitle></weburlitem></favitem>",
+        ),
+        &tags,
+    );
+    assert_eq!(
+        (bare.summary.title.as_deref(), bare.summary.description),
+        (Some("Other"), None)
+    );
+    assert_eq!(
+        bare.link.and_then(|link| link.url).as_deref(),
+        Some("https://example.com/b")
+    );
     let place = view::favorite(
         &stored(
             6,

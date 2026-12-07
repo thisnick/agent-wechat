@@ -387,7 +387,7 @@ response Favorite.dataItems[].size | integer, required, nullable, min 0, format 
 response Favorite.dataItems[].title | string, required, nullable | Title, such as a file name. Null when there is none.
 response Favorite.dataItems[].type | string, required, values text|image|voice|video|link|location|music|file|sight|chat_history|mini_program|note|channels|other | What the entry is.
 response Favorite.dataItems[].typeCode | integer, required, nullable, format int32 | WeChat's number for the entry type. Null when the entry has none.
-response Favorite.description | string, required, nullable | Description or text. Null when the favorite has none or is pending.
+response Favorite.description | string, required, nullable | Description or text; a link's page description when the favorite has none of its own. Null when there is none or the favorite is pending.
 response Favorite.id | integer, required, min 0, format uint32 | Favorite ID. Pass it to `GET /favorites/{id}`.
 response Favorite.link | object, required, nullable | The link, for a link favorite. Null otherwise.
 response Favorite.link.description | string, required, nullable | The page description. Null when there is none.
@@ -407,7 +407,7 @@ response Favorite.tags | array of object, required | The favorite's tags, in the
 response Favorite.tags[] | object | A tag on a favorite.
 response Favorite.tags[].id | integer, required, min 0, format uint32 | Tag ID.
 response Favorite.tags[].name | string, required, nullable | Tag name. Null when the tag itself has not been synced yet.
-response Favorite.title | string, required, nullable | Title. Null when the favorite has none or is pending.
+response Favorite.title | string, required, nullable | Title; a link's page title when the favorite has none of its own. Null when there is none or the favorite is pending.
 response Favorite.type | string, required, values text|image|voice|video|link|location|music|file|chat_history|sight|note|mini_program|channels|other | What the favorite is.
 response Favorite.typeCode | integer, required, format int32 | WeChat's number for the type, also for types this build does not name.
 response Favorite.updatedAt | integer, required, min 0, format uint32 | When the favorite last changed, in Unix seconds.
@@ -415,7 +415,7 @@ response FavoriteList | object | One page of favorites, newest change first.
 response FavoriteList.items | array of object, required | Favorites on this page.
 response FavoriteList.items[] | object | One favorite in a list.
 response FavoriteList.items[].createdAt | integer, required, nullable, min 0, format uint32 | When the saved message or item was created, in Unix seconds. Null when unknown.
-response FavoriteList.items[].description | string, required, nullable | Description or text. Null when the favorite has none or is pending.
+response FavoriteList.items[].description | string, required, nullable | Description or text; a link's page description when the favorite has none of its own. Null when there is none or the favorite is pending.
 response FavoriteList.items[].id | integer, required, min 0, format uint32 | Favorite ID. Pass it to `GET /favorites/{id}`.
 response FavoriteList.items[].source | object, required | Where the favorite was saved from.
 response FavoriteList.items[].source.chat | string, required, nullable | ID of the group it was saved from. Null when it was not saved from a group.
@@ -426,7 +426,7 @@ response FavoriteList.items[].tags | array of object, required | The favorite's 
 response FavoriteList.items[].tags[] | object | A tag on a favorite.
 response FavoriteList.items[].tags[].id | integer, required, min 0, format uint32 | Tag ID.
 response FavoriteList.items[].tags[].name | string, required, nullable | Tag name. Null when the tag itself has not been synced yet.
-response FavoriteList.items[].title | string, required, nullable | Title. Null when the favorite has none or is pending.
+response FavoriteList.items[].title | string, required, nullable | Title; a link's page title when the favorite has none of its own. Null when there is none or the favorite is pending.
 response FavoriteList.items[].type | string, required, values text|image|voice|video|link|location|music|file|chat_history|sight|note|mini_program|channels|other | What the favorite is.
 response FavoriteList.items[].typeCode | integer, required, format int32 | WeChat's number for the type, also for types this build does not name.
 response FavoriteList.items[].updatedAt | integer, required, min 0, format uint32 | When the favorite last changed, in Unix seconds.
