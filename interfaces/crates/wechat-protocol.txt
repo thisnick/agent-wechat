@@ -74,7 +74,7 @@ enum wechat_protocol::calls::personal::HostOperation | enum | Host operation ide
 enum wechat_protocol::calls::personal::RemoteExitReason | enum | Remote-last-member cleanup uses a distinct source table from local Hangup.
 enum wechat_protocol::calls::relay::RelayProgress | enum | MISSING DOC
 enum wechat_protocol::calls::signaling::CallOperation | enum | Fixed command/path pairs; these do not select audio versus video.
-enum wechat_protocol::calls::system_message::NotificationFamily | enum | Top-level call system message family.
+enum wechat_protocol::calls::system_message::NotificationFamily | #[non_exhaustive] enum | Top-level call system message family.
 enum wechat_protocol::calls::video_packet::RsmIngestOutcome | enum | Outcome of feeding one RSM video packet into [`RsmVideoReassembler`].
 enum wechat_protocol::calls::video_packet::VideoChannelPayload | enum<'a> | Dispatched payload category on inbound `0x20..0x2f` video channels.
 enum wechat_protocol::calls::video_packet::VideoRotation | enum | Clockwise display rotation derived from the `EncFecHeader` kind-3 orientation code.
@@ -2927,7 +2927,7 @@ struct wechat_protocol::calls::rudp::RudpData | struct { public fields } | One i
 struct wechat_protocol::calls::signaling::CloudRequest | struct { public fields } | Conference-to-host callback envelope. Bodies can contain private data, so this and the network envelopes intentionally do not implement `Debug`.
 struct wechat_protocol::calls::signaling::CommonRequest | struct { public fields } | Standard base request plus an opaque inner operation body. The existing [`crate::wire::base_request`] prepares the standard base message. Validation checks wire kinds and widths, not credential or account suitability.
 struct wechat_protocol::calls::signaling::CommonResponse | struct { public fields } | Standard base response plus an opaque inner response. Decoding does not establish success: inspect the return code before admitting an inner reply.
-struct wechat_protocol::calls::system_message::DecodedCallControl | struct { public fields } | All three protobuf layers remain available; unknown fields are not discarded. No audio/video interpretation or account/call authority is inferred here.
+struct wechat_protocol::calls::system_message::DecodedCallControl | #[non_exhaustive] struct { public fields } | All three protobuf layers remain available; unknown fields are not discarded. No audio/video interpretation or account/call authority is inferred here.
 struct wechat_protocol::calls::vcodec1::ConvertedFrame | struct { public fields } | One Vcodec1 frame rewrapped as an H.264 Annex-B access unit.
 struct wechat_protocol::calls::vcodec1::Vcodec1Converter | struct { private fields } | Stateful per-stream converter: parameter header, IDR numbering and the mapping from Vcodec1 reference frame numbers to the synthesized H.264 frame numbers.
 struct wechat_protocol::calls::video_arq::VideoArqSendCache | struct { private fields } | Recently sent RSM video packets that a peer's NACK can ask for again.

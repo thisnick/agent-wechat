@@ -18,6 +18,7 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 
 /// Top-level call system message family.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum NotificationFamily {
     /// `<sysmsg type="ilinkvoip">` notification.
     ILinkVoip,
@@ -27,6 +28,7 @@ pub enum NotificationFamily {
 
 /// All three protobuf layers remain available; unknown fields are not discarded.
 /// No audio/video interpretation or account/call authority is inferred here.
+#[non_exhaustive]
 pub struct DecodedCallControl {
     /// Group transport prefix, without granting caller or membership authority.
     pub source_sender: Option<String>,
