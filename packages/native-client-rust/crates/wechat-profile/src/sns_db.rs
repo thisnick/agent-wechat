@@ -194,6 +194,38 @@ pub fn apply_moments_page(
     rows: &[StagedMoment],
     options: &WriteOptions,
 ) -> Result<()> {
+    write_moments_page(location, keys, timeline, anchor, rows, options, true)
+}
+
+/// Store one page as [`apply_moments_page`] does, but remove nothing: no
+/// listed row inside the page's window, and for an empty page none below
+/// the anchor. For a reply that held a post which could not be read and whose
+/// ID is unknown, so that its stored row cannot be told apart from a post
+/// deleted on the server. The page's rows, posts and break flags are written
+/// and the anchor's flag cleared as usual.
+///
+/// Writes only `sns/sns.db` and is safe to repeat. Requires exclusive
+/// ownership and a durable intent.
+pub fn apply_moments_page_keeping_window(
+    location: &ProfileLocation,
+    keys: &KeyFile,
+    timeline: &MomentTimeline,
+    anchor: u64,
+    rows: &[StagedMoment],
+    options: &WriteOptions,
+) -> Result<()> {
+    write_moments_page(location, keys, timeline, anchor, rows, options, false)
+}
+
+fn write_moments_page(
+    location: &ProfileLocation,
+    keys: &KeyFile,
+    timeline: &MomentTimeline,
+    anchor: u64,
+    rows: &[StagedMoment],
+    options: &WriteOptions,
+    remove: bool,
+) -> Result<()> {
     if rows.len() > MAX_PAGE_ROWS {
         return Err(ProfileError::ResourceLimit);
     }
@@ -203,9 +235,11 @@ pub fn apply_moments_page(
     let mut db = open(location, keys, options)?;
     let tx = db.transaction()?;
     if rows.is_empty() {
-        delete_range(&tx, timeline, anchor)?;
+        if remove {
+            delete_range(&tx, timeline, anchor)?;
+        }
     } else {
-        write_page(&tx, timeline, anchor, rows)?;
+        write_page(&tx, timeline, anchor, rows, remove)?;
     }
     tx.commit()?;
     Ok(())
@@ -276,6 +310,7 @@ fn write_page(
     timeline: &MomentTimeline,
     anchor: u64,
     rows: &[StagedMoment],
+    remove: bool,
 ) -> Result<()> {
     let table = timeline.table();
     let mut page: Vec<&StagedMoment> = rows.iter().collect();
@@ -321,12 +356,14 @@ fn write_page(
     } else {
         format!("{} AND {}", compare(">=", 1, 2), compare("<", 3, 4))
     };
-    delete_listed(
-        tx,
-        timeline,
-        &window,
-        [oldest_high, oldest_low, anchor_high, anchor_low],
-    )?;
+    if remove {
+        delete_listed(
+            tx,
+            timeline,
+            &window,
+            [oldest_high, oldest_low, anchor_high, anchor_low],
+        )?;
+    }
     if anchor != 0 {
         let sql = format!(
             "UPDATE {table} SET break_flag=0 WHERE tid_heigh_bit=?1 AND tid_low_bit=?2{scope}"

@@ -586,6 +586,37 @@ fn control_references_in_server_xml_are_stored_as_pugixml_writes_them() {
 }
 
 #[test]
+fn a_page_written_without_its_window_delete_keeps_the_rows_it_does_not_list() {
+    let (_temp, location, keys, options) = profile();
+    let feed = MomentTimeline::Feed;
+    let rows = [
+        post(BIG + 5, "wxid_a"),
+        post(BIG + 4, "wxid_a"),
+        post(BIG + 3, "wxid_a"),
+    ];
+    apply_moments_page(&location, &keys, &feed, 0, &rows, &options).unwrap();
+    // A first page without BIG + 4 (a post that could not be read and has
+    // no ID): nothing in its window is removed.
+    let rows = [
+        post(BIG + 6, "wxid_a"),
+        post(BIG + 5, "wxid_a"),
+        post(BIG + 3, "wxid_a"),
+    ];
+    apply_moments_page_keeping_window(&location, &keys, &feed, 0, &rows, &options).unwrap();
+    assert_eq!(
+        flags(&listed(&location, &keys, &feed)),
+        [(BIG + 6, 0), (BIG + 5, 0), (BIG + 4, 0), (BIG + 3, 1)]
+    );
+    assert!(reader(&location, &keys).moment(BIG + 4).unwrap().is_some());
+    // The same page with its window delete drops it.
+    apply_moments_page(&location, &keys, &feed, 0, &rows, &options).unwrap();
+    assert!(reader(&location, &keys).moment(BIG + 4).unwrap().is_none());
+    // An empty page removes nothing without its window delete.
+    apply_moments_page_keeping_window(&location, &keys, &feed, 0, &[], &options).unwrap();
+    assert_eq!(listed(&location, &keys, &feed).len(), 3);
+}
+
+#[test]
 fn a_post_removed_by_another_list_reads_as_a_gap() {
     let (_temp, location, keys, options) = profile();
     let feed = MomentTimeline::Feed;
