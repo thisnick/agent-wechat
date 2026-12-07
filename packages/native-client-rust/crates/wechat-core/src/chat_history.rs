@@ -200,7 +200,7 @@ impl From<protocol::ChatHistoryItemKind> for ChatHistoryItemKind {
             P::Channels => Self::Channels,
             P::ChannelsLive => Self::ChannelsLive,
             P::Sticker => Self::Sticker,
-            P::Other => Self::Other,
+            _ => Self::Other,
         }
     }
 }
@@ -209,7 +209,7 @@ impl From<protocol::ChatHistoryUnavailable> for ChatHistoryUnavailable {
     fn from(reason: protocol::ChatHistoryUnavailable) -> Self {
         match reason {
             protocol::ChatHistoryUnavailable::DepthLimit => Self::DepthLimit,
-            protocol::ChatHistoryUnavailable::Unreadable => Self::Unreadable,
+            _ => Self::Unreadable,
         }
     }
 }

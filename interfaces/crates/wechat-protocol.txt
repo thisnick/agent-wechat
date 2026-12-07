@@ -80,9 +80,9 @@ enum wechat_protocol::calls::video_packet::VideoChannelPayload | enum<'a> | Disp
 enum wechat_protocol::calls::video_packet::VideoRotation | enum | Clockwise display rotation derived from the `EncFecHeader` kind-3 orientation code.
 enum wechat_protocol::calls::video_packet::VideoWireCodec | enum | Wire codec identifier in byte 0 of an MP/iLink video payload.
 enum wechat_protocol::calls::video_qos::KeyframeRequestReason | enum | Reason a video keyframe request (`0x66 IRequest`) was scheduled.
-enum wechat_protocol::chat_history::ChatHistoryItemKind | enum | What a chat-history item is.
-enum wechat_protocol::chat_history::ChatHistoryUnavailable | enum | Why a nested chat history's items could not be read.
-enum wechat_protocol::contact_card::ReceivedCardKind | enum | What kind of account a received card shares.
+enum wechat_protocol::chat_history::ChatHistoryItemKind | #[non_exhaustive] enum | What a chat-history item is.
+enum wechat_protocol::chat_history::ChatHistoryUnavailable | #[non_exhaustive] enum | Why a nested chat history's items could not be read.
+enum wechat_protocol::contact_card::ReceivedCardKind | #[non_exhaustive] enum | What kind of account a received card shares.
 enum wechat_protocol::crypto::Curve | enum | Named elliptic curves used by WeChat transport and authentication key agreement.
 enum wechat_protocol::custom_stickers::CustomStickerMutation | enum | One membership or placement intent. It is not an automatic retry policy.
 enum wechat_protocol::media::LargeCdnRoute | enum | MISSING DOC
@@ -737,7 +737,7 @@ field wechat_protocol::contact_card::ReceivedContactCard::antispam_ticket | core
 field wechat_protocol::contact_card::ReceivedContactCard::big_head_url | core::option::Option<alloc::string::String> | Large avatar URL (`bigheadimgurl`).
 field wechat_protocol::contact_card::ReceivedContactCard::cert_info | core::option::Option<alloc::string::String> | Certification text: `certinfo` of an Official Account card, `auth_job` of a Channels card.
 field wechat_protocol::contact_card::ReceivedContactCard::city | core::option::Option<alloc::string::String> | City supplied with the card.
-field wechat_protocol::contact_card::ReceivedContactCard::kind | wechat_protocol::contact_card::read::ReceivedCardKind | Account kind.
+field wechat_protocol::contact_card::ReceivedContactCard::kind | wechat_protocol::contact_card::ReceivedCardKind | Account kind.
 field wechat_protocol::contact_card::ReceivedContactCard::nickname | core::option::Option<alloc::string::String> | Display nickname.
 field wechat_protocol::contact_card::ReceivedContactCard::organization | core::option::Option<alloc::string::String> | Organization of a WeCom or customer-support card (`openimdesc`).
 field wechat_protocol::contact_card::ReceivedContactCard::province | core::option::Option<alloc::string::String> | Province supplied with the card.
@@ -1554,8 +1554,8 @@ fn wechat_protocol::chat_history::read | fn(content: &str) -> core::option::Opti
 fn wechat_protocol::chat_history::same_history | fn(a: &str, b: &str) -> bool | Whether two messages carry the same history: the same title and, item by item, the same sender, title, text and nesting, compared exactly. Other item fields are left out, as a sent history's echo may differ in them.
 fn wechat_protocol::contact_card::contact_card_xml | fn(profile: &wechat_protocol::contact_card::ContactCardProfile) -> anyhow::Result<alloc::string::String> | Serialize a [`ContactCardProfile`] into the `<msg .../>` XML payload expected by WeChat's type-`42` contact-card send handler.
 fn wechat_protocol::contact_card::decode_contact_card_profile | fn(raw_mod_contact: &[u8]) -> anyhow::Result<wechat_protocol::contact_card::ContactCardProfile> | Extract contact-card fields from a raw protobuf-encoded `ModContact` message.
-fn wechat_protocol::contact_card::parse_channels_card | fn(content: &str) -> core::option::Option<wechat_protocol::contact_card::read::ReceivedContactCard> | Read a Channels account card: a full `<msg><appmsg>` body with subtype `50` and a `<findernamecard>`, after any group sender prefix has been removed. A Channels account is not a WeChat contact, so the result has no friend-request ticket.
-fn wechat_protocol::contact_card::parse_contact_card | fn(message_type: u32, content: &str) -> core::option::Option<wechat_protocol::contact_card::read::ReceivedContactCard> | Read a received contact card: the attribute-only `<msg .../>` body of a type `42`, `66` or `67` message, after any group sender prefix has been removed. None for other message types, child elements, namespaced attributes, a missing username or oversized input.
+fn wechat_protocol::contact_card::parse_channels_card | fn(content: &str) -> core::option::Option<wechat_protocol::contact_card::ReceivedContactCard> | Read a Channels account card: a full `<msg><appmsg>` body with subtype `50` and a `<findernamecard>`, after any group sender prefix has been removed. A Channels account is not a WeChat contact, so the result has no friend-request ticket.
+fn wechat_protocol::contact_card::parse_contact_card | fn(message_type: u32, content: &str) -> core::option::Option<wechat_protocol::contact_card::ReceivedContactCard> | Read a received contact card: the attribute-only `<msg .../>` body of a type `42`, `66` or `67` message, after any group sender prefix has been removed. None for other message types, child elements, namespaced attributes, a missing username or oversized input.
 fn wechat_protocol::contact_notification_request | fn(record: &wechat_protocol::wire::ContactRecord, muted: bool) -> anyhow::Result<wechat_protocol::client::group_mutation::GroupRpc> | Direct contact writes use the official full-contact oplog shape. Fetch a current record first; change only the mute bit and preserve all other bytes.
 fn wechat_protocol::contact_pinning_requests | fn(record: &wechat_protocol::wire::ContactRecord, pinned: bool) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::client::group_mutation::GroupRpc>> | Ordinary Linux pin/unpin copies the complete contact, changes primary bit 0x800, and sends ModContact through oplog2. The secondary mask is a uint64. A folded group is removed from its message box in a preceding oplog74 step.
 fn wechat_protocol::contact_privacy_request | fn(state: &wechat_protocol::client::AccountState, username: &str, before: &wechat_protocol::client::contact_privacy::ContactPrivacySettings, after: &wechat_protocol::client::contact_privacy::ContactPrivacySettings) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactRpc> | Prepare changed privacy masks only; an unchanged selection is not a request. Each mutation is submitted once, with its original request and reply retained by the caller.
@@ -2947,13 +2947,13 @@ struct wechat_protocol::calls::video_qos::VideoNackTracker | struct { private fi
 struct wechat_protocol::calls::video_qos::VideoP2sAccumulator | struct { private fields } | Sliding-window video receive/transmit telemetry accumulator feeding `0x0b` MP P2S QoS reports.
 struct wechat_protocol::calls::voice_offer::VideoOfferOptions | struct { public fields } | Advertised standard video codec capabilities for an engine capability offer.
 struct wechat_protocol::calls::voice_offer::VoiceOffer | struct { private fields } | Owned request metadata for one call generation. It intentionally has no `Clone` or `Debug`: create a fresh identity for each new call. The embedding owner must supply new random bytes and keep this value until that call ends.
-struct wechat_protocol::channels_card::ChannelsPostCard | struct { public fields } | A received Channels post card.
-struct wechat_protocol::chat_history::ChatHistory | struct { public fields } | A forwarded chat history, the messages a Combine and Forward message carries.
-struct wechat_protocol::chat_history::ChatHistoryItem | struct { public fields } | One forwarded message inside a chat history.
-struct wechat_protocol::chat_history::ForwardedChatHistory | struct { public fields } | A Combine and Forward message as read once from its XML.
-struct wechat_protocol::chat_history::ItemMedia | struct { public fields } | The download fields of one chat-history item, read from its `<dataitem>`. CDN addresses and keys are credential material: `Debug` output leaves them out.
+struct wechat_protocol::channels_card::ChannelsPostCard | #[non_exhaustive] struct { public fields } | A received Channels post card. `Debug` output leaves out the cover URL, which may be signed, and the post identifiers.
+struct wechat_protocol::chat_history::ChatHistory | #[non_exhaustive] struct { public fields } | A forwarded chat history, the messages a Combine and Forward message carries.
+struct wechat_protocol::chat_history::ChatHistoryItem | #[non_exhaustive] struct { public fields } | One forwarded message inside a chat history.
+struct wechat_protocol::chat_history::ForwardedChatHistory | #[non_exhaustive] struct { public fields } | A Combine and Forward message as read once from its XML.
+struct wechat_protocol::chat_history::ItemMedia | #[non_exhaustive] struct { public fields } | The download fields of one chat-history item, read from its `<dataitem>`. CDN addresses and keys are credential material: `Debug` output leaves them out.
 struct wechat_protocol::contact_card::ContactCardProfile | struct { public fields } | Contact attributes serialized into a WeChat type-`42` contact-card `<msg .../>` payload.
-struct wechat_protocol::contact_card::ReceivedContactCard | struct { public fields } | A received card's fields, as sent. The username may be an opaque server-rewritten `@stranger` token, and `antispam_ticket` is the friend-request ticket; neither is meant for display. Debug output leaves out the ticket and avatar URLs.
+struct wechat_protocol::contact_card::ReceivedContactCard | #[non_exhaustive] struct { public fields } | A received card's fields, as sent. The username may be an opaque server-rewritten `@stranger` token, and `antispam_ticket` is the friend-request ticket; neither is meant for display. Debug output leaves out the ticket and avatar URLs.
 struct wechat_protocol::contact_sync::ContactSyncBatch | struct { public fields } | MISSING DOC
 struct wechat_protocol::crypto::Ecdh | struct { private fields } | Ephemeral or fixed-scalar ECDH key pair for NIST P-224 or P-256.
 struct wechat_protocol::custom_stickers::CustomStickerMetadata | struct { public fields } | Private transport metadata. These URLs and keys must not be exposed by an API.
@@ -2966,7 +2966,7 @@ struct wechat_protocol::forward::RecordDataItem | struct { public fields } | One
 struct wechat_protocol::forward::RecordLocationItem | struct { public fields } | Location sub-element (`<locitem>`) embedded inside a combine-and-forward `<dataitem datatype="6">`.
 struct wechat_protocol::forward::RecordReferMsgItem | struct { public fields } | Quoted-reference sub-element (`<refermsgitem>`) embedded inside a combine-and-forward quote item.
 struct wechat_protocol::forward::RecordWebUrlItem | struct { public fields } | Web-link sub-element (`<weburlitem>`) embedded inside a combine-and-forward `<dataitem datatype="5">`.
-struct wechat_protocol::location::StaticLocation | struct { public fields } | A static location pin as sent. The coordinates are not converted and their coordinate system is not established.
+struct wechat_protocol::location::StaticLocation | #[non_exhaustive] struct { public fields } | A static location pin as sent. The coordinates are not converted and their coordinate system is not established.
 struct wechat_protocol::media::CdnClient | struct { private fields } | MISSING DOC
 struct wechat_protocol::media::CdnConfig | struct { public fields } | MISSING DOC
 struct wechat_protocol::media::CdnLocation | struct { public fields } | MISSING DOC

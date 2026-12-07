@@ -8,8 +8,10 @@ use crate::ChannelsPost;
 /// App-message subtype of a Channels post card.
 pub const CHANNELS_POST_SUBTYPE: i32 = 51;
 
-/// A received Channels post card.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A received Channels post card. `Debug` output leaves out the cover URL, which may be signed,
+/// and the post identifiers.
+#[derive(Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ChannelsPostCard {
     /// Post description (`desc`).
     pub description: Option<String>,
@@ -22,6 +24,18 @@ pub struct ChannelsPostCard {
     /// The post's single video, when the card describes exactly one retrievable video
     /// (`feedType` 4, `mediaCount` 1, `mediaType` 4). Use it with the Channels video lookup.
     pub video: Option<ChannelsPost>,
+}
+
+impl std::fmt::Debug for ChannelsPostCard {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ChannelsPostCard")
+            .field("description", &self.description)
+            .field("publisher", &self.publisher)
+            .field("duration_seconds", &self.duration_seconds)
+            .field("cover_url", &self.cover_url.as_ref().map(|_| "[redacted]"))
+            .field("video", &self.video)
+            .finish()
+    }
 }
 
 fn text(node: roxmltree::Node<'_, '_>, name: &str, max: usize) -> Option<String> {
@@ -136,6 +150,8 @@ mod tests {
             video.nonce,
             "12345678901234567890_0_38_12_4_private-context"
         );
+        let printed = format!("{:?}", parse_channels_post_card(CARD).unwrap());
+        assert!(!printed.contains("private"), "{printed}");
     }
 
     #[test]

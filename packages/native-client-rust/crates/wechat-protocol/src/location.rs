@@ -4,6 +4,7 @@
 /// A static location pin as sent. The coordinates are not converted and their
 /// coordinate system is not established.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct StaticLocation {
     /// Latitude in degrees, from -90 to 90 (`x`).
     pub latitude: f64,

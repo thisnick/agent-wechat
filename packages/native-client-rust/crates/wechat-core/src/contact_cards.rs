@@ -168,12 +168,12 @@ pub(crate) fn strip_card_sender_prefix<'a>(
 
 fn card_kind(kind: ReceivedCardKind) -> ContactCardKind {
     match kind {
-        ReceivedCardKind::Personal => ContactCardKind::Personal,
         ReceivedCardKind::OfficialAccount => ContactCardKind::OfficialAccount,
         ReceivedCardKind::PhotoAccount => ContactCardKind::PhotoAccount,
         ReceivedCardKind::Wecom => ContactCardKind::Wecom,
         ReceivedCardKind::CustomerSupport => ContactCardKind::CustomerSupport,
         ReceivedCardKind::Channels => ContactCardKind::Channels,
+        _ => ContactCardKind::Personal,
     }
 }
 

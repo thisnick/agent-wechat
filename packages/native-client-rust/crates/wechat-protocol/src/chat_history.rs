@@ -24,6 +24,7 @@ const SENT_AT_RANGE: std::ops::Range<i64> = 946_684_800..4_102_444_800;
 
 /// A forwarded chat history, the messages a Combine and Forward message carries.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ChatHistory {
     /// Title the sender's client gave the history, such as `Chat history of Alice and Bob`. None
     /// when it has none.
@@ -37,6 +38,7 @@ pub struct ChatHistory {
 
 /// One forwarded message inside a chat history.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ChatHistoryItem {
     /// Item ID within this message: the item's position at each level, counted from 0 and joined
     /// with underscores, so `3_0` is the first item of the history nested as item `3`. The official
@@ -82,6 +84,7 @@ pub struct ChatHistoryItem {
 
 /// What a chat-history item is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ChatHistoryItemKind {
     /// Text message (`dataType` 1).
     Text,
@@ -142,6 +145,7 @@ impl ChatHistoryItemKind {
 
 /// Why a nested chat history's items could not be read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ChatHistoryUnavailable {
     /// It is nested more than four levels deep.
     DepthLimit,
@@ -151,6 +155,7 @@ pub enum ChatHistoryUnavailable {
 
 /// A Combine and Forward message as read once from its XML.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ForwardedChatHistory {
     /// 19 for a chat history, 40 for a stub standing in for an oversized one.
     pub subtype: i32,
@@ -297,6 +302,7 @@ fn read_with(content: &str, exact: bool) -> Option<ForwardedChatHistory> {
 /// The download fields of one chat-history item, read from its `<dataitem>`. CDN addresses and
 /// keys are credential material: `Debug` output leaves them out.
 #[derive(Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ItemMedia {
     /// `cdndataurl`: CDN file ID of the full copy.
     pub data_url: Option<String>,

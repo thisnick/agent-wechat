@@ -222,15 +222,14 @@ fn item_plans_follow_the_official_file_types() {
         items: None,
         unavailable: None,
     };
-    let media = |size: u64, thumb_type: Option<u32>| ItemMedia {
-        data_url: Some("data".into()),
-        data_key: Some(KEY.into()),
-        thumb_url: Some("thumb".into()),
-        thumb_key: None,
-        thumb_file_type: thumb_type,
-        data_size: Some(size),
-        thumb_size: None,
-        ..Default::default()
+    let media = |size: u64, thumb_type: Option<u32>| {
+        let mut media = ItemMedia::default();
+        media.data_url = Some("data".into());
+        media.data_key = Some(KEY.into());
+        media.thumb_url = Some("thumb".into());
+        media.thumb_file_type = thumb_type;
+        media.data_size = Some(size);
+        media
     };
     let plans = |kind, title, size, thumb_type| {
         discovery::chat_history_item_media(&item(kind, title), &media(size, thumb_type))
@@ -386,10 +385,8 @@ fn wecom_items_download_from_their_https_addresses() {
         panic!("a keyless WeCom address is refused");
     };
     assert!(codes::MEDIA_METADATA_INVALID.is(&error), "{error:#}");
-    let addressless = crate::chat_history::ItemMedia {
-        tp_auth_key: Some("3044020100043d".into()),
-        ..Default::default()
-    };
+    let mut addressless = crate::chat_history::ItemMedia::default();
+    addressless.tp_auth_key = Some("3044020100043d".into());
     assert!(discovery::chat_history_item_media(&item, &addressless)
         .unwrap()
         .is_empty());
