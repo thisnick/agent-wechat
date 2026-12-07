@@ -158,7 +158,7 @@ test("a listing file added next to existing ones shows its rows", () => {
     changesets: new Map([["@agent-wechat/cli", "minor"]]),
     reports: [{ file, surface: surface(file), head, baseline: true, result: compareListing("crate", undefined, head) }],
   });
-  assert.match(body, /New listing `interfaces\/crates\/wechat-hub.txt`: 2 items, all documented/);
+  assert.match(body, /New listing `interfaces\/crates\/wechat-hub.txt`: 2 items, all documented\.\n/);
   assert.match(body, /```diff\n\+ fn wechat_hub::start \| async fn\(\) \| Start the backend\.\n\+ mod wechat_hub/);
 
   const long = listing(Array.from({ length: 130 }, (_, i) => `fn wechat_hub::f${String(i).padStart(3, "0")} | fn() | Item ${i}.`));
@@ -170,6 +170,24 @@ test("a listing file added next to existing ones shows its rows", () => {
   assert.match(capped, /\+ fn wechat_hub::f119 /);
   assert.doesNotMatch(capped, /\+ fn wechat_hub::f120 /);
   assert.match(capped, /10 more lines; see the Files changed tab/);
+});
+
+test("changed listings come before new ones, and an empty new file shows no rows", () => {
+  const changedFile = "interfaces/cli/wx.txt";
+  const base = listing(cli);
+  const head = listing([...cli.slice(0, 5), "wx chats list --new | switch | List new chats"]);
+  const newFile = "interfaces/crates/wechat-hub.txt";
+  const empty = listing([]);
+  const body = renderComment({
+    baseline: false,
+    changesets: new Map([["@agent-wechat/cli", "minor"]]),
+    reports: [
+      { file: newFile, surface: surface(newFile), head: empty, baseline: true, result: compareListing("crate", undefined, empty) },
+      { file: changedFile, surface: surface(changedFile), base, head, baseline: false, result: compareListing("cli", base, head) },
+    ],
+  });
+  assert.ok(body.indexOf("### wx CLI") < body.indexOf("### Rust crate wechat-hub"));
+  assert.doesNotMatch(body.slice(body.indexOf("### Rust crate wechat-hub")), /```diff/);
 });
 
 test("the first listings ever keep to an overview instead of every row", () => {

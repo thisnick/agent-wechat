@@ -471,15 +471,18 @@ export function renderComment({ reports, changesets, baseline, openapi }) {
     if (diff.length > DIFF_LIMIT) lines.push(`${diff.length - DIFF_LIMIT} more lines; see the Files changed tab.`);
     lines.push("");
   };
-  for (const report of changed) {
+  // Changed listings come first: new files print their rows too, and the comment is
+  // truncated at its size limit, so a change to an existing interface must not be the part cut.
+  for (const report of [...changed.filter((r) => !r.baseline), ...changed.filter((r) => r.baseline)]) {
     const { result, surface: s, file, head, base } = report;
     if (report.baseline) {
       const undocumented = [...head.values()].filter((row) => isMissing(row.doc)).length;
       const docs = s.kind === "sql" ? "" : undocumented ? `, ${undocumented} without documentation yet` : ", all documented";
-      lines.push(`### ${s.title}`, `New listing ${code(file)}: ${head.size} items${docs}. ${overview(s.kind, head)}`.trim(), "");
       // A file added next to existing listings is reviewed row by row. The first run, when no
       // listing existed yet, would print every interface, so it keeps to the overview.
-      if (!baseline) pushDiff([...head.values()].map((row) => `+ ${row.line}`));
+      const rows = baseline ? [] : [...head.values()].map((row) => `+ ${row.line}`);
+      lines.push(`### ${s.title}`, `New listing ${code(file)}: ${head.size} items${docs}. ${rows.length ? "" : overview(s.kind, head)}`.trim(), "");
+      if (rows.length) pushDiff(rows);
       continue;
     }
     lines.push(
