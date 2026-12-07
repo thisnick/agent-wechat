@@ -5643,7 +5643,7 @@ pub(crate) mod tests {
         core.install_login_state("fresh", &accepted, None).unwrap();
         let created = core.ensure_managed_profile("fresh", &accepted).unwrap();
         assert_eq!(created["state"], "created");
-        assert_eq!(created["databases"], 9);
+        assert_eq!(created["databases"], 10);
         assert!(store
             .runtime("fresh", "profile-bootstrap")
             .unwrap()

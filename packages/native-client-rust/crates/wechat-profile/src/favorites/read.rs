@@ -1,0 +1,348 @@
+//! Typed reads of `favorite.db` through a [`ProfileReader`].
+use super::{FavoriteSyncKey, FavoriteSyncStatus, FavoriteUploadStatus, FAVORITE_DATABASE, TABLES};
+use crate::{snapshot::ReadConnection, DatabaseState, ProfileError, ProfileReader, Result};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use rusqlite::{params, Connection, OptionalExtension, Row};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+const DEFAULT_LIMIT: usize = 50;
+const MAX_LIMIT: usize = 200;
+const MAX_CURSOR: usize = 1024;
+const MAX_PENDING: usize = 1_000;
+const MAX_TAGS: usize = 10_000;
+
+/// One stored favorite. Its XML is returned as stored; reading fields out of
+/// it is left to the caller.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FavoriteItem {
+    /// Row ID in `fav_db_item`.
+    pub local_id: i64,
+    /// Server ID of the item.
+    pub id: u32,
+    /// Item type (`MM_FAV_ITEM_TYPE`).
+    pub item_type: i32,
+    /// Item flags.
+    pub flag: u32,
+    /// Time the item last changed, in seconds.
+    pub update_time: u32,
+    /// Server sequence of the item's last change.
+    pub update_seq: u32,
+    /// Stored `version` column.
+    pub version: i64,
+    /// The `<favitem>` XML, empty until its details are fetched.
+    pub content: String,
+    /// `<source><sourceid>` of the item, or empty.
+    pub source_id: String,
+    /// Account the item was saved from, or empty.
+    pub from_user: String,
+    /// Group the item was saved from, or empty.
+    pub real_chat_name: String,
+    /// Stored sync status, or None for a value the official client does not write.
+    pub sync_status: Option<FavoriteSyncStatus>,
+    /// Stored upload status, or None for a value the official client does not write.
+    pub upload_status: Option<FavoriteUploadStatus>,
+    /// Server IDs of the item's tags, in link order.
+    pub tag_ids: Vec<u32>,
+}
+
+/// One stored tag.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FavoriteTag {
+    /// Row ID in `fav_tag_db_item`.
+    pub local_id: i64,
+    /// Server ID of the tag.
+    pub id: u32,
+    /// Tag name.
+    pub name: String,
+    /// Server sequence of the tag.
+    pub seq: u32,
+    /// Number of items linked to the tag.
+    pub item_count: u64,
+}
+
+/// Filters and paging for [`ProfileReader::favorite_items`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FavoriteQuery {
+    /// Only items of this type.
+    pub item_type: Option<i32>,
+    /// Only items linked to the tag with this server ID.
+    pub tag: Option<u32>,
+    /// Also return items whose details have not been fetched yet (empty
+    /// `content`).
+    pub include_without_details: bool,
+    /// Page size, 1 to 200; 50 when unset.
+    pub limit: Option<usize>,
+    /// `next_cursor` of the previous page of the same query.
+    pub cursor: Option<String>,
+}
+
+/// One page of favorites, newest change first.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FavoritePage {
+    /// Items on this page.
+    pub items: Vec<FavoriteItem>,
+    /// Cursor of the next page, or None on the last page.
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Cursor {
+    version: u8,
+    query: String,
+    time: i64,
+    local_id: i64,
+}
+
+fn query_hash(query: &FavoriteQuery) -> String {
+    let filters = format!(
+        "{:?}|{:?}|{}",
+        query.item_type, query.tag, query.include_without_details
+    );
+    hex::encode(&Sha256::digest(filters.as_bytes())[..16])
+}
+
+fn decode_cursor(cursor: &str, query: &str) -> Result<(i64, i64)> {
+    if cursor.len() > MAX_CURSOR {
+        return Err(ProfileError::InvalidCursor);
+    }
+    let bytes = URL_SAFE_NO_PAD
+        .decode(cursor)
+        .map_err(|_| ProfileError::InvalidCursor)?;
+    let cursor: Cursor = serde_json::from_slice(&bytes).map_err(|_| ProfileError::InvalidCursor)?;
+    if cursor.version != 1 || cursor.query != query {
+        return Err(ProfileError::InvalidCursor);
+    }
+    Ok((cursor.time, cursor.local_id))
+}
+
+fn encode_cursor(query: String, time: i64, local_id: i64) -> Result<String> {
+    let cursor = Cursor {
+        version: 1,
+        query,
+        time,
+        local_id,
+    };
+    let bytes = serde_json::to_vec(&cursor).map_err(|_| ProfileError::InvalidCursor)?;
+    Ok(URL_SAFE_NO_PAD.encode(bytes))
+}
+
+const ITEM_COLUMNS: &str = "local_id,server_id,type,flag,update_time,update_seq,version,content,\
+    source_id,fromusr,realchatname,sync_status,upload_status";
+
+fn item_row(row: &Row<'_>) -> rusqlite::Result<FavoriteItem> {
+    let number = |index| Ok::<_, rusqlite::Error>(row.get::<_, Option<i64>>(index)?.unwrap_or(0));
+    let text =
+        |index| Ok::<_, rusqlite::Error>(row.get::<_, Option<String>>(index)?.unwrap_or_default());
+    // Server IDs and times are 32-bit values; a sign-extended ID keeps its
+    // low 32 bits.
+    Ok(FavoriteItem {
+        local_id: row.get(0)?,
+        id: number(1)? as u32,
+        item_type: number(2)? as i32,
+        flag: number(3)? as u32,
+        update_time: number(4)? as u32,
+        update_seq: number(5)? as u32,
+        version: number(6)?,
+        content: text(7)?,
+        source_id: text(8)?,
+        from_user: text(9)?,
+        real_chat_name: text(10)?,
+        sync_status: row
+            .get::<_, Option<i64>>(11)?
+            .and_then(FavoriteSyncStatus::from_stored),
+        upload_status: row
+            .get::<_, Option<i64>>(12)?
+            .and_then(FavoriteUploadStatus::from_stored),
+        tag_ids: Vec::new(),
+    })
+}
+
+fn with_tags(db: &Connection, mut item: FavoriteItem) -> Result<FavoriteItem> {
+    let mut query = db.prepare_cached(
+        "SELECT tag_server_id FROM fav_bind_tag_db_item WHERE fav_local_id=?1 ORDER BY rowid",
+    )?;
+    item.tag_ids = query
+        .query_map([item.local_id], |row| row.get::<_, Option<i64>>(0))?
+        .map(|tag| tag.map(|tag| tag.unwrap_or(0) as u32))
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(item)
+}
+
+impl ProfileReader {
+    /// The Favorites database, None when the profile has none yet.
+    fn favorite_database(&self) -> Result<Option<ReadConnection<'_>>> {
+        let mut found = self
+            .inventory()
+            .iter()
+            .filter(|db| db.relative_path.rsplit('/').next() == Some("favorite.db"));
+        let Some(database) = found.next() else {
+            return Ok(None);
+        };
+        if found.next().is_some() {
+            return Err(ProfileError::UnsupportedSchema("favorite.db".into()));
+        }
+        match database.state {
+            DatabaseState::KeyUnavailable => {
+                return Err(ProfileError::KeyUnavailable(database.relative_path.clone()))
+            }
+            DatabaseState::KeyMismatch => {
+                return Err(ProfileError::KeyMismatch(database.relative_path.clone()))
+            }
+            DatabaseState::Readable | DatabaseState::UnsupportedSchema => {}
+        }
+        let db = self.snapshot.open(&database.relative_path)?;
+        crate::schema::check_layout_tables(&db, FAVORITE_DATABASE, TABLES)?;
+        Ok(Some(db))
+    }
+
+    /// The stored server sync cursor, None before the first stored page or
+    /// when the profile has no Favorites database.
+    pub fn favorite_sync_key(&self, key: FavoriteSyncKey) -> Result<Option<Vec<u8>>> {
+        let Some(db) = self.favorite_database()? else {
+            return Ok(None);
+        };
+        let value = db
+            .query_row(
+                "SELECT CAST(ValueStdStr AS BLOB) FROM config WHERE Key=?1",
+                [key.config_key()],
+                |row| row.get::<_, Option<Vec<u8>>>(0),
+            )
+            .optional()?;
+        Ok(value.flatten().filter(|value| !value.is_empty()))
+    }
+
+    /// Stored favorites, newest `update_time` first and then by row, with
+    /// optional type and tag filters. Rows not on the server yet (server ID 0)
+    /// are left out. A cursor continues after the last item it returned, so it
+    /// stays valid while sync writes; an item changed meanwhile can move to a
+    /// page already read.
+    pub fn favorite_items(&self, query: &FavoriteQuery) -> Result<FavoritePage> {
+        let limit = query.limit.unwrap_or(DEFAULT_LIMIT);
+        if !(1..=MAX_LIMIT).contains(&limit) {
+            return Err(ProfileError::InvalidQuery);
+        }
+        let hash = query_hash(query);
+        let after = query
+            .cursor
+            .as_deref()
+            .map(|cursor| decode_cursor(cursor, &hash))
+            .transpose()?;
+        let Some(db) = self.favorite_database()? else {
+            return Ok(FavoritePage {
+                items: Vec::new(),
+                next_cursor: None,
+            });
+        };
+        let (time, local) = after.unwrap_or((i64::MAX, i64::MAX));
+        let sql = format!(
+            "SELECT {ITEM_COLUMNS} FROM fav_db_item i WHERE COALESCE(server_id,0)!=0 \
+             AND (?1 OR COALESCE(sync_status,0)!=1) AND (?2 IS NULL OR type=?2) \
+             AND (?3 IS NULL OR EXISTS(SELECT 1 FROM fav_bind_tag_db_item b \
+             WHERE b.fav_local_id=i.local_id AND b.tag_server_id=?3)) \
+             AND (COALESCE(update_time,0)<?4 OR (COALESCE(update_time,0)=?4 AND local_id<?5)) \
+             ORDER BY COALESCE(update_time,0) DESC, local_id DESC LIMIT ?6"
+        );
+        let mut statement = db.prepare(&sql)?;
+        let mut items = statement
+            .query_map(
+                params![
+                    query.include_without_details,
+                    query.item_type,
+                    query.tag.map(i64::from),
+                    time,
+                    local,
+                    (limit + 1) as i64
+                ],
+                item_row,
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let more = items.len() > limit;
+        items.truncate(limit);
+        let next_cursor = match items.last() {
+            Some(last) if more => Some(encode_cursor(
+                hash,
+                i64::from(last.update_time),
+                last.local_id,
+            )?),
+            _ => None,
+        };
+        let items = items
+            .into_iter()
+            .map(|item| with_tags(&db, item))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(FavoritePage { items, next_cursor })
+    }
+
+    /// One stored favorite by server ID, including one whose details have not
+    /// been fetched yet.
+    pub fn favorite_item(&self, id: u32) -> Result<Option<FavoriteItem>> {
+        if id == 0 {
+            return Err(ProfileError::InvalidQuery);
+        }
+        let Some(db) = self.favorite_database()? else {
+            return Ok(None);
+        };
+        let item = db
+            .query_row(
+                &format!(
+                    "SELECT {ITEM_COLUMNS} FROM fav_db_item WHERE server_id=?1 OR server_id=?2 \
+                     ORDER BY local_id LIMIT 1"
+                ),
+                params![super::stored_item_id(id), i64::from(id)],
+                item_row,
+            )
+            .optional()?;
+        item.map(|item| with_tags(&db, item)).transpose()
+    }
+
+    /// Stored tags in server sequence order, each with its number of items.
+    pub fn favorite_tags(&self) -> Result<Vec<FavoriteTag>> {
+        let Some(db) = self.favorite_database()? else {
+            return Ok(Vec::new());
+        };
+        let mut statement = db.prepare(
+            "SELECT t.local_id,t.server_id,t.name,t.seq,(SELECT count(*) FROM fav_bind_tag_db_item b \
+             WHERE b.tag_local_id=t.local_id) FROM fav_tag_db_item t \
+             ORDER BY COALESCE(t.seq,0), t.local_id LIMIT ?1",
+        )?;
+        let tags = statement
+            .query_map([(MAX_TAGS + 1) as i64], |row| {
+                Ok(FavoriteTag {
+                    local_id: row.get(0)?,
+                    id: row.get::<_, Option<i64>>(1)?.unwrap_or(0) as u32,
+                    name: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                    seq: row.get::<_, Option<i64>>(3)?.unwrap_or(0) as u32,
+                    item_count: row.get::<_, i64>(4)? as u64,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        if tags.len() > MAX_TAGS {
+            return Err(ProfileError::ResourceLimit);
+        }
+        Ok(tags)
+    }
+
+    /// Server IDs of up to `limit` items whose details need fetching (sync
+    /// status 1 or 2), oldest row first. Fetch them in batches of the size the
+    /// server accepts and store the results with [`apply_favorite_details`].
+    ///
+    /// [`apply_favorite_details`]: crate::apply_favorite_details
+    pub fn favorite_pending_ids(&self, limit: usize) -> Result<Vec<u32>> {
+        if !(1..=MAX_PENDING).contains(&limit) {
+            return Err(ProfileError::InvalidQuery);
+        }
+        let Some(db) = self.favorite_database()? else {
+            return Ok(Vec::new());
+        };
+        let mut statement = db.prepare(
+            "SELECT server_id FROM fav_db_item WHERE sync_status IN (1,2) \
+             AND COALESCE(server_id,0)!=0 ORDER BY local_id LIMIT ?1",
+        )?;
+        let ids = statement
+            .query_map([limit as i64], |row| row.get::<_, i64>(0))?
+            .map(|id| id.map(|id| id as u32))
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(ids)
+    }
+}
