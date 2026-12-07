@@ -43,9 +43,11 @@ channel agent-wechat.calls.voice.realtime.fastContext.maxResults | integer, min 
 channel agent-wechat.calls.voice.realtime.fastContext.sources | array, min items 1, unique items, default ["memory","sessions"] | Indexed sources to search. The active memory plugin decides which session transcripts this call's session may see.
 channel agent-wechat.calls.voice.realtime.fastContext.timeoutMs | integer, min 100, max 10000, default 800 | How long the search may take before it counts as finding nothing.
 channel agent-wechat.calls.voice.realtime.instructions | string, max length 4000 | Additional conversation guidance; does not grant tool or account-owner authority.
-channel agent-wechat.calls.voice.realtime.model | string, min length 1, max length 200 | Speech model, such as gpt-realtime-2.1 or the continuous gpt-live-1-codex; omitted uses the selected provider's default.
-channel agent-wechat.calls.voice.realtime.provider | string, min length 1, max length 200 | Use openai. Other providers fail preflight without fallback.
+channel agent-wechat.calls.voice.realtime.model | string, min length 1, max length 200 | Speech model, such as gpt-realtime-2.1, the continuous gpt-live-1-codex or Google's gemini-4-live; omitted uses the selected provider's default.
+channel agent-wechat.calls.voice.realtime.provider | string, min length 1, max length 200 | Use openai or google. Other providers fail preflight without fallback.
 channel agent-wechat.calls.voice.realtime.providers | object | MISSING DESCRIPTION
+channel agent-wechat.calls.voice.realtime.providers.google | object | Settings for the google provider (Gemini Live).
+channel agent-wechat.calls.voice.realtime.providers.google.apiKey | - | Optional OpenClaw SecretRef or Gemini API-key string. Omitted uses models.providers.google.apiKey or GEMINI_API_KEY or GOOGLE_API_KEY in the Gateway environment.
 channel agent-wechat.calls.voice.realtime.providers.openai | object | MISSING DESCRIPTION
 channel agent-wechat.calls.voice.realtime.providers.openai.apiKey | - | Optional OpenClaw SecretRef or API-key string. Omitted uses the selected agent's OpenAI auth profile or Gateway environment.
 channel agent-wechat.calls.voice.realtime.recentContext | object | MISSING DESCRIPTION
@@ -129,9 +131,11 @@ plugin.calls.voice.realtime.fastContext.maxResults | integer, min 1, max 10, def
 plugin.calls.voice.realtime.fastContext.sources | array, min items 1, unique items, default ["memory","sessions"] | Indexed sources to search. The active memory plugin decides which session transcripts this call's session may see.
 plugin.calls.voice.realtime.fastContext.timeoutMs | integer, min 100, max 10000, default 800 | How long the search may take before it counts as finding nothing.
 plugin.calls.voice.realtime.instructions | string, max length 4000 | Additional conversation guidance; does not grant tool or account-owner authority.
-plugin.calls.voice.realtime.model | string, min length 1, max length 200 | Speech model, such as gpt-realtime-2.1 or the continuous gpt-live-1-codex; omitted uses the selected provider's default.
-plugin.calls.voice.realtime.provider | string, min length 1, max length 200 | Use openai. Other providers fail preflight without fallback.
+plugin.calls.voice.realtime.model | string, min length 1, max length 200 | Speech model, such as gpt-realtime-2.1, the continuous gpt-live-1-codex or Google's gemini-4-live; omitted uses the selected provider's default.
+plugin.calls.voice.realtime.provider | string, min length 1, max length 200 | Use openai or google. Other providers fail preflight without fallback.
 plugin.calls.voice.realtime.providers | object | MISSING DESCRIPTION
+plugin.calls.voice.realtime.providers.google | object | Settings for the google provider (Gemini Live).
+plugin.calls.voice.realtime.providers.google.apiKey | secret | Optional OpenClaw SecretRef or Gemini API-key string. Omitted uses models.providers.google.apiKey or GEMINI_API_KEY or GOOGLE_API_KEY in the Gateway environment.
 plugin.calls.voice.realtime.providers.openai | object | MISSING DESCRIPTION
 plugin.calls.voice.realtime.providers.openai.apiKey | secret | Optional OpenClaw SecretRef or API-key string. Omitted uses the selected agent's OpenAI auth profile or Gateway environment.
 plugin.calls.voice.realtime.recentContext | object | MISSING DESCRIPTION
