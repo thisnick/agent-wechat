@@ -37,7 +37,7 @@ pub(crate) const ROUTES: &[Route] = &[
         idempotency: Idempotency::No,
         request: Body::None,
         query: Body::None,
-        response: Body::Untyped,
+        response: Body::Type("NativeOperation"),
         status: 202,
         sdk: &[("response", "NativeOperation")],
         summary: "Fetch the account's contact labels from WeChat and save them in the profile. Poll the returned operation.",
@@ -59,5 +59,11 @@ async fn refresh(
     Path(a): Path<String>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     c.require(Some(&a), "read")?;
-    actions::started(app.core.contact_account(&a).refresh_labels()?)
+    let operation = app.core.contact_account(&a).refresh_labels()?;
+    Ok((
+        StatusCode::ACCEPTED,
+        checked::<contracts::NativeOperation>(
+            serde_json::to_value(operation).map_err(anyhow::Error::from)?,
+        )?,
+    ))
 }

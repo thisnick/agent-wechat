@@ -8586,8 +8586,9 @@
           "202": {
             "content": {
               "application/json": {
-                "schema": {},
-                "x-agent-wechat-untyped": true
+                "schema": {
+                  "$ref": "#/components/schemas/NativeOperation"
+                }
               }
             },
             "description": "Accepted. The work continues in the background."
