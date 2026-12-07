@@ -205,30 +205,11 @@ pub fn contact_remark_request(record: &ContactRecord, remark: &str) -> Result<Co
             && !controlled_contact_fields(&record.raw)?.contains(&8),
         "contact_flags_unresolved"
     );
-    let mut payload = Vec::new();
-    let mut at = 0;
-    while at < record.raw.len() {
-        let start = at;
-        let tag = p::read_varint(&record.raw, &mut at)?;
-        match tag & 7 {
-            0 => {
-                p::read_varint(&record.raw, &mut at)?;
-            }
-            1 => at += 8,
-            2 => {
-                let length = usize::try_from(p::read_varint(&record.raw, &mut at)?)?;
-                at += length;
-            }
-            5 => at += 4,
-            _ => bail!("invalid_contact_snapshot"),
-        }
-        ensure!(at <= record.raw.len(), "invalid_contact_snapshot");
-        match tag >> 3 {
-            10 => payload.extend(p::bytes(10, &p::bytes(1, remark.as_bytes()))),
-            11 | 12 => payload.extend(p::bytes((tag >> 3) as u32, &p::bytes(1, b""))),
-            _ => payload.extend_from_slice(&record.raw[start..at]),
-        }
-    }
+    let payload = p::rewrite_fields(&record.raw, |number| match number {
+        10 => Some(p::bytes(10, &p::bytes(1, remark.as_bytes()))),
+        11 | 12 => Some(p::bytes(number, &p::bytes(1, b""))),
+        _ => None,
+    })?;
     let item = p::message(&[p::uint(1, 2), p::bytes(2, &p::buffer(&payload))])?;
     Ok(ContactRpc {
         cgi: 681,

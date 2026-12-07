@@ -381,9 +381,7 @@ pub fn apply_contact_pin_patch(
         return Ok(None);
     };
     let ordinary = if username.ends_with("@chatroom") {
-        crate::reader::num(&fields, "local_type") == Some(2)
-            && crate::reader::num(&fields, "is_in_chat_room") == Some(1)
-            && flag & 2 != 0
+        crate::reader::thread_previews::joined_group(&fields, Some(flag))
     } else {
         !username.contains('@')
             && username != "filehelper"
@@ -1171,7 +1169,7 @@ pub fn apply_native_group_edit(
             if tx.execute("UPDATE contact SET chat_room_notify=?2,flag=CASE WHEN ?3 THEN flag & ~268435456 ELSE flag END WHERE username=?1 AND flag IS NOT NULL", rusqlite::params![room,i64::from(!muted),clear_minimized])? != 1 { return Err(ProfileError::InvalidMetadata); }
         }
         NativeGroupEdit::Unfold { .. } => {
-            let flag: Option<i64> = tx.query_row("SELECT flag FROM contact WHERE username=?1 AND local_type=2 AND (delete_flag IS NULL OR delete_flag=0) AND is_in_chat_room=1", [room], |r| r.get(0)).optional()?.flatten();
+            let flag: Option<i64> = tx.query_row("SELECT flag FROM contact WHERE username=?1 AND local_type IN (1,2,3) AND (delete_flag IS NULL OR delete_flag=0) AND is_in_chat_room=1", [room], |r| r.get(0)).optional()?.flatten();
             let flag = flag.and_then(|flag| u32::try_from(flag).ok()).filter(|flag| flag & 2 != 0).ok_or(ProfileError::InvalidMetadata)?;
             if tx.execute("UPDATE contact SET flag=?2 WHERE username=?1", rusqlite::params![room,flag & !0x10000000])? != 1 { return Err(ProfileError::InvalidMetadata); }
         }

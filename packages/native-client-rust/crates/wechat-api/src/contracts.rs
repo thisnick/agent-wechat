@@ -384,6 +384,11 @@ pub struct NativeGroup {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub minimized: Option<bool>,
+    /// True when the group is saved to Contacts, so WeChat lists it under Contacts → Groups, and
+    /// false when it is not. Null when the saved data does not say.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub saved_to_contacts: Option<bool>,
     /// True when this account is still a member of the group and false when it is not. Null when
     /// the saved data does not say.
     #[serde(default)]
@@ -451,12 +456,26 @@ pub struct NativeGroupCreateRequest {
     #[ts(optional)]
     pub name: Option<String>,
 }
-/// Request to rename a group.
+/// Change one setting of a group: its shared name, your private remark for
+/// it, or whether it is saved to Contacts. Send exactly one field.
 #[derive(Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct NativeGroupNameRequest {
-    /// The new group name. It must not be blank and can be up to 512 bytes.
-    pub name: String,
+pub struct NativeGroupUpdate {
+    /// New shared group name that every member sees. It must not be blank and can be up to 512 bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub name: Option<String>,
+    /// Your private name for the group, which only this account sees, up to
+    /// 256 bytes with no outer whitespace. A remark can be set or changed but
+    /// not cleared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub remark: Option<String>,
+    /// True to show the group under Contacts → Groups in WeChat, false to
+    /// hide it there. Membership is unchanged either way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub saved_to_contacts: Option<bool>,
 }
 /// Members to add to or remove from a group.
 #[derive(Serialize, Deserialize, TS, schemars::JsonSchema)]
@@ -859,7 +878,7 @@ pub fn typescript() -> String {
         NativeContactRequest::decl(),
         NativeContactRequestPage::decl(),
         NativeContactRequestQuery::decl(),
-        NativeGroupNameRequest::decl(),
+        NativeGroupUpdate::decl(),
         NativeGroupMembersRequest::decl(),
         NativeGroupMyNameRequest::decl(),
         NativeThreadNotificationsRequest::decl(),
