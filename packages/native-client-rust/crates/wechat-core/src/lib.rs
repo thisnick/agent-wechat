@@ -47,6 +47,7 @@ pub use message_summary::{
 mod mention_send;
 mod moments;
 mod moments_album;
+mod moments_media;
 pub use moments::MomentQuery;
 mod moments_types;
 pub use moments_types::*;

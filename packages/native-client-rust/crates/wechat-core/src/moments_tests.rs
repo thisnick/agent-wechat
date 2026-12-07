@@ -218,3 +218,83 @@ async fn an_album_that_ended_stops_at_its_end_with_the_server_notice() {
     assert_eq!(feed.items.len(), 2);
     assert!(feed.notice.is_none());
 }
+
+fn server_post(id: u64, xml: &str) -> SnsObject {
+    SnsObject {
+        id,
+        username: "wxid_friend".into(),
+        create_time: 1_790_000_000,
+        object_desc: xml.as_bytes().to_vec(),
+        ..Default::default()
+    }
+}
+
+fn fetched(objects: Vec<SnsObject>, skipped: Vec<SkippedObject>) -> FetchedPage {
+    FetchedPage {
+        objects: Some(objects),
+        first_page_md5: None,
+        album: None,
+        skipped,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn posts_that_cannot_be_read_never_empty_a_page() {
+    let (_temporary, core) = fixture();
+    let t = |n: u64| BIG + n;
+    store_page(&core, &[t(5), t(4), t(3)]);
+    let feed = MomentTimeline::Feed;
+    let good = "<TimelineObject><username>wxid_friend</username><contentDesc>new</contentDesc></TimelineObject>";
+    let unreadable = SkippedObject {
+        index: 0,
+        id: Some(t(4)),
+        error: "Invalid Moments field 3".into(),
+    };
+    // Every post undecodable, or every post unstorable: a coded error, nothing written.
+    let error = core
+        .store_moments(
+            "one",
+            "wxid_self",
+            &feed,
+            0,
+            false,
+            fetched(vec![], vec![unreadable.clone()]),
+        )
+        .err()
+        .unwrap();
+    assert!(codes::MOMENTS_REPLY_INVALID.is(&error));
+    let error = core
+        .store_moments(
+            "one",
+            "wxid_self",
+            &feed,
+            0,
+            false,
+            fetched(vec![server_post(t(4), "<broken")], vec![]),
+        )
+        .err()
+        .unwrap();
+    assert!(codes::MOMENTS_REPLY_INVALID.is(&error));
+    let rows = |core: &Core| {
+        core.profile_reader("one")
+            .unwrap()
+            .moments(&feed, None, 10)
+            .unwrap()
+            .into_iter()
+            .map(|r| (r.tid, r.post.map(|p| p.content_desc)))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(rows(&core).len(), 3);
+    // A page with readable posts is written; the undecodable post keeps its
+    // stored row instead of being dropped as deleted on the server.
+    let page = fetched(
+        vec![server_post(t(5), good), server_post(t(3), good)],
+        vec![unreadable],
+    );
+    core.store_moments("one", "wxid_self", &feed, 0, false, page)
+        .unwrap();
+    let stored = rows(&core);
+    assert_eq!(stored.len(), 3);
+    assert_eq!(stored[0].1.as_deref(), Some("new"));
+    assert_eq!(stored[1], (t(4), Some(format!("post {}", t(4)))));
+}

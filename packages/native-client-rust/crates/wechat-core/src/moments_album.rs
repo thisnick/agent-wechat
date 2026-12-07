@@ -28,6 +28,7 @@ pub(crate) fn collect(
         let reply = next(page.continue_id)?;
         requests += 1;
         page.objects.extend(reply.objects);
+        page.skipped.extend(reply.skipped);
         page.continue_id = reply.continue_id;
         page.code = reply.code;
         page.ret_tips = reply.ret_tips;

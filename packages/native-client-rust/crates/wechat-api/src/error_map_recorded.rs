@@ -632,6 +632,8 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "moments_media_too_large",
     ),
     (codes::MOMENTS_REJECTED, 502, "moments_rejected"),
+    (codes::MOMENTS_REPLY_INVALID, 502, "moments_reply_invalid"),
+    (codes::MOMENTS_REQUEST_FAILED, 502, "moments_request_failed"),
     (codes::NO_CONTACT_CHANGE, 400, "no_contact_change"),
     (codes::NORMAL_VIDEO_FORMAT, 500, "operation_failed"),
     (codes::NORMAL_VIDEO_SIZE_LIMIT, 500, "operation_failed"),

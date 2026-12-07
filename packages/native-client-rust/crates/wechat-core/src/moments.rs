@@ -17,10 +17,8 @@ use anyhow::{bail, ensure, Context, Result};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use wechat_error::codes;
-use wechat_profile::{MomentMediaVariant, MomentPost, MomentTimeline, ProfileError, StagedMoment};
-use wechat_protocol::moments::{
-    SnsMediaKind, SnsMediaSource, SnsObject, TimelineRequest, UserPageRequest,
-};
+use wechat_profile::{MomentPost, MomentTimeline, ProfileError, StagedMoment};
+use wechat_protocol::moments::{SkippedObject, SnsObject, TimelineRequest, UserPageRequest};
 use wechat_protocol::AccountState;
 
 const DEFAULT_LIMIT: usize = 20;
@@ -28,7 +26,7 @@ const MAX_LIMIT: usize = 100;
 const MAX_REMEMBERED_ALBUMS: usize = 256;
 /// The durable intent named for Moments profile writes: each is one
 /// transaction derived from a server reply, repeated by reading again.
-const INTENT: &str = "moments-read";
+pub(crate) const INTENT: &str = "moments-read";
 /// Field 8 of the feed request. The official client sets it from its network
 /// state; this value is to be confirmed against the live service.
 const NETWORK_TYPE: u32 = 1;
@@ -68,6 +66,8 @@ struct FetchedPage {
     objects: Option<Vec<SnsObject>>,
     first_page_md5: Option<String>,
     album: Option<AlbumReply>,
+    /// Posts the reply carried that could not be decoded.
+    skipped: Vec<SkippedObject>,
 }
 
 /// How an album reply ends the album.
@@ -82,6 +82,15 @@ struct AlbumReply {
 struct Refreshed {
     found: bool,
     notice: Option<String>,
+}
+
+/// A row that keeps whatever is stored for this post.
+fn kept(tid: u64) -> StagedMoment {
+    StagedMoment {
+        tid,
+        user_name: String::new(),
+        content: None,
+    }
 }
 
 fn list_key(timeline: &MomentTimeline) -> String {
@@ -125,7 +134,7 @@ impl MomentQuery {
 }
 
 /// A post ID: a nonzero unsigned 64-bit number written in decimal.
-fn parse_id(value: &str) -> Result<u64> {
+pub(crate) fn parse_id(value: &str) -> Result<u64> {
     let id = (value.len() <= 20 && value.bytes().all(|b| b.is_ascii_digit()))
         .then(|| value.parse::<u64>().ok())
         .flatten()
@@ -133,10 +142,11 @@ fn parse_id(value: &str) -> Result<u64> {
     id.context(codes::INVALID_MOMENTS_REQUEST)
 }
 
-/// A rejection from the Moments service, raised with its own code. The
-/// service's code is logged with the request's name, without account data,
-/// so a rejection can be diagnosed.
-fn rejected(request: &'static str) -> impl Fn(anyhow::Error) -> anyhow::Error {
+/// Give a failed Moments request a declared code: a rejection from the
+/// Moments service is `moments_rejected` (its service code is logged with the
+/// request's name, without account data), an error that already has a code
+/// keeps it, and any other is `moments_request_failed`.
+fn failed(request: &'static str) -> impl Fn(anyhow::Error) -> anyhow::Error {
     move |error| match error.downcast_ref::<wechat_protocol::ServiceRejected>() {
         Some(rejection) if matches!(rejection.service, wechat_protocol::Service::Moments) => {
             eprintln!(
@@ -145,7 +155,32 @@ fn rejected(request: &'static str) -> impl Fn(anyhow::Error) -> anyhow::Error {
             );
             error.context(codes::MOMENTS_REJECTED)
         }
-        _ => error,
+        _ if wechat_error::ErrorCode::of(&error).is_some() => error,
+        _ => error.context(codes::MOMENTS_REQUEST_FAILED),
+    }
+}
+
+/// Give an error that reaches the API without a declared code (and is not a
+/// profile error, which the API maps by type) the code
+/// `moments_request_failed`.
+pub(crate) fn coded(error: anyhow::Error) -> anyhow::Error {
+    if wechat_error::ErrorCode::of(&error).is_some()
+        || error.downcast_ref::<ProfileError>().is_some()
+    {
+        error
+    } else {
+        error.context(codes::MOMENTS_REQUEST_FAILED)
+    }
+}
+
+/// Log the posts a reply carried that could not be read. Only positions and
+/// decoder messages are logged, never post content or account data.
+fn log_skipped(request: &str, skipped: &[SkippedObject]) {
+    for post in skipped {
+        eprintln!(
+            "[wechat-moments] skipped post {} of a {request} reply: {}",
+            post.index, post.error
+        );
     }
 }
 
@@ -260,7 +295,7 @@ impl Core {
                 };
                 let page = self
                     .native_request(account, state, async |r| r.moments_timeline(&request).await)
-                    .map_err(rejected("feed"))?;
+                    .map_err(failed("feed"))?;
                 let unchanged = anchor == 0
                     && page.objects.is_empty()
                     && !request.first_page_md5.is_empty()
@@ -268,10 +303,12 @@ impl Core {
                 if let Some(session) = &page.session {
                     self.remember_moments(account, |m| m.session = session.clone());
                 }
+                log_skipped("feed", &page.skipped);
                 Ok(FetchedPage {
                     first_page_md5: (anchor == 0).then(|| page.first_page_md5.clone()),
                     objects: (!unchanged).then_some(page.objects),
                     album: None,
+                    skipped: page.skipped,
                 })
             }
             MomentTimeline::Album(author) => {
@@ -290,7 +327,7 @@ impl Core {
                     .native_request(account, state, async |r| {
                         r.moments_user_page(&request).await
                     })
-                    .map_err(rejected("album"))?;
+                    .map_err(failed("album"))?;
                 let page = moments_album::collect(first, |max_id| {
                     let request = UserPageRequest {
                         max_id,
@@ -299,7 +336,7 @@ impl Core {
                     self.native_request(account, state, async |r| {
                         r.moments_user_page(&request).await
                     })
-                    .map_err(rejected("album"))
+                    .map_err(failed("album"))
                 })?;
                 let unchanged = anchor == 0
                     && page.objects.is_empty()
@@ -310,18 +347,29 @@ impl Core {
                     prunes_older: page.prunes_older(),
                     notice: page.notice().map(str::to_owned),
                 };
+                log_skipped("album", &page.skipped);
                 Ok(FetchedPage {
                     first_page_md5: (anchor == 0).then(|| page.first_page_md5.clone()),
                     objects: (!unchanged).then_some(page.objects),
                     album: Some(album),
+                    skipped: page.skipped,
                 })
             }
         }
     }
 
-    /// Prepare rows for server objects. An object whose post XML cannot be
-    /// read is left out of the page.
-    fn stage_moments(&self, account: &str, own: &str, objects: &[SnsObject]) -> Vec<StagedMoment> {
+    /// Prepare rows for server objects, and how many could be stored. A post
+    /// whose XML cannot be read, or that could not be decoded but has an ID,
+    /// keeps its stored row as if unchanged (its failure is logged), so the
+    /// page's window write does not drop it as deleted on the server.
+    fn stage_moments(
+        &self,
+        account: &str,
+        own: &str,
+        request: &str,
+        objects: &[SnsObject],
+        skipped: &[SkippedObject],
+    ) -> (Vec<StagedMoment>, usize) {
         let reader = self.profile_reader_owned(account).ok();
         let mut friends: BTreeMap<String, bool> = BTreeMap::new();
         let mut rows = Vec::with_capacity(objects.len());
@@ -336,12 +384,119 @@ impl Core {
                         .and_then(|r| r.contact(author).ok())
                         .is_some_and(|c| !c.is_group)
                 });
-            if let Ok(row) = wechat_profile::stage_moment(&moments_view::object_input(object), fan)
-            {
-                rows.push(row);
+            match wechat_profile::stage_moment(&moments_view::object_input(object), fan) {
+                Ok(row) => rows.push(row),
+                Err(error) => {
+                    eprintln!(
+                        "[wechat-moments] could not store a post of a {request} reply: {error:#}"
+                    );
+                    rows.push(kept(object.id));
+                }
             }
         }
-        rows
+        let staged = rows.iter().filter(|r| r.content.is_some()).count();
+        rows.extend(skipped.iter().filter_map(|s| s.id).map(kept));
+        (rows, staged)
+    }
+
+    /// Store what a request returned: one post's row, or a page with the
+    /// window rules (and, for an album, its extra delete and where it ends).
+    fn store_moments(
+        &self,
+        account: &str,
+        own: &str,
+        timeline: &MomentTimeline,
+        anchor: u64,
+        detail: bool,
+        fetched: FetchedPage,
+    ) -> Result<Refreshed> {
+        let Some(objects) = fetched.objects else {
+            // The first page is unchanged: nothing needs writing.
+            return Ok(Refreshed {
+                found: true,
+                notice: None,
+            });
+        };
+        let request = match (detail, timeline) {
+            (true, _) => "post",
+            (false, MomentTimeline::Feed) => "feed",
+            (false, MomentTimeline::Album(_)) => "album",
+        };
+        // Posts none of which could be read are not an empty page: writing
+        // none would remove the stored rows below the anchor.
+        if objects.is_empty() && !fetched.skipped.is_empty() {
+            bail!(codes::MOMENTS_REPLY_INVALID);
+        }
+        let (rows, staged) = self.stage_moments(account, own, request, &objects, &fetched.skipped);
+        if staged == 0 && !objects.is_empty() {
+            bail!(codes::MOMENTS_REPLY_INVALID);
+        }
+        let (location, keys) = self.profile_location_keys(account)?;
+        let options = self.write_options(account, INTENT)?;
+        let found = !objects.is_empty();
+        if detail {
+            let Some(row) = rows.first() else {
+                return Ok(Refreshed {
+                    found: false,
+                    notice: None,
+                });
+            };
+            wechat_profile::apply_moment(&location, &keys, row, &options)?;
+            return Ok(Refreshed {
+                found,
+                notice: None,
+            });
+        }
+        let album = fetched.album;
+        let oldest = rows.iter().map(|r| r.tid).min();
+        let extra = match &album {
+            Some(album) => {
+                let below = (anchor != 0).then_some(anchor);
+                let stored_below = album.prunes_older
+                    && oldest.is_none()
+                    && !self
+                        .profile_reader_owned(account)?
+                        .moments(timeline, below, 1)?
+                        .is_empty();
+                moments_album::extra_delete(album.prunes_older, oldest, anchor, stored_below)
+            }
+            None => None,
+        };
+        wechat_profile::apply_moments_page(&location, &keys, timeline, anchor, &rows, &options)?;
+        if let Some(below) = extra {
+            wechat_profile::apply_moments_page(&location, &keys, timeline, below, &[], &options)?;
+        }
+        // Only a stored page may be answered with "unchanged" later.
+        if let Some(md5) = fetched.first_page_md5 {
+            self.remember_first_page(account, timeline, md5);
+        }
+        let key = list_key(timeline);
+        let is_album = album.is_some();
+        let ends = album.as_ref().map_or(!found, |a| a.ends);
+        let notice = album.and_then(|a| a.notice);
+        let end = if ends {
+            oldest.or((anchor != 0).then_some(anchor))
+        } else {
+            None
+        };
+        self.remember_moments(account, |m| match end {
+            Some(below) => {
+                m.ends.insert(
+                    key,
+                    ListEnd {
+                        below,
+                        notice: notice.clone(),
+                    },
+                );
+            }
+            // An album reply that does not end the album clears an
+            // earlier end; nothing older appears in the feed later.
+            None if !ends && is_album => {
+                m.ends.remove(&key);
+            }
+            None => {}
+        });
+        Ok(Refreshed { found, notice })
     }
 
     /// Read one page (or one post, with `detail`) from the server and store it.
@@ -377,108 +532,19 @@ impl Core {
                     .native_request(&account, &mut state, async |r| {
                         r.moments_object_detail(id).await
                     })
-                    .map_err(rejected("post"))
+                    .map_err(failed("post"))
                     .map(|object| FetchedPage {
                         objects: Some(object.into_iter().collect()),
                         first_page_md5: None,
                         album: None,
+                        skipped: Vec::new(),
                     }),
                 None => core.fetch_moments_page(&account, &mut state, &timeline, anchor),
             })?;
             // Nothing is written for a session that signed out or changed
             // while the request was out.
             core.session_state(&account, &fence)?;
-            let Some(objects) = fetched.objects else {
-                // The first page is unchanged: nothing needs writing.
-                return Ok(Refreshed {
-                    found: true,
-                    notice: None,
-                });
-            };
-            let rows = core.stage_moments(&account, &own, &objects);
-            let (location, keys) = core.profile_location_keys(&account)?;
-            let options = core.write_options(&account, INTENT)?;
-            let found = !objects.is_empty();
-            if detail.is_some() {
-                let Some(row) = rows.first() else {
-                    return Ok(Refreshed {
-                        found: false,
-                        notice: None,
-                    });
-                };
-                wechat_profile::apply_moment(&location, &keys, row, &options)?;
-                return Ok(Refreshed {
-                    found,
-                    notice: None,
-                });
-            }
-            // Posts none of which could be read are not an empty page:
-            // writing none would remove the stored rows below the anchor.
-            if rows.is_empty() && found {
-                return Ok(Refreshed {
-                    found,
-                    notice: None,
-                });
-            }
-            let album = fetched.album;
-            let oldest = rows.iter().map(|r| r.tid).min();
-            let extra = match &album {
-                Some(album) => {
-                    let below = (anchor != 0).then_some(anchor);
-                    let stored_below = album.prunes_older
-                        && oldest.is_none()
-                        && !core
-                            .profile_reader_owned(&account)?
-                            .moments(&timeline, below, 1)?
-                            .is_empty();
-                    moments_album::extra_delete(album.prunes_older, oldest, anchor, stored_below)
-                }
-                None => None,
-            };
-            wechat_profile::apply_moments_page(
-                &location, &keys, &timeline, anchor, &rows, &options,
-            )?;
-            if let Some(below) = extra {
-                wechat_profile::apply_moments_page(
-                    &location,
-                    &keys,
-                    &timeline,
-                    below,
-                    &[],
-                    &options,
-                )?;
-            }
-            // Only a stored page may be answered with "unchanged" later.
-            if let Some(md5) = fetched.first_page_md5 {
-                core.remember_first_page(&account, &timeline, md5);
-            }
-            let key = list_key(&timeline);
-            let is_album = album.is_some();
-            let ends = album.as_ref().map_or(!found, |a| a.ends);
-            let notice = album.and_then(|a| a.notice);
-            let end = if ends {
-                oldest.or((anchor != 0).then_some(anchor))
-            } else {
-                None
-            };
-            core.remember_moments(&account, |m| match end {
-                Some(below) => {
-                    m.ends.insert(
-                        key,
-                        ListEnd {
-                            below,
-                            notice: notice.clone(),
-                        },
-                    );
-                }
-                // An album reply that does not end the album clears an
-                // earlier end; nothing older appears in the feed later.
-                None if !ends && is_album => {
-                    m.ends.remove(&key);
-                }
-                None => {}
-            });
-            Ok(Refreshed { found, notice })
+            core.store_moments(&account, &own, &timeline, anchor, detail.is_some(), fetched)
         })
         .await
         .context("account worker stopped")?
@@ -486,6 +552,18 @@ impl Core {
 
     /// One page of the feed (no author) or an album, newest first.
     pub async fn moments_page(
+        self: &Arc<Self>,
+        account: &str,
+        query: MomentQuery,
+    ) -> Result<MomentPage> {
+        // An unknown account keeps the store's own error.
+        self.store.account(account)?;
+        self.moments_page_uncoded(account, query)
+            .await
+            .map_err(coded)
+    }
+
+    async fn moments_page_uncoded(
         self: &Arc<Self>,
         account: &str,
         query: MomentQuery,
@@ -580,7 +658,7 @@ impl Core {
 
     /// The stored post, read from the server first when it is not stored or
     /// `refresh` asks for it.
-    async fn moment_post(
+    pub(crate) async fn moment_post(
         self: &Arc<Self>,
         account: &str,
         id: u64,
@@ -610,6 +688,20 @@ impl Core {
         id: &str,
         refresh: bool,
     ) -> Result<Moment> {
+        parse_id(id)?;
+        // An unknown account keeps the store's own error.
+        self.store.account(account)?;
+        self.moment_uncoded(account, id, refresh)
+            .await
+            .map_err(coded)
+    }
+
+    async fn moment_uncoded(
+        self: &Arc<Self>,
+        account: &str,
+        id: &str,
+        refresh: bool,
+    ) -> Result<Moment> {
         let id = parse_id(id)?;
         let post = self.moment_post(account, id, refresh).await?;
         let a = account.to_owned();
@@ -618,114 +710,6 @@ impl Core {
             Ok(moments_view::moment(&post, own.as_deref()))
         })
         .await
-    }
-
-    /// The content of one photo or video of a post, or its thumbnail with
-    /// `thumb`: from the profile's cache when present, otherwise downloaded,
-    /// decrypted and cached first. Never starts an upload.
-    pub async fn moment_media(
-        self: &Arc<Self>,
-        account: &str,
-        id: &str,
-        index: usize,
-        thumb: bool,
-    ) -> Result<wechat_profile::CachedBytes> {
-        let id = parse_id(id)?;
-        let post = self.moment_post(account, id, false).await?;
-        let media = post
-            .media
-            .get(index)
-            .cloned()
-            .context(codes::MOMENT_MEDIA_UNAVAILABLE)?;
-        let video = media.is_video();
-        let variant = match (thumb, video) {
-            (true, _) => MomentMediaVariant::Thumb,
-            (false, true) => MomentMediaVariant::Video,
-            (false, false) => MomentMediaVariant::Full,
-        };
-        let a = account.to_owned();
-        let cached_post = post.clone();
-        let cached = self
-            .read(account, move |core| {
-                match core
-                    .profile_reader_owned(&a)?
-                    .moment_media(&cached_post, index, variant)
-                {
-                    Ok(bytes) => Ok(Some(bytes)),
-                    Err(ProfileError::NotCached | ProfileError::ImageKeyUnavailable) => Ok(None),
-                    Err(error) => Err(error.into()),
-                }
-            })
-            .await?;
-        if let Some(cached) = cached {
-            return Ok(cached);
-        }
-        let address = if thumb {
-            media.thumbs.first()
-        } else {
-            media.url.as_ref()
-        }
-        .filter(|u| !u.url.is_empty())
-        .context(codes::MOMENT_MEDIA_UNAVAILABLE)?;
-        let source = SnsMediaSource {
-            kind: if variant == MomentMediaVariant::Video {
-                SnsMediaKind::Video
-            } else {
-                SnsMediaKind::Image
-            },
-            url: address.url.clone(),
-            key: address.key,
-            enc_idx: address.enc_idx,
-            token: address.token.clone(),
-            enc_key: media.enc_key(),
-            // The address MD5 is the plain file's for videos; for photos it
-            // is not established, so it is not checked.
-            md5: (variant == MomentMediaVariant::Video && !address.md5.is_empty())
-                .then(|| address.md5.clone()),
-        };
-        crate::upstream::require_native(self.upstream.kind())?;
-        let fence = self.session_fence(account)?;
-        let _permit = self.download_permit(account).await?;
-        let http = crate::upstream::public_media_http(&*self.upstream)?;
-        let bytes = wechat_protocol::moments::download_sns_media_async(&source, &*http).await?;
-        let media_type = if variant == MomentMediaVariant::Video {
-            "video/mp4".to_owned()
-        } else {
-            wechat_media::inspect_image(&bytes)
-                .map(|i| i.content_type)
-                .unwrap_or_else(|_| "application/octet-stream".into())
-        };
-        let guard = self.lock_account(account).await?;
-        let core = self.clone();
-        let a = account.to_owned();
-        // The bytes move into the write and come back, so a video is held once.
-        let bytes = tokio::task::spawn_blocking(move || -> Result<Vec<u8>> {
-            let _guard = guard;
-            // Nothing is cached for a session that signed out or changed
-            // during the download.
-            core.session_state(&a, &fence)?;
-            let (location, keys) = core.profile_location_keys(&a)?;
-            if keys.image_dat.is_none() && variant != MomentMediaVariant::Video {
-                // Without the image key a photo cannot be cached in the
-                // official format; it is served without caching.
-                return Ok(bytes);
-            }
-            let options = core.write_options(&a, INTENT)?;
-            wechat_profile::apply_moment_media(
-                &location, &keys, &post, index, variant, &bytes, &options,
-            )?;
-            Ok(bytes)
-        })
-        .await
-        .context("account worker stopped")??;
-        use sha2::Digest;
-        Ok(wechat_profile::CachedBytes {
-            media_type,
-            sha256: format!("{:x}", sha2::Sha256::digest(&bytes)),
-            bytes,
-            source_database: "download".into(),
-            source_table: "moments".into(),
-        })
     }
 }
 

@@ -267,6 +267,8 @@ codes! {
     MOMENTS_MEDIA_SOURCE_NOT_ALLOWED = "moments_media_source_not_allowed",
     MOMENTS_MEDIA_TOO_LARGE = "moments_media_too_large",
     MOMENTS_REJECTED = "moments_rejected",
+    MOMENTS_REPLY_INVALID = "moments_reply_invalid",
+    MOMENTS_REQUEST_FAILED = "moments_request_failed",
     NO_CONTACT_CHANGE = "no_contact_change",
     NORMAL_VIDEO_FORMAT = "normal_video_format",
     NORMAL_VIDEO_SIZE_LIMIT = "normal_video_size_limit",
