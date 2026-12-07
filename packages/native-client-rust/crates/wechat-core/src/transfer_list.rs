@@ -120,3 +120,25 @@ impl Core {
         Ok(json!({ "items": items }))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_chat_name_the_message_reader_accepts_is_listed() {
+        assert!(usable_chat("wxid_peer") && usable_chat("123@chatroom"));
+        for name in ["", "two words", "tab\there", "line\n", &"x".repeat(513)] {
+            assert!(!usable_chat(name), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn an_unknown_deadline_has_no_expiry() {
+        assert_eq!(expires_at(0), Value::Null);
+        assert_eq!(
+            expires_at(4_102_444_800),
+            json!("2100-01-01T00:00:00+00:00")
+        );
+    }
+}

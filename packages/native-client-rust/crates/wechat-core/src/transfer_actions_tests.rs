@@ -256,3 +256,34 @@ fn a_settled_transfer_leaves_the_pending_list_and_its_message_shows_the_status()
         .clone();
     assert_eq!(message["summary"]["status"], "accepted");
 }
+
+#[test]
+fn a_pending_row_without_its_request_message_is_left_out() {
+    let (_dir, _store, core) = fixture();
+    let received = transfer_as(&core, "in1", "peer", ME, 501, "");
+    // A row whose request message isn't saved, as after a partial import.
+    let (location, keys) = core.profile_location_keys("one").unwrap();
+    wechat_profile::apply_transfer_record(
+        &location,
+        &keys,
+        &wechat_profile::TransferRecord {
+            transfer_id: "orphan".into(),
+            transaction_id: "tx-orphan".into(),
+            message_server_id: 999,
+            second_message_server_id: 0,
+            session: "peer".into(),
+            status: 1,
+            receiver: ME.into(),
+            payer: "peer".into(),
+            begin_time: 900,
+            modified_time: 900,
+            invalid_time: LATER,
+        },
+        &core.write_options("one", "synthetic-orphan").unwrap(),
+    )
+    .unwrap();
+    let listed = core.pending_transfers("one", None).unwrap();
+    let items = listed["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["message"]["id"], received.as_str());
+}
