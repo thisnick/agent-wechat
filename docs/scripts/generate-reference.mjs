@@ -395,14 +395,17 @@ function rustCratesPage() {
     const manifest = read(`packages/native-client-rust/crates/${name}/Cargo.toml`);
     const field = (key) => manifest.match(new RegExp(`^${key}\\s*=\\s*"([^"]*)"`, "m"))?.[1] ?? "";
     const items = rows(`interfaces/crates/${name}.txt`).length;
-    return [`[${code(name)}](https://docs.rs/${name})`, text(field("description")), String(items)];
+    // A crate that isn't on crates.io has no docs.rs page; the Rust guide shows how to add it by Git.
+    const published = /^publish\s*=\s*\[\s*"crates-io"\s*\]/m.test(manifest);
+    const link = published ? `https://docs.rs/${name}` : `/api/rust/#run-the-backend-in-your-program`;
+    return [`[${code(name)}](${link})`, text(field("description")), String(items)];
   });
   return {
     "reference/rust-crates.mdx": page({
       title: "Rust crates reference",
-      description: "The published Rust crates and where their full API documentation lives.",
+      description: "The Rust crates other programs can use and where their full API documentation lives.",
       slug: "rust-crates",
-      body: `Each crate's full API is on docs.rs. [Use the Rust libraries](/api/rust/) shows how to use them for common tasks, and [Rust crate architecture](/how-it-works/rust-crates/) explains how they fit together.
+      body: `Each published crate's full API is on docs.rs. \`wechat-hub\` isn't published: add it by Git as [Run the backend in your program](/api/rust/#run-the-backend-in-your-program) shows. [Use the Rust libraries](/api/rust/) shows how to use them for common tasks, and [Rust crate architecture](/how-it-works/rust-crates/) explains how they fit together.
 
 ${table(["Crate", "What it does", "Public items"], lines)}`,
     }),

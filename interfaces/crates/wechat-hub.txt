@@ -1,0 +1,18 @@
+# Public API of the wechat-hub crate (default features, x86_64-unknown-linux-gnu). Generated from rustdoc JSON; do not edit.
+# Run `pnpm interfaces` after changing the crate. Format: ITEM | SIGNATURE | DOC SUMMARY
+fn wechat_hub::Hub::address | fn(&self) -> core::net::socket_addr::SocketAddr | The loopback address that serves the HTTP API, including the port it got.
+fn wechat_hub::Hub::server_id | fn(&self) -> &str | The data folder's server ID, the same `serverId` that `GET /v1/status` returns.
+fn wechat_hub::Hub::shutdown | async fn(self) -> anyhow::Result<()> | Stop the backend and wait until it has released the data folder. Requests that are in progress finish first.
+fn wechat_hub::Hub::stopped | async fn(&self) | Completes once the backend has stopped by itself, for example after a `POST /v1/daemon/shutdown` request. Call [`Hub::shutdown`] afterwards to get the result.
+fn wechat_hub::Hub::token | fn(&self) -> &str | The owner token. Send it as `Authorization: Bearer <token>`.
+fn wechat_hub::Options::listen | fn(self, address: core::net::socket_addr::SocketAddr) -> Self | Serve the HTTP API on this loopback address. The default is 127.0.0.1 on a free port; [`Hub::address`] reports the port it got.
+fn wechat_hub::Options::network_listener | fn(self, address: core::net::socket_addr::SocketAddr, certificate_pem: alloc::vec::Vec<u8>, key_pem: alloc::vec::Vec<u8>) -> Self | Also serve the HTTP API over HTTPS on `address`, for other devices, with this PEM certificate chain and private key. The port must be nonzero and differ from [`Options::listen`]. If your process hasn't installed a rustls crypto provider, [`start`] installs ring's.
+fn wechat_hub::Options::new | fn(data_dir: impl core::convert::Into<std::path::PathBuf>) -> Self | Keep the backend's data in `data_dir`, which is created if missing. Every other setting starts at its default.
+fn wechat_hub::Options::profile_format_key | fn(self, key: [u8; 16]) -> Self | Use this key when the backend creates an official-format profile for an account. Without it, those accounts wait with the reason `profile_format_key_required`.
+fn wechat_hub::Options::storage_key_file | fn(self, path: impl core::convert::Into<std::path::PathBuf>) -> Self | Read the key that encrypts the backend's protected state from this file, which must exist. By default the key is `storage-key` in the data folder, created on the first start.
+fn wechat_hub::Options::token | fn(self, token: impl core::convert::Into<alloc::string::String>) -> Self | Accept this owner token: 32 to 1024 printable ASCII characters. Without one, [`start`] makes a new token each time it runs, and [`Hub::token`] returns it.
+fn wechat_hub::start | async fn(options: wechat_hub::Options) -> anyhow::Result<wechat_hub::Hub> | Start the backend: open the data folder, start the account workers and serve the HTTP API.
+impl core::clone::Clone for wechat_hub::Options | impl | -
+mod wechat_hub | - | Start the agent-wechat backend inside your own Rust program.
+struct wechat_hub::Hub | struct { private fields } | A running backend, returned by [`start`]. Call [`Hub::shutdown`] to stop it.
+struct wechat_hub::Options | struct { private fields } | Settings for [`start`]. Each one matches a `wx serve` setting.

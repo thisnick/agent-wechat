@@ -1301,12 +1301,8 @@ async fn main() {
     }
     std::process::exit(outcome::exit());
 }
-async fn shutdown(core: Arc<Core>, parent: Option<parent_watch::ParentWatch>) {
-    async fn requested(core: &Core) {
-        while !core.stopping.load(std::sync::atomic::Ordering::SeqCst) {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-    }
+/// Waits for a signal to stop the daemon, or for the process that started it to exit.
+async fn stop_requested(parent: Option<parent_watch::ParentWatch>) {
     // A parent that exits during startup is noticed once the daemon is ready,
     // because the watch keeps reporting the exit.
     async fn orphaned(parent: Option<parent_watch::ParentWatch>) {
@@ -1321,11 +1317,10 @@ async fn shutdown(core: Arc<Core>, parent: Option<parent_watch::ParentWatch>) {
     {
         let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
             .expect("signal registration");
-        tokio::select! { _=tokio::signal::ctrl_c()=>{}, _=term.recv()=>{}, _=requested(&core)=>{}, _=orphaned(parent)=>{} }
+        tokio::select! { _=tokio::signal::ctrl_c()=>{}, _=term.recv()=>{}, _=orphaned(parent)=>{} }
     }
     #[cfg(windows)]
-    tokio::select! { _=tokio::signal::ctrl_c()=>{}, _=requested(&core)=>{}, _=orphaned(parent)=>{} }
-    core.shutdown_gracefully().await;
+    tokio::select! { _=tokio::signal::ctrl_c()=>{}, _=orphaned(parent)=>{} }
 }
 
 struct AutoStart {
@@ -1870,67 +1865,39 @@ async fn serve(
     } else {
         None
     };
-    let store = Arc::new(wechat_store::Store::open(&config.data_dir)?);
     let token = match supplied {
         Some(token) => token,
         None => wechat_api::provision_token(&config.token_file, !config.token_explicit)?,
     };
-    let core = Core::new(store.clone(), config.storage_key_file.as_deref())?;
-    if let Some(path) = &config.profile_format_key_file {
-        core.configure_profile_format_key(&private_input(path, 16)?)?;
+    let mut options = wechat_hub::Options::new(&config.data_dir)
+        .listen(config.listen)
+        .token(token);
+    if let Some(path) = &config.storage_key_file {
+        options = options.storage_key_file(path);
     }
-    let listener = tokio::net::TcpListener::bind(config.listen).await?;
-    let network = if let Some(address) = config.network_listen {
+    if let Some(path) = &config.profile_format_key_file {
+        let key: [u8; 16] = private_input(path, 16)?
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("invalid profile format key"))?;
+        options = options.profile_format_key(key);
+    }
+    if let Some(address) = config.network_listen {
         let certificate = private_input(config.tls_cert_file.as_deref().unwrap(), 64 * 1024)?;
         let key = private_input(config.tls_key_file.as_deref().unwrap(), 64 * 1024)?;
-        let tls = axum_server::tls_rustls::RustlsConfig::from_pem(certificate, key).await?;
-        let socket = std::net::TcpListener::bind(address)?;
-        socket.set_nonblocking(true)?;
-        Some((socket, tls))
-    } else {
-        None
-    };
-    core.start_workers()?;
-    let listen = listener.local_addr()?;
+        options = options.network_listener(address, certificate, key);
+    }
+    let hub = wechat_hub::start(options).await?;
+    let listen = hub.address();
     if json {
         eprintln!(
             "{}",
-            json!({"state":"ready","listen":listen.to_string(),"serverId":store.server_id,"nativeLogin":true})
+            json!({"state":"ready","listen":listen.to_string(),"serverId":hub.server_id(),"nativeLogin":true})
         );
     } else {
-        eprintln!("Daemon ready on {listen} (server ID {}).", store.server_id);
+        eprintln!("Daemon ready on {listen} (server ID {}).", hub.server_id());
     }
-    let router = wechat_api::router(core.clone(), &token);
-    let local = axum::serve(listener, router.clone())
-        .with_graceful_shutdown(shutdown(core.clone(), parent));
-    let serve_result: Result<()> = async {
-        if let Some((socket, tls)) = network {
-            let handle = axum_server::Handle::new();
-            let stop_handle = handle.clone();
-            let stopping = core.clone();
-            let watcher = tokio::spawn(async move {
-                while !stopping.stopping.load(std::sync::atomic::Ordering::Acquire) {
-                    tokio::time::sleep(Duration::from_millis(100)).await;
-                }
-                stop_handle.graceful_shutdown(Some(Duration::from_secs(30)));
-            });
-            let tls_server = axum_server::tls_rustls::from_tcp_rustls(socket, tls)?
-                .handle(handle)
-                .serve(router.into_make_service());
-            let result = tokio::try_join!(async { local.await }, tls_server);
-            watcher.abort();
-            result?;
-        } else {
-            local.await?;
-        }
-        Ok(())
-    }
-    .await;
-    core.shutdown();
-    let close_result = store.close();
-    serve_result?;
-    close_result?;
-    Ok(())
+    tokio::select! { _=stop_requested(parent)=>{}, _=hub.stopped()=>{} }
+    hub.shutdown().await
 }
 async fn wait_operation(r: &Remote, op: Value, wait: u64) -> Result<Value> {
     wait_operation_checked(r, op, wait, |_| Ok(())).await

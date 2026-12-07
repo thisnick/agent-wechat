@@ -17,6 +17,8 @@ const DIFF_LIMIT = 120;
 /** Which interface a listing file describes, and the package whose changeset covers it. */
 export function surface(file) {
   if (file === "interfaces/cli/wx.txt") return { kind: "cli", title: "wx CLI", packages: ["@agent-wechat/cli"] };
+  // wechat-hub isn't on crates.io; programs add it by Git at the native release tag.
+  if (file === "interfaces/crates/wechat-hub.txt") return { kind: "crate", title: "Rust crate wechat-hub", packages: ["@agent-wechat/cli"] };
   if (file.startsWith("interfaces/crates/"))
     return { kind: "crate", title: `Rust crate ${file.slice("interfaces/crates/".length, -4)}`, packages: ["@agent-wechat/rust-crates"] };
   if (file === "interfaces/openclaw/tools.txt") return { kind: "schema", title: "OpenClaw tools", packages: ["@agent-wechat/agent-wechat"] };

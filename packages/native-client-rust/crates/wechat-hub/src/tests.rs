@@ -1,0 +1,253 @@
+use super::*;
+use reqwest::StatusCode;
+use serde_json::{json, Value};
+
+const TOKEN: &str = "0123456789abcdef0123456789abcdef";
+
+fn url(hub: &Hub, path: &str) -> String {
+    format!("http://{}{path}", hub.address())
+}
+
+async fn get(hub: &Hub, path: &str, token: Option<&str>) -> reqwest::Response {
+    let request = reqwest::Client::new().get(url(hub, path));
+    let request = match token {
+        Some(token) => request.bearer_auth(token),
+        None => request,
+    };
+    request.send().await.unwrap()
+}
+
+/// A throwaway self-signed certificate for 127.0.0.1 and its PKCS#8 key, as PEM.
+fn self_signed() -> (Vec<u8>, Vec<u8>) {
+    use openssl::{
+        asn1::Asn1Time, bn::BigNum, ec::EcGroup, ec::EcKey, hash::MessageDigest, nid::Nid,
+        pkey::PKey, x509::extension::SubjectAlternativeName, x509::X509NameBuilder, x509::X509,
+    };
+    let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap();
+    let key = PKey::from_ec_key(EcKey::generate(&group).unwrap()).unwrap();
+    let mut name = X509NameBuilder::new().unwrap();
+    name.append_entry_by_text("CN", "localhost").unwrap();
+    let name = name.build();
+    let mut builder = X509::builder().unwrap();
+    builder.set_version(2).unwrap();
+    let serial = BigNum::from_u32(1).unwrap().to_asn1_integer().unwrap();
+    builder.set_serial_number(&serial).unwrap();
+    builder.set_subject_name(&name).unwrap();
+    builder.set_issuer_name(&name).unwrap();
+    builder.set_pubkey(&key).unwrap();
+    builder
+        .set_not_before(&Asn1Time::days_from_now(0).unwrap())
+        .unwrap();
+    builder
+        .set_not_after(&Asn1Time::days_from_now(1).unwrap())
+        .unwrap();
+    let names = SubjectAlternativeName::new()
+        .ip("127.0.0.1")
+        .build(&builder.x509v3_context(None, None))
+        .unwrap();
+    builder.append_extension(names).unwrap();
+    builder.sign(&key, MessageDigest::sha256()).unwrap();
+    let certificate = builder.build().to_pem().unwrap();
+    (certificate, key.private_key_to_pem_pkcs8().unwrap())
+}
+
+async fn status(hub: &Hub) -> Value {
+    get(hub, "/v1/status", Some(hub.token()))
+        .await
+        .json()
+        .await
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn serves_the_api_on_loopback_with_a_generated_token() {
+    let data = tempfile::tempdir().unwrap();
+    let hub = start(Options::new(data.path().join("hub"))).await.unwrap();
+    assert!(hub.address().ip().is_loopback());
+    assert_ne!(hub.address().port(), 0);
+    assert!(hub.token().len() >= 32);
+
+    assert_eq!(get(&hub, "/health", None).await.status(), StatusCode::OK);
+    let missing = get(&hub, "/v1/accounts", None).await;
+    assert_eq!(missing.status(), StatusCode::UNAUTHORIZED);
+    let accounts = get(&hub, "/v1/accounts", Some(hub.token())).await;
+    assert_eq!(accounts.status(), StatusCode::OK);
+    assert_eq!(accounts.json::<Value>().await.unwrap(), json!({"items":[]}));
+    assert_eq!(status(&hub).await["serverId"], hub.server_id());
+
+    hub.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn uses_the_supplied_token_and_no_other() {
+    let data = tempfile::tempdir().unwrap();
+    let hub = start(Options::new(data.path().join("hub")).token(TOKEN))
+        .await
+        .unwrap();
+    assert_eq!(hub.token(), TOKEN);
+    let accepted = get(&hub, "/v1/accounts", Some(TOKEN)).await;
+    assert_eq!(accepted.status(), StatusCode::OK);
+    let other = "f".repeat(64);
+    let rejected = get(&hub, "/v1/accounts", Some(&other)).await;
+    assert_eq!(rejected.status(), StatusCode::UNAUTHORIZED);
+    hub.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn serves_https_on_the_network_listener() {
+    let data = tempfile::tempdir().unwrap();
+    let port = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let (certificate, key) = self_signed();
+    let options = Options::new(data.path().join("hub")).network_listener(
+        (Ipv4Addr::LOCALHOST, port).into(),
+        certificate,
+        key,
+    );
+    let hub = start(options).await.unwrap();
+    let client = reqwest::Client::builder()
+        .danger_accept_invalid_certs(true)
+        .build()
+        .unwrap();
+    let base = format!("https://127.0.0.1:{port}");
+    let health = client.get(format!("{base}/health")).send().await.unwrap();
+    assert_eq!(health.status(), StatusCode::OK);
+    let accounts = client
+        .get(format!("{base}/v1/accounts"))
+        .bearer_auth(hub.token())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(accounts.status(), StatusCode::OK);
+    hub.shutdown().await.unwrap();
+}
+
+/// The core's account workers keep running until the backend's runtime ends, so a
+/// folder with an account is the case where releasing it can go wrong.
+#[tokio::test(flavor = "multi_thread")]
+async fn shutdown_releases_the_data_folder_even_with_account_workers() {
+    let data = tempfile::tempdir().unwrap();
+    let folder = data.path().join("hub");
+    let first = start(Options::new(&folder)).await.unwrap();
+    let server_id = first.server_id().to_string();
+    let created = reqwest::Client::new()
+        .post(url(&first, "/v1/accounts"))
+        .bearer_auth(first.token())
+        .json(&json!({"id":"first-account"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(created.status(), StatusCode::CREATED);
+    assert!(
+        start(Options::new(&folder)).await.is_err(),
+        "a second backend must not open a data folder that is in use"
+    );
+    first.shutdown().await.unwrap();
+
+    // This start begins workers for the stored account.
+    let second = start(Options::new(&folder)).await.unwrap();
+    assert_eq!(second.server_id(), server_id);
+    let accounts: Value = get(&second, "/v1/accounts", Some(second.token()))
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(accounts["items"][0]["id"], "first-account");
+    second.shutdown().await.unwrap();
+
+    start(Options::new(&folder))
+        .await
+        .unwrap()
+        .shutdown()
+        .await
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stopped_completes_after_a_shutdown_request_through_the_api() {
+    let data = tempfile::tempdir().unwrap();
+    let hub = start(Options::new(data.path().join("hub"))).await.unwrap();
+    let status = status(&hub).await;
+    let body = json!({
+        "pid": status["pid"],
+        "serverId": status["serverId"],
+        "ownershipGeneration": status["ownershipGeneration"],
+    });
+    let response = reqwest::Client::new()
+        .post(url(&hub, "/v1/daemon/shutdown"))
+        .bearer_auth(hub.token())
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    // A guard against a hang, not a timing check.
+    tokio::time::timeout(Duration::from_secs(60), hub.stopped())
+        .await
+        .expect("the backend stops after the API asks it to");
+    hub.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dropping_the_hub_stops_the_backend_and_releases_the_folder() {
+    let data = tempfile::tempdir().unwrap();
+    let folder = data.path().join("hub");
+    let hub = start(Options::new(&folder)).await.unwrap();
+    let mut stopped = hub.stopped.clone();
+    drop(hub);
+    tokio::time::timeout(Duration::from_secs(60), stopped.wait_for(|done| *done))
+        .await
+        .expect("the backend stops once its Hub is dropped")
+        .unwrap();
+    start(Options::new(&folder))
+        .await
+        .unwrap()
+        .shutdown()
+        .await
+        .unwrap();
+}
+
+/// The core blocks in place on its runtime, which a current-thread runtime forbids, so
+/// the backend must not run on the caller's runtime.
+#[tokio::test(flavor = "current_thread")]
+async fn starts_and_stops_from_a_current_thread_runtime() {
+    let data = tempfile::tempdir().unwrap();
+    let hub = start(Options::new(data.path().join("hub"))).await.unwrap();
+    assert_eq!(status(&hub).await["state"], "ready");
+    hub.shutdown().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rejects_bad_settings_before_opening_the_data_folder() {
+    let data = tempfile::tempdir().unwrap();
+    let folder = data.path().join("hub");
+    let certificate = b"unused".to_vec();
+    let bad = [
+        Options::new(&folder).listen((Ipv4Addr::UNSPECIFIED, 0).into()),
+        Options::new(&folder).token("too-short"),
+        Options::new(&folder).token(format!("{TOKEN} with spaces")),
+        Options::new(&folder).network_listener(
+            (Ipv4Addr::UNSPECIFIED, 0).into(),
+            certificate.clone(),
+            certificate.clone(),
+        ),
+        Options::new(&folder)
+            .listen((Ipv4Addr::LOCALHOST, 7443).into())
+            .network_listener(
+                (Ipv4Addr::UNSPECIFIED, 7443).into(),
+                certificate.clone(),
+                certificate,
+            ),
+    ];
+    for (index, options) in bad.into_iter().enumerate() {
+        assert!(
+            start(options).await.is_err(),
+            "setting {index} was accepted"
+        );
+        assert!(!folder.exists(), "setting {index} opened the data folder");
+    }
+}

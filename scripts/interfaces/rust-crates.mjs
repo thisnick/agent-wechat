@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-// Writes interfaces/crates/<crate>.txt: the public API of each published Rust library,
-// read from rustdoc JSON built with the pinned toolchain (RUSTC_BOOTSTRAP enables the
-// JSON output on stable). Usage: node scripts/interfaces/rust-crates.mjs [--check]
+// Writes interfaces/crates/<crate>.txt: the public API of each published Rust library and of
+// each crate other programs add by Git, read from rustdoc JSON built with the pinned toolchain
+// (RUSTC_BOOTSTRAP enables the JSON output on stable).
+// Usage: node scripts/interfaces/rust-crates.mjs [--check]
 import { execFileSync } from "node:child_process";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -12,6 +13,8 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const manifest = join(root, "packages/native-client-rust/Cargo.toml");
 const outputDir = join(root, "interfaces/crates");
 export const MISSING = "MISSING DOC";
+/** Crates other programs add as a Git dependency at a release tag; they aren't on crates.io. */
+export const gitCrates = ["wechat-hub"];
 
 // The first paragraph, on one line: rustdoc's summary of the item.
 const firstLine = (docs) => ((docs ?? "").trim().split(/\n\s*\n/)[0] ?? "").split(/\s+/).filter(Boolean).join(" ");
@@ -318,7 +321,7 @@ function rustdocJson(name) {
 
 export async function render() {
   const files = {};
-  for (const name of crateNames) {
+  for (const name of [...crateNames, ...gitCrates]) {
     const doc = JSON.parse(await readFile(rustdocJson(name), "utf8"));
     if (doc.format_version !== 57)
       throw new Error(`Unexpected rustdoc JSON format ${doc.format_version} for ${name}; update scripts/interfaces/rust-crates.mjs with the toolchain`);
@@ -337,7 +340,7 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     if (files[name]) continue;
     if (check) {
       stale = true;
-      console.error(`interfaces/crates/${name} is not a published crate listing`);
+      console.error(`interfaces/crates/${name} is not a listed crate`);
     } else await rm(join(outputDir, name));
   }
   for (const [name, content] of Object.entries(files)) {

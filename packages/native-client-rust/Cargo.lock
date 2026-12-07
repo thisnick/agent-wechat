@@ -3357,6 +3357,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "wechat-hub"
+version = "4.0.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "axum-server",
+ "openssl",
+ "reqwest",
+ "rustls",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "wechat-api",
+ "wechat-core",
+ "wechat-store",
+ "zeroize",
+]
+
+[[package]]
 name = "wechat-media"
 version = "4.0.0"
 dependencies = [
@@ -3759,7 +3778,6 @@ version = "4.0.0"
 dependencies = [
  "anyhow",
  "axum",
- "axum-server",
  "base64 0.22.1",
  "chrono",
  "clap",
@@ -3783,6 +3801,7 @@ dependencies = [
  "wechat-call-client",
  "wechat-calls",
  "wechat-core",
+ "wechat-hub",
  "wechat-media",
  "wechat-platform",
  "wechat-profile",

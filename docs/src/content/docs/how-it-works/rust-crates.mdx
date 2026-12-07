@@ -7,8 +7,9 @@ import { Aside } from '@astrojs/starlight/components';
 
 The Rust workspace is split so that WeChat transport, profile access, account
 handling and the HTTP layer can each change without the others. Five libraries
-are published for direct use. The daemon, the CLI and the remaining runtime
-crates are internal.
+are published for direct use, and `wechat-hub` starts the whole backend inside
+another Rust program. The daemon, the CLI and the remaining runtime crates are
+internal.
 
 ## How the crates depend on each other
 
