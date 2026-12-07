@@ -323,6 +323,196 @@ export type StickerSyncRequest = {
  */
 scope: StickerSyncScope, };
 export type StickerSyncScope = "saved" | "added" | "all";
+export type Moment = {
+/**
+ * Post ID, an unsigned 64-bit number written in decimal.
+ */
+id: string,
+/**
+ * Author's WeChat ID.
+ */
+author: string,
+/**
+ * Author's display name as stored with the post, when known.
+ */
+authorName: string | null,
+/**
+ * Creation time in Unix seconds.
+ */
+createdAt: bigint,
+/**
+ * Post text; empty when the post has none.
+ */
+text: string,
+/**
+ * What the post holds.
+ */
+kind: MomentKind,
+/**
+ * Photos or the video, in post order. Their content is at
+ * `/moments/{id}/media/{index}/content`.
+ */
+media: Array<MomentMediaItem>,
+/**
+ * The shared link, article or Channels post, for a post that shares one.
+ */
+share: MomentShare | null,
+/**
+ * Where the post was made, when it names a place or city.
+ */
+location: MomentLocation | null,
+/**
+ * Likes, oldest first.
+ */
+likes: Array<MomentLike>,
+/**
+ * Comments, oldest first; deleted comments are left out.
+ */
+comments: Array<MomentComment>,
+/**
+ * Whether this account likes the post, read from the like list.
+ */
+likedByMe: boolean, };
+export type MomentKind = "text" | "images" | "video" | "link" | "article" | "channels" | "other";
+export type MomentMediaItem = {
+/**
+ * Position in the post, used in the content route.
+ */
+index: number,
+/**
+ * Photo or video.
+ */
+kind: MomentMediaKind,
+/**
+ * Width in pixels, when advertised.
+ */
+width: number | null,
+/**
+ * Height in pixels, when advertised.
+ */
+height: number | null,
+/**
+ * Video length in seconds, when advertised.
+ */
+durationSeconds: number | null, };
+export type MomentMediaKind = "image" | "video";
+export type MomentShare = {
+/**
+ * What is shared.
+ */
+kind: MomentShareKind,
+/**
+ * Title, or the Channels post's text.
+ */
+title: string,
+/**
+ * The account or Channels author it comes from, when given.
+ */
+source: string | null,
+/**
+ * The page address; article addresses keep only their public parameters.
+ * Absent for Channels posts.
+ */
+url: string | null, };
+export type MomentShareKind = "link" | "article" | "channels";
+export type MomentLocation = {
+/**
+ * Place name.
+ */
+name: string | null,
+/**
+ * Place address.
+ */
+address: string | null,
+/**
+ * City.
+ */
+city: string | null,
+/**
+ * Latitude, when given.
+ */
+latitude: number | null,
+/**
+ * Longitude, when given.
+ */
+longitude: number | null, };
+export type MomentLike = {
+/**
+ * Who liked the post.
+ */
+user: string,
+/**
+ * Their display name, when given.
+ */
+name: string | null,
+/**
+ * When, in Unix seconds.
+ */
+at: bigint, };
+export type MomentComment = {
+/**
+ * Comment ID, written in decimal.
+ */
+id: string,
+/**
+ * Who commented.
+ */
+user: string,
+/**
+ * Their display name, when given.
+ */
+name: string | null,
+/**
+ * Comment text.
+ */
+text: string,
+/**
+ * The comment this one replies to.
+ */
+replyTo: MomentReplyTo | null,
+/**
+ * When, in Unix seconds.
+ */
+at: bigint,
+/**
+ * Number of photos in the comment.
+ */
+imageCount: number,
+/**
+ * Stickers in the comment.
+ */
+stickers: Array<MomentSticker>, };
+export type MomentReplyTo = {
+/**
+ * Its comment ID, written in decimal.
+ */
+id: string,
+/**
+ * Its author.
+ */
+user: string, };
+export type MomentSticker = {
+/**
+ * Sticker MD5.
+ */
+md5: string,
+/**
+ * Width, when given.
+ */
+width: number | null,
+/**
+ * Height, when given.
+ */
+height: number | null, };
+export type MomentPage = {
+/**
+ * Posts, newest first.
+ */
+items: Array<Moment>,
+/**
+ * The `before` value for the next page, or null at the end.
+ */
+next: string | null, };
 export type CallClientHello = { "type": "call.hello",
 /**
  * One to eight distinct positive version numbers. The daemon picks the
