@@ -82,45 +82,47 @@ pub fn probe_ffmpeg_capabilities(override_path: Option<&Path>) -> FfmpegVideoCap
             return caps.clone();
         }
     }
-    let probed = match &resolved {
-        Some(ffmpeg) => {
-            let unknown = FfmpegVideoCapabilities {
-                ffmpeg_path: Some(ffmpeg.clone()),
-                ..FfmpegVideoCapabilities::default()
-            };
-            // A run that didn't start says nothing about FFmpeg's encoders: report none
-            // for this call and probe again next time.
-            let Some(encoders) = run_ffmpeg(ffmpeg, &["-hide_banner", "-encoders"]) else {
-                return unknown;
-            };
-            let Some(help) = run_ffmpeg(ffmpeg, &["-hide_banner", "-h", "long"]) else {
-                return unknown;
-            };
-            let caps = FfmpegVideoCapabilities {
-                h265_encode: has_codec(&encoders.text, "libx265"),
-                h264_encode: has_codec(&encoders.text, "libx264"),
-                hevc_videotoolbox: has_codec(&encoders.text, "hevc_videotoolbox"),
-                h264_videotoolbox: has_codec(&encoders.text, "h264_videotoolbox"),
-                jpeg_encode: has_codec(&encoders.text, "mjpeg"),
-                fps_mode: help.text.lines().any(|line| line.starts_with("-fps_mode")),
-                ..unknown
-            };
-            // Only a complete answer is cached. A run that was killed at the time limit or
-            // failed may have cut the listing short, so the next call asks again.
-            if !(encoders.succeeded && help.succeeded) {
-                return caps;
-            }
-            caps
-        }
-        None => FfmpegVideoCapabilities::default(),
+    let (probed, complete) = match &resolved {
+        Some(ffmpeg) => probe(ffmpeg),
+        None => (FfmpegVideoCapabilities::default(), true),
     };
-    if let Ok(mut guard) = cache.lock() {
-        if guard.len() >= 8 {
-            guard.clear();
+    // Only a complete answer is cached. A run that didn't start, was killed at the time
+    // limit or failed says little or nothing about FFmpeg's encoders, so the next call
+    // asks again.
+    if complete {
+        if let Ok(mut guard) = cache.lock() {
+            if guard.len() >= 8 {
+                guard.clear();
+            }
+            guard.insert(resolved, probed.clone());
         }
-        guard.insert(resolved, probed.clone());
     }
     probed
+}
+
+/// Asks FFmpeg for its encoders and options. The flag says whether the answer is complete:
+/// both runs started and exited with status 0 within the time limit.
+fn probe(ffmpeg: &Path) -> (FfmpegVideoCapabilities, bool) {
+    let unknown = FfmpegVideoCapabilities {
+        ffmpeg_path: Some(ffmpeg.to_path_buf()),
+        ..FfmpegVideoCapabilities::default()
+    };
+    let Some(encoders) = run_ffmpeg(ffmpeg, &["-hide_banner", "-encoders"]) else {
+        return (unknown, false);
+    };
+    let Some(help) = run_ffmpeg(ffmpeg, &["-hide_banner", "-h", "long"]) else {
+        return (unknown, false);
+    };
+    let caps = FfmpegVideoCapabilities {
+        h265_encode: has_codec(&encoders.text, "libx265"),
+        h264_encode: has_codec(&encoders.text, "libx264"),
+        hevc_videotoolbox: has_codec(&encoders.text, "hevc_videotoolbox"),
+        h264_videotoolbox: has_codec(&encoders.text, "h264_videotoolbox"),
+        jpeg_encode: has_codec(&encoders.text, "mjpeg"),
+        fps_mode: help.text.lines().any(|line| line.starts_with("-fps_mode")),
+        ..unknown
+    };
+    (caps, encoders.succeeded && help.succeeded)
 }
 
 /// Runs FFmpeg and returns its stdout and stderr, or `None` if it couldn't be started.
