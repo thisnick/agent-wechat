@@ -53,6 +53,10 @@ payloads! {
     "StickerPackSticker" => wechat_core::StickerPackSticker,
     "StickerPackStickers" => wechat_core::StickerPackStickers,
     "StickerPackQuery" => crate::stickers::StickerPackQuery,
+    "FavoriteQuery" => crate::favorites::FavoriteQuery,
+    "FavoriteList" => wechat_core::FavoriteList,
+    "Favorite" => wechat_core::Favorite,
+    "FavoriteTags" => wechat_core::FavoriteTags,
     "StickerLanguageQuery" => crate::stickers::StickerLanguageQuery,
     "CustomSticker" => wechat_core::CustomSticker,
     "CustomStickerList" => wechat_core::CustomStickerList,
@@ -344,6 +348,7 @@ fn param_doc(path: &str, name: &str) -> String {
                 "sticker-preparations" => "Preparation job ID.",
                 "uploads" => "Upload source ID.",
                 "downloads" => "Ephemeral download bundle ID.",
+                "favorites" => "Favorite ID, from the Favorites list.",
                 other => panic!("describe the {{id}} parameter after /{other}/"),
             }
         }
@@ -544,6 +549,10 @@ const TAGS: &[(&str, &str)] = &[
     ),
     ("contacts", "Saved contacts and their avatars."),
     ("events", "The replayable event log and stream."),
+    (
+        "favorites",
+        "Saved Favorites and their tags, read from the account's profile.",
+    ),
     ("groups", "Saved groups, their members and group changes."),
     ("media", "Uploads, media assets, downloads and jobs."),
     (
