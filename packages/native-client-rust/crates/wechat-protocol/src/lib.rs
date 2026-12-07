@@ -78,6 +78,7 @@
 pub mod business;
 
 pub mod calls;
+pub mod chat_history;
 pub mod channels_card;
 mod client;
 mod errors;
@@ -89,7 +90,6 @@ pub mod contact_sync;
 pub mod crypto;
 pub mod file_upload;
 pub mod forward;
-pub mod forwarded;
 pub mod location;
 pub mod media;
 pub mod media_send;
