@@ -4092,11 +4092,19 @@
               "string",
               "null"
             ]
+          },
+          "notice": {
+            "description": "The server's footer text for an album that ends on this page, such as\na limit on what the author shows; null otherwise.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
           "items",
-          "next"
+          "next",
+          "notice"
         ],
         "type": "object"
       },

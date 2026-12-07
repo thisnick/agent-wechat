@@ -512,7 +512,12 @@ items: Array<Moment>,
 /**
  * The `before` value for the next page, or null at the end.
  */
-next: string | null, };
+next: string | null,
+/**
+ * The server's footer text for an album that ends on this page, such as
+ * a limit on what the author shows; null otherwise.
+ */
+notice: string | null, };
 export type CallClientHello = { "type": "call.hello",
 /**
  * One to eight distinct positive version numbers. The daemon picks the

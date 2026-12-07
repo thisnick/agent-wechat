@@ -186,4 +186,7 @@ pub struct MomentPage {
     pub items: Vec<Moment>,
     /// The `before` value for the next page, or null at the end.
     pub next: Option<String>,
+    /// The server's footer text for an album that ends on this page, such as
+    /// a limit on what the author shows; null otherwise.
+    pub notice: Option<String>,
 }

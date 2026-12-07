@@ -27,6 +27,11 @@ fn fixture() -> (tempfile::TempDir, Arc<Core>) {
 
 /// Store a first feed page of `tids` (newest first after sorting).
 fn store_page(core: &Core, tids: &[u64]) {
+    store_list(core, &MomentTimeline::Feed, tids);
+}
+
+/// Store a first page of `tids` in the feed or an album.
+fn store_list(core: &Core, timeline: &MomentTimeline, tids: &[u64]) {
     let (location, keys) = core.profile_location_keys("one").unwrap();
     let options = core.write_options("one", "moments-fixture").unwrap();
     let rows: Vec<_> = tids
@@ -49,8 +54,7 @@ fn store_page(core: &Core, tids: &[u64]) {
             .unwrap()
         })
         .collect();
-    wechat_profile::apply_moments_page(&location, &keys, &MomentTimeline::Feed, 0, &rows, &options)
-        .unwrap();
+    wechat_profile::apply_moments_page(&location, &keys, timeline, 0, &rows, &options).unwrap();
 }
 
 #[test]
@@ -125,7 +129,13 @@ async fn a_remembered_end_settles_the_last_page_until_it_is_forgotten() {
     store_page(&core, &[t(3), t(2), t(1)]);
     // As if a request below t1 had returned nothing.
     core.remember_moments("one", |m| {
-        m.ends.insert(String::new(), t(1));
+        m.ends.insert(
+            String::new(),
+            ListEnd {
+                below: t(1),
+                notice: None,
+            },
+        );
     });
     let before = t(3).to_string();
     let page = core
@@ -158,4 +168,53 @@ async fn a_remembered_end_settles_the_last_page_until_it_is_forgotten() {
         .await
         .unwrap();
     assert_eq!(page.next, Some(t(1).to_string()));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_album_that_ended_stops_at_its_end_with_the_server_notice() {
+    let (_temporary, core) = fixture();
+    let t = |n: u64| BIG + n;
+    let album = MomentTimeline::Album("wxid_friend".into());
+    store_list(&core, &album, &[t(4), t(3), t(2), t(1)]);
+    // As if a limited album reply (code 2003) had ended at t3 with a footer.
+    core.remember_moments("one", |m| {
+        m.ends.insert(
+            "wxid_friend".into(),
+            ListEnd {
+                below: t(3),
+                notice: Some("Only the last 3 days are shown".into()),
+            },
+        );
+    });
+    let before = t(4).to_string();
+    let query = MomentQuery::new(Some("wxid_friend"), Some(&before), Some(10)).unwrap();
+    let page = core.moments_page("one", query).await.unwrap();
+    // t3's stored flag is 0, but the album ended there: older rows are not served.
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].id, t(3).to_string());
+    assert_eq!(page.next, None);
+    assert_eq!(
+        page.notice.as_deref(),
+        Some("Only the last 3 days are shown")
+    );
+    let before = t(3).to_string();
+    let query = MomentQuery::new(Some("wxid_friend"), Some(&before), Some(10)).unwrap();
+    let page = core.moments_page("one", query).await.unwrap();
+    assert!(page.items.is_empty() && page.next.is_none());
+    assert_eq!(
+        page.notice.as_deref(),
+        Some("Only the last 3 days are shown")
+    );
+    // The feed is a separate list: its pages carry no album notice.
+    store_page(&core, &[t(9), t(8), t(7)]);
+    let before = t(9).to_string();
+    let feed = core
+        .moments_page(
+            "one",
+            MomentQuery::new(None, Some(&before), Some(10)).unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(feed.items.len(), 2);
+    assert!(feed.notice.is_none());
 }

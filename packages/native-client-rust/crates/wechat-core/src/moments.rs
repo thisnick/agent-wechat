@@ -12,7 +12,7 @@
 //! kept.
 use crate::account_network::AccountNetworkPermit;
 use crate::moments_types::{Moment, MomentPage};
-use crate::{moments_view, Core};
+use crate::{moments_album, moments_view, Core};
 use anyhow::{bail, ensure, Context, Result};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -48,17 +48,40 @@ struct AccountMoments {
     feed_md5: String,
     session: Vec<u8>,
     albums: BTreeMap<String, String>,
-    /// Per list (empty for the feed, else the author): the post below which
-    /// the server returned nothing. The stored break flag stays set, as the
-    /// official client leaves it; this only stops the walk from asking again.
-    ends: BTreeMap<String, u64>,
+    /// Per list (empty for the feed, else the author): where the server said
+    /// the list ends. The stored break flag stays set, as the official client
+    /// leaves it; this only stops the walk there.
+    ends: BTreeMap<String, ListEnd>,
+}
+
+/// The post a list ends at (inclusive) and the album's footer text.
+#[derive(Clone)]
+struct ListEnd {
+    below: u64,
+    notice: Option<String>,
 }
 
 /// One page reply: its posts, or `None` when the server says the first page
-/// is unchanged, and the first-page hash to remember once the page is stored.
+/// is unchanged, the first-page hash to remember once the page is stored, and
+/// for an album how its code ends it.
 struct FetchedPage {
     objects: Option<Vec<SnsObject>>,
     first_page_md5: Option<String>,
+    album: Option<AlbumReply>,
+}
+
+/// How an album reply ends the album.
+struct AlbumReply {
+    ends: bool,
+    prunes_older: bool,
+    notice: Option<String>,
+}
+
+/// What reading from the server found: whether the reply held posts, and
+/// the album's footer text when the reply ended the album.
+struct Refreshed {
+    found: bool,
+    notice: Option<String>,
 }
 
 fn list_key(timeline: &MomentTimeline) -> String {
@@ -110,15 +133,19 @@ fn parse_id(value: &str) -> Result<u64> {
     id.context(codes::INVALID_MOMENTS_REQUEST)
 }
 
-/// A rejection from the Moments service, raised with its own code.
-fn rejected(error: anyhow::Error) -> anyhow::Error {
-    if error
-        .downcast_ref::<wechat_protocol::ServiceRejected>()
-        .is_some_and(|e| matches!(e.service, wechat_protocol::Service::Moments))
-    {
-        error.context(codes::MOMENTS_REJECTED)
-    } else {
-        error
+/// A rejection from the Moments service, raised with its own code. The
+/// service's code is logged with the request's name, without account data,
+/// so a rejection can be diagnosed.
+fn rejected(request: &'static str) -> impl Fn(anyhow::Error) -> anyhow::Error {
+    move |error| match error.downcast_ref::<wechat_protocol::ServiceRejected>() {
+        Some(rejection) if matches!(rejection.service, wechat_protocol::Service::Moments) => {
+            eprintln!(
+                "[wechat-moments] {request} request rejected with service code {}",
+                rejection.code
+            );
+            error.context(codes::MOMENTS_REJECTED)
+        }
+        _ => error,
     }
 }
 
@@ -233,7 +260,7 @@ impl Core {
                 };
                 let page = self
                     .native_request(account, state, async |r| r.moments_timeline(&request).await)
-                    .map_err(rejected)?;
+                    .map_err(rejected("feed"))?;
                 let unchanged = anchor == 0
                     && page.objects.is_empty()
                     && !request.first_page_md5.is_empty()
@@ -244,6 +271,7 @@ impl Core {
                 Ok(FetchedPage {
                     first_page_md5: (anchor == 0).then(|| page.first_page_md5.clone()),
                     objects: (!unchanged).then_some(page.objects),
+                    album: None,
                 })
             }
             MomentTimeline::Album(author) => {
@@ -258,18 +286,34 @@ impl Core {
                     first_page_md5: sent.clone(),
                     ..Default::default()
                 };
-                let page = self
+                let first = self
                     .native_request(account, state, async |r| {
                         r.moments_user_page(&request).await
                     })
-                    .map_err(rejected)?;
+                    .map_err(rejected("album"))?;
+                let page = moments_album::collect(first, |max_id| {
+                    let request = UserPageRequest {
+                        max_id,
+                        ..request.clone()
+                    };
+                    self.native_request(account, state, async |r| {
+                        r.moments_user_page(&request).await
+                    })
+                    .map_err(rejected("album"))
+                })?;
                 let unchanged = anchor == 0
                     && page.objects.is_empty()
                     && !sent.is_empty()
                     && page.first_page_md5 == sent;
+                let album = AlbumReply {
+                    ends: page.status.ends(),
+                    prunes_older: page.prunes_older(),
+                    notice: page.notice().map(str::to_owned),
+                };
                 Ok(FetchedPage {
                     first_page_md5: (anchor == 0).then(|| page.first_page_md5.clone()),
                     objects: (!unchanged).then_some(page.objects),
+                    album: Some(album),
                 })
             }
         }
@@ -307,12 +351,12 @@ impl Core {
         timeline: MomentTimeline,
         anchor: u64,
         detail: Option<u64>,
-    ) -> Result<bool> {
+    ) -> Result<Refreshed> {
         let guard = self.lock_account(account).await?;
         let core = self.clone();
         let account = account.to_owned();
         let runtime = tokio::runtime::Handle::current();
-        tokio::task::spawn_blocking(move || -> Result<bool> {
+        tokio::task::spawn_blocking(move || -> Result<Refreshed> {
             let mut permit = AccountNetworkPermit {
                 guard: Some(guard),
                 runtime,
@@ -333,10 +377,11 @@ impl Core {
                     .native_request(&account, &mut state, async |r| {
                         r.moments_object_detail(id).await
                     })
-                    .map_err(rejected)
+                    .map_err(rejected("post"))
                     .map(|object| FetchedPage {
                         objects: Some(object.into_iter().collect()),
                         first_page_md5: None,
+                        album: None,
                     }),
                 None => core.fetch_moments_page(&account, &mut state, &timeline, anchor),
             })?;
@@ -345,32 +390,95 @@ impl Core {
             core.session_state(&account, &fence)?;
             let Some(objects) = fetched.objects else {
                 // The first page is unchanged: nothing needs writing.
-                return Ok(true);
+                return Ok(Refreshed {
+                    found: true,
+                    notice: None,
+                });
             };
             let rows = core.stage_moments(&account, &own, &objects);
             let (location, keys) = core.profile_location_keys(&account)?;
             let options = core.write_options(&account, INTENT)?;
-            match detail {
-                Some(_) => {
-                    let Some(row) = rows.first() else {
-                        return Ok(false);
-                    };
-                    wechat_profile::apply_moment(&location, &keys, row, &options)?;
-                }
-                // Posts none of which could be read are not an empty page:
-                // writing none would remove the stored rows below the anchor.
-                None if rows.is_empty() && !objects.is_empty() => {}
-                None => {
-                    wechat_profile::apply_moments_page(
-                        &location, &keys, &timeline, anchor, &rows, &options,
-                    )?;
-                    // Only a stored page may be answered with "unchanged" later.
-                    if let Some(md5) = fetched.first_page_md5 {
-                        core.remember_first_page(&account, &timeline, md5);
-                    }
-                }
+            let found = !objects.is_empty();
+            if detail.is_some() {
+                let Some(row) = rows.first() else {
+                    return Ok(Refreshed {
+                        found: false,
+                        notice: None,
+                    });
+                };
+                wechat_profile::apply_moment(&location, &keys, row, &options)?;
+                return Ok(Refreshed {
+                    found,
+                    notice: None,
+                });
             }
-            Ok(!objects.is_empty())
+            // Posts none of which could be read are not an empty page:
+            // writing none would remove the stored rows below the anchor.
+            if rows.is_empty() && found {
+                return Ok(Refreshed {
+                    found,
+                    notice: None,
+                });
+            }
+            let album = fetched.album;
+            let oldest = rows.iter().map(|r| r.tid).min();
+            let extra = match &album {
+                Some(album) => {
+                    let below = (anchor != 0).then_some(anchor);
+                    let stored_below = album.prunes_older
+                        && oldest.is_none()
+                        && !core
+                            .profile_reader_owned(&account)?
+                            .moments(&timeline, below, 1)?
+                            .is_empty();
+                    moments_album::extra_delete(album.prunes_older, oldest, anchor, stored_below)
+                }
+                None => None,
+            };
+            wechat_profile::apply_moments_page(
+                &location, &keys, &timeline, anchor, &rows, &options,
+            )?;
+            if let Some(below) = extra {
+                wechat_profile::apply_moments_page(
+                    &location,
+                    &keys,
+                    &timeline,
+                    below,
+                    &[],
+                    &options,
+                )?;
+            }
+            // Only a stored page may be answered with "unchanged" later.
+            if let Some(md5) = fetched.first_page_md5 {
+                core.remember_first_page(&account, &timeline, md5);
+            }
+            let key = list_key(&timeline);
+            let is_album = album.is_some();
+            let ends = album.as_ref().map_or(!found, |a| a.ends);
+            let notice = album.and_then(|a| a.notice);
+            let end = if ends {
+                oldest.or((anchor != 0).then_some(anchor))
+            } else {
+                None
+            };
+            core.remember_moments(&account, |m| match end {
+                Some(below) => {
+                    m.ends.insert(
+                        key,
+                        ListEnd {
+                            below,
+                            notice: notice.clone(),
+                        },
+                    );
+                }
+                // An album reply that does not end the album clears an
+                // earlier end; nothing older appears in the feed later.
+                None if !ends && is_album => {
+                    m.ends.remove(&key);
+                }
+                None => {}
+            });
+            Ok(Refreshed { found, notice })
         })
         .await
         .context("account worker stopped")?
@@ -388,11 +496,12 @@ impl Core {
             limit,
         } = query;
         let key = list_key(&timeline);
-        let end = self.moments_memory(account).ends.get(&key).copied();
-        if before.is_some() && before == end {
+        let end = self.moments_memory(account).ends.get(&key).cloned();
+        if let Some(end) = end.filter(|end| before == Some(end.below)) {
             return Ok(MomentPage {
                 items: vec![],
                 next: None,
+                notice: end.notice,
             });
         }
         let fetch = match before {
@@ -411,19 +520,19 @@ impl Core {
             }
         };
         if fetch {
-            let found = self
+            let refreshed = self
                 .refresh_moments(account, timeline.clone(), before.unwrap_or(0), None)
                 .await?;
-            if let (Some(below), false) = (before, found) {
-                self.remember_moments(account, |m| {
-                    m.ends.insert(key.clone(), below);
-                });
+            if !refreshed.found {
                 return Ok(MomentPage {
                     items: vec![],
                     next: None,
+                    notice: refreshed.notice,
                 });
             }
         }
+        // The reply may have set where the list ends.
+        let end = self.moments_memory(account).ends.get(&key).cloned();
         let a = account.to_owned();
         self.read(account, move |core| {
             let own = core.profile_username(&a)?;
@@ -433,23 +542,30 @@ impl Core {
             let full = rows.len() == limit;
             let mut items = Vec::new();
             let mut last = None;
+            let mut ended = false;
             for row in rows {
                 if let Some(post) = &row.post {
                     items.push(moments_view::moment(post, own.as_deref()));
                 }
                 let gap = row.break_flag != 0;
                 last = Some((row.tid, gap));
-                if gap {
+                // The server said the list ends at this post.
+                ended = end.as_ref().is_some_and(|end| end.below == row.tid);
+                if gap || ended {
                     break;
                 }
             }
             let next = match last {
-                // The server already said nothing is older than this post.
-                Some((tid, true)) if Some(tid) == end => None,
+                _ if ended => None,
                 Some((tid, gap)) if gap || full => Some(tid.to_string()),
                 _ => None,
             };
-            Ok(MomentPage { items, next })
+            let notice = end.filter(|_| ended).and_then(|end| end.notice);
+            Ok(MomentPage {
+                items,
+                next,
+                notice,
+            })
         })
         .await
     }
@@ -478,6 +594,7 @@ impl Core {
         if !self
             .refresh_moments(account, MomentTimeline::Feed, 0, Some(id))
             .await?
+            .found
         {
             bail!(codes::MOMENT_NOT_FOUND);
         }

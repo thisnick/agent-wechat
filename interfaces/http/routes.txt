@@ -594,6 +594,7 @@ response MomentPage.items[].share.title | string, required | Title, or the Chann
 response MomentPage.items[].share.url | string, required, nullable | The page address; article addresses keep only their public parameters. Absent for Channels posts.
 response MomentPage.items[].text | string, required | Post text; empty when the post has none.
 response MomentPage.next | string, required, nullable | The `before` value for the next page, or null at the end.
+response MomentPage.notice | string, required, nullable | The server's footer text for an album that ends on this page, such as a limit on what the author shows; null otherwise.
 response NativeAccountRemoval | object | Result of removing an account.
 response NativeAccountRemoval.accountId | string, required | ID of the account that was removed.
 response NativeAccountRemoval.filesRetained | boolean, required | True when the account's local files were kept. They are always kept.
