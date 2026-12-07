@@ -2026,6 +2026,11 @@ muted?: boolean | null,
  */
 minimized?: boolean | null,
 /**
+ * True when the group is saved to Contacts, so WeChat lists it under Contacts → Groups, and
+ * false when it is not. Null when the saved data does not say.
+ */
+savedToContacts?: boolean | null,
+/**
  * True when this account is still a member of the group and false when it is not. Null when
  * the saved data does not say.
  */
@@ -2293,11 +2298,22 @@ limit: number | null,
  * Exact continuation from the same query.
  */
 cursor: string | null, };
-export type NativeGroupNameRequest = {
+export type NativeGroupUpdate = {
 /**
- * The new group name. It must not be blank and can be up to 512 bytes.
+ * New shared group name that every member sees. It must not be blank and can be up to 512 bytes.
  */
-name: string, };
+name?: string,
+/**
+ * Your private name for the group, which only this account sees, up to
+ * 256 bytes with no outer whitespace. A remark can be set or changed but
+ * not cleared.
+ */
+remark?: string,
+/**
+ * True to show the group under Contacts → Groups in WeChat, false to
+ * hide it there. Membership is unchanged either way.
+ */
+savedToContacts?: boolean, };
 export type NativeGroupMembersRequest = {
 /**
  * IDs of the contacts, from 1 to 40, without repeats and without this account's own ID.

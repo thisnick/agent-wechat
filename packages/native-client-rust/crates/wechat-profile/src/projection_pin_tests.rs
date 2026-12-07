@@ -351,3 +351,35 @@ fn group_unfold_preserves_notification_state_other_members_and_opaque_fields() {
         before
     );
 }
+
+#[test]
+fn saved_and_unsaved_groups_stay_pinnable_while_joined() {
+    let (_temp, location, keys, options) = fixture(false);
+    let contact = open_write(&location, "contact/contact.db", &keys, true).unwrap();
+    let session = open_write(&location, "session/session.db", &keys, true).unwrap();
+    // local_type 1: saved to Contacts (flag 0x1 | 0x2); 3: removed from
+    // Contacts by the official client; 2 with is_in_chat_room 2: left.
+    contact.execute_batch("INSERT INTO contact(id,username,flag,local_type,delete_flag,is_in_chat_room,chat_room_notify)VALUES(1,'saved@chatroom',3,1,0,1,1),(2,'unsaved@chatroom',2,3,0,1,1),(3,'left@chatroom',2,2,0,2,1);").unwrap();
+    session.execute_batch("INSERT INTO SessionTable(username,sort_timestamp)VALUES('saved@chatroom',100),('unsaved@chatroom',100),('left@chatroom',100);").unwrap();
+    for (room, joined) in [
+        ("saved@chatroom", true),
+        ("unsaved@chatroom", true),
+        ("left@chatroom", false),
+    ] {
+        let result =
+            apply_contact_pin_patch(&location, &keys, room, true, false, 200, &options).unwrap();
+        assert_eq!(result.is_some(), joined, "{room}");
+    }
+    let flag = |room: &str| {
+        contact
+            .query_row(
+                "SELECT flag FROM contact WHERE username=?1",
+                [room],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(flag("saved@chatroom"), 0x803);
+    assert_eq!(flag("unsaved@chatroom"), 0x802);
+    assert_eq!(flag("left@chatroom"), 2);
+}

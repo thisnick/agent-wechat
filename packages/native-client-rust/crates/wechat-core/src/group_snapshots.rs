@@ -139,11 +139,14 @@ impl Core {
                     options,
                 )?;
             }
-            GroupMutation::SaveToContacts { group_id, .. } => {
+            GroupMutation::SaveToContacts { group_id, saved } => {
                 // The write carried the complete primary flags from WeChat's
-                // current record; save exactly what was accepted.
+                // current record; save exactly what was accepted. Linux sets
+                // local_type 1 when saving and 3 when removing.
                 let flag = sent_mod_contact_flag(rpc).context(codes::GROUP_STATE_INCOMPLETE)?;
-                patch_contact(location, keys, options, group_id, &[("flag", flag)])?;
+                let local_type = if *saved { 1 } else { 3 };
+                let values = [("flag", flag), ("local_type", local_type)];
+                patch_contact(location, keys, options, group_id, &values)?;
             }
             _ => return Ok(false),
         }

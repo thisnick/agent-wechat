@@ -268,7 +268,9 @@ impl Core {
             } else {
                 ensure!(
                     contact.is_group
-                        && contact.local_type == Some(2)
+                        // 1 once saved to Contacts, 3 after the official
+                        // client removes it from Contacts; see joined_group.
+                        && matches!(contact.local_type, Some(1..=3))
                         && contact_not_deleted(&contact.raw_fields)
                         && integer(&contact.raw_fields, "is_in_chat_room") == Some(1),
                     codes::ORDINARY_GROUP_REQUIRED
@@ -348,6 +350,12 @@ impl Core {
             if !thread_id.ends_with("@chatroom") {
                 result["groupId"] = Value::Null;
             }
+        }
+        if matches!(
+            action,
+            GroupMutation::Remark { .. } | GroupMutation::SaveToContacts { .. }
+        ) {
+            result["projectionGaps"] = json!([]);
         }
         if let GroupMutation::Pin { pinned, .. } = &action {
             result["pinned"] = json!(pinned);
@@ -530,7 +538,12 @@ impl Core {
                 .project_group_receipts(&op, &attempt, &receipts)
                 .is_ok();
             op.result["profileProjection"] = json!(if projected
-                && matches!(attempt.action, GroupMutation::Pin { .. })
+                && matches!(
+                    attempt.action,
+                    GroupMutation::Pin { .. }
+                        | GroupMutation::Remark { .. }
+                        | GroupMutation::SaveToContacts { .. }
+                )
                 && reply.accepted
                 && !keep_going
             {

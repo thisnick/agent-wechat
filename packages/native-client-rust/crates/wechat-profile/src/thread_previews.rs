@@ -36,9 +36,7 @@ impl ProfileReader {
             let name = text(&fields, "username").ok_or(ProfileError::InvalidMetadata)?;
             let flag = num(&fields, "flag").and_then(|flag| u32::try_from(flag).ok());
             let ordinary = if name.ends_with("@chatroom") {
-                num(&fields, "local_type") == Some(2)
-                    && num(&fields, "is_in_chat_room") == Some(1)
-                    && flag.is_some_and(|flag| flag & 2 != 0)
+                crate::reader::joined_group(&fields, flag)
             } else {
                 !name.contains('@')
                     && name != "filehelper"

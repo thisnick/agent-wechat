@@ -181,6 +181,15 @@ pub(crate) fn num(r: &RawFields, k: &str) -> Option<i64> {
 // Older sparse contact projections left the nullable deletion column unset.
 // Only SQL NULL and integer zero establish a non-deleted row; absent or
 // malformed values must not turn an incomplete identity into an eligible peer.
+/// A group row this account has joined. `local_type` is 2 for a joined group,
+/// 1 once it is saved to Contacts (WeChat checks flag bit 0x1 first), and 3
+/// after the official client removes it from Contacts. Membership is decided
+/// by flag bit 0x2 and `is_in_chat_room`, not by the type.
+pub(crate) fn joined_group(fields: &RawFields, flag: Option<u32>) -> bool {
+    matches!(num(fields, "local_type"), Some(1..=3))
+        && num(fields, "is_in_chat_room") == Some(1)
+        && flag.is_some_and(|flag| flag & 2 != 0)
+}
 pub(crate) fn contact_not_deleted(fields: &RawFields) -> bool {
     matches!(fields.get("delete_flag"), Some(SqlValue::Null))
         || num(fields, "delete_flag") == Some(0)

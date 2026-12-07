@@ -3,9 +3,10 @@ use super::*;
 
 const ROOM: &str = "synthetic@chatroom";
 
-/// WeChat's current copy of the group: joined (flag 0x2), with an avatar
-/// buffer, three members and one member entry that the write must not send.
-struct GroupSnapshot;
+/// WeChat's current copy of the group, joined (flag 0x2) and holding the
+/// primary flags given, with an avatar buffer, three members and one member
+/// entry that the write must not send.
+struct GroupSnapshot(std::sync::atomic::AtomicU64);
 impl crate::upstream::Upstream for GroupSnapshot {
     fn kind(&self) -> crate::upstream::UpstreamKind {
         crate::upstream::UpstreamKind::Native
@@ -17,7 +18,7 @@ impl crate::upstream::Upstream for GroupSnapshot {
             p::bytes(2, &p::bytes(1, b"Hiking")),
             p::bytes(6, &p::buffer(b"avatar")),
             p::uint(7, u64::from(u32::MAX)),
-            p::uint(8, 2),
+            p::uint(8, self.0.load(std::sync::atomic::Ordering::SeqCst)),
             p::bytes(10, &p::bytes(1, b"Old")),
             p::uint(14, 3),
             p::bytes(15, &p::bytes(1, b"member")),
@@ -77,9 +78,10 @@ fn group_remark_and_save_to_contacts_save_only_what_wechat_accepted() {
         &core.write_options("one", "room-fixture").unwrap(),
     )
     .unwrap();
+    let snapshot = Arc::new(GroupSnapshot(2.into()));
     Arc::get_mut(&mut Arc::get_mut(&mut core).unwrap().shared)
         .unwrap()
-        .upstream = Arc::new(GroupSnapshot);
+        .upstream = snapshot.clone();
 
     let remark = GroupMutation::Remark {
         group_id: ROOM.into(),
@@ -133,6 +135,29 @@ fn group_remark_and_save_to_contacts_save_only_what_wechat_accepted() {
         .unwrap();
     assert_eq!(done.state, "succeeded");
     assert_eq!(text(&core, "flag"), SqlValue::Integer("3".into()));
+    assert_eq!(text(&core, "local_type"), SqlValue::Integer("1".into()));
+
+    // WeChat now reports the group saved, and a refresh stores local_type 1
+    // for it. A saved group still takes changes; removing it from Contacts
+    // stores local_type 3, as Linux does, and it still takes changes after.
+    snapshot.0.store(3, std::sync::atomic::Ordering::SeqCst);
+    let (operation, _) = core.admit_group("one", save(false), "unsave-1").unwrap();
+    let done = core
+        .execute_group("one", &operation.id, |_, rpc| {
+            assert_eq!(p::scalar(&sent(rpc), 8).unwrap(), 2);
+            Ok(oplog_reply(0))
+        })
+        .unwrap();
+    assert_eq!(done.state, "succeeded");
+    assert_eq!(done.result["profileProjection"], "complete");
+    assert_eq!(text(&core, "flag"), SqlValue::Integer("2".into()));
+    assert_eq!(text(&core, "local_type"), SqlValue::Integer("3".into()));
+    snapshot.0.store(2, std::sync::atomic::Ordering::SeqCst);
+    let again = GroupMutation::Remark {
+        group_id: ROOM.into(),
+        remark: "Hikes".into(),
+    };
+    assert!(core.admit_group("one", again, "remark-2").unwrap().1);
     // A retry with the same key returns the original operation unsent.
     let (again, created) = core.admit_group("one", save(true), "save-1").unwrap();
     assert!(!created);
