@@ -199,7 +199,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
   "$WX/accounts/$ACCOUNT/forwards"
 ```
 
-The token needs `read` and `send` scope (plus `media` scope when forwarding media attachments or stickers one by one). The request returns `202` with an operation (`kind: "message_forward"`) to poll with `GET /account-operations/{id}` or stop unstarted items with `DELETE /account-operations/{id}`. If a response is lost, look it up with `GET /forwards/by-idempotency-key?key=`.
+The token needs `read` and `send` scope (plus `media` scope when forwarding media attachments or stickers one by one, or when combining a photo, video or file from a WeCom sender). The request returns `202` with an operation (`kind: "message_forward"`) to poll with `GET /account-operations/{id}` or stop unstarted items with `DELETE /account-operations/{id}`. If a response is lost, look it up with `GET /forwards/by-idempotency-key?key=`.
 
 </TabItem>
 </Tabs>

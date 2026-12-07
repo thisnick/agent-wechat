@@ -32,7 +32,7 @@ test("pinned host tools list exposes message mentions and required queues retain
     "queued-original",
     "queued-document-alias",
   ]);
-  assert.equal(result.runtime, "2026.11.12");
+  assert.equal(result.runtime, "2026.12.4");
   assert.equal(result.schemaIncludesQuality, true);
   assert.equal(result.queuedConflictRejected, true);
   assert.equal(result.messageToolListed, true);

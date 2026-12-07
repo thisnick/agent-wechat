@@ -4,9 +4,14 @@
 //! No camera device is ever opened during enumeration, monitoring, or while the
 //! camera is turned off.
 
+mod ffmpeg_probe;
 #[cfg(target_os = "macos")]
 mod videotoolbox;
 mod y4m;
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+use ffmpeg_probe::run_ffmpeg_text;
+pub use ffmpeg_probe::{find_ffmpeg, probe_ffmpeg_capabilities, FfmpegVideoCapabilities};
 
 use crate::transport::debug_call;
 use anyhow::{bail, ensure, Context, Result};
@@ -36,7 +41,6 @@ use wechat_call_contracts::{
 use wechat_calls::avi_frames::{AviFrame, AviFrameReader};
 use y4m::Y4mReader;
 
-const FFMPEG_PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_CAPTURE_BUFFER_BYTES: usize = MAX_VIDEO_PAYLOAD_BYTES * 2;
 const MAX_CAPTURE_STDERR_BYTES: usize = 4096;
 /// About three seconds of video.
@@ -50,165 +54,6 @@ pub struct CameraDevice {
     pub id: String,
     pub name: String,
     pub is_default: bool,
-}
-
-/// Probed local FFmpeg video codec availability.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct FfmpegVideoCapabilities {
-    pub ffmpeg_path: Option<PathBuf>,
-    pub h265_encode: bool,
-    pub h264_encode: bool,
-    /// Whether FFmpeg exposes the macOS VideoToolbox HEVC encoder.
-    pub hevc_videotoolbox: bool,
-    /// Whether FFmpeg exposes the macOS VideoToolbox H.264 encoder.
-    pub h264_videotoolbox: bool,
-    pub jpeg_encode: bool,
-    /// Whether FFmpeg has the `-fps_mode` option, which replaced `-vsync` in 5.1.
-    pub fps_mode: bool,
-}
-
-/// Locate the `ffmpeg` binary via explicit override, `WX_FFMPEG_BIN`, or `PATH`.
-pub fn find_ffmpeg(override_path: Option<&Path>) -> Option<PathBuf> {
-    if let Some(explicit) = override_path {
-        if explicit.is_file() {
-            return Some(explicit.to_path_buf());
-        }
-    }
-    if let Ok(explicit) = std::env::var("WX_FFMPEG_BIN") {
-        let path = PathBuf::from(explicit);
-        if path.is_file() {
-            return Some(path);
-        }
-    }
-    let bin_name = if cfg!(windows) {
-        "ffmpeg.exe"
-    } else {
-        "ffmpeg"
-    };
-    if let Ok(path_var) = std::env::var("PATH") {
-        for dir in std::env::split_paths(&path_var) {
-            let candidate = dir.join(bin_name);
-            if candidate.is_file() {
-                return Some(candidate);
-            }
-        }
-    }
-    #[cfg(not(windows))]
-    for fallback in [
-        "/usr/bin/ffmpeg",
-        "/usr/local/bin/ffmpeg",
-        "/opt/homebrew/bin/ffmpeg",
-    ] {
-        let path = PathBuf::from(fallback);
-        if path.is_file() {
-            return Some(path);
-        }
-    }
-    None
-}
-
-/// Probe and cache FFmpeg encoder capabilities for the resolved binary.
-pub fn probe_ffmpeg_capabilities(override_path: Option<&Path>) -> FfmpegVideoCapabilities {
-    static CACHED: OnceLock<Mutex<BTreeMap<Option<PathBuf>, FfmpegVideoCapabilities>>> =
-        OnceLock::new();
-    let resolved = find_ffmpeg(override_path);
-    let cache = CACHED.get_or_init(|| Mutex::new(BTreeMap::new()));
-    if let Ok(guard) = cache.lock() {
-        if let Some(caps) = guard.get(&resolved) {
-            return caps.clone();
-        }
-    }
-    let probed = match &resolved {
-        Some(ffmpeg) => {
-            let encoders = run_ffmpeg_text(ffmpeg, &["-hide_banner", "-encoders"]);
-            FfmpegVideoCapabilities {
-                ffmpeg_path: Some(ffmpeg.clone()),
-                h265_encode: has_codec(&encoders, "libx265"),
-                h264_encode: has_codec(&encoders, "libx264"),
-                hevc_videotoolbox: has_codec(&encoders, "hevc_videotoolbox"),
-                h264_videotoolbox: has_codec(&encoders, "h264_videotoolbox"),
-                jpeg_encode: has_codec(&encoders, "mjpeg"),
-                fps_mode: run_ffmpeg_text(ffmpeg, &["-hide_banner", "-h", "long"])
-                    .lines()
-                    .any(|line| line.starts_with("-fps_mode")),
-            }
-        }
-        None => FfmpegVideoCapabilities::default(),
-    };
-    if let Ok(mut guard) = cache.lock() {
-        if guard.len() >= 8 {
-            guard.clear();
-        }
-        guard.insert(resolved, probed.clone());
-    }
-    probed
-}
-
-fn run_ffmpeg_text(ffmpeg: &Path, args: &[&str]) -> String {
-    let mut cmd = Command::new(ffmpeg);
-    cmd.args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
-    }
-    let Ok(mut child) = cmd.spawn() else {
-        return String::new();
-    };
-    let read_capped = |stream: Option<Box<dyn Read + Send>>| {
-        thread::spawn(move || {
-            let mut out = Vec::new();
-            if let Some(reader) = stream {
-                let _ = reader.take(256 * 1024).read_to_end(&mut out);
-            }
-            out
-        })
-    };
-    let stdout_handle = read_capped(
-        child
-            .stdout
-            .take()
-            .map(|s| Box::new(s) as Box<dyn Read + Send>),
-    );
-    let stderr_handle = read_capped(
-        child
-            .stderr
-            .take()
-            .map(|s| Box::new(s) as Box<dyn Read + Send>),
-    );
-    let deadline = Instant::now() + FFMPEG_PROBE_TIMEOUT;
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(15)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break;
-            }
-        }
-    }
-    let stdout = stdout_handle.join().unwrap_or_default();
-    let stderr = stderr_handle.join().unwrap_or_default();
-    let mut combined = String::from_utf8_lossy(&stdout).into_owned();
-    if !stderr.is_empty() {
-        if !combined.is_empty() {
-            combined.push('\n');
-        }
-        combined.push_str(&String::from_utf8_lossy(&stderr));
-    }
-    combined
-}
-
-fn has_codec(listing: &str, name: &str) -> bool {
-    listing.lines().any(|line| {
-        let mut parts = line.split_whitespace();
-        let _flags = parts.next();
-        parts.next() == Some(name)
-    })
 }
 
 /// Configured camera source for outgoing video calls.
@@ -368,7 +213,8 @@ fn query_cameras(ffmpeg: Option<&Path>) -> Vec<CameraDevice> {
                 "-i",
                 "",
             ],
-        );
+        )
+        .unwrap_or_default();
         parse_avfoundation_cameras(&output)
     }
     #[cfg(target_os = "windows")]
@@ -387,7 +233,8 @@ fn query_cameras(ffmpeg: Option<&Path>) -> Vec<CameraDevice> {
                 "-i",
                 "dummy",
             ],
-        );
+        )
+        .unwrap_or_default();
         parse_dshow_cameras(&output)
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
