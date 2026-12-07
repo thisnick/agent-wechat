@@ -1,7 +1,7 @@
 ---
 title: 设置通话
 description: 开启语音通话、选择可以呼叫的人、添加语音服务凭据，并选择智能体的应答方式。
-sourceHash: "0d2a5b6035a3"
+sourceHash: "918fbd84d1a3"
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -76,7 +76,7 @@ import { Aside } from '@astrojs/starlight/components';
 
 ## 3. 添加语音服务提供商的凭据 \{#3-add-speech-provider-credentials}
 
-实时语音使用 OpenAI 密钥。在 **Gateway 的环境变量**中设置 `OPENAI_API_KEY`，然后用 SecretRef 让通道引用它：
+实时语音可使用 OpenAI（`"provider": "openai"`，默认）或 Google Gemini Live（`"provider": "google"`）。使用 OpenAI 时，需要 OpenAI 密钥。在 **Gateway 的环境变量**中设置 `OPENAI_API_KEY`，然后用 SecretRef 让通道引用它：
 
 ```json
 {
@@ -109,6 +109,33 @@ import { Aside } from '@astrojs/starlight/components';
 | `gpt-realtime-2.1` 及其变体 | 轮流说话。呼叫者打断时停止。 | OpenAI API 密钥 |
 | `gpt-live-1` | 边听边说，带有智能体的名称和人设。 | OpenAI API 密钥 |
 | `gpt-live-1-codex` | 边听边说。自我介绍为 ChatGPT，不带智能体的人设。 | OpenClaw 中的 ChatGPT 登录（2026.10.10 或更高版本），然后是 API 密钥 |
+
+使用 Gemini Live 时，设置 `"provider": "google"`，并指定模型，例如 `gemini-4-live`。密钥来自 `realtime.providers.google.apiKey`；若未设置，则使用 OpenClaw 的 Google 密钥（`models.providers.google.apiKey`，或 Gateway 环境中的 `GEMINI_API_KEY` 或 `GOOGLE_API_KEY`）。若要使用 SecretRef，需要在密钥提供方中允许该变量：
+
+```json
+{
+  "secrets": {
+    "providers": {
+      "voiceenv": { "source": "env", "allowlist": ["GEMINI_API_KEY"] }
+    }
+  },
+  "calls": {
+    "voice": {
+      "realtime": {
+        "provider": "google",
+        "model": "gemini-4-live",
+        "providers": {
+          "google": {
+            "apiKey": { "source": "env", "provider": "voiceenv", "id": "GEMINI_API_KEY" }
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+Gemini Live 轮流说话，呼叫者打断时停止，并通过咨询工具询问你的智能体，与 `gpt-realtime-2.1` 相同。`gemini-4-live` 需要 OpenClaw 2026.12.4 或更高版本。OpenClaw 2026.12.4 要到通话结束后才会完成 `gemini-4-live` 对呼叫者话语的转写，因此 `consultPolicy: "always"` 不会增加任何咨询，通话的实时转写中也会缺少呼叫者一方的内容。OpenClaw 在 2026.12.4 之后修复了此问题。翻译模型 `gemini-4-live-translate` 无法接听通话，因为它没有工具。
 
 ## 模型与行为 \{#models-and-behavior}
 

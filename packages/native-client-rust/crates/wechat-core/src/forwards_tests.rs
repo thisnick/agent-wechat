@@ -1,3 +1,4 @@
+use super::source::{pick_forward_cached_asset, pick_forward_download_candidates};
 use super::*;
 
 #[test]
