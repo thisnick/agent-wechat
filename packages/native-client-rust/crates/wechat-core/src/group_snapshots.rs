@@ -52,8 +52,16 @@ impl Core {
             GroupMutation::Remark { group_id, .. }
             | GroupMutation::SaveToContacts { group_id, .. } => {
                 let record = self.current_contact_record(account, group_id)?;
-                vec![wechat_protocol::group_contact_request(&record, action)
-                    .context(codes::GROUP_STATE_INCOMPLETE)?]
+                let request =
+                    wechat_protocol::group_contact_request(&record, action).map_err(|error| {
+                        // A group left from another device keeps its own code.
+                        if codes::ORDINARY_GROUP_REQUIRED.is(&error) {
+                            error
+                        } else {
+                            error.context(codes::GROUP_STATE_INCOMPLETE)
+                        }
+                    })?;
+                vec![request]
             }
             _ => return Ok(None),
         }))
@@ -140,10 +148,22 @@ impl Core {
                 )?;
             }
             GroupMutation::SaveToContacts { group_id, saved } => {
-                // The write carried the complete primary flags from WeChat's
-                // current record; save exactly what was accepted. Linux sets
-                // local_type 1 when saving and 3 when removing.
-                let flag = sent_mod_contact_flag(rpc).context(codes::GROUP_STATE_INCOMPLETE)?;
+                // Change only bit 0x1 of the saved flags: pin and fold bits in
+                // WeChat's copy may be newer than the profile, and those have
+                // session effects that only their own projections apply. Linux
+                // sets local_type 1 when saving and 3 when removing.
+                let sent = sent_mod_contact_flag(rpc).context(codes::GROUP_STATE_INCOMPLETE)?;
+                ensure!(sent & 1 == u32::from(*saved), codes::GROUP_STATE_INCOMPLETE);
+                let contact = self.group_contact(account, group_id)?;
+                let stored = contact
+                    .raw_fields
+                    .get("flag")
+                    .and_then(|value| match value {
+                        SqlValue::Integer(flag) => flag.parse::<u32>().ok(),
+                        _ => None,
+                    })
+                    .context(codes::GROUP_STATE_INCOMPLETE)?;
+                let flag = (stored & !1) | u32::from(*saved);
                 let local_type = if *saved { 1 } else { 3 };
                 let values = [("flag", flag), ("local_type", local_type)];
                 patch_contact(location, keys, options, group_id, &values)?;
@@ -152,6 +172,17 @@ impl Core {
         }
         Ok(true)
     }
+}
+
+/// Record-based actions write their whole accepted change to the profile, so
+/// their operations report a complete projection with no gaps.
+pub(super) fn projects_completely(action: &GroupMutation) -> bool {
+    matches!(
+        action,
+        GroupMutation::Pin { .. }
+            | GroupMutation::Remark { .. }
+            | GroupMutation::SaveToContacts { .. }
+    )
 }
 
 /// Primary flags (field 8) of the `ModContact` an oplog opcode 2 request sent.

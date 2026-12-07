@@ -126,10 +126,13 @@ fn group_remark_and_save_to_contacts_save_only_what_wechat_accepted() {
     assert_eq!(done.state, "failed");
     assert_eq!(text(&core, "flag"), SqlValue::Integer("2".into()));
 
+    // WeChat's copy is pinned (0x800) but the profile has not heard yet:
+    // the write sends WeChat's flags, and the profile changes only bit 0x1.
+    snapshot.0.store(0x802, std::sync::atomic::Ordering::SeqCst);
     let (operation, _) = core.admit_group("one", save(true), "save-1").unwrap();
     let done = core
         .execute_group("one", &operation.id, |_, rpc| {
-            assert_eq!(p::scalar(&sent(rpc), 8).unwrap(), 3);
+            assert_eq!(p::scalar(&sent(rpc), 8).unwrap(), 0x803);
             Ok(oplog_reply(0))
         })
         .unwrap();

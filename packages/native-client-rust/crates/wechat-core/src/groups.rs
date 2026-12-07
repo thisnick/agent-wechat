@@ -351,10 +351,7 @@ impl Core {
                 result["groupId"] = Value::Null;
             }
         }
-        if matches!(
-            action,
-            GroupMutation::Remark { .. } | GroupMutation::SaveToContacts { .. }
-        ) {
+        if snapshots::projects_completely(&action) {
             result["projectionGaps"] = json!([]);
         }
         if let GroupMutation::Pin { pinned, .. } = &action {
@@ -538,12 +535,7 @@ impl Core {
                 .project_group_receipts(&op, &attempt, &receipts)
                 .is_ok();
             op.result["profileProjection"] = json!(if projected
-                && matches!(
-                    attempt.action,
-                    GroupMutation::Pin { .. }
-                        | GroupMutation::Remark { .. }
-                        | GroupMutation::SaveToContacts { .. }
-                )
+                && snapshots::projects_completely(&attempt.action)
                 && reply.accepted
                 && !keep_going
             {
@@ -911,7 +903,12 @@ impl Core {
                 return Ok(());
             }
         }
-        self.store.append_event_once(&op.account_id, &format!("group-mutation:{}:{receipt_count}", op.id), "group.updated", &json!({"operationId":op.id,"action":action_name(&attempt.action),"groupId":op.result["groupId"],"source":"native_mutation","remoteOutcome":"accepted_steps","receiptCount":receipt_count,"profileProjection":"partial"}))?;
+        let projection = if snapshots::projects_completely(&attempt.action) {
+            "complete"
+        } else {
+            "partial"
+        };
+        self.store.append_event_once(&op.account_id, &format!("group-mutation:{}:{receipt_count}", op.id), "group.updated", &json!({"operationId":op.id,"action":action_name(&attempt.action),"groupId":op.result["groupId"],"source":"native_mutation","remoteOutcome":"accepted_steps","receiptCount":receipt_count,"profileProjection":projection}))?;
         Ok(())
     }
     pub(crate) fn repair_group_mutations(&self, account: &str) -> Result<usize> {
@@ -958,7 +955,7 @@ impl Core {
                 .is_ok()
             {
                 op.result["profileProjection"] = json!(if fully_accepted
-                    && matches!(attempt.action, GroupMutation::Pin { .. })
+                    && snapshots::projects_completely(&attempt.action)
                 {
                     "complete"
                 } else {

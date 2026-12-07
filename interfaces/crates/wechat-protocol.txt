@@ -224,14 +224,14 @@ field wechat_protocol::GroupMutation::MyName::display_name | alloc::string::Stri
 field wechat_protocol::GroupMutation::MyName::group_id | alloc::string::String | MISSING DOC
 field wechat_protocol::GroupMutation::Pin::pinned | bool | MISSING DOC
 field wechat_protocol::GroupMutation::Pin::thread_id | alloc::string::String | MISSING DOC
-field wechat_protocol::GroupMutation::Remark::group_id | alloc::string::String | MISSING DOC
-field wechat_protocol::GroupMutation::Remark::remark | alloc::string::String | MISSING DOC
+field wechat_protocol::GroupMutation::Remark::group_id | alloc::string::String | The joined group, ending in `@chatroom`.
+field wechat_protocol::GroupMutation::Remark::remark | alloc::string::String | New remark, up to 256 bytes with no outer whitespace.
 field wechat_protocol::GroupMutation::RemoveMembers::group_id | alloc::string::String | MISSING DOC
 field wechat_protocol::GroupMutation::RemoveMembers::members | alloc::vec::Vec<alloc::string::String> | MISSING DOC
 field wechat_protocol::GroupMutation::Rename::group_id | alloc::string::String | MISSING DOC
 field wechat_protocol::GroupMutation::Rename::name | alloc::string::String | MISSING DOC
-field wechat_protocol::GroupMutation::SaveToContacts::group_id | alloc::string::String | MISSING DOC
-field wechat_protocol::GroupMutation::SaveToContacts::saved | bool | MISSING DOC
+field wechat_protocol::GroupMutation::SaveToContacts::group_id | alloc::string::String | The joined group, ending in `@chatroom`.
+field wechat_protocol::GroupMutation::SaveToContacts::saved | bool | True to save the group to Contacts, false to remove it.
 field wechat_protocol::GroupMutationReply::accepted | bool | MISSING DOC
 field wechat_protocol::GroupMutationReply::command_results | alloc::vec::Vec<i32> | MISSING DOC
 field wechat_protocol::GroupMutationReply::declared_count | core::option::Option<u32> | MISSING DOC

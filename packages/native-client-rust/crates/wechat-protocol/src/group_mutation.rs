@@ -366,7 +366,8 @@ pub fn group_contact_request(record: &ContactRecord, action: &GroupMutation) -> 
         "contact_flags_unresolved"
     );
     let flag = u32::try_from(p::scalar(&fields, 8)?)?;
-    ensure!(flag & 2 != 0, "ordinary_contact_required");
+    // Without bit 0x2 WeChat no longer counts this account as a member.
+    ensure!(flag & 2 != 0, "ordinary_group_required");
     let (remark, flag) = match action {
         GroupMutation::Remark { remark, .. } => {
             remark_text(remark)?;

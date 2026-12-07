@@ -381,7 +381,7 @@ pub fn apply_contact_pin_patch(
         return Ok(None);
     };
     let ordinary = if username.ends_with("@chatroom") {
-        crate::reader::joined_group(&fields, Some(flag))
+        crate::reader::thread_previews::joined_group(&fields, Some(flag))
     } else {
         !username.contains('@')
             && username != "filehelper"

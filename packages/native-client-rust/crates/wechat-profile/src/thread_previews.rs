@@ -36,7 +36,7 @@ impl ProfileReader {
             let name = text(&fields, "username").ok_or(ProfileError::InvalidMetadata)?;
             let flag = num(&fields, "flag").and_then(|flag| u32::try_from(flag).ok());
             let ordinary = if name.ends_with("@chatroom") {
-                crate::reader::joined_group(&fields, flag)
+                joined_group(&fields, flag)
             } else {
                 !name.contains('@')
                     && name != "filehelper"
@@ -221,4 +221,14 @@ impl ProfileReader {
             })
             .collect())
     }
+}
+
+/// A group row this account has joined. `local_type` is 2 for a joined group,
+/// 1 once it is saved to Contacts (WeChat checks flag bit 0x1 first), and 3
+/// after the official client removes it from Contacts. Membership is decided
+/// by flag bit 0x2 and `is_in_chat_room`, not by the type.
+pub(crate) fn joined_group(fields: &RawFields, flag: Option<u32>) -> bool {
+    matches!(crate::reader::num(fields, "local_type"), Some(1..=3))
+        && crate::reader::num(fields, "is_in_chat_room") == Some(1)
+        && flag.is_some_and(|flag| flag & 2 != 0)
 }
