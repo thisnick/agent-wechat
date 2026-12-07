@@ -307,8 +307,11 @@ impl Core {
                         let code = codes::CANCELLED.as_str();
                         return Ok(stop_record(receipts, idx, RecordStop::Cancelled, code));
                     }
+                    // A sign-in or ownership change carries its code. A local failure without
+                    // one (a store read, a worker join) is not an account change: nothing was
+                    // sent, so report the forward as interrupted.
                     let code = ErrorCode::of(&error)
-                        .unwrap_or(codes::AUTHORIZATION_GENERATION_CHANGED)
+                        .unwrap_or(codes::FORWARD_OPERATION_INTERRUPTED)
                         .as_str();
                     return Ok(stop_record(receipts, idx, RecordStop::Failed, code));
                 }
@@ -407,11 +410,22 @@ impl Core {
         source: &str,
         cancel: &AtomicBool,
     ) -> Result<Option<Vec<u8>>> {
-        let Some(asset) = self
+        // The fallback thumbnail is optional: failing to get it means no thumbnail, unless this
+        // forward was cancelled or the daemon is stopping.
+        let asset = match self
             .resolve_source_thumbnail(account, source, cancel, RECORD_UPLOAD_LIMIT)
-            .await?
-        else {
-            return Ok(None);
+            .await
+        {
+            Ok(Some(asset)) => asset,
+            Ok(None) => return Ok(None),
+            Err(error)
+                if codes::FORWARD_OPERATION_INTERRUPTED.is(&error)
+                    || cancel.load(Ordering::SeqCst)
+                    || self.stopping.load(Ordering::Acquire) =>
+            {
+                return Err(error);
+            }
+            Err(_) => return Ok(None),
         };
         let core = self.clone();
         let account_s = account.to_owned();
