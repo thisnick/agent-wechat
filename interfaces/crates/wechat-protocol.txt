@@ -24,6 +24,9 @@ const wechat_protocol::calls::video_packet::P2S_SCENE_NORMAL | u32 | `video_p2s.
 const wechat_protocol::calls::video_packet::VIDEO_ARQ_RESPONSE_PREFIX | u8 | First byte of a `0x67` ARQ response (retransmitted RSM video packet).
 const wechat_protocol::calls::video_qos::POST_DROP_KEYFRAME_HOLD_MS | u64 | Longest time received P-frames are held after an unrecovered frame loss while waiting for a keyframe. Shared by the receive path, which keeps showing the last good picture, and by P2S telemetry, so both agree on frames lost in the network. Frames the daemon drops from its own queue are held by the receive path only.
 const wechat_protocol::contact_sync::CONTACT_SELECTOR | u64 | MISSING DOC
+const wechat_protocol::favorites::BATCH_DELETE_LIMIT | usize | Maximum IDs in a single reviewed batch-delete request.
+const wechat_protocol::favorites::BATCH_LIMIT | usize | Maximum identifiers per read-only detail request.
+const wechat_protocol::favorites::BATCH_TAG_LIMIT | usize | Maximum items in one reviewed, non-atomic tag addition workflow.
 const wechat_protocol::file_upload::MAX_RESERVED_FILE_BYTES | usize | MISSING DOC
 const wechat_protocol::forward::MAX_COMBINE_FORWARD_ITEMS | usize | Maximum number of source messages packaged into one combine-and-forward (`49/19`) record.
 const wechat_protocol::forward::MAX_FORWARD_APP_MSG_XML_BYTES | usize | Maximum serialized byte length of a forwarded or combined type-`49` app-message XML payload.
@@ -75,6 +78,14 @@ enum wechat_protocol::calls::video_packet::VideoWireCodec | enum | Wire codec id
 enum wechat_protocol::calls::video_qos::KeyframeRequestReason | enum | Reason a video keyframe request (`0x66 IRequest`) was scheduled.
 enum wechat_protocol::crypto::Curve | enum | Named elliptic curves used by WeChat transport and authentication key agreement.
 enum wechat_protocol::custom_stickers::CustomStickerMutation | enum | One membership or placement intent. It is not an automatic retry policy.
+enum wechat_protocol::favorites::FavoriteHtmlRouteCheck | enum | Redacted stage of the existing authenticated HTML upload-route decoder. Carries no selectors, endpoints, identities, or credentials.
+enum wechat_protocol::favorites::FavoriteNoteLayoutAsset | enum | One reviewed attachment in the intended body order. Prior rows can only be reused by exact HTML identity. Transfer additions require independent receipts.
+enum wechat_protocol::favorites::FavoriteTagBatchStatus | enum | Outcome of updating tags for one item in a batch tag addition workflow.
+enum wechat_protocol::favorites::MixedNoteBlock | enum | One block of locally reviewed note content. Media bytes live separately.
+enum wechat_protocol::favorites::MixedNoteMediaFormat | enum | Bounded original-file formats supported by the offline registration profile. These are not transport capabilities or transcode requests.
+enum wechat_protocol::favorites::MixedNoteMediaKind | enum | Reference that must be paired with this block's completed CDN receipt.
+enum wechat_protocol::favorites::NoteRegistration | enum | The outcome after the service has acknowledged a favorite save or replacement. Errors during the write, including an unknown outcome, are returned separately and must be handled by the caller's persistent write fence.
+enum wechat_protocol::favorites::Write | enum | The only supported cloud favorite changes. Every request is scoped to the owning account and called with a pre-handoff confirmation fence.
 enum wechat_protocol::media::LargeCdnRoute | enum | MISSING DOC
 enum wechat_protocol::media::LargeFileDownloadControl | enum | Only these fixed, nonsecret numeric controls can enter a stored diagnostic.
 enum wechat_protocol::media::LargeFileDownloadError | enum | Strict rejection details. Unknown keys and response bytes are never retained.
@@ -696,6 +707,68 @@ field wechat_protocol::custom_stickers::CustomStickerPage::next_data | alloc::ve
 field wechat_protocol::custom_stickers::CustomStickerPage::next_index | core::option::Option<u32> | Native continuation index; absence remains absence.
 field wechat_protocol::custom_stickers::CustomStickerPage::raw | alloc::vec::Vec<u8> | Original response, including fields unknown to this decoder.
 field wechat_protocol::custom_stickers::CustomStickerPage::version | core::option::Option<alloc::string::String> | Server version extension, used only after a complete list.
+field wechat_protocol::favorites::Change::deleted | bool | Whether this record is an explicit tombstone.
+field wechat_protocol::favorites::Change::id | u32 | Favorite item identifier.
+field wechat_protocol::favorites::Change::kind | i32 | Protocol favorite item kind.
+field wechat_protocol::favorites::Change::sequence | u32 | Server-assigned item sequence number.
+field wechat_protocol::favorites::Change::updated | u32 | Last-updated Unix timestamp in seconds.
+field wechat_protocol::favorites::Detail::content | alloc::vec::Vec<u8> | Raw UTF-8 `<favitem>` XML payload bytes.
+field wechat_protocol::favorites::Detail::deleted | bool | Whether the item is deleted.
+field wechat_protocol::favorites::Detail::id | u32 | Favorite item identifier.
+field wechat_protocol::favorites::Detail::sequence | u32 | Server-assigned item sequence number.
+field wechat_protocol::favorites::Detail::updated | u32 | Last-updated Unix timestamp in seconds.
+field wechat_protocol::favorites::FavoriteHtmlRouteCheck::FrontAddress::0 | u32 | -
+field wechat_protocol::favorites::FavoriteHtmlRouteCheck::FrontExtension::0 | u32 | -
+field wechat_protocol::favorites::FavoriteHtmlRouteCheck::InheritedDialPolicy::0 | u32 | -
+field wechat_protocol::favorites::FavoriteHtmlRouteCheck::RouteTableExtension::0 | u32 | -
+field wechat_protocol::favorites::FavoriteNoteLayoutAsset::Existing::html_id | alloc::string::String | Exact authenticated HTML reference, not a public media URL.
+field wechat_protocol::favorites::FavoriteNoteLayoutAsset::New::data_id | alloc::string::String | Fresh legacy datum identity stable for this edit intent.
+field wechat_protocol::favorites::FavoriteNoteLayoutAsset::New::reference | wechat_protocol::favorites::note::MixedNoteMediaRef | Typed position and fresh HTML identity from the trusted editor.
+field wechat_protocol::favorites::FavoriteNoteLayoutAsset::NewLocation::block_index | usize | Zero-based block position in the reviewed HTML.
+field wechat_protocol::favorites::FavoriteNoteLayoutAsset::NewLocation::data_id | alloc::string::String | Fresh datum identity stable for this edit intent.
+field wechat_protocol::favorites::FavoriteNoteLayoutAsset::NewLocation::html_id | alloc::string::String | Fresh native HTML reference, not a map URL.
+field wechat_protocol::favorites::FavoriteNoteLayoutAsset::NewLocation::location | wechat_protocol::favorites::note::FavoriteNoteLocation | Validated native, locator-free location descriptor.
+field wechat_protocol::favorites::FavoriteUploadProfile::additional_configuration | bool | The response contains a special selector, extra predicates or route configuration beyond the four ordinary selection fields.
+field wechat_protocol::favorites::FavoriteUploadProfile::html_route_check | core::option::Option<wechat_protocol::favorites::safe_route::FavoriteHtmlRouteCheck> | Stage of the basic HTML route admission check, without route details.
+field wechat_protocol::favorites::FavoriteUploadProfile::normal_candidate | bool | A normal rule has compatible selectors and references a returned config.
+field wechat_protocol::favorites::FavoriteUploadProfile::safe_candidate | bool | A safe rule has compatible selectors and references a returned config.
+field wechat_protocol::favorites::FavoriteUploadProfile::safe_html_route_admitted | bool | The basic IPv4 safe route passed structural, identity and TLS-mode admission. This does not establish a network connection.
+field wechat_protocol::favorites::FavoriteUploadProfile::safe_video_route_admitted | bool | The requested Favorite video file type passed safe IPv4/TLS route admission; this is not a successful upload.
+field wechat_protocol::favorites::FavoriteUploadProfile::video_route_check | core::option::Option<wechat_protocol::favorites::safe_route::FavoriteHtmlRouteCheck> | Failure stage for the video route, with no account data or addresses.
+field wechat_protocol::favorites::MixedNoteBlock::Link::address | alloc::string::String | The validated address, never fetched by constructing the note.
+field wechat_protocol::favorites::MixedNoteBlock::Link::text | alloc::string::String | The visible plain-text label.
+field wechat_protocol::favorites::MixedNoteBlock::Location::0 | wechat_protocol::favorites::note::FavoriteNoteLocation | -
+field wechat_protocol::favorites::MixedNoteBlock::Text::0 | alloc::string::String | -
+field wechat_protocol::favorites::MixedNoteBlock::Todo::checked | bool | Whether the task was marked complete in the reviewed draft.
+field wechat_protocol::favorites::MixedNoteBlock::Todo::text | alloc::string::String | The authored text of the task.
+field wechat_protocol::favorites::MixedNoteIdentity::body_id | alloc::string::String | Identity of the uploaded HTML body.
+field wechat_protocol::favorites::MixedNoteIdentity::client_id | alloc::string::String | Decimal id of the add-item request.
+field wechat_protocol::favorites::MixedNoteIdentity::created | u32 | Creation timestamp for the source.
+field wechat_protocol::favorites::MixedNoteIdentity::source_id | alloc::string::String | Identity of the favorite source.
+field wechat_protocol::favorites::MixedNoteIdentity::summary_id | alloc::string::String | Identity of the summary, or empty when the document has none.
+field wechat_protocol::favorites::MixedNoteMediaRef::block_index | usize | Zero-based block index, not a CDN locator or remote item ID.
+field wechat_protocol::favorites::MixedNoteMediaRef::html_id | alloc::string::String | Element identifier written to both the HTML object and attachment row.
+field wechat_protocol::favorites::MixedNoteMediaRef::kind | wechat_protocol::favorites::note::MixedNoteMediaKind | Media kind that must be preserved by the attachment upload.
+field wechat_protocol::favorites::NoteRegistration::AwaitingReadback::id | u32 | Acknowledged favorite item identifier awaiting readback.
+field wechat_protocol::favorites::NoteRegistration::Confirmed::id | u32 | Confirmed favorite item identifier.
+field wechat_protocol::favorites::Page::changes | alloc::vec::Vec<wechat_protocol::favorites::Change> | Decoded favorite changes in this page.
+field wechat_protocol::favorites::Page::more | bool | Whether more pages remain on the server.
+field wechat_protocol::favorites::Page::next_key | alloc::vec::Vec<u8> | Opaque sync key for the next page.
+field wechat_protocol::favorites::Write::Delete::id | u32 | Target favorite item identifier.
+field wechat_protocol::favorites::Write::EditLink::id | u32 | Target favorite item identifier.
+field wechat_protocol::favorites::Write::EditLink::revised_xml | alloc::string::String | Updated `<favitem>` XML payload.
+field wechat_protocol::favorites::Write::EditText::id | u32 | Target favorite item identifier.
+field wechat_protocol::favorites::Write::EditText::revised_xml | alloc::string::String | Updated `<favitem>` XML payload.
+field wechat_protocol::favorites::Write::SaveLink::address | alloc::string::String | Normalized web URL.
+field wechat_protocol::favorites::Write::SaveLink::client_id | alloc::string::String | Caller-supplied idempotency client identifier.
+field wechat_protocol::favorites::Write::SaveLink::created | u32 | Creation timestamp in Unix seconds.
+field wechat_protocol::favorites::Write::SaveLink::title | alloc::string::String | Link title.
+field wechat_protocol::favorites::Write::SaveNote::0 | alloc::sync::Arc<wechat_protocol::favorites::note::uploaded::UploadedTextNote> | -
+field wechat_protocol::favorites::Write::SaveText::client_id | alloc::string::String | Caller-supplied idempotency client identifier.
+field wechat_protocol::favorites::Write::SaveText::created | u32 | Creation timestamp in Unix seconds.
+field wechat_protocol::favorites::Write::SaveText::text | alloc::string::String | Plain-text body content.
+field wechat_protocol::favorites::Write::Tags::id | u32 | Target favorite item identifier.
+field wechat_protocol::favorites::Write::Tags::tags | alloc::vec::Vec<alloc::string::String> | Full tag list to persist on the item.
 field wechat_protocol::file_upload::FileUploadReservation::file_upload_token | alloc::string::String | MISSING DOC
 field wechat_protocol::file_upload::FileUploadReservation::overwrite_newmsgid | u64 | MISSING DOC
 field wechat_protocol::forward::AppMsgSendParams::client_id | alloc::string::String | Persisted unique client message ID used to correlate the reply.
@@ -1166,6 +1239,23 @@ fn wechat_protocol::NativeClient::download_app_attach_chunk | async fn(&self, re
 fn wechat_protocol::NativeClient::download_avatars | async fn(&self, usernames: &[alloc::string::String]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::wire::AvatarBytes>> | MISSING DOC
 fn wechat_protocol::NativeClient::download_voice_chunk | async fn(&self, server_message_id: u64, total_length: u32, offset: u32) -> anyhow::Result<wechat_protocol::wire::VoiceChunk> | MISSING DOC
 fn wechat_protocol::NativeClient::export_account_state | fn(&self) -> anyhow::Result<wechat_protocol::client::AccountState> | Export secret state for persistence. This snapshot does not transfer ownership or authorize another writer; use quiesce_and_export for handoff.
+fn wechat_protocol::NativeClient::favorite_add_tags_batch_guarded | async fn<F, C>(&self, targets: alloc::vec::Vec<(u32, u32)>, additions: alloc::vec::Vec<alloc::string::String>, before_submit: F, current: C) -> anyhow::Result<core::option::Option<alloc::vec::Vec<(u32, wechat_protocol::favorites::mutation::FavoriteTagBatchStatus)>>> where F: core::ops::function::Fn() -> anyhow::Result<()> + core::clone::Clone + wechat_protocol::transport::MaybeSend + 'static, C: core::ops::function::Fn() -> anyhow::Result<()> + core::clone::Clone + wechat_protocol::transport::MaybeSend + 'static | Add reviewed tags to each selected favorite without replacing any existing label. This is a sequence of guarded native single-item writes, not a server-side transaction or compare-and-set. A stale/unsupported initial selection returns None. After this proof every item has one outcome; an ambiguous write stops the suffix.
+fn wechat_protocol::NativeClient::favorite_confirm_update_guarded | async fn<F, C>(&self, operation: wechat_protocol::favorites::mutation::Write, sequence: u32, before_submit: F, current: C) -> anyhow::Result<wechat_protocol::favorites::note::uploaded::NoteRegistration> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + wechat_protocol::transport::MaybeSend + 'static, C: core::ops::function::Fn() -> anyhow::Result<()> + core::clone::Clone + wechat_protocol::transport::MaybeSend + 'static | Submit one reviewed text, link, or tags update and independently confirm its effect on the same account and Favorite ID. The caller must have reviewed the current sequence before calling. Neither the write nor the single post-acknowledgement detail request is repeated.
+fn wechat_protocol::NativeClient::favorite_delete_batch_guarded | async fn<F, C>(&self, targets: alloc::vec::Vec<(u32, u32)>, before_submit: F, current: C) -> anyhow::Result<core::option::Option<alloc::vec::Vec<(u32, bool)>>> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + wechat_protocol::transport::MaybeSend + 'static, C: core::ops::function::Fn() -> anyhow::Result<()> + core::clone::Clone + wechat_protocol::transport::MaybeSend + 'static | Delete one exact, reviewed batch from the signed-in account. Fresh detail must confirm every selected version; None means no write. Results follow the requested ID order; true means that item's receipt returned zero. This is not a tombstone/readback or a server-side CAS. The caller must distinguish a failure after handoff and never retry it automatically, because the common reply may not describe what applied.
+fn wechat_protocol::NativeClient::favorite_original_read_route_guarded | async fn<F>(&self, video: bool, before_submit: F) -> anyhow::Result<wechat_protocol::favorites::safe_route::FavoriteReadRoute> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + wechat_protocol::transport::MaybeSend + 'static | Read the authenticated safe HTTP Pipeline route for an original image or video in a legacy Favorite note. Never switches to a playback copy.
+fn wechat_protocol::NativeClient::favorite_read_route_guarded | async fn<F>(&self, before_submit: F) -> anyhow::Result<wechat_protocol::favorites::safe_route::FavoriteReadRoute> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + wechat_protocol::transport::MaybeSend + 'static | Read the account's authenticated safe TLS front for legacy HTML notes. It is not a fallback from the separate upload profile.
+fn wechat_protocol::NativeClient::favorite_register_inline_guarded | async fn<F, C>(&self, operation: impl core::convert::Into<alloc::sync::Arc<wechat_protocol::favorites::mutation::Write>>, before_submit: F, current: C) -> anyhow::Result<wechat_protocol::favorites::note::uploaded::NoteRegistration> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + wechat_protocol::transport::MaybeSend + 'static, C: core::ops::function::Fn() -> anyhow::Result<()> + core::clone::Clone + wechat_protocol::transport::MaybeSend + 'static | Save a self-authored text/link copy and confirm only the exact new favorite returned by AddFav. The write is never retried. An unverified positive ID is reported separately so callers can keep a durable fence.
+fn wechat_protocol::NativeClient::favorite_register_uploaded_chat_media_guarded | async fn<F, C>(&self, asset: impl core::convert::Into<alloc::sync::Arc<wechat_protocol::favorites::note::UploadedFavoriteChatMedia>>, before_submit: F, current: C) -> anyhow::Result<wechat_protocol::favorites::note::uploaded::NoteRegistration> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + wechat_protocol::transport::MaybeSend + 'static, C: core::ops::function::Fn() -> anyhow::Result<()> + core::clone::Clone + wechat_protocol::transport::MaybeSend + 'static | Register one reviewed direct-chat image/video after its two distinct storage roles have completed, then verify only the returned Favorite ID on the same lease. Do not repeat an unconfirmed registration.
+fn wechat_protocol::NativeClient::favorite_register_uploaded_mixed_note_guarded | async fn<F>(&self, note: impl core::convert::Into<alloc::sync::Arc<wechat_protocol::favorites::note::uploaded::UploadedMixedNote>>, current: F) -> anyhow::Result<wechat_protocol::favorites::note::uploaded::NoteRegistration> where F: core::ops::function::Fn() -> anyhow::Result<()> + core::clone::Clone + wechat_protocol::transport::MaybeSend + 'static | Commit one already reconciled mixed note to the current account. The caller must have persisted consent and independently acknowledged the body, originals and thumbnails. No mixed content is sent here unless that complete receipt-bound declaration exists. A caller may share the declaration in memory to verify a later read-only lookup after an acknowledged save.
+fn wechat_protocol::NativeClient::favorite_register_uploaded_text_note_guarded | async fn<F>(&self, note: impl core::convert::Into<alloc::sync::Arc<wechat_protocol::favorites::note::uploaded::UploadedTextNote>>, current: F) -> anyhow::Result<wechat_protocol::favorites::note::uploaded::NoteRegistration> where F: core::ops::function::Fn() -> anyhow::Result<()> + core::clone::Clone + wechat_protocol::transport::MaybeSend + 'static | Commit an already-uploaded text-note document to the signed-in account, then read precisely the acknowledged ID back. This does not transfer the HTML attachment. The caller must persist the intent before invoking it and must not retry automatically if the write outcome is unknown.
+fn wechat_protocol::NativeClient::favorite_replace_note_guarded | async fn<F>(&self, replacement: wechat_protocol::favorites::note_revision::FavoriteNoteReplacement, current: F) -> anyhow::Result<wechat_protocol::favorites::note::uploaded::NoteRegistration> where F: core::ops::function::Fn() -> anyhow::Result<()> + core::clone::Clone + wechat_protocol::transport::MaybeSend + 'static | Replace an owned legacy note in place, only after rereading precisely the approved revision. A concurrent server update may still cause a conflict. No automatic retry, add-item fallback or second write occurs. Persist and serialize edit intents for this account and ID before use.
+fn wechat_protocol::NativeClient::favorite_safe_media_route_guarded | async fn<F>(&self, video: bool, before_submit: F) -> anyhow::Result<wechat_protocol::favorites::safe_route::FavoriteSafeRoute> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + wechat_protocol::transport::MaybeSend + 'static | Fetch authenticated safe TLS storage routes for legacy Favorite media. Select video independently using its actual storage file type. An authenticated rule may cover all file types; no chat route is used.
+fn wechat_protocol::NativeClient::favorite_safe_route_guarded | async fn<F>(&self, before_submit: F) -> anyhow::Result<wechat_protocol::favorites::safe_route::FavoriteSafeRoute> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + wechat_protocol::transport::MaybeSend + 'static | Fetch the current account's authenticated TLS front configuration for the basic HTML note packet selector. This does not make a CDN request. A failed admission must not fall back to chat or ordinary upload.
+fn wechat_protocol::NativeClient::favorite_sight_read_route_guarded | async fn<F>(&self, before_submit: F) -> anyhow::Result<wechat_protocol::favorites::safe_route::FavoriteReadRoute> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + wechat_protocol::transport::MaybeSend + 'static | Read only the exact authenticated Safe HTTP Pipeline profile for an original Favorite short video (SIGHT). No generic download, separate upload, or ordinary CDN rule is a fallback.
+fn wechat_protocol::NativeClient::favorite_upload_profile_guarded | async fn<F>(&self, before_submit: F) -> anyhow::Result<wechat_protocol::favorites::upload_profile::FavoriteUploadProfile> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + wechat_protocol::transport::MaybeSend + 'static | Read a redacted report of the current account's favorite note upload rule candidates. This invokes the authenticated CDN bootstrap only; it does not send a note or any attachment.
+fn wechat_protocol::NativeClient::favorite_write_guarded | async fn<F>(&self, operation: wechat_protocol::favorites::mutation::Write, before_submit: F) -> anyhow::Result<u32> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + wechat_protocol::transport::MaybeSend + 'static | Submit one reviewed favorite change. No retry is performed by this operation.
+fn wechat_protocol::NativeClient::favorites_delta_guarded | async fn<F>(&self, key: alloc::vec::Vec<u8>, before_submit: F) -> anyhow::Result<wechat_protocol::favorites::Page> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + wechat_protocol::transport::MaybeSend + 'static | Poll the signed-in account's general favorites, stopping at one server page.
+fn wechat_protocol::NativeClient::favorites_details_guarded | async fn<F>(&self, ids: alloc::vec::Vec<u32>, before_submit: F) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::favorites::Detail>> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + wechat_protocol::transport::MaybeSend + 'static | Read details for identifiers returned by the account's favorites sync.
 fn wechat_protocol::NativeClient::from_account_with_transport | fn(state: wechat_protocol::client::AccountState, options: wechat_protocol::client::NativeOptions, transport: wechat_protocol::transport::ProtocolTransport) -> anyhow::Result<Self> | Bind an accepted account to a client backed by a pluggable [`crate::transport::ProtocolTransport`].
 fn wechat_protocol::NativeClient::from_account_with_transport_and_persistence | fn(state: wechat_protocol::client::AccountState, options: wechat_protocol::client::NativeOptions, transport: wechat_protocol::transport::ProtocolTransport, persistence: alloc::sync::Arc<dyn wechat_protocol::client::account::AccountPersistence>) -> anyhow::Result<Self> | Bind an accepted account with both a pluggable [`crate::transport::ProtocolTransport`] and a data-only persistence callback. Construction performs no network operation or initial write.
 fn wechat_protocol::NativeClient::group_detail_raw | async fn(&self, group_id: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
@@ -1515,6 +1605,78 @@ fn wechat_protocol::decode_group_detail | fn(raw: &[u8], group: &str) -> anyhow:
 fn wechat_protocol::decode_group_inventory | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::client::group_inventory::GroupMetadataPage> | MISSING DOC
 fn wechat_protocol::decode_group_member_pinyin | fn(rpc: &wechat_protocol::client::group_mutation::GroupRpc, raw: &[u8], requested: &[alloc::string::String]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::client::group_mutation::GroupMemberPinyin>> | Decode server-supplied nickname pinyin (`MemberResp` fields 4 and 5) from an accepted `CreateChatRoom` (CGI 119) or `AddChatRoomMember` (CGI 120) reply. Returns an empty list for other group RPCs or non-zero service codes.
 fn wechat_protocol::decode_group_mutation | fn(rpc: &wechat_protocol::client::group_mutation::GroupRpc, raw: &[u8], requested: &[alloc::string::String]) -> anyhow::Result<wechat_protocol::client::group_mutation::GroupMutationReply> | MISSING DOC
+fn wechat_protocol::favorites::FavoriteDirectChatMediaSource::matches_owner | fn(&self, owner: &str) -> bool | Confirm this reviewed source can be bound to the signed-in owner, before any transfer is started.
+fn wechat_protocol::favorites::FavoriteDirectChatMediaSource::new | fn(peer: alloc::string::String, outgoing: bool, server_id: u64, created: u32) -> anyhow::Result<Self> | Bind a verified direct-chat message and the creation time of this new Favorite. `created` is not the timestamp of the original message.
+fn wechat_protocol::favorites::FavoriteHtmlRouteCheck::label | fn(self) -> &'static str | Stable redacted stage identifier for diagnostics.
+fn wechat_protocol::favorites::FavoriteHtmlRouteCheck::rejected_field | fn(self) -> core::option::Option<u32> | Schema tag of a rejected extension, not the field's contents.
+fn wechat_protocol::favorites::FavoriteNoteLocation::from_favorite_detail | fn(detail: &wechat_protocol::favorites::Detail) -> anyhow::Result<Self> | Copy an exact standalone location declaration. The caller must have read this selected item with a guard for the same signed-in account.
+fn wechat_protocol::favorites::FavoriteNoteRevision::bind | fn(self, upload: wechat_protocol::favorites::note::NoteDocumentUpload) -> anyhow::Result<wechat_protocol::favorites::note_revision::FavoriteNoteReplacement> | Bind the exact replacement HTML to a positive safe-storage ACK. A legacy or caller-created locator/digest tuple is insufficient here.
+fn wechat_protocol::favorites::FavoriteNoteRevision::bind_layout | fn(self, upload: wechat_protocol::favorites::note::NoteDocumentUpload, additions: alloc::vec::Vec<wechat_protocol::favorites::note::UploadedMixedNoteAttachment>) -> anyhow::Result<wechat_protocol::favorites::note_revision::FavoriteNoteReplacement> | Reconcile new uploads in manifest order, excluding already-authenticated prior rows. A removed row does not cause a separate storage deletion.
+fn wechat_protocol::favorites::FavoriteNoteRevision::can_edit | fn(prior: &wechat_protocol::favorites::Detail, owner: &str) -> bool | Check the current favorite is an owned legacy note in the subset that preserves its existing resources and tags. This makes no request.
+fn wechat_protocol::favorites::FavoriteNoteRevision::can_edit_layout | fn(prior: &wechat_protocol::favorites::Detail, owner: &str) -> bool | Check every existing row is an eligible image, video, original-only PDF or locator-free location in the supported layout profile.
+fn wechat_protocol::favorites::FavoriteNoteRevision::can_replace_text_preserving_voice | fn(prior: &wechat_protocol::favorites::Detail, owner: &str) -> bool | Separately admit an owned note with an existing classical SILK row to a text-only edit. This grants no authority to edit or move a voice row or to use any of the other note editors.
+fn wechat_protocol::favorites::FavoriteNoteRevision::can_structure_blocks | fn(prior: &wechat_protocol::favorites::Detail, owner: &str) -> bool | Recover a legacy declaration for reviewed plain body blocks, including summaryless notes that have only a transferred HTML body.
+fn wechat_protocol::favorites::FavoriteNoteRevision::can_structure_links | fn(prior: &wechat_protocol::favorites::Detail, owner: &str) -> bool | Admit the known, owned classic shape for typed link insertion or removal. The bridge separately validates eligible authenticated HTML.
+fn wechat_protocol::favorites::FavoriteNoteRevision::can_structure_paragraphs | fn(prior: &wechat_protocol::favorites::Detail, owner: &str) -> bool | Admit paragraph structure edits under the same exact owned-note and paired-summary requirements as other body edits.
+fn wechat_protocol::favorites::FavoriteNoteRevision::can_toggle_todos | fn(prior: &wechat_protocol::favorites::Detail, owner: &str) -> bool | Admit an owned legacy declaration for a prospective checkbox-only edit. The trusted editor must separately verify the original HTML and discover a supported checklist before enabling the action.
+fn wechat_protocol::favorites::FavoriteNoteRevision::prepare | fn(prior: &wechat_protocol::favorites::Detail, owner: &str, revised_html: &[u8], revised_summary: &str, new_body_id: &str, new_summary_id: &str) -> anyhow::Result<Self> | Check a reviewed, trusted legacy HTML text or inline-link edit before sending bytes. A link contributes its visible label, not its address, to the caller-projected summary. The body and summary IDs must be fresh and stable for this edit intent. The editor, not the XML codec, verifies the exact preserved HTML spans.
+fn wechat_protocol::favorites::FavoriteNoteRevision::prepare_block_structure | fn(prior: &wechat_protocol::favorites::Detail, owner: &str, revised_html: &[u8], revised_summary: core::option::Option<&str>, new_body_id: &str, new_summary_id: &str) -> anyhow::Result<Self> | Compile an exact checked block edit. An absent summary means the visible text did not change and its old declaration must be retained. An empty summary explicitly removes the paired fields, but only with retained media or a canonical legacy divider-only body.
+fn wechat_protocol::favorites::FavoriteNoteRevision::prepare_layout | fn(prior: &wechat_protocol::favorites::Detail, owner: &str, revised_html: &[u8], summary: &str, new_body_id: &str, new_summary_id: &str, manifest: &[wechat_protocol::favorites::note_revision::FavoriteNoteLayoutAsset]) -> anyhow::Result<Self> | Prepare the ordered media layout produced by a trusted editor for the same authenticated legacy HTML. Text is not changed in this operation: both original summary texts are retained verbatim. The projected summary is accepted only as bounded editor context, not sent. An originally summaryless note keeps both summary fields absent, requires at least one media/location row after editing, and accepts an empty summary ID.
+fn wechat_protocol::favorites::FavoriteNoteRevision::prepare_link_address | fn(prior: &wechat_protocol::favorites::Detail, owner: &str, revised_html: &[u8], new_body_id: &str, new_summary_id: &str) -> anyhow::Result<Self> | Prepare a reviewed legacy link address change. The trusted editor verifies that only approved href spans changed in authenticated HTML. The existing visible summary texts are kept byte-for-byte; both the body and summary receive fresh datum IDs as on an ordinary save.
+fn wechat_protocol::favorites::FavoriteNoteRevision::prepare_link_structure | fn(prior: &wechat_protocol::favorites::Detail, owner: &str, revised_html: &[u8], revised_summary: &str, new_body_id: &str, new_summary_id: &str) -> anyhow::Result<Self> | Prepare an approved insertion/removal of inline links in an owned note, without changing its attachment set. An empty projected summary removes both summary fields only when a real media/location row stays. The bridge must verify the exact HTML change and visible projection.
+fn wechat_protocol::favorites::FavoriteNoteRevision::prepare_paragraph_structure | fn(prior: &wechat_protocol::favorites::Detail, owner: &str, revised_html: &[u8], revised_summary: &str, new_body_id: &str, new_summary_id: &str) -> anyhow::Result<Self> | Prepare a lossless paragraph edit on a fresh owned note. The bridge authenticates the prior body and rewrites only the reviewed plain paragraph ranges. Independently stored titles and all attachment rows stay untouched.
+fn wechat_protocol::favorites::FavoriteNoteRevision::prepare_text_preserving_voice | fn(prior: &wechat_protocol::favorites::Detail, owner: &str, revised_html: &[u8], revised_summary: &str, new_body_id: &str, new_summary_id: &str) -> anyhow::Result<Self> | The trusted editor must change only admitted ordinary text spans in the exact old HTML. Re-register its acknowledged new body, not any of the old audio bytes. All existing attachment rows are copied verbatim.
+fn wechat_protocol::favorites::FavoriteNoteRevision::prepare_todo_state | fn(prior: &wechat_protocol::favorites::Detail, owner: &str, revised_html: &[u8], new_body_id: &str) -> anyhow::Result<Self> | Prepare a checkbox-only edit produced by the trusted editor, which has verified exact in-place changes to canonical checked bytes in the authenticated old HTML. Retain both summary fields and the existing summary datum ID, whether the prior note has a summary or not.
+fn wechat_protocol::favorites::FavoriteNoteRevision::prepare_todo_text | fn(prior: &wechat_protocol::favorites::Detail, owner: &str, revised_html: &[u8], revised_summary: &str, new_body_id: &str, new_summary_id: &str) -> anyhow::Result<Self> | Prepare a verified in-place checklist label edit, optionally with reviewed checked-state changes. Rewrite the paired summary, but keep the checkbox path's attachment alias and newer-sequence protections.
+fn wechat_protocol::favorites::FavoriteReadRoute::config | fn(&self) -> &wechat_protocol::media::CdnConfig | TLS front and selected credential for a Favorite original read only.
+fn wechat_protocol::favorites::FavoriteReadRoute::filetype | fn(&self) -> u32 | Exact proved file type for this read, not the rule's wildcard.
+fn wechat_protocol::favorites::FavoriteReadRoute::matched_predicates | fn(&self) -> [u32; 4] | Exact selector fields of the selected safe download rule.
+fn wechat_protocol::favorites::FavoriteReadRoute::tls_name | fn(&self) -> &str | Name for TLS certificate verification only; never a DNS dial target.
+fn wechat_protocol::favorites::FavoriteSafeRoute::config | fn(&self) -> &wechat_protocol::media::CdnConfig | Current account-bound safe CDN identity and authenticated TLS front addresses. Keep this object in the native transport, not application UI.
+fn wechat_protocol::favorites::FavoriteSafeRoute::filetype | fn(&self) -> u32 | Exact storage file type selected for this safe upload.
+fn wechat_protocol::favorites::FavoriteSafeRoute::matched_predicates | fn(&self) -> [u32; 4] | Exact selector fields of the matching signed-priority rule. A zero is the server's wildcard, not a locally substituted selector.
+fn wechat_protocol::favorites::FavoriteSafeRoute::tls_name | fn(&self) -> &str | Name for TLS certificate verification only; never a DNS dial target.
+fn wechat_protocol::favorites::FavoriteStorageDocumentPacket::accept_reply | fn(self, version: u32, body: &[u8]) -> anyhow::Result<wechat_protocol::favorites::note::NoteDocumentUpload> | Consume the single pending packet and validate its reply body.
+fn wechat_protocol::favorites::FavoriteStorageDocumentPacket::payload_fields | fn(&self) -> wechat_protocol::media::CdnFields | Exact payload fields, excluding routing, account authentication and optional negotiated headers. These fields alone are not a request.
+fn wechat_protocol::favorites::FavoriteStorageDocumentPacket::prepare | fn(document: &wechat_protocol::favorites::note::TextNoteDocument, sequence: u32) -> anyhow::Result<Self> | Prepare one document with a fresh binary key, wrapped by the ordinary version-1 upload public key. This is not a fallback for a safe or extension-configured route.
+fn wechat_protocol::favorites::FavoriteStorageDocumentPacket::prepare_mixed | fn(document: &wechat_protocol::favorites::note::MixedNoteDocument, sequence: u32) -> anyhow::Result<Self> | Prepare the separately stored HTML body of a mixed note. This does not prepare or acknowledge any of its media references.
+fn wechat_protocol::favorites::FavoriteStorageDocumentPacket::prepare_safe_document | fn(document: &wechat_protocol::favorites::note::TextNoteDocument, sequence: u32, route: &wechat_protocol::favorites::safe_route::FavoriteSafeRoute) -> anyhow::Result<Self> | Prepare the data portion for the safe packet variant. Does not send a request or choose between candidate CDN configurations.
+fn wechat_protocol::favorites::FavoriteStorageDocumentPacket::prepare_safe_mixed | fn(document: &wechat_protocol::favorites::note::MixedNoteDocument, sequence: u32, route: &wechat_protocol::favorites::safe_route::FavoriteSafeRoute) -> anyhow::Result<Self> | Prepare a mixed note's separate body using the safe packet variant. Media and thumbnail receipts are still required for the cloud item.
+fn wechat_protocol::favorites::FavoriteStorageDocumentPacket::prepare_safe_revision_html | fn(html: &[u8], sequence: u32, route: &wechat_protocol::favorites::safe_route::FavoriteSafeRoute) -> anyhow::Result<Self> | Prepare bytes produced by a trusted editor that only replaced reviewed text spans in the authenticated legacy note HTML. This does not admit public HTML or transmit the file.
+fn wechat_protocol::favorites::FavoriteStorageOriginalUpload::accept_packet | fn(&mut self, route: &wechat_protocol::favorites::safe_route::FavoriteSafeRoute, body: &[u8]) -> anyhow::Result<core::option::Option<wechat_protocol::favorites::note::MixedNoteOriginalUpload>> | Pass the positive HTTP response from the same authenticated connection. Returns a receipt only on terminal locator + full coverage. Invalid or ambiguous ACKs permanently stop this operation.
+fn wechat_protocol::favorites::FavoriteStorageOriginalUpload::begin_packet | fn(&mut self, route: &wechat_protocol::favorites::safe_route::FavoriteSafeRoute, sequence: u32) -> anyhow::Result<wechat_protocol::media::CdnFields> | Prepare only the next range. Supply a fresh sequence and use the same authenticated connection and task identity for the whole file.
+fn wechat_protocol::favorites::FavoriteStorageOriginalUpload::dimensions | fn(&self) -> (u32, u32) | Inspected dimensions for visual media, or `(0, 0)` for a PDF.
+fn wechat_protocol::favorites::FavoriteStorageOriginalUpload::filekey | fn(&self) -> &str | Stable per-role content-derived identity for every upload request.
+fn wechat_protocol::favorites::FavoriteStorageThumbnailUpload::accept_packet | fn(&mut self, route: &wechat_protocol::favorites::safe_route::FavoriteSafeRoute, body: &[u8]) -> anyhow::Result<core::option::Option<wechat_protocol::favorites::note::MixedNoteThumbnailUpload>> | Pass the same authenticated operation's positive response. A separate JPEG needs its own full coverage and terminal locator.
+fn wechat_protocol::favorites::FavoriteStorageThumbnailUpload::begin_packet | fn(&mut self, route: &wechat_protocol::favorites::safe_route::FavoriteSafeRoute, sequence: u32) -> anyhow::Result<wechat_protocol::media::CdnFields> | Prepare this independent JPEG's next ciphertext range.
+fn wechat_protocol::favorites::FavoriteStorageThumbnailUpload::dimensions | fn(&self) -> (u32, u32) | Inspected JPEG dimensions, not an upload header.
+fn wechat_protocol::favorites::FavoriteStorageThumbnailUpload::filekey | fn(&self) -> &str | Stable thumbnail identity, distinct from the original file's key.
+fn wechat_protocol::favorites::FavoriteStreamIntegrity::ciphertext_len | fn(&self) -> usize | Exact padded ciphertext size implied by the declared plaintext size.
+fn wechat_protocol::favorites::FavoriteStreamIntegrity::finish | fn(self, output: &mut [u8]) -> anyhow::Result<usize> | Verify padding, length and the complete digest. Only after this succeeds may a caller publish the matching staged file.
+fn wechat_protocol::favorites::FavoriteStreamIntegrity::new | fn(key: &[u8; 16], size: usize, md5: [u8; 16]) -> anyhow::Result<Self> | Bind the stream to the plaintext size and digest in the authenticated Favorite declaration. Key bytes are used only by the decryptor.
+fn wechat_protocol::favorites::FavoriteStreamIntegrity::push | fn(&mut self, input: &[u8], output: &mut [u8]) -> anyhow::Result<usize> | Decrypt the next consecutive chunk into at least `input.len() + 16` bytes of scratch memory. The output is not a verified file receipt.
+fn wechat_protocol::favorites::MixedNoteDocument::has_structured_blocks | fn(&self) -> bool | True only when the reviewed draft includes a typed checklist, divider, link, or location block. Escaped text that looks like HTML is not a block.
+fn wechat_protocol::favorites::MixedNoteDocument::html | fn(&self) -> &[u8] | Native-shaped HTML, to be treated as a separate encrypted resource.
+fn wechat_protocol::favorites::MixedNoteDocument::media | fn(&self) -> &[wechat_protocol::favorites::note::MixedNoteMediaRef] | Reconcile this exact list with the separately uploaded attachments.
+fn wechat_protocol::favorites::MixedNoteDocument::new | fn(title: &str, blocks: &[wechat_protocol::favorites::note::MixedNoteBlock]) -> anyhow::Result<Self> | Generate a body with sequential per-note HTML identifiers and no external URLs, executable markup or user-defined object attributes.
+fn wechat_protocol::favorites::MixedNoteOriginalUpload::from_completed_transfer | fn(format: wechat_protocol::favorites::note::MixedNoteMediaFormat, file_id: alloc::string::String, aes_key: [u8; 16], md5: [u8; 16], bytes: u32, plaintext: &[u8]) -> anyhow::Result<Self> | Construct from an independently acknowledged Favorites transfer. This checks the file container marker, digest and size, not playback.
+fn wechat_protocol::favorites::MixedNoteThumbnailUpload::from_completed_transfer | fn(file_id: alloc::string::String, aes_key: [u8; 16], md5: [u8; 16], bytes: u32, plaintext: &[u8]) -> anyhow::Result<Self> | Bind a separate Favorites thumbnail receipt to the reviewed thumbnail.
+fn wechat_protocol::favorites::NoteDocumentUpload::from_completed_transfer | fn(file_id: alloc::string::String, aes_key: [u8; 16], md5: [u8; 16], bytes: u32) -> anyhow::Result<Self> | Admit an opaque locator, exact uploaded plaintext size and checksum from the verified Favorites upload response. No request is made.
+fn wechat_protocol::favorites::TextNoteDocument::html | fn(&self) -> &[u8] | HTML bytes to upload as the note document, not as a chat attachment.
+fn wechat_protocol::favorites::TextNoteDocument::new | fn(title: &str, blocks: &[alloc::string::String]) -> anyhow::Result<Self> | Encode text-only blocks as ordered HTML paragraphs. User text is never treated as HTML or a URL.
+fn wechat_protocol::favorites::UploadedFavoriteChatMedia::bind | fn(source: wechat_protocol::favorites::note::FavoriteDirectChatMediaSource, client_id: alloc::string::String, data_id: alloc::string::String, original: wechat_protocol::favorites::note::MixedNoteOriginalUpload, thumbnail: wechat_protocol::favorites::note::MixedNoteThumbnailUpload) -> anyhow::Result<Self> | Bind an approved direct-chat media source and its uploaded original/thumbnail receipts.
+fn wechat_protocol::favorites::UploadedFavoriteChatMedia::matches_readback | fn(&self, detail: &wechat_protocol::favorites::Detail, id: u32, own: &str) -> bool | Compare the exact acknowledged direct-chat original and thumbnail with a fresh detail from the same account. No transfer occurs.
+fn wechat_protocol::favorites::UploadedMixedNote::bind | fn(document: &wechat_protocol::favorites::note::MixedNoteDocument, uploaded: wechat_protocol::favorites::note::NoteDocumentUpload, attachments: alloc::vec::Vec<wechat_protocol::favorites::note::UploadedMixedNoteAttachment>, identity: wechat_protocol::favorites::note::uploaded::MixedNoteIdentity) -> anyhow::Result<Self> | Validate the uploaded body and the complete, ordered reference list. Only a typed structured note can omit attachment receipts entirely. With no authored text both summary fields are omitted. The caller may pass an empty summary ID in that case; no placeholder is synthesized.
+fn wechat_protocol::favorites::UploadedMixedNote::matches_readback | fn(&self, detail: &wechat_protocol::favorites::Detail, expected_id: u32, own: &str) -> bool | Compare an authorized readback with the exact body, summary and ordered receipts. A metadata match does not confirm rendition.
+fn wechat_protocol::favorites::UploadedMixedNoteAttachment::bind | fn(reference: &wechat_protocol::favorites::note::MixedNoteMediaRef, data_id: alloc::string::String, original: wechat_protocol::favorites::note::MixedNoteOriginalUpload, thumbnail: wechat_protocol::favorites::note::MixedNoteThumbnailUpload) -> anyhow::Result<Self> | Associate the exact HTML reference with its two transfer receipts. The final note binding also rejects reordered or missing references.
+fn wechat_protocol::favorites::UploadedMixedNoteAttachment::bind_file | fn(reference: &wechat_protocol::favorites::note::MixedNoteMediaRef, data_id: alloc::string::String, title: alloc::string::String, original: wechat_protocol::favorites::note::MixedNoteOriginalUpload) -> anyhow::Result<Self> | Associate the approved filename and PDF original with a file object. This role has no thumbnail transfer or public URL.
+fn wechat_protocol::favorites::UploadedTextNote::bind | fn(document: &wechat_protocol::favorites::note::TextNoteDocument, uploaded: wechat_protocol::favorites::note::NoteDocumentUpload, client_id: alloc::string::String, source_id: alloc::string::String, body_id: alloc::string::String, summary_id: alloc::string::String, created: u32) -> anyhow::Result<Self> | Correlate the CDN receipt with the exact bytes that were approved for upload. The client ID and resource identifiers are stable for one attempt.
+fn wechat_protocol::favorites::UploadedTextNote::matches_readback | fn(&self, detail: &wechat_protocol::favorites::Detail, expected_id: u32, own: &str) -> bool | Correlate a fresh account-scoped detail with this specific note after a server acknowledgement. This checks metadata, not rendition or playback.
+fn wechat_protocol::favorites::Write::matches_inline_readback | fn(&self, detail: &wechat_protocol::favorites::Detail, id: u32, owner: &str) -> bool | Confirm just the new item acknowledged for this intent. An ID alone does not prove the service retained the reviewed content and owner.
+fn wechat_protocol::favorites::favorite_web_address | fn(raw: &str) -> anyhow::Result<alloc::string::String> | Admit only a normal external HTTP(S) address. No request is made here.
+fn wechat_protocol::favorites::prepare_favorite_storage_media | fn<'a>(route: &'a wechat_protocol::favorites::safe_route::FavoriteSafeRoute, data_id: &str, original_format: wechat_protocol::favorites::note::MixedNoteMediaFormat, original: &'a [u8], thumbnail_jpeg: &'a [u8]) -> anyhow::Result<(wechat_protocol::favorites::storage_packet::mixed_media::FavoriteStorageOriginalUpload<'a>, wechat_protocol::favorites::storage_packet::mixed_media::FavoriteStorageThumbnailUpload<'a>)> | Prepare an original and its independent JPEG thumbnail for one already admitted safe route. No route fallback or network request is performed. Both states borrow the exact reviewed bytes and require their own ACKs.
+fn wechat_protocol::favorites::prepare_favorite_storage_pdf | fn<'a>(route: &'a wechat_protocol::favorites::safe_route::FavoriteSafeRoute, data_id: &str, original: &'a [u8]) -> anyhow::Result<wechat_protocol::favorites::storage_packet::mixed_media::FavoriteStorageOriginalUpload<'a>> | Prepare an independent classic Favorite file original without a thumbnail. Only an admitted safe 10001 route may carry a reviewed PDF.
+fn wechat_protocol::favorites::valid_favorite_pdf_name | fn(value: &str) -> bool | Check the exact display name of a reviewed PDF attachment. Never take a basename from an untrusted path or silently normalize what was approved.
 fn wechat_protocol::file_upload::FileUploadReservation::validate | fn(&self) -> anyhow::Result<()> | MISSING DOC
 fn wechat_protocol::file_upload::decode_file_upload_reservation | fn(input: &[u8]) -> anyhow::Result<wechat_protocol::file_upload::FileUploadReservation> | Decode the receipt from one authenticated CGI6691 response. This response has no client-ID echo; the caller must retain its association with the intent.
 fn wechat_protocol::file_upload::file_upload_request | fn(state: &wechat_protocol::client::AccountState, destination: &str, progress_client_id: &str, file_name: &str, plaintext_bytes: usize, md5: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
@@ -1844,6 +2006,15 @@ impl core::clone::Clone for wechat_protocol::crypto::Curve | impl | -
 impl core::clone::Clone for wechat_protocol::custom_stickers::CustomStickerMetadata | impl | -
 impl core::clone::Clone for wechat_protocol::custom_stickers::CustomStickerMutation | impl | -
 impl core::clone::Clone for wechat_protocol::custom_stickers::CustomStickerPage | impl | -
+impl core::clone::Clone for wechat_protocol::favorites::Change | impl | -
+impl core::clone::Clone for wechat_protocol::favorites::FavoriteHtmlRouteCheck | impl | -
+impl core::clone::Clone for wechat_protocol::favorites::FavoriteNoteLocation | impl | -
+impl core::clone::Clone for wechat_protocol::favorites::FavoriteTagBatchStatus | impl | -
+impl core::clone::Clone for wechat_protocol::favorites::FavoriteUploadProfile | impl | -
+impl core::clone::Clone for wechat_protocol::favorites::MixedNoteMediaFormat | impl | -
+impl core::clone::Clone for wechat_protocol::favorites::MixedNoteMediaKind | impl | -
+impl core::clone::Clone for wechat_protocol::favorites::MixedNoteMediaRef | impl | -
+impl core::clone::Clone for wechat_protocol::favorites::NoteRegistration | impl | -
 impl core::clone::Clone for wechat_protocol::file_upload::FileUploadReservation | impl | -
 impl core::clone::Clone for wechat_protocol::forward::AppMsgSendParams | impl | -
 impl core::clone::Clone for wechat_protocol::forward::AppMsgSendReply | impl | -
@@ -1983,6 +2154,15 @@ impl core::cmp::Eq for wechat_protocol::calls::video_qos::ScheduledIRequest | im
 impl core::cmp::Eq for wechat_protocol::calls::voice_offer::VideoOfferOptions | impl | -
 impl core::cmp::Eq for wechat_protocol::contact_card::ContactCardProfile | impl | -
 impl core::cmp::Eq for wechat_protocol::crypto::Curve | impl | -
+impl core::cmp::Eq for wechat_protocol::favorites::Change | impl | -
+impl core::cmp::Eq for wechat_protocol::favorites::FavoriteHtmlRouteCheck | impl | -
+impl core::cmp::Eq for wechat_protocol::favorites::FavoriteTagBatchStatus | impl | -
+impl core::cmp::Eq for wechat_protocol::favorites::FavoriteUploadProfile | impl | -
+impl core::cmp::Eq for wechat_protocol::favorites::MixedNoteMediaFormat | impl | -
+impl core::cmp::Eq for wechat_protocol::favorites::MixedNoteMediaKind | impl | -
+impl core::cmp::Eq for wechat_protocol::favorites::MixedNoteMediaRef | impl | -
+impl core::cmp::Eq for wechat_protocol::favorites::NoteRegistration | impl | -
+impl core::cmp::Eq for wechat_protocol::favorites::Page | impl | -
 impl core::cmp::Eq for wechat_protocol::forward::AppMsgSendParams | impl | -
 impl core::cmp::Eq for wechat_protocol::forward::CombineRecordPayload | impl | -
 impl core::cmp::Eq for wechat_protocol::forward::RecordDataItem | impl | -
@@ -2074,6 +2254,15 @@ impl core::cmp::PartialEq for wechat_protocol::calls::video_qos::ScheduledIReque
 impl core::cmp::PartialEq for wechat_protocol::calls::voice_offer::VideoOfferOptions | impl | -
 impl core::cmp::PartialEq for wechat_protocol::contact_card::ContactCardProfile | impl | -
 impl core::cmp::PartialEq for wechat_protocol::crypto::Curve | impl | -
+impl core::cmp::PartialEq for wechat_protocol::favorites::Change | impl | -
+impl core::cmp::PartialEq for wechat_protocol::favorites::FavoriteHtmlRouteCheck | impl | -
+impl core::cmp::PartialEq for wechat_protocol::favorites::FavoriteTagBatchStatus | impl | -
+impl core::cmp::PartialEq for wechat_protocol::favorites::FavoriteUploadProfile | impl | -
+impl core::cmp::PartialEq for wechat_protocol::favorites::MixedNoteMediaFormat | impl | -
+impl core::cmp::PartialEq for wechat_protocol::favorites::MixedNoteMediaKind | impl | -
+impl core::cmp::PartialEq for wechat_protocol::favorites::MixedNoteMediaRef | impl | -
+impl core::cmp::PartialEq for wechat_protocol::favorites::NoteRegistration | impl | -
+impl core::cmp::PartialEq for wechat_protocol::favorites::Page | impl | -
 impl core::cmp::PartialEq for wechat_protocol::forward::AppMsgSendParams | impl | -
 impl core::cmp::PartialEq for wechat_protocol::forward::CombineRecordPayload | impl | -
 impl core::cmp::PartialEq for wechat_protocol::forward::RecordDataItem | impl | -
@@ -2130,6 +2319,7 @@ impl core::default::Default for wechat_protocol::calls::video_packet::VideoS2pCo
 impl core::default::Default for wechat_protocol::calls::video_qos::VideoNackTracker | impl | -
 impl core::default::Default for wechat_protocol::calls::voice_offer::VideoOfferOptions | impl | -
 impl core::default::Default for wechat_protocol::contact_card::ContactCardProfile | impl | -
+impl core::default::Default for wechat_protocol::favorites::FavoriteUploadProfile | impl | -
 impl core::default::Default for wechat_protocol::forward::RecordDataItem | impl | -
 impl core::default::Default for wechat_protocol::media::ChannelsDownloadFacts | impl | -
 impl core::default::Default for wechat_protocol::transport::SystemClock | impl | -
@@ -2220,6 +2410,14 @@ impl core::fmt::Debug for wechat_protocol::calls::video_qos::ScheduledIRequest |
 impl core::fmt::Debug for wechat_protocol::calls::voice_offer::VideoOfferOptions | impl | -
 impl core::fmt::Debug for wechat_protocol::contact_card::ContactCardProfile | impl | -
 impl core::fmt::Debug for wechat_protocol::crypto::Curve | impl | -
+impl core::fmt::Debug for wechat_protocol::favorites::Change | impl | -
+impl core::fmt::Debug for wechat_protocol::favorites::FavoriteHtmlRouteCheck | impl | -
+impl core::fmt::Debug for wechat_protocol::favorites::FavoriteTagBatchStatus | impl | -
+impl core::fmt::Debug for wechat_protocol::favorites::FavoriteUploadProfile | impl | -
+impl core::fmt::Debug for wechat_protocol::favorites::MixedNoteMediaFormat | impl | -
+impl core::fmt::Debug for wechat_protocol::favorites::MixedNoteMediaKind | impl | -
+impl core::fmt::Debug for wechat_protocol::favorites::MixedNoteMediaRef | impl | -
+impl core::fmt::Debug for wechat_protocol::favorites::NoteRegistration | impl | -
 impl core::fmt::Debug for wechat_protocol::file_upload::FileUploadReservation | impl | -
 impl core::fmt::Debug for wechat_protocol::forward::AppMsgSendParams | impl | -
 impl core::fmt::Debug for wechat_protocol::forward::AppMsgSendReply | impl | -
@@ -2323,6 +2521,12 @@ impl core::marker::Copy for wechat_protocol::calls::video_packet::VideoWireCodec
 impl core::marker::Copy for wechat_protocol::calls::video_qos::KeyframeRequestReason | impl | -
 impl core::marker::Copy for wechat_protocol::calls::voice_offer::VideoOfferOptions | impl | -
 impl core::marker::Copy for wechat_protocol::crypto::Curve | impl | -
+impl core::marker::Copy for wechat_protocol::favorites::FavoriteHtmlRouteCheck | impl | -
+impl core::marker::Copy for wechat_protocol::favorites::FavoriteTagBatchStatus | impl | -
+impl core::marker::Copy for wechat_protocol::favorites::FavoriteUploadProfile | impl | -
+impl core::marker::Copy for wechat_protocol::favorites::MixedNoteMediaFormat | impl | -
+impl core::marker::Copy for wechat_protocol::favorites::MixedNoteMediaKind | impl | -
+impl core::marker::Copy for wechat_protocol::favorites::NoteRegistration | impl | -
 impl core::marker::Copy for wechat_protocol::media::CdnLocation | impl | -
 impl core::marker::Copy for wechat_protocol::media::LargeCdnRoute | impl | -
 impl core::marker::Copy for wechat_protocol::media::LargeFileDownloadControl | impl | -
@@ -2399,6 +2603,15 @@ impl core::marker::StructuralPartialEq for wechat_protocol::calls::video_qos::Sc
 impl core::marker::StructuralPartialEq for wechat_protocol::calls::voice_offer::VideoOfferOptions | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::contact_card::ContactCardProfile | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::crypto::Curve | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::favorites::Change | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::favorites::FavoriteHtmlRouteCheck | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::favorites::FavoriteTagBatchStatus | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::favorites::FavoriteUploadProfile | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::favorites::MixedNoteMediaFormat | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::favorites::MixedNoteMediaKind | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::favorites::MixedNoteMediaRef | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::favorites::NoteRegistration | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::favorites::Page | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::forward::AppMsgSendParams | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::forward::CombineRecordPayload | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::forward::RecordDataItem | impl | -
@@ -2436,6 +2649,9 @@ impl core::ops::drop::Drop for wechat_protocol::ChannelsMedia | impl | -
 impl core::ops::drop::Drop for wechat_protocol::LoginAttempt | impl | -
 impl core::ops::drop::Drop for wechat_protocol::business::AuthenticatedPacket | impl | -
 impl core::ops::drop::Drop for wechat_protocol::business::Prelogin | impl | -
+impl core::ops::drop::Drop for wechat_protocol::favorites::MixedNoteDocument | impl | -
+impl core::ops::drop::Drop for wechat_protocol::favorites::NoteDocumentUpload | impl | -
+impl core::ops::drop::Drop for wechat_protocol::favorites::TextNoteDocument | impl | -
 impl core::ops::drop::Drop for wechat_protocol::file_upload::FileUploadReservation | impl | -
 impl core::ops::drop::Drop for wechat_protocol::media::CdnConfig | impl | -
 impl core::ops::drop::Drop for wechat_protocol::media::MediaDescriptor | impl | -
@@ -2589,6 +2805,7 @@ impl serde_core::ser::Serialize for wechat_protocol::contact_sync::ContactSyncBa
 impl serde_core::ser::Serialize for wechat_protocol::custom_stickers::CustomStickerMetadata | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::custom_stickers::CustomStickerMutation | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::custom_stickers::CustomStickerPage | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::favorites::FavoriteTagBatchStatus | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::file_upload::FileUploadReservation | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::forward::AppMsgSendParams | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::forward::CombineRecordPayload | impl | -
@@ -2665,6 +2882,7 @@ mod wechat_protocol::contact_card | - | Contact-card metadata extraction and XML
 mod wechat_protocol::contact_sync | - | Linux 4.1.13.26 contact stream (CGI8674). This stream has its own `rs_config`/`sync_11` cursor; the message SyncKey is only request context.
 mod wechat_protocol::crypto | - | Cryptographic primitives shared by MMTLS, business envelopes, media transfers and call packets.
 mod wechat_protocol::custom_stickers | - | Custom collection reads and mutations, separate from sticker chat sends.
+mod wechat_protocol::favorites | - | Read-only favorite synchronization and detail decoding. The caller owns the inventory and must commit each cursor only with all of its changes.
 mod wechat_protocol::file_upload | - | File-upload message reservation. This authenticated request can affect the account's message state; callers must persist its receipt and never retry an uncertain response automatically.
 mod wechat_protocol::forward | - | Wire codecs and XML builders for native message forwarding: - Static location pins (type `48`) over CGI `522` (`/cgi-bin/micromsg-bin/newsendmsg`). - Preserved application messages (type `49` subtypes) and combine-and-forward chat history records (type `49` / subtype `19`) over CGI `222` (`/cgi-bin/micromsg-bin/sendappmsg`).
 mod wechat_protocol::media | - | Bounded native CDN transport. This uses the observed HTTP carrier on port 443, not HTTPS. Media encryption and advertised size/digests are checked separately.
@@ -2807,6 +3025,31 @@ struct wechat_protocol::contact_sync::ContactSyncBatch | struct { public fields 
 struct wechat_protocol::crypto::Ecdh | struct { private fields } | Ephemeral or fixed-scalar ECDH key pair for NIST P-224 or P-256.
 struct wechat_protocol::custom_stickers::CustomStickerMetadata | struct { public fields } | Private transport metadata. These URLs and keys must not be exposed by an API.
 struct wechat_protocol::custom_stickers::CustomStickerPage | struct { public fields } | One custom-collection response, retained before profile writeback.
+struct wechat_protocol::favorites::Change | struct { public fields } | Server-announced favorite metadata, including explicit tombstones.
+struct wechat_protocol::favorites::Detail | struct { public fields } | One requested payload, including its version for reconciliation.
+struct wechat_protocol::favorites::FavoriteDirectChatMediaSource | struct { private fields } | The actual sender/recipient and server message identity of a reviewed one-to-one service message. The caller must derive these from the current account's confirmed message, not from display labels or imported bytes.
+struct wechat_protocol::favorites::FavoriteNoteLocation | struct { private fields } | The unchanged native location descriptor from a selected type-6 favorite. This is not a map URL, device location or coordinate-system conversion.
+struct wechat_protocol::favorites::FavoriteNoteReplacement | struct { private fields } | A confirmed upload of the exact new body, ready for one guarded in-place write. This is not a generic raw-XML operation and is not retryable.
+struct wechat_protocol::favorites::FavoriteNoteRevision | struct { private fields } | A note revision checked against one owned cloud detail before uploading its edited HTML. Build only from a trusted editor that altered reviewed text in the original authenticated HTML, not from public/raw user markup.
+struct wechat_protocol::favorites::FavoriteReadRoute | struct { private fields } | Account-bound safe TLS HTTP Pipeline route for an original Favorite read. A download may not consume an upload or ordinary CDN route.
+struct wechat_protocol::favorites::FavoriteSafeRoute | struct { private fields } | Authenticated safe-route configuration for the basic HTML packet family. A successfully decoded route is not authorization to upload or evidence of a completed safe handshake. No ordinary or plaintext fallback is produced.
+struct wechat_protocol::favorites::FavoriteStorageDocumentPacket | struct { private fields } | Encrypted data for a one-packet Favorites note document. Preparing it never selects a route, uploads data or creates a note.
+struct wechat_protocol::favorites::FavoriteStorageOriginalUpload | struct<'a> { private fields } | Safe legacy upload state for one reviewed image, video, or PDF original. A receipt is available only after every ciphertext range was acknowledged.
+struct wechat_protocol::favorites::FavoriteStorageThumbnailUpload | struct<'a> (_) | Independent safe legacy upload state for that resource's JPEG thumbnail.
+struct wechat_protocol::favorites::FavoriteStreamIntegrity | struct { private fields } | Incrementally verify one legacy Favorite original. Intermediate output is unverified and may only be written to unpublished, discardable staging.
+struct wechat_protocol::favorites::FavoriteUploadProfile | struct { public fields } | Redacted diagnostic for the current account's reported note upload rules. An observed candidate is not a usable upload profile or a write receipt.
+struct wechat_protocol::favorites::MixedNoteDocument | struct { private fields } | A bounded description of the document's native mixed text/media layout. This is only the HTML body, not a cloud item, locator or media receipt.
+struct wechat_protocol::favorites::MixedNoteIdentity | struct { public fields } | Identifiers and creation time for one mixed-note registration. Binding the completed uploads validates these together against the note's content.
+struct wechat_protocol::favorites::MixedNoteMediaRef | struct { public fields } | One native HTML reference and its position in the approved block list.
+struct wechat_protocol::favorites::MixedNoteOriginalUpload | struct { private fields } | A completed original-file receipt bound to its exact reviewed bytes.
+struct wechat_protocol::favorites::MixedNoteThumbnailUpload | struct (_) | Completed JPEG thumbnail transfer. An original-file receipt cannot fill this role even when the original is also JPEG.
+struct wechat_protocol::favorites::NoteDocumentUpload | struct { private fields } | Material obtained from a completed Favorites-specific document transfer. A caller must obtain it from its authenticated upload, never from the editor.
+struct wechat_protocol::favorites::Page | struct { public fields } | One selector-1 response. The key is opaque; never mix it with message or tag sync.
+struct wechat_protocol::favorites::TextNoteDocument | struct { private fields } | The UTF-8 HTML attachment and text summary for a text-only note. Neither is sent by constructing this object.
+struct wechat_protocol::favorites::UploadedFavoriteChatMedia | struct { private fields } | One standalone image or video declaration tied to separately confirmed original and JPEG thumbnail transfers, never a note or raw XML payload.
+struct wechat_protocol::favorites::UploadedMixedNote | struct { private fields } | An offline mixed-note declaration. Every resource is bound to a completed receipt, but constructing this model never prepares or sends a transfer or favorite write.
+struct wechat_protocol::favorites::UploadedMixedNoteAttachment | struct { private fields } | One attachment with its exact independently acknowledged resource roles.
+struct wechat_protocol::favorites::UploadedTextNote | struct { private fields } | A text-only note declaration, bound to the exact separately uploaded body. This object contains no URL to fetch and no publicly writable raw XML.
 struct wechat_protocol::file_upload::FileUploadReservation | struct { public fields } | MISSING DOC
 struct wechat_protocol::forward::AppMsgSendParams | struct { public fields } | Parameters for submitting a type-`49` application message via CGI `222` (`/cgi-bin/micromsg-bin/sendappmsg`).
 struct wechat_protocol::forward::AppMsgSendReply | #[non_exhaustive] struct { public fields } | Reply to a CGI `222` (`/cgi-bin/micromsg-bin/sendappmsg`) request.
@@ -2938,6 +3181,7 @@ variant wechat_protocol::Service::ChannelsPage | - | Authenticated page address 
 variant wechat_protocol::Service::Contact | - | Contact lookup.
 variant wechat_protocol::Service::ContactBootstrap | - | Initial contact catalog.
 variant wechat_protocol::Service::ContactSync | - | Contact catalog sync.
+variant wechat_protocol::Service::Favorites | - | Favorites and notes synchronization/mutation service.
 variant wechat_protocol::Service::FileUploadReservation | - | File upload reservation.
 variant wechat_protocol::Service::GroupMetadata | - | Group catalog page.
 variant wechat_protocol::Service::Heartbeat | - | Persistent-connection heartbeat.
@@ -3029,6 +3273,56 @@ variant wechat_protocol::custom_stickers::CustomStickerMutation::Add | - | Save 
 variant wechat_protocol::custom_stickers::CustomStickerMutation::After | { public fields } | Move after an anchor using a fresh complete-list server version.
 variant wechat_protocol::custom_stickers::CustomStickerMutation::First | - | Move the identity to the front.
 variant wechat_protocol::custom_stickers::CustomStickerMutation::Remove | - | Remove Saved membership for the identity.
+variant wechat_protocol::favorites::FavoriteHtmlRouteCheck::Admitted | - | Route configuration passed all checks.
+variant wechat_protocol::favorites::FavoriteHtmlRouteCheck::Bootstrap | - | Failed decoding bootstrap envelope.
+variant wechat_protocol::favorites::FavoriteHtmlRouteCheck::FrontAddress | (u32) | Unexpected TLS front address field tag.
+variant wechat_protocol::favorites::FavoriteHtmlRouteCheck::FrontConnection | - | Invalid front connection parameters.
+variant wechat_protocol::favorites::FavoriteHtmlRouteCheck::FrontCredential | - | Missing or invalid front credential.
+variant wechat_protocol::favorites::FavoriteHtmlRouteCheck::FrontExtension | (u32) | Unexpected TLS front extension field tag.
+variant wechat_protocol::favorites::FavoriteHtmlRouteCheck::FrontIdentity | - | Missing or invalid front identity.
+variant wechat_protocol::favorites::FavoriteHtmlRouteCheck::InheritedDialPolicy | (u32) | Unexpected inherited dial policy field tag.
+variant wechat_protocol::favorites::FavoriteHtmlRouteCheck::RouteTableAddressReport | - | Invalid route table address report.
+variant wechat_protocol::favorites::FavoriteHtmlRouteCheck::RouteTableBinding | - | Route table binding mismatch.
+variant wechat_protocol::favorites::FavoriteHtmlRouteCheck::RouteTableExtension | (u32) | Unexpected route table extension field tag.
+variant wechat_protocol::favorites::FavoriteHtmlRouteCheck::RouteTableNotProvided | - | Requested route table was not provided.
+variant wechat_protocol::favorites::FavoriteHtmlRouteCheck::RouteTables | - | Missing or invalid route tables.
+variant wechat_protocol::favorites::FavoriteHtmlRouteCheck::RuleSelection | - | No matching signed-priority rule selected.
+variant wechat_protocol::favorites::FavoriteHtmlRouteCheck::SafeGroup | - | Missing or invalid safe CDN group.
+variant wechat_protocol::favorites::FavoriteHtmlRouteCheck::TlsFront | - | Invalid TLS front record.
+variant wechat_protocol::favorites::FavoriteHtmlRouteCheck::TlsNameNotApproved | - | TLS name is outside the approved service suffixes.
+variant wechat_protocol::favorites::FavoriteHtmlRouteCheck::TlsNameRecords | - | Missing or invalid TLS name records.
+variant wechat_protocol::favorites::FavoriteNoteLayoutAsset::Existing | { public fields } | An existing resource on this same note, unchanged apart from position.
+variant wechat_protocol::favorites::FavoriteNoteLayoutAsset::New | { public fields } | A newly created resource, not an alias for another old or new asset.
+variant wechat_protocol::favorites::FavoriteNoteLayoutAsset::NewLocation | { public fields } | A new location copied from an authenticated standalone Favorite.
+variant wechat_protocol::favorites::FavoriteTagBatchStatus::Confirmed | - | Server confirmed the updated tag set.
+variant wechat_protocol::favorites::FavoriteTagBatchStatus::NeedsReview | - | Outcome is uncertain after transport/timeout; manual reconciliation needed.
+variant wechat_protocol::favorites::FavoriteTagBatchStatus::NotSubmitted | - | Skipped because a preceding item stopped the batch.
+variant wechat_protocol::favorites::FavoriteTagBatchStatus::Rejected | - | Server rejected the update cleanly.
+variant wechat_protocol::favorites::FavoriteTagBatchStatus::Unchanged | - | Item already had the requested tags.
+variant wechat_protocol::favorites::MixedNoteBlock::Divider | - | A native separator with no text or external resource.
+variant wechat_protocol::favorites::MixedNoteBlock::File | - | Reference a PDF file from the same reviewed draft.
+variant wechat_protocol::favorites::MixedNoteBlock::Image | - | Reference an image from the same reviewed draft.
+variant wechat_protocol::favorites::MixedNoteBlock::Link | { public fields } | A labeled inline HTTP(S) anchor, not a separate webpage favorite.
+variant wechat_protocol::favorites::MixedNoteBlock::Location | (wechat_protocol::favorites::note::FavoriteNoteLocation) | Copy a typed location already selected from Favorites on this account.
+variant wechat_protocol::favorites::MixedNoteBlock::Text | (alloc::string::String) | Plain user text, encoded rather than interpreted.
+variant wechat_protocol::favorites::MixedNoteBlock::Todo | { public fields } | A single native checklist line, not raw HTML.
+variant wechat_protocol::favorites::MixedNoteBlock::Video | - | Reference a video from the same reviewed draft.
+variant wechat_protocol::favorites::MixedNoteMediaFormat::Jpeg | - | JPEG picture.
+variant wechat_protocol::favorites::MixedNoteMediaFormat::Mp4 | - | ISO BMFF MP4 video (not QuickTime or HEIF).
+variant wechat_protocol::favorites::MixedNoteMediaFormat::Pdf | - | PDF attachment checked only as a bounded, opaque file.
+variant wechat_protocol::favorites::MixedNoteMediaFormat::Png | - | PNG picture.
+variant wechat_protocol::favorites::MixedNoteMediaKind::File | - | Original-only file attachment type 8, distinct from the note body.
+variant wechat_protocol::favorites::MixedNoteMediaKind::Image | - | Image attachment type 2.
+variant wechat_protocol::favorites::MixedNoteMediaKind::Video | - | Video attachment type 4.
+variant wechat_protocol::favorites::NoteRegistration::AwaitingReadback | { public fields } | The server acknowledged the write, but readback did not corroborate it. Do not repeat the write; read only this ID on the same account.
+variant wechat_protocol::favorites::NoteRegistration::Confirmed | { public fields } | The same signed-in account returned the expected favorite declaration.
+variant wechat_protocol::favorites::Write::Delete | { public fields } | Delete a single favorite item by identifier.
+variant wechat_protocol::favorites::Write::EditLink | { public fields } | Update an existing link favorite item.
+variant wechat_protocol::favorites::Write::EditText | { public fields } | Update an existing text favorite item.
+variant wechat_protocol::favorites::Write::SaveLink | { public fields } | Create a new link favorite item.
+variant wechat_protocol::favorites::Write::SaveNote | (alloc::sync::Arc<wechat_protocol::favorites::note::uploaded::UploadedTextNote>) | Register a text-only note after its separate body upload completed.
+variant wechat_protocol::favorites::Write::SaveText | { public fields } | Create a new plain-text favorite item.
+variant wechat_protocol::favorites::Write::Tags | { public fields } | Replace or append tags on an existing favorite item.
 variant wechat_protocol::media::LargeCdnRoute::Download | - | MISSING DOC
 variant wechat_protocol::media::LargeCdnRoute::Upload | - | MISSING DOC
 variant wechat_protocol::media::LargeCdnRoute::VideoDownload | - | MISSING DOC

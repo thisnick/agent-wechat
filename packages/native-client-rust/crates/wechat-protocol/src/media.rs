@@ -161,7 +161,7 @@ pub fn decode_cdn_config(input: &[u8], account: &AccountState) -> Result<CdnConf
     conf.validate()?;
     Ok(conf)
 }
-fn public_ipv4(ip: Ipv4Addr) -> bool {
+pub(crate) fn public_ipv4(ip: Ipv4Addr) -> bool {
     let [a, b, c, _] = ip.octets();
     !(a == 0
         || a == 10
