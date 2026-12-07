@@ -94,6 +94,7 @@ pub mod mmtls;
 mod notice;
 pub mod openim;
 pub mod pat;
+pub mod payments;
 pub use openim::{OpenImContact, OpenImServiceError};
 pub mod protobuf;
 pub mod push;
