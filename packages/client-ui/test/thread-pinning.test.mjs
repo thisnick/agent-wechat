@@ -67,13 +67,12 @@ function setup(t, overrides = {}, initial = {}) {
         posts++;
         assert.equal(saved.key, key, "key must be stored before submission");
         assert.deepEqual([account, thread, pinned], ["a", initial.thread ?? "peer", true]);
-        return overrides.submit ? overrides.submit() : op();
-      },
-      operation: async () => (overrides.operation ? overrides.operation() : op()),
-      groupMutationByKey: async (_a, key) => {
-        assert.equal(key, saved.key);
+        // Recovery resends the same request with the same key; `lookup`
+        // stands for the daemon's answer to that resend.
+        if (overrides.submit) return overrides.submit();
         return overrides.lookup ? overrides.lookup() : op();
       },
+      operation: async () => (overrides.operation ? overrides.operation() : op()),
     },
     "a",
     {
@@ -180,14 +179,15 @@ test("lost admission and needs_review retain the key across reload without retry
   assert.equal(f.pin.snapshot().uncertain, true);
   await f.pin.toggle();
   assert.equal(f.posts(), 1);
+  // Reopening resends the receipt's request with the same key once.
   const reopened = setup(t, { lookup: () => unknown, operation: () => unknown }, { receipt });
   await until(() => reopened.saved().operation?.state === "needs_review");
-  assert.equal(reopened.posts(), 0);
+  assert.equal(reopened.posts(), 1);
   assert.equal(reopened.pin.snapshot().uncertain, true);
   reopened.mutations.clear();
   await reopened.pin.toggle();
   assert.equal(reopened.saved().key, receipt.key);
-  assert.equal(reopened.posts(), 0);
+  assert.equal(reopened.posts(), 1);
   await reopened.pin.check();
   assert.equal(reopened.saved().key, receipt.key);
 });
@@ -371,7 +371,7 @@ test("optimistic pin is presentation only and rolls back on rejection or uncerta
   }
 });
 
-test("looking up a lost admission does not create an optimistic pin", async (t) => {
+test("resending a lost admission does not create an optimistic pin", async (t) => {
   const response = deferred();
   const f = setup(
     t,
@@ -385,7 +385,7 @@ test("looking up a lost admission does not create an optimistic pin", async (t) 
   );
   await until(() => f.mutations.snapshot().busy);
   assert.equal(f.pin.snapshot().preview, undefined);
-  assert.equal(f.posts(), 0);
+  assert.equal(f.posts(), 1);
   response.resolve(op({ state: "needs_review" }));
   await until(() => !f.mutations.snapshot().busy);
   assert.equal(f.pin.snapshot().uncertain, true);

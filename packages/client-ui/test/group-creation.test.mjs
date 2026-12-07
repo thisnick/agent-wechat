@@ -27,26 +27,21 @@ function setup(t, client, saved = null) {
   t.after(() => creation.close());
   return { creation, saved: () => saved, storage };
 }
-test("lost group admission is recovered only by key lookup without a second create", async (t) => {
-  let creates = 0,
-    lookups = 0;
+test("lost group admission is recovered by sending the same create with the same key", async (t) => {
+  const keys = [];
   const { creation, saved } = setup(t, {
-    createGroup: async () => {
-      creates++;
-      throw Error("lost reply");
-    },
-    groupMutationByKey: async (_account, key) => {
-      lookups++;
-      assert.equal(key, saved().key);
+    createGroup: async (_account, _input, key) => {
+      keys.push(key);
+      if (keys.length === 1) throw Error("lost reply");
       return operation();
     },
   });
   await creation.create(input);
   const key = saved().key;
+  // A second create while the first is unresolved starts nothing new.
   await creation.create(input);
   await creation.check();
-  assert.equal(creates, 1);
-  assert.equal(lookups, 1);
+  assert.deepEqual(keys, [key, key]);
   assert.equal(saved().key, key);
   assert.equal(creation.snapshot().receipt.operation.state, "succeeded");
 });
@@ -188,8 +183,9 @@ test("a foreign stored operation is recovered by key without rendering it", asyn
   const { creation } = setup(
     t,
     {
-      groupMutationByKey: async () => {
+      createGroup: async (_account, _input, key) => {
         reads++;
+        assert.equal(key, "existing");
         return operation();
       },
     },

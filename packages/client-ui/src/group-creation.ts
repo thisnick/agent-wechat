@@ -177,48 +177,8 @@ export class GroupMutations {
     if ("members" in request) request.members.sort();
     const key = crypto.randomUUID();
     this.publish({ receipt: { key, input: request }, busy: true, error: "" });
-    const client = this.client,
-      account = this.account,
-      signal = this.controller.signal;
     try {
-      let operation: NativeOperation;
-      switch (request.action) {
-        case "create":
-          operation = await client.createGroup(
-            account,
-            {
-              members: request.members,
-              ...(request.name?.trim() ? { name: request.name.trim() } : {}),
-            },
-            key,
-            signal,
-          );
-          break;
-        case "rename":
-          operation = await client.renameGroup(account, request.groupId, request.name.trim(), key, signal);
-          break;
-        case "leave":
-          operation = await client.leaveGroup(account, request.groupId, key, signal);
-          break;
-        case "add_members":
-          operation = await client.addGroupMembers(account, request.groupId, request.members, key, signal);
-          break;
-        case "remove_members":
-          operation = await client.removeGroupMembers(account, request.groupId, request.members, key, signal);
-          break;
-        case "my_name":
-          operation = await client.setMyGroupName(account, request.groupId, request.displayName, key, signal);
-          break;
-        case "clear_announcement":
-          operation = await client.clearGroupAnnouncement(account, request.groupId, key, signal);
-          break;
-        case "mute":
-          operation = await client.setThreadMuted(account, request.groupId, request.muted, key, signal);
-          break;
-        case "pin":
-          operation = await client.setThreadPinned(account, request.groupId, request.pinned, key, signal);
-          break;
-      }
+      const operation = await this.send(request, key);
       this.accept(operation, key);
       void this.watch();
     } catch (error) {
@@ -248,6 +208,42 @@ export class GroupMutations {
       this.publish({ busy: false });
     }
   }
+  /** Submit one group action. Sending it again with the same key returns the
+   * original operation for a change others can see; a settings change is
+   * harmless to repeat. */
+  private async send(request: GroupAction, key: string): Promise<NativeOperation> {
+    const client = this.client,
+      account = this.account,
+      signal = this.controller.signal;
+    switch (request.action) {
+      case "create":
+        return await client.createGroup(
+          account,
+          {
+            members: request.members,
+            ...(request.name?.trim() ? { name: request.name.trim() } : {}),
+          },
+          key,
+          signal,
+        );
+      case "rename":
+        return await client.renameGroup(account, request.groupId, request.name.trim(), key, signal);
+      case "leave":
+        return await client.leaveGroup(account, request.groupId, key, signal);
+      case "add_members":
+        return await client.addGroupMembers(account, request.groupId, request.members, key, signal);
+      case "remove_members":
+        return await client.removeGroupMembers(account, request.groupId, request.members, key, signal);
+      case "my_name":
+        return await client.setMyGroupName(account, request.groupId, request.displayName, key, signal);
+      case "clear_announcement":
+        return await client.clearGroupAnnouncement(account, request.groupId, key, signal);
+      case "mute":
+        return await client.setThreadMuted(account, request.groupId, request.muted, key, signal);
+      case "pin":
+        return await client.setThreadPinned(account, request.groupId, request.pinned, key, signal);
+    }
+  }
   async check(): Promise<void> {
     const receipt = this.value.receipt;
     if (!receipt || receipt.notAdmitted || this.controller.signal.aborted) return;
@@ -257,7 +253,7 @@ export class GroupMutations {
     try {
       const operation = receipt.operation
         ? await this.client.operation(this.account, receipt.operation.id, this.controller.signal)
-        : await this.client.groupMutationByKey(this.account, receipt.key, this.controller.signal);
+        : await this.send(receipt.input, receipt.key);
       if (version !== this.statusVersion) return;
       this.accept(operation, receipt.key);
       void this.watch();

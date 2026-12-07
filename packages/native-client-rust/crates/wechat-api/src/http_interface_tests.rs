@@ -77,7 +77,6 @@ payloads! {
     "EventQuery" => crate::EventQuery,
     "SendKeyQuery" => crate::actions::SendKeyQuery,
     "ForwardKeyQuery" => crate::forwards::ForwardKeyQuery,
-    "GroupMutationKeyQuery" => crate::groups::GroupMutationKeyQuery,
     "ContentQuery" => crate::media::ContentQuery,
     "OfficialProfileRequest" => wechat_core::OfficialProfileRequest,
     "OfficialProfileSelection" => wechat_core::OfficialProfileSelection,

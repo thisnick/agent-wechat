@@ -590,9 +590,6 @@ export class NativeWeChatClient {
     if (typeof pinned !== "boolean") throw new Error("Thread pinned state must be a boolean");
     return this.groupMutation(accountId, `threads/${id(threadId)}/pin`, "PUT", { pinned }, key, "pin", threadId, signal);
   }
-  groupMutationByKey(accountId: string, key: string, signal?: AbortSignal): Promise<NativeOperation> {
-    return this.request(`v1/accounts/${id(accountId)}/group-mutations/by-idempotency-key?${new URLSearchParams({ key })}`, { signal });
-  }
   refreshAvatar(accountId: string, username: string, options: { roomId?: string } = {}): Promise<NativeOperation> {
     return this.request(`v1/accounts/${id(accountId)}/avatars/${id(username)}/refresh`, { method: "POST", body: JSON.stringify(options) });
   }

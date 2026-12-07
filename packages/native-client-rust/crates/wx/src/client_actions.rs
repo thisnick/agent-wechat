@@ -291,10 +291,12 @@ pub async fn mutation(
     } else {
         "group_mutation"
     };
-    let collection = if kind == "contact_mutation" {
-        "contact-mutations"
+    // How to recover after a lost reply: contact changes can be looked up by
+    // key; a group change is safe to send again with the same key.
+    let recovery = if kind == "contact_mutation" {
+        "inspect contact-mutations/by-idempotency-key before a new action"
     } else {
-        "group-mutations"
+        "run the same command again with that key"
     };
     let hash = format!(
         "{:x}",
@@ -312,7 +314,12 @@ pub async fn mutation(
         saved["state"] = json!("submitting");
         write_replace(&receipt_path, &saved)?;
         let op=r.request(method,&r.path(path)?,Some(body),Some(&key)).await
-            .with_context(||format!("contact/group result unavailable; retain the same idempotency key from {} and inspect {collection}/by-idempotency-key before a new action",receipt_path.display()))?;
+            .with_context(|| {
+                format!(
+                    "contact/group result unavailable; retain the same idempotency key from {} and {recovery}",
+                    receipt_path.display()
+                )
+            })?;
         if op["accountId"].as_str() != Some(r.account()?)
             || op["kind"] != kind
             || op["id"].as_str().is_none_or(str::is_empty)

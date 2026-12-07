@@ -2836,20 +2836,6 @@
         ],
         "type": "object"
       },
-      "GroupMutationKeyQuery": {
-        "additionalProperties": false,
-        "description": "Options for finding a group change by its idempotency key.",
-        "properties": {
-          "key": {
-            "description": "The `Idempotency-Key` the group change was submitted with.",
-            "type": "string"
-          }
-        },
-        "required": [
-          "key"
-        ],
-        "type": "object"
-      },
       "GroupNoteEntry": {
         "description": "One entry of a Group Note.",
         "properties": {
@@ -12053,66 +12039,6 @@
         ]
       }
     },
-    "/v1/accounts/{a}/group-mutations/by-idempotency-key": {
-      "get": {
-        "operationId": "getGroupMutationByKey",
-        "parameters": [
-          {
-            "description": "Account ID or alias.",
-            "in": "path",
-            "name": "a",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "The fields of this object are separate query parameters.",
-            "explode": true,
-            "in": "query",
-            "name": "groupMutationKeyQuery",
-            "schema": {
-              "$ref": "#/components/schemas/GroupMutationKeyQuery"
-            },
-            "style": "form"
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NativeOperation"
-                }
-              }
-            },
-            "description": "Success."
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Error"
-          },
-          "5XX": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "security": [
-          {
-            "bearer": [
-              "admin"
-            ]
-          }
-        ],
-        "summary": "Find a group change by the Idempotency-Key it was submitted with.",
-        "tags": [
-          "groups"
-        ],
-        "x-agent-wechat-sdk-response": [
-          {
-            "$ref": "#/components/schemas/NativeOperation"
-          }
-        ]
-      }
-    },
     "/v1/accounts/{a}/group-sync": {
       "post": {
         "operationId": "syncGroups",
@@ -12379,7 +12305,7 @@
             "description": "Repeating a request with the same key returns the original result instead of repeating the work.",
             "in": "header",
             "name": "Idempotency-Key",
-            "required": true,
+            "required": false,
             "schema": {
               "maxLength": 200,
               "minLength": 1,
@@ -12422,7 +12348,7 @@
             ]
           }
         ],
-        "summary": "Change one group setting: rename it, set your private remark for it, or save it to or remove it from Contacts.",
+        "summary": "Change one group setting: rename it, set your private remark for it, or save it to or remove it from Contacts. Renaming needs an Idempotency-Key, since each rename posts a notice in the chat; a remark or save-to-contacts change ignores it.",
         "tags": [
           "groups"
         ],
@@ -12720,17 +12646,6 @@
             "schema": {
               "type": "string"
             }
-          },
-          {
-            "description": "Repeating a request with the same key returns the original result instead of repeating the work.",
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 200,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "requestBody": {
@@ -12768,7 +12683,7 @@
             ]
           }
         ],
-        "summary": "Set your own display name in a group.",
+        "summary": "Set your own display name in a group. Repeating it sets the same name, so no Idempotency-Key is needed.",
         "tags": [
           "groups"
         ],
@@ -16379,17 +16294,6 @@
             "schema": {
               "type": "string"
             }
-          },
-          {
-            "description": "Repeating a request with the same key returns the original result instead of repeating the work.",
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 200,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "requestBody": {
@@ -16427,7 +16331,7 @@
             ]
           }
         ],
-        "summary": "Mute or unmute notifications for a chat.",
+        "summary": "Mute or unmute notifications for a chat. Repeating it sets the same state, so no Idempotency-Key is needed.",
         "tags": [
           "threads"
         ],
@@ -16457,17 +16361,6 @@
             "name": "id",
             "required": true,
             "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "Repeating a request with the same key returns the original result instead of repeating the work.",
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 200,
-              "minLength": 1,
               "type": "string"
             }
           }
@@ -16507,7 +16400,7 @@
             ]
           }
         ],
-        "summary": "Pin or unpin a chat.",
+        "summary": "Pin or unpin a chat. Repeating it sets the same state, so no Idempotency-Key is needed.",
         "tags": [
           "threads"
         ],

@@ -46,7 +46,7 @@ Refresh returns `202` with an operation. Poll `GET /accounts/$ACCOUNT/account-op
 
 ## Edit a group
 
-Each change returns an operation. Send an `Idempotency-Key` with every change so a retry after a lost response does not apply it twice.
+Each change returns an operation. Changes others can see (creating a group, renaming it, adding or removing members, leaving, clearing the announcement) need an `Idempotency-Key`: after a lost response, send the same request with the same key and you get the original operation back instead of a second change. Settings changes (a remark, saving to Contacts, your display name, mute and pin) leave the same result when repeated, so they need no key and any key you send is ignored.
 
 <Tabs syncKey="client">
 <TabItem label="App">
@@ -82,7 +82,7 @@ curl -X PATCH -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: group-name-
   "$WX/accounts/$ACCOUNT/groups/123456@chatroom"
 ```
 
-Find a change by its key with `GET /accounts/$ACCOUNT/group-mutations/by-idempotency-key?key=...`. Member, my-name, announcement and leave routes are listed in the [groups reference](/reference/http/groups/).
+Member, my-name, announcement and leave routes are listed in the [groups reference](/reference/http/groups/).
 
 </TabItem>
 </Tabs>

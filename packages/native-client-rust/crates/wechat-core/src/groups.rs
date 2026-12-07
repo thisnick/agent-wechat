@@ -595,7 +595,12 @@ impl Core {
         step: usize,
         code: &str,
     ) -> Result<Operation> {
-        op.state = "needs_review".into();
+        // A settings change can simply be sent again, so its unknown outcome is
+        // reported as a retryable failure instead of left for review. The
+        // store still records the attempt's outcome as unknown.
+        let repeatable = crate::group_change_is_repeatable(&attempt.action);
+        op.state = if repeatable { "failed" } else { "needs_review" }.into();
+        op.result["retryable"] = json!(repeatable);
         op.updated_at = now();
         op.result["remoteOutcome"] = json!("unknown");
         op.result["code"] = json!(code);

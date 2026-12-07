@@ -52,7 +52,6 @@ export async function groupJourney({ client, wait, account, control, state }) {
     assert.equal((await client.createGroup(account, input, key)).id, operation.id);
     await assert.rejects(client.createGroup(account, { ...input, name: "Conflicting" }, key), (error) => error.code === "idempotency_conflict");
     await assert.rejects(client.createGroup(account, { ...input, members: ["sim_mei", "sim_mei"] }, "invalid-duplicate"));
-    await assert.rejects(client.groupMutationByKey("work", key));
     creation.close();
     const reopened = new GroupMutations(client, account, storage);
     try {
@@ -135,7 +134,6 @@ export async function groupJourney({ client, wait, account, control, state }) {
     assert.equal(refreshed.muted, false);
     assert.equal((await client.groupMembers(account, room)).items.length, 3);
     await assert.rejects(client.renameGroup("work", room, "Foreign group", "foreign-rename"));
-    await assert.rejects(client.groupMutationByKey("work", "group-rename"));
     const leave = await finish("leave group", await client.leaveGroup(account, room, "group-leave"));
     assert.equal(leave.result.steps.length, 3);
     assert.equal((await client.group(account, room)).isInGroup, false);
@@ -172,7 +170,6 @@ export async function groupJourney({ client, wait, account, control, state }) {
     });
     assert.equal(review.result.remoteOutcome, "unknown");
     assert.equal((await state()).accounts.find((item) => item.id === account).groupCount, before + 1);
-    assert.equal((await client.groupMutationByKey(account, "uncertain-group")).id, uncertain.id);
     assert.equal((await client.createGroup(account, { ...input, name: "Uncertain group" }, "uncertain-group")).id, uncertain.id);
     assert.equal((await state()).accounts.find((item) => item.id === account).groupCount, before + 1);
   } finally {
