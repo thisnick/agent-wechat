@@ -49,13 +49,17 @@ pub enum GroupMutation {
     /// sees it. Clearing a remark is not supported: Linux sending one was
     /// never observed.
     Remark {
+        /// The joined group, ending in `@chatroom`.
         group_id: String,
+        /// New remark, up to 256 bytes with no outer whitespace.
         remark: String,
     },
     /// Show or hide a joined group under Contacts → Groups. Membership is
     /// unchanged either way.
     SaveToContacts {
+        /// The joined group, ending in `@chatroom`.
         group_id: String,
+        /// True to save the group to Contacts, false to remove it.
         saved: bool,
     },
 }
