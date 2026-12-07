@@ -5,7 +5,23 @@
 //! page hashes, session buffers) are inputs here; the caller keeps them.
 use super::object::{Message, SnsObject};
 use crate::{protobuf as p, AccountState};
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
+
+/// The declared code a reply that cannot be decoded is raised with.
+const REPLY_INVALID: &str = "moments_reply_invalid";
+
+/// A post in a page reply that could not be decoded. The rest of the page
+/// is still read.
+#[derive(Clone, Debug)]
+pub struct SkippedObject {
+    /// Its position among the reply's posts.
+    pub index: usize,
+    /// Its ID, when that much could be read.
+    pub id: Option<u64>,
+    /// Why, as the decoder's messages: field numbers and limits, never post
+    /// content.
+    pub error: String,
+}
 
 /// CGI number of the feed request (`mmsnstimeline`).
 pub const TIMELINE_CGI: u16 = 211;
@@ -63,6 +79,8 @@ pub struct TimelinePage {
     pub object_count_for_same_md5: u32,
     /// Field 11: the session buffer to send with the next request, when returned.
     pub session: Option<Vec<u8>>,
+    /// Posts in field 4 that could not be decoded and are left out of `objects`.
+    pub skipped: Vec<SkippedObject>,
 }
 
 /// One album request (`SnsUserPageRequest`, CGI 212).
@@ -104,6 +122,8 @@ pub struct UserPage {
     pub code: i32,
     /// How the official client classifies this reply.
     pub status: UserPageStatus,
+    /// Posts in field 4 that could not be decoded and are left out of `objects`.
+    pub skipped: Vec<SkippedObject>,
 }
 
 /// How the official Linux client classifies an album reply, from its code and
@@ -167,11 +187,25 @@ fn check_ret(m: &Message) -> Result<()> {
     crate::ServiceRejected::check(crate::Service::Moments, base_code(m)?)
 }
 
-fn objects(m: &Message) -> Result<Vec<SnsObject>> {
-    m.all_bytes(4, MAX_PAGE_OBJECTS)?
-        .into_iter()
-        .map(SnsObject::decode)
-        .collect()
+/// Decode field 4's posts one by one: a post that cannot be decoded is
+/// skipped, with why, and the rest are kept.
+fn objects(m: &Message) -> Result<(Vec<SnsObject>, Vec<SkippedObject>)> {
+    let mut objects = Vec::new();
+    let mut skipped = Vec::new();
+    for (index, raw) in m.all_bytes(4, MAX_PAGE_OBJECTS)?.into_iter().enumerate() {
+        match SnsObject::decode(raw) {
+            Ok(object) => objects.push(object),
+            Err(error) => skipped.push(SkippedObject {
+                index,
+                id: Message::decode(raw)
+                    .and_then(|m| m.u64(1))
+                    .ok()
+                    .filter(|id| *id != 0),
+                error: format!("{error:#}"),
+            }),
+        }
+    }
+    Ok((objects, skipped))
 }
 
 fn hash(m: &Message, number: u32) -> Result<String> {
@@ -214,17 +248,33 @@ pub fn timeline_request(state: &AccountState, request: &TimelineRequest) -> Resu
 }
 
 /// Decode a feed reply. A nonzero `BaseResponse` code is a
-/// [`ServiceRejected`](crate::ServiceRejected) error.
+/// [`ServiceRejected`](crate::ServiceRejected) error; a reply that cannot be
+/// decoded is raised with the code `moments_reply_invalid`. A post that cannot
+/// be decoded is skipped (see [`TimelinePage::skipped`]).
 pub fn decode_timeline(raw: &[u8]) -> Result<TimelinePage> {
-    ensure!(raw.len() <= MAX_REPLY_BYTES, "Moments page too large");
-    let m = Message::decode(raw)?;
+    let m = reply(raw)?;
     check_ret(&m)?;
-    Ok(TimelinePage {
-        first_page_md5: hash(&m, 2)?,
-        objects: objects(&m)?,
-        object_count_for_same_md5: m.u32(6)?,
-        session: m.buffer(11, MAX_SESSION_BYTES)?,
-    })
+    let page = || -> Result<TimelinePage> {
+        let (objects, skipped) = objects(&m)?;
+        Ok(TimelinePage {
+            first_page_md5: hash(&m, 2)?,
+            objects,
+            object_count_for_same_md5: m.u32(6)?,
+            session: m.buffer(11, MAX_SESSION_BYTES)?,
+            skipped,
+        })
+    };
+    page().context(REPLY_INVALID)
+}
+
+fn reply(raw: &[u8]) -> Result<Message> {
+    let decode = || -> Result<Message> {
+        ensure!(raw.len() <= MAX_REPLY_BYTES, "Moments reply too large");
+        let m = Message::decode(raw)?;
+        base_code(&m)?;
+        Ok(m)
+    };
+    decode().context(REPLY_INVALID)
 }
 
 /// Build an album request.
@@ -255,26 +305,31 @@ pub fn user_page_request(state: &AccountState, request: &UserPageRequest) -> Res
 /// Decode an album reply. The codes the official client accepts for albums
 /// give a page with a [`UserPageStatus`]; their posts are read as for code 0.
 /// Any other nonzero code is a [`ServiceRejected`](crate::ServiceRejected)
-/// error. Pinned posts are not read.
+/// error; a reply that cannot be decoded is raised with the code
+/// `moments_reply_invalid`. A post that cannot be decoded is skipped (see
+/// [`UserPage::skipped`]). Pinned posts are not read.
 pub fn decode_user_page(raw: &[u8]) -> Result<UserPage> {
-    ensure!(raw.len() <= MAX_REPLY_BYTES, "Moments page too large");
-    let m = Message::decode(raw)?;
+    let m = reply(raw)?;
     let code = base_code(&m)?;
     if UserPageStatus::from_code(code, 0).is_none() {
         return Err(crate::ServiceRejected::new(crate::Service::Moments, code).into());
     }
-    let objects = objects(&m)?;
-    let status = UserPageStatus::from_code(code, objects.len()).unwrap_or_default();
-    Ok(UserPage {
-        first_page_md5: hash(&m, 2)?,
-        objects,
-        object_total_count: m.has(5).then(|| m.u32(5)).transpose()?,
-        limited_id: m.u64(10)?,
-        continue_id: m.u64(11)?,
-        ret_tips: m.text(12)?,
-        code,
-        status,
-    })
+    let page = || -> Result<UserPage> {
+        let (objects, skipped) = objects(&m)?;
+        let status = UserPageStatus::from_code(code, objects.len()).unwrap_or_default();
+        Ok(UserPage {
+            first_page_md5: hash(&m, 2)?,
+            objects,
+            object_total_count: m.has(5).then(|| m.u32(5)).transpose()?,
+            limited_id: m.u64(10)?,
+            continue_id: m.u64(11)?,
+            ret_tips: m.text(12)?,
+            code,
+            status,
+            skipped,
+        })
+    };
+    page().context(REPLY_INVALID)
 }
 
 /// Build a single-post request (`SnsObjectDetailRequest`, CGI 210): field 2
@@ -289,18 +344,21 @@ pub fn object_detail_request(state: &AccountState, id: u64) -> Result<Vec<u8>> {
 }
 
 /// Decode a single-post reply. `None` when the reply carries no post, or a
-/// post without an ID; a post with another ID is refused.
+/// post without an ID. A reply that cannot be decoded, or whose post cannot
+/// be or has another ID, is raised with the code `moments_reply_invalid`.
 pub fn decode_object_detail(raw: &[u8], id: u64) -> Result<Option<SnsObject>> {
-    ensure!(raw.len() <= MAX_REPLY_BYTES, "Moments detail too large");
-    let m = Message::decode(raw)?;
+    let m = reply(raw)?;
     check_ret(&m)?;
-    let Some(object) = m.bytes(2)?.filter(|raw| !raw.is_empty()) else {
-        return Ok(None);
+    let post = || -> Result<Option<SnsObject>> {
+        let Some(object) = m.bytes(2)?.filter(|raw| !raw.is_empty()) else {
+            return Ok(None);
+        };
+        if Message::decode(object)?.u64(1)? == 0 {
+            return Ok(None);
+        }
+        let object = SnsObject::decode(object)?;
+        ensure!(object.id == id, "Moments reply target mismatch");
+        Ok(Some(object))
     };
-    if Message::decode(object)?.u64(1)? == 0 {
-        return Ok(None);
-    }
-    let object = SnsObject::decode(object)?;
-    ensure!(object.id == id, "Moments reply target mismatch");
-    Ok(Some(object))
+    post().context(REPLY_INVALID)
 }

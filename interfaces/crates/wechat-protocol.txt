@@ -907,6 +907,9 @@ field wechat_protocol::mmtls::Ticket::lifetime | u32 | MISSING DOC
 field wechat_protocol::mmtls::Ticket::nonce | alloc::vec::Vec<u8> | MISSING DOC
 field wechat_protocol::mmtls::Ticket::opaque | alloc::vec::Vec<u8> | MISSING DOC
 field wechat_protocol::mmtls::Ticket::reserved | u32 | MISSING DOC
+field wechat_protocol::moments::SkippedObject::error | alloc::string::String | Why, as the decoder's messages: field numbers and limits, never post content.
+field wechat_protocol::moments::SkippedObject::id | core::option::Option<u64> | Its ID, when that much could be read.
+field wechat_protocol::moments::SkippedObject::index | usize | Its position among the reply's posts.
 field wechat_protocol::moments::SnsCommentImageInfo::enc_idx | alloc::string::String | Photo encryption index (field 4).
 field wechat_protocol::moments::SnsCommentImageInfo::file_size | u32 | File size (field 12).
 field wechat_protocol::moments::SnsCommentImageInfo::height | u32 | Height (field 10).
@@ -989,6 +992,7 @@ field wechat_protocol::moments::TimelinePage::first_page_md5 | alloc::string::St
 field wechat_protocol::moments::TimelinePage::object_count_for_same_md5 | u32 | Field 6: the server's count of posts unchanged since the hash it was sent.
 field wechat_protocol::moments::TimelinePage::objects | alloc::vec::Vec<wechat_protocol::moments::object::SnsObject> | Field 4: posts, newest first as the server orders them.
 field wechat_protocol::moments::TimelinePage::session | core::option::Option<alloc::vec::Vec<u8>> | Field 11: the session buffer to send with the next request, when returned.
+field wechat_protocol::moments::TimelinePage::skipped | alloc::vec::Vec<wechat_protocol::moments::pages::SkippedObject> | Posts in field 4 that could not be decoded and are left out of `objects`.
 field wechat_protocol::moments::TimelineRequest::first_page_md5 | alloc::string::String | Field 2, sent only with the first page: the first-page hash the previous first-page reply returned, or empty. The official client keeps it in memory only.
 field wechat_protocol::moments::TimelineRequest::last_request_time | u32 | Field 5.
 field wechat_protocol::moments::TimelineRequest::max_id | u64 | Field 3: zero for the first page, otherwise the ID of the oldest post already read; the reply holds older posts.
@@ -1005,6 +1009,7 @@ field wechat_protocol::moments::UserPage::limited_id | u64 | Field 10.
 field wechat_protocol::moments::UserPage::object_total_count | core::option::Option<u32> | Field 5: the album's total post count, when returned.
 field wechat_protocol::moments::UserPage::objects | alloc::vec::Vec<wechat_protocol::moments::object::SnsObject> | Field 4: posts, newest first as the server orders them.
 field wechat_protocol::moments::UserPage::ret_tips | alloc::string::String | Field 12: the server's footer text for the album, such as a visibility limit. See [`UserPage::notice`].
+field wechat_protocol::moments::UserPage::skipped | alloc::vec::Vec<wechat_protocol::moments::pages::SkippedObject> | Posts in field 4 that could not be decoded and are left out of `objects`.
 field wechat_protocol::moments::UserPage::status | wechat_protocol::moments::pages::UserPageStatus | How the official client classifies this reply.
 field wechat_protocol::moments::UserPageRequest::filter_type | u32 | Field 9.
 field wechat_protocol::moments::UserPageRequest::first_page_md5 | alloc::string::String | Field 2: the album's first-page hash from the previous first-page reply, or empty. Sent empty with later pages.
@@ -1767,9 +1772,9 @@ fn wechat_protocol::moments::UserPage::notice | fn(&self) -> core::option::Optio
 fn wechat_protocol::moments::UserPage::prunes_older | fn(&self) -> bool | Whether stored album posts older than this reply's oldest post (all of them, for a reply without posts) are dropped: codes 202 and 207.
 fn wechat_protocol::moments::UserPageStatus::ends | fn(self) -> bool | Whether no more album pages follow.
 fn wechat_protocol::moments::UserPageStatus::from_code | fn(code: i32, objects: usize) -> core::option::Option<Self> | The status of a reply with this code and post count, or `None` for a code the official client does not accept for albums.
-fn wechat_protocol::moments::decode_object_detail | fn(raw: &[u8], id: u64) -> anyhow::Result<core::option::Option<wechat_protocol::moments::object::SnsObject>> | Decode a single-post reply. `None` when the reply carries no post, or a post without an ID; a post with another ID is refused.
-fn wechat_protocol::moments::decode_timeline | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::moments::pages::TimelinePage> | Decode a feed reply. A nonzero `BaseResponse` code is a [`ServiceRejected`](crate::ServiceRejected) error.
-fn wechat_protocol::moments::decode_user_page | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::moments::pages::UserPage> | Decode an album reply. The codes the official client accepts for albums give a page with a [`UserPageStatus`]; their posts are read as for code 0. Any other nonzero code is a [`ServiceRejected`](crate::ServiceRejected) error. Pinned posts are not read.
+fn wechat_protocol::moments::decode_object_detail | fn(raw: &[u8], id: u64) -> anyhow::Result<core::option::Option<wechat_protocol::moments::object::SnsObject>> | Decode a single-post reply. `None` when the reply carries no post, or a post without an ID. A reply that cannot be decoded, or whose post cannot be or has another ID, is raised with the code `moments_reply_invalid`.
+fn wechat_protocol::moments::decode_timeline | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::moments::pages::TimelinePage> | Decode a feed reply. A nonzero `BaseResponse` code is a [`ServiceRejected`](crate::ServiceRejected) error; a reply that cannot be decoded is raised with the code `moments_reply_invalid`. A post that cannot be decoded is skipped (see [`TimelinePage::skipped`]).
+fn wechat_protocol::moments::decode_user_page | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::moments::pages::UserPage> | Decode an album reply. The codes the official client accepts for albums give a page with a [`UserPageStatus`]; their posts are read as for code 0. Any other nonzero code is a [`ServiceRejected`](crate::ServiceRejected) error; a reply that cannot be decoded is raised with the code `moments_reply_invalid`. A post that cannot be decoded is skipped (see [`UserPage::skipped`]). Pinned posts are not read.
 fn wechat_protocol::moments::download_sns_media_async | async fn(source: &wechat_protocol::moments::media::SnsMediaSource, http: &dyn wechat_protocol::transport::HttpTransport) -> anyhow::Result<alloc::vec::Vec<u8>> | Download one photo, thumbnail or video and return its plain bytes.
 fn wechat_protocol::moments::media_url | fn(value: &str, kind: wechat_protocol::moments::media::SnsMediaKind) -> anyhow::Result<url::Url> | Check a CDN address: HTTP or HTTPS on its default port, a WeChat media host (`*.qpic.cn`, `*.qq.com` or `*.wechat.com`), and no credentials or fragment. Photo addresses are upgraded to HTTPS, as the official client does by default.
 fn wechat_protocol::moments::object_detail_request | fn(state: &wechat_protocol::client::AccountState, id: u64) -> anyhow::Result<alloc::vec::Vec<u8>> | Build a single-post request (`SnsObjectDetailRequest`, CGI 210): field 2 the post ID and field 3 (`GroupDetail`) zero.
@@ -2026,6 +2031,7 @@ impl core::clone::Clone for wechat_protocol::media_send::SendStatus | impl | -
 impl core::clone::Clone for wechat_protocol::mmtls::Record | impl | -
 impl core::clone::Clone for wechat_protocol::mmtls::ShortSession | impl | -
 impl core::clone::Clone for wechat_protocol::mmtls::Ticket | impl | -
+impl core::clone::Clone for wechat_protocol::moments::SkippedObject | impl | -
 impl core::clone::Clone for wechat_protocol::moments::SnsCommentImageInfo | impl | -
 impl core::clone::Clone for wechat_protocol::moments::SnsCommentInfo | impl | -
 impl core::clone::Clone for wechat_protocol::moments::SnsEmojiInfo | impl | -
@@ -2431,6 +2437,7 @@ impl core::fmt::Debug for wechat_protocol::media::VideoRepresentationMismatch | 
 impl core::fmt::Debug for wechat_protocol::media::VoiceCdnDescriptor | impl | -
 impl core::fmt::Debug for wechat_protocol::media_send::MediaSendResult | impl | -
 impl core::fmt::Debug for wechat_protocol::media_send::SendStatus | impl | -
+impl core::fmt::Debug for wechat_protocol::moments::SkippedObject | impl | -
 impl core::fmt::Debug for wechat_protocol::moments::SnsEncryption | impl | -
 impl core::fmt::Debug for wechat_protocol::moments::SnsMediaKind | impl | -
 impl core::fmt::Debug for wechat_protocol::moments::UserPageStatus | impl | -
@@ -3044,6 +3051,7 @@ struct wechat_protocol::mmtls::Longlink | struct { public fields } | MISSING DOC
 struct wechat_protocol::mmtls::Record | struct { public fields } | MISSING DOC
 struct wechat_protocol::mmtls::ShortSession | struct { public fields } | MISSING DOC
 struct wechat_protocol::mmtls::Ticket | struct { public fields } | MISSING DOC
+struct wechat_protocol::moments::SkippedObject | struct { public fields } | A post in a page reply that could not be decoded. The rest of the page is still read.
 struct wechat_protocol::moments::SnsCommentImageInfo | struct { public fields } | A photo in a comment (`micromsg.SnsCommentImageInfo`). Every key and index is a string on the wire.
 struct wechat_protocol::moments::SnsCommentInfo | struct { public fields } | One like, comment or tagged friend (`micromsg.SnsCommentInfo`).
 struct wechat_protocol::moments::SnsEmojiInfo | struct { public fields } | A sticker in a comment (`micromsg.SnsEmojiInfo`).

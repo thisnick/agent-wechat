@@ -3,7 +3,8 @@
 //!
 //! Field numbers follow the official Linux 4.1.13.26 client. As in its
 //! protobuf runtime, a repeated scalar field keeps its last value, 32-bit
-//! fields keep the low 32 bits of the varint, and unknown fields are ignored.
+//! fields keep the low 32 bits of the varint, string fields need not be UTF-8,
+//! and unknown fields are ignored.
 use crate::protobuf::{self as p, Field, Value};
 use anyhow::{bail, ensure, Result};
 
@@ -223,10 +224,12 @@ impl Message {
             Some(_) => bail!("Invalid Moments field {number}"),
         }
     }
+    /// A string field. As in the official client's proto2 runtime, its bytes
+    /// are not required to be UTF-8; invalid sequences read as U+FFFD.
     pub(crate) fn text(&self, number: u32) -> Result<String> {
         let bytes = self.bytes(number)?.unwrap_or_default();
         ensure!(bytes.len() <= MAX_TEXT_BYTES, "Moments text too large");
-        Ok(std::str::from_utf8(bytes)?.to_owned())
+        Ok(String::from_utf8_lossy(bytes).into_owned())
     }
     pub(crate) fn all_bytes(&self, number: u32, limit: usize) -> Result<Vec<&[u8]>> {
         let mut out = Vec::new();

@@ -511,3 +511,57 @@ fn a_continuation_reply_names_the_next_max_id() {
     assert_eq!(page.status, UserPageStatus::End);
     assert_eq!(UserPageStatus::from_code(0, 3), Some(UserPageStatus::More));
 }
+
+#[test]
+fn a_post_that_cannot_be_decoded_is_skipped_and_the_rest_are_kept() {
+    // SnsTimeLineResponse {1 BaseResponse {1 Ret 0}, 4 the object above,
+    // 4 {1 Id 5, 3 Nickname as a varint (wrong wire type)}, 4 {1 Id 7, 2 "wxid"}}.
+    let raw = [
+        hex("0a020800"),
+        album_object(),
+        hex("220408051801"),
+        hex("22080807120477786964"),
+    ]
+    .concat();
+    let page = decode_timeline(&raw).unwrap();
+    let ids: Vec<_> = page.objects.iter().map(|o| o.id).collect();
+    assert_eq!(ids, [ID, 7]);
+    assert_eq!(page.skipped.len(), 1);
+    assert_eq!((page.skipped[0].index, page.skipped[0].id), (1, Some(5)));
+    assert!(page.skipped[0].error.contains("field 3"));
+    // The same in an album reply.
+    let album = decode_user_page(&raw).unwrap();
+    assert_eq!(album.objects.len(), 2);
+    assert_eq!(album.skipped[0].id, Some(5));
+}
+
+#[test]
+fn a_reply_that_cannot_be_decoded_has_its_own_code() {
+    for raw in [hex("ff"), hex("0a0208"), hex("2a03")] {
+        assert_eq!(
+            decode_timeline(&raw).err().unwrap().to_string(),
+            "moments_reply_invalid"
+        );
+        assert_eq!(
+            decode_user_page(&raw).err().unwrap().to_string(),
+            "moments_reply_invalid"
+        );
+        assert_eq!(
+            decode_object_detail(&raw, ID).err().unwrap().to_string(),
+            "moments_reply_invalid"
+        );
+    }
+    // A post that cannot be decoded makes a single-post reply invalid.
+    let reply = [hex("0a0208001204"), hex("08051801")].concat();
+    assert_eq!(
+        decode_object_detail(&reply, 5).err().unwrap().to_string(),
+        "moments_reply_invalid"
+    );
+}
+
+#[test]
+fn string_fields_need_not_be_utf8() {
+    // {1 Id 9, 3 Nickname "A" then the invalid byte 0xff}.
+    let object = SnsObject::decode(&hex("08091a0241ff")).unwrap();
+    assert_eq!(object.nickname, "A\u{FFFD}");
+}

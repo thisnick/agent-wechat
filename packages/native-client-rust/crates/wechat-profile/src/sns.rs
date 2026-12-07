@@ -106,9 +106,10 @@ pub fn stage_moment(object: &MomentObject, is_bidirectional_fan: bool) -> Result
     if object.object_desc.len() > MAX_MOMENT_CONTENT_BYTES {
         return Err(ProfileError::ResourceLimit);
     }
-    let text =
-        std::str::from_utf8(&object.object_desc).map_err(|_| ProfileError::InvalidMetadata)?;
-    let doc = roxmltree::Document::parse(text).map_err(|_| ProfileError::InvalidMetadata)?;
+    // The post XML need not be UTF-8 on the wire; invalid sequences read as
+    // U+FFFD, as the protocol's string fields do.
+    let text = String::from_utf8_lossy(&object.object_desc);
+    let doc = roxmltree::Document::parse(&text).map_err(|_| ProfileError::InvalidMetadata)?;
     let (timeline, _) = split_item(&doc)?;
     let overlay = TimelineOverlay {
         id: object.id,
