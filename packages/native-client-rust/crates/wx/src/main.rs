@@ -1,3 +1,4 @@
+mod contact_labels_cli;
 mod contact_requests_cli;
 use anyhow::{bail, Context, Result};
 use clap::{Args, FromArgMatches, Parser, Subcommand};
@@ -391,6 +392,11 @@ enum ContactCommand {
     Search {
         /// Discovery query, distinct from local contacts find.
         query: String,
+    },
+    /// List or refresh the account's contact labels (tags).
+    Labels {
+        #[command(subcommand)]
+        command: contact_labels_cli::ContactLabelCommand,
     },
     /// Inspect, send, accept or locally delete friend-request conversations.
     Requests {

@@ -136,7 +136,7 @@ impl Core {
             self.classify_peers(std::slice::from_mut(&mut item), &reader)?;
         }
         if kind == "contacts" {
-            self.add_contact_privacy(
+            self.annotate_contacts(
                 account,
                 own.as_deref(),
                 &reader,
@@ -304,7 +304,7 @@ impl Core {
             )?;
         }
         if kind == "contacts" {
-            self.add_contact_privacy(
+            self.annotate_contacts(
                 account,
                 own.as_deref(),
                 &reader,
