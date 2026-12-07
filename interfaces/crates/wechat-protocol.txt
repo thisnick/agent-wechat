@@ -94,6 +94,7 @@ enum wechat_protocol::media::MediaQuality | enum | MISSING DOC
 enum wechat_protocol::media_send::SendStatus | enum | MISSING DOC
 enum wechat_protocol::moments::SnsEncryption | enum | Which bytes of a reply are encrypted, from its headers.
 enum wechat_protocol::moments::SnsMediaKind | enum | Whether a download is a photo or thumbnail, or a video.
+enum wechat_protocol::moments::UserPageStatus | enum | How the official Linux client classifies an album reply, from its code and whether it holds posts. Every status but [`UserPageStatus::More`] ends the album; the client tells them apart only by the server's footer text.
 enum wechat_protocol::protobuf::Value | enum | MISSING DOC
 enum wechat_protocol::sticker_packs::StickerPackFeed | enum | Feed selected by the supported Linux pack-list producer.
 enum wechat_protocol::transport::DestinationPolicy | #[non_exhaustive] enum | Which network addresses a [`NativeHttpTransport`] may connect to.
@@ -997,12 +998,14 @@ field wechat_protocol::moments::TimelineRequest::network_type | u32 | Field 8: t
 field wechat_protocol::moments::TimelineRequest::pull_type | u32 | Field 14: 1 when the user pulls the feed down to refresh, otherwise 0.
 field wechat_protocol::moments::TimelineRequest::session | alloc::vec::Vec<u8> | Field 7: the session buffer the previous reply returned, or empty.
 field wechat_protocol::moments::TimelineRequest::weishang_session | alloc::vec::Vec<u8> | Field 29: the business-account session buffer, or empty.
-field wechat_protocol::moments::UserPage::continue_id | u64 | Field 11.
+field wechat_protocol::moments::UserPage::code | i32 | The reply's `BaseResponse` code: 0, or one the official client accepts for albums (202, 203, 207, 2001 to 2005).
+field wechat_protocol::moments::UserPage::continue_id | u64 | Field 11: when nonzero, request the album again with this as `MaxId` to read on; the official client does so before it shows the page.
 field wechat_protocol::moments::UserPage::first_page_md5 | alloc::string::String | Field 2: the album's first-page hash.
 field wechat_protocol::moments::UserPage::limited_id | u64 | Field 10.
 field wechat_protocol::moments::UserPage::object_total_count | core::option::Option<u32> | Field 5: the album's total post count, when returned.
 field wechat_protocol::moments::UserPage::objects | alloc::vec::Vec<wechat_protocol::moments::object::SnsObject> | Field 4: posts, newest first as the server orders them.
-field wechat_protocol::moments::UserPage::ret_tips | alloc::string::String | Field 12: a notice to show with the album, such as a visibility limit.
+field wechat_protocol::moments::UserPage::ret_tips | alloc::string::String | Field 12: the server's footer text for the album, such as a visibility limit. See [`UserPage::notice`].
+field wechat_protocol::moments::UserPage::status | wechat_protocol::moments::pages::UserPageStatus | How the official client classifies this reply.
 field wechat_protocol::moments::UserPageRequest::filter_type | u32 | Field 9.
 field wechat_protocol::moments::UserPageRequest::first_page_md5 | alloc::string::String | Field 2: the album's first-page hash from the previous first-page reply, or empty. Sent empty with later pages.
 field wechat_protocol::moments::UserPageRequest::max_id | u64 | Field 4: zero for the first page, otherwise the ID of the oldest post already read.
@@ -1760,9 +1763,13 @@ fn wechat_protocol::moments::SnsEncryption::decrypt | fn(self, data: &mut [u8], 
 fn wechat_protocol::moments::SnsEncryption::from_headers | fn(kind: wechat_protocol::moments::media::SnsMediaKind, header: impl core::ops::function::Fn(&str) -> core::option::Option<alloc::string::String>) -> Self | Read the encryption headers of a reply.
 fn wechat_protocol::moments::SnsMediaSource::request | fn(&self) -> anyhow::Result<(url::Url, u64)> | The address to request and the decryption key. The key is zero when the address gives none and `<enc>` is not 1.
 fn wechat_protocol::moments::SnsObject::decode | fn(raw: &[u8]) -> anyhow::Result<Self> | Decode one `SnsObject`. A zero ID is refused.
+fn wechat_protocol::moments::UserPage::notice | fn(&self) -> core::option::Option<&str> | The footer text to show at the end of the album: [`Self::ret_tips`] when the reply ends the album and the server sent one.
+fn wechat_protocol::moments::UserPage::prunes_older | fn(&self) -> bool | Whether stored album posts older than this reply's oldest post (all of them, for a reply without posts) are dropped: codes 202 and 207.
+fn wechat_protocol::moments::UserPageStatus::ends | fn(self) -> bool | Whether no more album pages follow.
+fn wechat_protocol::moments::UserPageStatus::from_code | fn(code: i32, objects: usize) -> core::option::Option<Self> | The status of a reply with this code and post count, or `None` for a code the official client does not accept for albums.
 fn wechat_protocol::moments::decode_object_detail | fn(raw: &[u8], id: u64) -> anyhow::Result<core::option::Option<wechat_protocol::moments::object::SnsObject>> | Decode a single-post reply. `None` when the reply carries no post, or a post without an ID; a post with another ID is refused.
 fn wechat_protocol::moments::decode_timeline | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::moments::pages::TimelinePage> | Decode a feed reply. A nonzero `BaseResponse` code is a [`ServiceRejected`](crate::ServiceRejected) error.
-fn wechat_protocol::moments::decode_user_page | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::moments::pages::UserPage> | Decode an album reply. A nonzero `BaseResponse` code is a [`ServiceRejected`](crate::ServiceRejected) error. Pinned posts are not read.
+fn wechat_protocol::moments::decode_user_page | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::moments::pages::UserPage> | Decode an album reply. The codes the official client accepts for albums give a page with a [`UserPageStatus`]; their posts are read as for code 0. Any other nonzero code is a [`ServiceRejected`](crate::ServiceRejected) error. Pinned posts are not read.
 fn wechat_protocol::moments::download_sns_media_async | async fn(source: &wechat_protocol::moments::media::SnsMediaSource, http: &dyn wechat_protocol::transport::HttpTransport) -> anyhow::Result<alloc::vec::Vec<u8>> | Download one photo, thumbnail or video and return its plain bytes.
 fn wechat_protocol::moments::media_url | fn(value: &str, kind: wechat_protocol::moments::media::SnsMediaKind) -> anyhow::Result<url::Url> | Check a CDN address: HTTP or HTTPS on its default port, a WeChat media host (`*.qpic.cn`, `*.qq.com` or `*.wechat.com`), and no credentials or fragment. Photo addresses are upgraded to HTTPS, as the official client does by default.
 fn wechat_protocol::moments::object_detail_request | fn(state: &wechat_protocol::client::AccountState, id: u64) -> anyhow::Result<alloc::vec::Vec<u8>> | Build a single-post request (`SnsObjectDetailRequest`, CGI 210): field 2 the post ID and field 3 (`GroupDetail`) zero.
@@ -2031,6 +2038,7 @@ impl core::clone::Clone for wechat_protocol::moments::TimelinePage | impl | -
 impl core::clone::Clone for wechat_protocol::moments::TimelineRequest | impl | -
 impl core::clone::Clone for wechat_protocol::moments::UserPage | impl | -
 impl core::clone::Clone for wechat_protocol::moments::UserPageRequest | impl | -
+impl core::clone::Clone for wechat_protocol::moments::UserPageStatus | impl | -
 impl core::clone::Clone for wechat_protocol::openim::OpenImContact | impl | -
 impl core::clone::Clone for wechat_protocol::openim::OpenImServiceError | impl | -
 impl core::clone::Clone for wechat_protocol::pat::SendPatResponse | impl | -
@@ -2154,6 +2162,7 @@ impl core::cmp::Eq for wechat_protocol::moments::SnsEncryption | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::SnsMediaKind | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::SnsObject | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::SnsPreDownloadInfo | impl | -
+impl core::cmp::Eq for wechat_protocol::moments::UserPageStatus | impl | -
 impl core::cmp::Eq for wechat_protocol::openim::OpenImContact | impl | -
 impl core::cmp::Eq for wechat_protocol::openim::OpenImServiceError | impl | -
 impl core::cmp::Eq for wechat_protocol::pat::SendPatResponse | impl | -
@@ -2252,6 +2261,7 @@ impl core::cmp::PartialEq for wechat_protocol::moments::SnsEncryption | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::SnsMediaKind | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::SnsObject | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::SnsPreDownloadInfo | impl | -
+impl core::cmp::PartialEq for wechat_protocol::moments::UserPageStatus | impl | -
 impl core::cmp::PartialEq for wechat_protocol::openim::OpenImContact | impl | -
 impl core::cmp::PartialEq for wechat_protocol::openim::OpenImServiceError | impl | -
 impl core::cmp::PartialEq for wechat_protocol::pat::SendPatResponse | impl | -
@@ -2303,6 +2313,7 @@ impl core::default::Default for wechat_protocol::moments::TimelinePage | impl | 
 impl core::default::Default for wechat_protocol::moments::TimelineRequest | impl | -
 impl core::default::Default for wechat_protocol::moments::UserPage | impl | -
 impl core::default::Default for wechat_protocol::moments::UserPageRequest | impl | -
+impl core::default::Default for wechat_protocol::moments::UserPageStatus | impl | -
 impl core::default::Default for wechat_protocol::transport::SystemClock | impl | -
 impl core::default::Default for wechat_protocol::transport::TokioStreamTransport | impl | -
 impl core::error::Error for wechat_protocol::AccountInterrupted | impl | -
@@ -2422,6 +2433,7 @@ impl core::fmt::Debug for wechat_protocol::media_send::MediaSendResult | impl | 
 impl core::fmt::Debug for wechat_protocol::media_send::SendStatus | impl | -
 impl core::fmt::Debug for wechat_protocol::moments::SnsEncryption | impl | -
 impl core::fmt::Debug for wechat_protocol::moments::SnsMediaKind | impl | -
+impl core::fmt::Debug for wechat_protocol::moments::UserPageStatus | impl | -
 impl core::fmt::Debug for wechat_protocol::openim::OpenImContact | impl | -
 impl core::fmt::Debug for wechat_protocol::openim::OpenImServiceError | impl | -
 impl core::fmt::Debug for wechat_protocol::pat::SendPatResponse | impl | -
@@ -2507,6 +2519,7 @@ impl core::marker::Copy for wechat_protocol::media::SourceEvidence | impl | -
 impl core::marker::Copy for wechat_protocol::media::VideoRepresentationMismatch | impl | -
 impl core::marker::Copy for wechat_protocol::moments::SnsEncryption | impl | -
 impl core::marker::Copy for wechat_protocol::moments::SnsMediaKind | impl | -
+impl core::marker::Copy for wechat_protocol::moments::UserPageStatus | impl | -
 impl core::marker::Copy for wechat_protocol::openim::OpenImServiceError | impl | -
 impl core::marker::Copy for wechat_protocol::push::Notification | impl | -
 impl core::marker::Copy for wechat_protocol::sticker_packs::StickerPackFeed | impl | -
@@ -2597,6 +2610,7 @@ impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsEncrypti
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsMediaKind | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsObject | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsPreDownloadInfo | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::moments::UserPageStatus | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::openim::OpenImContact | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::openim::OpenImServiceError | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::pat::SendPatResponse | impl | -
@@ -3250,6 +3264,10 @@ variant wechat_protocol::moments::SnsEncryption::Prefix | (usize) | Only the fir
 variant wechat_protocol::moments::SnsEncryption::Whole | - | Every byte is encrypted (`x-Enc` nonzero).
 variant wechat_protocol::moments::SnsMediaKind::Image | - | A photo, a thumbnail or a video's cover.
 variant wechat_protocol::moments::SnsMediaKind::Video | - | A video.
+variant wechat_protocol::moments::UserPageStatus::End | - | The album ends: code 0 without posts, 202 or 207.
+variant wechat_protocol::moments::UserPageStatus::EndAfter203 | - | The album ends: code 203.
+variant wechat_protocol::moments::UserPageStatus::Limited | - | The album ends: codes 2001, 2003, 2004 and 2005, which the server sends for an album the author limits (inferred from its footer text).
+variant wechat_protocol::moments::UserPageStatus::More | - | More posts may follow: code 0 with posts, or 2002.
 variant wechat_protocol::protobuf::Value::Bytes | (alloc::vec::Vec<u8>) | MISSING DOC
 variant wechat_protocol::protobuf::Value::Fixed32 | ([u8; 4]) | MISSING DOC
 variant wechat_protocol::protobuf::Value::Fixed64 | ([u8; 8]) | MISSING DOC

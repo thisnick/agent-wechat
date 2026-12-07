@@ -93,18 +93,78 @@ pub struct UserPage {
     pub object_total_count: Option<u32>,
     /// Field 10.
     pub limited_id: u64,
-    /// Field 11.
+    /// Field 11: when nonzero, request the album again with this as `MaxId`
+    /// to read on; the official client does so before it shows the page.
     pub continue_id: u64,
-    /// Field 12: a notice to show with the album, such as a visibility limit.
+    /// Field 12: the server's footer text for the album, such as a
+    /// visibility limit. See [`UserPage::notice`].
     pub ret_tips: String,
+    /// The reply's `BaseResponse` code: 0, or one the official client
+    /// accepts for albums (202, 203, 207, 2001 to 2005).
+    pub code: i32,
+    /// How the official client classifies this reply.
+    pub status: UserPageStatus,
 }
 
-fn check_ret(m: &Message) -> Result<()> {
+/// How the official Linux client classifies an album reply, from its code and
+/// whether it holds posts. Every status but [`UserPageStatus::More`] ends the
+/// album; the client tells them apart only by the server's footer text.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum UserPageStatus {
+    /// More posts may follow: code 0 with posts, or 2002.
+    #[default]
+    More,
+    /// The album ends: code 0 without posts, 202 or 207.
+    End,
+    /// The album ends: code 203.
+    EndAfter203,
+    /// The album ends: codes 2001, 2003, 2004 and 2005, which the server sends
+    /// for an album the author limits (inferred from its footer text).
+    Limited,
+}
+
+impl UserPageStatus {
+    /// The status of a reply with this code and post count, or `None` for a
+    /// code the official client does not accept for albums.
+    pub fn from_code(code: i32, objects: usize) -> Option<Self> {
+        Some(match code {
+            0 if objects > 0 => Self::More,
+            0 | 202 | 207 => Self::End,
+            203 => Self::EndAfter203,
+            2001 | 2003 | 2004 | 2005 => Self::Limited,
+            2002 => Self::More,
+            _ => return None,
+        })
+    }
+    /// Whether no more album pages follow.
+    pub fn ends(self) -> bool {
+        self != Self::More
+    }
+}
+
+impl UserPage {
+    /// The footer text to show at the end of the album: [`Self::ret_tips`]
+    /// when the reply ends the album and the server sent one.
+    pub fn notice(&self) -> Option<&str> {
+        (self.status.ends() && !self.ret_tips.is_empty()).then_some(self.ret_tips.as_str())
+    }
+    /// Whether stored album posts older than this reply's oldest post (all of
+    /// them, for a reply without posts) are dropped: codes 202 and 207.
+    pub fn prunes_older(&self) -> bool {
+        matches!(self.code, 202 | 207)
+    }
+}
+
+fn base_code(m: &Message) -> Result<i32> {
     let base = Message::decode(
         m.bytes(1)?
             .ok_or_else(|| anyhow::anyhow!("Missing Moments BaseResponse"))?,
     )?;
-    crate::ServiceRejected::check(crate::Service::Moments, base.i32(1)?)
+    base.i32(1)
+}
+
+fn check_ret(m: &Message) -> Result<()> {
+    crate::ServiceRejected::check(crate::Service::Moments, base_code(m)?)
 }
 
 fn objects(m: &Message) -> Result<Vec<SnsObject>> {
@@ -192,19 +252,28 @@ pub fn user_page_request(state: &AccountState, request: &UserPageRequest) -> Res
     ])
 }
 
-/// Decode an album reply. A nonzero `BaseResponse` code is a
-/// [`ServiceRejected`](crate::ServiceRejected) error. Pinned posts are not read.
+/// Decode an album reply. The codes the official client accepts for albums
+/// give a page with a [`UserPageStatus`]; their posts are read as for code 0.
+/// Any other nonzero code is a [`ServiceRejected`](crate::ServiceRejected)
+/// error. Pinned posts are not read.
 pub fn decode_user_page(raw: &[u8]) -> Result<UserPage> {
     ensure!(raw.len() <= MAX_REPLY_BYTES, "Moments page too large");
     let m = Message::decode(raw)?;
-    check_ret(&m)?;
+    let code = base_code(&m)?;
+    if UserPageStatus::from_code(code, 0).is_none() {
+        return Err(crate::ServiceRejected::new(crate::Service::Moments, code).into());
+    }
+    let objects = objects(&m)?;
+    let status = UserPageStatus::from_code(code, objects.len()).unwrap_or_default();
     Ok(UserPage {
         first_page_md5: hash(&m, 2)?,
-        objects: objects(&m)?,
+        objects,
         object_total_count: m.has(5).then(|| m.u32(5)).transpose()?,
         limited_id: m.u64(10)?,
         continue_id: m.u64(11)?,
         ret_tips: m.text(12)?,
+        code,
+        status,
     })
 }
 

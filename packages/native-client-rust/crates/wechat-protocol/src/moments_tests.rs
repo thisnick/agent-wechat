@@ -454,3 +454,60 @@ async fn video_prefix_encryption_and_md5_are_checked() {
     let http = served(encrypted, &[("X-encflag", "1"), ("X-enclen", "1024")]);
     assert!(download_sns_media_async(&video, &http).await.is_err());
 }
+
+/// One `SnsObject` as album field 4, for the replies below.
+fn album_object() -> Vec<u8> {
+    [hex("22"), p::varint(OBJECT.len() as u64 / 2), hex(OBJECT)].concat()
+}
+
+#[test]
+fn an_empty_album_reply_with_code_zero_ends_the_album() {
+    // SnsUserPageResponse {1 BaseResponse {1 Ret 0}, 2 FirstPageMd5 "album-md5",
+    // 3 ObjectCount 0}.
+    let page = decode_user_page(&hex("0a0208001209616c62756d2d6d64351800")).unwrap();
+    assert_eq!((page.code, page.status), (0, UserPageStatus::End));
+    assert!(page.objects.is_empty() && page.notice().is_none() && !page.prunes_older());
+    assert_eq!(page.first_page_md5, "album-md5");
+}
+
+#[test]
+fn codes_202_and_2003_keep_their_posts_and_end_the_album() {
+    // {1 BaseResponse {1 Ret 202}, 4 the object above, 12 RetTips "end"}.
+    let raw = [hex("0a0308ca01"), album_object(), hex("6203656e64")].concat();
+    let page = decode_user_page(&raw).unwrap();
+    assert_eq!((page.code, page.status), (202, UserPageStatus::End));
+    assert_eq!(page.objects[0].id, ID);
+    assert_eq!(page.notice(), Some("end"));
+    assert!(page.prunes_older());
+    // {1 BaseResponse {1 Ret 2003}, 4 the object, 12 RetTips "Only friends can view"}.
+    let raw = [
+        hex("0a0308d30f"),
+        album_object(),
+        hex("62154f6e6c7920667269656e64732063616e2076696577"),
+    ]
+    .concat();
+    let page = decode_user_page(&raw).unwrap();
+    assert_eq!((page.code, page.status), (2003, UserPageStatus::Limited));
+    assert_eq!(page.objects.len(), 1);
+    assert_eq!(page.notice(), Some("Only friends can view"));
+    assert!(!page.prunes_older());
+    // 2002 continues; a code the client does not accept is a rejection.
+    let page = decode_user_page(&hex("0a0308d20f")).unwrap();
+    assert_eq!(page.status, UserPageStatus::More);
+    let error = decode_user_page(&hex("0a020801")).err().unwrap();
+    assert_eq!(
+        error.downcast_ref::<crate::ServiceRejected>().unwrap().code,
+        1
+    );
+}
+
+#[test]
+fn a_continuation_reply_names_the_next_max_id() {
+    // {1 BaseResponse {1 Ret 0}, 3 ObjectCount 0, 11 ContinueId 1234567}.
+    let page = decode_user_page(&hex("0a02080018005887ad4b")).unwrap();
+    assert_eq!(page.continue_id, 1_234_567);
+    assert!(page.objects.is_empty());
+    // On its own an empty code-0 reply ends; merged with later posts it does not.
+    assert_eq!(page.status, UserPageStatus::End);
+    assert_eq!(UserPageStatus::from_code(0, 3), Some(UserPageStatus::More));
+}
