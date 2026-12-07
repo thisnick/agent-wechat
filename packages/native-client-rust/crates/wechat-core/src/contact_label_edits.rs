@@ -133,16 +133,18 @@ impl Core {
     }
 
     /// After WeChat accepts a create, rename or delete, fetch the label list
-    /// again while the network permit is held. A failed fetch is queued.
+    /// again while the network permit is held, so the next edit sees it. A
+    /// failed fetch is queued for the account's tick; losing the account lock
+    /// while the fetch ran stops the mutation.
     pub(super) fn refetch_labels_after_edit(
         &self,
         account: &str,
         attempt: &Attempt,
         receipts: &Receipts,
         permit: &mut crate::account_network::AccountNetworkPermit,
-    ) {
+    ) -> Result<()> {
         if !edits_label_list(&attempt.action) {
-            return;
+            return Ok(());
         }
         let accepted = receipts
             .reply
@@ -150,13 +152,24 @@ impl Core {
             .and_then(|raw| wechat_protocol::protobuf::decode(raw).ok())
             .and_then(|fields| wechat_protocol::protobuf::base_code(&fields).ok())
             == Some(0);
-        if accepted && self.fetch_contact_labels(account, Some(permit)).is_err() {
+        if !accepted {
+            return Ok(());
+        }
+        if let Err(error) = self.refetch_contact_labels(account, permit) {
+            if permit.guard.is_none() {
+                return Err(error);
+            }
             self.queue_contact_label_refresh(account);
         }
+        Ok(())
     }
 
-    /// Describe an accepted label edit in its operation's result. A create,
-    /// rename or delete the saved list doesn't show yet queues a list fetch.
+    /// Describe an accepted label edit in its operation's result, with its
+    /// final `profileProjection`: a contact's labels are saved when WeChat's
+    /// contact sync brings them (`via_contact_sync`); a create, rename or
+    /// delete is `complete` once the saved list shows it, and otherwise
+    /// `awaiting_label_refresh` with a list fetch queued (the label list's
+    /// `refreshPending` tells when it ran).
     pub(super) fn project_label_mutation(
         &self,
         account: &str,
@@ -199,36 +212,20 @@ impl Core {
             } => {
                 op.result["peerId"] = json!(username);
                 op.result["labelIds"] = json!(label_ids);
-                true
+                op.result["profileProjection"] = json!("via_contact_sync");
+                return Ok(());
             }
-            _ => true,
+            _ => return Ok(()),
         };
         if !shown {
             self.queue_contact_label_refresh(account);
         }
-        Ok(())
-    }
-
-    /// The `profileProjection` of a finished label edit: a contact's labels
-    /// are saved when WeChat's contact sync brings them, and a label list
-    /// edit is complete once the saved list has been fetched again. `None`
-    /// for other mutations.
-    pub(super) fn label_projection(
-        &self,
-        account: &str,
-        action: &ContactMutation,
-    ) -> Option<&'static str> {
-        if matches!(action, ContactMutation::SetLabels { .. }) {
-            Some("via_contact_sync")
-        } else if edits_label_list(action) {
-            Some(if self.contact_label_refresh(account).is_some() {
-                "awaiting_label_refresh"
-            } else {
-                "complete"
-            })
+        op.result["profileProjection"] = json!(if shown {
+            "complete"
         } else {
-            None
-        }
+            "awaiting_label_refresh"
+        });
+        Ok(())
     }
 }
 

@@ -11,6 +11,7 @@ struct LabelServer {
     calls: Mutex<Vec<u16>>,
     lost: bool,
     refuse: bool,
+    list_fails: bool,
 }
 
 fn base(code: i32) -> Vec<u8> {
@@ -36,6 +37,9 @@ impl crate::upstream::Upstream for LabelServer {
         self.calls.lock().unwrap().push(request.cgi);
         if self.lost {
             bail!("response lost");
+        }
+        if self.list_fails && request.cgi == 639 {
+            bail!("list request failed");
         }
         if self.refuse && request.cgi != 639 {
             return Ok(p::message(&[base(-1)]).unwrap());
@@ -393,13 +397,46 @@ async fn a_label_removed_after_admission_is_not_sent() {
         .unwrap();
     // Deleted on another device and fetched before this edit runs.
     save_labels(&core, &[]);
-    assert_eq!(
-        execute(&core, &op).await.unwrap_err().to_string(),
-        "contact_label_not_found"
-    );
-    core.hold_contact("one", &op.id, None).unwrap();
-    assert_eq!(operation(&core, &op).state, "failed");
+    let error = execute(&core, &op).await.unwrap_err();
+    assert_eq!(error.to_string(), "contact_label_not_found");
+    // What the worker does with the error: the operation says why.
+    core.hold_contact("one", &op.id, privacy_hold_code(&error))
+        .unwrap();
+    let failed = operation(&core, &op);
+    assert_eq!(failed.state, "failed");
+    assert_eq!(failed.result["code"], "contact_label_not_found");
     assert!(server.calls.lock().unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_list_fetch_after_an_edit_is_queued() {
+    let (_temp, mut core) = super::super::super::groups::tests::fixture();
+    let server = serve(
+        &mut core,
+        LabelServer {
+            list_fails: true,
+            ..Default::default()
+        },
+        &[(1, "Work")],
+    );
+    let (op, _) = core
+        .admit_contact(
+            "one",
+            ContactMutation::RenameLabel {
+                label_id: 1,
+                name: "Office".into(),
+            },
+            "rename-key",
+        )
+        .unwrap();
+    execute(&core, &op).await.unwrap();
+    let done = operation(&core, &op);
+    assert_eq!(done.state, "succeeded");
+    assert_eq!(done.result["remoteOutcome"], "accepted");
+    assert_eq!(done.result["profileProjection"], "awaiting_label_refresh");
+    assert_eq!(*server.calls.lock().unwrap(), [637, 639]);
+    assert_eq!(saved(&core), [(1, "Work".into())]);
+    assert!(core.contact_label_refresh("one").is_some());
 }
 
 #[tokio::test]
@@ -412,17 +449,27 @@ async fn contact_updates_take_labels_alone() {
         expected_version: "v".into(),
     };
     let cases = [
-        update(None, Some(Some("x".into())), Some(vec![1])),
-        update(Some(ContactPrivacySettings::default()), None, Some(vec![])),
+        (
+            update(None, Some(Some("x".into())), Some(vec![1])),
+            "one_contact_change_per_request",
+        ),
+        (
+            update(Some(ContactPrivacySettings::default()), None, Some(vec![])),
+            "one_contact_change_per_request",
+        ),
+        (
+            update(None, None, Some(vec![3, 3])),
+            "contact_label_id_repeated",
+        ),
     ];
-    for case in cases {
+    for (case, code) in cases {
         assert_eq!(
             core.contact_account("one")
                 .update("k", "peer", case)
                 .await
                 .unwrap_err()
                 .to_string(),
-            "one_contact_change_per_request"
+            code
         );
     }
 }

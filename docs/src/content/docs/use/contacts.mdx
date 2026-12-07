@@ -200,7 +200,7 @@ The changes take an `Idempotency-Key` header and return an operation. A finished
 </TabItem>
 </Tabs>
 
-A name can't be blank, longer than 36 characters, contain `、，；,;`, or repeat another label's name. A contact's `labels` change a moment later, when WeChat sends the contact back. Deleting a label removes it from every contact.
+A name can't be blank, longer than 36 characters (an emoji counts as two), contain `、，；,;`, or repeat another label's name. A contact's `labels` change a moment later, when WeChat sends the contact back. Deleting a label removes it from every contact.
 
 WeChat doesn't announce labels renamed or deleted on another device. The list is fetched again when the daemon starts, after your own changes, when a contact names a label it doesn't know, and with `wx contacts labels refresh` (`POST /v1/accounts/ACCOUNT_ID/contact-labels/refresh`).
 

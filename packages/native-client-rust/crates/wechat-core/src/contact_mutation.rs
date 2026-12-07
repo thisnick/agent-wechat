@@ -599,7 +599,7 @@ impl Core {
             )?,
         )?;
         self.save_network_state(account, &state, &expected, &fence, desired.as_deref())?;
-        self.refetch_labels_after_edit(account, &attempt, &receipts, permit);
+        self.refetch_labels_after_edit(account, &attempt, &receipts, permit)?;
         self.finish_contact(account, id, &attempt, &mut receipts)
     }
 }

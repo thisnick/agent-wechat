@@ -441,6 +441,24 @@ async fn contact_label_edits_need_admin_a_key_a_numeric_id_and_the_account() {
             case("POST", "nobody/contact-labels", (422, ""))
                 .key("k")
                 .body(json!({"name":"Work","color":"red"})),
+            // A name or label list is checked before the account.
+            case(
+                "POST",
+                "nobody/contact-labels",
+                (400, "contact_label_name_empty"),
+            )
+            .key("k")
+            .body(json!({"name":" "})),
+            case(
+                "PATCH",
+                "nobody/contact-labels/7",
+                (400, "contact_label_name_invalid_character"),
+            )
+            .key("k")
+            .body(json!({"name":"a,b"})),
+            case("PATCH", "nobody/contacts/peer", bad_id)
+                .key("k")
+                .body(json!({"labelIds":[0],"expectedVersion":"v"})),
         ],
     )
     .await;

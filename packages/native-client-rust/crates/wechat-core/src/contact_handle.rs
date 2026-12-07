@@ -153,6 +153,10 @@ impl ContactAccount {
             changes.iter().filter(|change| **change).count() <= 1,
             codes::ONE_CONTACT_CHANGE_PER_REQUEST
         );
+        if let Some(ids) = &update.label_ids {
+            // Refuses ID 0 and repeated IDs.
+            wechat_protocol::contact_labels::join_label_ids(ids)?;
+        }
         let username = username.to_owned();
         let expected_version = update.expected_version;
         let action = if let Some(privacy) = update.privacy {
@@ -225,11 +229,13 @@ impl ContactAccount {
     /// Create a contact label. The finished operation's result carries the new
     /// label's ID and name.
     pub async fn create_label(&self, key: &str, name: String) -> Result<Operation> {
+        wechat_protocol::contact_labels::validate_label_name(&name)?;
         let action = ContactMutation::CreateLabel { name };
         self.core.mutate_contact(&self.account, action, key).await
     }
     /// Rename a saved contact label.
     pub async fn rename_label(&self, key: &str, label_id: u32, name: String) -> Result<Operation> {
+        wechat_protocol::contact_labels::validate_label_name(&name)?;
         let action = ContactMutation::RenameLabel { label_id, name };
         self.core.mutate_contact(&self.account, action, key).await
     }

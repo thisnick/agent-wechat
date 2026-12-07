@@ -28,14 +28,16 @@ impl Core {
             }
             _ => false,
         };
-        op.result["profileProjection"] = json!(if awaits_contact_sync {
-            "awaiting_contact_sync"
-        } else if awaits_remark_refresh {
-            "awaiting_contact_refresh"
-        } else {
-            self.label_projection(account, &attempt.action)
-                .unwrap_or("complete")
-        });
+        // A label edit's projection is already set from what it changed.
+        if !super::label_edits::label_edit(&attempt.action) {
+            op.result["profileProjection"] = json!(if awaits_contact_sync {
+                "awaiting_contact_sync"
+            } else if awaits_remark_refresh {
+                "awaiting_contact_refresh"
+            } else {
+                "complete"
+            });
+        }
         op.state = "succeeded".into();
         op.updated_at = now();
         self.store.advance_contact_mutation(&op, "succeeded", 0)?;
@@ -287,9 +289,10 @@ impl Core {
             ContactMutation::UpdatePrivacy { .. }
             | ContactMutation::UpdateRemark { .. }
             | ContactMutation::SetLabels { .. } => "contact.updated",
+            // Saving the fetched label list announces `contacts.labels.updated`.
             ContactMutation::CreateLabel { .. }
             | ContactMutation::RenameLabel { .. }
-            | ContactMutation::DeleteLabel { .. } => "contacts.labels.updated",
+            | ContactMutation::DeleteLabel { .. } => return Ok(()),
             _ => "friend_request.updated",
         };
         self.store.append_event_once(
