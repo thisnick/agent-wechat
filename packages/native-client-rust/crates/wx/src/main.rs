@@ -393,7 +393,7 @@ enum ContactCommand {
         /// Discovery query, distinct from local contacts find.
         query: String,
     },
-    /// List the account's contact labels (tags).
+    /// List or refresh the account's contact labels (tags).
     Labels {
         #[command(subcommand)]
         command: contact_labels_cli::ContactLabelCommand,

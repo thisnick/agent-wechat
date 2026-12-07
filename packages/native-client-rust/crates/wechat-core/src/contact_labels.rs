@@ -33,9 +33,7 @@ pub(crate) struct LabelRefresh {
 }
 
 impl Core {
-    fn label_refreshes(
-        &self,
-    ) -> std::sync::MutexGuard<'_, BTreeMap<String, LabelRefresh>> {
+    fn label_refreshes(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, LabelRefresh>> {
         self.contact_label_refreshes
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -100,16 +98,19 @@ impl Core {
             }
             Err(error) => {
                 job.attempts = job.attempts.saturating_add(1);
-                job.last_error = Some(
-                    wechat_error::ErrorCode::of(&error)
-                        .map_or_else(|| "contact_labels_fetch_failed".into(), |code| code.to_string()),
-                );
+                job.last_error = Some(wechat_error::ErrorCode::of(&error).map_or_else(
+                    || "contact_labels_fetch_failed".into(),
+                    |code| code.to_string(),
+                ));
                 if job.attempts >= MAX_ATTEMPTS {
                     self.clear_contact_label_refresh(account, &job.source);
                 } else {
                     job.not_before = now + (30i64 << (job.attempts - 1)).min(3600);
                     let mut jobs = self.label_refreshes();
-                    if jobs.get(account).is_some_and(|current| current.source == job.source) {
+                    if jobs
+                        .get(account)
+                        .is_some_and(|current| current.source == job.source)
+                    {
                         jobs.insert(account.to_owned(), job);
                     }
                 }
@@ -120,7 +121,10 @@ impl Core {
 
     fn clear_contact_label_refresh(&self, account: &str, source: &str) {
         let mut jobs = self.label_refreshes();
-        if jobs.get(account).is_some_and(|current| current.source == source) {
+        if jobs
+            .get(account)
+            .is_some_and(|current| current.source == source)
+        {
             jobs.remove(account);
         }
     }
