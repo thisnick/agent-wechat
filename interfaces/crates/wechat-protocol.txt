@@ -717,6 +717,11 @@ field wechat_protocol::custom_stickers::CustomStickerPage::next_data | alloc::ve
 field wechat_protocol::custom_stickers::CustomStickerPage::next_index | core::option::Option<u32> | Native continuation index; absence remains absence.
 field wechat_protocol::custom_stickers::CustomStickerPage::raw | alloc::vec::Vec<u8> | Original response, including fields unknown to this decoder.
 field wechat_protocol::custom_stickers::CustomStickerPage::version | core::option::Option<alloc::string::String> | Server version extension, used only after a complete list.
+field wechat_protocol::custom_stickers::StickerSources::aes_key | core::option::Option<alloc::string::String> | Field 6: AES key for `encrypt_url` and `extern_url`, as hex text.
+field wechat_protocol::custom_stickers::StickerSources::encrypt_url | core::option::Option<alloc::string::String> | Field 5: encrypted copy of the original.
+field wechat_protocol::custom_stickers::StickerSources::extern_md5 | core::option::Option<alloc::string::String> | Field 9: MD5 of the decrypted `extern_url` bytes. A checksum, not a key.
+field wechat_protocol::custom_stickers::StickerSources::extern_url | core::option::Option<alloc::string::String> | Field 8: encrypted external copy of the original.
+field wechat_protocol::custom_stickers::StickerSources::product_id | core::option::Option<alloc::string::String> | Field 7: sticker pack product ID, for a sticker saved from a pack.
 field wechat_protocol::favorites::FavoriteBatch::missing | alloc::vec::Vec<u32> | Requested ids with no entry in [`Self::objects`], in request order. They stay pending.
 field wechat_protocol::favorites::FavoriteBatch::objects | alloc::vec::Vec<wechat_protocol::favorites::FavoriteObject> | Details for requested ids, in server order. Only those with a zero [`FavoriteObject::status`] carry usable detail.
 field wechat_protocol::favorites::FavoriteBatch::raw | alloc::vec::Vec<u8> | The complete reply.
@@ -1583,6 +1588,7 @@ fn wechat_protocol::crypto::md5 | fn(b: &[u8]) -> alloc::vec::Vec<u8> | Compute 
 fn wechat_protocol::crypto::random | fn<const N: usize>() -> anyhow::Result<[u8; N]> | Generate `N` cryptographically secure random bytes.
 fn wechat_protocol::crypto::sha256 | fn(b: &[u8]) -> alloc::vec::Vec<u8> | Compute the SHA-256 digest of `b`.
 fn wechat_protocol::crypto::verify_signature | fn(pem: &str, data: &[u8], signature: &[u8]) -> anyhow::Result<()> | Verify an ASN.1 DER ECDSA-SHA256 signature against a pinned P-256 SPKI PEM public key.
+fn wechat_protocol::custom_stickers::CustomStickerMetadata::sources | fn(&self) -> anyhow::Result<wechat_protocol::custom_stickers::StickerSources> | Read fields 5 to 9 from [`Self::raw`]. An absent field is None; invalid UTF-8 is an error.
 fn wechat_protocol::custom_stickers::custom_sticker_list_request | fn(index: u32, data: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a custom-list page. Initial cursor is index zero with empty data.
 fn wechat_protocol::custom_stickers::custom_sticker_metadata_request | fn(ids: &[alloc::string::String]) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a bounded metadata request for known collection identities.
 fn wechat_protocol::custom_stickers::custom_sticker_mutation_request | fn(id: &str, action: &wechat_protocol::custom_stickers::CustomStickerMutation) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode one custom membership/placement operation, without a BaseRequest.
@@ -1673,7 +1679,7 @@ fn wechat_protocol::media::unpack_cdn | fn(input: &[u8]) -> anyhow::Result<wecha
 fn wechat_protocol::media::validate_avatar_url | fn(value: &str) -> anyhow::Result<url::Url> | MISSING DOC
 fn wechat_protocol::media::validate_link_thumbnail_url | fn(value: &str) -> anyhow::Result<url::Url> | MISSING DOC
 fn wechat_protocol::media::validate_shared_link_url | fn(value: &str) -> anyhow::Result<url::Url> | MISSING DOC
-fn wechat_protocol::media::validate_sticker_url | fn(value: &str) -> anyhow::Result<url::Url> | Validates a sticker source URL before download: HTTP or HTTPS on [`STICKER_HOSTS`] or a subdomain of `.qpic.cn`, `.tc.qq.com`, `.tc.qq.com.cn` or `.wechat.com`; default port only, with no credentials or fragment.
+fn wechat_protocol::media::validate_sticker_url | fn(value: &str) -> anyhow::Result<url::Url> | Validates a sticker source URL before download: HTTP or HTTPS on [`STICKER_HOSTS`] or a subdomain of `.qpic.cn`, `.tc.qq.com`, `.tc.qq.com.cn`, `.wechat.com`, `.weixin.qq.com` or `.qlogo.cn`; default port only, with no credentials or fragment.
 fn wechat_protocol::media::validate_tp_auth_key | fn(value: &str) -> anyhow::Result<()> | Validate an Enterprise WeChat transfer auth key (`tpauthkey`) before placing it in an HTTP request header.
 fn wechat_protocol::media::validate_tp_media_url | fn(value: &str) -> anyhow::Result<url::Url> | Validate an Enterprise WeChat media URL: HTTPS on an approved host, default port 443, with no credentials, control characters, or fragment.
 fn wechat_protocol::media_send::VoiceUpload::accept_reply | fn(&mut self, input: &[u8]) -> anyhow::Result<core::option::Option<wechat_protocol::media_send::MediaSendResult>> | Apply the reply for the request built last. Returns the note's result after the final range, or `None` when the next range must be sent. A rejection after an earlier range was accepted needs review, because the server already holds part of the note under this client message ID.
@@ -1935,6 +1941,7 @@ impl core::clone::Clone for wechat_protocol::crypto::Curve | impl | -
 impl core::clone::Clone for wechat_protocol::custom_stickers::CustomStickerMetadata | impl | -
 impl core::clone::Clone for wechat_protocol::custom_stickers::CustomStickerMutation | impl | -
 impl core::clone::Clone for wechat_protocol::custom_stickers::CustomStickerPage | impl | -
+impl core::clone::Clone for wechat_protocol::custom_stickers::StickerSources | impl | -
 impl core::clone::Clone for wechat_protocol::favorites::FavoriteBatch | impl | -
 impl core::clone::Clone for wechat_protocol::favorites::FavoriteItemChange | impl | -
 impl core::clone::Clone for wechat_protocol::favorites::FavoriteObject | impl | -
@@ -2088,6 +2095,7 @@ impl core::cmp::Eq for wechat_protocol::contact_card::ContactCardProfile | impl 
 impl core::cmp::Eq for wechat_protocol::contact_labels::ContactLabel | impl | -
 impl core::cmp::Eq for wechat_protocol::contact_labels::ContactLabelAssignment | impl | -
 impl core::cmp::Eq for wechat_protocol::crypto::Curve | impl | -
+impl core::cmp::Eq for wechat_protocol::custom_stickers::StickerSources | impl | -
 impl core::cmp::Eq for wechat_protocol::favorites::FavoriteItemChange | impl | -
 impl core::cmp::Eq for wechat_protocol::favorites::FavoriteSkipReason | impl | -
 impl core::cmp::Eq for wechat_protocol::favorites::FavoriteSkippedCommand | impl | -
@@ -2189,6 +2197,7 @@ impl core::cmp::PartialEq for wechat_protocol::contact_card::ContactCardProfile 
 impl core::cmp::PartialEq for wechat_protocol::contact_labels::ContactLabel | impl | -
 impl core::cmp::PartialEq for wechat_protocol::contact_labels::ContactLabelAssignment | impl | -
 impl core::cmp::PartialEq for wechat_protocol::crypto::Curve | impl | -
+impl core::cmp::PartialEq for wechat_protocol::custom_stickers::StickerSources | impl | -
 impl core::cmp::PartialEq for wechat_protocol::favorites::FavoriteItemChange | impl | -
 impl core::cmp::PartialEq for wechat_protocol::favorites::FavoriteSkipReason | impl | -
 impl core::cmp::PartialEq for wechat_protocol::favorites::FavoriteSkippedCommand | impl | -
@@ -2253,6 +2262,7 @@ impl core::default::Default for wechat_protocol::calls::video_packet::VideoS2pCo
 impl core::default::Default for wechat_protocol::calls::video_qos::VideoNackTracker | impl | -
 impl core::default::Default for wechat_protocol::calls::voice_offer::VideoOfferOptions | impl | -
 impl core::default::Default for wechat_protocol::contact_card::ContactCardProfile | impl | -
+impl core::default::Default for wechat_protocol::custom_stickers::StickerSources | impl | -
 impl core::default::Default for wechat_protocol::forward::RecordDataItem | impl | -
 impl core::default::Default for wechat_protocol::media::ChannelsDownloadFacts | impl | -
 impl core::default::Default for wechat_protocol::transport::SystemClock | impl | -
@@ -2345,6 +2355,7 @@ impl core::fmt::Debug for wechat_protocol::contact_card::ContactCardProfile | im
 impl core::fmt::Debug for wechat_protocol::contact_labels::ContactLabel | impl | -
 impl core::fmt::Debug for wechat_protocol::contact_labels::ContactLabelAssignment | impl | -
 impl core::fmt::Debug for wechat_protocol::crypto::Curve | impl | -
+impl core::fmt::Debug for wechat_protocol::custom_stickers::StickerSources | impl | -
 impl core::fmt::Debug for wechat_protocol::favorites::FavoriteItemChange | impl | -
 impl core::fmt::Debug for wechat_protocol::favorites::FavoriteSkipReason | impl | -
 impl core::fmt::Debug for wechat_protocol::favorites::FavoriteSkippedCommand | impl | -
@@ -2540,6 +2551,7 @@ impl core::marker::StructuralPartialEq for wechat_protocol::contact_card::Contac
 impl core::marker::StructuralPartialEq for wechat_protocol::contact_labels::ContactLabel | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::contact_labels::ContactLabelAssignment | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::crypto::Curve | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::custom_stickers::StickerSources | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::favorites::FavoriteItemChange | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::favorites::FavoriteSkipReason | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::favorites::FavoriteSkippedCommand | impl | -
@@ -2986,6 +2998,7 @@ struct wechat_protocol::contact_sync::ContactSyncBatch | struct { public fields 
 struct wechat_protocol::crypto::Ecdh | struct { private fields } | Ephemeral or fixed-scalar ECDH key pair for NIST P-224 or P-256.
 struct wechat_protocol::custom_stickers::CustomStickerMetadata | struct { public fields } | Private transport metadata. These URLs and keys must not be exposed by an API.
 struct wechat_protocol::custom_stickers::CustomStickerPage | struct { public fields } | One custom-collection response, retained before profile writeback.
+struct wechat_protocol::custom_stickers::StickerSources | #[non_exhaustive] struct { public fields } | Download sources of a Saved sticker, fields 5 to 9 of its metadata item (CGI 697 `micromsg.EmojiInfo`). Static analysis of the official Linux client (4.1.13.26) maps them as below and shows the order it downloads in: `extern_url` (decrypt with `aes_key`, check against `extern_md5`), then `encrypt_url` (decrypt with `aes_key`, check against the sticker MD5), then the plain original URL. Both encrypted sources use AES-128-CBC with the key as the IV. These keys and signed URLs must not be exposed by an API: `Debug` leaves them out.
 struct wechat_protocol::favorites::FavoriteBatch | struct { public fields } | The reply to one detail read (CGI 402). Items may come back in any order.
 struct wechat_protocol::favorites::FavoriteItemChange | struct { public fields } | One item change from the item stream. It carries no detail: read that with [`crate::NativeClient::favorites_batch_get`].
 struct wechat_protocol::favorites::FavoriteObject | struct { public fields } | One item detail returned by CGI 402.

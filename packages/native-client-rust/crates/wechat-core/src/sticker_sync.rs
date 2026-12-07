@@ -80,22 +80,16 @@ impl Core {
                     batch.contains(&item.id),
                     codes::UNREQUESTED_STICKER_METADATA
                 );
-                let fields = pb::decode(&item.raw)?;
-                let string = |n| -> Result<String> {
-                    Ok(
-                        std::str::from_utf8(pb::optional_data(&fields, n)?.unwrap_or_default())?
-                            .into(),
-                    )
-                };
+                let sources = item.sources()?;
                 records.push(wechat_profile::SavedStickerRecord {
+                    cdn_url: item.original_url.unwrap_or_default(),
+                    thumb_url: item.thumbnail_url.unwrap_or_default(),
+                    encrypt_url: sources.encrypt_url.unwrap_or_default(),
+                    aes_key: sources.aes_key.unwrap_or_default(),
+                    product_id: sources.product_id.unwrap_or_default(),
+                    extern_url: sources.extern_url.unwrap_or_default(),
+                    extern_md5: sources.extern_md5.unwrap_or_default(),
                     id: item.id,
-                    cdn_url: string(2)?,
-                    thumb_url: string(3)?,
-                    encrypt_url: string(5)?,
-                    aes_key: string(6)?,
-                    product_id: string(7)?,
-                    extern_url: string(8)?,
-                    extern_md5: string(9)?,
                     ..Default::default()
                 });
             }
