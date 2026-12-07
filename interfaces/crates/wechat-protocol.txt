@@ -37,9 +37,6 @@ const wechat_protocol::media::MAX_VIDEO_DOWNLOAD_BYTES | usize | Incoming video 
 const wechat_protocol::media::MAX_VOICE_CDN_BYTES | usize | Largest voice payload accepted on the CDN download path (16 MiB, matching official profile `VoiceInfo` storage bounds).
 const wechat_protocol::media::STICKER_HOSTS | &[&str] | Known Tencent sticker CDN hosts, including the SNS storage hosts (overseas, Hong Kong and mainland names) and the `wxapp` sticker hosts with their thumbnail and `.com.cn` names. Callers must use [`validate_sticker_url`] for the full policy, which also accepts subdomains under Tencent CDN suffixes.
 const wechat_protocol::media::TP_MEDIA_HOSTS | &[&str] | Approved Enterprise WeChat (WeCom) media download hosts.
-const wechat_protocol::media_endpoints::AVATAR_HOSTS | &[&str] | Approved avatar CDN hostnames.
-const wechat_protocol::media_endpoints::TP_CHUNK_BYTES | usize | Chunk size used for TP media range fetches (`512 KiB`).
-const wechat_protocol::media_endpoints::TP_USER_AGENT | &str | User-Agent header sent for TP media fetches.
 const wechat_protocol::media_send::VOICE_UPLOAD_CHUNK_BYTES | usize | Encoded SILK bytes carried by one `uploadvoice` request. A short-link request travels in one MMTLS record of at most 65,519 plaintext bytes, including the route, packet header and envelope, so a 60-second note (about 126-131 KB from the bundled 16 kbit/s profile) cannot use one request. 32 KiB matches the `downloadvoice` range size and leaves room for that overhead.
 const wechat_protocol::mmtls::VERSION | u16 | MISSING DOC
 const wechat_protocol::quote_send::MAX_QUOTE_CONTENT_BYTES | usize | MISSING DOC
@@ -699,10 +696,11 @@ field wechat_protocol::custom_stickers::CustomStickerPage::next_data | alloc::ve
 field wechat_protocol::custom_stickers::CustomStickerPage::next_index | core::option::Option<u32> | Native continuation index; absence remains absence.
 field wechat_protocol::custom_stickers::CustomStickerPage::raw | alloc::vec::Vec<u8> | Original response, including fields unknown to this decoder.
 field wechat_protocol::custom_stickers::CustomStickerPage::version | core::option::Option<alloc::string::String> | Server version extension, used only after a complete list.
-field wechat_protocol::custom_stickers::IosStickerSources::aes_key | core::option::Option<alloc::string::String> | Hex/base64 AES key (protobuf field 6).
-field wechat_protocol::custom_stickers::IosStickerSources::encrypted_url | core::option::Option<alloc::string::String> | Encrypted CDN URL (protobuf field 5).
-field wechat_protocol::custom_stickers::IosStickerSources::extern_md5 | core::option::Option<alloc::string::String> | External sticker MD5 (protobuf field 9).
-field wechat_protocol::custom_stickers::IosStickerSources::extern_url | core::option::Option<alloc::string::String> | External sticker URL (protobuf field 8).
+field wechat_protocol::custom_stickers::StickerSources::aes_key | core::option::Option<alloc::string::String> | Field 6: AES key for `encrypt_url` and `extern_url`, as hex text.
+field wechat_protocol::custom_stickers::StickerSources::encrypt_url | core::option::Option<alloc::string::String> | Field 5: encrypted copy of the original.
+field wechat_protocol::custom_stickers::StickerSources::extern_md5 | core::option::Option<alloc::string::String> | Field 9: MD5 of the decrypted `extern_url` bytes. A checksum, not a key.
+field wechat_protocol::custom_stickers::StickerSources::extern_url | core::option::Option<alloc::string::String> | Field 8: encrypted external copy of the original.
+field wechat_protocol::custom_stickers::StickerSources::product_id | core::option::Option<alloc::string::String> | Field 7: sticker pack product ID, for a sticker saved from a pack.
 field wechat_protocol::file_upload::FileUploadReservation::file_upload_token | alloc::string::String | MISSING DOC
 field wechat_protocol::file_upload::FileUploadReservation::overwrite_newmsgid | u64 | MISSING DOC
 field wechat_protocol::forward::AppMsgSendParams::client_id | alloc::string::String | Persisted unique client message ID used to correlate the reply.
@@ -1510,7 +1508,7 @@ fn wechat_protocol::crypto::md5 | fn(b: &[u8]) -> alloc::vec::Vec<u8> | Compute 
 fn wechat_protocol::crypto::random | fn<const N: usize>() -> anyhow::Result<[u8; N]> | Generate `N` cryptographically secure random bytes.
 fn wechat_protocol::crypto::sha256 | fn(b: &[u8]) -> alloc::vec::Vec<u8> | Compute the SHA-256 digest of `b`.
 fn wechat_protocol::crypto::verify_signature | fn(pem: &str, data: &[u8], signature: &[u8]) -> anyhow::Result<()> | Verify an ASN.1 DER ECDSA-SHA256 signature against a pinned P-256 SPKI PEM public key.
-fn wechat_protocol::custom_stickers::CustomStickerMetadata::ios_sources | fn(&self) -> anyhow::Result<wechat_protocol::custom_stickers::IosStickerSources> | Decode optional iOS sticker source fields (`5`, `6`, `8`, `9`) retained in [`Self::raw`].
+fn wechat_protocol::custom_stickers::CustomStickerMetadata::sources | fn(&self) -> anyhow::Result<wechat_protocol::custom_stickers::StickerSources> | Read fields 5 to 9 from [`Self::raw`]. An absent field is None; invalid UTF-8 is an error.
 fn wechat_protocol::custom_stickers::custom_sticker_list_request | fn(index: u32, data: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a custom-list page. Initial cursor is index zero with empty data.
 fn wechat_protocol::custom_stickers::custom_sticker_metadata_request | fn(ids: &[alloc::string::String]) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a bounded metadata request for known collection identities.
 fn wechat_protocol::custom_stickers::custom_sticker_mutation_request | fn(id: &str, action: &wechat_protocol::custom_stickers::CustomStickerMutation) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode one custom membership/placement operation, without a BaseRequest.
@@ -1596,18 +1594,9 @@ fn wechat_protocol::media::unpack_cdn | fn(input: &[u8]) -> anyhow::Result<wecha
 fn wechat_protocol::media::validate_avatar_url | fn(value: &str) -> anyhow::Result<url::Url> | MISSING DOC
 fn wechat_protocol::media::validate_link_thumbnail_url | fn(value: &str) -> anyhow::Result<url::Url> | MISSING DOC
 fn wechat_protocol::media::validate_shared_link_url | fn(value: &str) -> anyhow::Result<url::Url> | MISSING DOC
-fn wechat_protocol::media::validate_sticker_url | fn(value: &str) -> anyhow::Result<url::Url> | Validates a sticker source URL before download: HTTP or HTTPS on [`STICKER_HOSTS`] or a subdomain of `.qpic.cn`, `.tc.qq.com`, `.tc.qq.com.cn` or `.wechat.com`; default port only, with no credentials or fragment.
+fn wechat_protocol::media::validate_sticker_url | fn(value: &str) -> anyhow::Result<url::Url> | Validates a sticker source URL before download: HTTP or HTTPS on [`STICKER_HOSTS`] or a subdomain of `.qpic.cn`, `.tc.qq.com`, `.tc.qq.com.cn`, `.wechat.com`, `.weixin.qq.com` or `.qlogo.cn`; default port only, with no credentials or fragment.
 fn wechat_protocol::media::validate_tp_auth_key | fn(value: &str) -> anyhow::Result<()> | Validate an Enterprise WeChat transfer auth key (`tpauthkey`) before placing it in an HTTP request header.
 fn wechat_protocol::media::validate_tp_media_url | fn(value: &str) -> anyhow::Result<url::Url> | Validate an Enterprise WeChat media URL: HTTPS on an approved host, default port 443, with no credentials, control characters, or fragment.
-fn wechat_protocol::media_endpoints::download_verified_jpeg_to_async | async fn(cdn: &wechat_protocol::media::CdnClient, descriptor: &wechat_protocol::media::MediaDescriptor, http: &dyn wechat_protocol::transport::HttpTransport, clock: &dyn wechat_protocol::transport::Clock, progress: impl core::ops::function::FnMut(u64, core::option::Option<u64>) -> anyhow::Result<()>, sink: &mut impl wechat_protocol::media::upload_source::AsyncDownloadSink + ?core::marker::Sized) -> anyhow::Result<wechat_protocol::media::DownloadReceipt> | Download a verified JPEG image through upstream `CdnClient`.
-fn wechat_protocol::media_endpoints::fetch_ios_sticker_original_async | async fn(url: &str, expected_md5: &str, http: &dyn wechat_protocol::transport::HttpTransport, progress: impl core::ops::function::FnMut(u64, core::option::Option<u64>) -> anyhow::Result<()>) -> anyhow::Result<(alloc::vec::Vec<u8>, wechat_media::image::ImageInspection)> | Fetch an iOS sticker original using the mobile host policy and MD5/image checks.
-fn wechat_protocol::media_endpoints::is_public_ip | fn(ip: core::net::ip_addr::IpAddr) -> bool | Return `true` only if `ip` is a globally routable public IPv4 or IPv6 address.
-fn wechat_protocol::media_endpoints::validate_avatar_endpoint | fn(url: &url::Url, address: core::net::socket_addr::SocketAddr) -> anyhow::Result<()> | Validate an avatar URL against [`AVATAR_HOSTS`] and its resolved HTTPS/443 public endpoint.
-fn wechat_protocol::media_endpoints::validate_channels_video_endpoint | fn(url: &url::Url, address: core::net::socket_addr::SocketAddr) -> anyhow::Result<()> | Validate a Channels video URL (`finder.video.qq.com`) and its resolved HTTPS/443 public endpoint.
-fn wechat_protocol::media_endpoints::validate_ios_sticker_url | fn(value: &str) -> anyhow::Result<url::Url> | Validate an iOS sticker resource, including `.weixin.qq.com` and `.qlogo.cn`.
-fn wechat_protocol::media_endpoints::validate_pinned_link_thumbnail | fn(value: &str, address: core::net::socket_addr::SocketAddr) -> anyhow::Result<url::Url> | Validate a shared-link thumbnail URL and resolved HTTPS/443 public endpoint.
-fn wechat_protocol::media_endpoints::validate_shared_link_url | fn(value: &str) -> anyhow::Result<url::Url> | Validate a shared link URL before exposing it to the UI.
-fn wechat_protocol::media_endpoints::validate_tp_media_endpoint | fn(url: &url::Url, address: core::net::socket_addr::SocketAddr) -> anyhow::Result<()> | Validate a TP media URL and its resolved HTTPS/443 public endpoint.
 fn wechat_protocol::media_send::VoiceUpload::accept_reply | fn(&mut self, input: &[u8]) -> anyhow::Result<core::option::Option<wechat_protocol::media_send::MediaSendResult>> | Apply the reply for the request built last. Returns the note's result after the final range, or `None` when the next range must be sent. A rejection after an earlier range was accepted needs review, because the server already holds part of the note under this client message ID.
 fn wechat_protocol::media_send::VoiceUpload::is_final | fn(&self) -> bool | Whether the next request carries the last range and the end flag.
 fn wechat_protocol::media_send::VoiceUpload::new | fn(destination: &'a str, client_id: &'a str, created_at: u32, duration_ms: u32, encoded: &'a [u8]) -> anyhow::Result<Self> | MISSING DOC
@@ -1861,7 +1850,7 @@ impl core::clone::Clone for wechat_protocol::crypto::Curve | impl | -
 impl core::clone::Clone for wechat_protocol::custom_stickers::CustomStickerMetadata | impl | -
 impl core::clone::Clone for wechat_protocol::custom_stickers::CustomStickerMutation | impl | -
 impl core::clone::Clone for wechat_protocol::custom_stickers::CustomStickerPage | impl | -
-impl core::clone::Clone for wechat_protocol::custom_stickers::IosStickerSources | impl | -
+impl core::clone::Clone for wechat_protocol::custom_stickers::StickerSources | impl | -
 impl core::clone::Clone for wechat_protocol::file_upload::FileUploadReservation | impl | -
 impl core::clone::Clone for wechat_protocol::forward::AppMsgSendParams | impl | -
 impl core::clone::Clone for wechat_protocol::forward::AppMsgSendReply | impl | -
@@ -2001,7 +1990,7 @@ impl core::cmp::Eq for wechat_protocol::calls::video_qos::ScheduledIRequest | im
 impl core::cmp::Eq for wechat_protocol::calls::voice_offer::VideoOfferOptions | impl | -
 impl core::cmp::Eq for wechat_protocol::contact_card::ContactCardProfile | impl | -
 impl core::cmp::Eq for wechat_protocol::crypto::Curve | impl | -
-impl core::cmp::Eq for wechat_protocol::custom_stickers::IosStickerSources | impl | -
+impl core::cmp::Eq for wechat_protocol::custom_stickers::StickerSources | impl | -
 impl core::cmp::Eq for wechat_protocol::forward::AppMsgSendParams | impl | -
 impl core::cmp::Eq for wechat_protocol::forward::CombineRecordPayload | impl | -
 impl core::cmp::Eq for wechat_protocol::forward::RecordDataItem | impl | -
@@ -2093,7 +2082,7 @@ impl core::cmp::PartialEq for wechat_protocol::calls::video_qos::ScheduledIReque
 impl core::cmp::PartialEq for wechat_protocol::calls::voice_offer::VideoOfferOptions | impl | -
 impl core::cmp::PartialEq for wechat_protocol::contact_card::ContactCardProfile | impl | -
 impl core::cmp::PartialEq for wechat_protocol::crypto::Curve | impl | -
-impl core::cmp::PartialEq for wechat_protocol::custom_stickers::IosStickerSources | impl | -
+impl core::cmp::PartialEq for wechat_protocol::custom_stickers::StickerSources | impl | -
 impl core::cmp::PartialEq for wechat_protocol::forward::AppMsgSendParams | impl | -
 impl core::cmp::PartialEq for wechat_protocol::forward::CombineRecordPayload | impl | -
 impl core::cmp::PartialEq for wechat_protocol::forward::RecordDataItem | impl | -
@@ -2150,7 +2139,7 @@ impl core::default::Default for wechat_protocol::calls::video_packet::VideoS2pCo
 impl core::default::Default for wechat_protocol::calls::video_qos::VideoNackTracker | impl | -
 impl core::default::Default for wechat_protocol::calls::voice_offer::VideoOfferOptions | impl | -
 impl core::default::Default for wechat_protocol::contact_card::ContactCardProfile | impl | -
-impl core::default::Default for wechat_protocol::custom_stickers::IosStickerSources | impl | -
+impl core::default::Default for wechat_protocol::custom_stickers::StickerSources | impl | -
 impl core::default::Default for wechat_protocol::forward::RecordDataItem | impl | -
 impl core::default::Default for wechat_protocol::media::ChannelsDownloadFacts | impl | -
 impl core::default::Default for wechat_protocol::transport::SystemClock | impl | -
@@ -2241,7 +2230,7 @@ impl core::fmt::Debug for wechat_protocol::calls::video_qos::ScheduledIRequest |
 impl core::fmt::Debug for wechat_protocol::calls::voice_offer::VideoOfferOptions | impl | -
 impl core::fmt::Debug for wechat_protocol::contact_card::ContactCardProfile | impl | -
 impl core::fmt::Debug for wechat_protocol::crypto::Curve | impl | -
-impl core::fmt::Debug for wechat_protocol::custom_stickers::IosStickerSources | impl | -
+impl core::fmt::Debug for wechat_protocol::custom_stickers::StickerSources | impl | -
 impl core::fmt::Debug for wechat_protocol::file_upload::FileUploadReservation | impl | -
 impl core::fmt::Debug for wechat_protocol::forward::AppMsgSendParams | impl | -
 impl core::fmt::Debug for wechat_protocol::forward::AppMsgSendReply | impl | -
@@ -2421,7 +2410,7 @@ impl core::marker::StructuralPartialEq for wechat_protocol::calls::video_qos::Sc
 impl core::marker::StructuralPartialEq for wechat_protocol::calls::voice_offer::VideoOfferOptions | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::contact_card::ContactCardProfile | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::crypto::Curve | impl | -
-impl core::marker::StructuralPartialEq for wechat_protocol::custom_stickers::IosStickerSources | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::custom_stickers::StickerSources | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::forward::AppMsgSendParams | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::forward::CombineRecordPayload | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::forward::RecordDataItem | impl | -
@@ -2517,7 +2506,6 @@ impl serde_core::de::Deserialize<'de> for wechat_protocol::contact_sync::Contact
 impl serde_core::de::Deserialize<'de> for wechat_protocol::custom_stickers::CustomStickerMetadata | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::custom_stickers::CustomStickerMutation | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::custom_stickers::CustomStickerPage | impl<'de> | -
-impl serde_core::de::Deserialize<'de> for wechat_protocol::custom_stickers::IosStickerSources | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::file_upload::FileUploadReservation | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::forward::AppMsgSendParams | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::forward::CombineRecordPayload | impl<'de> | -
@@ -2613,7 +2601,6 @@ impl serde_core::ser::Serialize for wechat_protocol::contact_sync::ContactSyncBa
 impl serde_core::ser::Serialize for wechat_protocol::custom_stickers::CustomStickerMetadata | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::custom_stickers::CustomStickerMutation | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::custom_stickers::CustomStickerPage | impl | -
-impl serde_core::ser::Serialize for wechat_protocol::custom_stickers::IosStickerSources | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::file_upload::FileUploadReservation | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::forward::AppMsgSendParams | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::forward::CombineRecordPayload | impl | -
@@ -2693,7 +2680,6 @@ mod wechat_protocol::custom_stickers | - | Custom collection reads and mutations
 mod wechat_protocol::file_upload | - | File-upload message reservation. This authenticated request can affect the account's message state; callers must persist its receipt and never retry an uncertain response automatically.
 mod wechat_protocol::forward | - | Wire codecs and XML builders for native message forwarding: - Static location pins (type `48`) over CGI `522` (`/cgi-bin/micromsg-bin/newsendmsg`). - Preserved application messages (type `49` subtypes) and combine-and-forward chat history records (type `49` / subtype `19`) over CGI `222` (`/cgi-bin/micromsg-bin/sendappmsg`).
 mod wechat_protocol::media | - | Bounded native CDN transport. This uses the observed HTTP carrier on port 443, not HTTPS. Media encryption and advertised size/digests are checked separately.
-mod wechat_protocol::media_endpoints | - | Media URL validation, endpoint checks, and bounded mobile media download helpers.
 mod wechat_protocol::media_send | - | Final media-message metadata. CDN upload and message submission are separate steps; persist source bytes, generated keys and intent before either step.
 mod wechat_protocol::mmtls | - | Fresh pinned MMTLS handshake and authenticated shortlink exchange.
 mod wechat_protocol::openim | - | Read one exact OpenIM contact through the supported native contact operation.
@@ -2833,7 +2819,7 @@ struct wechat_protocol::contact_sync::ContactSyncBatch | struct { public fields 
 struct wechat_protocol::crypto::Ecdh | struct { private fields } | Ephemeral or fixed-scalar ECDH key pair for NIST P-224 or P-256.
 struct wechat_protocol::custom_stickers::CustomStickerMetadata | struct { public fields } | Private transport metadata. These URLs and keys must not be exposed by an API.
 struct wechat_protocol::custom_stickers::CustomStickerPage | struct { public fields } | One custom-collection response, retained before profile writeback.
-struct wechat_protocol::custom_stickers::IosStickerSources | struct { public fields } | Optional iOS-specific encrypted/external sticker source fields decoded from [`CustomStickerMetadata::raw`].
+struct wechat_protocol::custom_stickers::StickerSources | #[non_exhaustive] struct { public fields } | Download sources of a Saved sticker, fields 5 to 9 of its metadata item (CGI 697 `micromsg.EmojiInfo`). Static analysis of the official Linux client (4.1.13.26) maps them as below and shows the order it downloads in: `extern_url` (decrypt with `aes_key`, check against `extern_md5`), then `encrypt_url` (decrypt with `aes_key`, check against the sticker MD5), then the plain original URL. Both encrypted sources use AES-128-CBC with the key as the IV. These keys and signed URLs must not be exposed by an API: `Debug` leaves them out.
 struct wechat_protocol::file_upload::FileUploadReservation | struct { public fields } | MISSING DOC
 struct wechat_protocol::forward::AppMsgSendParams | struct { public fields } | Parameters for submitting a type-`49` application message via CGI `222` (`/cgi-bin/micromsg-bin/sendappmsg`).
 struct wechat_protocol::forward::AppMsgSendReply | #[non_exhaustive] struct { public fields } | Reply to a CGI `222` (`/cgi-bin/micromsg-bin/sendappmsg`) request.
