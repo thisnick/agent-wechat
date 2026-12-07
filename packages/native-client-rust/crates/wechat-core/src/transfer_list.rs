@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use ts_rs::TS;
+use wechat_profile::TransferSide;
 
 /// The most pending transfers one list returns.
 const MAX_PENDING: usize = 200;
@@ -21,6 +22,12 @@ pub enum TransferDirection {
     Sent,
     /// Someone sent it to this account, which can accept or send it back.
     Received,
+}
+
+fn usable_chat(chat: &str) -> bool {
+    !chat.is_empty()
+        && chat.len() <= 512
+        && !chat.chars().any(|c| c.is_control() || c.is_whitespace())
 }
 
 fn expires_at(invalid_time: i64) -> Value {
@@ -46,16 +53,21 @@ impl Core {
             return Ok(json!({ "items": [] }));
         };
         let now = chrono::Utc::now().timestamp();
+        let side = match direction {
+            Some(TransferDirection::Sent) => TransferSide::Sent,
+            Some(TransferDirection::Received) => TransferSide::Received,
+            None => TransferSide::Either,
+        };
         let mut wanted = Vec::new();
-        for record in reader.pending_transfers(now, MAX_PENDING)? {
+        for record in reader.pending_transfers(&own, side, now, MAX_PENDING)? {
             let side = if record.payer == own {
                 TransferDirection::Sent
-            } else if record.receiver == own {
-                TransferDirection::Received
             } else {
-                continue;
+                TransferDirection::Received
             };
-            if direction.is_some_and(|only| only != side) || record.message_server_id == 0 {
+            // A row without its request message, or naming no usable chat,
+            // can't be shown or acted on; it doesn't hide the others.
+            if record.message_server_id == 0 || !usable_chat(&record.session) {
                 continue;
             }
             wanted.push((side, record));
@@ -64,11 +76,20 @@ impl Core {
             .iter()
             .map(|(_, record)| (record.session.clone(), record.message_server_id.to_string()))
             .collect();
-        let mut messages = Vec::new();
+        let mut found: BTreeMap<(String, String), Vec<wechat_profile::Message>> = BTreeMap::new();
         reader.visit_messages_by_server_ids::<anyhow::Error>(&targets, Some(&own), |message| {
-            messages.push(message);
+            if let (Some(thread), Some(server)) =
+                (message.peer.clone(), message.server_message_id.clone())
+            {
+                found.entry((thread, server)).or_default().push(message);
+            }
             Ok(())
         })?;
+        // Two saved rows with one server ID are ambiguous; leave that transfer out.
+        let messages: Vec<_> = found
+            .into_values()
+            .filter_map(|mut rows| (rows.len() == 1).then(|| rows.remove(0)))
+            .collect();
         let keys: Vec<_> = messages
             .iter()
             .map(|message| (message.peer.clone(), message.server_message_id.clone()))

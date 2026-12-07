@@ -324,6 +324,51 @@ impl PaymentStatuses {
     }
 }
 
+impl PaymentStatuses {
+    /// The saved status of one message, read with the single-row readers.
+    fn for_message(reader: &ProfileReader, message: &Message) -> Self {
+        let mut statuses = Self::default();
+        match message_body(message).and_then(payment_fields) {
+            Some(PaymentFields::Transfer(fields)) => {
+                if let Ok(Some(record)) = reader.transfer_record(&fields.id) {
+                    statuses.transfers.insert(fields.id, record);
+                }
+            }
+            Some(PaymentFields::RedPacket(_)) => {
+                let server = message.server_message_id.as_deref();
+                if let Some(server) = server.and_then(|server| server.parse::<u64>().ok()) {
+                    if let Ok(Some(record)) = reader.red_packet_record(server) {
+                        statuses.red_packets.insert(server, record);
+                    }
+                }
+            }
+            None => {}
+        }
+        statuses
+    }
+}
+
+/// Replace a payment message's status with the saved one, from a page's batch
+/// when there is one, or read for this message alone.
+pub(crate) fn add_saved_status(
+    reader: &ProfileReader,
+    page: Option<&PaymentStatuses>,
+    message: &Message,
+    value: &mut serde_json::Value,
+) {
+    if !payment_message(message) {
+        return;
+    }
+    match page {
+        Some(statuses) => apply_saved_status(statuses, message, value),
+        None => apply_saved_status(
+            &PaymentStatuses::for_message(reader, message),
+            message,
+            value,
+        ),
+    }
+}
+
 /// The saved status of a payment message, when it's newer evidence than the
 /// message's own XML. A saved pending status adds nothing to the XML.
 fn saved_status(
@@ -385,7 +430,7 @@ pub(crate) fn payment_message(message: &Message) -> bool {
         )
 }
 /// Replace a payment message's status with the saved one.
-pub(crate) fn apply_saved_status(
+fn apply_saved_status(
     statuses: &PaymentStatuses,
     message: &Message,
     value: &mut serde_json::Value,

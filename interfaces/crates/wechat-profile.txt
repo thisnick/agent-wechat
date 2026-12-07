@@ -19,6 +19,7 @@ enum wechat_profile::ProfileError | enum | MISSING DOC
 enum wechat_profile::SqlValue | enum | MISSING DOC
 enum wechat_profile::StickerPackCacheKind | enum | Persisted aggregate or icon file of one official pack.
 enum wechat_profile::ThreadExitReadOutcome | enum | MISSING DOC
+enum wechat_profile::TransferSide | enum | Which of an account's transfers to read.
 enum wechat_profile::VerifiedImageQuality | enum | MISSING DOC
 enum wechat_profile::VideoQuality | enum | MISSING DOC
 field wechat_profile::AppMessageExpansion::Expanded::content | alloc::string::String | Complete official `message_content` XML, including `<sender>:\n` for incoming group rows.
@@ -500,7 +501,7 @@ fn wechat_profile::ProfileReader::messages_by_ids | fn(&self, ids: &[wechat_prof
 fn wechat_profile::ProfileReader::messages_by_server_id | fn(&self, chat: &str, server_id: &str, own_username: core::option::Option<&str>) -> wechat_profile::Result<alloc::vec::Vec<wechat_profile::model::Message>> | Resolve an unsigned server ID in one conversation only. Return up to two observations so callers can reject ambiguous IDs across shards.
 fn wechat_profile::ProfileReader::open | fn(location: wechat_profile::snapshot::ProfileLocation, keys: wechat_profile::keys::KeyFile, options: wechat_profile::snapshot::ReadOptions) -> wechat_profile::Result<Self> | MISSING DOC
 fn wechat_profile::ProfileReader::peer_metadata | fn(&self, peers: &[alloc::string::String]) -> wechat_profile::Result<alloc::collections::btree::map::BTreeMap<alloc::string::String, wechat_profile::peer_metadata::PeerMetadata>> | Read one page's saved metadata without refreshing contacts or catalogs. Missing peers are omitted. A malformed extra buffer affects only its peer; an incompatible database schema remains an error.
-fn wechat_profile::ProfileReader::pending_transfers | fn(&self, now: i64, limit: usize) -> wechat_profile::Result<alloc::vec::Vec<wechat_profile::payments::TransferRecord>> | Transfers still waiting for the receiver (status 0, 1 or 7) whose deadline is after `now` or unknown, newest first, at most `limit` (and never more than [`MAX_PAYMENT_BATCH`]).
+fn wechat_profile::ProfileReader::pending_transfers | fn(&self, own: &str, side: wechat_profile::payments::TransferSide, now: i64, limit: usize) -> wechat_profile::Result<alloc::vec::Vec<wechat_profile::payments::TransferRecord>> | Transfers `own` sent or received (as `side` asks) that still wait for the receiver, whose deadline is after `now` or unknown, newest first, at most `limit` (and never more than [`MAX_PAYMENT_BATCH`]).
 fn wechat_profile::ProfileReader::recent_transfer_messages | fn(&self, chat: &str, own: core::option::Option<&str>) -> wechat_profile::Result<alloc::vec::Vec<wechat_profile::model::Message>> | The conversation's latest transfer messages, newest first, up to a fixed limit. Used to find a transfer recorded before its status was.
 fn wechat_profile::ProfileReader::red_packet_record | fn(&self, message_server_id: u64) -> wechat_profile::Result<core::option::Option<wechat_profile::payments::RedPacketRecord>> | Read one red packet message's stored status. None when it isn't recorded.
 fn wechat_profile::ProfileReader::red_packet_records | fn(&self, server_ids: &[u64]) -> wechat_profile::Result<alloc::collections::btree::map::BTreeMap<u64, wechat_profile::payments::RedPacketRecord>> | Read the stored status of several red packet messages at once, keyed by server ID. At most [`MAX_PAYMENT_BATCH`] IDs.
@@ -711,6 +712,7 @@ impl core::clone::Clone for wechat_profile::ThreadExitReadProjection | impl | -
 impl core::clone::Clone for wechat_profile::ThreadReadProjection | impl | -
 impl core::clone::Clone for wechat_profile::TransferQueryUpdate | impl | -
 impl core::clone::Clone for wechat_profile::TransferRecord | impl | -
+impl core::clone::Clone for wechat_profile::TransferSide | impl | -
 impl core::clone::Clone for wechat_profile::VerifiedHardlink | impl | -
 impl core::clone::Clone for wechat_profile::VerifiedImageQuality | impl | -
 impl core::clone::Clone for wechat_profile::VideoQuality | impl | -
@@ -734,6 +736,7 @@ impl core::cmp::Eq for wechat_profile::SourceMessageId | impl | -
 impl core::cmp::Eq for wechat_profile::ThreadExitReadOutcome | impl | -
 impl core::cmp::Eq for wechat_profile::TransferQueryUpdate | impl | -
 impl core::cmp::Eq for wechat_profile::TransferRecord | impl | -
+impl core::cmp::Eq for wechat_profile::TransferSide | impl | -
 impl core::cmp::Eq for wechat_profile::VerifiedHardlink | impl | -
 impl core::cmp::Eq for wechat_profile::VerifiedImageQuality | impl | -
 impl core::cmp::Eq for wechat_profile::VideoQuality | impl | -
@@ -758,6 +761,7 @@ impl core::cmp::PartialEq for wechat_profile::SqlValue | impl | -
 impl core::cmp::PartialEq for wechat_profile::ThreadExitReadOutcome | impl | -
 impl core::cmp::PartialEq for wechat_profile::TransferQueryUpdate | impl | -
 impl core::cmp::PartialEq for wechat_profile::TransferRecord | impl | -
+impl core::cmp::PartialEq for wechat_profile::TransferSide | impl | -
 impl core::cmp::PartialEq for wechat_profile::VerifiedHardlink | impl | -
 impl core::cmp::PartialEq for wechat_profile::VerifiedImageQuality | impl | -
 impl core::cmp::PartialEq for wechat_profile::VideoQuality | impl | -
@@ -857,6 +861,7 @@ impl core::fmt::Debug for wechat_profile::ThreadExitReadProjection | impl | -
 impl core::fmt::Debug for wechat_profile::ThreadReadProjection | impl | -
 impl core::fmt::Debug for wechat_profile::TransferQueryUpdate | impl | -
 impl core::fmt::Debug for wechat_profile::TransferRecord | impl | -
+impl core::fmt::Debug for wechat_profile::TransferSide | impl | -
 impl core::fmt::Debug for wechat_profile::VerifiedHardlink | impl | -
 impl core::fmt::Debug for wechat_profile::VerifiedImageQuality | impl | -
 impl core::fmt::Debug for wechat_profile::VideoQuality | impl | -
@@ -874,6 +879,7 @@ impl core::marker::Copy for wechat_profile::RedPacketUpdate | impl | -
 impl core::marker::Copy for wechat_profile::SavedKeyInfoPublication | impl | -
 impl core::marker::Copy for wechat_profile::StickerPackCacheKind | impl | -
 impl core::marker::Copy for wechat_profile::TransferQueryUpdate | impl | -
+impl core::marker::Copy for wechat_profile::TransferSide | impl | -
 impl core::marker::Copy for wechat_profile::VerifiedImageQuality | impl | -
 impl core::marker::Copy for wechat_profile::VideoQuality | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::AppMessageExpansion | impl | -
@@ -895,6 +901,7 @@ impl core::marker::StructuralPartialEq for wechat_profile::SqlValue | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::ThreadExitReadOutcome | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::TransferQueryUpdate | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::TransferRecord | impl | -
+impl core::marker::StructuralPartialEq for wechat_profile::TransferSide | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::VerifiedHardlink | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::VerifiedImageQuality | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::VideoQuality | impl | -
@@ -1165,6 +1172,9 @@ variant wechat_profile::ThreadExitReadOutcome::Applied | - | MISSING DOC
 variant wechat_profile::ThreadExitReadOutcome::ExcludedPeer | - | MISSING DOC
 variant wechat_profile::ThreadExitReadOutcome::HiddenSession | - | MISSING DOC
 variant wechat_profile::ThreadExitReadOutcome::MissingSession | - | MISSING DOC
+variant wechat_profile::TransferSide::Either | - | Both.
+variant wechat_profile::TransferSide::Received | - | Transfers sent to the account.
+variant wechat_profile::TransferSide::Sent | - | Transfers the account sent.
 variant wechat_profile::VerifiedImageQuality::Original | - | MISSING DOC
 variant wechat_profile::VerifiedImageQuality::Standard | - | MISSING DOC
 variant wechat_profile::VerifiedImageQuality::Thumbnail | - | MISSING DOC

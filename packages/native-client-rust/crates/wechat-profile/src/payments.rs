@@ -43,6 +43,21 @@ const TRANSFER_LOCAL_TYPE: i64 = (2000 << 32) | 49;
 const MAX_TRANSFER_LOOKBACK: usize = 200;
 /// The most transfers or red packets one batch read takes or returns.
 pub const MAX_PAYMENT_BATCH: usize = 500;
+/// Stored statuses of a transfer still waiting for its receiver: the set the
+/// official client counts as pending. Status 5 (accepted, the money arrives
+/// later) is already accepted, so it isn't pending.
+const PENDING_TRANSFER_STATUSES: &str = "(0,1,7)";
+
+/// Which of an account's transfers to read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TransferSide {
+    /// Transfers the account sent.
+    Sent,
+    /// Transfers sent to the account.
+    Received,
+    /// Both.
+    Either,
+}
 
 /// A transfer's stored status and the messages it belongs to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -560,19 +575,31 @@ impl ProfileReader {
         })
         .collect()
     }
-    /// Transfers still waiting for the receiver (status 0, 1 or 7) whose
-    /// deadline is after `now` or unknown, newest first, at most `limit` (and
-    /// never more than [`MAX_PAYMENT_BATCH`]).
-    pub fn pending_transfers(&self, now: i64, limit: usize) -> Result<Vec<TransferRecord>> {
+    /// Transfers `own` sent or received (as `side` asks) that still wait for
+    /// the receiver, whose deadline is after `now` or unknown, newest first,
+    /// at most `limit` (and never more than [`MAX_PAYMENT_BATCH`]).
+    pub fn pending_transfers(
+        &self,
+        own: &str,
+        side: TransferSide,
+        now: i64,
+        limit: usize,
+    ) -> Result<Vec<TransferRecord>> {
         let limit = limit.min(MAX_PAYMENT_BATCH);
         let Some(db) = self.payment_database("transferTable", TRANSFER_COLUMNS)? else {
             return Ok(Vec::new());
         };
+        let party = match side {
+            TransferSide::Sent => "pay_payer=?2",
+            TransferSide::Received => "pay_receiver=?2",
+            TransferSide::Either => "(pay_payer=?2 OR pay_receiver=?2)",
+        };
         let mut query = db.prepare(&format!(
-            "{TRANSFER_SELECT}pay_sub_type IN (0,1,7) AND (invalid_time IS NULL OR invalid_time<=0 OR invalid_time>?1) \
+            "{TRANSFER_SELECT}pay_sub_type IN {PENDING_TRANSFER_STATUSES} AND {party} \
+             AND (invalid_time IS NULL OR invalid_time<=0 OR invalid_time>?1) \
              ORDER BY begin_transfer_time DESC LIMIT {limit}"
         ))?;
-        let rows = query.query_map([now], transfer_row)?;
+        let rows = query.query_map(params![now, own], transfer_row)?;
         rows.map(|row| row.map_err(Into::into)).collect()
     }
     /// The conversation's latest transfer messages, newest first, up to a
@@ -671,12 +698,16 @@ mod tests {
         assert_eq!(found.keys().collect::<Vec<_>>(), ["done", "open"]);
         assert_eq!(found["done"].status, 3);
         let pending: Vec<_> = reader()
-            .pending_transfers(100, 10)
+            .pending_transfers("self", TransferSide::Either, 100, 10)
             .unwrap()
             .into_iter()
             .map(|record| record.transfer_id)
             .collect();
         assert_eq!(pending, ["later", "open"]);
+        assert!(reader()
+            .pending_transfers("self", TransferSide::Sent, 100, 10)
+            .unwrap()
+            .is_empty());
         let too_many = vec![String::new(); MAX_PAYMENT_BATCH + 1];
         assert!(reader().transfer_records(&too_many).is_err());
         apply_red_packet_record(

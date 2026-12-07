@@ -850,20 +850,7 @@ impl Core {
             .then(|| msg.clone());
         let mut value = crate::profile::normalized_message(account, msg, own, reader.generation())?;
         if let Some(original) = enrich {
-            if crate::payments::payment_message(&original) {
-                let single;
-                let statuses = match payments {
-                    Some(statuses) => statuses,
-                    None => {
-                        single = crate::payments::PaymentStatuses::load(
-                            reader,
-                            std::slice::from_ref(&original),
-                        );
-                        &single
-                    }
-                };
-                crate::payments::apply_saved_status(statuses, &original, &mut value);
-            }
+            crate::payments::add_saved_status(reader, payments, &original, &mut value);
             let card_ref = include_card_recipient_ref;
             self.enrich_normalized(account, reader, &original, own, card_ref, &mut value);
         }
