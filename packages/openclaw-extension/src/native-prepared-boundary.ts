@@ -140,7 +140,7 @@ export function nativeDispatchManifest(params: {
       : {}),
     assets,
     policySha256: digest(JSON.stringify(params.policy ?? null)),
-    // Exact source-turn identity of OpenClaw 2026.10.2 through 2026.11.12. Requiring it in the later
+    // Exact source-turn identity of OpenClaw 2026.10.2 through 2026.12.4. Requiring it in the later
     // snapshot prevents an identical older image/body from proving this input.
     hostSourceTurnId: `channel-user:v1:${digest(JSON.stringify(["agent-wechat", params.channelAccountId, `wechat:${params.message.threadId}`, messageSid]))}`,
   };

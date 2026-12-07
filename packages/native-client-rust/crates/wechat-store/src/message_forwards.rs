@@ -261,6 +261,30 @@ impl Store {
         })
     }
 
+    /// Replace the sealed plan while step `step` is still queued, before it is fenced for
+    /// submission. A combined record with WeCom items gets its final XML only once their media
+    /// is uploaded; saving it here means a later echo match, projection or repair reads the XML
+    /// that was submitted. Returns false when the operation has moved on.
+    pub fn update_forward_request(
+        &self,
+        account: &str,
+        id: &str,
+        step: usize,
+        request: &[u8],
+    ) -> Result<bool> {
+        if request.is_empty() {
+            bail!(codes::INVALID_FORWARD_OPERATION);
+        }
+        self.control(account, |db| {
+            let n = db.execute(
+                "UPDATE message_forwards SET encrypted_request=?3 \
+                 WHERE operation_id=?1 AND phase='queued' AND step=?2",
+                params![id, step, request],
+            )?;
+            Ok(n == 1)
+        })
+    }
+
     /// Update sealed receipts during local recovery or projection without starting network I/O.
     pub fn update_forward_receipts(&self, account: &str, id: &str, receipts: &[u8]) -> Result<()> {
         self.control(account, |db| {
