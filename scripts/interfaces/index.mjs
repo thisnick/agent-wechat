@@ -70,7 +70,7 @@ export const steps = [
   {
     name: "crates",
     label: "Rust crates",
-    sources: ["wechat-platform", "wechat-media", "wechat-protocol", "wechat-profile", "wechat-calls"]
+    sources: ["wechat-platform", "wechat-media", "wechat-protocol", "wechat-profile", "wechat-calls", "wechat-hub"]
       .map((crate) => `${rust}crates/${crate}/`)
       .concat("interfaces/crates/", "scripts/release/crates.mjs", ...rustShared),
     commands: (check) => [["node", ["scripts/interfaces/rust-crates.mjs", ...(check ? ["--check"] : [])]]],

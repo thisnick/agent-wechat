@@ -404,3 +404,8 @@ test("the retired scenes listing reports removed scenes as warnings, not breakin
     ["scenes are no longer listed under interfaces/; screenshots are still reviewed visually"],
   );
 });
+
+test("wechat-hub ships with the native release, the published crates with the crates release", () => {
+  assert.deepEqual(surface("interfaces/crates/wechat-hub.txt").packages, ["@agent-wechat/cli"]);
+  assert.deepEqual(surface("interfaces/crates/wechat-protocol.txt").packages, ["@agent-wechat/rust-crates"]);
+});

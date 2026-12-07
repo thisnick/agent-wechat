@@ -1,13 +1,15 @@
 ---
 title: Use the Rust libraries
-description: Read a stopped profile, send a text message, and work with media and calls from Rust, without the daemon.
+description: Read a stopped profile, send a text message, and work with media and calls from Rust, without the daemon, or run the backend inside your own program.
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
 Use these crates to talk to WeChat from your own Rust program, without the daemon or
 an official WeChat executable. To call a running daemon, use the
-[HTTP API](/api/overview/) instead. Each crate's full API is on docs.rs.
+[HTTP API](/api/overview/) instead. To run the daemon inside your own program, see
+[Run the backend in your program](#run-the-backend-in-your-program). Each crate's full
+API is on docs.rs.
 
 | Crate | Use it for | API |
 | --- | --- | --- |
@@ -141,6 +143,50 @@ atomic operation over the whole profile. MMKV staging writes encrypted data and 
 matching `.crc` file. Publication goes through temporary files. Set
 `WriteOptions::durable_intent_id` to the ID of a recovery record you saved. The library
 cannot check that the record exists.
+
+## Run the backend in your program
+
+`wechat-hub` starts the same backend as `wx serve` inside your program, on a Tokio
+runtime of its own. Your program then uses the [HTTP API](/api/overview/) on a loopback
+port, like any other client. `wechat-hub` and the HTTP API are the supported interfaces. The
+crates it depends on are internal and change between releases, so don't call them, and
+write your own types for the JSON.
+
+`wechat-hub` isn't on crates.io. Add it by Git at a release tag, and replace `VERSION`
+with a version from the [releases page](https://github.com/thisnick/agent-wechat/releases):
+
+```toml
+[dependencies]
+wechat-hub = { git = "https://github.com/thisnick/agent-wechat", tag = "vVERSION" }
+anyhow = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal"] }
+```
+
+```rust
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let hub = wechat_hub::start(wechat_hub::Options::new("/path/to/data")).await?;
+    println!("API at http://{}", hub.address());
+    // Send requests with the header `Authorization: Bearer <hub.token()>`.
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {}
+        _ = hub.stopped() => {}
+    }
+    hub.shutdown().await
+}
+```
+
+`start` opens the data folder, starts the account workers and listens on 127.0.0.1 on a
+free port. It makes a new token each time unless you pass one with `Options::token`.
+`Options` also takes the listen address and the other `wx serve` settings. One backend
+at a time can use a data folder, whether it runs in your program or as `wx serve`.
+`shutdown` lets requests in progress finish, stops the backend's tasks and releases
+the folder. `stopped`
+completes if the backend stops by itself, for example after a
+`POST /v1/daemon/shutdown` request.
+
+It builds the whole backend, so it needs the tools under
+[Add dependencies](#add-dependencies), including CMake and a C++ compiler.
 
 <Aside title="Good to know">
 - 4.0 removed the blocking login, request, push, CDN and download methods and the

@@ -982,6 +982,13 @@ pub fn read_token(path: &FsPath) -> Result<String> {
     }
     Ok(token.into())
 }
+/// A new random owner token: 32 bytes from the OS, as 64 hex characters.
+pub fn generate_token() -> String {
+    use rand::RngCore;
+    let mut bytes = [0u8; 32];
+    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
 pub fn provision_token(path: &FsPath, allow_create: bool) -> Result<String> {
     if fs::symlink_metadata(path).is_ok() {
         return read_token(path);
@@ -991,10 +998,7 @@ pub fn provision_token(path: &FsPath, allow_create: bool) -> Result<String> {
     }
     let parent = path.parent().context("token file needs a parent")?;
     wechat_store::private_dir(parent)?;
-    use rand::RngCore;
-    let mut bytes = [0u8; 32];
-    rand::rngs::OsRng.fill_bytes(&mut bytes);
-    let token = bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let token = generate_token();
     match wechat_platform::OpenOptions::new()
         .write(true)
         .create_new(true)

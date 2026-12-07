@@ -25,12 +25,12 @@ clap = { workspace = true, features = ["string"] }
 clap_complete = "4"
 tokio = { workspace = true, features = ["io-std", "io-util"] }
 axum.workspace = true
-axum-server = { version = "0.8", features = ["tls-rustls-no-provider"] }
 serde.workspace = true
 serde_json.workspace = true
 chrono.workspace = true
 wechat-store = { path = "../wechat-store" }
 wechat-api = { path = "../wechat-api" }
+wechat-hub = { path = "../wechat-hub" }
 
 wechat-core = { path = "../wechat-core" }
 wechat-media = { path = "../wechat-media" }
