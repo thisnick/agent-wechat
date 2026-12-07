@@ -75,6 +75,14 @@ impl GroupAccount {
     pub async fn lookup(&self, id: &str, version: u32) -> Result<Value> {
         self.core.lookup_room(&self.account, id, version).await
     }
+    /// Fetch a joined group's invite QR code live from WeChat. Nothing is saved.
+    pub async fn qr_code(&self, id: &str) -> Result<crate::GroupQrImage> {
+        let core = self.core.clone();
+        let (account, id) = (self.account.clone(), id.to_owned());
+        tokio::task::spawn_blocking(move || core.group_qr_code(&account, &id))
+            .await
+            .context("account worker stopped")?
+    }
     /// Start an operation that asks WeChat for one group's latest details.
     pub fn refresh(&self, id: &str) -> Result<Operation> {
         self.core.start_metadata(

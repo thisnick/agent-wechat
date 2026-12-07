@@ -89,15 +89,26 @@ Find a change by its key with `GET /accounts/$ACCOUNT/group-mutations/by-idempot
 
 ### Remark and Contacts
 
-A remark is your private name for a group. Only this account sees it, and WeChat shows it in place of the shared group name. A remark can be set or changed, but not cleared. Saving a group to Contacts lists it under **Contacts → Groups** in WeChat, so it is easy to find after its chat leaves the chat list. You stay a member whether the group is saved or not, and `wx groups get` shows the setting as `savedToContacts`.
+A remark is your private name for a group. Only this account sees it, and WeChat shows it in place of the shared group name. Clear it with `--clear`, or over HTTP with an empty string. Saving a group to Contacts lists it under **Contacts → Groups** in WeChat, so it is easy to find after its chat leaves the chat list. You stay a member whether the group is saved or not, and `wx groups get` shows the setting as `savedToContacts`.
 
 ```bash
 wx groups remark '123456@chatroom' 'Weekend hikes' --idempotency-key group-remark-001
+wx groups remark '123456@chatroom' --clear --idempotency-key group-remark-002
 wx groups save-to-contacts '123456@chatroom' --idempotency-key group-save-001
 wx groups remove-from-contacts '123456@chatroom' --idempotency-key group-unsave-001
 ```
 
 Over HTTP, send `PATCH /accounts/$ACCOUNT/groups/GROUP_ID` with exactly one of `{"name": ...}`, `{"remark": ...}` or `{"savedToContacts": true}` (`false` to remove it from Contacts).
+
+### Invite QR code
+
+A group's invite QR code lets anyone who scans it with WeChat join the group. It is valid for about 7 days. The daemon fetches a fresh code from WeChat each time and does not save it, as the official desktop client does.
+
+```bash
+wx groups qr-code '123456@chatroom' --output group-qr.png
+```
+
+Over HTTP, `GET /accounts/$ACCOUNT/groups/GROUP_ID/qr-code` returns the PNG. When WeChat sends the code's text, the `X-QR-Code-Url` response header carries it.
 
 ### Notifications
 

@@ -11,6 +11,7 @@ pub(super) fn routes() -> Router<App> {
         .api_route("/v1/accounts/{a}/groups", get(list).post(create))
         .api_route("/v1/accounts/{a}/groups/{id}", get(group).patch(update))
         .api_route("/v1/accounts/{a}/groups/{id}/refresh", post(refresh))
+        .api_route("/v1/accounts/{a}/groups/{id}/qr-code", get(qr_code))
         .api_route("/v1/accounts/{a}/groups/{id}/leave", post(leave))
         .api_route("/v1/accounts/{a}/groups/{room}/lookup", get(lookup))
         .api_route(
@@ -109,6 +110,28 @@ async fn refresh(
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     c.require(Some(&a), "read")?;
     started(app.core.groups(&a).refresh(&id)?)
+}
+/// The header that carries the code's text when WeChat sent it.
+const QR_CODE_URL_HEADER: &str = "x-qr-code-url";
+async fn qr_code(
+    State(app): State<App>,
+    Extension(c): Extension<Claims>,
+    Path((a, id)): Path<(String, String)>,
+) -> ApiResult<Response> {
+    c.require(Some(&a), "read")?;
+    let image = app.core.groups(&a).qr_code(&id).await?;
+    let mut response = (
+        [
+            ("content-type", "image/png"),
+            ("cache-control", "private, no-store"),
+        ],
+        image.png,
+    )
+        .into_response();
+    if let Some(url) = image.url.and_then(|url| url.parse().ok()) {
+        response.headers_mut().insert(QR_CODE_URL_HEADER, url);
+    }
+    Ok(response)
 }
 async fn refresh_members(
     State(app): State<App>,

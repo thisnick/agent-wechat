@@ -466,8 +466,7 @@ pub struct NativeGroupUpdate {
     #[ts(optional)]
     pub name: Option<String>,
     /// Your private name for the group, which only this account sees, up to
-    /// 256 bytes with no outer whitespace. A remark can be set or changed but
-    /// not cleared.
+    /// 256 bytes with no outer whitespace. An empty string clears it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub remark: Option<String>,

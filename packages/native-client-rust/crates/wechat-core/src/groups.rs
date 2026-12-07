@@ -993,6 +993,8 @@ impl Core {
     }
 }
 
+#[path = "group_qr.rs"]
+mod qr;
 #[path = "group_snapshots.rs"]
 mod snapshots;
 #[cfg(test)]

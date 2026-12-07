@@ -284,6 +284,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "operation_failed",
     ),
     (codes::GROUP_PROJECTION_SUPERSEDED, 500, "operation_failed"),
+    (
+        codes::GROUP_QR_CODE_UNAVAILABLE,
+        502,
+        "group_qr_code_unavailable",
+    ),
     (codes::GROUP_REFRESH_PENDING, 500, "operation_failed"),
     (codes::GROUP_REFRESH_SUPERSEDED, 500, "operation_failed"),
     (codes::GROUP_REFRESH_UNAVAILABLE, 500, "operation_failed"),

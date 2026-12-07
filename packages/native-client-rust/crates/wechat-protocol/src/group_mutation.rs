@@ -45,13 +45,13 @@ pub enum GroupMutation {
         thread_id: String,
         pinned: bool,
     },
-    /// Set this account's private name for a joined group. Only this account
-    /// sees it. Clearing a remark is not supported: Linux sending one was
-    /// never observed.
+    /// Set or clear this account's private name for a joined group. Only this
+    /// account sees it.
     Remark {
         /// The joined group, ending in `@chatroom`.
         group_id: String,
-        /// New remark, up to 256 bytes with no outer whitespace.
+        /// New remark, up to 256 bytes with no outer whitespace. Empty clears
+        /// it, as clearing on the phone does.
         remark: String,
     },
     /// Show or hide a joined group under Contacts → Groups. Membership is
@@ -131,12 +131,11 @@ fn title(value: &str, empty: bool) -> Result<()> {
     );
     Ok(())
 }
-/// A group remark is set, never cleared, and has no outer whitespace: Linux
-/// trims it before sending.
+/// A group remark has no outer whitespace (Linux trims it before sending);
+/// an empty one clears it.
 fn remark_text(value: &str) -> Result<()> {
     ensure!(
-        !value.is_empty()
-            && value.trim() == value
+        value.trim() == value
             && value.len() <= MAX_CONTACT_REMARK_BYTES
             && !value.chars().any(char::is_control),
         "invalid_group_text"
@@ -1023,6 +1022,16 @@ mod tests {
             mod_contact(&rpc),
             expected_group_write(&[0x82, 0x10], &fields)
         );
+        // Clearing sends the remark and its phonetic fields present but empty.
+        let clear = GroupMutation::Remark {
+            group_id: "r@chatroom".into(),
+            remark: String::new(),
+        };
+        let rpc = group_contact_request(&record, &clear).unwrap();
+        assert_eq!(
+            mod_contact(&rpc),
+            expected_group_write(&[0x82, 0x10], &empty_remark)
+        );
     }
     #[test]
     fn group_contact_writes_reject_unsafe_input() {
@@ -1031,7 +1040,7 @@ mod tests {
             group_id: group.into(),
             remark: text.into(),
         };
-        for text in ["", " Team", "Team ", "a\nb", &"x".repeat(257)] {
+        for text in [" Team", "Team ", "a\nb", &"x".repeat(257)] {
             assert!(group_contact_request(&record, &remark("r@chatroom", text)).is_err());
             assert!(remark("r@chatroom", text).validate("wxid_self").is_err());
         }

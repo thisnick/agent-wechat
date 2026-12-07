@@ -194,10 +194,24 @@ pub async fn group(r: &Remote, config: &settings::File, command: GroupCommand) -
         GroupCommand::Remark {
             id,
             remark,
+            clear: _,
             options,
         } => {
-            let body = json!({"remark": remark.trim()});
+            // clap guarantees exactly one of a remark or --clear.
+            let body = json!({"remark": remark.as_deref().unwrap_or("").trim()});
             group_update(r, config, &id, body, options).await
+        }
+        GroupCommand::QrCode { id, output } => {
+            let path = r.path(&format!("groups/{}/qr-code", encode(&id)))?;
+            let response = r.response(reqwest::Method::GET, &path, None, None).await?;
+            let url = response
+                .headers()
+                .get("x-qr-code-url")
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_owned);
+            let bytes = super::bounded_bytes(response, 4 * 1024 * 1024).await?;
+            private_output(&output, &bytes)?;
+            Ok(json!({"output":output,"byteLength":bytes.len(),"url":url}))
         }
         GroupCommand::SaveToContacts { id, options } => {
             group_update(r, config, &id, json!({"savedToContacts": true}), options).await

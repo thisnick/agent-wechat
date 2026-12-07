@@ -4719,7 +4719,7 @@
             ]
           },
           "remark": {
-            "description": "Your private name for the group, which only this account sees, up to\n256 bytes with no outer whitespace. A remark can be set or changed but\nnot cleared.",
+            "description": "Your private name for the group, which only this account sees, up to\n256 bytes with no outer whitespace. An empty string clears it.",
             "type": [
               "string",
               "null"
@@ -11068,6 +11068,61 @@
           {
             "$ref": "#/components/schemas/NativeOperation"
           }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/groups/{id}/qr-code": {
+      "get": {
+        "operationId": "getGroupQrCode",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Group ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/png": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Fetch a joined group's invite QR code live from WeChat, as a PNG. It is valid for about 7 days and is not saved. When WeChat sends the code's text, the `X-QR-Code-Url` header carries it.",
+        "tags": [
+          "groups"
         ]
       }
     },

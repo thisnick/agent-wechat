@@ -127,7 +127,7 @@ request NativeGroupMyNameRequest | object, rejects unknown fields | Request to c
 request NativeGroupMyNameRequest.displayName | string, required | The new display name, up to 512 bytes.
 request NativeGroupUpdate | object, rejects unknown fields | Change one setting of a group: its shared name, your private remark for it, or whether it is saved to Contacts. Send exactly one field.
 request NativeGroupUpdate.name | string, nullable | New shared group name that every member sees. It must not be blank and can be up to 512 bytes.
-request NativeGroupUpdate.remark | string, nullable | Your private name for the group, which only this account sees, up to 256 bytes with no outer whitespace. A remark can be set or changed but not cleared.
+request NativeGroupUpdate.remark | string, nullable | Your private name for the group, which only this account sees, up to 256 bytes with no outer whitespace. An empty string clears it.
 request NativeGroupUpdate.savedToContacts | boolean, nullable | True to show the group under Contacts → Groups in WeChat, false to hide it there. Membership is unchanged either way.
 request NativeMediaBatchRequest | object, rejects unknown fields | Messages whose attachments to list without downloading anything.
 request NativeMediaBatchRequest.messageIds | array of string, required | IDs of the messages to look up, from 1 to 40 per request.
@@ -1854,6 +1854,7 @@ route GET /v1/accounts/{a}/group-mutations/by-idempotency-key | scope admin, que
 route GET /v1/accounts/{a}/groups | scope read, query PageQuery, response NativeGroupPage, sdk response NativePage<NativeGroup> | List the saved groups.
 route GET /v1/accounts/{a}/groups/{id} | scope read, response NativeGroup, sdk response NativeGroup | Show one saved group.
 route GET /v1/accounts/{a}/groups/{id}/members/{username} | scope read, response NativeGroupMemberLookup, sdk response NativeGroupMemberLookup | Show one member of a group.
+route GET /v1/accounts/{a}/groups/{id}/qr-code | scope read, response image/png | Fetch a joined group's invite QR code live from WeChat, as a PNG. It is valid for about 7 days and is not saved. When WeChat sends the code's text, the `X-QR-Code-Url` header carries it.
 route GET /v1/accounts/{a}/groups/{room}/lookup | scope read, query RoomQuery, response untyped | Fetch one group's member list live from WeChat, without saving it, optionally from a known member-list version.
 route GET /v1/accounts/{a}/groups/{room}/members | scope read, query PageQuery, response NativeGroupMemberPage, sdk response NativePage<NativeGroupMember> | List the members of a group.
 route GET /v1/accounts/{a}/jobs/{id} | deprecated alias, scope varies, response MediaJob, sdk response MediaJob | Deprecated alias of GET /v1/accounts/{a}/media-jobs/{id}. Show the state of a media job: a send with an attachment, an attachment download or sticker work. Scope: Needs media or send, then the job kind decides: send, sticker_saved and sticker_pack jobs need send; other jobs need media.

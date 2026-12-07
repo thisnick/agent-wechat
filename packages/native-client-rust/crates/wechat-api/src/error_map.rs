@@ -23,6 +23,7 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("chat_history_item_not_found", StatusCode::NOT_FOUND),
     ("contact_card_avatar_unavailable", StatusCode::NOT_FOUND),
     ("contact_discovery_rejected", StatusCode::BAD_GATEWAY),
+    ("group_qr_code_unavailable", StatusCode::BAD_GATEWAY),
     ("contact_flags_unresolved", StatusCode::CONFLICT),
     ("contact_identity_mismatch", StatusCode::CONFLICT),
     ("contact_not_found", StatusCode::NOT_FOUND),

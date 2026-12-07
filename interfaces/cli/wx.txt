@@ -541,16 +541,20 @@ wx groups my-name --idempotency-key | takes <IDEMPOTENCY_KEY> | Reuse this key w
 wx groups my-name --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
 wx groups my-name <DISPLAY_NAME> | position 2, required | Your new display name in this group
 wx groups my-name <ID> | position 1, required | Group ID from wx groups list
+wx groups qr-code | - | Save a joined group's invite QR code, fetched live from WeChat. It is valid for about 7 days
+wx groups qr-code --output | required, takes <OUTPUT> | Save the PNG to this new file
+wx groups qr-code <ID> | position 1, required | Group ID from wx groups list
 wx groups refresh | - | Refresh one entry from WeChat
 wx groups refresh --detach | switch | Return as soon as the work is queued instead of waiting for it
 wx groups refresh --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
 wx groups refresh <ID> | position 1, required | ID of the contact or group, from the matching list command
-wx groups remark | - | Set your private name for a group, which only this account sees
+wx groups remark | - | Set or clear your private name for a group, which only this account sees
+wx groups remark --clear | switch | Clear your private name for this group
 wx groups remark --detach | switch | Return as soon as the work is queued instead of waiting for it
 wx groups remark --idempotency-key | takes <IDEMPOTENCY_KEY> | Reuse this key when retrying so the daemon applies the request only once
 wx groups remark --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
 wx groups remark <ID> | position 1, required | Group ID from wx groups list
-wx groups remark <REMARK> | position 2, required | Your private name for the group; outer spaces are removed. A remark cannot be cleared
+wx groups remark <REMARK> | position 2 | Your private name for the group; outer spaces are removed
 wx groups remove-from-contacts | - | Stop listing a group under Contacts → Groups. You stay a member of the group
 wx groups remove-from-contacts --detach | switch | Return as soon as the work is queued instead of waiting for it
 wx groups remove-from-contacts --idempotency-key | takes <IDEMPOTENCY_KEY> | Reuse this key when retrying so the daemon applies the request only once

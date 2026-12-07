@@ -400,6 +400,9 @@ impl AsyncAccountRequest {
         /// Read one group's detail as raw reply bytes.
         group_detail_raw(group: &str) -> Vec<u8>);
     scoped!(
+        /// Fetch one joined group's invite QR code as raw reply bytes.
+        group_qr_code_raw(group: &str) -> Vec<u8>);
+    scoped!(
         /// Submit one group mutation and return the raw reply bytes.
         group_mutation_raw(request: &crate::GroupRpc) -> Vec<u8>);
     scoped!(

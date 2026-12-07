@@ -693,14 +693,26 @@ enum GroupCommand {
         #[command(flatten)]
         options: MutationOptions,
     },
-    /// Set your private name for a group, which only this account sees.
+    /// Set or clear your private name for a group, which only this account sees.
     Remark {
         /// Group ID from wx groups list.
         id: String,
-        /// Your private name for the group; outer spaces are removed. A remark cannot be cleared.
-        remark: String,
+        /// Your private name for the group; outer spaces are removed.
+        #[arg(required_unless_present = "clear", conflicts_with = "clear")]
+        remark: Option<String>,
+        /// Clear your private name for this group.
+        #[arg(long)]
+        clear: bool,
         #[command(flatten)]
         options: MutationOptions,
+    },
+    /// Save a joined group's invite QR code, fetched live from WeChat. It is valid for about 7 days.
+    QrCode {
+        /// Group ID from wx groups list.
+        id: String,
+        /// Save the PNG to this new file.
+        #[arg(long)]
+        output: PathBuf,
     },
     /// List a group under Contacts → Groups in WeChat. Membership is unchanged.
     SaveToContacts {

@@ -111,6 +111,21 @@ fn group_remark_and_save_to_contacts_save_only_what_wechat_accepted() {
         text(&core, "remark_quan_pin"),
         SqlValue::Text(String::new())
     );
+    // Clearing the remark sends it empty and saves it empty.
+    let clear = GroupMutation::Remark {
+        group_id: ROOM.into(),
+        remark: String::new(),
+    };
+    let (operation, _) = core.admit_group("one", clear, "remark-clear").unwrap();
+    let done = core
+        .execute_group("one", &operation.id, |_, rpc| {
+            let remark = p::decode(p::data(&sent(rpc), 10).unwrap()).unwrap();
+            assert_eq!(p::data(&remark, 1).unwrap(), b"");
+            Ok(oplog_reply(0))
+        })
+        .unwrap();
+    assert_eq!(done.state, "succeeded");
+    assert_eq!(text(&core, "remark"), SqlValue::Text(String::new()));
 
     // A rejected write leaves the saved flags alone.
     let save = |saved| GroupMutation::SaveToContacts {
