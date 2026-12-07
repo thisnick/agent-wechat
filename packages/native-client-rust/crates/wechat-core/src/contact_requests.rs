@@ -9,6 +9,8 @@ use wechat_protocol::{AcceptContactRequest, ContactRequestTarget, ContactRpc, Se
 
 #[path = "contact_mutation_finish.rs"]
 mod finish;
+#[path = "contact_label_edits.rs"]
+mod label_edits;
 #[path = "contact_mutation.rs"]
 mod mutation;
 pub use mutation::ContactMutation;

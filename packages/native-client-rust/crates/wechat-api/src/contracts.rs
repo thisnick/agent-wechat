@@ -363,6 +363,14 @@ pub struct NativeContactLabel {
     /// Position in the list WeChat last returned, from 0.
     pub sort_order: i64,
 }
+/// The name of a label to create, or a label's new name.
+#[derive(Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NativeContactLabelName {
+    /// Not blank, at most 36 UTF-16 units, none of `、，；,;`, and not the
+    /// name of another of the account's saved labels.
+    pub name: String,
+}
 /// The account's contact labels, read from the profile without asking WeChat.
 #[derive(Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -924,6 +932,7 @@ pub fn typescript() -> String {
         NativeContactLabelRef::decl(),
         NativeContactLabel::decl(),
         NativeContactLabelList::decl(),
+        NativeContactLabelName::decl(),
         NativeGroup::decl(),
         NativeGroupMember::decl(),
         NativeGroupMemberLookup::decl(),
@@ -1344,7 +1353,7 @@ pub struct NativeContactPrivacySettings {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NativeContactUpdate {
     /// Desired relationship settings; unrelated contact flags are preserved.
-    /// Send either `privacy` or `remark` in one request.
+    /// Send one of `privacy`, `remark` and `labelIds` in one request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub privacy: Option<NativeContactPrivacySettings>,
@@ -1358,6 +1367,12 @@ pub struct NativeContactUpdate {
     #[ts(optional, type = "string | null")]
     #[schemars(with = "Option<String>")]
     pub remark: Option<Option<String>>,
+    /// The contact's complete new set of labels, as IDs from
+    /// `GET /contact-labels`; `[]` removes all of them. The contact's `labels`
+    /// change when WeChat sends the contact back through contact sync.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub label_ids: Option<Vec<u32>>,
     /// Version from the contact's `privacyVersion` on this account.
     pub expected_version: String,
 }

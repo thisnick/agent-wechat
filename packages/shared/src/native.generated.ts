@@ -2313,6 +2313,12 @@ items: Array<NativeContactLabel>,
  * `POST /contact-labels/refresh` fetches them.
  */
 refreshPending: boolean, };
+export type NativeContactLabelName = {
+/**
+ * Not blank, at most 36 UTF-16 units, none of `、，；,;`, and not the
+ * name of another of the account's saved labels.
+ */
+name: string, };
 export type NativeGroup = {
 /**
  * Group ID, ending with `@chatroom`. It is the same as `roomId`.
@@ -2485,7 +2491,7 @@ hideTheirPosts: boolean, };
 export type NativeContactUpdate = {
 /**
  * Desired relationship settings; unrelated contact flags are preserved.
- * Send either `privacy` or `remark` in one request.
+ * Send one of `privacy`, `remark` and `labelIds` in one request.
  */
 privacy?: NativeContactPrivacySettings,
 /**
@@ -2493,6 +2499,12 @@ privacy?: NativeContactPrivacySettings,
  * it keeps the current remark. Outer whitespace is removed.
  */
 remark?: string | null,
+/**
+ * The contact's complete new set of labels, as IDs from
+ * `GET /contact-labels`; `[]` removes all of them. The contact's `labels`
+ * change when WeChat sends the contact back through contact sync.
+ */
+labelIds?: Array<number>,
 /**
  * Version from the contact's `privacyVersion` on this account.
  */

@@ -2,6 +2,7 @@ mod contact_labels_cli;
 mod contact_requests_cli;
 use anyhow::{bail, Context, Result};
 use clap::{Args, FromArgMatches, Parser, Subcommand};
+use contact_requests_cli::{ContactPrivacyOptions, ContactRemarkOptions};
 use serde_json::{json, Value};
 #[cfg(all(unix, test))]
 use std::os::unix::fs::MetadataExt;
@@ -400,7 +401,7 @@ enum ContactCommand {
         /// Discovery query, distinct from local contacts find.
         query: String,
     },
-    /// List or refresh the account's contact labels (tags).
+    /// List, refresh, create, rename or delete the account's contact labels (tags).
     Labels {
         #[command(subcommand)]
         command: contact_labels_cli::ContactLabelCommand,
@@ -410,8 +411,8 @@ enum ContactCommand {
         #[command(subcommand)]
         command: ContactRequestCommand,
     },
-    /// Change a contact's privacy settings or remark; keep omitted settings.
-    #[command(group(clap::ArgGroup::new("contact_change").args(["chats_only", "hide_my_posts", "hide_their_posts", "remark", "clear_remark"]).required(true).multiple(true)))]
+    /// Change a contact's privacy settings, remark or labels; keep omitted settings.
+    #[command(group(clap::ArgGroup::new("contact_change").args(["chats_only", "hide_my_posts", "hide_their_posts", "remark", "clear_remark", "labels", "clear_labels"]).required(true).multiple(true)))]
     Set {
         /// Exact existing contact ID.
         id: String,
@@ -419,6 +420,8 @@ enum ContactCommand {
         privacy: ContactPrivacyOptions,
         #[command(flatten)]
         remark: ContactRemarkOptions,
+        #[command(flatten)]
+        labels: contact_labels_cli::ContactLabelOptions,
         #[command(flatten)]
         options: MutationOptions,
     },
@@ -438,29 +441,6 @@ enum ContactCommand {
         #[arg(required = true, num_args = 1..=2)]
         ids: Vec<String>,
     },
-}
-
-#[derive(Args, Clone, Default)]
-struct ContactRemarkOptions {
-    /// Set your private name for this contact; outer spaces are removed. Change privacy in a separate command.
-    #[arg(long, conflicts_with_all = ["clear_remark", "chats_only", "hide_my_posts", "hide_their_posts"])]
-    remark: Option<String>,
-    /// Clear your private name for this contact.
-    #[arg(long, conflicts_with_all = ["chats_only", "hide_my_posts", "hide_their_posts"])]
-    clear_remark: bool,
-}
-
-#[derive(Args, Clone, Copy, Default)]
-struct ContactPrivacyOptions {
-    /// Whether to restrict this relationship to chats (true or false).
-    #[arg(long, action = clap::ArgAction::Set)]
-    chats_only: Option<bool>,
-    /// Whether to hide your posts from this contact (true or false).
-    #[arg(long, action = clap::ArgAction::Set)]
-    hide_my_posts: Option<bool>,
-    /// Whether to hide this contact's posts (true or false).
-    #[arg(long, action = clap::ArgAction::Set)]
-    hide_their_posts: Option<bool>,
 }
 
 #[derive(Subcommand)]

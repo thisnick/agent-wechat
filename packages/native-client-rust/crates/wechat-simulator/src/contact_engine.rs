@@ -1,10 +1,14 @@
 //! Contact edits the hub sends as contact RPCs: the personal remark (operation-log
-//! opcode 2 carrying a full `ModContact`) and relationship privacy (CGI 3990).
+//! opcode 2 carrying a full `ModContact`), relationship privacy (CGI 3990) and
+//! contact labels (CGIs 635 to 639, in `label_engine.rs`).
 //! Replies take the shapes `decode_group_mutation` and
 //! `decode_contact_privacy_reply` accept. Core keeps admission, receipts and
 //! projection; the simulator only stores the result and serves it in lookups.
 use super::*;
 use wechat_protocol::ContactRpc;
+
+#[path = "label_engine.rs"]
+pub(super) mod labels;
 
 /// Chats Only, Hide My Posts and Hide Their Posts, as contact flag bits.
 pub(super) const PRIVACY_MASKS: u64 = 0x800000 | 0x100 | 0x10000;
@@ -48,8 +52,7 @@ pub(super) fn mutate(db: &mut Connection, session: &Session, rpc: &ContactRpc) -
     let reply = match rpc.cgi {
         681 => remark(&tx, &session.account, &fields)?,
         3990 => privacy(&tx, &session.account, &fields)?,
-        // The simulated account has no contact labels: an empty label list.
-        639 => p::message(&[p::bytes(1, &p::uint(1, 0)), p::uint(2, 0)])?,
+        635..=639 => labels::mutate(&tx, &session.account, rpc.cgi, &fields)?,
         _ => bail!("unsupported_simulator_contact_operation"),
     };
     tx.commit()?;

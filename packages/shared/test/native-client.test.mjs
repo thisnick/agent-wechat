@@ -1349,6 +1349,8 @@ test("remark updates use the contact PATCH and expect a remark operation", async
       ["PATCH", "/v1/accounts/a/contacts/peer", { remark: null, expectedVersion: "v" }, "clear-key"],
     ],
   );
+  // A label update expects a set_labels operation.
+  await assert.rejects(client.updateContact("a", "peer", { labelIds: [7], expectedVersion: "v" }, "labels-key"), /identity is invalid/);
   // A privacy update must not accept a remark operation.
   await assert.rejects(
     client.updateContact("a", "peer", { privacy: { chatsOnly: false, hideMyPosts: false, hideTheirPosts: false }, expectedVersion: "v" }, "privacy-key"),

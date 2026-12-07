@@ -53,6 +53,32 @@ pub enum ContactMutation {
         /// Contact version returned with the contact.
         expected_version: String,
     },
+    /// Create one contact label.
+    CreateLabel {
+        /// New label's name; not the name of a saved label.
+        name: String,
+    },
+    /// Rename one saved contact label.
+    RenameLabel {
+        /// Saved label ID.
+        label_id: u32,
+        /// New name; not the name of another saved label.
+        name: String,
+    },
+    /// Delete one saved contact label.
+    DeleteLabel {
+        /// Saved label ID.
+        label_id: u32,
+    },
+    /// Replace the inspected canonical contact's labels.
+    SetLabels {
+        /// Exact saved ordinary contact identity.
+        username: String,
+        /// Complete new set of saved label IDs; empty removes all labels.
+        label_ids: Vec<u32>,
+        /// Contact version returned with the contact.
+        expected_version: String,
+    },
 }
 impl ContactMutation {
     pub(super) fn name(&self) -> &'static str {
@@ -63,6 +89,10 @@ impl ContactMutation {
             Self::RemoveContact { .. } => "remove_contact",
             Self::UpdatePrivacy { .. } => "update_privacy",
             Self::UpdateRemark { .. } => "update_remark",
+            Self::CreateLabel { .. } => "create_label",
+            Self::RenameLabel { .. } => "rename_label",
+            Self::DeleteLabel { .. } => "delete_label",
+            Self::SetLabels { .. } => "set_labels",
         }
     }
 }
@@ -81,6 +111,9 @@ pub struct ContactUpdate {
         skip_serializing_if = "Option::is_none"
     )]
     pub remark: Option<Option<String>>,
+    /// Complete new set of label IDs when present; empty removes all labels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label_ids: Option<Vec<u32>>,
     /// Version returned with the contact.
     pub expected_version: String,
 }
@@ -338,6 +371,12 @@ impl Core {
                 remark,
                 expected_version,
             } => self.remark_rpc(account, username, remark.as_deref(), expected_version)?,
+            ContactMutation::CreateLabel { .. }
+            | ContactMutation::RenameLabel { .. }
+            | ContactMutation::DeleteLabel { .. }
+            | ContactMutation::SetLabels { .. } => {
+                self.label_mutation_rpc(account, action, state)?
+            }
         };
         Ok((rpc, target))
     }
@@ -509,6 +548,7 @@ impl Core {
             self.current_contact_privacy(account, username, Some(expected_version))?;
             self.ensure_no_active_contact_privacy(account, username, Some(id))?;
         }
+        self.check_label_mutation(account, &attempt.action)?;
         if matches!(
             &attempt.action,
             ContactMutation::SendRequest {
@@ -559,6 +599,7 @@ impl Core {
             )?,
         )?;
         self.save_network_state(account, &state, &expected, &fence, desired.as_deref())?;
+        self.refetch_labels_after_edit(account, &attempt, &receipts, permit);
         self.finish_contact(account, id, &attempt, &mut receipts)
     }
 }

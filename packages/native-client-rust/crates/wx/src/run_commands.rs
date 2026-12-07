@@ -69,13 +69,23 @@ async fn contacts(
         ContactCommand::Requests { command } => {
             contact_requests_cli::requests(r, settings, command).await
         }
-        ContactCommand::Labels { command } => contact_labels_cli::labels(r, command).await,
+        ContactCommand::Labels { command } => {
+            contact_labels_cli::labels(r, settings, command).await
+        }
         ContactCommand::Set {
             id,
             privacy,
             remark,
+            labels,
             options,
-        } => contact_requests_cli::set_contact(r, settings, id, privacy, remark, options).await,
+        } => {
+            let change = contact_requests_cli::ContactChange {
+                privacy,
+                remark,
+                labels,
+            };
+            contact_requests_cli::set_contact(r, settings, id, change, options).await
+        }
         ContactCommand::Remove { id, options } => {
             client_actions::mutation(
                 r,

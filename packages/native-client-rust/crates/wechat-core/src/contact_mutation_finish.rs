@@ -33,7 +33,8 @@ impl Core {
         } else if awaits_remark_refresh {
             "awaiting_contact_refresh"
         } else {
-            "complete"
+            self.label_projection(account, &attempt.action)
+                .unwrap_or("complete")
         });
         op.state = "succeeded".into();
         op.updated_at = now();
@@ -217,6 +218,12 @@ impl Core {
                 op.result["privacy"] = json!(privacy);
                 op.result["changed"] = json!(attempt.rpc.is_some());
             }
+            ContactMutation::CreateLabel { .. }
+            | ContactMutation::RenameLabel { .. }
+            | ContactMutation::DeleteLabel { .. }
+            | ContactMutation::SetLabels { .. } => {
+                self.project_label_mutation(account, attempt, receipts, op)?;
+            }
             ContactMutation::UpdateRemark {
                 username, remark, ..
             } => {
@@ -276,14 +283,19 @@ impl Core {
                 }
             }
         }
-        let privacy_update = matches!(
-            attempt.action,
-            ContactMutation::UpdatePrivacy { .. } | ContactMutation::UpdateRemark { .. }
-        );
+        let event = match attempt.action {
+            ContactMutation::UpdatePrivacy { .. }
+            | ContactMutation::UpdateRemark { .. }
+            | ContactMutation::SetLabels { .. } => "contact.updated",
+            ContactMutation::CreateLabel { .. }
+            | ContactMutation::RenameLabel { .. }
+            | ContactMutation::DeleteLabel { .. } => "contacts.labels.updated",
+            _ => "friend_request.updated",
+        };
         self.store.append_event_once(
             account,
             &format!("contact-mutation-event:{id}"),
-            if privacy_update { "contact.updated" } else { "friend_request.updated" },
+            event,
             &json!({"operationId":id,"action":attempt.action.name(),"requestId":op.result["requestId"],"contactId":op.result["peerId"]}),
         )?;
         Ok(())
