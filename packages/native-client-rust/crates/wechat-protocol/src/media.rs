@@ -39,7 +39,7 @@ const MAX_SMALL_VIDEO_REPLY_BYTES: usize = 50 * 1024 * 1024;
 #[path = "download_routes.rs"]
 mod download_routes;
 #[path = "large_cdn_config.rs"]
-pub(crate) mod large_cdn_config;
+mod large_cdn_config;
 #[path = "large_file.rs"]
 mod large_file;
 pub use large_cdn_config::{decode_large_cdn_config, LargeCdnRoute};

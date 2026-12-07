@@ -864,7 +864,7 @@ impl NativeClient {
             .await
     }
 
-    pub(crate) async fn account_single_rpc_guarded<T, Build, Decode, Guard>(
+    async fn account_single_rpc_guarded<T, Build, Decode, Guard>(
         &self,
         build: Build,
         decode: Decode,
@@ -970,10 +970,3 @@ mod cancellation_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "account_logout_tests.rs"]
 mod logout_tests;
-
-#[path = "moments_account.rs"]
-mod moments_account;
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "moments_account_tests.rs"]
-mod moments_account_tests;
