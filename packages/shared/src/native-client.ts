@@ -324,6 +324,40 @@ export class NativeWeChatClient {
       throw new Error("Native recall operation identity is invalid");
     return operation;
   }
+  /**
+   * Accept or send back the transfer in a received message. It is sent once and never again:
+   * reuse the key to find the same operation, which ends at `needs_review` when the outcome is unknown.
+   */
+  async actOnTransfer(
+    accountId: string,
+    messageId: string,
+    serverId: string,
+    action: "accept" | "refuse",
+    idempotencyKey: string,
+    signal?: AbortSignal,
+  ): Promise<NativeOperation> {
+    if (typeof serverId !== "string" || !/^[1-9]\d{0,19}$/.test(serverId) || BigInt(serverId) > 18446744073709551615n)
+      throw new Error("Invalid exact transfer server ID");
+    if (action !== "accept" && action !== "refuse") throw new Error("Invalid transfer action");
+    if (typeof idempotencyKey !== "string" || !idempotencyKey || idempotencyKey.length > 200 || /[\r\n]/.test(idempotencyKey))
+      throw new Error("Invalid transfer idempotency key");
+    const operation = await this.request<NativeOperation>(`v1/accounts/${id(accountId)}/messages/${id(messageId)}/transfer/${action}`, {
+      method: "POST",
+      headers: { "Idempotency-Key": idempotencyKey },
+      body: JSON.stringify({ serverId }),
+      signal,
+    });
+    if (
+      !operation ||
+      operation.accountId !== accountId ||
+      operation.kind !== "transfer_action" ||
+      typeof operation.id !== "string" ||
+      !operation.id ||
+      typeof operation.state !== "string"
+    )
+      throw new Error("Native transfer operation identity is invalid");
+    return operation;
+  }
   cancelOperation(accountId: string, operationId: string): Promise<NativeOperation> {
     return this.request(`v1/accounts/${id(accountId)}/account-operations/${id(operationId)}`, { method: "DELETE" });
   }

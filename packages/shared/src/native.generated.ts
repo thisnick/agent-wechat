@@ -2969,6 +2969,12 @@ export type NativeRecallRequest = {
  * message in the URL.
  */
 serverId: string, };
+export type NativeTransferActionRequest = {
+/**
+ * The message's `serverId`, copied as a string. The action is refused if it does not match the
+ * message in the URL.
+ */
+serverId: string, };
 export type NativeReadRequest = {
 /**
  * The chat's `readStateVersion` from when you read it. The request is refused if the chat has

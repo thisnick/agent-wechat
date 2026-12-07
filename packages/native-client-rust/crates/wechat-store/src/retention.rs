@@ -16,6 +16,7 @@
 //! | Downloads | always; they hold no payload | - | kept: the key comes from the attachment, so retiring it would block downloading it again |
 //! | Sticker jobs (pack, saved, send, acquisition) | unfinished or retryable; accepted but not yet written to the profile; for a day; a finished acquisition among the newest [`REUSED_ACQUISITIONS`] of its pack | public job record | kept |
 //! | Group and contact changes, recalls | unfinished, awaiting a profile write or contact sync; for a day | operation record and key | 365 days; key retired |
+//! | Transfer actions (`payment_actions`) | unfinished; for a day | operation record, key and transfer claim | 365 days; key retired |
 //! | Sync, metadata and media writeback operations | unfinished | - | 30 days after finishing; ID retired |
 //! | Calls | active | session and action IDs | kept: calls are rare and IDs guard against reuse |
 //! | Duplicate guards and phase markers in `runtime` (see [`aged_runtime`]) | 30 days, and while their owning batch, metadata receipt, group or contact change is unfinished | - | after 30 days |
@@ -105,6 +106,7 @@ pub(crate) const GROUP_KEY: &str = "group-key";
 pub(crate) const CONTACT_KEY: &str = "contact-key";
 pub(crate) const FORWARD_KEY: &str = "forward-key";
 pub(crate) const RECALL_KEY: &str = "recall-key";
+pub(crate) const PAYMENT_KEY: &str = "payment-key";
 pub(crate) const OPERATION_ID: &str = "operation";
 /// Removed never-downloaded attachment rows.
 pub(crate) const MEDIA_ASSET_ID: &str = "media-asset";
@@ -535,16 +537,6 @@ impl RuntimeOwners {
     }
 }
 
-/// Row ID of the newest day marker at least `days` + 1 old; rows below it
-/// were written at least `days` days ago.
-fn marker_before(tx: &Connection, now: i64, days: i64) -> Result<Option<i64>> {
-    Ok(tx.query_row(
-        "SELECT MAX(rowid) FROM runtime WHERE key>=?1 AND key<=?2",
-        params![MARK_PREFIX, day_key(now, days + 1)],
-        |r| r.get(0),
-    )?)
-}
-
 /// Scan runtime rows old enough for the shortest window, in row ID order.
 /// Returns rows removed, the last row ID examined and whether a full chunk was
 /// read.
@@ -552,7 +544,7 @@ fn age_runtime(tx: &Transaction, now: i64, after: i64) -> Result<(usize, i64, bo
     let windows: BTreeMap<i64, i64> = [RAW_DAYS, RECEIPT_DAYS]
         .into_iter()
         .filter_map(|days| {
-            marker_before(tx, now, days)
+            steps::marker_before(tx, now, days)
                 .transpose()
                 .map(|m| m.map(|m| (days, m)))
         })
@@ -793,6 +785,7 @@ impl Store {
                 count("contact_mutations", "SELECT count(*),coalesce(sum(length(encrypted_request)+length(encrypted_receipts)),0) FROM contact_mutations")?,
                 count("message_forwards", "SELECT count(*),coalesce(sum(length(encrypted_request)+length(encrypted_receipts)),0) FROM message_forwards")?,
                 count("outgoing_recalls", "SELECT count(*),coalesce(sum(length(encrypted_request)),0) FROM outgoing_recalls")?,
+                count("payment_actions", "SELECT count(*),coalesce(sum(length(encrypted_request)),0) FROM payment_actions")?,
                 count("message_recalls", "SELECT count(*),0 FROM message_recalls")?,
                 count("call_actions", "SELECT count(*),coalesce(sum(coalesce(length(encrypted_request),0)+coalesce(length(encrypted_reply),0)),0) FROM call_actions")?,
                 count("pagination_views", "SELECT count(*),coalesce(sum(length(payload)),0) FROM pagination_views")?,
@@ -826,6 +819,7 @@ impl Store {
                 ("messageForwardsNeedReview", "SELECT count(*) FROM message_forwards WHERE phase='needs_review' AND length(encrypted_request)>0"),
                 ("messageForwardsAwaitingProfile", "SELECT count(*) FROM message_forwards f JOIN operations o ON o.id=f.operation_id WHERE json_extract(o.result_json,'$.profileProjection') IN ('pending','partial')"),
                 ("recallsNeedReview", "SELECT count(*) FROM outgoing_recalls WHERE phase='needs_review' AND length(encrypted_request)>0"),
+                ("paymentActionsNeedReview", "SELECT count(*) FROM payment_actions WHERE phase='needs_review' AND length(encrypted_request)>0"),
                 ("callsUnresolved", "SELECT count(*) FROM call_sessions WHERE state!='ended'"),
             ] {
                 unresolved.insert(name.to_owned(), db.query_row(sql, [], |r| r.get(0))?);
@@ -2474,7 +2468,7 @@ mod tests {
             store.put_runtime("a", "kept", b"value").unwrap();
             store
                 .control("a", |db| {
-                    db.execute_batch("DROP TABLE retired_keys;DROP TABLE message_forwards;PRAGMA user_version=14;")?;
+                    db.execute_batch("DROP TABLE retired_keys;DROP TABLE message_forwards;DROP TABLE payment_actions;PRAGMA user_version=14;")?;
                     Ok(())
                 })
                 .unwrap();

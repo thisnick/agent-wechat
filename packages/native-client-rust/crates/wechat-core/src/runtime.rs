@@ -29,6 +29,8 @@ mod logout;
 pub(crate) mod metadata;
 #[path = "outgoing_recall.rs"]
 mod outgoing_recall;
+#[path = "transfer_actions.rs"]
+mod transfer_actions;
 pub use wechat_protocol::GroupMutation;
 #[path = "sync_projection.rs"]
 mod sync_projection;
@@ -462,6 +464,7 @@ impl Core {
             core.store.recover_uncertain_sends(&account.id)?;
             core.store.recover_media_jobs(&account.id)?;
             core.store.recover_message_recalls(&account.id)?;
+            core.store.recover_payment_actions(&account.id)?;
             core.store.recover_group_mutations(&account.id)?;
             core.store.recover_contact_mutations(&account.id)?;
             core.store.recover_message_forwards(&account.id)?;

@@ -166,14 +166,17 @@ pub(crate) fn stored_notice(content: &str) -> Option<String> {
 }
 
 #[derive(Debug)]
-struct TransferFields {
-    id: String,
+pub(crate) struct TransferFields {
+    pub(crate) id: String,
     transaction_id: String,
-    status: i64,
-    payer: String,
-    receiver: String,
+    pub(crate) status: i64,
+    pub(crate) payer: String,
+    pub(crate) receiver: String,
     begin: i64,
-    invalid: i64,
+    pub(crate) invalid: i64,
+    /// `<attach>`, which the service wants back when the transfer is queried
+    /// or accepted.
+    pub(crate) attach: String,
 }
 #[derive(Debug)]
 struct RedPacketFields {
@@ -212,6 +215,7 @@ fn payment_fields(body: &str) -> Option<PaymentFields> {
                 receiver: text("receiver_username")?,
                 begin: number(pay, "begintransfertime")?,
                 invalid: number(pay, "invalidtime")?,
+                attach: text("attach")?,
             }))
         }
         "2001" => {
@@ -323,6 +327,17 @@ fn saved_status(
             Some(())
         }
         _ => None,
+    }
+}
+/// The transfer a stored transfer message carries.
+pub(crate) fn stored_transfer(message: &Message) -> Option<TransferFields> {
+    if message.message_type != MSG_TYPE_APP || message.local_type.parse::<u64>().ok()? >> 32 != 2000
+    {
+        return None;
+    }
+    match payment_fields(message_body(message)?)? {
+        PaymentFields::Transfer(fields) => Some(fields),
+        PaymentFields::RedPacket(_) => None,
     }
 }
 /// Whether a message row is a transfer or red packet.
@@ -715,7 +730,7 @@ impl Core {
         Ok(None)
     }
     /// Tell clients the transfer's saved messages show a new status.
-    fn announce_transfer(
+    pub(crate) fn announce_transfer(
         &self,
         account: &str,
         saved: &TransferRecord,

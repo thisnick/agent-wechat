@@ -24,6 +24,7 @@ mod operations;
 mod outbox;
 mod outgoing_recall;
 mod pagination;
+mod payment_actions;
 mod read_snapshot;
 mod recalls;
 mod registry;
@@ -44,6 +45,7 @@ pub use message_forwards::*;
 pub use operations::*;
 pub use outgoing_recall::*;
 pub use pagination::*;
+pub use payment_actions::*;
 pub use recalls::*;
 pub use retention::{
     aged_runtime, key_digest, BlockedControlCount, RetentionStep, RuntimeRetention,

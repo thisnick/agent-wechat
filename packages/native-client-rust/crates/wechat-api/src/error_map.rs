@@ -237,6 +237,26 @@ const BY_SUBSTRING: &[(&str, StatusCode, &str)] = &[
         "invalid_recall_request",
     ),
     (
+        "invalid_transfer_action_request",
+        StatusCode::BAD_REQUEST,
+        "invalid_transfer_action_request",
+    ),
+    (
+        "transfer_action_conflict",
+        StatusCode::CONFLICT,
+        "transfer_action_conflict",
+    ),
+    (
+        "transfer_target_changed",
+        StatusCode::CONFLICT,
+        "transfer_target_changed",
+    ),
+    (
+        "transfer_target_unavailable",
+        StatusCode::CONFLICT,
+        "transfer_target_unavailable",
+    ),
+    (
         "unsupported_media_variant",
         StatusCode::CONFLICT,
         "media_variant_unavailable",

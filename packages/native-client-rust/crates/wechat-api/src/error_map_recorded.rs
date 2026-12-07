@@ -464,6 +464,16 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     ),
     (codes::INVALID_STICKER_SOURCE, 400, "invalid_sticker_source"),
     (codes::INVALID_STORED_MESSAGE_TYPE, 400, "invalid_request"),
+    (
+        codes::INVALID_TRANSFER_ACTION_REQUEST,
+        400,
+        "invalid_transfer_action_request",
+    ),
+    (
+        codes::INVALID_TRANSFER_ACTION_TRANSITION,
+        400,
+        "invalid_request",
+    ),
     (codes::INVALID_UPLOAD_FILENAME, 400, "invalid_request"),
     (codes::INVALID_VIDEO_DURATION, 400, "invalid_request"),
     (codes::INVALID_VIDEO_QUALITY, 400, "invalid_request"),
@@ -981,6 +991,26 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         codes::THREAD_SESSION_UNAVAILABLE,
         409,
         "thread_session_unavailable",
+    ),
+    (
+        codes::TRANSFER_ACTION_CONFLICT,
+        409,
+        "transfer_action_conflict",
+    ),
+    (
+        codes::TRANSFER_OPERATION_IDENTITY_CONFLICT,
+        500,
+        "operation_failed",
+    ),
+    (
+        codes::TRANSFER_TARGET_CHANGED,
+        409,
+        "transfer_target_changed",
+    ),
+    (
+        codes::TRANSFER_TARGET_UNAVAILABLE,
+        409,
+        "transfer_target_unavailable",
     ),
     (codes::TRANSPORT_UNAVAILABLE, 500, "operation_failed"),
     (
