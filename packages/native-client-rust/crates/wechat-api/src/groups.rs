@@ -4,11 +4,12 @@
 use super::*;
 use crate::actions::started;
 use wechat_core::GroupMutation;
+use wechat_error::codes;
 
 pub(super) fn routes() -> Router<App> {
     Router::new()
         .api_route("/v1/accounts/{a}/groups", get(list).post(create))
-        .api_route("/v1/accounts/{a}/groups/{id}", get(group).patch(rename))
+        .api_route("/v1/accounts/{a}/groups/{id}", get(group).patch(update))
         .api_route("/v1/accounts/{a}/groups/{id}/refresh", post(refresh))
         .api_route("/v1/accounts/{a}/groups/{id}/leave", post(leave))
         .api_route("/v1/accounts/{a}/groups/{room}/lookup", get(lookup))
@@ -161,24 +162,26 @@ async fn create(
     )
     .await
 }
-async fn rename(
+async fn update(
     State(app): State<App>,
     Extension(c): Extension<Claims>,
     Path((a, id)): Path<(String, String)>,
     headers: HeaderMap,
-    Json(input): Json<contracts::NativeGroupNameRequest>,
+    Json(input): Json<contracts::NativeGroupUpdate>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
-    submit(
-        app,
-        c,
-        a,
-        headers,
-        GroupMutation::Rename {
+    let action = match (input.name, input.remark, input.saved_to_contacts) {
+        (Some(name), None, None) => GroupMutation::Rename { group_id: id, name },
+        (None, Some(remark), None) => GroupMutation::Remark {
             group_id: id,
-            name: input.name,
+            remark: remark.trim().to_owned(),
         },
-    )
-    .await
+        (None, None, Some(saved)) => GroupMutation::SaveToContacts {
+            group_id: id,
+            saved,
+        },
+        _ => return Err(anyhow::Error::from(codes::INVALID_GROUP_OPERATION).into()),
+    };
+    submit(app, c, a, headers, action).await
 }
 async fn leave(
     State(app): State<App>,
