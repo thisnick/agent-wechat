@@ -204,7 +204,9 @@ pub struct FavoriteItemPageApplied {
 }
 
 /// An item tag that [`apply_favorite_details`] could not link because the tag
-/// is not stored yet. The official client syncs tags again when this happens.
+/// is not stored yet. The item's details are stored but it stays at sync
+/// status 2, as the official client leaves it; sync tags again and read its
+/// details once more to link it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FavoriteUnknownTag {
     /// Server ID of the item.
@@ -216,11 +218,10 @@ pub struct FavoriteUnknownTag {
 /// What [`apply_favorite_details`] changed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FavoriteDetailsApplied {
-    /// Items whose details were stored.
+    /// Items whose details were stored complete (sync status 3).
     pub applied: Vec<u32>,
-    /// Items among [`Self::applied`] whose earlier details were replaced
-    /// (they were stored complete before and changed on the server since).
-    /// Search indexes built from the old content need refreshing.
+    /// Items whose earlier stored content was replaced with different
+    /// content. Search indexes built from the old content need refreshing.
     pub replaced: Vec<u32>,
     /// Items with no row, for example deleted since they were listed. Nothing
     /// is stored for them.
@@ -231,7 +232,9 @@ pub struct FavoriteDetailsApplied {
     /// Items whose XML could not be read or names a sender this crate cannot
     /// store. They stay pending.
     pub rejected: Vec<u32>,
-    /// Tags listed by stored items but not stored themselves.
+    /// Tags listed by items but not stored themselves. Those items' details
+    /// are stored, but they stay at sync status 2 and are not listed in
+    /// [`Self::applied`].
     pub unknown_tags: Vec<FavoriteUnknownTag>,
 }
 
@@ -484,10 +487,12 @@ fn name_id(db: &Connection, name: &str) -> Result<i64> {
 /// time and sequence, the edit count as `version`, sync status 3, and the
 /// item's tag links rebuilt from its `<tagidlist>`. A listed tag that isn't
 /// stored is reported in [`FavoriteDetailsApplied::unknown_tags`] and not
-/// linked; sync tags again when that happens. Items without a row are not
-/// added, and items marked deleted are skipped. Items whose earlier
-/// details were replaced are listed in [`FavoriteDetailsApplied::replaced`]:
-/// refresh the search index for them with [`apply_favorite_search_reindex`].
+/// linked, and its item stays at sync status 2 so its details are read again;
+/// sync tags and then read those details again when that happens. Items
+/// without a row are not added, and items marked deleted are skipped. Items
+/// whose earlier content was replaced are listed in
+/// [`FavoriteDetailsApplied::replaced`]: refresh the search index for them
+/// with [`apply_favorite_search_reindex`].
 pub fn apply_favorite_details(
     location: &ProfileLocation,
     keys: &KeyFile,
@@ -529,20 +534,25 @@ pub fn apply_favorite_details(
         let from_id = name_id(&tx, &parsed.from_user)?;
         let chat_id = name_id(&tx, &parsed.real_chat_name)?;
         let mut replaced = false;
+        let mut unknown_tags = vec![];
         for (local, server_id) in rows {
-            let earlier: Option<i64> = tx.query_row(
-                "SELECT sync_status FROM fav_db_item WHERE local_id=?1",
+            let earlier: Option<String> = tx.query_row(
+                "SELECT content FROM fav_db_item WHERE local_id=?1",
                 [local],
                 |row| row.get(0),
             )?;
-            replaced |= matches!(
-                earlier.and_then(FavoriteSyncStatus::from_stored),
-                Some(FavoriteSyncStatus::NeedsUpdate | FavoriteSyncStatus::Complete)
-            );
+            replaced |= earlier.is_some_and(|earlier| !earlier.is_empty() && earlier != detail.xml);
+            let unknown = bind_tags(&tx, local, server_id, &parsed.tag_ids)?;
+            let status = if unknown.is_empty() {
+                FavoriteSyncStatus::Complete
+            } else {
+                FavoriteSyncStatus::NeedsUpdate
+            };
+            unknown_tags.extend(unknown);
             tx.execute(
                 "UPDATE fav_db_item SET content=?2,source_id=?3,fromusr=?4,fromusr_id=?5,\
                  realchatname=?6,realchatname_id=?7,flag=?8,update_time=?9,update_seq=?10,\
-                 version=?11,sync_status=3,upload_status=2 WHERE local_id=?1",
+                 version=?11,sync_status=?12,upload_status=2 WHERE local_id=?1",
                 params![
                     local,
                     detail.xml,
@@ -555,17 +565,20 @@ pub fn apply_favorite_details(
                     i64::from(detail.update_time),
                     i64::from(detail.update_seq),
                     i64::from(detail.edit_count),
+                    status.stored(),
                 ],
             )?;
-            let unknown = bind_tags(&tx, local, server_id, &parsed.tag_ids)?;
-            applied
-                .unknown_tags
-                .extend(unknown.into_iter().map(|tag| FavoriteUnknownTag {
-                    item: detail.id,
-                    tag,
-                }));
         }
-        applied.applied.push(detail.id);
+        if unknown_tags.is_empty() {
+            applied.applied.push(detail.id);
+        }
+        let unknown: BTreeSet<u32> = unknown_tags.into_iter().collect();
+        applied
+            .unknown_tags
+            .extend(unknown.into_iter().map(|tag| FavoriteUnknownTag {
+                item: detail.id,
+                tag,
+            }));
         if replaced {
             applied.replaced.push(detail.id);
         }

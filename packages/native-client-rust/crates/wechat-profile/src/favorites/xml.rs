@@ -5,7 +5,6 @@ use quick_xml::{events::Event, Reader};
 
 const MAX_ELEMENTS: usize = 100_000;
 const MAX_DEPTH: usize = 64;
-const MAX_TAGS: usize = 1_000;
 
 /// Fields read from one `<favitem>` document.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -16,7 +15,9 @@ pub(super) struct FavoriteFields {
     pub from_user: String,
     /// `<source><realchatname>`, or empty.
     pub real_chat_name: String,
-    /// `<tagidlist><tagid>` values in document order.
+    /// `<tagidlist><tagid>` values in document order. Values that are not a
+    /// tag ID (empty, not a number, negative or 0) are left out; the element
+    /// bound above caps how many there can be.
     pub tag_ids: Vec<u32>,
 }
 
@@ -73,14 +74,11 @@ pub(super) fn parse(xml: &str) -> Result<FavoriteFields> {
                     "favitem/source/fromusr" => out.from_user = leaf,
                     "favitem/source/realchatname" => out.real_chat_name = leaf,
                     "favitem/tagidlist/tagid" => {
-                        if out.tag_ids.len() >= MAX_TAGS {
-                            return Err(ProfileError::ResourceLimit);
+                        // A tag ID that can't be read is skipped: a side field
+                        // never rejects the item's details.
+                        if let Some(id) = leaf.trim().parse::<u32>().ok().filter(|id| *id != 0) {
+                            out.tag_ids.push(id);
                         }
-                        out.tag_ids.push(
-                            leaf.trim()
-                                .parse()
-                                .map_err(|_| ProfileError::InvalidMetadata)?,
-                        );
                     }
                     _ => {}
                 }
@@ -120,10 +118,18 @@ mod tests {
     }
 
     #[test]
-    fn refuses_other_roots_bad_tag_ids_and_doctypes() {
+    fn skips_tag_ids_that_are_not_tag_ids() {
+        let xml = "<favitem><source><sourceid>s</sourceid></source><tagidlist>\
+                   <tagid>x</tagid><tagid></tagid><tagid/><tagid>-3</tagid><tagid>0</tagid>\
+                   <tagid>4294967296</tagid><tagid>12</tagid></tagidlist></favitem>";
+        let fields = parse(xml).unwrap();
+        assert_eq!((fields.source_id.as_str(), fields.tag_ids), ("s", vec![12]));
+    }
+
+    #[test]
+    fn refuses_other_roots_and_doctypes() {
         assert!(parse("<msg/>").is_err());
         assert!(parse("<favitem/><favitem/>").is_err());
-        assert!(parse("<favitem><tagidlist><tagid>x</tagid></tagidlist></favitem>").is_err());
         assert!(parse("<!DOCTYPE favitem><favitem/>").is_err());
         assert!(parse("<favitem><source>").is_err());
         assert_eq!(parse("<favitem/>").unwrap(), FavoriteFields::default());

@@ -2,7 +2,7 @@
 //! stored favorites. All data is synthetic.
 use super::*;
 use crate::runtime::sync_projection::encrypted_roundtrip::state;
-use std::collections::VecDeque;
+use std::{collections::VecDeque, sync::atomic::AtomicBool};
 use wechat_protocol::{
     favorites::{
         FavoriteBatch, FavoriteItemChange, FavoriteObject, FavoriteSkipReason, FavoriteTagChange,
@@ -19,7 +19,13 @@ struct Server {
     requests: Mutex<Vec<(FavoriteSyncSelector, Vec<u8>, FavoriteSyncScene)>>,
     batches: Mutex<Vec<Vec<u32>>>,
     /// Service code every detail read is refused with.
-    reject_details: Option<i32>,
+    reject_details: Mutex<Option<i32>>,
+    /// Service code the usage read is refused with.
+    reject_usage: Option<i32>,
+    /// Items up to this ID come back with a per-item status, like item 3.
+    fail_up_to: u32,
+    /// Tags each item's details name; tag 7 when not listed.
+    item_tags: BTreeMap<u32, Vec<u32>>,
 }
 
 fn page(next_key: &[u8], more: bool) -> FavoriteSyncPage {
@@ -57,6 +63,9 @@ impl crate::upstream::Upstream for Server {
         crate::upstream::UpstreamKind::Native
     }
     fn favorites_info(&self, _: &mut AccountState) -> Result<FavoritesInfo> {
+        if let Some(code) = self.reject_usage {
+            return Err(ServiceRejected::new(Service::Favorites, code).into());
+        }
         Ok(FavoritesInfo {
             used_bytes: 1024,
             total_bytes: 4096,
@@ -82,20 +91,30 @@ impl crate::upstream::Upstream for Server {
         }
     }
     fn favorites_batch_get(&self, _: &mut AccountState, ids: &[u32]) -> Result<FavoriteBatch> {
-        self.batches.lock().unwrap().push(ids.to_vec());
-        if let Some(code) = self.reject_details {
+        let read = {
+            let mut batches = self.batches.lock().unwrap();
+            batches.push(ids.to_vec());
+            batches.len()
+        };
+        if let Some(code) = *self.reject_details.lock().unwrap() {
             return Err(ServiceRejected::new(Service::Favorites, code).into());
         }
-        // Item 3 comes back with a per-item status and stays pending.
+        // Item 3 comes back with a per-item status and stays pending. Each
+        // read gives different content.
         let objects = ids
             .iter()
-            .map(|id| FavoriteObject {
+            .map(|id| {
+                let fails = *id == 3 || *id <= self.fail_up_to;
+                (id, fails)
+            })
+            .map(|(id, fails)| FavoriteObject {
                 id: *id,
-                status: if *id == 3 { -1 } else { 0 },
-                xml: if *id == 3 {
+                status: if fails { -1 } else { 0 },
+                xml: if fails {
                     String::new()
                 } else {
-                    favitem(*id, &[7])
+                    let tags = self.item_tags.get(id).map_or(&[7][..], Vec::as_slice);
+                    favitem(*id, tags).replace("<favitem", &format!("<favitem read=\"{read}\""))
                 },
                 flag: 0,
                 update_time: 20,
@@ -159,10 +178,7 @@ fn script(server: &Server) {
     pages.push_back((FavoriteSyncSelector::Items, page(b"item-empty", true)));
 }
 
-const LOGIN: FavoritesRun = FavoritesRun {
-    scene: FavoriteSyncScene::Login,
-    tags: true,
-};
+const LOGIN: FavoriteSyncScene = FavoriteSyncScene::Login;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_run_stores_tags_items_and_details_and_keeps_skipped_commands() {
@@ -177,7 +193,9 @@ async fn a_run_stores_tags_items_and_details_and_keeps_skipped_commands() {
     );
     assert_eq!((report.skipped_commands, report.details_applied), (1, 1));
     assert_eq!((report.details_pending, report.details_error), (1, None));
-    assert!(!report.page_limit_reached);
+    assert_eq!((report.pages_stored, report.usage_error), (3, None));
+    assert!(!report.page_limit_reached && !report.detail_limit_reached);
+    assert!(!report.wants_another_run());
     // Tags first, then items from each stored key; every request uses the
     // run's scene.
     let requests = server.requests.lock().unwrap().clone();
@@ -263,8 +281,10 @@ async fn a_run_stores_tags_items_and_details_and_keeps_skipped_commands() {
             }
         )
         .unwrap_err()));
-    // A changed item is read again and replaces its details; this managed
-    // profile has no search index to reset.
+    // A notice runs the tag stream and then the item stream. A changed item
+    // is read again and replaces its details; this managed profile has no
+    // search index to reset.
+    let before = server.requests.lock().unwrap().len();
     server
         .pages
         .lock()
@@ -276,21 +296,21 @@ async fn a_run_stores_tags_items_and_details_and_keeps_skipped_commands() {
         }));
     let fence = core.session_fence("one").unwrap();
     let report = core
-        .sync_favorites(
-            "one",
-            fence,
-            FavoritesRun {
-                scene: FavoriteSyncScene::Notified,
-                tags: false,
-            },
-        )
+        .sync_favorites("one", fence, FavoriteSyncScene::Notified)
         .await
         .unwrap();
     assert_eq!(report.items_updated, 1);
     assert_eq!(report.search_reindex, Some("no_index"));
+    let streams: Vec<_> = server.requests.lock().unwrap()[before..]
+        .iter()
+        .map(|(stream, _, scene)| (*stream, *scene))
+        .collect();
     assert_eq!(
-        server.requests.lock().unwrap().last().unwrap().0,
-        FavoriteSyncSelector::Items
+        streams,
+        [
+            (FavoriteSyncSelector::Tags, FavoriteSyncScene::Notified),
+            (FavoriteSyncSelector::Items, FavoriteSyncScene::Notified),
+        ]
     );
 }
 
@@ -304,7 +324,7 @@ async fn a_failed_detail_read_keeps_pages_and_leaves_items_pending() {
         ),
     ] {
         let server = Server {
-            reject_details: Some(code),
+            reject_details: Mutex::new(Some(code)),
             ..Server::default()
         };
         script(&server);
@@ -341,6 +361,303 @@ async fn a_profile_without_favorites_gets_the_database_and_its_key() {
         .unwrap()
         .items
         .is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_item_naming_an_unknown_tag_is_read_again_after_the_tags() {
+    let server = Server {
+        item_tags: BTreeMap::from([(1, vec![7, 9])]),
+        ..Server::default()
+    };
+    script(&server);
+    // The second tag page only arrives when the tag stream runs again.
+    server
+        .pages
+        .lock()
+        .unwrap()
+        .push_back((FavoriteSyncSelector::Tags, {
+            let mut later = page(b"tag-2", false);
+            later.tags.push(FavoriteTagChange {
+                id: 9,
+                name: "home".into(),
+                deleted: false,
+                seq: 2,
+            });
+            later
+        }));
+    let (_temporary, _store, core, server) = fixture(server);
+    let fence = core.session_fence("one").unwrap();
+    let report = core.sync_favorites("one", fence, LOGIN).await.unwrap();
+    // Item 1 is stored but stays pending until tag 9 is stored, then its
+    // details are read once more in the same run; item 3 is not asked again.
+    assert_eq!(*server.batches.lock().unwrap(), [vec![1, 3], vec![1]]);
+    assert_eq!((report.tags_saved, report.details_applied), (2, 1));
+    assert_eq!(report.details_pending, 1);
+    let one = core.favorite("one", 1).unwrap();
+    assert_eq!(
+        one.summary
+            .tags
+            .iter()
+            .map(|tag| (tag.id, tag.name.clone()))
+            .collect::<Vec<_>>(),
+        [(7, Some("work".into())), (9, Some("home".into()))]
+    );
+    assert_eq!(one.summary.status, FavoriteStatus::Complete);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn every_pending_item_gets_one_read_per_run() {
+    // More pending items than one scan of the profile returns, and the first
+    // 1,000 never complete.
+    let server = Server {
+        fail_up_to: 1_000,
+        ..Server::default()
+    };
+    let mut tags = page(b"tag-1", false);
+    tags.tags.push(FavoriteTagChange {
+        id: 7,
+        name: "work".into(),
+        deleted: false,
+        seq: 1,
+    });
+    let mut items = page(b"item-1", false);
+    items.items = (1..=1_100).map(|id| change(id, 0, 10)).collect();
+    server.pages.lock().unwrap().extend([
+        (FavoriteSyncSelector::Tags, tags),
+        (FavoriteSyncSelector::Items, items),
+    ]);
+    let (_temporary, _store, core, server) = fixture(server);
+    let fence = core.session_fence("one").unwrap();
+    let report = core.sync_favorites("one", fence, LOGIN).await.unwrap();
+    let batches = server.batches.lock().unwrap().clone();
+    assert_eq!(batches.len(), 22);
+    let asked: BTreeSet<u32> = batches.iter().flatten().copied().collect();
+    assert_eq!((asked.len(), asked.last()), (1_100, Some(&1_100)));
+    assert_eq!(report.details_applied, 100);
+}
+
+#[test]
+fn a_detail_pass_asks_for_each_item_once_and_moves_past_every_row() {
+    let row = |local_id, id| wechat_profile::FavoritePending { local_id, id };
+    let mut cursor = DetailCursor::default();
+    let mut ids = vec![];
+    // Item 5 has a sign-extended row and an unsigned row.
+    assert!(!cursor.take(vec![row(1, 5), row(2, 6), row(9, 5)], &mut ids));
+    assert_eq!((ids, cursor.after), (vec![5, 6], 9));
+    let mut ids = vec![];
+    assert!(!cursor.take(vec![row(10, 6), row(11, 7)], &mut ids));
+    assert_eq!(ids, [7]);
+    // A full batch stops at its last row.
+    let rows: Vec<_> = (100..200).map(|id| row(i64::from(id), id)).collect();
+    let mut ids = vec![];
+    assert!(cursor.take(rows, &mut ids));
+    assert_eq!((ids.len(), cursor.after), (BATCH_GET_LIMIT, 149));
+    // A pass limited to some items skips the others.
+    let mut only = DetailCursor {
+        only: Some(BTreeSet::from([6])),
+        ..DetailCursor::default()
+    };
+    let mut ids = vec![];
+    assert!(!only.take(vec![row(1, 5), row(2, 6)], &mut ids));
+    assert_eq!((ids, only.after), (vec![6], 2));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn after_a_security_check_opened_runs_read_no_details_until_another_run_does() {
+    let server = Server {
+        reject_details: Mutex::new(Some(BATCH_GET_SECURITY_CHECK)),
+        ..Server::default()
+    };
+    script(&server);
+    let (_temporary, _store, core, server) = fixture(server);
+    let run = |scene| {
+        let core = core.clone();
+        async move {
+            let fence = core.session_fence("one").unwrap();
+            core.sync_favorites("one", fence, scene).await.unwrap()
+        }
+    };
+    let reads = || server.batches.lock().unwrap().len();
+    let check = Some("favorites_security_check_required");
+    assert_eq!(run(LOGIN).await.details_error, check);
+    assert_eq!(reads(), 1);
+    // An opened run stops before reading, as the official client does.
+    assert_eq!(run(FavoriteSyncScene::Opened).await.details_error, check);
+    assert_eq!(reads(), 1);
+    // A notified run tries again; once a read succeeds, opened runs read too.
+    *server.reject_details.lock().unwrap() = None;
+    let report = run(FavoriteSyncScene::Notified).await;
+    assert_eq!((report.details_error, reads()), (None, 2));
+    run(FavoriteSyncScene::Opened).await;
+    assert_eq!(reads(), 3);
+    // Logging out forgets it.
+    *server.reject_details.lock().unwrap() = Some(BATCH_GET_SECURITY_CHECK);
+    run(LOGIN).await;
+    core.forget_favorites("one");
+    run(FavoriteSyncScene::Opened).await;
+    assert_eq!(reads(), 5);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_usage_read_is_reported_and_the_run_goes_on() {
+    let server = Server {
+        reject_usage: Some(-1),
+        ..Server::default()
+    };
+    script(&server);
+    let (_temporary, _store, core, _server) = fixture(server);
+    let fence = core.session_fence("one").unwrap();
+    let report = core.sync_favorites("one", fence, LOGIN).await.unwrap();
+    assert_eq!(report.usage_error, Some("favorites_usage_failed"));
+    assert_eq!((report.items_added, report.details_applied), (3, 1));
+    let list = core.favorites("one", &FavoriteFilter::default()).unwrap();
+    assert_eq!((list.items.len(), list.usage), (2, None));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_run_stopped_at_the_page_cap_after_progress_asks_for_another() {
+    let server = Server::default();
+    {
+        let mut pages = server.pages.lock().unwrap();
+        for index in 0..=MAX_PAGES as u32 {
+            let mut tags = page(format!("tag-{index}").as_bytes(), true);
+            tags.tags.push(FavoriteTagChange {
+                id: index + 1,
+                name: format!("tag {index}"),
+                deleted: false,
+                seq: index,
+            });
+            pages.push_back((FavoriteSyncSelector::Tags, tags));
+        }
+    }
+    let (_temporary, _store, core, _server) = fixture(server);
+    let fence = core.session_fence("one").unwrap();
+    let report = core.sync_favorites("one", fence, LOGIN).await.unwrap();
+    assert!(report.page_limit_reached);
+    assert_eq!(report.pages_stored, MAX_PAGES);
+    assert!(report.wants_another_run());
+}
+
+#[test]
+fn only_a_capped_run_that_made_progress_asks_for_another() {
+    let report = |pages_limit, details_limit, pages_stored, details_applied| FavoritesReport {
+        page_limit_reached: pages_limit,
+        detail_limit_reached: details_limit,
+        pages_stored,
+        details_applied,
+        ..FavoritesReport::default()
+    };
+    assert!(report(false, true, 0, 1).wants_another_run());
+    assert!(report(true, false, 2, 0).wants_another_run());
+    assert!(!report(false, true, 0, 0).wants_another_run());
+    assert!(!report(false, false, 3, 3).wants_another_run());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn queued_and_continued_runs_merge_into_one() {
+    let (_temporary, _store, core, _server) = fixture(Server::default());
+    let set = |queued| {
+        let mut memory = core.favorite_runs.lock().unwrap();
+        let entry = memory.accounts.entry("one".into()).or_default();
+        entry.running = true;
+        entry.queued = queued;
+    };
+    let running = || core.favorite_runs.lock().unwrap().accounts["one"].running;
+    set(None);
+    let notified = Some(FavoriteSyncScene::Notified);
+    assert_eq!(core.next_favorites_run("one", notified), notified);
+    assert!(running());
+    // An opened request does not demote a continued notified run.
+    set(Some(FavoriteSyncScene::Opened));
+    assert_eq!(core.next_favorites_run("one", notified), notified);
+    set(Some(FavoriteSyncScene::Login));
+    assert_eq!(
+        core.next_favorites_run("one", Some(FavoriteSyncScene::Opened)),
+        Some(FavoriteSyncScene::Login)
+    );
+    set(None);
+    assert_eq!(core.next_favorites_run("one", None), None);
+    assert!(!running());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_run_task_that_panics_or_is_cancelled_frees_the_account() {
+    let (_temporary, _store, core, _server) = fixture(Server::default());
+    let busy = || {
+        let mut memory = core.favorite_runs.lock().unwrap();
+        let entry = memory.accounts.entry("one".into()).or_default();
+        entry.running = true;
+        entry.queued = Some(FavoriteSyncScene::Opened);
+    };
+    let free = || {
+        let memory = core.favorite_runs.lock().unwrap();
+        let entry = &memory.accounts["one"];
+        !entry.running && entry.queued.is_none()
+    };
+    busy();
+    let guard = core.favorites_run_guard("one");
+    let task = tokio::spawn(async move {
+        let _guard = guard;
+        panic!("synthetic failure in a Favorites run");
+    });
+    assert!(task.await.unwrap_err().is_panic());
+    assert!(free());
+    busy();
+    let guard = core.favorites_run_guard("one");
+    let task = tokio::spawn(async move {
+        let _guard = guard;
+        std::future::pending::<()>().await;
+    });
+    task.abort();
+    assert!(task.await.unwrap_err().is_cancelled());
+    assert!(free());
+}
+
+#[tokio::test]
+async fn only_a_valid_first_page_read_starts_a_run() {
+    let server = Server::default();
+    script(&server);
+    let (_temporary, _store, core, _server) = fixture(server);
+    let fence = core.session_fence("one").unwrap();
+    core.sync_favorites("one", fence, LOGIN).await.unwrap();
+    let first = core
+        .stored_favorites(
+            "one",
+            &FavoriteFilter {
+                limit: Some(1),
+                ..FavoriteFilter::default()
+            },
+        )
+        .unwrap();
+    core.push_health
+        .lock()
+        .unwrap()
+        .insert("one".into(), Arc::new(AtomicBool::new(true)));
+    // This runtime has one thread, so a started run waits until the test
+    // yields and its state can be read first.
+    let started = || {
+        core.favorite_runs
+            .lock()
+            .unwrap()
+            .accounts
+            .get("one")
+            .is_some_and(|entry| entry.running)
+    };
+    let refused = FavoriteFilter {
+        favorite_type: Some(FavoriteType::Other),
+        ..FavoriteFilter::default()
+    };
+    assert!(core.favorites("one", &refused).is_err());
+    assert!(!started());
+    let later = FavoriteFilter {
+        limit: Some(1),
+        cursor: first.next_cursor,
+        ..FavoriteFilter::default()
+    };
+    assert_eq!(core.favorites("one", &later).unwrap().items.len(), 1);
+    assert!(!started());
+    core.favorites("one", &FavoriteFilter::default()).unwrap();
+    assert!(started());
 }
 
 fn stored(item_type: i32, content: &str) -> wechat_profile::FavoriteItem {

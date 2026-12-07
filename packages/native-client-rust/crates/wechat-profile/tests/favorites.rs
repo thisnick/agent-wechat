@@ -86,6 +86,15 @@ fn detail(id: u32, update_time: u32, xml: String) -> FavoriteDetail {
     }
 }
 
+/// Server IDs of every item waiting for details, in row order.
+fn pending(r: &ProfileReader) -> Vec<u32> {
+    r.favorite_pending_ids(0, 50)
+        .unwrap()
+        .into_iter()
+        .map(|item| item.id)
+        .collect()
+}
+
 fn int(db: &Connection, sql: &str) -> i64 {
     db.query_row(sql, [], |r| r.get(0)).unwrap()
 }
@@ -175,7 +184,7 @@ fn pages_and_details_are_stored_as_the_official_client_stores_them() {
         2
     );
     let r = reader(&location, &keys);
-    assert_eq!(r.favorite_pending_ids(50).unwrap(), vec![100, BIG_ID]);
+    assert_eq!(pending(&r), vec![100, BIG_ID]);
     assert_eq!(
         r.favorite_sync_key(FavoriteSyncKey::Items)
             .unwrap()
@@ -211,7 +220,8 @@ fn pages_and_details_are_stored_as_the_official_client_stores_them() {
         &o,
     )
     .unwrap();
-    assert_eq!(applied.applied, vec![100, BIG_ID]);
+    // Item 100 names tag 8, which isn't stored, so it stays pending.
+    assert_eq!(applied.applied, vec![BIG_ID]);
     assert_eq!(applied.missing, vec![555]);
     assert_eq!(
         applied.unknown_tags,
@@ -241,7 +251,7 @@ fn pages_and_details_are_stored_as_the_official_client_stores_them() {
     assert_eq!(
         int(
             &db,
-            "SELECT count(*) FROM fav_db_item WHERE sync_status=3 AND upload_status=2 AND version=1 \
+            "SELECT count(*) FROM fav_db_item WHERE upload_status=2 AND version=1 \
              AND ext_buf='' AND trans_res_status=0 AND upload_error_code=0"
         ),
         2
@@ -267,7 +277,7 @@ fn pages_and_details_are_stored_as_the_official_client_stores_them() {
         ("text".into(), ITEM_KEY.to_vec(), 0, "blob".into())
     );
     let r = reader(&location, &keys);
-    assert!(r.favorite_pending_ids(50).unwrap().is_empty());
+    assert_eq!(pending(&r), vec![100]);
     let big = r.favorite_item(BIG_ID).unwrap().unwrap();
     assert_eq!(big.tag_ids, vec![9]);
     assert_eq!(big.real_chat_name, "room@chatroom");
@@ -430,10 +440,7 @@ fn updates_tombstones_and_deleted_tags_follow_the_official_rules() {
         .unwrap()
         .content
         .starts_with("<favitem"));
-    assert_eq!(
-        reader(&location, &keys).favorite_pending_ids(50).unwrap(),
-        vec![1, 3]
-    );
+    assert_eq!(pending(&reader(&location, &keys)), vec![1, 3]);
     // Renaming keeps the row; deleting removes it and its links.
     let tags = apply_favorite_tag_page(
         &location,
@@ -485,10 +492,7 @@ fn unreadable_details_stay_pending_and_bad_input_is_refused() {
     )
     .unwrap();
     assert_eq!(applied.rejected, vec![1, 2]);
-    assert_eq!(
-        reader(&location, &keys).favorite_pending_ids(50).unwrap(),
-        vec![1, 2]
-    );
+    assert_eq!(pending(&reader(&location, &keys)), vec![1, 2]);
     assert!(matches!(
         apply_favorite_item_page(&location, &keys, &[], b"", &o),
         Err(ProfileError::InvalidMetadata)
@@ -565,7 +569,7 @@ fn a_profile_without_favorites_gets_an_empty_official_database() {
         },
     )
     .unwrap();
-    assert_eq!(r.favorite_pending_ids(50).unwrap(), vec![1]);
+    assert_eq!(pending(&r), vec![1]);
     assert_eq!(
         r.favorite_sync_key(FavoriteSyncKey::Items)
             .unwrap()

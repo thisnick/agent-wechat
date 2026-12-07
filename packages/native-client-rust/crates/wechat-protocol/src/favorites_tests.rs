@@ -95,7 +95,6 @@ fn item_page_applies_known_commands_and_skips_the_rest() {
             update_seq: 7,
         }]
     );
-    assert!(!page.items[0].deleted());
     assert!(page.tags.is_empty());
     assert_eq!(
         page.skipped,
@@ -124,7 +123,7 @@ fn item_id_above_i32_max_reads_the_same_from_both_int32_forms() {
         let payload = p::message(&[field, p::uint(2, 5), p::uint(3, 1)]).unwrap();
         let change = item_change(&payload).unwrap();
         assert_eq!(change.id, id);
-        assert!(change.deleted());
+        assert_eq!(change.flag, 1);
     }
     // Neither a 32-bit value nor a sign-extended one.
     assert!(item_change(&p::uint(1, 1 << 32)).is_err());

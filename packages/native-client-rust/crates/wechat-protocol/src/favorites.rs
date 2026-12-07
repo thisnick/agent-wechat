@@ -122,19 +122,12 @@ pub struct FavoriteItemChange {
     pub id: u32,
     /// Item type.
     pub kind: i32,
-    /// Item flags; see [`Self::deleted`].
+    /// Item flags; bit 1 marks a change that removes the item.
     pub flag: u32,
     /// Last update, Unix seconds.
     pub update_time: u32,
     /// The item's update sequence number.
     pub update_seq: u32,
-}
-
-impl FavoriteItemChange {
-    /// True when the change removes the item.
-    pub fn deleted(&self) -> bool {
-        self.flag & 1 != 0
-    }
 }
 
 /// One tag change from the tag stream.

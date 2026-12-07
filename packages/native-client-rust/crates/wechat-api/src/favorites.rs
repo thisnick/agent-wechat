@@ -1,6 +1,7 @@
 //! Favorites, read-only: the list, one favorite and the tags, read from the
-//! account's official profile. Reading the list also starts reading changes
-//! from WeChat in the background, as opening the Favorites view does.
+//! account's official profile. Reading the list's first page also starts
+//! reading changes from WeChat in the background, as opening the Favorites
+//! view does.
 use super::*;
 use wechat_core::{FavoriteFilter, FavoriteList, FavoriteTags, FavoriteType};
 use wechat_error::codes;
@@ -34,8 +35,6 @@ async fn list(
     Query(query): Query<FavoriteQuery>,
 ) -> ApiResult<Json<FavoriteList>> {
     c.require(Some(&a), "read")?;
-    app.core.store.account(&a)?;
-    app.core.refresh_favorites(&a);
     let filter = FavoriteFilter {
         favorite_type: query.favorite_type,
         tag: query.tag,
@@ -43,7 +42,13 @@ async fn list(
         cursor: query.cursor,
     };
     let core = app.core.clone();
-    Ok(Json(work(move || core.favorites(&a, &filter)).await?))
+    Ok(Json(
+        work(move || {
+            core.store.account(&a)?;
+            core.favorites(&a, &filter)
+        })
+        .await?,
+    ))
 }
 
 async fn item(

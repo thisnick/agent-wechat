@@ -83,6 +83,7 @@ codes! {
     FAVORITE_NOT_FOUND = "favorite_not_found",
     FAVORITES_SECURITY_CHECK_REQUIRED = "favorites_security_check_required",
     FAVORITES_SYNC_CURSOR_DID_NOT_PROGRESS = "favorites_sync_cursor_did_not_progress",
+    FAVORITES_USAGE_FAILED = "favorites_usage_failed",
     FILE_RESERVATION_NEEDS_REVIEW = "file_reservation_needs_review",
     FILE_UPLOAD_PENDING = "file_upload_pending",
     FORBIDDEN = "forbidden",

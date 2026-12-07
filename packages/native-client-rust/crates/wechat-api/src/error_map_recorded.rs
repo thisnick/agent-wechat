@@ -228,6 +228,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         500,
         "operation_failed",
     ),
+    (codes::FAVORITES_USAGE_FAILED, 500, "operation_failed"),
     (
         codes::FILE_RESERVATION_NEEDS_REVIEW,
         500,

@@ -12,6 +12,16 @@ const MAX_CURSOR: usize = 1024;
 const MAX_PENDING: usize = 1_000;
 const MAX_TAGS: usize = 10_000;
 
+/// An item whose details need fetching, from
+/// [`ProfileReader::favorite_pending_ids`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FavoritePending {
+    /// Row ID in `fav_db_item`; the paging position of the next read.
+    pub local_id: i64,
+    /// Server ID of the item.
+    pub id: u32,
+}
+
 /// One stored favorite. Its XML is returned as stored; reading fields out of
 /// it is left to the caller.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -323,25 +333,41 @@ impl ProfileReader {
         Ok(tags)
     }
 
-    /// Server IDs of up to `limit` items whose details need fetching (sync
-    /// status 1 or 2), oldest row first. Fetch them in batches of the size the
-    /// server accepts and store the results with [`apply_favorite_details`].
+    /// Up to `limit` items whose details need fetching (sync status 1 or 2)
+    /// with a row ID above `after_local_id`, oldest row first, one entry per
+    /// server ID. Page through them by passing the last returned
+    /// [`FavoritePending::local_id`] back as `after_local_id` (0 to start).
+    /// An item with two rows on either side of `after_local_id` appears on
+    /// both pages, so skip IDs already handled while paging.
+    /// Fetch them in batches of the size the server accepts and store the
+    /// results with [`apply_favorite_details`].
     ///
     /// [`apply_favorite_details`]: crate::apply_favorite_details
-    pub fn favorite_pending_ids(&self, limit: usize) -> Result<Vec<u32>> {
+    pub fn favorite_pending_ids(
+        &self,
+        after_local_id: i64,
+        limit: usize,
+    ) -> Result<Vec<FavoritePending>> {
         if !(1..=MAX_PENDING).contains(&limit) {
             return Err(ProfileError::InvalidQuery);
         }
         let Some(db) = self.favorite_database()? else {
             return Ok(Vec::new());
         };
+        // One item can have a sign-extended row and an unsigned row (see
+        // `item_rows`); both name the same low 32 bits.
         let mut statement = db.prepare(
-            "SELECT server_id FROM fav_db_item WHERE sync_status IN (1,2) \
-             AND COALESCE(server_id,0)!=0 ORDER BY local_id LIMIT ?1",
+            "SELECT MIN(local_id),server_id & 4294967295 FROM fav_db_item \
+             WHERE sync_status IN (1,2) AND (server_id & 4294967295)!=0 AND local_id>?1 \
+             GROUP BY server_id & 4294967295 ORDER BY 1 LIMIT ?2",
         )?;
         let ids = statement
-            .query_map([limit as i64], |row| row.get::<_, i64>(0))?
-            .map(|id| id.map(|id| id as u32))
+            .query_map(params![after_local_id, limit as i64], |row| {
+                Ok(FavoritePending {
+                    local_id: row.get(0)?,
+                    id: row.get::<_, i64>(1)? as u32,
+                })
+            })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(ids)
     }

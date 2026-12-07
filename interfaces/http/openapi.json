@@ -10949,7 +10949,7 @@
             ]
           }
         ],
-        "summary": "List saved favorites, newest change first, and start reading changes from WeChat in the background.",
+        "summary": "List saved favorites, newest change first. Reading the first page also starts reading changes from WeChat in the background.",
         "tags": [
           "favorites"
         ],

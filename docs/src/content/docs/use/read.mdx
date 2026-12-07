@@ -212,4 +212,4 @@ curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorite-tags"
 </TabItem>
 </Tabs>
 
-Favorites are read from WeChat after the account connects, whenever WeChat reports a change, and in the background each time you list them, so a list can be a moment behind your phone. A favorite shows `status: "pending"` until its details arrive. Attachments are described (name, format, size) but can't be downloaded yet, and Favorites can't be changed from here.
+Favorites are read from WeChat after the account connects, whenever WeChat reports a change, and in the background each time you list the first page, so a list can be a moment behind your phone. A favorite shows `status: "pending"` until its details arrive. Attachments are described (name, format, size) but can't be downloaded yet, and Favorites can't be changed from here.

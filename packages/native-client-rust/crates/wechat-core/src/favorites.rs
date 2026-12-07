@@ -6,13 +6,17 @@
 //! usage (CGI 438), page the tag stream and then the item stream (CGI 400),
 //! storing each page with its cursor, then read the details of every item that
 //! needs them in batches of 50 (CGI 402). It starts after the push connection
-//! has caught up (scene `login`), when WeChat announces a Favorites change with
-//! push command 192 (scene `notified`, tag stream only when the push names it),
-//! and when the Favorites list is read (scene `opened`, in the background). One
-//! run per account at a time; a request made during a run starts one more run
-//! after it. Commands this build skips keep their raw bytes, sealed in the
-//! sidecar. A failed detail read leaves its items pending and is reported with
-//! its own code; it is not retried within the run.
+//! has caught up (scene `login`), after every Favorites notice (push command
+//! 192, scene `notified`, whatever stream it names), and when the first page
+//! of the Favorites list is read (scene `opened`, in the background). One run
+//! per account at a time; a request made during a run starts one more run
+//! after it, and so does a run that stopped at a page or batch cap after
+//! making progress. Commands this build skips keep their raw bytes, sealed in
+//! the sidecar. A failed usage read is reported and the run goes on. A failed
+//! detail read leaves its items pending and is reported with its own code; it
+//! is not retried within the run. After the server asks for a security check
+//! on the phone, `opened` runs read no details until a `login` or `notified`
+//! run reads them again, as the official client stops reading after it.
 use super::*;
 use anyhow::ensure;
 use std::collections::BTreeSet;
@@ -21,51 +25,24 @@ use wechat_protocol::favorites::{
     BATCH_GET_LIMIT, BATCH_GET_SECURITY_CHECK,
 };
 
+#[path = "favorites_runs.rs"]
+mod runs;
+pub(crate) use runs::FavoritesMemory;
 #[path = "favorites_view.rs"]
 mod view;
 pub use view::*;
 
 /// Most pages read from one stream in one run.
 const MAX_PAGES: usize = 64;
-/// Most detail reads in one run.
+/// Most detail reads in one pass over the pending items.
 const MAX_DETAIL_BATCHES: usize = 40;
-/// Most pending items looked at when choosing the next detail read.
+/// Most pending items read from the profile at once when choosing the next
+/// detail read.
 const MAX_PENDING_SCAN: usize = 1_000;
 /// Durable intent of every profile write a run makes.
 const INTENT: &str = "favorites-sync";
 /// Runtime key prefix of a skipped command's sealed raw bytes.
 const SKIPPED_PREFIX: &str = "favorite-skipped:";
-
-/// What Favorites sync keeps in memory per account: whether a run is going,
-/// the run asked for meanwhile, and the latest usage (not persisted).
-#[derive(Default)]
-pub(crate) struct FavoritesMemory {
-    accounts: BTreeMap<String, AccountFavorites>,
-}
-
-#[derive(Default)]
-struct AccountFavorites {
-    running: bool,
-    queued: Option<FavoritesRun>,
-    usage: Option<FavoriteUsage>,
-}
-
-/// One requested run: why it runs, and whether it reads the tag stream before
-/// the item stream.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct FavoritesRun {
-    pub(crate) scene: FavoriteSyncScene,
-    pub(crate) tags: bool,
-}
-
-impl FavoritesRun {
-    fn merge(self, later: Self) -> Self {
-        Self {
-            scene: later.scene,
-            tags: self.tags || later.tags,
-        }
-    }
-}
 
 /// What one run did, reported in its `favorites.sync` event.
 #[derive(Default, Serialize)]
@@ -77,11 +54,23 @@ pub(crate) struct FavoritesReport {
     items_updated: usize,
     items_deleted: usize,
     skipped_commands: usize,
+    pages_stored: usize,
     details_applied: usize,
     details_pending: usize,
     page_limit_reached: bool,
+    detail_limit_reached: bool,
     search_reindex: Option<&'static str>,
+    usage_error: Option<&'static str>,
     details_error: Option<&'static str>,
+}
+
+impl FavoritesReport {
+    /// True when the run stopped at a cap after making progress, so one more
+    /// run should continue where it stopped.
+    fn wants_another_run(&self) -> bool {
+        (self.page_limit_reached || self.detail_limit_reached)
+            && (self.pages_stored > 0 || self.details_applied > 0)
+    }
 }
 
 /// One page's changes, counted.
@@ -95,14 +84,53 @@ struct PageCounts {
     skipped: usize,
 }
 
+/// Where one pass of detail reads is: the items already asked for, the row
+/// the pending scan continues after, and the only items to read, if limited.
+#[derive(Default)]
+struct DetailCursor {
+    tried: BTreeSet<u32>,
+    after: i64,
+    only: Option<BTreeSet<u32>>,
+}
+
+impl DetailCursor {
+    /// Add the items of `rows` not asked for yet to `ids`, up to one batch,
+    /// moving past each row looked at. One item can have two rows; it is
+    /// asked for once. Returns true when the batch is full.
+    fn take(&mut self, rows: Vec<wechat_profile::FavoritePending>, ids: &mut Vec<u32>) -> bool {
+        for row in rows {
+            self.after = row.local_id;
+            let wanted = self.only.as_ref().is_none_or(|only| only.contains(&row.id));
+            if wanted && self.tried.insert(row.id) {
+                ids.push(row.id);
+                if ids.len() == BATCH_GET_LIMIT {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+}
+
+/// What one pass of detail reads did.
+#[derive(Default)]
+struct DetailPass {
+    /// Stored content was replaced with different content.
+    replaced: bool,
+    /// Items stored with a tag that is not stored yet; they stay pending.
+    unknown_tags: BTreeSet<u32>,
+    /// A read failed and the pass stopped.
+    failed: bool,
+}
+
 enum DetailStep {
-    /// Nothing is left to read in this run.
+    /// Nothing is left to read in this pass.
     Done,
     /// One batch was read and stored.
     Batch {
         applied: usize,
         replaced: bool,
-        unknown_tags: bool,
+        unknown_tags: Vec<u32>,
     },
     /// The read failed; its items stay pending.
     Failed(anyhow::Error),
@@ -129,96 +157,14 @@ fn profile_key(selector: FavoriteSyncSelector) -> Result<wechat_profile::Favorit
     })
 }
 
+/// The code an upstream failure is reported with: its own, or `fallback`.
+fn failure_code(error: &anyhow::Error, fallback: wechat_error::ErrorCode) -> &'static str {
+    wechat_error::ErrorCode::of(error)
+        .unwrap_or(fallback)
+        .as_str()
+}
+
 impl Core {
-    /// Start a Favorites sync of `account` in the background, unless the
-    /// account is not connected or the upstream is the simulator. A request
-    /// made while a run is going is merged into one more run after it.
-    pub(crate) fn start_favorites_sync(self: &Arc<Self>, account: &str, run: FavoritesRun) {
-        if self.upstream.kind() == crate::upstream::UpstreamKind::Simulator
-            || !self.push_connected(account)
-        {
-            return;
-        }
-        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
-            return;
-        };
-        {
-            let Ok(mut memory) = self.favorite_runs.lock() else {
-                return;
-            };
-            let entry = memory.accounts.entry(account.to_owned()).or_default();
-            if entry.running {
-                entry.queued = Some(entry.queued.map_or(run, |queued| queued.merge(run)));
-                return;
-            }
-            entry.running = true;
-        }
-        let core = self.clone();
-        let account = account.to_owned();
-        runtime.spawn(async move {
-            let mut next = Some(run);
-            while let Some(run) = next {
-                let result = core
-                    .session_request(&account, "favorites", |fence| {
-                        core.sync_favorites(&account, fence, run)
-                    })
-                    .await;
-                core.report_favorites(&account, run, result);
-                next = core.next_favorites_run(&account);
-            }
-        });
-    }
-
-    /// Read the Favorites list again from WeChat in the background, as opening
-    /// the Favorites view does.
-    pub fn refresh_favorites(self: &Arc<Self>, account: &str) {
-        self.start_favorites_sync(
-            account,
-            FavoritesRun {
-                scene: FavoriteSyncScene::Opened,
-                tags: true,
-            },
-        );
-    }
-
-    fn next_favorites_run(&self, account: &str) -> Option<FavoritesRun> {
-        let mut memory = self.favorite_runs.lock().ok()?;
-        let entry = memory.accounts.get_mut(account)?;
-        let next = entry.queued.take();
-        entry.running = next.is_some();
-        next
-    }
-
-    /// Forget the usage remembered for `account`.
-    pub(crate) fn forget_favorites(&self, account: &str) {
-        if let Ok(mut memory) = self.favorite_runs.lock() {
-            if let Some(entry) = memory.accounts.get_mut(account) {
-                entry.usage = None;
-            }
-        }
-    }
-
-    fn favorites_usage(&self, account: &str) -> Option<FavoriteUsage> {
-        self.favorite_runs
-            .lock()
-            .ok()?
-            .accounts
-            .get(account)
-            .and_then(|entry| entry.usage)
-    }
-
-    fn report_favorites(&self, account: &str, run: FavoritesRun, result: Result<FavoritesReport>) {
-        let data = match result {
-            Ok(report) => json!({"state":"complete","scene":run.scene,"report":report}),
-            Err(error) => json!({
-                "state": "failed",
-                "scene": run.scene,
-                "errorCode": wechat_error::ErrorCode::of(&error).map(wechat_error::ErrorCode::as_str),
-            }),
-        };
-        let _ = self.store.append_event(account, "favorites.sync", &data);
-    }
-
     /// Run one blocking step with the account lock and the push session's
     /// credentials; `action` releases the lock around network work through
     /// its permit.
@@ -260,60 +206,46 @@ impl Core {
         self: &Arc<Self>,
         account: &str,
         fence: SessionFence,
-        run: FavoritesRun,
+        scene: FavoriteSyncScene,
     ) -> Result<FavoritesReport> {
         let mut report = FavoritesReport::default();
-        let info = self
-            .favorites_step(account, &fence, |core, account, permit, state| {
-                core.ensure_profile_database(
+        self.read_favorites_usage(account, &fence, &mut report)
+            .await?;
+        // The official client syncs tags, then items, after every trigger.
+        for selector in [FavoriteSyncSelector::Tags, FavoriteSyncSelector::Items] {
+            self.sync_favorite_stream(account, &fence, selector, scene, &mut report)
+                .await?;
+        }
+        let mut replaced = false;
+        if scene == FavoriteSyncScene::Opened && self.favorites_security_check(account) {
+            report.details_error = Some(codes::FAVORITES_SECURITY_CHECK_REQUIRED.as_str());
+        } else {
+            let first = self
+                .read_favorite_details(account, &fence, DetailCursor::default(), &mut report)
+                .await?;
+            replaced = first.replaced;
+            if !first.unknown_tags.is_empty() {
+                // The official client syncs tags again when an item names a
+                // tag it does not have; those items are then read once more.
+                self.sync_favorite_stream(
                     account,
-                    INTENT,
-                    wechat_profile::FAVORITE_DATABASE,
-                    wechat_profile::apply_initialize_favorites,
-                )?;
-                permit.transfer(core, account, || {
-                    core.account_upstream(account)?.favorites_info(state)
-                })
-            })
-            .await?;
-        if let Ok(mut memory) = self.favorite_runs.lock() {
-            memory.accounts.entry(account.to_owned()).or_default().usage = Some(FavoriteUsage {
-                used_bytes: info.used_bytes,
-                total_bytes: info.total_bytes,
-            });
-        }
-        if run.tags {
-            self.sync_favorite_stream(
-                account,
-                &fence,
-                FavoriteSyncSelector::Tags,
-                run.scene,
-                &mut report,
-            )
-            .await?;
-        }
-        self.sync_favorite_stream(
-            account,
-            &fence,
-            FavoriteSyncSelector::Items,
-            run.scene,
-            &mut report,
-        )
-        .await?;
-        let (replaced, unknown_tags) = self
-            .read_favorite_details(account, &fence, &mut report)
-            .await?;
-        if unknown_tags {
-            // The official client syncs tags again when an item names a tag it
-            // does not have.
-            self.sync_favorite_stream(
-                account,
-                &fence,
-                FavoriteSyncSelector::Tags,
-                run.scene,
-                &mut report,
-            )
-            .await?;
+                    &fence,
+                    FavoriteSyncSelector::Tags,
+                    scene,
+                    &mut report,
+                )
+                .await?;
+                if !first.failed {
+                    let only = DetailCursor {
+                        only: Some(first.unknown_tags),
+                        ..DetailCursor::default()
+                    };
+                    replaced |= self
+                        .read_favorite_details(account, &fence, only, &mut report)
+                        .await?
+                        .replaced;
+                }
+            }
         }
         let (reindex, pending) = self
             .favorites_step(account, &fence, move |core, account, _, _| {
@@ -324,7 +256,7 @@ impl Core {
                 };
                 let pending = core
                     .profile_reader(account)?
-                    .favorite_pending_ids(MAX_PENDING_SCAN)?
+                    .favorite_pending_ids(0, MAX_PENDING_SCAN)?
                     .len();
                 Ok((reindex, pending))
             })
@@ -332,6 +264,45 @@ impl Core {
         report.search_reindex = reindex;
         report.details_pending = pending;
         Ok(report)
+    }
+
+    /// Make sure `favorite.db` exists and read the storage usage. A failed
+    /// usage read is reported and does not stop the run.
+    async fn read_favorites_usage(
+        self: &Arc<Self>,
+        account: &str,
+        fence: &SessionFence,
+        report: &mut FavoritesReport,
+    ) -> Result<()> {
+        let info = self
+            .favorites_step(account, fence, |core, account, permit, state| {
+                core.ensure_profile_database(
+                    account,
+                    INTENT,
+                    wechat_profile::FAVORITE_DATABASE,
+                    wechat_profile::apply_initialize_favorites,
+                )?;
+                match permit.transfer(core, account, || {
+                    core.account_upstream(account)?.favorites_info(state)
+                }) {
+                    Ok(info) => Ok(Ok(info)),
+                    Err(error) if authentication_required(&error) => Err(error),
+                    Err(error) => Ok(Err(error)),
+                }
+            })
+            .await?;
+        match info {
+            Ok(info) => self.update_favorites_memory(account, |entry| {
+                entry.usage = Some(FavoriteUsage {
+                    used_bytes: info.used_bytes,
+                    total_bytes: info.total_bytes,
+                });
+            }),
+            Err(error) => {
+                report.usage_error = Some(failure_code(&error, codes::FAVORITES_USAGE_FAILED));
+            }
+        }
+        Ok(())
     }
 
     /// Page one stream until it ends or [`MAX_PAGES`] is reached.
@@ -356,9 +327,9 @@ impl Core {
                     })?;
                     core.retain_favorite_skips(account, selector, &page.skipped)?;
                     let counts = if page.stores_key() {
-                        core.apply_favorite_page(account, selector, &page)?
+                        Some(core.apply_favorite_page(account, selector, &page)?)
                     } else {
-                        PageCounts::default()
+                        None
                     };
                     ensure!(
                         !page.continues() || page.next_key != key,
@@ -367,12 +338,15 @@ impl Core {
                     Ok((page.continues(), counts))
                 })
                 .await?;
-            report.tags_saved += counts.tags_saved;
-            report.tags_deleted += counts.tags_deleted;
-            report.items_added += counts.items_added;
-            report.items_updated += counts.items_updated;
-            report.items_deleted += counts.items_deleted;
-            report.skipped_commands += counts.skipped;
+            if let Some(counts) = counts {
+                report.pages_stored += 1;
+                report.tags_saved += counts.tags_saved;
+                report.tags_deleted += counts.tags_deleted;
+                report.items_added += counts.items_added;
+                report.items_updated += counts.items_updated;
+                report.items_deleted += counts.items_deleted;
+                report.skipped_commands += counts.skipped;
+            }
             if !more {
                 return Ok(());
             }
@@ -461,46 +435,63 @@ impl Core {
         Ok(())
     }
 
-    /// Read details for pending items, 50 at a time, each item at most once
-    /// per run. Returns whether stored details were replaced and whether an
-    /// item named a tag that is not stored.
+    /// One pass of detail reads over the pending items from `cursor`, 50 at a
+    /// time, each item at most once, stopping at the first failed read or
+    /// after [`MAX_DETAIL_BATCHES`].
     async fn read_favorite_details(
         self: &Arc<Self>,
         account: &str,
         fence: &SessionFence,
+        mut cursor: DetailCursor,
         report: &mut FavoritesReport,
-    ) -> Result<(bool, bool)> {
-        let (mut replaced, mut unknown_tags) = (false, false);
-        let attempted = Arc::new(Mutex::new(BTreeSet::new()));
+    ) -> Result<DetailPass> {
+        let mut pass = DetailPass::default();
         for _ in 0..MAX_DETAIL_BATCHES {
-            let tried = attempted.clone();
-            let step = self
+            let (returned, step) = self
                 .favorites_step(account, fence, move |core, account, permit, state| {
-                    core.read_favorite_batch(account, permit, state, &tried)
+                    let step = core.read_favorite_batch(account, permit, state, &mut cursor)?;
+                    Ok((cursor, step))
                 })
                 .await?;
+            cursor = returned;
             match step {
-                DetailStep::Done => break,
+                DetailStep::Done => return Ok(pass),
                 DetailStep::Batch {
                     applied,
-                    replaced: changed,
-                    unknown_tags: unknown,
+                    replaced,
+                    unknown_tags,
                 } => {
+                    self.update_favorites_memory(account, |entry| entry.security_check = false);
                     report.details_applied += applied;
-                    replaced |= changed;
-                    unknown_tags |= unknown;
+                    pass.replaced |= replaced;
+                    pass.unknown_tags.extend(unknown_tags);
                 }
                 DetailStep::Failed(error) => {
-                    report.details_error = Some(
-                        wechat_error::ErrorCode::of(&error)
-                            .unwrap_or(codes::FAVORITE_DETAILS_FAILED)
-                            .as_str(),
-                    );
-                    break;
+                    let code = failure_code(&error, codes::FAVORITE_DETAILS_FAILED);
+                    if codes::FAVORITES_SECURITY_CHECK_REQUIRED.is_in(&error) {
+                        self.update_favorites_memory(account, |entry| entry.security_check = true);
+                    }
+                    report.details_error = Some(code);
+                    pass.failed = true;
+                    return Ok(pass);
                 }
             }
         }
-        Ok((replaced, unknown_tags))
+        report.detail_limit_reached = true;
+        Ok(pass)
+    }
+
+    /// Up to one batch of pending item IDs not yet asked for in this pass,
+    /// moving `cursor` past every row looked at.
+    fn next_favorite_ids(&self, account: &str, cursor: &mut DetailCursor) -> Result<Vec<u32>> {
+        let reader = self.profile_reader(account)?;
+        let mut ids = Vec::new();
+        loop {
+            let rows = reader.favorite_pending_ids(cursor.after, MAX_PENDING_SCAN)?;
+            if rows.is_empty() || cursor.take(rows, &mut ids) {
+                return Ok(ids);
+            }
+        }
     }
 
     fn read_favorite_batch(
@@ -508,23 +499,12 @@ impl Core {
         account: &str,
         permit: &mut crate::account_network::AccountNetworkPermit,
         state: &mut AccountState,
-        attempted: &Mutex<BTreeSet<u32>>,
+        cursor: &mut DetailCursor,
     ) -> Result<DetailStep> {
-        let mut tried = attempted
-            .lock()
-            .map_err(|_| anyhow::anyhow!("Favorites detail state unavailable"))?;
-        let ids: Vec<u32> = self
-            .profile_reader(account)?
-            .favorite_pending_ids(MAX_PENDING_SCAN)?
-            .into_iter()
-            .filter(|id| !tried.contains(id))
-            .take(BATCH_GET_LIMIT)
-            .collect();
+        let ids = self.next_favorite_ids(account, cursor)?;
         if ids.is_empty() {
             return Ok(DetailStep::Done);
         }
-        tried.extend(ids.iter().copied());
-        drop(tried);
         let batch = match permit.transfer(self, account, || {
             self.account_upstream(account)?
                 .favorites_batch_get(state, &ids)
@@ -547,10 +527,11 @@ impl Core {
                 return Ok(DetailStep::Failed(error.context(code)));
             }
         };
+        // A deleted item is left for the item stream to remove.
         let details: Vec<_> = batch
             .objects
             .iter()
-            .filter(|object| object.status == 0 && !object.xml.is_empty())
+            .filter(|object| object.status == 0 && !object.xml.is_empty() && !object.deleted())
             .map(|object| wechat_profile::FavoriteDetail {
                 id: object.id,
                 flag: object.flag,
@@ -564,7 +545,7 @@ impl Core {
             return Ok(DetailStep::Batch {
                 applied: 0,
                 replaced: false,
-                unknown_tags: false,
+                unknown_tags: vec![],
             });
         }
         let (location, keys) = self.profile_location_keys(account)?;
@@ -577,7 +558,7 @@ impl Core {
         Ok(DetailStep::Batch {
             applied: applied.applied.len(),
             replaced: !applied.replaced.is_empty(),
-            unknown_tags: !applied.unknown_tags.is_empty(),
+            unknown_tags: applied.unknown_tags.iter().map(|tag| tag.item).collect(),
         })
     }
 
@@ -596,8 +577,22 @@ impl Core {
     }
 
     /// One page of stored favorites, newest change first, including items
-    /// whose details are still pending.
-    pub fn favorites(&self, account: &str, filter: &FavoriteFilter) -> Result<FavoriteList> {
+    /// whose details are still pending. Reading the first page (no cursor)
+    /// also starts reading changes from WeChat in the background, as opening
+    /// the Favorites view does; a refused query starts nothing.
+    pub fn favorites(
+        self: &Arc<Self>,
+        account: &str,
+        filter: &FavoriteFilter,
+    ) -> Result<FavoriteList> {
+        let list = self.stored_favorites(account, filter)?;
+        if filter.cursor.is_none() {
+            self.start_favorites_sync(account, FavoriteSyncScene::Opened);
+        }
+        Ok(list)
+    }
+
+    fn stored_favorites(&self, account: &str, filter: &FavoriteFilter) -> Result<FavoriteList> {
         let item_type = match filter.favorite_type {
             Some(kind) => Some(kind.code().context(codes::INVALID_FAVORITE_TYPE)?),
             None => None,

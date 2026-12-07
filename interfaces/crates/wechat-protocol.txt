@@ -41,7 +41,7 @@ const wechat_protocol::media::STICKER_HOSTS | &[&str] | Known Tencent sticker CD
 const wechat_protocol::media::TP_MEDIA_HOSTS | &[&str] | Approved Enterprise WeChat (WeCom) media download hosts.
 const wechat_protocol::media_send::VOICE_UPLOAD_CHUNK_BYTES | usize | Encoded SILK bytes carried by one `uploadvoice` request. A short-link request travels in one MMTLS record of at most 65,519 plaintext bytes, including the route, packet header and envelope, so a 60-second note (about 126-131 KB from the bundled 16 kbit/s profile) cannot use one request. 32 KiB matches the `downloadvoice` range size and leaves room for that overhead.
 const wechat_protocol::mmtls::VERSION | u16 | MISSING DOC
-const wechat_protocol::push::FAVORITES_NOTIFY_COMMAND | u32 | Push command announcing a Favorites change. Its payload is the favsync selector of the changed stream, four bytes big-endian.
+const wechat_protocol::push::FAVORITES_NOTIFY_COMMAND | u32 | Push command announcing a Favorites change. Its payload is the favsync selector of the changed stream, four bytes big-endian. The official client syncs tags, then items, then details after every one, whatever the selector names.
 const wechat_protocol::quote_send::MAX_QUOTE_CONTENT_BYTES | usize | MISSING DOC
 const wechat_protocol::quote_send::MAX_QUOTE_XML_BYTES | usize | MISSING DOC
 const wechat_protocol::silk::BIT_RATE | u32 | Target bit rate of the single bundled encoder profile (`silk_bridge.c`). SILK's wideband range tops out here; the previous 16 kbit/s profile was audibly destructive for anything richer than speech, and the rate control is soft, so the actual stream lands well under this ceiling.
@@ -706,7 +706,7 @@ field wechat_protocol::favorites::FavoriteBatch::missing | alloc::vec::Vec<u32> 
 field wechat_protocol::favorites::FavoriteBatch::objects | alloc::vec::Vec<wechat_protocol::favorites::FavoriteObject> | Details for requested ids, in server order. Only those with a zero [`FavoriteObject::status`] carry usable detail.
 field wechat_protocol::favorites::FavoriteBatch::raw | alloc::vec::Vec<u8> | The complete reply.
 field wechat_protocol::favorites::FavoriteBatch::skipped | alloc::vec::Vec<wechat_protocol::favorites::FavoriteSkippedObject> | Records that were not used.
-field wechat_protocol::favorites::FavoriteItemChange::flag | u32 | Item flags; see [`Self::deleted`].
+field wechat_protocol::favorites::FavoriteItemChange::flag | u32 | Item flags; bit 1 marks a change that removes the item.
 field wechat_protocol::favorites::FavoriteItemChange::id | u32 | Item id. The sync stream sends it as a signed 32-bit number and every other message as unsigned; this is the same 32 bits read as unsigned.
 field wechat_protocol::favorites::FavoriteItemChange::kind | i32 | Item type.
 field wechat_protocol::favorites::FavoriteItemChange::update_seq | u32 | The item's update sequence number.
@@ -1563,7 +1563,6 @@ fn wechat_protocol::decode_group_detail | fn(raw: &[u8], group: &str) -> anyhow:
 fn wechat_protocol::decode_group_inventory | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::client::group_inventory::GroupMetadataPage> | MISSING DOC
 fn wechat_protocol::decode_group_member_pinyin | fn(rpc: &wechat_protocol::client::group_mutation::GroupRpc, raw: &[u8], requested: &[alloc::string::String]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::client::group_mutation::GroupMemberPinyin>> | Decode server-supplied nickname pinyin (`MemberResp` fields 4 and 5) from an accepted `CreateChatRoom` (CGI 119) or `AddChatRoomMember` (CGI 120) reply. Returns an empty list for other group RPCs or non-zero service codes.
 fn wechat_protocol::decode_group_mutation | fn(rpc: &wechat_protocol::client::group_mutation::GroupRpc, raw: &[u8], requested: &[alloc::string::String]) -> anyhow::Result<wechat_protocol::client::group_mutation::GroupMutationReply> | MISSING DOC
-fn wechat_protocol::favorites::FavoriteItemChange::deleted | fn(&self) -> bool | True when the change removes the item.
 fn wechat_protocol::favorites::FavoriteObject::deleted | fn(&self) -> bool | True when the item's flags mark it removed.
 fn wechat_protocol::favorites::FavoriteSyncPage::continues | fn(&self) -> bool | True when the caller should read another page from [`Self::next_key`]: the continue flag is set and the page carried commands.
 fn wechat_protocol::favorites::FavoriteSyncPage::is_empty | fn(&self) -> bool | True when the page carried no commands at all, applied or skipped.
@@ -1706,7 +1705,7 @@ fn wechat_protocol::protobuf::scalar | fn(fields: &[wechat_protocol::protobuf::F
 fn wechat_protocol::protobuf::uint | fn(number: u32, value: u64) -> alloc::vec::Vec<u8> | MISSING DOC
 fn wechat_protocol::protobuf::unbuffer | fn(input: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::protobuf::varint | fn(value: u64) -> alloc::vec::Vec<u8> | MISSING DOC
-fn wechat_protocol::push::Notification::favorite_streams | fn(&self) -> alloc::vec::Vec<wechat_protocol::favorites::FavoriteSyncSelector> | The Favorites streams a [`FAVORITES_NOTIFY_COMMAND`] notification names, tags first; empty for every other command. Coalesced notifications can name both streams.
+fn wechat_protocol::push::Notification::is_favorites_notice | fn(&self) -> bool | True for a [`FAVORITES_NOTIFY_COMMAND`] notification.
 fn wechat_protocol::quote_send::QuoteReference::validate | fn(&self) -> anyhow::Result<()> | MISSING DOC
 fn wechat_protocol::quote_send::quote_send_request | fn(state: &wechat_protocol::client::AccountState, destination: &str, client_id: &str, created_at: u32, content: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit the persisted quote XML with the reply subtype in AppMsg.Type. Reference MsgSource inside the XML is separate from outgoing MsgSource.
 fn wechat_protocol::quote_send::quote_send_request_with_source | fn(state: &wechat_protocol::client::AccountState, destination: &str, client_id: &str, created_at: u32, content: &str, source: core::option::Option<&str>) -> anyhow::Result<alloc::vec::Vec<u8>> | Outgoing source belongs to this reply; embedded reference source stays in XML.
