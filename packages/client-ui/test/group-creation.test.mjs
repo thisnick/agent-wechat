@@ -8,6 +8,7 @@ import {
   matchesContactQuery,
   validGroupReceipt,
 } from "../src/group-creation.ts";
+import { NativeApiError } from "@agent-wechat/shared";
 const input = { name: "Team", members: ["daniel", "mei"] };
 const operation = (state = "succeeded", accountId = "a") => ({
   id: "group-op",
@@ -177,6 +178,26 @@ test("stored group requests are scoped to their target and validate picker field
     ),
     false,
   );
+});
+test("a resend refused before admission frees the receipt", async (t) => {
+  let sends = 0;
+  const { creation, saved } = setup(
+    t,
+    {
+      leaveGroup: async () => {
+        sends++;
+        throw new NativeApiError(409, "ordinary_group_required");
+      },
+    },
+    { key: "lost-leave", input: { action: "leave", groupId: "room@chatroom" } },
+  );
+  await new Promise((done) => setTimeout(done, 10));
+  assert.equal(sends, 0, "nothing is resent on load");
+  await creation.check();
+  assert.equal(sends, 1);
+  assert.equal(saved().notAdmitted, true);
+  creation.clear();
+  assert.equal(saved(), null);
 });
 test("a foreign stored operation is recovered by key without rendering it", async (t) => {
   let reads = 0;

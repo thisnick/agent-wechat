@@ -595,9 +595,9 @@ impl Core {
         step: usize,
         code: &str,
     ) -> Result<Operation> {
-        // A settings change can simply be sent again, so its unknown outcome is
-        // reported as a retryable failure instead of left for review. The
-        // store still records the attempt's outcome as unknown.
+        // A settings change can simply be sent again, so its unknown outcome
+        // ends as a retryable failure instead of waiting for review. The
+        // attempt itself is still never sent twice.
         let repeatable = crate::group_change_is_repeatable(&attempt.action);
         op.state = if repeatable { "failed" } else { "needs_review" }.into();
         op.result["retryable"] = json!(repeatable);
@@ -607,8 +607,8 @@ impl Core {
         if self.project_group_receipts(&op, attempt, receipts).is_ok() {
             op.result["profileProjection"] = json!("partial");
         }
-        self.store
-            .advance_group_mutation(&op, "needs_review", step)?;
+        let phase = if repeatable { "failed" } else { "needs_review" };
+        self.store.advance_group_mutation(&op, phase, step)?;
         Ok(op)
     }
     fn hold_group(&self, account: &str, id: &str) -> Result<Operation> {

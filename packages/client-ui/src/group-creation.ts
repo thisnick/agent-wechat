@@ -112,8 +112,18 @@ export const groupEnded = (operation?: NativeOperation): boolean => {
     return false;
   return !!operation && ["succeeded", "failed", "needs_review", "cancelled", "rejected"].includes(operation.state);
 };
+/** These admission errors prove the change was never submitted to WeChat, so
+ * its receipt can be cleared. A lost response, conflict or server error stays
+ * recoverable with the same key. */
+const admissionCodes = ["ordinary_contact_required", "ordinary_group_required"];
+const pinAdmissionCodes = [...admissionCodes, "ordinary_thread_required", "thread_session_unavailable", "thread_pinning_unavailable"];
+const refusedBeforeAdmission = (error: unknown, action: GroupAction["action"]): boolean =>
+  error instanceof NativeApiError &&
+  ([400, 401, 403, 404, 422].includes(error.status) || (error.status === 409 && (action === "pin" ? pinAdmissionCodes : admissionCodes).includes(error.code)));
 export const groupTarget = (input: GroupAction): string | null => (input.action === "create" ? null : input.groupId);
-/** Each account/target retains its admission key. Recovery only reads status. */
+/** Each account/target retains its admission key. Reopening only reads the
+ * status of a known operation; resending a change whose reply was lost waits
+ * for the user to choose Check. */
 export class GroupMutations {
   private value: Snapshot;
   private listeners = new Set<() => void>();
@@ -133,7 +143,9 @@ export class GroupMutations {
     this.value = { receipt, busy: false, error: "" };
     const settledPreference =
       ["pin", "mute"].includes(receipt?.input.action ?? "") && receipt?.operation?.state === "succeeded" && groupEnded(receipt?.operation);
-    if (this.value.receipt && !this.value.receipt.notAdmitted && !settledPreference) queueMicrotask(() => void this.check());
+    // Never resend on load: a change the user made long ago could undo a later
+    // choice made elsewhere. Only an operation the daemon already knows is read.
+    if (this.value.receipt?.operation && !this.value.receipt.notAdmitted && !settledPreference) queueMicrotask(() => void this.check());
   }
   snapshot = (): Snapshot => this.value;
   subscribe = (listener: () => void): (() => void) => {
@@ -182,20 +194,7 @@ export class GroupMutations {
       this.accept(operation, key);
       void this.watch();
     } catch (error) {
-      // These admission errors cannot have submitted a group operation. A lost
-      // response, conflict or server error remains recoverable by the same key.
-      const notAdmitted =
-        error instanceof NativeApiError &&
-        ([400, 401, 403, 404, 422].includes(error.status) ||
-          (request.action === "pin" &&
-            error.status === 409 &&
-            [
-              "ordinary_contact_required",
-              "ordinary_group_required",
-              "ordinary_thread_required",
-              "thread_session_unavailable",
-              "thread_pinning_unavailable",
-            ].includes(error.code)));
+      const notAdmitted = refusedBeforeAdmission(error, request.action);
       this.publish({
         receipt: {
           ...this.value.receipt!,
@@ -258,7 +257,14 @@ export class GroupMutations {
       this.accept(operation, receipt.key);
       void this.watch();
     } catch (error) {
-      if (version === this.statusVersion) this.publish({ error: readableError(error) });
+      if (version !== this.statusVersion) return;
+      // A refused resend proves the change was never admitted, so the receipt
+      // can be cleared like one refused on the first try.
+      const refused = !receipt.operation && refusedBeforeAdmission(error, receipt.input.action);
+      this.publish({
+        ...(refused ? { receipt: { ...receipt, notAdmitted: true, ...(error instanceof NativeApiError ? { admissionStatus: error.status } : {}) } } : {}),
+        error: readableError(error),
+      });
     } finally {
       if (this.checkingVersion === version) {
         this.checkingVersion = 0;

@@ -210,7 +210,9 @@ impl Store {
             let prior = read(&tx, &op.account_id, &op.id)?;
             let allowed = match prior.phase.as_str() {
                 "queued" => matches!(phase, "failed" | "cancelled" | "needs_review"),
-                "submitting" => phase == "needs_review",
+                // A settings change whose reply was lost is safe to repeat,
+                // so the core ends it as failed rather than for review.
+                "submitting" => matches!(phase, "needs_review" | "failed"),
                 "received" => matches!(phase, "queued" | "projecting" | "failed" | "needs_review"),
                 "projecting" => matches!(
                     phase,

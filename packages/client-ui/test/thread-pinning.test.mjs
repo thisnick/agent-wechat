@@ -179,8 +179,11 @@ test("lost admission and needs_review retain the key across reload without retry
   assert.equal(f.pin.snapshot().uncertain, true);
   await f.pin.toggle();
   assert.equal(f.posts(), 1);
-  // Reopening resends the receipt's request with the same key once.
+  // Reopening resends nothing; Check resends the receipt's request once.
   const reopened = setup(t, { lookup: () => unknown, operation: () => unknown }, { receipt });
+  await new Promise((done) => setTimeout(done, 10));
+  assert.equal(reopened.posts(), 0);
+  await reopened.pin.check();
   await until(() => reopened.saved().operation?.state === "needs_review");
   assert.equal(reopened.posts(), 1);
   assert.equal(reopened.pin.snapshot().uncertain, true);
@@ -383,10 +386,13 @@ test("resending a lost admission does not create an optimistic pin", async (t) =
       },
     },
   );
+  assert.equal(f.posts(), 0, "nothing is resent on load");
+  const checking = f.mutations.check();
   await until(() => f.mutations.snapshot().busy);
   assert.equal(f.pin.snapshot().preview, undefined);
   assert.equal(f.posts(), 1);
   response.resolve(op({ state: "needs_review" }));
+  await checking;
   await until(() => !f.mutations.snapshot().busy);
   assert.equal(f.pin.snapshot().uncertain, true);
   assert.equal(f.saved().key, "retained-key");
