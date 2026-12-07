@@ -337,6 +337,43 @@ pub struct NativeContact {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub privacy_unavailable: Option<String>,
+    /// The contact's labels (tags), in the order the contact's saved list names
+    /// them. Empty when none are saved.
+    #[serde(default)]
+    pub labels: Vec<NativeContactLabelRef>,
+}
+/// A label on one contact.
+#[derive(Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeContactLabelRef {
+    /// Label ID, as in `GET /contact-labels`.
+    pub id: u32,
+    /// Label name. Null until the account's label list includes this ID
+    /// (a refresh is queued when a contact names an unknown label).
+    pub name: Option<String>,
+}
+/// One of the account's contact labels (tags), as saved in the profile.
+#[derive(Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeContactLabel {
+    /// Label ID assigned by WeChat.
+    pub id: u32,
+    /// Label name.
+    pub name: String,
+    /// Position in the list WeChat last returned, from 0.
+    pub sort_order: i64,
+}
+/// The account's contact labels, read from the profile without asking WeChat.
+#[derive(Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeContactLabelList {
+    /// Every label, in `sortOrder` order.
+    pub items: Vec<NativeContactLabel>,
+    /// True while a fetch from WeChat is queued: after the daemon starts, or when a
+    /// contact names a label not in this list. It runs once the account is
+    /// connected. WeChat doesn't announce label changes made on other devices;
+    /// `POST /contact-labels/refresh` fetches them.
+    pub refresh_pending: bool,
 }
 /// A group chat saved in the account's profile.
 #[derive(Serialize, Deserialize, TS, schemars::JsonSchema)]
@@ -870,6 +907,9 @@ pub fn typescript() -> String {
         NativeThreadMessage::decl(),
         NativeThreadAvatarMember::decl(),
         NativeContact::decl(),
+        NativeContactLabelRef::decl(),
+        NativeContactLabel::decl(),
+        NativeContactLabelList::decl(),
         NativeGroup::decl(),
         NativeGroupMember::decl(),
         NativeGroupMemberLookup::decl(),

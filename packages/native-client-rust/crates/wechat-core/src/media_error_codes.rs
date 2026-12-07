@@ -113,6 +113,8 @@ const EXACT_MEDIA_ERROR_CODES: &[&str] = &[
     "wxgf_invalid",
     "wxgf_partition_missing",
     "wxgf_partition_limit",
+    "wxgf_unsupported",
+    "wxgf_key_picture_missing",
     "wxgf_decode_failed",
     "wxgf_decoder_unavailable",
     "wxgf_decode_timeout",

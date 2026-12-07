@@ -357,6 +357,11 @@ wx contacts find | - | Find saved entries matching a name or ID
 wx contacts find <QUERY> | position 1, required | Name or ID text to search for
 wx contacts get | - | Show a saved entry by ID
 wx contacts get <ID> | position 1, required | ID of the contact or group, from the matching list command
+wx contacts labels | - | List or refresh the account's contact labels (tags)
+wx contacts labels list | - | List the account's contact labels saved in the profile, without asking WeChat
+wx contacts labels refresh | - | Fetch the account's contact labels from WeChat and save them. Labels renamed or deleted on another device show up only after a refresh
+wx contacts labels refresh --detach | switch | Return as soon as the work is queued instead of waiting for it
+wx contacts labels refresh --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
 wx contacts list | - | List saved contacts with optional pagination
 wx contacts list --all | switch | Include all cached people, even non-contacts and unknown relationships
 wx contacts list --cursor | takes <CURSOR> | Continue from the next-page cursor of the previous result

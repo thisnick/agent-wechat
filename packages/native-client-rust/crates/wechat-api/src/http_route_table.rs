@@ -76,11 +76,14 @@ pub(crate) struct Route {
 #[path = "http_route_table_groups.rs"]
 mod groups;
 
-/// Every documented route: the general table, then the group routes.
-pub(crate) fn routes() -> impl Iterator<Item = &'static Route> {
-    ROUTES.iter().chain(groups::ROUTES)
+/// Every route: this table, the group routes, then the tables kept beside
+/// their handlers.
+pub(crate) fn all_routes() -> impl Iterator<Item = &'static Route> {
+    ROUTES
+        .iter()
+        .chain(groups::ROUTES)
+        .chain(crate::contact_labels::ROUTES)
 }
-
 pub(crate) const ROUTES: &[Route] = &[
     Route {method:"POST",path:"/v1/accounts/{a}/search/contacts",id:"searchContacts",tag:"contacts",scope:Scope::One("read"),idempotency:Idempotency::No,request:Body::Type("NativeContactSearchRequest"),query:Body::None,response:Body::Type("NativeContactSearch"),status:200,sdk:&[("response","NativeContactSearch")],summary:"Discover a person on WeChat and return an opaque send reference."},
     Route {method:"GET",path:"/v1/accounts/{a}/contact-requests",id:"contactRequests",tag:"contacts",scope:Scope::One("read"),idempotency:Idempotency::No,request:Body::None,query:Body::Type("NativeContactRequestQuery"),response:Body::Type("NativeContactRequestPage"),status:200,sdk:&[("response","NativeContactRequestPage")],summary:"List saved incoming and outgoing request conversations."},
