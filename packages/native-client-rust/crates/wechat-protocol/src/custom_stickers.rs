@@ -14,28 +14,54 @@ fn string(fields: &[p::Field], number: u32) -> Result<Option<String>> {
         })
         .transpose()
 }
-/// Optional iOS-specific encrypted/external sticker source fields decoded from [`CustomStickerMetadata::raw`].
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct IosStickerSources {
-    /// Encrypted CDN URL (protobuf field 5).
-    pub encrypted_url: Option<String>,
-    /// Hex/base64 AES key (protobuf field 6).
+/// Download sources of a Saved sticker, fields 5 to 9 of its metadata item (CGI 697
+/// `micromsg.EmojiInfo`). Static analysis of the official Linux client (4.1.13.26) maps them as
+/// below and shows the order it downloads in: `extern_url` (decrypt with `aes_key`, check
+/// against `extern_md5`), then `encrypt_url` (decrypt with `aes_key`, check against the sticker
+/// MD5), then the plain original URL. Both encrypted sources use AES-128-CBC with the key as the
+/// IV. These keys and signed URLs must not be exposed by an API: `Debug` leaves them out.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct StickerSources {
+    /// Field 5: encrypted copy of the original.
+    pub encrypt_url: Option<String>,
+    /// Field 6: AES key for `encrypt_url` and `extern_url`, as hex text.
     pub aes_key: Option<String>,
-    /// External sticker URL (protobuf field 8).
+    /// Field 7: sticker pack product ID, for a sticker saved from a pack.
+    pub product_id: Option<String>,
+    /// Field 8: encrypted external copy of the original.
     pub extern_url: Option<String>,
-    /// External sticker MD5 (protobuf field 9).
+    /// Field 9: MD5 of the decrypted `extern_url` bytes. A checksum, not a key.
     pub extern_md5: Option<String>,
 }
 
+impl std::fmt::Debug for StickerSources {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let present = |value: &Option<String>| value.as_ref().map(|_| "[redacted]");
+        f.debug_struct("StickerSources")
+            .field("encrypt_url", &present(&self.encrypt_url))
+            .field("aes_key", &present(&self.aes_key))
+            .field("product_id", &self.product_id)
+            .field("extern_url", &present(&self.extern_url))
+            .field("extern_md5", &self.extern_md5)
+            .finish()
+    }
+}
+
 impl CustomStickerMetadata {
-    /// Decode optional iOS sticker source fields (`5`, `6`, `8`, `9`) retained in [`Self::raw`].
-    pub fn ios_sources(&self) -> Result<IosStickerSources> {
+    /// Read fields 5 to 9 from [`Self::raw`]. An absent field is None; invalid UTF-8 is an error.
+    pub fn sources(&self) -> Result<StickerSources> {
         let item = p::decode(&self.raw)?;
-        Ok(IosStickerSources {
-            encrypted_url: string(&item, 5)?,
-            aes_key: string(&item, 6)?,
-            extern_url: string(&item, 8)?,
-            extern_md5: string(&item, 9)?,
+        let text = |number| -> Result<Option<String>> {
+            p::optional_data(&item, number)?
+                .map(|bytes| Ok(std::str::from_utf8(bytes)?.to_owned()))
+                .transpose()
+        };
+        Ok(StickerSources {
+            encrypt_url: text(5)?,
+            aes_key: text(6)?,
+            product_id: text(7)?,
+            extern_url: text(8)?,
+            extern_md5: text(9)?,
         })
     }
 }
@@ -263,33 +289,44 @@ mod tests {
         );
     }
 
+    /// Metadata item written by hand from the protobuf wire rules, not by `p::message`:
+    /// 1 = id, 5 = "https://e.invalid/enc", 6 = 32 hex digits, 7 = "pid", 9 = "ab".
+    const HAND_ENCODED_ITEM: &[u8] = &[
+        0x0a, 0x20, b'0', b'1', b'2', b'3', b'4', b'5', b'6', b'7', b'8', b'9', b'a', b'b', b'c',
+        b'd', b'e', b'f', b'0', b'1', b'2', b'3', b'4', b'5', b'6', b'7', b'8', b'9', b'a', b'b',
+        b'c', b'd', b'e', b'f', 0x2a, 0x15, b'h', b't', b't', b'p', b's', b':', b'/', b'/', b'e',
+        b'.', b'i', b'n', b'v', b'a', b'l', b'i', b'd', b'/', b'e', b'n', b'c', 0x32, 0x20, b'0',
+        b'0', b'1', b'1', b'2', b'2', b'3', b'3', b'4', b'4', b'5', b'5', b'6', b'6', b'7', b'7',
+        b'8', b'8', b'9', b'9', b'a', b'a', b'b', b'b', b'c', b'c', b'd', b'd', b'e', b'e', b'f',
+        b'f', 0x3a, 0x03, b'p', b'i', b'd', 0x4a, 0x02, b'a', b'b',
+    ];
+
     #[test]
-    fn decodes_ios_sticker_sources_from_retained_raw() {
-        let raw = p::message(&[
-            p::bytes(5, b"https://sticker.weixin.qq.com/enc"),
-            p::bytes(6, b"00112233445566778899aabbccddeeff"),
-            p::bytes(8, b"https://emoji.qpic.cn/ext"),
-            p::bytes(9, b"0123456789abcdef0123456789abcdef"),
-        ])
-        .unwrap();
+    fn reads_sticker_sources_from_retained_raw() {
         let meta = CustomStickerMetadata {
             id: "0123456789abcdef0123456789abcdef".into(),
             original_url: None,
             thumbnail_url: None,
-            raw,
+            raw: HAND_ENCODED_ITEM.to_vec(),
         };
-        let sources = meta.ios_sources().unwrap();
+        let sources = meta.sources().unwrap();
         assert_eq!(
-            sources.encrypted_url.as_deref(),
-            Some("https://sticker.weixin.qq.com/enc")
+            sources.encrypt_url.as_deref(),
+            Some("https://e.invalid/enc")
         );
         assert_eq!(
-            sources.extern_url.as_deref(),
-            Some("https://emoji.qpic.cn/ext")
+            sources.aes_key.as_deref(),
+            Some("00112233445566778899aabbccddeeff")
         );
-        assert_eq!(
-            sources.extern_md5.as_deref(),
-            Some("0123456789abcdef0123456789abcdef")
-        );
+        assert_eq!(sources.product_id.as_deref(), Some("pid"));
+        assert_eq!(sources.extern_url, None);
+        assert_eq!(sources.extern_md5.as_deref(), Some("ab"));
+        let printed = format!("{sources:?}");
+        assert!(!printed.contains("e.invalid") && !printed.contains("00112233"));
+        let invalid = CustomStickerMetadata {
+            raw: vec![0x2a, 0x01, 0xff],
+            ..meta
+        };
+        assert!(invalid.sources().is_err());
     }
 }
