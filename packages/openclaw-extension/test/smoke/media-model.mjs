@@ -14,7 +14,7 @@ import { basename, dirname, join, resolve } from "node:path";
 const root = resolve(dirname(new URL(import.meta.url).pathname), "../../../..");
 const { build } = createRequire(join(root, "packages/openclaw-extension/package.json"))("esbuild");
 const sdk = await realpath(join(root, "packages/openclaw-extension/node_modules/openclaw"));
-assert.equal(JSON.parse(await readFile(join(sdk, "package.json"), "utf8")).version, "2026.11.12");
+assert.equal(JSON.parse(await readFile(join(sdk, "package.json"), "utf8")).version, "2026.12.4");
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function exercise(name, conversationAccess, readPolicy, dmScope = "main") {
@@ -232,6 +232,8 @@ console.log('Synthetic local transcript');
       messages: { queue: { mode: "collect" } },
       // The group transcript (every scenario in one session, with attachment notes)
       // must fit without unrelated auto-compaction.
+      // OpenClaw 2026.12.1 and later compact at the request boundary once the estimated prompt nears
+      // the window's prompt budget, so the synthetic window leaves room for the full transcript.
       models: {
         mode: "merge",
         catalogRefresh: { enabled: false },
@@ -246,7 +248,7 @@ console.log('Synthetic local transcript');
                 name: "Fixture",
                 reasoning: false,
                 input: name === "text-only" ? ["text"] : ["text", "image"],
-                contextWindow: 65536,
+                contextWindow: 131072,
                 maxTokens: 256,
                 cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
               },

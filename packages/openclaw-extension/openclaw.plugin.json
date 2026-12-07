@@ -364,13 +364,13 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 200,
-                    "description": "Use openai. Other providers fail preflight without fallback."
+                    "description": "Use openai or google. Other providers fail preflight without fallback."
                   },
                   "model": {
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 200,
-                    "description": "Speech model, such as gpt-realtime-2.1 or the continuous gpt-live-1-codex; omitted uses the selected provider's default."
+                    "description": "Speech model, such as gpt-realtime-2.1, the continuous gpt-live-1-codex or Google's gemini-4-live; omitted uses the selected provider's default."
                   },
                   "voice": {
                     "type": "string",
@@ -499,6 +499,16 @@
                         "properties": {
                           "apiKey": {
                             "description": "Optional OpenClaw SecretRef or API-key string. Omitted uses the selected agent's OpenAI auth profile or Gateway environment."
+                          }
+                        }
+                      },
+                      "google": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "description": "Settings for the google provider (Gemini Live).",
+                        "properties": {
+                          "apiKey": {
+                            "description": "Optional OpenClaw SecretRef or Gemini API-key string. Omitted uses models.providers.google.apiKey or GEMINI_API_KEY or GOOGLE_API_KEY in the Gateway environment."
                           }
                         }
                       }
@@ -956,13 +966,13 @@
                         "type": "string",
                         "minLength": 1,
                         "maxLength": 200,
-                        "description": "Use openai. Other providers fail preflight without fallback."
+                        "description": "Use openai or google. Other providers fail preflight without fallback."
                       },
                       "model": {
                         "type": "string",
                         "minLength": 1,
                         "maxLength": 200,
-                        "description": "Speech model, such as gpt-realtime-2.1 or the continuous gpt-live-1-codex; omitted uses the selected provider's default."
+                        "description": "Speech model, such as gpt-realtime-2.1, the continuous gpt-live-1-codex or Google's gemini-4-live; omitted uses the selected provider's default."
                       },
                       "voice": {
                         "type": "string",
@@ -1093,6 +1103,16 @@
                                 "description": "Optional OpenClaw SecretRef or API-key string. Omitted uses the selected agent's OpenAI auth profile or Gateway environment."
                               }
                             }
+                          },
+                          "google": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "description": "Settings for the google provider (Gemini Live).",
+                            "properties": {
+                              "apiKey": {
+                                "description": "Optional OpenClaw SecretRef or Gemini API-key string. Omitted uses models.providers.google.apiKey or GEMINI_API_KEY or GOOGLE_API_KEY in the Gateway environment."
+                              }
+                            }
                           }
                         }
                       }
@@ -1190,6 +1210,11 @@
           "ownerKind": "capability"
         },
         {
+          "path": "calls.voice.realtime.providers.google.apiKey",
+          "expected": "string",
+          "ownerKind": "capability"
+        },
+        {
           "path": "calls.voice.transcription.apiKey",
           "expected": "string",
           "ownerKind": "capability"
@@ -1202,6 +1227,9 @@
       "sensitive": true
     },
     "calls.voice.realtime.providers.openai.apiKey": {
+      "sensitive": true
+    },
+    "calls.voice.realtime.providers.google.apiKey": {
       "sensitive": true
     },
     "calls.voice.transcription.apiKey": {
