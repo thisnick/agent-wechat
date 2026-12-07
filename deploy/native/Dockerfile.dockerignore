@@ -32,6 +32,7 @@
 !packages/native-client-rust/crates/wechat-protocol/fixtures/
 !packages/native-client-rust/crates/wechat-protocol/fixtures/mmtls-public-keys.json
 !packages/native-client-rust/crates/wechat-protocol/fixtures/business-public-keys.json
+!packages/native-client-rust/crates/wechat-protocol/fixtures/sns-cdn-public-keys.json
 !packages/native-client-rust/crates/wechat-protocol/fixtures/synthetic-media-wire.json
 !packages/native-client-rust/crates/wechat-protocol/fixtures/LICENSE-CITIZENLAB
 **/target/**
