@@ -469,11 +469,6 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         400,
         "invalid_transfer_action_request",
     ),
-    (
-        codes::INVALID_TRANSFER_ACTION_TRANSITION,
-        400,
-        "invalid_request",
-    ),
     (codes::INVALID_UPLOAD_FILENAME, 400, "invalid_request"),
     (codes::INVALID_VIDEO_DURATION, 400, "invalid_request"),
     (codes::INVALID_VIDEO_QUALITY, 400, "invalid_request"),
@@ -992,16 +987,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         409,
         "thread_session_unavailable",
     ),
-    (
-        codes::TRANSFER_ACTION_CONFLICT,
-        409,
-        "transfer_action_conflict",
-    ),
-    (
-        codes::TRANSFER_OPERATION_IDENTITY_CONFLICT,
-        500,
-        "operation_failed",
-    ),
+    (codes::TRANSFER_STATUS_UNAVAILABLE, 502, "transfer_status_unavailable"),
     (
         codes::TRANSFER_TARGET_CHANGED,
         409,

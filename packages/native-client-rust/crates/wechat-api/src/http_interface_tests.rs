@@ -125,6 +125,7 @@ payloads! {
     "NativeThreadPinRequest" => crate::contracts::NativeThreadPinRequest,
     "NativeRecallRequest" => crate::contracts::NativeRecallRequest,
     "NativeTransferActionRequest" => crate::contracts::NativeTransferActionRequest,
+    "TransferActionResult" => wechat_core::TransferActionResult,
     "NativeForgetRequest" => crate::contracts::NativeForgetRequest,
     "NativeTextSendRequest" => crate::contracts::NativeTextSendRequest,
     "NativeSendIntent" => crate::contracts::NativeSendIntent,

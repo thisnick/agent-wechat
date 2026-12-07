@@ -23,11 +23,14 @@ fn transfer(core: &Core, from: &str, to: &str, server: u64) -> String {
     transfer_with(core, from, to, server, "")
 }
 fn transfer_with(core: &Core, from: &str, to: &str, server: u64, extra: &str) -> String {
+    transfer_as(core, "tr1", from, to, server, extra)
+}
+fn transfer_as(core: &Core, id: &str, from: &str, to: &str, server: u64, extra: &str) -> String {
     let command = add(
         49,
         from,
         to,
-        format!("<msg><appmsg><type>2000</type><title>Transfer</title><wcpayinfo><paysubtype>1</paysubtype><feedesc>￥0.01</feedesc><transcationid>tx1</transcationid><transferid>tr1</transferid><begintransfertime>100</begintransfertime><invalidtime>{LATER}</invalidtime>{extra}</wcpayinfo></appmsg></msg>").as_bytes(),
+        format!("<msg><appmsg><type>2000</type><title>Transfer</title><wcpayinfo><paysubtype>1</paysubtype><feedesc>￥0.01</feedesc><transcationid>tx-{id}</transcationid><transferid>{id}</transferid><begintransfertime>{server}</begintransfertime><invalidtime>{LATER}</invalidtime>{extra}</wcpayinfo></appmsg></msg>").as_bytes(),
         server,
         100,
     );
@@ -202,4 +205,85 @@ fn a_transfer_action_cannot_be_cancelled() {
     let (op, _) = admit(&core, &id, TransferAction::Accept, "k1").unwrap();
     let cancel = core.cancel_operation("one", &op.id);
     assert!(codes::OPERATION_CANNOT_CANCEL.is(&cancel.err().unwrap()));
+}
+
+#[test]
+fn pending_transfers_list_both_directions_with_their_request_messages() {
+    let (_dir, _store, core) = fixture();
+    let received = transfer_as(&core, "in1", "peer", ME, 501, "");
+    let sent = transfer_as(&core, "out1", ME, "peer", 502, "");
+    let all = core.pending_transfers("one", None).unwrap();
+    let items = all["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    // Newest first.
+    assert_eq!(items[0]["direction"], "sent");
+    assert_eq!(items[0]["message"]["id"], sent.as_str());
+    assert_eq!(items[1]["direction"], "received");
+    assert_eq!(items[1]["message"]["id"], received.as_str());
+    assert_eq!(items[1]["message"]["summary"]["status"], "pending");
+    assert!(items[1]["expiresAt"].as_str().is_some());
+    let only = core
+        .pending_transfers("one", Some(crate::TransferDirection::Received))
+        .unwrap();
+    assert_eq!(only["items"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn a_settled_transfer_leaves_the_pending_list_and_its_message_shows_the_status() {
+    let (_dir, _store, core) = fixture();
+    let id = transfer_as(&core, "tr1", "peer", ME, 501, "");
+    let (op, _) = admit(&core, &id, TransferAction::Accept, "k1").unwrap();
+    core.execute_transfer_action("one", &op.id, |_, _, query_only| {
+        if query_only {
+            query(TransferState::Accepted, 2001)
+        } else {
+            reply("0")
+        }
+    })
+    .unwrap();
+    assert!(core.pending_transfers("one", None).unwrap()["items"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    // The page reads the saved status in one batch.
+    let page = core.messages("one", "peer", Some(50), None).unwrap();
+    let message = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == id.as_str())
+        .unwrap()
+        .clone();
+    assert_eq!(message["summary"]["status"], "accepted");
+}
+
+#[test]
+fn a_pending_row_without_its_request_message_is_left_out() {
+    let (_dir, _store, core) = fixture();
+    let received = transfer_as(&core, "in1", "peer", ME, 501, "");
+    // A row whose request message isn't saved, as after a partial import.
+    let (location, keys) = core.profile_location_keys("one").unwrap();
+    wechat_profile::apply_transfer_record(
+        &location,
+        &keys,
+        &wechat_profile::TransferRecord {
+            transfer_id: "orphan".into(),
+            transaction_id: "tx-orphan".into(),
+            message_server_id: 999,
+            second_message_server_id: 0,
+            session: "peer".into(),
+            status: 1,
+            receiver: ME.into(),
+            payer: "peer".into(),
+            begin_time: 900,
+            modified_time: 900,
+            invalid_time: LATER,
+        },
+        &core.write_options("one", "synthetic-orphan").unwrap(),
+    )
+    .unwrap();
+    let listed = core.pending_transfers("one", None).unwrap();
+    let items = listed["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["message"]["id"], received.as_str());
 }

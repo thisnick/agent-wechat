@@ -464,7 +464,6 @@ impl Core {
             core.store.recover_uncertain_sends(&account.id)?;
             core.store.recover_media_jobs(&account.id)?;
             core.store.recover_message_recalls(&account.id)?;
-            core.store.recover_payment_actions(&account.id)?;
             core.store.recover_group_mutations(&account.id)?;
             core.store.recover_contact_mutations(&account.id)?;
             core.store.recover_message_forwards(&account.id)?;
@@ -852,8 +851,7 @@ impl Core {
     }
     pub fn cancel_operation(&self, account: &str, id: &str) -> Result<Operation> {
         let mut op = self.store.operation(account, id)?;
-        // A recall or transfer action is one submission that can't be taken back.
-        if op.kind == "message_recall" || op.kind == wechat_store::TRANSFER_ACTION {
+        if op.kind == "message_recall" {
             bail!(codes::OPERATION_CANNOT_CANCEL);
         }
         if op.kind == "contact_mutation" {

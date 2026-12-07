@@ -23,16 +23,6 @@ fn write_found(
     Ok(tx.execute(&format!("{write} ({select})"), args)?)
 }
 
-/// Row ID of the newest day marker at least `days` + 1 old; rows below it
-/// were written at least `days` days ago.
-pub(super) fn marker_before(tx: &Connection, now: i64, days: i64) -> Result<Option<i64>> {
-    Ok(tx.query_row(
-        "SELECT MAX(rowid) FROM runtime WHERE key>=?1 AND key<=?2",
-        params![MARK_PREFIX, day_key(now, days + 1)],
-        |r| r.get(0),
-    )?)
-}
-
 /// Record today's marker unless a marker for today or a later date exists.
 /// Markers older than [`MARK_DAYS`] are removed; the newest always remains.
 pub(super) fn mark_day(tx: &Connection, now: i64) -> Result<()> {
@@ -106,7 +96,6 @@ pub(super) fn expire_reviews(
             "encrypted_request=x'',encrypted_receipts=x''",
         ),
         ("outgoing_recalls", "encrypted_request=x''"),
-        ("payment_actions", "encrypted_request=x''"),
     ] {
         let rows = {
             let mut query = tx.prepare(&format!(
@@ -241,12 +230,6 @@ pub(super) fn compact(tx: &Transaction, now: i64, budget: &mut i64) -> Result<us
             "'succeeded','failed'",
             "'pending','awaiting_contact_sync'",
         ),
-        (
-            "payment_actions",
-            "encrypted_request=x''",
-            "'succeeded','failed'",
-            "'pending'",
-        ),
     ] {
         compacted += take(
             budget,
@@ -357,7 +340,6 @@ pub(super) fn retire_receipts(tx: &Transaction, now: i64, budget: &mut i64) -> R
     for (table, family) in [
         ("group_mutations", GROUP_KEY),
         ("contact_mutations", CONTACT_KEY),
-        ("payment_actions", PAYMENT_KEY),
     ] {
         let rows = {
             let mut query = tx.prepare(&format!(

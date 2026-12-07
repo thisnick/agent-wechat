@@ -370,7 +370,7 @@ fn receipt_with_video_quality(
         "{:x}.json",
         Sha256::digest(format!("{}\0{}\0{key}", r.base, r.account()?).as_bytes())
     ));
-    let target_field = if kind == "message_recall" || kind == "transfer_action" {
+    let target_field = if kind == "message_recall" {
         "messageId"
     } else {
         "threadId"

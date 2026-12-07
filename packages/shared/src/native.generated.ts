@@ -2975,6 +2975,34 @@ export type NativeTransferActionRequest = {
  * message in the URL.
  */
 serverId: string, };
+export type TransferActionOutcome = "done" | "refused" | "settled" | "unknown";
+export type TransferActionResult = {
+/**
+ * The transfer message the action was for.
+ */
+messageId: string,
+/**
+ * How the action ended.
+ */
+outcome: TransferActionOutcome,
+/**
+ * Whether the accept or refuse request was sent to WeChat.
+ */
+sent: boolean,
+/**
+ * The transfer's status from WeChat's last answer. Omitted when no status
+ * query was answered.
+ */
+transferStatus?: TransferStatus,
+/**
+ * WeChat's result code for a refused action. Omitted otherwise.
+ */
+retcode?: string,
+/**
+ * WeChat's message for a refused action, in the account's language.
+ * Omitted when WeChat sent none.
+ */
+errorMessage?: string, };
 export type NativeReadRequest = {
 /**
  * The chat's `readStateVersion` from when you read it. The request is refused if the chat has

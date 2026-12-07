@@ -18,39 +18,30 @@ async fn accept(
     State(app): State<App>,
     Extension(c): Extension<Claims>,
     Path((a, id)): Path<(String, String)>,
-    headers: HeaderMap,
     Json(input): Json<contracts::NativeTransferActionRequest>,
-) -> ApiResult<(StatusCode, Json<Value>)> {
-    act(app, c, a, id, headers, input, TransferAction::Accept).await
+) -> ApiResult<Json<wechat_core::TransferActionResult>> {
+    act(app, c, a, id, input, TransferAction::Accept).await
 }
 async fn refuse(
     State(app): State<App>,
     Extension(c): Extension<Claims>,
     Path((a, id)): Path<(String, String)>,
-    headers: HeaderMap,
     Json(input): Json<contracts::NativeTransferActionRequest>,
-) -> ApiResult<(StatusCode, Json<Value>)> {
-    act(app, c, a, id, headers, input, TransferAction::Refuse).await
+) -> ApiResult<Json<wechat_core::TransferActionResult>> {
+    act(app, c, a, id, input, TransferAction::Refuse).await
 }
 async fn act(
     app: App,
     c: Claims,
     a: String,
     id: String,
-    headers: HeaderMap,
     input: contracts::NativeTransferActionRequest,
     action: TransferAction,
-) -> ApiResult<(StatusCode, Json<Value>)> {
+) -> ApiResult<Json<wechat_core::TransferActionResult>> {
     c.require(Some(&a), "admin")?;
-    let key = idempotency_key(&headers)?;
-    let operation = app
+    let result = app
         .core
-        .act_on_transfer(&a, &id, &input.server_id, action, key)
+        .act_on_transfer(&a, &id, &input.server_id, action)
         .await?;
-    Ok((
-        StatusCode::ACCEPTED,
-        checked::<contracts::NativeOperation>(
-            serde_json::to_value(operation).map_err(anyhow::Error::from)?,
-        )?,
-    ))
+    Ok(Json(result))
 }

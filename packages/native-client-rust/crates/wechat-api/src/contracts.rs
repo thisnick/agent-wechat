@@ -912,6 +912,8 @@ pub fn typescript() -> String {
         wechat_core::MessageDownload::decl(),
         NativeRecallRequest::decl(),
         NativeTransferActionRequest::decl(),
+        wechat_core::TransferActionOutcome::decl(),
+        wechat_core::TransferActionResult::decl(),
         NativeReadRequest::decl(),
         NativeForgetRequest::decl(),
         NativeMediaWritebackRequest::decl(),
