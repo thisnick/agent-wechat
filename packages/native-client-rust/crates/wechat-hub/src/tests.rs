@@ -251,3 +251,34 @@ async fn rejects_bad_settings_before_opening_the_data_folder() {
         assert!(!folder.exists(), "setting {index} opened the data folder");
     }
 }
+
+#[test]
+fn closing_the_store_waits_for_a_holder_that_finishes_within_the_grace() {
+    let data = tempfile::tempdir().unwrap();
+    let folder = data.path().join("store");
+    let store = Arc::new(Store::open(&folder).unwrap());
+    let holder = store.clone();
+    let finishing = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(100));
+        drop(holder);
+    });
+    // The grace is far longer than the holder needs; this is not a timing check.
+    close_store(store, Duration::from_secs(60)).unwrap();
+    finishing.join().unwrap();
+    drop(Store::open(&folder).unwrap());
+}
+
+#[test]
+fn closing_the_store_reports_a_holder_that_outlasts_the_grace() {
+    let data = tempfile::tempdir().unwrap();
+    let folder = data.path().join("store");
+    let store = Arc::new(Store::open(&folder).unwrap());
+    let holder = store.clone();
+    assert!(close_store(store, Duration::ZERO).is_err());
+    assert!(
+        Store::open(&folder).is_err(),
+        "the holder still owns the folder"
+    );
+    drop(holder);
+    drop(Store::open(&folder).unwrap());
+}

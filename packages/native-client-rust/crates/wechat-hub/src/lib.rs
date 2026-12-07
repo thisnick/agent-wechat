@@ -169,7 +169,9 @@ impl Hub {
     }
 
     /// Stop the backend and wait until it has released the data folder. Requests that
-    /// are in progress finish first.
+    /// are in progress finish first. It returns an error if work that outlasts the
+    /// shutdown grace period still holds the folder; the folder is released when that
+    /// work ends.
     pub async fn shutdown(self) -> Result<()> {
         self.stop.send_replace(true);
         self.result
@@ -281,9 +283,28 @@ fn run(
     let _ = started.send(Ok((address, store.server_id.clone())));
     let served = runtime.block_on(serve(core, router, listener, network, stop));
     runtime.shutdown_timeout(BLOCKING_GRACE);
-    let closed = store.close();
+    let released = close_store(store, BLOCKING_GRACE);
     served?;
-    closed
+    released
+}
+
+/// Closes the store once no one else holds it, waiting up to `grace` for holders that
+/// outlived the runtime, such as a long blocking task or a core thread. The folder lock
+/// belongs to the store and is released when the last holder drops it.
+fn close_store(store: Arc<Store>, grace: Duration) -> Result<()> {
+    let deadline = std::time::Instant::now() + grace;
+    while Arc::strong_count(&store) > 1 && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let closed = store.close();
+    // Unwrapping drops the last handle, which releases the folder lock.
+    let held = Arc::try_unwrap(store).is_err();
+    closed?;
+    ensure!(
+        !held,
+        "the backend stopped, but work that is still running holds the data folder"
+    );
+    Ok(())
 }
 
 /// Opens the store and core, binds the listeners and starts the account workers.
