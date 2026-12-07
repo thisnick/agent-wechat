@@ -3,154 +3,126 @@
 //! in its `extra_buffer` field 30 (copied from ModContact field 61).
 //!
 //! WeChat pushes nothing when the label list changes, so the list is fetched
-//! (CGI 639) at the points the official client fetches it: once after the
-//! account connects, when a contact names a label the profile doesn't have,
-//! and on request. The refresh queue below is operational state only (one
-//! sealed record, removed once a fetch settles); the labels themselves are
-//! saved in the official profile, and the last list reply is kept sealed as a
-//! raw receipt.
+//! (CGI 639) at the points the official client fetches it: once when the
+//! account's worker starts, when a contact names a label the profile doesn't
+//! have, and on request. The queue of pending fetches is kept in memory only:
+//! a restart fetches the list anyway, and an idle worker pass reads nothing
+//! for it. The labels themselves are saved in the official profile, and the
+//! last list reply is kept sealed as a raw receipt.
 use super::*;
 use wechat_profile::{KeyFile, ProfileLocation, WriteOptions};
 use wechat_protocol::contact_labels::{self as labels, ContactLabel};
 use wechat_protocol::ContactRecord;
 
-/// Runtime key of the queued label list refresh.
-const REFRESH_KEY: &str = "contact-labels-refresh";
 /// Runtime key of the sealed raw CGI 639 reply last applied.
 const RECEIPT_KEY: &str = "contact-labels-receipt";
-/// Runtime key holding the process token of the last start-up refresh.
-const BOOT_KEY: &str = "contact-labels-boot";
 /// Retry delays grow from 30 seconds to an hour; the job is dropped after
 /// this many failed attempts. The next trigger queues it again.
 const MAX_ATTEMPTS: u8 = 8;
 
-/// A token unique to this daemon process, so the list is fetched once after
-/// each start, like the official client's fetch at initialization.
-fn boot_token() -> &'static str {
-    static TOKEN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    TOKEN.get_or_init(|| uuid::Uuid::new_v4().to_string())
-}
-
-#[derive(Serialize, Deserialize)]
-struct LabelRefresh {
+/// One queued label list fetch.
+#[derive(Clone, Debug)]
+pub(crate) struct LabelRefresh {
     source: String,
+    /// The account's logout epoch when queued.
     epoch: Option<Vec<u8>>,
     attempts: u8,
-    #[serde(default)]
     not_before: i64,
     /// Why the last attempt failed, kept for diagnosis.
-    #[serde(default)]
     last_error: Option<String>,
 }
 
 impl Core {
-    fn put_contact_label_refresh(&self, account: &str, job: &LabelRefresh) -> Result<()> {
-        self.store.put_runtime(
-            account,
-            REFRESH_KEY,
-            &self
-                .vault
-                .seal(account, REFRESH_KEY, &serde_json::to_vec(job)?)?,
-        )
+    fn label_refreshes(
+        &self,
+    ) -> std::sync::MutexGuard<'_, BTreeMap<String, LabelRefresh>> {
+        self.contact_label_refreshes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    fn contact_label_refresh(&self, account: &str) -> Result<Option<LabelRefresh>> {
-        self.store
-            .runtime(account, REFRESH_KEY)?
-            .map(|sealed| {
-                Ok(serde_json::from_slice(&self.vault.open_record(
-                    account,
-                    REFRESH_KEY,
-                    &sealed,
-                )?)?)
-            })
-            .transpose()
+    /// The queued fetch for an account, if any.
+    pub(crate) fn contact_label_refresh(&self, account: &str) -> Option<LabelRefresh> {
+        self.label_refreshes().get(account).cloned()
     }
 
-    /// Queue a label list refresh on the account's tick. Repeated triggers
+    /// Queue a label list fetch on the account's tick. Repeated triggers
     /// share one job, and a job already waiting out a retry delay keeps it.
-    pub(crate) fn queue_contact_label_refresh(&self, account: &str, source: &str) -> Result<()> {
-        let epoch = self.store.runtime(account, "logout-epoch")?;
-        if self
-            .contact_label_refresh(account)?
-            .is_some_and(|job| job.epoch == epoch)
-        {
-            return Ok(());
+    pub(crate) fn queue_contact_label_refresh(&self, account: &str, source: &str) {
+        let epoch = self.store.runtime(account, "logout-epoch").ok().flatten();
+        let queued = {
+            let mut jobs = self.label_refreshes();
+            if jobs.contains_key(account) {
+                false
+            } else {
+                jobs.insert(
+                    account.to_owned(),
+                    LabelRefresh {
+                        source: source.to_owned(),
+                        epoch,
+                        attempts: 0,
+                        not_before: 0,
+                        last_error: None,
+                    },
+                );
+                true
+            }
+        };
+        if queued {
+            self.wake_account(account);
         }
-        self.put_contact_label_refresh(
-            account,
-            &LabelRefresh {
-                source: source.to_owned(),
-                epoch,
-                attempts: 0,
-                not_before: 0,
-                last_error: None,
-            },
-        )?;
-        self.wake_account(account);
-        Ok(())
     }
 
-    /// Run a due queued refresh, queueing the once-per-start fetch first.
-    /// Local repair passes `allow_fetch = false` and does nothing. A failure
-    /// keeps the job with a growing delay and its reason.
+    /// Run a due queued fetch. With nothing queued this touches no store. A
+    /// failure keeps the job with a growing delay and its reason; a job
+    /// queued before a logout is dropped.
     pub(super) fn refresh_due_contact_labels(
         &self,
         account: &str,
-        allow_fetch: bool,
         permit: Option<&mut crate::account_network::AccountNetworkPermit>,
     ) -> Result<bool> {
-        if !allow_fetch {
-            return Ok(false);
-        }
-        if self.store.runtime(account, BOOT_KEY)?.as_deref() != Some(boot_token().as_bytes()) {
-            self.store
-                .put_runtime(account, BOOT_KEY, boot_token().as_bytes())?;
-            self.queue_contact_label_refresh(account, "connected")?;
-        }
-        let Some(mut job) = self.contact_label_refresh(account)? else {
+        let now = chrono::Utc::now().timestamp();
+        let Some(mut job) = self
+            .contact_label_refresh(account)
+            .filter(|job| job.not_before <= now)
+        else {
             return Ok(false);
         };
         if job.epoch != self.store.runtime(account, "logout-epoch")? {
             // Queued under an earlier authorization; never use it after logout.
-            self.store.clear_runtime(account, REFRESH_KEY)?;
+            self.clear_contact_label_refresh(account, &job.source);
             return Ok(false);
         }
-        let now = chrono::Utc::now().timestamp();
-        if job.not_before > now {
-            return Ok(false);
-        }
-        let source = job.source.clone();
         match self.fetch_contact_labels(account, permit) {
             Ok(_) => {
-                self.clear_contact_label_refresh(account, &source)?;
+                self.clear_contact_label_refresh(account, &job.source);
                 Ok(true)
             }
             Err(error) => {
                 job.attempts = job.attempts.saturating_add(1);
-                job.last_error = Some(wechat_error::ErrorCode::of(&error).map_or_else(
-                    || "contact_labels_fetch_failed".into(),
-                    |code| code.to_string(),
-                ));
+                job.last_error = Some(
+                    wechat_error::ErrorCode::of(&error)
+                        .map_or_else(|| "contact_labels_fetch_failed".into(), |code| code.to_string()),
+                );
                 if job.attempts >= MAX_ATTEMPTS {
-                    self.clear_contact_label_refresh(account, &source)?;
+                    self.clear_contact_label_refresh(account, &job.source);
                 } else {
                     job.not_before = now + (30i64 << (job.attempts - 1)).min(3600);
-                    self.put_contact_label_refresh(account, &job)?;
+                    let mut jobs = self.label_refreshes();
+                    if jobs.get(account).is_some_and(|current| current.source == job.source) {
+                        jobs.insert(account.to_owned(), job);
+                    }
                 }
                 Ok(false)
             }
         }
     }
 
-    fn clear_contact_label_refresh(&self, account: &str, source: &str) -> Result<()> {
-        if self
-            .contact_label_refresh(account)?
-            .is_some_and(|current| current.source == source)
-        {
-            self.store.clear_runtime(account, REFRESH_KEY)?;
+    fn clear_contact_label_refresh(&self, account: &str, source: &str) {
+        let mut jobs = self.label_refreshes();
+        if jobs.get(account).is_some_and(|current| current.source == source) {
+            jobs.remove(account);
         }
-        Ok(())
     }
 
     /// Fetch the account's labels (CGI 639) and rewrite the profile's
@@ -282,7 +254,7 @@ impl Core {
             .map(|label| label.id)
             .collect();
         if ids.iter().any(|id| !known.contains(id)) {
-            self.queue_contact_label_refresh(account, source)?;
+            self.queue_contact_label_refresh(account, source);
         }
         Ok(())
     }
@@ -298,7 +270,7 @@ impl Core {
                 .iter()
                 .map(|label| json!({"id":label.id,"name":label.name,"sortOrder":label.sort_order}))
                 .collect::<Vec<_>>(),
-            "refreshPending": self.store.runtime(account, REFRESH_KEY)?.is_some(),
+            "refreshPending": self.contact_label_refresh(account).is_some(),
         }))
     }
 

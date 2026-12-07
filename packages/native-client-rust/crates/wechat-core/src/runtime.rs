@@ -164,6 +164,8 @@ pub struct CoreShared {
     pub(crate) projection_command_attempts: std::sync::atomic::AtomicUsize,
     pub(crate) profile_format_key: Mutex<Option<zeroize::Zeroizing<Vec<u8>>>>,
     pub(crate) bootstrap_leases: Mutex<std::collections::BTreeSet<String>>,
+    /// Queued contact label list fetches, per account (`contact_labels.rs`).
+    pub(crate) contact_label_refreshes: Mutex<BTreeMap<String, contact_labels::LabelRefresh>>,
     pub(crate) startup_profiles_recovered: AtomicBool,
     pub(crate) media_storage_maintained: AtomicBool,
     pub(crate) gates: Mutex<BTreeMap<String, Arc<AsyncMutex<()>>>>,
@@ -432,6 +434,7 @@ impl Core {
                 projection_command_attempts: std::sync::atomic::AtomicUsize::new(0),
                 profile_format_key: Mutex::new(Some(crate::format::global_mmkv_format_key())),
                 bootstrap_leases: Mutex::new(bootstrap_leases),
+                contact_label_refreshes: Mutex::new(BTreeMap::new()),
                 startup_profiles_recovered: AtomicBool::new(false),
                 media_storage_maintained: AtomicBool::new(false),
                 ownership_generation: uuid::Uuid::new_v4().to_string(),
@@ -2577,7 +2580,7 @@ impl Core {
                 core.refresh_contact_remarks(&owned, true)?;
                 // A failed label refresh is kept with its reason and retried
                 // later; it never stops the tick.
-                let _ = core.refresh_due_contact_labels(&owned, true, Some(&mut permit));
+                let _ = core.refresh_due_contact_labels(&owned, Some(&mut permit));
                 if core.store.pending_sync_count(&owned)? == 0 {
                     if core.push_connected(&owned) {
                         core.publish_profile_checkpoint(&owned)?;
