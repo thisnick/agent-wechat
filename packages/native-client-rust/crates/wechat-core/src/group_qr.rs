@@ -4,9 +4,43 @@
 use super::*;
 
 impl Core {
-    /// Fetch the invite QR code of a group this account has joined.
-    pub fn group_qr_code(&self, account: &str, group: &str) -> Result<crate::GroupQrImage> {
+    /// Fetch the invite QR code of a group this account has joined. The live
+    /// read holds the account guard and session fence like other interactive
+    /// reads, and saves renewed credentials only if nothing replaced them.
+    pub(crate) async fn group_qr_code(
+        self: &Arc<Self>,
+        account: &str,
+        group: &str,
+    ) -> Result<crate::GroupQrImage> {
         ensure!(group.ends_with("@chatroom"), codes::INVALID_GROUP_IDENTITY);
+        self.session_request(account, "group_qr_code", |fence| async move {
+            let guard = self.lock_account(account).await?;
+            let core = self.clone();
+            let (account, group) = (account.to_owned(), group.to_owned());
+            blocking(move || {
+                core.ensure_joined_group(&account, &group)?;
+                let mut permit = crate::account_network::AccountNetworkPermit {
+                    guard: Some(guard),
+                    runtime: tokio::runtime::Handle::current(),
+                };
+                let mut state = core.session_state(&account, &fence)?;
+                let expected = core
+                    .store
+                    .runtime(&account, "account-state")?
+                    .context(codes::AUTH_REQUIRED)?;
+                let desired = core.store.runtime(&account, "desired")?;
+                let raw = permit.transfer(&core, &account, || {
+                    core.account_upstream(&account)?
+                        .group_qr_code_raw(&mut state, &group)
+                })?;
+                core.save_network_state(&account, &state, &expected, &fence, desired.as_deref())?;
+                qr_image(&raw)
+            })
+            .await
+        })
+        .await
+    }
+    fn ensure_joined_group(&self, account: &str, group: &str) -> Result<()> {
         let contact = self.group_contact(account, group)?;
         ensure!(
             contact.is_group
@@ -15,41 +49,40 @@ impl Core {
                 && integer(&contact.raw_fields, "is_in_chat_room") == Some(1),
             codes::ORDINARY_GROUP_REQUIRED
         );
-        let mut state = self.account_state(account)?;
-        let capture = |state: &mut AccountState| -> Result<wechat_protocol::GroupQrCode> {
-            let raw = self
-                .account_upstream(account)?
-                .group_qr_code_raw(state, group)?;
-            self.save_state(account, state)?;
-            wechat_protocol::decode_group_qr_code(&raw)
-        };
-        let code = match capture(&mut state) {
-            Err(error) if auth_rejected(&error) => {
-                state = self
-                    .account_upstream(account)?
-                    .renew_session(&state, "agent-wechat group QR code")?;
-                capture(&mut state)
-            }
-            other => other,
-        }
-        .map_err(|error| {
-            if wechat_protocol::ServiceRejected::find(&error).is_some() {
-                error.context(codes::GROUP_QR_CODE_UNAVAILABLE)
-            } else {
-                error
-            }
-        })?;
-        let png = if code.image.is_empty() {
-            let url = code
-                .url
-                .as_deref()
-                .context(codes::GROUP_QR_CODE_UNAVAILABLE)?;
-            crate::qr_png(url)?
-        } else {
-            code.image
-        };
-        Ok(crate::GroupQrImage { png, url: code.url })
+        Ok(())
     }
+}
+
+/// Turn a CGI 168 reply into an image to show: WeChat's own image when it
+/// sent one, or a PNG drawn from the code's text.
+fn qr_image(raw: &[u8]) -> Result<crate::GroupQrImage> {
+    let code = wechat_protocol::decode_group_qr_code(raw).map_err(|error| {
+        if wechat_protocol::ServiceRejected::find(&error).is_some() {
+            error.context(codes::GROUP_QR_CODE_UNAVAILABLE)
+        } else {
+            error
+        }
+    })?;
+    let (bytes, media_type) = if code.image.is_empty() {
+        let url = code
+            .url
+            .as_deref()
+            .context(codes::GROUP_QR_CODE_UNAVAILABLE)?;
+        (crate::qr_png(url)?, "image/png")
+    } else {
+        let media_type = match code.image.as_slice() {
+            [0x89, b'P', b'N', b'G', ..] => "image/png",
+            [0xff, 0xd8, 0xff, ..] => "image/jpeg",
+            [b'G', b'I', b'F', b'8', ..] => "image/gif",
+            _ => bail!(codes::GROUP_QR_CODE_UNAVAILABLE),
+        };
+        (code.image, media_type)
+    };
+    Ok(crate::GroupQrImage {
+        bytes,
+        media_type,
+        url: code.url,
+    })
 }
 
 #[cfg(test)]
@@ -73,10 +106,11 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_url_only_reply_is_drawn_and_a_rejection_has_its_own_code() {
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_url_only_reply_is_drawn_and_a_rejection_has_its_own_code() {
         let (_temp, mut core) = fixture();
-        assert!(codes::GROUP_CONTACT_UNAVAILABLE.is(&core.group_qr_code("one", ROOM).unwrap_err()));
+        assert!(codes::GROUP_CONTACT_UNAVAILABLE
+            .is(&core.group_qr_code("one", ROOM).await.unwrap_err()));
         let (location, keys) = core.profile_location_keys("one").unwrap();
         let joined = [
             ("local_type", "1"),
@@ -99,13 +133,14 @@ mod tests {
         .unwrap();
         let shared = Arc::get_mut(&mut Arc::get_mut(&mut core).unwrap().shared).unwrap();
         shared.upstream = Arc::new(QrReply(0));
-        let image = core.group_qr_code("one", ROOM).unwrap();
-        assert!(image.png.starts_with(b"\x89PNG"));
+        let image = core.group_qr_code("one", ROOM).await.unwrap();
+        assert!(image.bytes.starts_with(b"\x89PNG"));
+        assert_eq!(image.media_type, "image/png");
         assert_eq!(image.url.as_deref(), Some("https://example.invalid/g"));
 
         let shared = Arc::get_mut(&mut Arc::get_mut(&mut core).unwrap().shared).unwrap();
         shared.upstream = Arc::new(QrReply(-1));
-        let error = core.group_qr_code("one", ROOM).unwrap_err();
+        let error = core.group_qr_code("one", ROOM).await.unwrap_err();
         assert!(codes::GROUP_QR_CODE_UNAVAILABLE.is(&error));
     }
 }

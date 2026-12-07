@@ -222,6 +222,13 @@ fn cases() -> Vec<Case> {
         case(
             "PATCH",
             &room(""),
+            Some(json!({"remark":"  "})),
+            k,
+            [INVALID; 3],
+        ),
+        case(
+            "PATCH",
+            &room(""),
             Some(json!({"name":"New","remark":"Hikes"})),
             k,
             [INVALID; 3],

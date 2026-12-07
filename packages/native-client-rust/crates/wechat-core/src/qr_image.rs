@@ -1,11 +1,13 @@
 //! QR code images the daemon returns or draws itself.
 
-/// One invite QR code, as a PNG to show.
+/// One invite QR code, as an image to show.
 #[derive(Debug)]
 pub struct GroupQrImage {
-    /// PNG bytes: WeChat's own image, or one drawn from `url` when WeChat sent
-    /// only the text.
-    pub png: Vec<u8>,
+    /// WeChat's own image, or a PNG drawn from `url` when WeChat sent only the
+    /// text.
+    pub bytes: Vec<u8>,
+    /// `image/png`, `image/jpeg` or `image/gif`, from the image's own header.
+    pub media_type: &'static str,
     /// The text the code holds, when WeChat sent it.
     pub url: Option<String>,
 }

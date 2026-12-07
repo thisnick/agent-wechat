@@ -194,15 +194,20 @@ pub async fn group(r: &Remote, config: &settings::File, command: GroupCommand) -
         GroupCommand::Remark {
             id,
             remark,
-            clear: _,
+            clear,
             options,
         } => {
             // clap guarantees exactly one of a remark or --clear.
-            let body = json!({"remark": remark.as_deref().unwrap_or("").trim()});
+            let remark = remark.as_deref().unwrap_or("").trim();
+            if !clear && remark.is_empty() {
+                bail!("a remark of only spaces is not allowed; use --clear to clear it");
+            }
+            let body = json!({ "remark": remark });
             group_update(r, config, &id, body, options).await
         }
         GroupCommand::Announce { id, text, options } => {
             let path = format!("groups/{}/announcement", encode(&id));
+            let text = text.replace("\r\n", "\n");
             let body = json!({"text": text.trim_matches([' ', '\n', '\r'])});
             mutation(r, config, reqwest::Method::PUT, &path, body, options).await
         }

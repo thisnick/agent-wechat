@@ -118,14 +118,16 @@ async fn qr_code(
     Extension(c): Extension<Claims>,
     Path((a, id)): Path<(String, String)>,
 ) -> ApiResult<Response> {
-    c.require(Some(&a), "read")?;
+    // The code lets anyone who scans it join, so it needs the scope that
+    // changes membership.
+    c.require(Some(&a), "admin")?;
     let image = app.core.groups(&a).qr_code(&id).await?;
     let mut response = (
         [
-            ("content-type", "image/png"),
+            ("content-type", image.media_type),
             ("cache-control", "private, no-store"),
         ],
-        image.png,
+        image.bytes,
     )
         .into_response();
     if let Some(url) = image.url.and_then(|url| url.parse().ok()) {
@@ -194,10 +196,13 @@ async fn update(
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let action = match (input.name, input.remark, input.saved_to_contacts) {
         (Some(name), None, None) => GroupMutation::Rename { group_id: id, name },
-        (None, Some(remark), None) => GroupMutation::Remark {
-            group_id: id,
-            remark: remark.trim().to_owned(),
-        },
+        // An empty string clears the remark; one of only spaces is a mistake.
+        (None, Some(remark), None) if remark.is_empty() || !remark.trim().is_empty() => {
+            GroupMutation::Remark {
+                group_id: id,
+                remark: remark.trim().to_owned(),
+            }
+        }
         (None, None, Some(saved)) => GroupMutation::SaveToContacts {
             group_id: id,
             saved,
@@ -278,7 +283,11 @@ async fn set_announcement(
     headers: HeaderMap,
     Json(input): Json<contracts::NativeGroupAnnouncementRequest>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
-    let text = input.text.trim_matches([' ', '\n', '\r']).to_owned();
+    let text = input
+        .text
+        .replace("\r\n", "\n")
+        .trim_matches([' ', '\n', '\r'])
+        .to_owned();
     let action = GroupMutation::SetAnnouncement { group_id: id, text };
     submit(app, c, a, headers, action).await
 }

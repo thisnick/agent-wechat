@@ -11189,7 +11189,7 @@
         "responses": {
           "200": {
             "content": {
-              "image/png": {
+              "image/*": {
                 "schema": {
                   "format": "binary",
                   "type": "string"
@@ -11208,11 +11208,11 @@
         "security": [
           {
             "bearer": [
-              "read"
+              "admin"
             ]
           }
         ],
-        "summary": "Fetch a joined group's invite QR code live from WeChat, as a PNG. It is valid for about 7 days and is not saved. When WeChat sends the code's text, the `X-QR-Code-Url` header carries it.",
+        "summary": "Fetch a joined group's invite QR code live from WeChat, as an image (PNG unless WeChat sends another format). It is valid for about 7 days and is not saved. When WeChat sends the code's text, the `X-QR-Code-Url` header carries it.",
         "tags": [
           "groups"
         ]

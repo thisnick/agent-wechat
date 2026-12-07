@@ -493,7 +493,8 @@ pub fn group_mutation_requests(
         GroupMutation::Pin { .. }
         | GroupMutation::Remark { .. }
         | GroupMutation::SaveToContacts { .. } => bail!("contact_snapshot_required"),
-        GroupMutation::SetAnnouncement { .. } => bail!("announcement_context_required"),
+        // Needs the clock and fresh IDs: use group_announcement_request.
+        GroupMutation::SetAnnouncement { .. } => bail!("invalid_group_operation"),
         GroupMutation::Create { members, name } => {
             let mut fields = vec![
                 p::bytes(1, &base()?),
