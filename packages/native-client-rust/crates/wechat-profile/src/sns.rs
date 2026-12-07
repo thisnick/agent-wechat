@@ -73,10 +73,23 @@ fn split_item<'a, 'i>(doc: &'a roxmltree::Document<'i>) -> Result<(Src<'a, 'i>, 
     Ok((timeline, root.child("LocalExtraInfo")))
 }
 
-fn write_item(t: Src<'_, '_>, overlay: &TimelineOverlay, extra: &MomentLocalExtra) -> String {
-    let mut x = Xml::default();
+/// Write a row. `controls` says placeholders in the `<TimelineObject>` text
+/// stand for control characters, and `extra_controls` the same for
+/// `<LocalExtraInfo>` (see [`sns_xml::parseable`]).
+fn write_item(
+    t: Src<'_, '_>,
+    overlay: &TimelineOverlay,
+    extra: &MomentLocalExtra,
+    controls: bool,
+    extra_controls: bool,
+) -> String {
+    let mut x = Xml {
+        controls,
+        ..Xml::default()
+    };
     x.open("SnsDataItem");
     write_timeline(&mut x, t, overlay);
+    x.controls = extra_controls;
     extra.write(&mut x);
     x.close("SnsDataItem");
     x.out
@@ -107,8 +120,10 @@ pub fn stage_moment(object: &MomentObject, is_bidirectional_fan: bool) -> Result
         return Err(ProfileError::ResourceLimit);
     }
     // The post XML need not be UTF-8 on the wire; invalid sequences read as
-    // U+FFFD, as the protocol's string fields do.
+    // U+FFFD, as the protocol's string fields do. A reference to a control
+    // character, which pugixml reads, is written back as pugixml writes it.
     let text = String::from_utf8_lossy(&object.object_desc);
+    let (text, controls) = sns_xml::parseable(&text, true);
     let doc = roxmltree::Document::parse(&text).map_err(|_| ProfileError::InvalidMetadata)?;
     let (timeline, _) = split_item(&doc)?;
     let overlay = TimelineOverlay {
@@ -119,13 +134,20 @@ pub fn stage_moment(object: &MomentObject, is_bidirectional_fan: bool) -> Result
         predownload: object.predownload.clone().unwrap_or_default(),
     };
     let extra = MomentLocalExtra::from_object(object, is_bidirectional_fan);
-    let content = write_item(timeline, &overlay, &extra);
+    // `<LocalExtraInfo>` is built from the object's own fields, which hold
+    // no placeholders.
+    let content = write_item(timeline, &overlay, &extra, controls, false);
     if content.len() > MAX_MOMENT_CONTENT_BYTES {
         return Err(ProfileError::ResourceLimit);
     }
+    let user_name = timeline.str("username");
     Ok(StagedMoment {
         tid: object.id,
-        user_name: timeline.str("username").to_owned(),
+        user_name: if controls {
+            sns_xml::with_controls(user_name)
+        } else {
+            user_name.to_owned()
+        },
         content: Some(content),
     })
 }
@@ -134,12 +156,15 @@ pub fn stage_moment(object: &MomentObject, is_bidirectional_fan: bool) -> Result
 /// when it rewrites a row it already holds.
 #[cfg(test)]
 fn restage_stored(content: &str) -> Result<String> {
-    let doc = roxmltree::Document::parse(content).map_err(|_| ProfileError::InvalidMetadata)?;
+    let (content, controls) = sns_xml::parseable(content, true);
+    let doc = roxmltree::Document::parse(&content).map_err(|_| ProfileError::InvalidMetadata)?;
     let (timeline, local) = split_item(&doc)?;
     let overlay = TimelineOverlay::from_stored(timeline);
     Ok(write_item(
         timeline,
         &overlay,
         &MomentLocalExtra::parse(local),
+        controls,
+        controls,
     ))
 }

@@ -532,6 +532,60 @@ fn control_characters_are_written_as_pugixml_does_and_read_back_as_replacements(
 }
 
 #[test]
+fn control_references_in_server_xml_are_stored_as_pugixml_writes_them() {
+    let (_temp, location, keys, options) = profile();
+    // pugixml reads `&#1;` and `&#x1f;` as control characters and writes them
+    // back as `&#01;` and `&#31;`; an XML 1.0 parser refuses them.
+    let mut object = server_object();
+    object.object_desc = SERVER_XML
+        .replace(
+            r#"<contentDesc>a &amp; b &lt;c&gt; "q"</contentDesc>"#,
+            "<contentDesc>a&#1;b</contentDesc>",
+        )
+        .replace(r#"poiName="Café &amp; Bar""#, r#"poiName="C&#x1f;afé""#)
+        .replace(
+            "<username>wxid_author</username>",
+            "<username>wxid_au&#2;thor</username>",
+        )
+        .into_bytes();
+    let staged = stage_moment(&object, true).unwrap();
+    let content = staged.content.clone().unwrap();
+    let expected = EXPECTED_ROW
+        .replace(
+            "<contentDesc>a &amp; b &lt;c&gt; \"q\"</contentDesc>",
+            "<contentDesc>a&#01;b</contentDesc>",
+        )
+        .replace("poiName=\"Café &amp; Bar\"", "poiName=\"C&#31;afé\"")
+        .replace(
+            "<username>wxid_author</username>",
+            "<username>wxid_au&#02;thor</username>",
+        );
+    assert_eq!(content, expected);
+    // The column holds the character itself, as the official client's does.
+    assert_eq!(staged.user_name, "wxid_au\u{2}thor");
+    apply_moment(&location, &keys, &staged, &options).unwrap();
+    let post = reader(&location, &keys)
+        .moment(staged.tid)
+        .unwrap()
+        .unwrap();
+    assert_eq!(post.content_desc, "a\u{FFFD}b");
+    // A stored row with them is written again unchanged.
+    assert_eq!(restage_stored(&content).unwrap(), content);
+    // A reference to a character that is not a control character, and any
+    // reference in XML that already holds a placeholder noncharacter, reads
+    // as U+FFFD; the noncharacter itself is kept.
+    let mut object = server_object();
+    object.object_desc = SERVER_XML
+        .replace(
+            r#"<contentDesc>a &amp; b &lt;c&gt; "q"</contentDesc>"#,
+            "<contentDesc>&#xFFFE;\u{FDD1}&#1;</contentDesc>",
+        )
+        .into_bytes();
+    let content = stage_moment(&object, true).unwrap().content.unwrap();
+    assert!(content.contains("<contentDesc>\u{FFFD}\u{FDD1}\u{FFFD}</contentDesc>"));
+}
+
+#[test]
 fn a_post_removed_by_another_list_reads_as_a_gap() {
     let (_temp, location, keys, options) = profile();
     let feed = MomentTimeline::Feed;

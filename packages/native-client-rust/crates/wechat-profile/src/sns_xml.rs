@@ -9,12 +9,102 @@
 //!   feed and carriage return, as `&#NN;`. Attributes escape `&`, `<`, `"` and
 //!   every control character, `>` and `'` excepted.
 //! - Integers are decimal; floats are `%.9g`; booleans are `0` or `1`.
+//! - pugixml reads a character reference to any character, such as `&#1;`,
+//!   which an XML 1.0 parser refuses; see [`parseable`].
+use std::borrow::Cow;
 use std::fmt::Write as _;
+
+/// The first of the 32 noncharacters U+FDD0 to U+FDEF. While post XML is
+/// parsed to be written again, `PLACEHOLDER + n` stands for a reference to
+/// control character `n`, which [`Xml`] then writes as pugixml writes that
+/// character.
+const PLACEHOLDER: u32 = 0xFDD0;
+
+fn placeholder(c: char) -> Option<u32> {
+    let code = c as u32;
+    (PLACEHOLDER..PLACEHOLDER + 32)
+        .contains(&code)
+        .then(|| code - PLACEHOLDER)
+}
+
+/// The control character `c` stands for when it is written: itself below
+/// U+0020, or with `controls` a placeholder's character.
+fn control(c: char, controls: bool) -> Option<u32> {
+    match c as u32 {
+        code if code < 32 => Some(code),
+        _ if controls => placeholder(c),
+        _ => None,
+    }
+}
+
+/// Whether XML 1.0 allows this character.
+fn xml_char(c: u32) -> bool {
+    matches!(c, 0x9 | 0xA | 0xD | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF)
+}
+
+/// Make post XML parseable by an XML 1.0 parser: replace each character
+/// reference to a character XML does not allow, such as `&#1;`.
+///
+/// With `keep_controls`, a reference to a control character from U+0001 to
+/// U+001F becomes its placeholder, and the returned flag says placeholders
+/// were used: a writer with `controls` set writes them back as pugixml writes
+/// the character the server's reference stands for (`&#1;` as `&#01;`). Any
+/// other such reference, and every one without `keep_controls` or in text
+/// that already holds a placeholder character, becomes U+FFFD. Other text is
+/// unchanged.
+pub(crate) fn parseable(content: &str, keep_controls: bool) -> (Cow<'_, str>, bool) {
+    if !content.contains("&#") {
+        return (Cow::Borrowed(content), false);
+    }
+    let keep = keep_controls && !content.chars().any(|c| placeholder(c).is_some());
+    let mut used = false;
+    let mut out = String::with_capacity(content.len());
+    let mut rest = content;
+    while let Some(start) = rest.find("&#") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        let (radix, digits) = match after.strip_prefix(['x', 'X']) {
+            Some(hex) => (16, hex),
+            None => (10, after),
+        };
+        let end = digits.find(';');
+        let value = end
+            .filter(|end| *end > 0 && *end <= 8)
+            .and_then(|end| u32::from_str_radix(&digits[..end], radix).ok());
+        match (value, end) {
+            (Some(value), Some(end)) if !xml_char(value) => {
+                let kept = (keep && (1..32).contains(&value))
+                    .then(|| char::from_u32(PLACEHOLDER + value))
+                    .flatten();
+                used |= kept.is_some();
+                out.push(kept.unwrap_or('\u{FFFD}'));
+                rest = &digits[end + 1..];
+            }
+            _ => {
+                out.push_str("&#");
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    (Cow::Owned(out), used)
+}
+
+/// `value` with each placeholder turned back into its control character.
+pub(crate) fn with_controls(value: &str) -> String {
+    value
+        .chars()
+        .map(|c| placeholder(c).and_then(char::from_u32).unwrap_or(c))
+        .collect()
+}
 
 /// A raw-format pugixml document being written.
 #[derive(Default)]
 pub(crate) struct Xml {
     pub(crate) out: String,
+    /// Whether placeholders in the text written stand for control characters
+    /// (see [`parseable`]).
+    pub(crate) controls: bool,
 }
 
 impl Xml {
@@ -31,7 +121,7 @@ impl Xml {
     /// `text().set(value)`: `<tag>value</tag>`, also when `value` is empty.
     pub(crate) fn text(&mut self, tag: &str, value: &str) {
         self.open(tag);
-        escape_text(&mut self.out, value);
+        escape_text(&mut self.out, value, self.controls);
         self.close(tag);
     }
     /// A text child written only when not empty.
@@ -54,13 +144,13 @@ impl Xml {
         let _ = write!(self.out, "<{tag}");
         for (name, value) in &attributes.0 {
             let _ = write!(self.out, " {name}=\"");
-            escape_attribute(&mut self.out, value);
+            escape_attribute(&mut self.out, value, self.controls);
             self.out.push('"');
         }
         match text {
             Some(text) => {
                 self.out.push('>');
-                escape_text(&mut self.out, text);
+                escape_text(&mut self.out, text, self.controls);
                 self.close(tag);
             }
             None => self.out.push_str("/>"),
@@ -88,31 +178,35 @@ impl Attributes {
     }
 }
 
-fn escape_text(out: &mut String, value: &str) {
+fn escape_text(out: &mut String, value: &str, controls: bool) {
     for c in value.chars() {
         match c {
             '&' => out.push_str("&amp;"),
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),
             '\t' | '\n' | '\r' => out.push(c),
-            c if (c as u32) < 32 => {
-                let _ = write!(out, "&#{:02};", c as u32);
-            }
-            c => out.push(c),
+            c => match control(c, controls) {
+                Some(code) => {
+                    let _ = write!(out, "&#{code:02};");
+                }
+                None => out.push(c),
+            },
         }
     }
 }
 
-fn escape_attribute(out: &mut String, value: &str) {
+fn escape_attribute(out: &mut String, value: &str, controls: bool) {
     for c in value.chars() {
         match c {
             '&' => out.push_str("&amp;"),
             '<' => out.push_str("&lt;"),
             '"' => out.push_str("&quot;"),
-            c if (c as u32) < 32 => {
-                let _ = write!(out, "&#{:02};", c as u32);
-            }
-            c => out.push(c),
+            c => match control(c, controls) {
+                Some(code) => {
+                    let _ = write!(out, "&#{code:02};");
+                }
+                None => out.push(c),
+            },
         }
     }
 }
@@ -283,7 +377,7 @@ pub(crate) fn copy_subtree(x: &mut Xml, node: roxmltree::Node<'_, '_>) {
     let _ = write!(x.out, "<{tag}");
     for attribute in node.attributes() {
         let _ = write!(x.out, " {}=\"", attribute.name());
-        escape_attribute(&mut x.out, attribute.value());
+        escape_attribute(&mut x.out, attribute.value(), x.controls);
         x.out.push('"');
     }
     let children: Vec<_> = node
@@ -303,7 +397,7 @@ pub(crate) fn copy_subtree(x: &mut Xml, node: roxmltree::Node<'_, '_>) {
         if child.is_element() {
             copy_subtree(x, child);
         } else if let Some(text) = child.text() {
-            escape_text(&mut x.out, text);
+            escape_text(&mut x.out, text, x.controls);
         }
     }
     x.close(tag);
