@@ -174,3 +174,143 @@ fn forward_disabled_app_messages_are_refused() {
     .unwrap_err();
     assert!(codes::FORWARD_DISABLED.is(&error), "{error:#}");
 }
+
+#[test]
+fn an_image_item_takes_the_standard_cdn_copy_and_its_thumbnail() {
+    let xml = "<msg><img aeskey=\"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a\" cdnmidimgurl=\"mid-id\" \
+               cdnbigimgurl=\"big-id\" length=\"300\" hdlength=\"900\" cdnthumburl=\"thumb-id\" \
+               cdnthumblength=\"40\" md5=\"0123456789ABCDEF0123456789ABCDEF\"/></msg>";
+    let mut item = RecordDataItem::default();
+    assert_eq!(image_item(&mut item, xml).unwrap(), "[Image]");
+    assert_eq!((item.datatype, item.data_fmt.as_deref()), (2, Some("jpg")));
+    assert_eq!(item.cdn_encry_ver, Some(1));
+    assert_eq!(item.cdn_data_url.as_deref(), Some("mid-id"));
+    assert_eq!(item.cdn_thumb_url.as_deref(), Some("thumb-id"));
+    // Without `cdnthumbaeskey` the thumbnail uses the image's key.
+    assert_eq!(item.cdn_data_key, item.cdn_thumb_key);
+    assert_eq!((item.data_size, item.thumb_size), (Some(300), Some(40)));
+    assert_eq!(
+        item.full_md5.as_deref(),
+        Some("0123456789abcdef0123456789abcdef")
+    );
+
+    // Only an original: its URL and size are used.
+    let xml = "<msg><img aeskey=\"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a\" cdnbigimgurl=\"big-id\" \
+               hdlength=\"900\"/></msg>";
+    let mut item = RecordDataItem::default();
+    image_item(&mut item, xml).unwrap();
+    assert_eq!(
+        (item.cdn_data_url.as_deref(), item.data_size),
+        (Some("big-id"), Some(900))
+    );
+
+    let error = image_item(&mut RecordDataItem::default(), "<msg><img/></msg>").unwrap_err();
+    assert!(
+        codes::UNSUPPORTED_COMBINE_MESSAGE_TYPE.is(&error),
+        "{error:#}"
+    );
+}
+
+#[test]
+fn a_video_item_takes_the_cdn_video_and_its_thumbnail() {
+    let xml =
+        "<msg><videomsg aeskey=\"0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b\" cdnvideourl=\"video-id\" \
+               length=\"9000\" playlength=\"4\" cdnthumburl=\"thumb-id\" cdnthumblength=\"70\" \
+               cdnthumbaeskey=\"0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c\"/></msg>";
+    let mut item = RecordDataItem::default();
+    assert_eq!(video_item(&mut item, xml).unwrap(), "[Video]");
+    assert_eq!((item.datatype, item.data_fmt.as_deref()), (4, Some("mp4")));
+    assert_eq!(
+        (item.cdn_data_url.as_deref(), item.cdn_data_key.as_deref()),
+        (Some("video-id"), Some("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"))
+    );
+    assert_eq!(
+        item.cdn_thumb_key.as_deref(),
+        Some("0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c")
+    );
+    assert_eq!(
+        (item.data_size, item.thumb_size, item.duration),
+        (Some(9000), Some(70), Some(4))
+    );
+
+    let error = video_item(&mut RecordDataItem::default(), "<msg><videomsg/></msg>").unwrap_err();
+    assert!(
+        codes::UNSUPPORTED_COMBINE_MESSAGE_TYPE.is(&error),
+        "{error:#}"
+    );
+}
+
+#[test]
+fn a_sticker_item_keeps_its_md5_and_url() {
+    let xml = "<msg><emoji md5=\"0123456789abcdef0123456789abcdef\" type=\"2\" len=\"5721\" \
+               cdnurl=\"http://snsvideo.c2c.wechat.com/s\" aeskey=\"0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d\"/>\
+               <gameext type=\"0\" content=\"0\"/></msg>";
+    let mut item = RecordDataItem::default();
+    assert_eq!(sticker_item(&mut item, xml).unwrap(), "[Sticker]");
+    assert_eq!(
+        (item.datatype, item.data_desc.as_deref()),
+        (37, Some("[Sticker]"))
+    );
+    assert_eq!(
+        item.full_md5.as_deref(),
+        Some("0123456789abcdef0123456789abcdef")
+    );
+    assert_eq!(
+        item.cdn_data_url.as_deref(),
+        Some("http://snsvideo.c2c.wechat.com/s")
+    );
+    assert_eq!(item.data_size, Some(5721));
+
+    let error = sticker_item(
+        &mut RecordDataItem::default(),
+        "<msg><emoji type=\"2\"/></msg>",
+    )
+    .unwrap_err();
+    assert!(
+        codes::UNSUPPORTED_COMBINE_MESSAGE_TYPE.is(&error),
+        "{error:#}"
+    );
+    // A dice or rock-paper-scissors sticker can't be forwarded.
+    let game = "<msg><emoji md5=\"0123456789abcdef0123456789abcdef\" type=\"2\"/>\
+                <gameext type=\"2\" content=\"4\"/></msg>";
+    let error = sticker_item(&mut RecordDataItem::default(), game).unwrap_err();
+    assert!(
+        codes::UNSUPPORTED_FORWARD_MESSAGE_TYPE.is(&error),
+        "{error:#}"
+    );
+}
+
+#[test]
+fn a_location_item_keeps_the_pin() {
+    let xml = "<msg><location x=\"37.7749\" y=\"-122.4194\" scale=\"15\" label=\"Market St\" \
+               poiname=\"Ferry Building\" poiid=\"poi-1\"/></msg>";
+    let mut item = RecordDataItem::default();
+    assert_eq!(
+        location_item(&mut item, xml).unwrap(),
+        "[Location] Ferry Building"
+    );
+    assert_eq!(item.datatype, 6);
+    assert_eq!(item.data_title.as_deref(), Some("Ferry Building"));
+    assert_eq!(item.data_desc.as_deref(), Some("Market St"));
+    let pin = item.location.expect("locitem");
+    assert_eq!(
+        (pin.lat.as_str(), pin.lng.as_str()),
+        ("37.7749", "-122.4194")
+    );
+    assert_eq!(pin.scale, Some(15));
+    assert_eq!(
+        (
+            pin.label.as_deref(),
+            pin.poiname.as_deref(),
+            pin.poiid.as_deref()
+        ),
+        (Some("Market St"), Some("Ferry Building"), Some("poi-1"))
+    );
+
+    let error =
+        location_item(&mut RecordDataItem::default(), "<msg><location/></msg>").unwrap_err();
+    assert!(
+        codes::UNSUPPORTED_FORWARD_MESSAGE_TYPE.is(&error),
+        "{error:#}"
+    );
+}
