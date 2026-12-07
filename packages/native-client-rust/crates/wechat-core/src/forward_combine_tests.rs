@@ -132,7 +132,20 @@ fn quotes_files_stickers_and_histories_map_to_their_record_items() {
         (item.datatype, item.data_desc.as_deref()),
         (37, Some("[Sticker]"))
     );
-    assert_eq!(item.cdn_thumb_key.as_deref(), Some("k"));
+    // Like a sticker message: an `<emojiitem>` with only the MD5, the size, and no CDN fields.
+    assert_eq!(
+        item.preserved_child_xml.as_deref(),
+        Some(
+            "<emojiitem><md5>0123456789abcdef0123456789abcdef</md5><uiemoticontype>0</uiemoticontype>\
+             <uigametype>0</uigametype><uigamecontent>0</uigamecontent><showrewardtips>0</showrewardtips>\
+             <uiemoticonwidth>0</uiemoticonwidth><uiemoticonheight>0</uiemoticonheight></emojiitem>"
+        )
+    );
+    assert_eq!(item.data_size, Some(5));
+    assert_eq!(
+        (item.cdn_data_url, item.cdn_thumb_url, item.full_md5),
+        (None, None, None)
+    );
     assert_eq!(preview, "[Sticker]");
 
     let (item, preview) =
@@ -241,35 +254,7 @@ fn a_video_item_takes_the_cdn_video_and_its_thumbnail() {
 }
 
 #[test]
-fn a_sticker_item_keeps_its_md5_and_url() {
-    let xml = "<msg><emoji md5=\"0123456789abcdef0123456789abcdef\" type=\"2\" len=\"5721\" \
-               cdnurl=\"http://snsvideo.c2c.wechat.com/s\" aeskey=\"0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d\"/>\
-               <gameext type=\"0\" content=\"0\"/></msg>";
-    let mut item = RecordDataItem::default();
-    assert_eq!(sticker_item(&mut item, xml).unwrap(), "[Sticker]");
-    assert_eq!(
-        (item.datatype, item.data_desc.as_deref()),
-        (37, Some("[Sticker]"))
-    );
-    assert_eq!(
-        item.full_md5.as_deref(),
-        Some("0123456789abcdef0123456789abcdef")
-    );
-    assert_eq!(
-        item.cdn_data_url.as_deref(),
-        Some("http://snsvideo.c2c.wechat.com/s")
-    );
-    assert_eq!(item.data_size, Some(5721));
-
-    let error = sticker_item(
-        &mut RecordDataItem::default(),
-        "<msg><emoji type=\"2\"/></msg>",
-    )
-    .unwrap_err();
-    assert!(
-        codes::UNSUPPORTED_COMBINE_MESSAGE_TYPE.is(&error),
-        "{error:#}"
-    );
+fn game_stickers_are_refused() {
     // A dice or rock-paper-scissors sticker can't be forwarded.
     let game = "<msg><emoji md5=\"0123456789abcdef0123456789abcdef\" type=\"2\"/>\
                 <gameext type=\"2\" content=\"4\"/></msg>";
@@ -313,4 +298,307 @@ fn a_location_item_keeps_the_pin() {
         codes::UNSUPPORTED_FORWARD_MESSAGE_TYPE.is(&error),
         "{error:#}"
     );
+}
+// A sticker as the server delivers it: spaced attributes, every field, `<gameext>` beside
+// `<emoji>`. Shape follows received type-47 messages; values are synthetic.
+const SERVER_STICKER: &str = "<msg><emoji fromusername = \"wxid_a\" tousername = \"wxid_b\" type=\"2\" \
+    idbuffer=\"media:0_0\" md5=\"0123456789ABCDEF0123456789ABCDEF\" len = \"27288\" productid=\"\" \
+    cdnurl = \"http://snsvideo.c2c.wechat.com/s?m=1&amp;f=2\" designerid = \"\" thumburl = \"\" \
+    encrypturl = \"http://snsvideo.c2c.wechat.com/e?m=1&amp;f=2\" \
+    aeskey= \"fedcba9876543210fedcba9876543210\" externurl = \"\" externmd5 = \"\" width= \"220\" \
+    height= \"150\" tpurl= \"\" tpauthkey= \"\" ></emoji> <gameext type=\"0\" content=\"0\" ></gameext> </msg>";
+
+/// The `<emojiitem>` values a sticker message gets; also checks `sticker_item` writes exactly them.
+fn sticker_emoji(content: &str) -> EmojiItem {
+    let doc = parse_xml_bounded(content.trim(), 128 * 1024).expect("sticker XML");
+    let emoji = emoji_item(doc.root_element()).expect("emojiitem");
+    let mut item = RecordDataItem::default();
+    assert_eq!(sticker_item(&mut item, content).unwrap(), "[Sticker]");
+    assert_eq!(item.preserved_child_xml, Some(emoji.to_xml()));
+    emoji
+}
+
+#[test]
+fn a_sticker_is_described_by_an_emojiitem() {
+    assert_eq!(
+        sticker_emoji(SERVER_STICKER),
+        EmojiItem {
+            md5: "0123456789abcdef0123456789abcdef".into(),
+            emoticon_type: 2,
+            cdn_url: Some("http://snsvideo.c2c.wechat.com/s?m=1&f=2".into()),
+            encrypt_url: Some("http://snsvideo.c2c.wechat.com/e?m=1&f=2".into()),
+            aes_key: Some("fedcba9876543210fedcba9876543210".into()),
+            width: 220,
+            height: 150,
+            ..Default::default()
+        }
+    );
+    let mut item = RecordDataItem::default();
+    sticker_item(&mut item, SERVER_STICKER).unwrap();
+    assert_eq!(
+        (item.datatype, item.data_desc.as_deref()),
+        (37, Some("[Sticker]"))
+    );
+    // The official client writes no file fields for a sticker; the `<emojiitem>` replaces them.
+    assert_eq!((item.cdn_data_url, item.cdn_data_key), (None, None));
+    assert_eq!((item.data_size, item.full_md5), (None, None));
+}
+
+#[test]
+fn a_sticker_stored_with_only_its_md5_keeps_an_emojiitem_without_urls() {
+    // How a sticker this account sent is stored, by the official client and by us.
+    let own = "<?xml version=\"1.0\"?><msg><emoji md5=\"0123456789abcdef0123456789abcdef\" type=\"2\" \
+               len=\"5721\" width=\"121\" height=\"140\"/><gameext type=\"0\" content=\"0\"/></msg>";
+    let emoji = sticker_emoji(own);
+    assert_eq!(emoji.md5, "0123456789abcdef0123456789abcdef");
+    assert_eq!(
+        (emoji.emoticon_type, emoji.width, emoji.height),
+        (2, 121, 140)
+    );
+    assert_eq!(
+        (emoji.cdn_url, emoji.encrypt_url, emoji.aes_key),
+        (None, None, None)
+    );
+}
+
+#[test]
+fn sticker_urls_off_the_sticker_hosts_are_left_out_and_an_md5_is_required() {
+    let elsewhere = SERVER_STICKER.replace("snsvideo.c2c.wechat.com", "files.example.com");
+    let emoji = sticker_emoji(&elsewhere);
+    // Without its URL the key is not sent either.
+    assert_eq!(
+        (emoji.cdn_url, emoji.encrypt_url, emoji.aes_key),
+        (None, None, None)
+    );
+
+    // A key that is not 32 hex digits drops the encrypted URL with it; the plain URL stays.
+    let bad_key = SERVER_STICKER.replace("fedcba9876543210fedcba9876543210", "not-a-key");
+    let emoji = sticker_emoji(&bad_key);
+    assert_eq!((emoji.encrypt_url, emoji.aes_key), (None, None));
+    assert!(emoji.cdn_url.is_some());
+
+    let no_md5 = SERVER_STICKER.replace("md5=\"0123456789ABCDEF0123456789ABCDEF\"", "");
+    let error = sticker_item(&mut RecordDataItem::default(), &no_md5).unwrap_err();
+    assert!(
+        codes::UNSUPPORTED_COMBINE_MESSAGE_TYPE.is(&error),
+        "{error:#}"
+    );
+}
+
+#[test]
+fn a_store_sticker_keeps_every_field_the_official_client_copies() {
+    // A sticker-store sticker as received: pack ID, extern URL and digest, thumbnail, description.
+    let xml = "<msg><emoji fromusername = \"wxid_a\" type=\"2\" md5=\"0123456789abcdef0123456789abcdef\" \
+               len = \"135912\" productid=\"com.tencent.xin.emoticon.pack\" \
+               cdnurl = \"http://snsvideo.c2c.wechat.com/s\" designerid = \"d1\" \
+               thumburl = \"http://snsvideo.c2c.wechat.com/t\" encrypturl = \"http://snsvideo.c2c.wechat.com/e\" \
+               aeskey= \"fedcba9876543210fedcba9876543210\" externurl = \"http://snsvideo.c2c.wechat.com/x\" \
+               externmd5 = \"00112233445566778899aabbccddeeff\" width= \"240\" height= \"240\" tpurl= \"\" \
+               tpauthkey= \"\" attachedtext= \"\" lensid= \"\" linkid= \"\" desc= \"Cg4KB2RlZmF1bHQ=\" ></emoji></msg>";
+    let emoji = sticker_emoji(xml);
+    assert_eq!(
+        emoji.product_id.as_deref(),
+        Some("com.tencent.xin.emoticon.pack")
+    );
+    assert_eq!(emoji.designer_id.as_deref(), Some("d1"));
+    assert_eq!(
+        emoji.thumb_url.as_deref(),
+        Some("http://snsvideo.c2c.wechat.com/t")
+    );
+    assert_eq!(
+        (emoji.extern_url.as_deref(), emoji.extern_md5.as_deref()),
+        (
+            Some("http://snsvideo.c2c.wechat.com/x"),
+            Some("00112233445566778899aabbccddeeff")
+        )
+    );
+    assert_eq!(emoji.server_desc.as_deref(), Some("Cg4KB2RlZmF1bHQ="));
+    assert_eq!((emoji.width, emoji.height, emoji.game_type), (240, 240, 0));
+    assert_eq!(
+        (emoji.tp_url, emoji.auth_key, emoji.lens_id),
+        (None, None, None)
+    );
+
+    // An extern URL without a valid digest is dropped with it.
+    let no_digest = xml.replace("00112233445566778899aabbccddeeff", "");
+    let emoji = sticker_emoji(&no_digest);
+    assert_eq!((emoji.extern_url, emoji.extern_md5), (None, None));
+
+    // Without its key, neither the encrypted URL nor the extern URL is sent; the plain URL is.
+    let no_key = xml.replace("fedcba9876543210fedcba9876543210", "");
+    let emoji = sticker_emoji(&no_key);
+    assert_eq!(
+        (emoji.encrypt_url, emoji.extern_url, emoji.aes_key),
+        (None, None, None)
+    );
+    assert!(emoji.cdn_url.is_some());
+
+    // A value over its limit is left out, not shortened.
+    let long_pack = xml.replace("com.tencent.xin.emoticon.pack", &"p".repeat(300));
+    assert_eq!(sticker_emoji(&long_pack).product_id, None);
+}
+
+#[test]
+fn a_wecom_sticker_keeps_its_https_address_and_auth_key() {
+    let xml = "<msg><emoji len=\"2048\" md5=\"0123456789abcdef0123456789abcdef\" \
+               aeskey=\"04040404040404040404040404040404\" \
+               tpurl=\"https://wwfile.work.weixin.qq.com/cgi-bin/download?f=e&amp;p=19\" \
+               tpauthkey=\"3044020100043d\"/></msg>";
+    let emoji = sticker_emoji(xml);
+    assert_eq!(
+        emoji.tp_url.as_deref(),
+        Some("https://wwfile.work.weixin.qq.com/cgi-bin/download?f=e&p=19")
+    );
+    assert_eq!(emoji.auth_key.as_deref(), Some("3044020100043d"));
+    assert_eq!(emoji.cdn_url, None);
+
+    // Off the WeCom host, or without an auth key, neither is sent.
+    for bad in [
+        xml.replace("wwfile.work.weixin.qq.com", "files.example.com"),
+        xml.replace("tpauthkey=\"3044020100043d\"", ""),
+    ] {
+        let emoji = sticker_emoji(&bad);
+        assert_eq!((emoji.tp_url, emoji.auth_key), (None, None));
+    }
+}
+
+#[test]
+fn a_shared_sticker_falls_back_to_the_message_md5() {
+    let (item, _) = app("<type>8</type><md5>00112233445566778899aabbccddeeff</md5>\
+         <appattach><emoticonmd5>not-a-digest</emoticonmd5><totallen>5</totallen></appattach>");
+    assert!(item
+        .preserved_child_xml
+        .expect("emojiitem")
+        .starts_with("<emojiitem><md5>00112233445566778899aabbccddeeff</md5>"));
+}
+
+#[test]
+fn a_shared_sticker_needs_an_md5() {
+    let mut item = RecordDataItem::default();
+    let error = app_item(
+        &mut item,
+        "<msg><appmsg><type>8</type><appattach><cdnattachurl>s-id</cdnattachurl></appattach></appmsg></msg>",
+    )
+    .unwrap_err();
+    assert!(
+        codes::UNSUPPORTED_COMBINE_MESSAGE_TYPE.is(&error),
+        "{error:#}"
+    );
+}
+
+#[test]
+fn the_emojiitem_follows_the_official_element_order() {
+    let md5 = "0123456789abcdef0123456789abcdef";
+    let key = "fedcba9876543210fedcba9876543210";
+    // Hand-written in the element order of an official combine-forward capture (values replaced):
+    // a sticker with its URLs and key, and one stored with only its MD5 and size.
+    let full = EmojiItem {
+        md5: md5.into(),
+        emoticon_type: 2,
+        cdn_url: Some("http://snsvideo.c2c.wechat.com/s?m=1&f=2".into()),
+        encrypt_url: Some("http://snsvideo.c2c.wechat.com/e?m=1&f=2".into()),
+        aes_key: Some(key.into()),
+        width: 220,
+        height: 150,
+        ..Default::default()
+    };
+    assert_eq!(
+        full.to_xml(),
+        format!(
+            "<emojiitem><md5>{md5}</md5><uiemoticontype>2</uiemoticontype><uigametype>0</uigametype>\
+             <uigamecontent>0</uigamecontent>\
+             <cdnurlstring>http://snsvideo.c2c.wechat.com/s?m=1&amp;f=2</cdnurlstring>\
+             <encrypturlstring>http://snsvideo.c2c.wechat.com/e?m=1&amp;f=2</encrypturlstring>\
+             <aeskey>{key}</aeskey><showrewardtips>0</showrewardtips>\
+             <uiemoticonwidth>220</uiemoticonwidth><uiemoticonheight>150</uiemoticonheight></emojiitem>"
+        )
+    );
+    let bare = EmojiItem {
+        md5: md5.into(),
+        emoticon_type: 2,
+        width: 121,
+        height: 140,
+        ..Default::default()
+    };
+    assert_eq!(
+        bare.to_xml(),
+        format!(
+            "<emojiitem><md5>{md5}</md5><uiemoticontype>2</uiemoticontype><uigametype>0</uigametype>\
+             <uigamecontent>0</uigamecontent><showrewardtips>0</showrewardtips>\
+             <uiemoticonwidth>121</uiemoticonwidth><uiemoticonheight>140</uiemoticonheight></emojiitem>"
+        )
+    );
+    // Every optional child, in the order the official serializer writes them.
+    let every = EmojiItem {
+        md5: md5.into(),
+        emoticon_type: 2,
+        product_id: Some("com.tencent.xin.emoticon.pack".into()),
+        aes_key: Some(key.into()),
+        extern_url: Some("http://snsvideo.c2c.wechat.com/x".into()),
+        extern_md5: Some(md5.into()),
+        designer_id: Some("designer".into()),
+        activity_id: Some("activity".into()),
+        link_id: Some("link".into()),
+        thumb_url: Some("http://snsvideo.c2c.wechat.com/t".into()),
+        width: 240,
+        height: 240,
+        tp_url: Some("https://wwfile.work.weixin.qq.com/s".into()),
+        auth_key: Some("3044020100043d".into()),
+        attached_text: Some("hi".into()),
+        attached_text_color: Some("ffffff".into()),
+        lens_id: Some("lens".into()),
+        server_desc: Some("Cg4KB2RlZmF1bHQ=".into()),
+        ..Default::default()
+    };
+    assert_eq!(
+        every.to_xml(),
+        format!(
+            "<emojiitem><md5>{md5}</md5><uiemoticontype>2</uiemoticontype><uigametype>0</uigametype>\
+             <uigamecontent>0</uigamecontent><productid>com.tencent.xin.emoticon.pack</productid>\
+             <aeskey>{key}</aeskey><externurl>http://snsvideo.c2c.wechat.com/x</externurl>\
+             <externmd5>{md5}</externmd5><designerid>designer</designerid><activityid>activity</activityid>\
+             <linkid>link</linkid><thumbimgurl>http://snsvideo.c2c.wechat.com/t</thumbimgurl>\
+             <showrewardtips>0</showrewardtips><uiemoticonwidth>240</uiemoticonwidth>\
+             <uiemoticonheight>240</uiemoticonheight>\
+             <tpurlstring>https://wwfile.work.weixin.qq.com/s</tpurlstring><authkey>3044020100043d</authkey>\
+             <attachedtext>hi</attachedtext><attachedtextcolor>ffffff</attachedtextcolor><lensid>lens</lensid>\
+             <emoticonsvrdescstr>Cg4KB2RlZmF1bHQ=</emoticonsvrdescstr></emojiitem>"
+        )
+    );
+}
+
+#[test]
+fn a_combined_record_carries_the_sticker_emojiitem_unchanged() {
+    let mut item = RecordDataItem {
+        data_id: "s1".into(),
+        source_name: "Ann".into(),
+        source_time: "2026-12-01 10:00:00".into(),
+        ..Default::default()
+    };
+    sticker_item(&mut item, SERVER_STICKER).unwrap();
+    let emojiitem = item.preserved_child_xml.clone().expect("emojiitem");
+    let payload = wechat_protocol::forward::CombineRecordPayload {
+        title: "Chat History".into(),
+        description: "Ann: [Sticker]".into(),
+        is_chat_room: false,
+        fav_create_time: 1_700_000_000,
+        items: vec![item],
+    };
+    let wire = wechat_protocol::forward::combine_record_xml("wxid_sender", &payload).unwrap();
+    let wrapped = format!("<msg>{wire}</msg>");
+    let doc = roxmltree::Document::parse(&wrapped).unwrap();
+    let recorditem = doc
+        .descendants()
+        .find(|n| n.has_tag_name("recorditem"))
+        .and_then(|n| n.text())
+        .expect("recorditem")
+        .to_owned();
+    assert!(
+        recorditem.contains("<dataitem datatype=\"37\""),
+        "{recorditem}"
+    );
+    assert!(recorditem.contains(&emojiitem), "{recorditem}");
+    for absent in ["<cdndataurl>", "<cdndatakey>", "<datasize>", "<fullmd5>"] {
+        assert!(!recorditem.contains(absent), "{absent} in {recorditem}");
+    }
 }
