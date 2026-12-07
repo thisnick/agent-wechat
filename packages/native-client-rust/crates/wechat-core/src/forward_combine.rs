@@ -442,3 +442,7 @@ fn extract_nested_recordinfo(app: roxmltree::Node<'_, '_>, source_xml: &str) -> 
         None
     }
 }
+
+#[cfg(test)]
+#[path = "forward_combine_tests.rs"]
+mod tests;
