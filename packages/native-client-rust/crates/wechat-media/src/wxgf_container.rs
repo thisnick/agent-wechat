@@ -18,14 +18,14 @@
 //!   i32 BE length-prefixed colour payload. An animation's colour payloads form
 //!   one HEVC stream, so frame 1 is the still picture.
 //!
-//! Grid-tiled and VVC images are refused rather than shown wrong. Alpha payloads
-//! (JBIG or HEVC) are located but not decoded.
+//! Grid-tiled and VVC images are valid but are not previewed: inspection accepts
+//! them from their header, and the still and preview refuse them rather than show
+//! them wrong. Alpha payloads (JBIG or HEVC) are located but not decoded.
 use crate::MAX_IMAGE_BYTES;
 use anyhow::{bail, ensure, Result};
 use std::ops::Range;
 
 const MAX_VERSION: u16 = 5;
-const MAX_FRAMES: usize = 1024;
 const MAX_NAL_UNITS: usize = 2048;
 const MAX_DECODED_PIXELS: u64 = 16_777_216;
 const MAX_DIMENSION: u32 = 4096;
@@ -52,10 +52,29 @@ pub(crate) struct Frame {
     pub color: Range<usize>,
 }
 
-/// The parsed container: its header and the first frame, the still picture.
+/// The parsed container: its header, the first frame (the still picture) and where the
+/// last record ends.
 pub(crate) struct Container {
     pub header: Header,
     pub first: Frame,
+    #[cfg(test)]
+    pub end: usize,
+}
+
+/// A container whose records could be walked, or a valid header whose layout this reader
+/// does not show (grid tiles or VVC). The original is still a valid WXGF image.
+pub(crate) enum Layout {
+    Frames(Container),
+    Unsupported(Header),
+}
+
+impl Layout {
+    pub fn header(self) -> Header {
+        match self {
+            Self::Frames(container) => container.header,
+            Self::Unsupported(header) => header,
+        }
+    }
 }
 
 struct Bits<'a> {
@@ -106,8 +125,8 @@ pub(crate) fn header(bytes: &[u8]) -> Result<Header> {
             && u64::from(width) * u64::from(height) <= MAX_DECODED_PIXELS,
         "image_decode_limit"
     );
+    // At most 65,536 frames, the official limit; each record is bounds-checked as it is walked.
     let frame_count = bits.read(16)? as usize + 1;
-    ensure!(frame_count <= MAX_FRAMES, "wxgf_partition_limit");
     let progressive = match version {
         0 => false,
         1 => true,
@@ -183,15 +202,17 @@ impl Cursor<'_> {
     }
 }
 
-/// Skips the version-2+ atom stream, refusing layouts this reader cannot show correctly.
-fn skip_atoms(cursor: &mut Cursor<'_>) -> Result<()> {
+/// Skips the version-2+ atom stream. Returns false for a layout this reader cannot show
+/// correctly; the official reader accepts those, so they are not invalid.
+fn skip_atoms(cursor: &mut Cursor<'_>) -> Result<bool> {
+    let mut supported = true;
     for _ in 0..256 {
         let first = *cursor
             .bytes
             .get(cursor.at)
             .ok_or_else(|| anyhow::anyhow!("wxgf_invalid"))?;
         if first == 0 {
-            return Ok(());
+            return Ok(supported);
         }
         cursor.take(1)?;
         let id = if first == 0xff {
@@ -208,14 +229,10 @@ fn skip_atoms(cursor: &mut Cursor<'_>) -> Result<()> {
         let payload = cursor.take(len)?;
         match id {
             // Grid tiling (2) and the newer grid mode (11) split the picture into tiles.
-            2 | 11 => bail!("wxgf_unsupported"),
+            2 | 11 => supported = false,
             // A colour VVC stream (9 with a nonzero mode) is not HEVC.
-            9 if cursor
-                .bytes
-                .get(payload.start)
-                .is_some_and(|mode| *mode != 0) =>
-            {
-                bail!("wxgf_unsupported")
+            9 if cursor.bytes[payload].first().is_some_and(|mode| *mode != 0) => {
+                supported = false;
             }
             // The official reader rejects atom 7.
             7 => bail!("wxgf_invalid"),
@@ -230,9 +247,16 @@ fn frame(cursor: &mut Cursor<'_>, header: &Header) -> Result<Frame> {
         ensure!(cursor.u8()? == 0, "wxgf_invalid");
         ensure!(cursor.u8()? <= MAX_VERSION as u8, "wxgf_invalid");
         ensure!(cursor.u8()? <= 3, "wxgf_invalid");
+        // A size selector: 0 and 1 are followed by a u32 or u64 size. Larger values are
+        // the record's length in the observed files. The official reader skips these and
+        // walks the fields instead, and so does this one.
         match cursor.u16()? {
-            0 => drop(cursor.take(4)?),
-            1 => drop(cursor.take(8)?),
+            0 => {
+                cursor.take(4)?;
+            }
+            1 => {
+                cursor.take(8)?;
+            }
             _ => {}
         }
     }
@@ -254,15 +278,18 @@ fn frame(cursor: &mut Cursor<'_>, header: &Header) -> Result<Frame> {
 
 /// Reads the header and walks every frame record, so a truncated or malformed
 /// record is reported even though only the first frame is used. Trailing bytes
-/// after the last record are kept by the caller and ignored here.
-pub(crate) fn read(bytes: &[u8]) -> Result<Container> {
+/// after the last record are kept by the caller and ignored here. Grid-tiled and
+/// VVC images stop after the header and atoms.
+pub(crate) fn read(bytes: &[u8]) -> Result<Layout> {
     let header = header(bytes)?;
     let mut cursor = Cursor {
         bytes,
         at: header.len,
     };
     if header.version >= 2 {
-        skip_atoms(&mut cursor)?;
+        if !skip_atoms(&mut cursor)? {
+            return Ok(Layout::Unsupported(header));
+        }
     } else {
         cursor.take(header.palette_len)?;
     }
@@ -272,12 +299,27 @@ pub(crate) fn read(bytes: &[u8]) -> Result<Container> {
     }
     ensure!(!first.color.is_empty(), "wxgf_partition_missing");
     validate_hevc(&bytes[first.color.clone()])?;
-    Ok(Container { header, first })
+    Ok(Layout::Frames(Container {
+        header,
+        first,
+        #[cfg(test)]
+        end: cursor.at,
+    }))
+}
+
+/// [`read`] for callers that need the first frame: grid-tiled and VVC images fail with
+/// `wxgf_unsupported`.
+pub(crate) fn read_frames(bytes: &[u8]) -> Result<Container> {
+    match read(bytes)? {
+        Layout::Frames(container) => Ok(container),
+        Layout::Unsupported(_) => bail!("wxgf_unsupported"),
+    }
 }
 
 /// One independently decodable HEVC picture: the first frame's colour stream split into NAL
 /// units, for a hardware decoder that takes parameter sets and slices separately. Each unit
 /// borrows the original bytes and has no start code. Transparency is not applied.
+#[derive(Debug)]
 #[non_exhaustive]
 pub struct WxgfHevcStill<'a> {
     /// Canvas width from the container header, in pixels.
@@ -294,7 +336,7 @@ pub struct WxgfHevcStill<'a> {
 /// frame as HEVC parameter sets and slices. Grid-tiled and VVC images are refused with
 /// `wxgf_unsupported`.
 pub fn wxgf_hevc_still(bytes: &[u8]) -> Result<WxgfHevcStill<'_>> {
-    let Container { header, first } = read(bytes)?;
+    let Container { header, first, .. } = read_frames(bytes)?;
     let mut still = WxgfHevcStill {
         width: header.width,
         height: header.height,

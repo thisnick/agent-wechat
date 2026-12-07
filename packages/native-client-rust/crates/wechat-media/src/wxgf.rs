@@ -6,9 +6,13 @@
 //! byte is retained by the caller independently of this lossy JPEG preview.
 
 #[cfg(not(target_arch = "wasm32"))]
+use crate::MAX_IMAGE_BYTES;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::{image::inspect_standard_image, DecodedImage};
-use crate::{wxgf_container as container, ImageInspection, MAX_IMAGE_BYTES};
-use anyhow::{bail, ensure, Result};
+use crate::{wxgf_container as container, ImageInspection};
+use anyhow::Result;
+#[cfg(not(target_arch = "wasm32"))]
+use anyhow::{bail, ensure};
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
     io::Write,
@@ -17,15 +21,17 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(not(target_arch = "wasm32"))]
 const MAX_DECODED_PIXELS: u64 = 16_777_216;
 #[cfg(not(target_arch = "wasm32"))]
 const DECODE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Read the WXGF container (versions 0 to 5) and check the first frame's HEVC framing
-/// without invoking an external decoder. Dimensions come from the container header;
-/// `frames` stays 1 because only the first frame is previewed.
+/// without invoking an external decoder. Grid-tiled and VVC images, valid but not
+/// previewed, are accepted from their header. Dimensions come from the container
+/// header; `frames` stays 1 because only the first frame is previewed.
 pub(crate) fn inspect_wxgf(bytes: &[u8]) -> Result<ImageInspection> {
-    let header = container::read(bytes)?.header;
+    let header = container::read(bytes)?.header();
     Ok(ImageInspection {
         content_type: "image/x-wxgf".into(),
         width: header.width,
@@ -39,7 +45,7 @@ pub(crate) fn inspect_wxgf(bytes: &[u8]) -> Result<ImageInspection> {
 /// Decode one representative JPEG without changing the WXGF source. This is a
 /// still preview, not a reconstruction of source animation timing or alpha.
 pub fn wxgf_preview(bytes: &[u8]) -> Result<DecodedImage> {
-    let container::Container { header, first } = container::read(bytes)?;
+    let container::Container { header, first, .. } = container::read_frames(bytes)?;
     let preview = decode_hevc(&bytes[first.color], Path::new("ffmpeg"))?;
     let inspection = inspect_standard_image(&preview)?;
     // Some observed odd canvas dimensions are rounded up by one pixel in
@@ -571,7 +577,7 @@ mod tests {
         {
             return;
         }
-        let hevc = &FIXTURE[container::read(FIXTURE).unwrap().first.color];
+        let hevc = &FIXTURE[container::read_frames(FIXTURE).unwrap().first.color];
         assert!(decode_hevc(hevc, Path::new("ffmpeg")).is_ok());
         assert_eq!(
             decode_hevc_with_max_pixels(hevc, Path::new("ffmpeg"), 100)

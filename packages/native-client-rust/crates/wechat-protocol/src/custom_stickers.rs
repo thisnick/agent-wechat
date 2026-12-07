@@ -21,6 +21,7 @@ fn string(fields: &[p::Field], number: u32) -> Result<Option<String>> {
 /// MD5), then the plain original URL. Both encrypted sources use AES-128-CBC with the key as the
 /// IV. These keys and signed URLs must not be exposed by an API: `Debug` leaves them out.
 #[derive(Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct StickerSources {
     /// Field 5: encrypted copy of the original.
     pub encrypt_url: Option<String>,
