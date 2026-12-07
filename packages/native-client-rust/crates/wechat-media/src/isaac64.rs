@@ -75,8 +75,10 @@ fn mix(v: &mut [u64; 8]) {
 impl Isaac64Keystream {
     /// Seed the generator with a media key.
     pub fn new(seed: u64) -> Self {
-        // Built in place, so no copy of the seeded words is left behind on
-        // the stack; the struct's Drop clears them.
+        // The seeded words live in the struct, whose Drop overwrites them,
+        // and the local mixing state is overwritten below. This is a best
+        // effort, not a guarantee: copies left by moving the value, or
+        // overwrites the compiler removes, are not covered.
         let mut stream = Self {
             memory: [0; WORDS],
             result: [0; WORDS],
