@@ -1,3 +1,4 @@
+use super::super::source::assets_within;
 use super::*;
 use std::sync::Mutex as StdMutex;
 use wechat_protocol::media::{
@@ -6,9 +7,11 @@ use wechat_protocol::media::{
 };
 
 /// A CDN that records each object it is asked to upload: its file type and plaintext length.
+/// With `refuse_thumbnails`, a thumbnail upload fails.
 #[derive(Default)]
 struct RecordingCdn {
     uploads: StdMutex<Vec<(u32, u32)>>,
+    refuse_thumbnails: bool,
 }
 
 impl MediaTransport for RecordingCdn {
@@ -17,6 +20,10 @@ impl MediaTransport for RecordingCdn {
     }
     fn upload(&self, prepared: &PreparedUpload, progress: Progress<'_>) -> Result<UploadedMedia> {
         progress(0, Some(u64::from(prepared.plaintext_bytes)))?;
+        ensure!(
+            !(self.refuse_thumbnails && prepared.file_name == "thumb.jpg"),
+            "upload refused"
+        );
         let mut uploads = self.uploads.lock().unwrap();
         uploads.push((prepared.kind.filetype(), prepared.plaintext_bytes));
         Ok(UploadedMedia {
@@ -304,18 +311,118 @@ fn stopping_a_record_marks_the_step_and_cancels_the_rest() {
             .collect(),
     };
     let mut receipts = queued();
-    let RecordReady::Stop { state, code } = stop_record(&mut receipts, 0, "failed", "boom") else {
+    let RecordReady::Stop { stop, code } =
+        stop_record(&mut receipts, 0, RecordStop::Failed, "boom")
+    else {
         panic!("expected a stop");
     };
-    assert_eq!((state, code.as_str()), ("failed", "boom"));
+    assert_eq!((stop, code.as_str()), (RecordStop::Failed, "boom"));
     assert_eq!(receipts.items[0].state, "failed");
     assert_eq!(receipts.items[0].error_code.as_deref(), Some("boom"));
     assert_eq!(receipts.items[1].state, "cancelled");
 
     let mut receipts = queued();
-    stop_record(&mut receipts, 0, "cancelled", "cancelled");
+    stop_record(&mut receipts, 0, RecordStop::Cancelled, "cancelled");
     assert!(receipts.items.iter().all(|item| item.state == "cancelled"));
     assert_eq!(receipts.items[0].error_code, None);
+}
+
+#[test]
+fn an_item_keeps_its_bytes_when_its_thumbnail_does_not_upload() {
+    let data = vec![7u8; 4000];
+    let thumb = vec![9u8; 300];
+    let uploads =
+        prepare_record_uploads(MediaKind::Image, "a.jpg", "wxid_dest", &data, Some(&thumb))
+            .unwrap();
+    let cdn = RecordingCdn {
+        refuse_thumbnails: true,
+        ..Default::default()
+    };
+    let (copy, thumb_copy) = upload_record_copies(&cdn, &uploads, &|_, _| Ok(())).unwrap();
+    assert!(thumb_copy.is_none());
+    let mut item = wecom_item(2);
+    apply_record_upload(&mut item, MediaKind::Image, &copy, None);
+    assert_eq!(item.cdn_data_url.as_deref(), Some("3057020100044b01"));
+    assert_eq!((&item.cdn_thumb_url, &item.cdn_thumb_key), (&None, &None));
+    // A thumbnail that can't even be prepared is left out too.
+    let uploads =
+        prepare_record_uploads(MediaKind::Image, "a.jpg", "wxid_dest", &data, Some(&[])).unwrap();
+    let (_, thumb_copy) =
+        upload_record_copies(&RecordingCdn::default(), &uploads, &|_, _| Ok(())).unwrap();
+    assert!(thumb_copy.is_none());
+    // A stopped forward still ends the upload while the thumbnail is sent.
+    let stop_on_thumbnail = |_: u64, total: Option<u64>| -> Result<()> {
+        ensure!(total.is_none_or(|n| n != 300), codes::CANCELLED);
+        Ok(())
+    };
+    let uploads =
+        prepare_record_uploads(MediaKind::Image, "a.jpg", "wxid_dest", &data, Some(&thumb))
+            .unwrap();
+    let error = upload_record_copies(&RecordingCdn::default(), &uploads, &stop_on_thumbnail)
+        .err()
+        .unwrap();
+    assert!(codes::CANCELLED.is_in(&error));
+}
+
+#[test]
+fn an_item_over_the_upload_limit_is_not_downloaded() {
+    let limit = RECORD_UPLOAD_LIMIT;
+    assert!(over_record_limit(Some(limit + 1)));
+    assert!(!over_record_limit(Some(limit)));
+    assert!(!over_record_limit(Some(0)));
+    assert!(!over_record_limit(None));
+    let asset = |id: &str, stored: Option<u64>, advertised: Option<u64>| crate::MediaAsset {
+        id: id.into(),
+        account_id: "one".into(),
+        message_id: Some("m1".into()),
+        item_id: None,
+        kind: MediaKind::Image,
+        variant: MediaVariant::Original,
+        actual_variant: None,
+        state: "pending".into(),
+        content_type: None,
+        byte_length: stored,
+        advertised_byte_length: advertised,
+        auto_download_allowed: None,
+        sha256: None,
+        filename: None,
+        expires_at: None,
+        reason: None,
+        retryable: false,
+        job_id: None,
+        content_url: None,
+        animation_frames: None,
+        official_writeback: "unsupported".into(),
+        preview: None,
+    };
+    let kept = assets_within(
+        vec![
+            asset("big", None, Some(limit + 1)),
+            asset("small", None, Some(limit)),
+            asset("stored-big", Some(limit + 1), Some(10)),
+            asset("unknown", None, None),
+        ],
+        Some(limit),
+    );
+    let ids: Vec<_> = kept.iter().map(|a| a.id.as_str()).collect();
+    assert_eq!(ids, ["small", "unknown"]);
+    assert_eq!(
+        assets_within(vec![asset("big", None, Some(limit + 1))], None).len(),
+        1
+    );
+}
+
+#[test]
+fn upload_names_fall_back_when_the_source_name_is_unusable() {
+    assert_eq!(upload_name(Some("a.xlsx".into()), "x"), "a.xlsx");
+    for bad in ["", ".", "..", "a/b", "a\\b", "a\nb"] {
+        assert_eq!(upload_name(Some(bad.into()), "x"), "x", "{bad:?}");
+    }
+    assert_eq!(upload_name(Some("n".repeat(256)), "x"), "x");
+    assert_eq!(
+        upload_name(None, fallback_upload_name(MediaKind::File)),
+        "forwarded-file.bin"
+    );
 }
 
 /// A combined record with a text item and a WeCom image item whose source can't be read: the

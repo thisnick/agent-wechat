@@ -1,4 +1,5 @@
-//! The `<dataitem>` of one selected message in a combine-and-forward (`49/19`) record.
+//! The combined record (`49/19`) of a combine-and-forward, and the `<dataitem>` of each selected
+//! message in it.
 //!
 //! Each supported message type maps to one record item. Media items reuse the source message's
 //! transfer references; nothing is downloaded or uploaded while the record is planned. An image,
@@ -8,7 +9,87 @@
 use super::*;
 #[path = "forward_combine_emoji.rs"]
 mod emoji;
+use super::media::{PendingRecord, RecordReupload};
 use emoji::{emoji_item, EmojiItem};
+
+/// Record item `datatype`s this module writes by name: text, image, video and file.
+const RECORD_TEXT: u32 = 1;
+const RECORD_IMAGE: u32 = 2;
+const RECORD_VIDEO: u32 = 4;
+const RECORD_FILE: u32 = 8;
+
+/// The step that sends the selected `messages` as one combined record: the items in order, the
+/// card title, and up to four preview lines. A record with WeCom items is planned without its
+/// XML, which execution makes once their media is on the WeChat CDN; the XML is still built here
+/// once, so a record that can't be written is refused at admission.
+pub(super) fn plan_combined_record(
+    op_id: &str,
+    messages: &[(String, wechat_profile::Message)],
+    request: &MessageForwardRequest,
+    source_thread: Option<&str>,
+    own_username: &str,
+    reader: &wechat_profile::ProfileReader,
+    created_at: u32,
+) -> Result<ForwardStepPlan> {
+    let mut items = Vec::with_capacity(messages.len());
+    let mut preview_lines = Vec::new();
+    let mut reuploads = Vec::new();
+    for (idx, (opaque_id, msg)) in messages.iter().enumerate() {
+        let (item, line, reupload) =
+            build_combine_data_item(op_id, idx, msg, own_username, reader)?;
+        if preview_lines.len() < 4 {
+            preview_lines.push(line);
+        }
+        items.push(item);
+        reuploads.extend(reupload.map(|kind| RecordReupload {
+            index: idx,
+            source_message_id: opaque_id.clone(),
+            kind,
+        }));
+    }
+    let is_chatroom = source_thread.is_some_and(is_group_chat);
+    let raw_title = if let Some(override_title) = &request.title {
+        override_title.trim().to_owned()
+    } else if is_chatroom {
+        "Chat History for Group Chats".into()
+    } else if let Some(peer) = source_thread {
+        let own_name = contact_display_name(reader, own_username);
+        let peer_name = contact_display_name(reader, peer);
+        format!("Chat History for {own_name} and {peer_name}")
+    } else {
+        "Chat History".into()
+    };
+    let title = Some(sanitize_single_line(&raw_title, MAX_TITLE_BYTES))
+        .filter(|cleaned| !cleaned.is_empty())
+        .unwrap_or_else(|| "Chat History".into());
+    let payload = CombineRecordPayload {
+        title: title.clone(),
+        description: sanitize_multiline(&preview_lines.join("\n"), 2000),
+        is_chat_room: is_chatroom,
+        fav_create_time: u64::from(created_at),
+        items,
+    };
+    let wire_xml = combine_record_xml(own_username, &payload)?;
+    let (wire_xml, pending) = if reuploads.is_empty() {
+        (wire_xml, None)
+    } else {
+        let record = payload;
+        (String::new(), Some(PendingRecord { record, reuploads }))
+    };
+    Ok(ForwardStepPlan {
+        index: 0,
+        kind: "combined_record".into(),
+        source_message_ids: request.message_ids.clone(),
+        client_id: format!("fwd_{}_0", op_id.replace('-', "")),
+        payload: ForwardStepPayload::AppMsg {
+            subtype: 19,
+            wire_xml,
+            summary: app_session_summary(19, Some(&title)),
+            created_at,
+            pending,
+        },
+    })
+}
 
 /// The fields an application message (type 49) shares across subtypes.
 struct AppFields {
@@ -21,7 +102,7 @@ struct AppFields {
 /// The record item for message `index` of combine forward `op_id`, its one-line preview
 /// (`sender: summary`) for the card description, and the kind of media to copy to the WeChat CDN
 /// for a WeCom item.
-pub(super) fn build_combine_data_item(
+fn build_combine_data_item(
     op_id: &str,
     index: usize,
     msg: &wechat_profile::Message,
@@ -87,14 +168,38 @@ fn take_wecom_media(item: &mut RecordDataItem) -> Option<MediaKind> {
         return None;
     }
     let kind = match item.datatype {
-        2 => MediaKind::Image,
-        4 => MediaKind::Video,
-        8 => MediaKind::File,
+        RECORD_IMAGE => MediaKind::Image,
+        RECORD_VIDEO => MediaKind::Video,
+        RECORD_FILE => MediaKind::File,
         _ => return None,
     };
     item.cdn_data_key = None;
     item.cdn_thumb_key = None;
     Some(kind)
+}
+
+/// Turn a WeCom item whose media couldn't be copied into the text item the official client sends
+/// in its place: the kind's placeholder, keeping who sent it and when, without media fields.
+pub(super) fn downgrade_record_item(item: &mut RecordDataItem, kind: MediaKind) {
+    let placeholder = match kind {
+        MediaKind::Image => "[Image]",
+        MediaKind::Video => "[Video]",
+        _ => "[File]",
+    };
+    let source = std::mem::take(item);
+    *item = RecordDataItem {
+        datatype: RECORD_TEXT,
+        data_id: source.data_id,
+        source_name: source.source_name,
+        source_time: source.source_time,
+        from_user: source.from_user,
+        real_chat_name: source.real_chat_name,
+        src_msg_local_id: source.src_msg_local_id,
+        src_msg_create_time: source.src_msg_create_time,
+        from_new_msg_id: source.from_new_msg_id,
+        data_desc: Some(placeholder.into()),
+        ..Default::default()
+    };
 }
 
 /// Whether `node` names one of the WeCom (Enterprise WeChat) HTTPS addresses in `attributes`.
@@ -107,13 +212,13 @@ fn has_wecom_address(node: roxmltree::Node<'_, '_>, attributes: &[&str]) -> bool
 fn text_item(item: &mut RecordDataItem, content: &str) -> Result<String> {
     let text = sanitize_multiline(content, 64 * 1024);
     ensure!(!text.is_empty(), codes::UNSUPPORTED_FORWARD_MESSAGE_TYPE);
-    item.datatype = 1;
+    item.datatype = RECORD_TEXT;
     item.data_desc = Some(text.clone());
     Ok(sanitize_single_line(&text, 120))
 }
 
 fn image_item(item: &mut RecordDataItem, content: &str) -> Result<String> {
-    item.datatype = 2;
+    item.datatype = RECORD_IMAGE;
     item.data_fmt = Some("jpg".into());
     item.cdn_encry_ver = Some(1);
     let mut wecom = false;
@@ -154,7 +259,7 @@ fn image_item(item: &mut RecordDataItem, content: &str) -> Result<String> {
 }
 
 fn video_item(item: &mut RecordDataItem, content: &str) -> Result<String> {
-    item.datatype = 4;
+    item.datatype = RECORD_VIDEO;
     item.data_fmt = Some("mp4".into());
     item.cdn_encry_ver = Some(1);
     let mut wecom = false;
@@ -262,7 +367,7 @@ fn app_item(item: &mut RecordDataItem, content: &str) -> Result<String> {
                 .title
                 .or(fields.des)
                 .context(codes::UNSUPPORTED_FORWARD_MESSAGE_TYPE)?;
-            item.datatype = 1;
+            item.datatype = RECORD_TEXT;
             item.data_desc = Some(body.clone());
             Ok(sanitize_single_line(&body, 120))
         }
@@ -326,7 +431,7 @@ fn quote_item(
     let body = fields
         .title
         .context(codes::UNSUPPORTED_FORWARD_MESSAGE_TYPE)?;
-    item.datatype = 1;
+    item.datatype = RECORD_TEXT;
     item.data_desc = Some(body.clone());
     if let Some(refer) = xml_child(app, "refermsg") {
         if let (Some(svrid), Some(msg_type)) = (
@@ -370,7 +475,7 @@ fn app_file_item(
     app: roxmltree::Node<'_, '_>,
     fields: AppFields,
 ) -> Result<String> {
-    item.datatype = 8;
+    item.datatype = RECORD_FILE;
     item.data_title = fields.title.clone();
     item.cdn_encry_ver = Some(1);
     let mut wecom = false;
@@ -426,7 +531,7 @@ fn other_app_item(item: &mut RecordDataItem, fields: AppFields) -> String {
         item.data_desc = fields.des;
         item.link = Some(link);
     } else {
-        item.datatype = 1;
+        item.datatype = RECORD_TEXT;
         item.data_desc = Some(
             fields
                 .title

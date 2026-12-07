@@ -1,14 +1,15 @@
-//! Source media of a forward: the verified bytes of a selected message, and the media of the
-//! WeCom (Enterprise WeChat) items of a combined record, which is copied to the WeChat CDN before
-//! the record is sent.
+//! The media of the WeCom (Enterprise WeChat) items of a combined record, which is copied to the
+//! WeChat CDN before the record is sent.
 //!
 //! A message from a WeCom sender carries HTTPS addresses (`tpurl`, `tpvideourl`, ...) and an
 //! `authkey` instead of WeChat CDN references. The official client builds the record item for
 //! such an image, video or file from its source, then, before it sends the record, downloads the
 //! item's bytes from WeCom and uploads them to the ordinary WeChat CDN, each as its own object
-//! (an image and any thumbnail as file type 1, a video 4, a file 5), and writes the new references
-//! into the item. An item whose download or upload fails is sent as a text item with its
-//! placeholder instead. The record never carries the WeCom addresses or keys.
+//! (an image and its thumbnail as file type 1, a video 4, a file 5), and writes the new
+//! references into the item. An item whose bytes can't be downloaded or uploaded is sent as a
+//! text item with its placeholder instead. The record never carries the WeCom addresses or keys.
+//! The source bytes come from `forward_source.rs`.
+use super::combine::downgrade_record_item;
 use super::*;
 use crate::account_network::AccountNetworkPermit;
 use crate::upstream::media::{MediaTransport, Progress};
@@ -18,163 +19,9 @@ use wechat_protocol::media::{
     MediaQuality, PreparedUpload, UploadedMedia, MAX_NATIVE_UPLOAD_BYTES,
 };
 
-const MEDIA_JOB_POLL_STEP: Duration = Duration::from_millis(50);
-const ACCEPTED_PROJECTION_WAIT_LIMIT: Duration = Duration::from_secs(5);
-
-pub(super) fn pick_forward_cached_asset(assets: &[crate::MediaAsset]) -> Option<crate::MediaAsset> {
-    let preferred = [
-        MediaVariant::Original,
-        MediaVariant::Standard,
-        MediaVariant::Normal,
-        MediaVariant::Best,
-    ];
-    for variant in preferred {
-        if let Some(asset) = assets
-            .iter()
-            .find(|a| a.state == "available" && a.variant == variant)
-        {
-            return Some(asset.clone());
-        }
-    }
-    None
-}
-
-pub(super) fn pick_forward_download_candidates(
-    assets: &[crate::MediaAsset],
-) -> Vec<crate::MediaAsset> {
-    let mut out = Vec::new();
-    for variant in [
-        MediaVariant::Original,
-        MediaVariant::Standard,
-        MediaVariant::Normal,
-    ] {
-        for asset in assets.iter().filter(|a| {
-            a.variant == variant && !matches!(a.state.as_str(), "expired" | "unsupported")
-        }) {
-            out.push(asset.clone());
-        }
-    }
-    out
-}
-
-impl Core {
-    pub(super) async fn resolve_source_media_asset(
-        self: &Arc<Self>,
-        account: &str,
-        source_message_id: &str,
-        cancel: &AtomicBool,
-    ) -> Result<crate::MediaAsset> {
-        // First check if a full (non-thumbnail) asset is already cached locally.
-        let assets = {
-            let core = self.clone();
-            let account = account.to_owned();
-            let msg_id = source_message_id.to_owned();
-            blocking(move || core.media_assets(&account, &msg_id)).await?
-        };
-        if let Some(cached) = pick_forward_cached_asset(&assets) {
-            return Ok(cached);
-        }
-        // Otherwise trigger a download of an explicit non-thumbnail variant so a cached
-        // thumbnail never short-circuits `MediaVariant::Best`.
-        let candidates = pick_forward_download_candidates(&assets);
-        ensure!(!candidates.is_empty(), codes::FORWARD_MEDIA_UNAVAILABLE);
-        for candidate in candidates {
-            if cancel.load(Ordering::SeqCst) {
-                bail!(codes::CANCELLED);
-            }
-            if self.stopping.load(Ordering::Acquire) {
-                bail!(codes::FORWARD_OPERATION_INTERRUPTED);
-            }
-            let guard = self.lock_account(account).await?;
-            let job = {
-                let core = self.clone();
-                let account = account.to_owned();
-                let msg_id = source_message_id.to_owned();
-                let candidate_id = candidate.id.clone();
-                let candidate_variant = candidate.variant;
-                blocking(move || {
-                    let _guard = guard;
-                    core.start_media_transfer(
-                        &account,
-                        MediaTransferRequest {
-                            message_id: msg_id,
-                            asset_id: Some(candidate_id),
-                            quality: candidate_variant,
-                        },
-                    )
-                })
-                .await
-            };
-            let Ok(job) = job else {
-                continue;
-            };
-            let job = self.wait_media_job(account, &job.id, cancel).await?;
-            if job.state == "cancelled" || cancel.load(Ordering::SeqCst) {
-                bail!(codes::CANCELLED);
-            }
-            if self.stopping.load(Ordering::Acquire) {
-                bail!(codes::FORWARD_OPERATION_INTERRUPTED);
-            }
-            if job.state != "available" {
-                continue;
-            }
-            let Some(asset_id) = job.asset_id else {
-                continue;
-            };
-            let core = self.clone();
-            let account_s = account.to_owned();
-            if let Ok(asset) = blocking(move || core.media_asset(&account_s, &asset_id)).await {
-                if asset.variant != MediaVariant::Thumbnail {
-                    return Ok(asset);
-                }
-            }
-        }
-        bail!(codes::FORWARD_MEDIA_UNAVAILABLE)
-    }
-
-    pub(super) async fn wait_media_job(
-        self: &Arc<Self>,
-        account: &str,
-        job_id: &str,
-        cancel: &AtomicBool,
-    ) -> Result<crate::MediaJob> {
-        let mut cancel_sent = false;
-        let mut accepted_since: Option<Instant> = None;
-        loop {
-            let job = {
-                let core = self.clone();
-                let account = account.to_owned();
-                let job_id = job_id.to_owned();
-                blocking(move || core.media_job(&account, &job_id)).await?
-            };
-            if job.state == "accepted" {
-                if media_job_projection_settled(&job) {
-                    return Ok(job);
-                }
-                let started = *accepted_since.get_or_insert_with(Instant::now);
-                if started.elapsed() >= ACCEPTED_PROJECTION_WAIT_LIMIT {
-                    return Ok(job);
-                }
-            } else if !matches!(job.state.as_str(), "queued" | "running") {
-                return Ok(job);
-            }
-            if self.stopping.load(Ordering::Acquire) {
-                return Ok(job);
-            }
-            if cancel.load(Ordering::SeqCst)
-                && !cancel_sent
-                && matches!(job.state.as_str(), "queued" | "running")
-            {
-                cancel_sent = true;
-                let core = self.clone();
-                let account = account.to_owned();
-                let job_id = job_id.to_owned();
-                let _ = blocking(move || core.cancel_media_job(&account, &job_id)).await;
-            }
-            tokio::time::sleep(MEDIA_JOB_POLL_STEP).await;
-        }
-    }
-}
+/// The largest item copied for a record: an ordinary CDN upload (25 MiB). A larger file needs
+/// the large-file route, which is not used here, and is sent as its placeholder.
+const RECORD_UPLOAD_LIMIT: u64 = MAX_NATIVE_UPLOAD_BYTES as u64;
 
 /// A WeCom image, video or file item of a combined record whose media is copied to the WeChat
 /// CDN before the record is sent.
@@ -197,21 +44,41 @@ pub(super) struct PendingRecord {
     pub(super) reuploads: Vec<RecordReupload>,
 }
 
+/// How a forward ends when it stops at a combined record step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RecordStop {
+    /// The forward was cancelled: every queued step is cancelled.
+    Cancelled,
+    /// The step failed: it records the code, and the queued steps after it are cancelled.
+    Failed,
+}
+
+impl RecordStop {
+    /// The operation and receipt state this stop is reported as.
+    pub(super) fn state(self) -> &'static str {
+        match self {
+            Self::Cancelled => "cancelled",
+            Self::Failed => "failed",
+        }
+    }
+}
+
 /// How a combined record step stands once its WeCom items are handled.
 pub(super) enum RecordReady {
     /// The step's final XML is saved in the plan: submit it.
     Submit,
     /// The operation was settled elsewhere, cancelled before submission, while media was copied.
     Settled,
-    /// Stop the forward in `state` (`cancelled` or `failed`) with `code`. The receipts say so.
-    Stop { state: &'static str, code: String },
+    /// Stop the forward with `code`. The receipts already say so.
+    Stop { stop: RecordStop, code: String },
 }
 
-/// The account and destination a forward was admitted for.
-struct RecordTarget {
-    destination: String,
-    own: String,
-    authorization: [u8; 32],
+/// What happened to one WeCom item's media. An error instead stops the whole forward.
+enum ItemCopy {
+    /// Uploaded: the item's bytes, and its thumbnail when one could be made and uploaded.
+    Copied(Box<RecordCopies>),
+    /// The item's bytes couldn't be downloaded or uploaded: it is sent as its placeholder.
+    Failed,
 }
 
 /// The objects uploaded for one WeCom item: its bytes, and for an image or video a thumbnail.
@@ -219,13 +86,14 @@ type RecordCopies = (UploadedMedia, Option<UploadedMedia>);
 
 /// The objects the official client uploads for a WeCom item, each as its own object with a new
 /// key: the item's bytes (an image as file type 1, a video 4, a file 5) and, for an image or
-/// video, its thumbnail as an image (file type 1). A file over 25 MiB, which needs the large-file
-/// route, is not prepared.
+/// video, its thumbnail as an image (file type 1).
 pub(super) struct RecordUploads {
     data: PreparedUpload,
     thumb: Option<PreparedUpload>,
 }
 
+/// Prepare a WeCom item's uploads. Errors when its own bytes can't be prepared; a thumbnail that
+/// can't be is left out.
 pub(super) fn prepare_record_uploads(
     kind: MediaKind,
     name: &str,
@@ -240,30 +108,39 @@ pub(super) fn prepare_record_uploads(
         _ => bail!(codes::UNSUPPORTED_COMBINE_MESSAGE_TYPE),
     };
     ensure!(
-        !data.is_empty() && data.len() <= MAX_NATIVE_UPLOAD_BYTES,
+        !data.is_empty() && data.len() as u64 <= RECORD_UPLOAD_LIMIT,
         codes::FORWARD_MEDIA_UNAVAILABLE
     );
     let data = PreparedUpload::prepare(data, quality, name, destination)?;
-    let thumb = thumb
-        .map(|bytes| {
-            PreparedUpload::prepare(bytes, MediaQuality::Original, "thumb.jpg", destination)
-        })
-        .transpose()?;
+    let thumb = thumb.and_then(|bytes| {
+        PreparedUpload::prepare(bytes, MediaQuality::Original, "thumb.jpg", destination).ok()
+    });
     Ok(RecordUploads { data, thumb })
 }
 
-/// Upload a WeCom item's objects to the WeChat CDN through the account's media transport.
+/// Upload a WeCom item's objects to the WeChat CDN through the account's media transport. Errors
+/// when the item's own bytes don't upload, or when `progress` stops the upload; a thumbnail that
+/// doesn't upload is left out.
 pub(super) fn upload_record_copies(
     cdn: &dyn MediaTransport,
     uploads: &RecordUploads,
     progress: Progress<'_>,
 ) -> Result<RecordCopies> {
     let data = cdn.upload(&uploads.data, progress)?;
-    let thumb = uploads
+    let thumb = match uploads
         .thumb
         .as_ref()
         .map(|thumb| cdn.upload(thumb, progress))
-        .transpose()?;
+    {
+        Some(Err(error))
+            if codes::CANCELLED.is_in(&error)
+                || codes::FORWARD_OPERATION_INTERRUPTED.is_in(&error) =>
+        {
+            return Err(error);
+        }
+        Some(uploaded) => uploaded.ok(),
+        None => None,
+    };
     Ok((data, thumb))
 }
 
@@ -297,50 +174,30 @@ pub(super) fn apply_record_upload(
     }
 }
 
-/// Turn a WeCom item whose media couldn't be copied into the text item the official client sends
-/// in its place: the kind's placeholder, keeping who sent it and when, without media fields.
-pub(super) fn downgrade_record_item(item: &mut RecordDataItem, kind: MediaKind) {
-    let placeholder = match kind {
-        MediaKind::Image => "[Image]",
-        MediaKind::Video => "[Video]",
-        _ => "[File]",
-    };
-    let source = std::mem::take(item);
-    *item = RecordDataItem {
-        datatype: 1,
-        data_id: source.data_id,
-        source_name: source.source_name,
-        source_time: source.source_time,
-        from_user: source.from_user,
-        real_chat_name: source.real_chat_name,
-        src_msg_local_id: source.src_msg_local_id,
-        src_msg_create_time: source.src_msg_create_time,
-        from_new_msg_id: source.from_new_msg_id,
-        data_desc: Some(placeholder.into()),
-        ..Default::default()
-    };
-}
-
 /// Mark the forward stopped at step `idx`: a cancelled forward cancels every queued step, a
-/// failed one fails `idx` and cancels the queued steps after it.
+/// failed one fails `idx` with `code` and cancels the queued steps after it. The receipt states
+/// are the plan's existing strings.
 fn stop_record(
     receipts: &mut ForwardReceipts,
     idx: usize,
-    state: &'static str,
+    stop: RecordStop,
     code: &str,
 ) -> RecordReady {
-    let from = if state == "cancelled" { idx } else { idx + 1 };
-    if state != "cancelled" {
-        receipts.items[idx].state = state.into();
-        receipts.items[idx].error_code = Some(code.into());
-    }
+    let from = match stop {
+        RecordStop::Cancelled => idx,
+        RecordStop::Failed => {
+            receipts.items[idx].state = stop.state().into();
+            receipts.items[idx].error_code = Some(code.into());
+            idx + 1
+        }
+    };
     for item in receipts.items.iter_mut().skip(from) {
         if item.state == "queued" {
-            item.state = "cancelled".into();
+            item.state = RecordStop::Cancelled.state().into();
         }
     }
     RecordReady::Stop {
-        state,
+        stop,
         code: code.into(),
     }
 }
@@ -356,10 +213,10 @@ fn read_record_source(
     let mut stream = core.media_content_stream(account, &asset.id, |_, _| None)?;
     let mut raw = Vec::new();
     (&mut stream.body)
-        .take(MAX_NATIVE_UPLOAD_BYTES as u64 + 1)
+        .take(RECORD_UPLOAD_LIMIT + 1)
         .read_to_end(&mut raw)?;
     ensure!(
-        raw.len() <= MAX_NATIVE_UPLOAD_BYTES,
+        raw.len() as u64 <= RECORD_UPLOAD_LIMIT,
         codes::FORWARD_MEDIA_UNAVAILABLE
     );
     if kind == MediaKind::Image && stream.content_type == "image/x-wxgf" {
@@ -391,32 +248,19 @@ fn record_thumbnail(
     })
 }
 
-/// A name for the upload of a WeCom item's bytes.
-fn record_upload_name(kind: MediaKind, asset: &crate::MediaAsset) -> String {
-    let fallback = match kind {
-        MediaKind::Image => "image.jpg",
-        MediaKind::Video => "video.mp4",
-        _ => "file",
-    };
-    asset
-        .filename
-        .clone()
-        .filter(|name| {
-            !name.is_empty()
-                && name.len() <= 255
-                && name != "."
-                && name != ".."
-                && !name.contains(['/', '\\'])
-                && !name.chars().any(char::is_control)
-        })
-        .unwrap_or_else(|| fallback.into())
+/// Whether an item whose message advertises `size` bytes is too large to copy, so it is sent as
+/// its placeholder without downloading it. An unknown or zero size is not.
+fn over_record_limit(size: Option<u64>) -> bool {
+    size.is_some_and(|n| n > RECORD_UPLOAD_LIMIT)
 }
 
 impl Core {
     /// Copy the media of the WeCom items of the combined record at step `idx` to the WeChat CDN,
     /// or turn an item whose media can't be copied into its text placeholder, then save the final
     /// record XML in the sealed plan, before the step is fenced for submission. A step without
-    /// WeCom items is left as it is. Errors only when the daemon is stopping.
+    /// WeCom items is left as it is. The forward stops as cancelled only when it was cancelled,
+    /// and as failed when the account no longer matches the plan. Errors only when the daemon is
+    /// stopping.
     pub(super) async fn prepare_combined_record(
         self: &Arc<Self>,
         account: &str,
@@ -433,23 +277,25 @@ impl Core {
         let Some(mut pending) = pending else {
             return Ok(RecordReady::Submit);
         };
-        let target = RecordTarget {
-            destination: plan.request.destination.clone(),
-            own: plan.own.clone(),
-            authorization: plan.authorization,
-        };
+        let fence = ForwardFence::of(plan);
+        let destination = plan.request.destination.clone();
         for reupload in &pending.reuploads {
-            let copied = self
-                .copy_record_item(account, &target, reupload, cancel)
-                .await;
             let Some(item) = pending.record.items.get_mut(reupload.index) else {
                 let code = codes::INVALID_FORWARD_OPERATION.as_str();
-                return Ok(stop_record(receipts, idx, "failed", code));
+                return Ok(stop_record(receipts, idx, RecordStop::Failed, code));
+            };
+            let copied = if over_record_limit(item.data_size) {
+                Ok(ItemCopy::Failed)
+            } else {
+                self.copy_record_item(account, &destination, &fence, reupload, cancel)
+                    .await
             };
             match copied {
-                Ok((data, thumb)) => {
-                    apply_record_upload(item, reupload.kind, &data, thumb.as_ref())
+                Ok(ItemCopy::Copied(copies)) => {
+                    let (data, thumb) = *copies;
+                    apply_record_upload(item, reupload.kind, &data, thumb.as_ref());
                 }
+                Ok(ItemCopy::Failed) => downgrade_record_item(item, reupload.kind),
                 Err(error) => {
                     let cancelled = cancel.load(Ordering::SeqCst);
                     if codes::FORWARD_OPERATION_INTERRUPTED.is(&error)
@@ -457,23 +303,27 @@ impl Core {
                     {
                         bail!(codes::FORWARD_OPERATION_INTERRUPTED);
                     }
-                    if cancelled || codes::CANCELLED.is(&error) {
+                    if cancelled {
                         let code = codes::CANCELLED.as_str();
-                        return Ok(stop_record(receipts, idx, "cancelled", code));
+                        return Ok(stop_record(receipts, idx, RecordStop::Cancelled, code));
                     }
-                    if codes::AUTHORIZATION_GENERATION_CHANGED.is_in(&error) {
-                        let code = codes::AUTHORIZATION_GENERATION_CHANGED.as_str();
-                        return Ok(stop_record(receipts, idx, "failed", code));
-                    }
-                    downgrade_record_item(item, reupload.kind);
+                    let code = ErrorCode::of(&error)
+                        .unwrap_or(codes::AUTHORIZATION_GENERATION_CHANGED)
+                        .as_str();
+                    return Ok(stop_record(receipts, idx, RecordStop::Failed, code));
                 }
             }
         }
-        let wire = match combine_record_xml(&target.own, &pending.record) {
+        let wire = match combine_record_xml(&fence.own, &pending.record) {
             Ok(wire) => wire,
             Err(error) => {
                 let code = ErrorCode::of(&error).unwrap_or(codes::INVALID_FORWARD_OPERATION);
-                return Ok(stop_record(receipts, idx, "failed", code.as_str()));
+                return Ok(stop_record(
+                    receipts,
+                    idx,
+                    RecordStop::Failed,
+                    code.as_str(),
+                ));
             }
         };
         if let ForwardStepPayload::AppMsg { wire_xml, .. } = &mut plan.steps[idx].payload {
@@ -499,76 +349,117 @@ impl Core {
         })
     }
 
-    /// Download one WeCom item's media through the source message's media, and upload it with a
-    /// thumbnail to the WeChat CDN. The account writer is released while the bytes are read,
-    /// prepared and uploaded; the upload stops when the forward is cancelled or the daemon stops.
+    /// Download one WeCom item's media through the source message's media, make its thumbnail,
+    /// and upload both to the WeChat CDN. `Failed` when the item's own bytes can't be had or
+    /// uploaded; an error (cancelled, stopping, or an account fence failure) stops the forward.
     async fn copy_record_item(
         self: &Arc<Self>,
         account: &str,
-        target: &RecordTarget,
+        destination: &str,
+        fence: &ForwardFence,
         reupload: &RecordReupload,
         cancel: &Arc<AtomicBool>,
-    ) -> Result<RecordCopies> {
-        let asset = self
-            .resolve_source_media_asset(account, &reupload.source_message_id, cancel)
-            .await?;
+    ) -> Result<ItemCopy> {
+        let source = &reupload.source_message_id;
+        let limit = Some(RECORD_UPLOAD_LIMIT);
+        let Ok(asset) = self
+            .resolve_source_media_asset(account, source, cancel, limit)
+            .await
+        else {
+            self.check_forward_running(cancel)?;
+            return Ok(ItemCopy::Failed);
+        };
         let core = self.clone();
-        let kind = reupload.kind;
-        let (account_s, destination) = (account.to_owned(), target.destination.clone());
-        let stop_flag = cancel.clone();
-        let uploads = blocking(move || {
-            let stop = || -> Result<()> {
-                ensure!(!stop_flag.load(Ordering::SeqCst), codes::CANCELLED);
-                ensure!(
-                    !core.stopping.load(Ordering::Acquire),
-                    codes::FORWARD_OPERATION_INTERRUPTED
-                );
-                Ok(())
-            };
+        let (kind, account_s, flag) = (reupload.kind, account.to_owned(), cancel.clone());
+        let read = blocking(move || {
             let data = read_record_source(&core, &account_s, &asset, kind)?;
-            let thumb = record_thumbnail(kind, &data, stop)?;
-            let name = record_upload_name(kind, &asset);
-            prepare_record_uploads(kind, &name, &destination, &data, thumb.as_deref())
+            let stop = || core.check_forward_running(&flag);
+            // A thumbnail that can't be made here is looked for below.
+            let thumb = record_thumbnail(kind, &data, stop).ok().flatten();
+            let name = upload_name(asset.filename.clone(), fallback_upload_name(kind));
+            Ok((data, thumb, name))
         })
-        .await?;
+        .await;
+        let Ok((data, thumb, name)) = read else {
+            self.check_forward_running(cancel)?;
+            return Ok(ItemCopy::Failed);
+        };
+        let thumb = match thumb {
+            Some(thumb) => Some(thumb),
+            None if kind != MediaKind::File => {
+                self.source_thumbnail_bytes(account, source, cancel).await?
+            }
+            None => None,
+        };
+        let Ok(uploads) = prepare_record_uploads(kind, &name, destination, &data, thumb.as_deref())
+        else {
+            return Ok(ItemCopy::Failed);
+        };
+        self.upload_record_item(account, fence, uploads, cancel)
+            .await
+    }
 
-        let guard = self.lock_account(account).await?;
+    /// The source message's own thumbnail bytes (its WeCom copy, which the official client
+    /// uploads), when it is cached or downloads, for an item whose thumbnail couldn't be made.
+    async fn source_thumbnail_bytes(
+        self: &Arc<Self>,
+        account: &str,
+        source: &str,
+        cancel: &AtomicBool,
+    ) -> Result<Option<Vec<u8>>> {
+        let Some(asset) = self
+            .resolve_source_thumbnail(account, source, cancel, RECORD_UPLOAD_LIMIT)
+            .await?
+        else {
+            return Ok(None);
+        };
         let core = self.clone();
         let account_s = account.to_owned();
-        let (expected_own, expected_auth) = (target.own.clone(), target.authorization);
-        let stop_flag = cancel.clone();
+        let read =
+            blocking(move || read_record_source(&core, &account_s, &asset, MediaKind::Image));
+        Ok(read.await.ok())
+    }
+
+    /// Upload one item's prepared objects, as the media send path does: check the forward's
+    /// account fence and resolve the CDN route under the account writer, upload with the writer
+    /// released, then check the fence again. A fence failure is an error, which stops the
+    /// forward; an upload that fails without one makes the item `Failed`.
+    async fn upload_record_item(
+        self: &Arc<Self>,
+        account: &str,
+        fence: &ForwardFence,
+        uploads: RecordUploads,
+        cancel: &Arc<AtomicBool>,
+    ) -> Result<ItemCopy> {
+        let guard = self.lock_account(account).await?;
+        let core = self.clone();
+        let (account_s, fence, flag) = (account.to_owned(), fence.clone(), cancel.clone());
         blocking(move || {
             let mut permit = AccountNetworkPermit {
                 guard: Some(guard),
                 runtime: tokio::runtime::Handle::current(),
             };
-            let mut state = core.account_state(&account_s)?;
-            ensure!(
-                state.own_username == expected_own && authorization(&state)? == expected_auth,
-                codes::AUTHORIZATION_GENERATION_CHANGED
-            );
-            let expected = core
-                .store
-                .runtime(&account_s, "account-state")?
-                .context(codes::AUTH_REQUIRED)?;
-            let fence = core.session_fence(&account_s)?;
-            let desired = core.store.runtime(&account_s, "desired")?;
-            let upstream = core.account_upstream(&account_s)?;
-            let progress = |_: u64, _: Option<u64>| -> Result<()> {
-                ensure!(!stop_flag.load(Ordering::SeqCst), codes::CANCELLED);
-                ensure!(
-                    !core.stopping.load(Ordering::Acquire),
-                    codes::FORWARD_OPERATION_INTERRUPTED
-                );
-                Ok(())
+            let (mut state, _) = core.forward_state(&account_s, &fence)?;
+            let Ok(cdn) = core
+                .account_upstream(&account_s)
+                .and_then(|upstream| upstream.media_transport_route(&mut state, None))
+            else {
+                return Ok(ItemCopy::Failed);
             };
-            let copies = permit.transfer(&core, &account_s, || {
-                let cdn = upstream.media_transport_route(&mut state, None)?;
+            core.save_state(&account_s, &state)?;
+            let progress = |_: u64, _: Option<u64>| core.check_forward_running(&flag);
+            let uploaded = permit.transfer(&core, &account_s, || {
                 upload_record_copies(&*cdn, &uploads, &progress)
             });
-            let _ =
-                core.save_network_state(&account_s, &state, &expected, &fence, desired.as_deref());
-            copies
+            // The writer is held again: the account must still be the one the plan names.
+            core.forward_state(&account_s, &fence)?;
+            match uploaded {
+                Ok(copies) => Ok(ItemCopy::Copied(Box::new(copies))),
+                Err(_) => {
+                    core.check_forward_running(&flag)?;
+                    Ok(ItemCopy::Failed)
+                }
+            }
         })
         .await
     }

@@ -19,10 +19,13 @@ use wechat_protocol::forward::{
 
 #[path = "forward_combine.rs"]
 mod combine;
-use combine::build_combine_data_item;
+use combine::plan_combined_record;
 #[path = "forward_media.rs"]
 mod media;
-use media::{PendingRecord, RecordReady, RecordReupload};
+use media::{PendingRecord, RecordReady};
+#[path = "forward_source.rs"]
+mod source;
+use source::{fallback_upload_name, upload_name};
 
 const MAX_NOTE_BYTES: usize = 64 * 1024;
 const MAX_TITLE_BYTES: usize = 1024;
@@ -216,6 +219,29 @@ struct ForwardPlan {
     owner: String,
     epoch: Option<Vec<u8>>,
     steps: Vec<ForwardStepPlan>,
+}
+
+/// The account a forward was admitted for: daemon owner, credential generation, account, uin and
+/// logout epoch. Checked before WeCom media is uploaded for it and before each step is submitted.
+#[derive(Clone)]
+struct ForwardFence {
+    owner: String,
+    authorization: [u8; 32],
+    own: String,
+    uin: u32,
+    epoch: Option<Vec<u8>>,
+}
+
+impl ForwardFence {
+    fn of(plan: &ForwardPlan) -> Self {
+        Self {
+            owner: plan.owner.clone(),
+            authorization: plan.authorization,
+            own: plan.own.clone(),
+            uin: plan.uin,
+            epoch: plan.epoch.clone(),
+        }
+    }
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -843,6 +869,30 @@ impl Core {
         Ok((cipher, epoch))
     }
 
+    /// The account state and its sealed record, when the account is still the one `fence` names,
+    /// not logged out and connected: what `begin_forward_step` checks before submission.
+    fn forward_state(
+        &self,
+        account: &str,
+        fence: &ForwardFence,
+    ) -> Result<(AccountState, Vec<u8>)> {
+        let state = self.account_state(account)?;
+        let expected = self
+            .store
+            .runtime(account, "account-state")?
+            .context(codes::AUTH_REQUIRED)?;
+        let current = self.authorized_forward_admission(account);
+        ensure!(
+            fence.owner == self.ownership_generation
+                && authorization(&state)? == fence.authorization
+                && fence.own == state.own_username
+                && fence.uin == state.uin
+                && current.is_ok_and(|(cipher, epoch)| cipher == expected && epoch == fence.epoch),
+            codes::AUTHORIZATION_GENERATION_CHANGED
+        );
+        Ok((state, expected))
+    }
+
     #[expect(clippy::too_many_lines)]
     fn admit_forward(
         &self,
@@ -1102,73 +1152,15 @@ impl Core {
                     });
                 }
             }
-            MessageForwardMode::Combine => {
-                let mut record_items = Vec::with_capacity(messages.len());
-                let mut preview_lines = Vec::new();
-                let mut reuploads = Vec::new();
-                for (idx, (opaque_id, msg)) in messages.iter().enumerate() {
-                    let (item, line, reupload) =
-                        build_combine_data_item(&op_id, idx, msg, &state.own_username, &reader)?;
-                    if preview_lines.len() < 4 {
-                        preview_lines.push(line);
-                    }
-                    record_items.push(item);
-                    reuploads.extend(reupload.map(|kind| RecordReupload {
-                        index: idx,
-                        source_message_id: opaque_id.clone(),
-                        kind,
-                    }));
-                }
-                let is_chatroom = resolved_source_thread.as_deref().is_some_and(is_group_chat);
-                let raw_title = if let Some(override_title) = &request.title {
-                    override_title.trim().to_owned()
-                } else if is_chatroom {
-                    "Chat History for Group Chats".into()
-                } else if let Some(peer) = resolved_source_thread.as_deref() {
-                    let own_name = contact_display_name(&reader, &state.own_username);
-                    let peer_name = contact_display_name(&reader, peer);
-                    format!("Chat History for {own_name} and {peer_name}")
-                } else {
-                    "Chat History".into()
-                };
-                let title = {
-                    let cleaned = sanitize_single_line(&raw_title, MAX_TITLE_BYTES);
-                    if cleaned.is_empty() {
-                        "Chat History".into()
-                    } else {
-                        cleaned
-                    }
-                };
-                let description = sanitize_multiline(&preview_lines.join("\n"), 2000);
-                let payload = CombineRecordPayload {
-                    title: title.clone(),
-                    description,
-                    is_chat_room: is_chatroom,
-                    fav_create_time: u64::from(base_time),
-                    items: record_items,
-                };
-                let wire_xml = combine_record_xml(&state.own_username, &payload)?;
-                // A record with WeCom items gets its XML once their media is on the WeChat CDN.
-                let (wire_xml, pending) = if reuploads.is_empty() {
-                    (wire_xml, None)
-                } else {
-                    let record = payload;
-                    (String::new(), Some(PendingRecord { record, reuploads }))
-                };
-                steps.push(ForwardStepPlan {
-                    index: 0,
-                    kind: "combined_record".into(),
-                    source_message_ids: request.message_ids.clone(),
-                    client_id: format!("fwd_{}_0", op_id.replace('-', "")),
-                    payload: ForwardStepPayload::AppMsg {
-                        subtype: 19,
-                        wire_xml,
-                        summary: app_session_summary(19, Some(&title)),
-                        created_at: base_time,
-                        pending,
-                    },
-                });
-            }
+            MessageForwardMode::Combine => steps.push(plan_combined_record(
+                &op_id,
+                &messages,
+                &request,
+                resolved_source_thread.as_deref(),
+                &state.own_username,
+                &reader,
+                base_time,
+            )?),
         }
 
         if let Some(note) = &request.note {
@@ -1379,13 +1371,14 @@ impl Core {
                 bail!(codes::FORWARD_OPERATION_INTERRUPTED);
             }
             // Copy a combined record's WeCom media to the WeChat CDN and save its final XML.
-            let ready =
-                self.prepare_combined_record(account, id, &mut plan, idx, &mut receipts, &cancel);
-            match ready.await? {
+            match self
+                .prepare_combined_record(account, id, &mut plan, idx, &mut receipts, &cancel)
+                .await?
+            {
                 RecordReady::Submit => {}
                 RecordReady::Settled => return Ok(()),
-                RecordReady::Stop { state, code } => {
-                    (overall_code, stop_state) = (Some(code), Some(state));
+                RecordReady::Stop { stop, code } => {
+                    (overall_code, stop_state) = (Some(code), Some(stop.state()));
                     break;
                 }
             }
@@ -1400,7 +1393,7 @@ impl Core {
                     filename,
                 } => {
                     let asset = match self
-                        .resolve_source_media_asset(account, source_message_id, &cancel)
+                        .resolve_source_media_asset(account, source_message_id, &cancel, None)
                         .await
                     {
                         Ok(asset) => asset,
@@ -1451,26 +1444,10 @@ impl Core {
                     let account_s = account.to_owned();
                     let asset_id = asset.id.clone();
                     let media_kind = *kind;
-                    let fallback_name = match kind {
-                        MediaKind::Image => "forwarded-image.jpg",
-                        MediaKind::Video => "forwarded-video.mp4",
-                        MediaKind::File => "forwarded-file.bin",
-                        MediaKind::Voice => "forwarded-voice.silk",
-                        MediaKind::Sticker => "forwarded-sticker.gif",
-                    }
-                    .to_owned();
-                    let desired_name = filename
-                        .clone()
-                        .or(asset.filename.clone())
-                        .filter(|s| {
-                            !s.is_empty()
-                                && s.len() <= 255
-                                && s != "."
-                                && s != ".."
-                                && !s.contains(['/', '\\'])
-                                && !s.chars().any(char::is_control)
-                        })
-                        .unwrap_or(fallback_name);
+                    let desired_name = upload_name(
+                        filename.clone().or(asset.filename.clone()),
+                        fallback_upload_name(*kind),
+                    );
                     let source = blocking(move || -> Result<String> {
                         let mut stream =
                             core.media_content_stream(&account_s, &asset_id, |_, _| None)?;
@@ -1529,7 +1506,7 @@ impl Core {
                 }
                 ForwardStepPayload::Sticker { source_message_id } => {
                     let asset = match self
-                        .resolve_source_media_asset(account, source_message_id, &cancel)
+                        .resolve_source_media_asset(account, source_message_id, &cancel, None)
                         .await
                     {
                         Ok(asset) => asset,
@@ -1696,35 +1673,19 @@ impl Core {
             let fenced = {
                 let guard = self.lock_account(account).await?;
                 let core = self.clone();
-                let account_s = account.to_owned();
-                let id_s = id.to_owned();
-                let expected_auth = plan.authorization;
-                let expected_own = plan.own.clone();
-                let expected_uin = plan.uin;
-                let expected_owner = plan.owner.clone();
-                let expected_epoch = plan.epoch.clone();
+                let (account_s, id_s, fence) =
+                    (account.to_owned(), id.to_owned(), ForwardFence::of(&plan));
                 blocking(move || -> Result<bool> {
                     let _guard = guard;
-                    let state = core.account_state(&account_s)?;
-                    let expected = core
-                        .store
-                        .runtime(&account_s, "account-state")?
-                        .context(codes::AUTH_REQUIRED)?;
-                    ensure!(
-                        expected_owner == core.ownership_generation
-                            && authorization(&state)? == expected_auth
-                            && expected_own == state.own_username
-                            && expected_uin == state.uin
-                            && core.store.runtime(&account_s, "logout-epoch")? == expected_epoch,
-                        codes::AUTHORIZATION_GENERATION_CHANGED
-                    );
+                    let (_, expected) = core.forward_state(&account_s, &fence)?;
+                    let epoch = fence.epoch.as_deref();
                     core.store.begin_forward_step(
                         &account_s,
                         &id_s,
                         idx,
                         &expected,
-                        expected_epoch.as_deref(),
-                        &expected_owner,
+                        epoch,
+                        &fence.owner,
                     )
                 })
                 .await
