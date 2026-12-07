@@ -58,6 +58,10 @@ field wechat_media::StickerPreview::sampled_frames | u32 | Number of frames actu
 field wechat_media::StickerPreview::still | wechat_media::DecodedImage | PNG/JPEG of one representative displayed frame.
 field wechat_media::StickerTrim::duration_ms | u32 | Length of the retained segment, greater than zero.
 field wechat_media::StickerTrim::start_ms | u32 | Start of the retained segment.
+field wechat_media::WxgfHevcStill::height | u32 | Decoded picture height in pixels.
+field wechat_media::WxgfHevcStill::parameter_sets | alloc::vec::Vec<&'a [u8]> | HEVC parameter set NAL units (VPS/SPS/PPS) without start codes.
+field wechat_media::WxgfHevcStill::slices | alloc::vec::Vec<&'a [u8]> | HEVC slice NAL units for the selected random-access picture without start codes.
+field wechat_media::WxgfHevcStill::width | u32 | Decoded picture width in pixels.
 fn wechat_media::channels::ChannelsPrefixStream::as_bytes | fn(&self) -> &[u8; 131072] | The raw keystream bytes.
 fn wechat_media::channels::apply_channels_prefix | fn(data: &mut [u8], offset: u64, stream: &wechat_media::channels::ChannelsPrefixStream) | XOR the part of `data` that overlaps the encrypted prefix.
 fn wechat_media::channels::channels_prefix_keystream | fn(seed: u64) -> wechat_media::channels::ChannelsPrefixStream | Derive the full prefix keystream for a Channels `decode_key`.
@@ -71,6 +75,8 @@ fn wechat_media::prepare_sticker_file | fn(path: &std::path::Path, options: &wec
 fn wechat_media::prepare_sticker_image | fn(bytes: &[u8], options: &wechat_media::stickers::StickerImageOptions) -> anyhow::Result<wechat_media::stickers::PreparedStickerImage> | Convert a bounded still image or GIF into a validated sticker. Inputs within [`MAX_STICKER_EDGE`] keep their size; larger ones need `fit` or `max_edge`. A trim is applied before the frame and duration limits, which fail rather than silently trimming. Compliant GIFs are preserved byte-for-byte. Frames are decoded one at a time, so memory does not grow with the frame count.
 fn wechat_media::sticker_export_gif | fn(bytes: &[u8]) -> anyhow::Result<(alloc::vec::Vec<u8>, alloc::vec::Vec<alloc::string::String>)> | Convert an original to GIF for export. Valid GIFs retain their exact bytes.
 fn wechat_media::sticker_preview | fn(bytes: &[u8]) -> anyhow::Result<wechat_media::stickers::StickerPreview> | Produce bounded visual input. WXGF currently supplies one decoded still; this does not claim that its full animation was watched or sampled.
+fn wechat_media::validate_wxgf_container | fn(bytes: &[u8]) -> anyhow::Result<()> | Validate that `bytes` contains a bounded WXGF v2 container with a supported HEVC partition.
+fn wechat_media::wxgf_hevc_still | fn(bytes: &[u8]) -> anyhow::Result<wechat_media::wxgf_hevc::WxgfHevcStill<'_>> | Select the first complete random-access picture, retaining all its slices.
 fn wechat_media::wxgf_preview | #[cfg(not(target_arch = \"wasm32\"))] fn(bytes: &[u8]) -> anyhow::Result<wechat_media::DecodedImage> | Decode one representative JPEG without changing the WXGF source. This is a still preview, not a reconstruction of source animation timing or alpha.
 impl core::clone::Clone for wechat_media::ImageInspection | impl | -
 impl core::clone::Clone for wechat_media::StickerExportEntry | impl | -
@@ -107,4 +113,5 @@ struct wechat_media::StickerExportItem | struct { public fields } | One selected
 struct wechat_media::StickerImageOptions | struct { public fields } | Explicit adjustments for image/GIF preparation.
 struct wechat_media::StickerPreview | struct { public fields } | Visual images derived from an original without changing its format or timing.
 struct wechat_media::StickerTrim | struct { public fields } | A segment requested by the caller, in milliseconds.
+struct wechat_media::WxgfHevcStill | struct<'a> { public fields } | One independently decodable HEVC picture from the representative partition. Parameter sets and slices borrow the original; start codes are excluded.
 struct wechat_media::channels::ChannelsPrefixStream | struct (_) | The complete prefix keystream for one decode key.

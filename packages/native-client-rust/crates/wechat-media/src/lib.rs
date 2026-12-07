@@ -17,6 +17,7 @@ mod sticker_video;
 mod stickers;
 mod video;
 mod wxgf;
+mod wxgf_hevc;
 
 pub use image::ImageInspection;
 #[cfg(not(target_arch = "wasm32"))]
@@ -29,6 +30,7 @@ pub use stickers::*;
 pub use video::{inspect_video_container, inspect_video_reader};
 #[cfg(not(target_arch = "wasm32"))]
 pub use wxgf::wxgf_preview;
+pub use wxgf_hevc::{validate_wxgf_container, wxgf_hevc_still, WxgfHevcStill};
 
 pub const MAX_IMAGE_BYTES: usize = 16 * 1024 * 1024;
 /// Native ordinary-file plaintext limit, shared by transport and local storage.

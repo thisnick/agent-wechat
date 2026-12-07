@@ -14,6 +14,32 @@ fn string(fields: &[p::Field], number: u32) -> Result<Option<String>> {
         })
         .transpose()
 }
+/// Optional iOS-specific encrypted/external sticker source fields decoded from [`CustomStickerMetadata::raw`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IosStickerSources {
+    /// Encrypted CDN URL (protobuf field 5).
+    pub encrypted_url: Option<String>,
+    /// Hex/base64 AES key (protobuf field 6).
+    pub aes_key: Option<String>,
+    /// External sticker URL (protobuf field 8).
+    pub extern_url: Option<String>,
+    /// External sticker MD5 (protobuf field 9).
+    pub extern_md5: Option<String>,
+}
+
+impl CustomStickerMetadata {
+    /// Decode optional iOS sticker source fields (`5`, `6`, `8`, `9`) retained in [`Self::raw`].
+    pub fn ios_sources(&self) -> Result<IosStickerSources> {
+        let item = p::decode(&self.raw)?;
+        Ok(IosStickerSources {
+            encrypted_url: string(&item, 5)?,
+            aes_key: string(&item, 6)?,
+            extern_url: string(&item, 8)?,
+            extern_md5: string(&item, 9)?,
+        })
+    }
+}
+
 /// Private transport metadata. These URLs and keys must not be exposed by an API.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct CustomStickerMetadata {
@@ -234,6 +260,36 @@ mod tests {
         assert_eq!(p::data(&fields, 5).unwrap(), b"fresh");
         assert!(
             custom_sticker_mutation_request("11111111111111111111111111111111", &action).is_err()
+        );
+    }
+
+    #[test]
+    fn decodes_ios_sticker_sources_from_retained_raw() {
+        let raw = p::message(&[
+            p::bytes(5, b"https://sticker.weixin.qq.com/enc"),
+            p::bytes(6, b"00112233445566778899aabbccddeeff"),
+            p::bytes(8, b"https://emoji.qpic.cn/ext"),
+            p::bytes(9, b"0123456789abcdef0123456789abcdef"),
+        ])
+        .unwrap();
+        let meta = CustomStickerMetadata {
+            id: "0123456789abcdef0123456789abcdef".into(),
+            original_url: None,
+            thumbnail_url: None,
+            raw,
+        };
+        let sources = meta.ios_sources().unwrap();
+        assert_eq!(
+            sources.encrypted_url.as_deref(),
+            Some("https://sticker.weixin.qq.com/enc")
+        );
+        assert_eq!(
+            sources.extern_url.as_deref(),
+            Some("https://emoji.qpic.cn/ext")
+        );
+        assert_eq!(
+            sources.extern_md5.as_deref(),
+            Some("0123456789abcdef0123456789abcdef")
         );
     }
 }
