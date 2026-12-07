@@ -8,6 +8,7 @@
 
 pub mod channels;
 mod image;
+pub mod isaac64;
 #[cfg(not(target_arch = "wasm32"))]
 mod sticker_archive;
 #[cfg(not(target_arch = "wasm32"))]
