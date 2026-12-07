@@ -2,6 +2,7 @@
 # Run `pnpm interfaces` after changing the crate. Format: ITEM | SIGNATURE | DOC SUMMARY
 const wechat_profile::FAVORITE_DATABASE | &str | Path of the Favorites database under `db_storage`.
 const wechat_profile::FAVORITE_FLAG_DELETED | u32 | Bit of an item's `flag` that marks it deleted on the server.
+const wechat_profile::FAVORITE_SEARCH_DATABASE | &str | Path of the Favorites search index under `db_storage`.
 const wechat_profile::MAX_CACHED_FILE_BYTES | usize | MISSING DOC
 const wechat_profile::MAX_CACHED_MEDIA_BYTES | usize | MISSING DOC
 const wechat_profile::MAX_DAT_PLAINTEXT_BYTES | usize | MISSING DOC
@@ -10,6 +11,7 @@ const wechat_profile::TRANSFER_EXPIRED | i64 | Stored transfer status that means
 enum wechat_profile::AppMessageExpansion | enum | Replacement payload or terminal failure status for an unexpanded subtype-40 app message.
 enum wechat_profile::DatabaseState | enum | MISSING DOC
 enum wechat_profile::DecodeState | enum | MISSING DOC
+enum wechat_profile::FavoriteSearchReindex | enum | What [`apply_favorite_search_reindex`] did.
 enum wechat_profile::FavoriteSyncKey | enum | Which server sync cursor a `config` row holds.
 enum wechat_profile::FavoriteSyncStatus | enum | `fav_db_item.sync_status`: how much of the item the profile holds.
 enum wechat_profile::FavoriteUploadStatus | enum | `fav_db_item.upload_status`: whether a locally made item reached the server.
@@ -146,14 +148,17 @@ field wechat_profile::DatabaseKey::salt | [u8; 16] | MISSING DOC
 field wechat_profile::DecodedField::compression_flag | core::option::Option<i64> | MISSING DOC
 field wechat_profile::DecodedField::state | wechat_profile::model::DecodeState | MISSING DOC
 field wechat_profile::DecodedField::text | core::option::Option<alloc::string::String> | MISSING DOC
+field wechat_profile::FavoriteDetail::edit_count | u32 | How many times the server says the item has changed: 1 when created, one more for each later change. Stored in `version`, as the official client does; the XML's own `<version>` element is not that column.
 field wechat_profile::FavoriteDetail::flag | u32 | Item flags.
 field wechat_profile::FavoriteDetail::id | u32 | Server ID of the item.
 field wechat_profile::FavoriteDetail::update_seq | u32 | Server sequence of the item's last change.
 field wechat_profile::FavoriteDetail::update_time | u32 | Time the item last changed, in seconds.
 field wechat_profile::FavoriteDetail::xml | alloc::string::String | The item's `<favitem>` XML.
 field wechat_profile::FavoriteDetailsApplied::applied | alloc::vec::Vec<u32> | Items whose details were stored.
+field wechat_profile::FavoriteDetailsApplied::deleted | alloc::vec::Vec<u32> | Items the server returned marked deleted. Their rows are left as they are, as the official client leaves them: the item stream deletes them.
 field wechat_profile::FavoriteDetailsApplied::missing | alloc::vec::Vec<u32> | Items with no row, for example deleted since they were listed. Nothing is stored for them.
 field wechat_profile::FavoriteDetailsApplied::rejected | alloc::vec::Vec<u32> | Items whose XML could not be read or names a sender this crate cannot store. They stay pending.
+field wechat_profile::FavoriteDetailsApplied::replaced | alloc::vec::Vec<u32> | Items among [`Self::applied`] whose earlier details were replaced (they were stored complete before and changed on the server since). Search indexes built from the old content need refreshing.
 field wechat_profile::FavoriteDetailsApplied::unknown_tags | alloc::vec::Vec<wechat_profile::favorites::FavoriteUnknownTag> | Tags listed by stored items but not stored themselves.
 field wechat_profile::FavoriteItem::content | alloc::string::String | The `<favitem>` XML, empty until its details are fetched.
 field wechat_profile::FavoriteItem::flag | u32 | Item flags.
@@ -593,8 +598,9 @@ fn wechat_profile::apply_contact_pin_patch | fn(location: &wechat_profile::snaps
 fn wechat_profile::apply_contact_projection | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, input: &wechat_profile::projection::ContactProjection, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<wechat_profile::projection::AppliedContact> | MISSING DOC
 fn wechat_profile::apply_contact_request_deletion | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, username: &str, expected_version: &str, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<()> | Delete the exact local per-peer row/history with a version precondition. No server request, rejection or cancellation occurs. One general.db transaction; caller must retain a durable intent and serialize with all profile writers.
 fn wechat_profile::apply_contact_request_projection | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, stage: &wechat_profile::contact_requests::StagedContactRequest, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<()> | Apply a previously journaled complete row in one general.db transaction. A matching after-version is a replay no-op. Any other change since staging fails closed. No contact/session database is changed; caller serializes writers and retains the stage and intent until this write and its checkpoint complete.
-fn wechat_profile::apply_favorite_details | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, details: &[wechat_profile::favorites::FavoriteDetail], options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<wechat_profile::favorites::FavoriteDetailsApplied> | Store item details from a batch read in one transaction of `favorite.db`, as the official client does: the XML in `content`, the source ID, sender and chat from its `<source>` (each name also added to `Name2Id`), the flag, time and sequence, sync status 3, and the item's tag links rebuilt from its `<tagidlist>`. A listed tag that isn't stored is reported in [`FavoriteDetailsApplied::unknown_tags`] and not linked; sync tags again when that happens. Items without a row are not added.
+fn wechat_profile::apply_favorite_details | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, details: &[wechat_profile::favorites::FavoriteDetail], options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<wechat_profile::favorites::FavoriteDetailsApplied> | Store item details from a batch read in one transaction of `favorite.db`, as the official client does: the XML in `content`, the source ID, sender and chat from its `<source>` (each name also added to `Name2Id`), the flag, time and sequence, the edit count as `version`, sync status 3, and the item's tag links rebuilt from its `<tagidlist>`. A listed tag that isn't stored is reported in [`FavoriteDetailsApplied::unknown_tags`] and not linked; sync tags again when that happens. Items without a row are not added, and items marked deleted are skipped. Items whose earlier details were replaced are listed in [`FavoriteDetailsApplied::replaced`]: refresh the search index for them with [`apply_favorite_search_reindex`].
 fn wechat_profile::apply_favorite_item_page | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, changes: &[wechat_profile::favorites::FavoriteItemChange], next_key: &[u8], options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<wechat_profile::favorites::FavoriteItemPageApplied> | Store one item sync page (selector 1) and its next cursor in one transaction of `favorite.db`, as the official client does: a new item gets a row waiting for its details (sync status 1), an existing item gets the new type, flag, time and sequence and needs its details again (sync status 2, or still 1), and a deleted item ([`FAVORITE_FLAG_DELETED`]) loses its row and its tag links. Call it only for a page whose command list was not empty; a page whose commands were all skipped still stores its cursor.
+fn wechat_profile::apply_favorite_search_reindex | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<wechat_profile::favorites::search::FavoriteSearchReindex> | Make the official client index every favorite again, after item content already in its search index was replaced in `favorite.db`.
 fn wechat_profile::apply_favorite_tag_page | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, changes: &[wechat_profile::favorites::FavoriteTagChange], next_key: &[u8], options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<wechat_profile::favorites::FavoriteTagPageApplied> | Store one tag sync page (selector 4) and its next cursor in one transaction of `favorite.db`: a tag is added or updated by server ID, and a deleted tag loses its row and its item links. Call it only for a page whose command list was not empty (an empty list ends sync and its cursor is not stored); a page whose commands were all skipped still stores its cursor. Replaying the same page gives the same rows.
 fn wechat_profile::apply_file_upload_completion | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, input: &wechat_profile::file_uploads::FileUploadCompletion, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<core::option::Option<wechat_profile::model::SourceMessageId>> | Overwrite an incoming upload-notice row (49/74 or 49/131) in place with its final file (49/6 or 49/130), as the official client does. Server ID, type, content and source change; position, time and status stay.
 fn wechat_profile::apply_file_upload_notice_removal | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, peer: &str, notice_server_id: &str, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<core::option::Option<wechat_profile::model::SourceMessageId>> | Delete an incoming upload-notice row (49/74 or 49/131), as the official client does when the notice's file is already saved, or was recalled before it arrived.
@@ -719,6 +725,7 @@ impl core::clone::Clone for wechat_profile::FavoriteItemChange | impl | -
 impl core::clone::Clone for wechat_profile::FavoriteItemPageApplied | impl | -
 impl core::clone::Clone for wechat_profile::FavoritePage | impl | -
 impl core::clone::Clone for wechat_profile::FavoriteQuery | impl | -
+impl core::clone::Clone for wechat_profile::FavoriteSearchReindex | impl | -
 impl core::clone::Clone for wechat_profile::FavoriteSyncKey | impl | -
 impl core::clone::Clone for wechat_profile::FavoriteSyncStatus | impl | -
 impl core::clone::Clone for wechat_profile::FavoriteTag | impl | -
@@ -804,6 +811,7 @@ impl core::cmp::Eq for wechat_profile::FavoriteItemChange | impl | -
 impl core::cmp::Eq for wechat_profile::FavoriteItemPageApplied | impl | -
 impl core::cmp::Eq for wechat_profile::FavoritePage | impl | -
 impl core::cmp::Eq for wechat_profile::FavoriteQuery | impl | -
+impl core::cmp::Eq for wechat_profile::FavoriteSearchReindex | impl | -
 impl core::cmp::Eq for wechat_profile::FavoriteSyncKey | impl | -
 impl core::cmp::Eq for wechat_profile::FavoriteSyncStatus | impl | -
 impl core::cmp::Eq for wechat_profile::FavoriteTag | impl | -
@@ -840,6 +848,7 @@ impl core::cmp::PartialEq for wechat_profile::FavoriteItemChange | impl | -
 impl core::cmp::PartialEq for wechat_profile::FavoriteItemPageApplied | impl | -
 impl core::cmp::PartialEq for wechat_profile::FavoritePage | impl | -
 impl core::cmp::PartialEq for wechat_profile::FavoriteQuery | impl | -
+impl core::cmp::PartialEq for wechat_profile::FavoriteSearchReindex | impl | -
 impl core::cmp::PartialEq for wechat_profile::FavoriteSyncKey | impl | -
 impl core::cmp::PartialEq for wechat_profile::FavoriteSyncStatus | impl | -
 impl core::cmp::PartialEq for wechat_profile::FavoriteTag | impl | -
@@ -913,6 +922,7 @@ impl core::fmt::Debug for wechat_profile::FavoriteItemChange | impl | -
 impl core::fmt::Debug for wechat_profile::FavoriteItemPageApplied | impl | -
 impl core::fmt::Debug for wechat_profile::FavoritePage | impl | -
 impl core::fmt::Debug for wechat_profile::FavoriteQuery | impl | -
+impl core::fmt::Debug for wechat_profile::FavoriteSearchReindex | impl | -
 impl core::fmt::Debug for wechat_profile::FavoriteSyncKey | impl | -
 impl core::fmt::Debug for wechat_profile::FavoriteSyncStatus | impl | -
 impl core::fmt::Debug for wechat_profile::FavoriteTag | impl | -
@@ -983,6 +993,7 @@ impl core::fmt::Debug for wechat_profile::WriteOptions | impl | -
 impl core::fmt::Display for wechat_profile::ProfileError | impl | -
 impl core::marker::Copy for wechat_profile::DatLayout | impl | -
 impl core::marker::Copy for wechat_profile::DecodeState | impl | -
+impl core::marker::Copy for wechat_profile::FavoriteSearchReindex | impl | -
 impl core::marker::Copy for wechat_profile::FavoriteSyncKey | impl | -
 impl core::marker::Copy for wechat_profile::FavoriteSyncStatus | impl | -
 impl core::marker::Copy for wechat_profile::FavoriteUnknownTag | impl | -
@@ -1010,6 +1021,7 @@ impl core::marker::StructuralPartialEq for wechat_profile::FavoriteItemChange | 
 impl core::marker::StructuralPartialEq for wechat_profile::FavoriteItemPageApplied | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::FavoritePage | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::FavoriteQuery | impl | -
+impl core::marker::StructuralPartialEq for wechat_profile::FavoriteSearchReindex | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::FavoriteSyncKey | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::FavoriteSyncStatus | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::FavoriteTag | impl | -
@@ -1250,6 +1262,9 @@ variant wechat_profile::DecodeState::Null | - | MISSING DOC
 variant wechat_profile::DecodeState::UnsupportedCompression | - | MISSING DOC
 variant wechat_profile::DecodeState::Utf8 | - | MISSING DOC
 variant wechat_profile::DecodeState::Zstd | - | MISSING DOC
+variant wechat_profile::FavoriteSearchReindex::NoIndex | - | The profile has no search index, or no key for it. The official client creates and fills one at login, so nothing needs doing.
+variant wechat_profile::FavoriteSearchReindex::NoRange | - | The index has not recorded a range yet, so nothing is marked indexed.
+variant wechat_profile::FavoriteSearchReindex::Reset | - | The indexed range was reset; the official client indexes every item again when it next starts.
 variant wechat_profile::FavoriteSyncKey::Items | - | Cursor of item sync (selector 1), stored as `fav_sync_key`.
 variant wechat_profile::FavoriteSyncKey::Tags | - | Cursor of tag sync (selector 4), stored as `fav_tag_sync_key`.
 variant wechat_profile::FavoriteSyncStatus::Complete | - | 3: details stored.

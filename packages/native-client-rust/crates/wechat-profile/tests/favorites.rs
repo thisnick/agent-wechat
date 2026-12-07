@@ -81,6 +81,7 @@ fn detail(id: u32, update_time: u32, xml: String) -> FavoriteDetail {
         flag: 0,
         update_time,
         update_seq: update_time + 1,
+        edit_count: 1,
         xml,
     }
 }
@@ -240,7 +241,7 @@ fn pages_and_details_are_stored_as_the_official_client_stores_them() {
     assert_eq!(
         int(
             &db,
-            "SELECT count(*) FROM fav_db_item WHERE sync_status=3 AND upload_status=2 AND version=0 \
+            "SELECT count(*) FROM fav_db_item WHERE sync_status=3 AND upload_status=2 AND version=1 \
              AND ext_buf='' AND trans_res_status=0 AND upload_error_code=0"
         ),
         2

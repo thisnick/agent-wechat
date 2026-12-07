@@ -12,8 +12,10 @@ use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use std::collections::BTreeSet;
 
 mod read;
+mod search;
 mod xml;
 pub use read::*;
+pub use search::*;
 
 /// Path of the Favorites database under `db_storage`.
 pub const FAVORITE_DATABASE: &str = "favorite/favorite.db";
@@ -76,6 +78,10 @@ pub struct FavoriteDetail {
     pub update_time: u32,
     /// Server sequence of the item's last change.
     pub update_seq: u32,
+    /// How many times the server says the item has changed: 1 when created,
+    /// one more for each later change. Stored in `version`, as the official
+    /// client does; the XML's own `<version>` element is not that column.
+    pub edit_count: u32,
     /// The item's `<favitem>` XML.
     pub xml: String,
 }
@@ -212,9 +218,16 @@ pub struct FavoriteUnknownTag {
 pub struct FavoriteDetailsApplied {
     /// Items whose details were stored.
     pub applied: Vec<u32>,
+    /// Items among [`Self::applied`] whose earlier details were replaced
+    /// (they were stored complete before and changed on the server since).
+    /// Search indexes built from the old content need refreshing.
+    pub replaced: Vec<u32>,
     /// Items with no row, for example deleted since they were listed. Nothing
     /// is stored for them.
     pub missing: Vec<u32>,
+    /// Items the server returned marked deleted. Their rows are left as they
+    /// are, as the official client leaves them: the item stream deletes them.
+    pub deleted: Vec<u32>,
     /// Items whose XML could not be read or names a sender this crate cannot
     /// store. They stay pending.
     pub rejected: Vec<u32>,
@@ -468,10 +481,13 @@ fn name_id(db: &Connection, name: &str) -> Result<i64> {
 /// Store item details from a batch read in one transaction of `favorite.db`,
 /// as the official client does: the XML in `content`, the source ID, sender
 /// and chat from its `<source>` (each name also added to `Name2Id`), the flag,
-/// time and sequence, sync status 3, and the item's tag links rebuilt from its
-/// `<tagidlist>`. A listed tag that isn't stored is reported in
-/// [`FavoriteDetailsApplied::unknown_tags`] and not linked; sync tags again
-/// when that happens. Items without a row are not added.
+/// time and sequence, the edit count as `version`, sync status 3, and the
+/// item's tag links rebuilt from its `<tagidlist>`. A listed tag that isn't
+/// stored is reported in [`FavoriteDetailsApplied::unknown_tags`] and not
+/// linked; sync tags again when that happens. Items without a row are not
+/// added, and items marked deleted are skipped. Items whose earlier
+/// details were replaced are listed in [`FavoriteDetailsApplied::replaced`]:
+/// refresh the search index for them with [`apply_favorite_search_reindex`].
 pub fn apply_favorite_details(
     location: &ProfileLocation,
     keys: &KeyFile,
@@ -485,6 +501,11 @@ pub fn apply_favorite_details(
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let mut applied = FavoriteDetailsApplied::default();
     for detail in details {
+        if detail.flag & FAVORITE_FLAG_DELETED != 0 {
+            // The deletion arrives on the item stream, which removes the row.
+            applied.deleted.push(detail.id);
+            continue;
+        }
         let rows = item_rows(&tx, detail.id)?;
         if rows.is_empty() {
             applied.missing.push(detail.id);
@@ -507,14 +528,21 @@ pub fn apply_favorite_details(
         }
         let from_id = name_id(&tx, &parsed.from_user)?;
         let chat_id = name_id(&tx, &parsed.real_chat_name)?;
+        let mut replaced = false;
         for (local, server_id) in rows {
-            // TODO(lab): where the official client takes `version` from on a
-            // batch read is not settled (the XML seen so far has no <version>),
-            // so it is left as stored.
+            let earlier: Option<i64> = tx.query_row(
+                "SELECT sync_status FROM fav_db_item WHERE local_id=?1",
+                [local],
+                |row| row.get(0),
+            )?;
+            replaced |= matches!(
+                earlier.and_then(FavoriteSyncStatus::from_stored),
+                Some(FavoriteSyncStatus::NeedsUpdate | FavoriteSyncStatus::Complete)
+            );
             tx.execute(
                 "UPDATE fav_db_item SET content=?2,source_id=?3,fromusr=?4,fromusr_id=?5,\
                  realchatname=?6,realchatname_id=?7,flag=?8,update_time=?9,update_seq=?10,\
-                 sync_status=3,upload_status=2 WHERE local_id=?1",
+                 version=?11,sync_status=3,upload_status=2 WHERE local_id=?1",
                 params![
                     local,
                     detail.xml,
@@ -526,6 +554,7 @@ pub fn apply_favorite_details(
                     i64::from(detail.flag),
                     i64::from(detail.update_time),
                     i64::from(detail.update_seq),
+                    i64::from(detail.edit_count),
                 ],
             )?;
             let unknown = bind_tags(&tx, local, server_id, &parsed.tag_ids)?;
@@ -537,6 +566,9 @@ pub fn apply_favorite_details(
                 }));
         }
         applied.applied.push(detail.id);
+        if replaced {
+            applied.replaced.push(detail.id);
+        }
     }
     tx.commit()?;
     Ok(applied)
