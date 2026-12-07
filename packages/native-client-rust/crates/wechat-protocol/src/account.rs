@@ -944,6 +944,8 @@ mod operations;
 mod app_msg;
 #[path = "account_pat.rs"]
 mod pat_operations;
+#[path = "account_favorites.rs"]
+mod favorites_operations;
 
 async fn wait_for_poll<R, C, S>(reply: R, cancellation: C, stopped: S) -> Result<Vec<u8>>
 where
