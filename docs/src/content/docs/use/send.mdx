@@ -1,6 +1,6 @@
 ---
 title: Send messages
-description: Send text, quoted replies, mentions and link cards, and recall a message you sent.
+description: Send text, quoted replies, mentions and link cards, accept or send back a transfer, and recall a message you sent.
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -205,6 +205,34 @@ The token needs `read` and `send` scope (plus `media` scope when forwarding medi
 </Tabs>
 
 Text, photos, videos, files, stickers, locations, links, quoted replies, forwarded chats, Channels cards and contact cards can be forwarded one by one. Voice notes, call records, payments, system notices, WeCom cards and recalled messages cannot be forwarded. Contact cards can be forwarded one by one, not combined.
+
+## Accept or send back a transfer
+
+Accept a WeChat Pay transfer someone sent you, or send it back to them. This moves real money. You need the transfer message's full `id` and `serverId` from `wx messages list CHAT_ID --json`.
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx messages transfer accept MESSAGE_ID --server-id SERVER_ID
+wx messages transfer refuse MESSAGE_ID --server-id SERVER_ID
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -H "Idempotency-Key: transfer-001" -d '{"serverId": "SERVER_ID"}' \
+  "$WX/accounts/$ACCOUNT/messages/MESSAGE_ID/transfer/accept"
+```
+
+Use `transfer/refuse` to send it back. The token needs `admin` scope. The request returns `202` with an operation to poll.
+
+</TabItem>
+</Tabs>
+
+The operation ends as `succeeded` with the transfer's new status, or `failed` with WeChat's reason. If WeChat refused, for example because the account hasn't verified its real name for WeChat Pay, fix that and try again with a new idempotency key. If it ends at `needs_review`, the daemon couldn't tell whether the money moved: check the transfer in WeChat on your phone, and don't send another action.
 
 ## Recall a message
 

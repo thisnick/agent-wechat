@@ -406,22 +406,33 @@ impl Core {
             Ok(Remote::Action(reply)) => Some(reply),
             _ => None,
         };
+        let refused = reply
+            .as_ref()
+            .is_some_and(|reply| !reply.result.succeeded());
+        if let Some(reply) = &reply {
+            self.record_transfer_reply(&mut op, attempt.action, reply)?;
+        }
+        // Linux queries the transfer after a successful action; a lost reply
+        // is settled by the same query when the status is clear.
+        let query = if refused {
+            None
+        } else {
+            match remote(&mut state, &attempt, true) {
+                Ok(Remote::Query(query)) if query.succeeded() => Some(query),
+                _ => None,
+            }
+        };
+        // Save the session once, after both calls, so the query's cookie is kept.
         let installed = self
             .save_network_state(account, &state, &expected, &fence, desired.as_deref())
             .is_ok();
         op.result["authorizationSaved"] = json!(installed);
-        if let Some(reply) = &reply {
-            self.record_transfer_reply(&mut op, attempt.action, reply)?;
-            if !reply.result.succeeded() {
-                return Ok(op);
-            }
+        if refused {
+            op.updated_at = now();
+            self.store
+                .save_payment_action_progress(&op, PaymentPhase::Failed, true)?;
+            return Ok(op);
         }
-        // Linux queries the transfer after a successful action; a lost reply
-        // is settled by the same query when the status is clear.
-        let query = match remote(&mut state, &attempt, true) {
-            Ok(Remote::Query(query)) if query.succeeded() => Some(query),
-            _ => None,
-        };
         self.finish_transfer_action(account, op, &attempt, reply.is_some(), query)
     }
 
