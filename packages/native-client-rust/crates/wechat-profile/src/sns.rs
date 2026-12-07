@@ -41,7 +41,7 @@ use sns_xml::{Src, Xml};
 use timeline_xml::{write_timeline, TimelineOverlay};
 
 /// Largest `SnsTimeLine.content` read or written.
-pub const MAX_CONTENT_BYTES: usize = 1024 * 1024;
+pub const MAX_MOMENT_CONTENT_BYTES: usize = 1024 * 1024;
 
 /// One `SnsTimeLine` row prepared from a server post object.
 #[derive(Clone, PartialEq, Eq)]
@@ -103,7 +103,7 @@ pub fn stage_moment(object: &MomentObject, is_bidirectional_fan: bool) -> Result
             content: None,
         });
     }
-    if object.object_desc.len() > MAX_CONTENT_BYTES {
+    if object.object_desc.len() > MAX_MOMENT_CONTENT_BYTES {
         return Err(ProfileError::ResourceLimit);
     }
     let text =
@@ -119,7 +119,7 @@ pub fn stage_moment(object: &MomentObject, is_bidirectional_fan: bool) -> Result
     };
     let extra = MomentLocalExtra::from_object(object, is_bidirectional_fan);
     let content = write_item(timeline, &overlay, &extra);
-    if content.len() > MAX_CONTENT_BYTES {
+    if content.len() > MAX_MOMENT_CONTENT_BYTES {
         return Err(ProfileError::ResourceLimit);
     }
     Ok(StagedMoment {

@@ -2,8 +2,8 @@
 # Run `pnpm interfaces` after changing the crate. Format: ITEM | SIGNATURE | DOC SUMMARY
 const wechat_profile::MAX_CACHED_FILE_BYTES | usize | MISSING DOC
 const wechat_profile::MAX_CACHED_MEDIA_BYTES | usize | MISSING DOC
-const wechat_profile::MAX_CONTENT_BYTES | usize | Largest `SnsTimeLine.content` read or written.
 const wechat_profile::MAX_DAT_PLAINTEXT_BYTES | usize | MISSING DOC
+const wechat_profile::MAX_MOMENT_CONTENT_BYTES | usize | Largest `SnsTimeLine.content` read or written.
 const wechat_profile::MAX_MOMENT_IMAGE_BYTES | usize | Largest photo or thumbnail cached.
 const wechat_profile::MAX_MOMENT_ROWS | usize | Most rows one page read returns.
 const wechat_profile::MAX_MOMENT_VIDEO_BYTES | usize | Largest video cached.

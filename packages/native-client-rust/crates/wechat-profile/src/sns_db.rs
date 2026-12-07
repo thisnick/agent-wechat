@@ -130,7 +130,7 @@ fn open(location: &ProfileLocation, keys: &KeyFile, options: &WriteOptions) -> R
 
 fn put_post(tx: &Transaction<'_>, row: &StagedMoment) -> Result<()> {
     if let Some(content) = &row.content {
-        if content.len() > super::MAX_CONTENT_BYTES {
+        if content.len() > super::MAX_MOMENT_CONTENT_BYTES {
             return Err(ProfileError::ResourceLimit);
         }
         tx.execute(

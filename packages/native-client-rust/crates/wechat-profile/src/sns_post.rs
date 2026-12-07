@@ -119,7 +119,7 @@ fn media_url(u: Src<'_, '_>) -> MomentMediaUrl {
 impl MomentPost {
     /// Read a stored `<SnsDataItem>` (or a bare `<TimelineObject>`).
     pub fn parse(content: &str) -> crate::Result<Self> {
-        if content.len() > super::MAX_CONTENT_BYTES {
+        if content.len() > super::MAX_MOMENT_CONTENT_BYTES {
             return Err(crate::ProfileError::ResourceLimit);
         }
         let doc = roxmltree::Document::parse(content)
