@@ -68,6 +68,12 @@ const wechat_protocol::moments::TIMELINE_CGI | u16 | CGI number of the feed requ
 const wechat_protocol::moments::TIMELINE_PATH | &str | Path of the feed request.
 const wechat_protocol::moments::USER_PAGE_CGI | u16 | CGI number of the album request (`mmsnsuserpage`).
 const wechat_protocol::moments::USER_PAGE_PATH | &str | Path of the album request.
+const wechat_protocol::openim::CONTACT_SYNC_CGI | u16 | CGI number for `ReliableSync` (`openimcontactsync`).
+const wechat_protocol::openim::CONTACT_SYNC_PATH | &str | CGI path for `ReliableSync` (`openimcontactsync`).
+const wechat_protocol::openim::RESOURCE_CGI | u16 | CGI number for `GetOpenIMResource`.
+const wechat_protocol::openim::RESOURCE_PATH | &str | CGI path for `GetOpenIMResource`.
+const wechat_protocol::openim::SYNC_CGI | u16 | CGI number for `OpenIMSync`.
+const wechat_protocol::openim::SYNC_PATH | &str | CGI path for `OpenIMSync`.
 const wechat_protocol::push::FAVORITES_NOTIFY_COMMAND | u32 | Push command announcing a Favorites change. The official client syncs tags, then items, then details after every one, so every notice is kept whatever its payload holds. A four-byte payload is read as the notice's selector, big-endian; any other payload gives selector 0.
 const wechat_protocol::quote_send::MAX_QUOTE_CONTENT_BYTES | usize | MISSING DOC
 const wechat_protocol::quote_send::MAX_QUOTE_XML_BYTES | usize | MISSING DOC
@@ -334,7 +340,29 @@ field wechat_protocol::OpenImContact::nickname | core::option::Option<alloc::str
 field wechat_protocol::OpenImContact::remark | core::option::Option<alloc::string::String> | Saved remark supplied by the service, when present.
 field wechat_protocol::OpenImContact::small_avatar_url | core::option::Option<alloc::string::String> | Server-advertised small-avatar source. Validate it before any download.
 field wechat_protocol::OpenImContact::username | alloc::string::String | Exact OpenIM username returned for the requested identity.
+field wechat_protocol::OpenImContactDetail::app_id | core::option::Option<alloc::string::String> | Enterprise application ID (`app_id`), used for resource wording lookups.
+field wechat_protocol::OpenImContactDetail::contact_type | core::option::Option<u32> | Contact type bitmask/flags.
+field wechat_protocol::OpenImContactDetail::custom_info | alloc::vec::Vec<wechat_protocol::openim::OpenImCustomField> | Custom enterprise profile items decoded from `OpenIMContactCustomInfo`.
+field wechat_protocol::OpenImContactDetail::desc_wording_id | core::option::Option<alloc::string::String> | Wording ID (`desc_wording_id`) for the enterprise/organization name.
+field wechat_protocol::OpenImContactDetail::finder_username | core::option::Option<alloc::string::String> | Associated Channels (Finder) username, when present.
+field wechat_protocol::OpenImContactDetail::large_avatar_url | core::option::Option<alloc::string::String> | Server-advertised large avatar URL.
+field wechat_protocol::OpenImContactDetail::nickname | core::option::Option<alloc::string::String> | Contact nickname, when present and non-empty.
+field wechat_protocol::OpenImContactDetail::remark | core::option::Option<alloc::string::String> | Saved remark name, when present and non-empty.
+field wechat_protocol::OpenImContactDetail::sex | core::option::Option<u32> | Contact gender (`1` = male, `2` = female), when present.
+field wechat_protocol::OpenImContactDetail::small_avatar_url | core::option::Option<alloc::string::String> | Server-advertised small avatar URL.
+field wechat_protocol::OpenImContactDetail::username | alloc::string::String | Exact OpenIM username (for example, `123@openim`).
+field wechat_protocol::OpenImCustomField::is_wording_id | bool | Whether `value` is a `wording_id` (`desc_type == 1`) that requires CGI `453` resolution.
+field wechat_protocol::OpenImCustomField::title | alloc::string::String | Field title (for example, department or title).
+field wechat_protocol::OpenImCustomField::value | alloc::string::String | Field display value or unresolved `wording_id` when `is_wording_id` is `true`.
+field wechat_protocol::OpenImResourceWording::acct_type_name | core::option::Option<alloc::string::String> | Account-type display title (for example, `openim_acct_type_title`), when present.
+field wechat_protocol::OpenImResourceWording::app_wordings | std::collections::hash::map::HashMap<alloc::string::String, alloc::string::String> | Key-value wordings returned under `AppIdResource`.
+field wechat_protocol::OpenImResourceWording::corp_name | core::option::Option<alloc::string::String> | Enterprise/organization display name resolved from `AppIdResource`, when present.
+field wechat_protocol::OpenImResourceWording::wordings | std::collections::hash::map::HashMap<alloc::string::String, alloc::string::String> | Key-value wordings returned under `WordingIdResource` (indexed by `wording_id`).
 field wechat_protocol::OpenImServiceError::service_code | i32 | Signed `ret` returned by the OpenIM service.
+field wechat_protocol::OpenImSyncPage::contacts | alloc::vec::Vec<wechat_protocol::openim::OpenImContactDetail> | Added or updated `@openim` contacts in this page.
+field wechat_protocol::OpenImSyncPage::deleted | alloc::vec::Vec<alloc::string::String> | Deleted `@openim` usernames in this page.
+field wechat_protocol::OpenImSyncPage::has_more | bool | Whether more pages are available from the server.
+field wechat_protocol::OpenImSyncPage::next_cursor | alloc::vec::Vec<u8> | Opaque sync cursor for the next page.
 field wechat_protocol::RoomMember::flags | u32 | MISSING DOC
 field wechat_protocol::RoomMember::nickname | core::option::Option<alloc::string::String> | MISSING DOC
 field wechat_protocol::RoomMember::opaque | core::option::Option<alloc::vec::Vec<u8>> | MISSING DOC
@@ -1177,7 +1205,29 @@ field wechat_protocol::openim::OpenImContact::nickname | core::option::Option<al
 field wechat_protocol::openim::OpenImContact::remark | core::option::Option<alloc::string::String> | Saved remark supplied by the service, when present.
 field wechat_protocol::openim::OpenImContact::small_avatar_url | core::option::Option<alloc::string::String> | Server-advertised small-avatar source. Validate it before any download.
 field wechat_protocol::openim::OpenImContact::username | alloc::string::String | Exact OpenIM username returned for the requested identity.
+field wechat_protocol::openim::OpenImContactDetail::app_id | core::option::Option<alloc::string::String> | Enterprise application ID (`app_id`), used for resource wording lookups.
+field wechat_protocol::openim::OpenImContactDetail::contact_type | core::option::Option<u32> | Contact type bitmask/flags.
+field wechat_protocol::openim::OpenImContactDetail::custom_info | alloc::vec::Vec<wechat_protocol::openim::OpenImCustomField> | Custom enterprise profile items decoded from `OpenIMContactCustomInfo`.
+field wechat_protocol::openim::OpenImContactDetail::desc_wording_id | core::option::Option<alloc::string::String> | Wording ID (`desc_wording_id`) for the enterprise/organization name.
+field wechat_protocol::openim::OpenImContactDetail::finder_username | core::option::Option<alloc::string::String> | Associated Channels (Finder) username, when present.
+field wechat_protocol::openim::OpenImContactDetail::large_avatar_url | core::option::Option<alloc::string::String> | Server-advertised large avatar URL.
+field wechat_protocol::openim::OpenImContactDetail::nickname | core::option::Option<alloc::string::String> | Contact nickname, when present and non-empty.
+field wechat_protocol::openim::OpenImContactDetail::remark | core::option::Option<alloc::string::String> | Saved remark name, when present and non-empty.
+field wechat_protocol::openim::OpenImContactDetail::sex | core::option::Option<u32> | Contact gender (`1` = male, `2` = female), when present.
+field wechat_protocol::openim::OpenImContactDetail::small_avatar_url | core::option::Option<alloc::string::String> | Server-advertised small avatar URL.
+field wechat_protocol::openim::OpenImContactDetail::username | alloc::string::String | Exact OpenIM username (for example, `123@openim`).
+field wechat_protocol::openim::OpenImCustomField::is_wording_id | bool | Whether `value` is a `wording_id` (`desc_type == 1`) that requires CGI `453` resolution.
+field wechat_protocol::openim::OpenImCustomField::title | alloc::string::String | Field title (for example, department or title).
+field wechat_protocol::openim::OpenImCustomField::value | alloc::string::String | Field display value or unresolved `wording_id` when `is_wording_id` is `true`.
+field wechat_protocol::openim::OpenImResourceWording::acct_type_name | core::option::Option<alloc::string::String> | Account-type display title (for example, `openim_acct_type_title`), when present.
+field wechat_protocol::openim::OpenImResourceWording::app_wordings | std::collections::hash::map::HashMap<alloc::string::String, alloc::string::String> | Key-value wordings returned under `AppIdResource`.
+field wechat_protocol::openim::OpenImResourceWording::corp_name | core::option::Option<alloc::string::String> | Enterprise/organization display name resolved from `AppIdResource`, when present.
+field wechat_protocol::openim::OpenImResourceWording::wordings | std::collections::hash::map::HashMap<alloc::string::String, alloc::string::String> | Key-value wordings returned under `WordingIdResource` (indexed by `wording_id`).
 field wechat_protocol::openim::OpenImServiceError::service_code | i32 | Signed `ret` returned by the OpenIM service.
+field wechat_protocol::openim::OpenImSyncPage::contacts | alloc::vec::Vec<wechat_protocol::openim::OpenImContactDetail> | Added or updated `@openim` contacts in this page.
+field wechat_protocol::openim::OpenImSyncPage::deleted | alloc::vec::Vec<alloc::string::String> | Deleted `@openim` usernames in this page.
+field wechat_protocol::openim::OpenImSyncPage::has_more | bool | Whether more pages are available from the server.
+field wechat_protocol::openim::OpenImSyncPage::next_cursor | alloc::vec::Vec<u8> | Opaque sync cursor for the next page.
 field wechat_protocol::pat::SendPatResponse::accepted | bool | Whether the service accepted the pat.
 field wechat_protocol::pat::SendPatResponse::server_message_id | core::option::Option<alloc::string::String> | The pat's server message ID, as unsigned decimal, when present.
 field wechat_protocol::pat::SendPatResponse::service_code | i32 | The service result code; 0 when the pat was accepted.
@@ -1397,7 +1447,9 @@ fn wechat_protocol::AsyncAccountRequest::lookup_contacts | async fn(&mut self, i
 fn wechat_protocol::AsyncAccountRequest::lookup_contacts_raw | async fn(&mut self, ids: &[alloc::string::String]) -> anyhow::Result<alloc::vec::Vec<u8>> | Look up contacts and return the raw reply bytes.
 fn wechat_protocol::AsyncAccountRequest::lookup_contacts_receipt | async fn(&mut self, ids: &[alloc::string::String]) -> anyhow::Result<wechat_protocol::client::group_inventory::MetadataReply<wechat_protocol::wire::ContactLookup>> | Look up contacts and return the decoded reply with its raw bytes.
 fn wechat_protocol::AsyncAccountRequest::lookup_openim_contact | async fn(&mut self, username: &str, room: core::option::Option<&str>, ticket: core::option::Option<&str>) -> anyhow::Result<wechat_protocol::openim::OpenImContact> | Read one exact OpenIM contact using optional group context and a supplied ticket.
+fn wechat_protocol::AsyncAccountRequest::lookup_openim_contact_detail | async fn(&mut self, username: &str, room: core::option::Option<&str>, ticket: core::option::Option<&str>) -> anyhow::Result<wechat_protocol::openim::OpenImContactDetail> | Read full OpenIM contact details (including `app_id`, `desc_wording_id`, sex, and custom info).
 fn wechat_protocol::AsyncAccountRequest::lookup_openim_contact_raw | async fn(&mut self, username: &str, room: core::option::Option<&str>, ticket: core::option::Option<&str>) -> anyhow::Result<alloc::vec::Vec<u8>> | Return the authenticated OpenIM reply bytes for caller-owned receipt storage.
+fn wechat_protocol::AsyncAccountRequest::lookup_openim_resource | async fn(&mut self, language: &str, app_id: &str, wording_ids: &[&str]) -> anyhow::Result<wechat_protocol::openim::OpenImResourceWording> | Fetch OpenIM enterprise resource wordings (`GetOpenIMResource`, CGI `453`) for an `app_id`.
 fn wechat_protocol::AsyncAccountRequest::lookup_room | async fn(&mut self, room: &str, version: u32) -> anyhow::Result<wechat_protocol::wire::RoomRoster> | Read one group's member roster.
 fn wechat_protocol::AsyncAccountRequest::lookup_room_raw | async fn(&mut self, room: &str, version: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Read one group's member roster as raw reply bytes.
 fn wechat_protocol::AsyncAccountRequest::lookup_room_receipt | async fn(&mut self, room: &str, version: u32) -> anyhow::Result<wechat_protocol::client::group_inventory::MetadataReply<wechat_protocol::wire::RoomRoster>> | Read one group's member roster with its raw reply bytes.
@@ -1432,6 +1484,8 @@ fn wechat_protocol::AsyncAccountRequest::sticker_pack_captions_raw | async fn(&m
 fn wechat_protocol::AsyncAccountRequest::sticker_pack_detail_raw | async fn(&mut self, id: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Read full metadata and content references for one product as raw reply bytes.
 fn wechat_protocol::AsyncAccountRequest::sticker_pack_page_raw | async fn(&mut self, feed: wechat_protocol::sticker_packs::StickerPackFeed, cursor: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | Read a native pack-list page as raw reply bytes.
 fn wechat_protocol::AsyncAccountRequest::sync | async fn(&mut self, cursor: &[u8]) -> anyhow::Result<wechat_protocol::wire::SyncBatch> | Fetch one sync page.
+fn wechat_protocol::AsyncAccountRequest::sync_openim_contact_stream | async fn(&mut self, cursor: &[u8], message_cursor: &[u8], continuation: bool) -> anyhow::Result<wechat_protocol::openim::OpenImSyncPage> | Sync one page of OpenIM contacts via `ReliableSync` (`openimcontactsync`, CGI `15031`).
+fn wechat_protocol::AsyncAccountRequest::sync_openim_contacts | async fn(&mut self, cursor: &[u8]) -> anyhow::Result<wechat_protocol::openim::OpenImSyncPage> | Sync one page of OpenIM contacts via `OpenIMSync` (CGI `810`).
 fn wechat_protocol::AsyncAccountRequest::sync_scene | async fn(&mut self, cursor: &[u8], scene: u32) -> anyhow::Result<wechat_protocol::wire::SyncBatch> | Fetch one sync page for `scene` (6 or 7).
 fn wechat_protocol::AsyncAccountRequest::upload_sticker_chunk | async fn(&mut self, source: &[u8], offset: u32) -> anyhow::Result<wechat_protocol::sticker_upload::StickerUploadAcknowledgement> | Submit one direct sticker upload chunk. Journal the attempt before calling.
 fn wechat_protocol::AsyncAccountRequest::upload_sticker_chunk_raw | async fn(&mut self, source: &[u8], offset: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit one direct sticker upload chunk and return its raw acknowledgement.
@@ -1500,7 +1554,9 @@ fn wechat_protocol::NativeClient::lookup_contacts | async fn(&self, usernames: &
 fn wechat_protocol::NativeClient::lookup_contacts_raw | async fn(&self, usernames: &[alloc::string::String]) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::NativeClient::lookup_contacts_receipt | async fn(&self, usernames: &[alloc::string::String]) -> anyhow::Result<wechat_protocol::client::group_inventory::MetadataReply<wechat_protocol::wire::ContactLookup>> | MISSING DOC
 fn wechat_protocol::NativeClient::lookup_openim_contact | async fn(&self, username: &str, room: core::option::Option<&str>, ticket: core::option::Option<&str>) -> anyhow::Result<wechat_protocol::openim::OpenImContact> | Read one exact OpenIM contact using optional group context and a supplied ticket.
+fn wechat_protocol::NativeClient::lookup_openim_contact_detail | async fn(&self, username: &str, room: core::option::Option<&str>, ticket: core::option::Option<&str>) -> anyhow::Result<wechat_protocol::openim::OpenImContactDetail> | Read full OpenIM contact details (including `app_id`, `desc_wording_id`, sex, and custom info).
 fn wechat_protocol::NativeClient::lookup_openim_contact_raw | async fn(&self, username: &str, room: core::option::Option<&str>, ticket: core::option::Option<&str>) -> anyhow::Result<alloc::vec::Vec<u8>> | Return the authenticated OpenIM reply bytes for caller-owned receipt storage and decoding.
+fn wechat_protocol::NativeClient::lookup_openim_resource | async fn(&self, language: &str, app_id: &str, wording_ids: &[&str]) -> anyhow::Result<wechat_protocol::openim::OpenImResourceWording> | Fetch OpenIM enterprise resource wordings (`GetOpenIMResource`, CGI `453`) for an `app_id`.
 fn wechat_protocol::NativeClient::lookup_room | async fn(&self, room_id: &str, version: u32) -> anyhow::Result<wechat_protocol::wire::RoomRoster> | MISSING DOC
 fn wechat_protocol::NativeClient::lookup_room_raw | async fn(&self, room_id: &str, version: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::NativeClient::lookup_room_receipt | async fn(&self, room_id: &str, version: u32) -> anyhow::Result<wechat_protocol::client::group_inventory::MetadataReply<wechat_protocol::wire::RoomRoster>> | MISSING DOC
@@ -1555,6 +1611,8 @@ fn wechat_protocol::NativeClient::sticker_pack_page_raw | async fn(&self, feed: 
 fn wechat_protocol::NativeClient::stop | fn(&self) -> anyhow::Result<()> | Fence new submissions immediately. Network requests already handed off retain their uncertain outcome; shutdown waits for their workers to exit.
 fn wechat_protocol::NativeClient::stopped | async fn(&self) -> anyhow::Result<()> | Completes when this account owner stops, including through another clone.
 fn wechat_protocol::NativeClient::sync | async fn(&self, cursor: &[u8]) -> anyhow::Result<wechat_protocol::wire::SyncBatch> | Fetch one sync page using the owned account. The application still owns command retention, projection and committing the returned cursor.
+fn wechat_protocol::NativeClient::sync_openim_contact_stream | async fn(&self, cursor: &[u8], message_cursor: &[u8], continuation: bool) -> anyhow::Result<wechat_protocol::openim::OpenImSyncPage> | Sync one page of OpenIM contacts via `ReliableSync` (`openimcontactsync`, CGI `15031`).
+fn wechat_protocol::NativeClient::sync_openim_contacts | async fn(&self, cursor: &[u8]) -> anyhow::Result<wechat_protocol::openim::OpenImSyncPage> | Sync one page of OpenIM contacts via `OpenIMSync` (CGI `810`).
 fn wechat_protocol::NativeClient::sync_scene | async fn(&self, cursor: &[u8], scene: u32) -> anyhow::Result<wechat_protocol::wire::SyncBatch> | MISSING DOC
 fn wechat_protocol::NativeClient::upload_sticker_chunk | async fn(&self, source: &[u8], offset: u32) -> anyhow::Result<wechat_protocol::sticker_upload::StickerUploadAcknowledgement> | Upload one direct custom-sticker chunk. Journal before submission and retain the receipt; failure does not authorize an automatic resend.
 fn wechat_protocol::NativeClient::upload_sticker_chunk_raw | async fn(&self, source: &[u8], offset: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit one direct custom-sticker upload chunk and return its raw acknowledgement for retention before validation. Journal each attempted offset; an error after submission has an uncertain outcome.
@@ -2011,7 +2069,15 @@ fn wechat_protocol::moments::object_detail_request | fn(state: &wechat_protocol:
 fn wechat_protocol::moments::timeline_request | fn(state: &wechat_protocol::client::AccountState, request: &wechat_protocol::moments::pages::TimelineRequest) -> anyhow::Result<alloc::vec::Vec<u8>> | Build a feed request. Field 20 (advertising data) is never sent.
 fn wechat_protocol::moments::user_page_request | fn(state: &wechat_protocol::client::AccountState, request: &wechat_protocol::moments::pages::UserPageRequest) -> anyhow::Result<alloc::vec::Vec<u8>> | Build an album request.
 fn wechat_protocol::observed_created_group | fn(raw: &[u8]) -> core::option::Option<alloc::string::String> | Recover a valid create identity even when another success field is malformed. This is evidence for review, never permission to repeat the creation.
+fn wechat_protocol::openim::decode_contact_detail | fn(raw: &[u8], requested_username: &str) -> anyhow::Result<wechat_protocol::openim::OpenImContactDetail> | Decode a `GetOpenIMContactResp` (CGI `881`) raw payload into full OpenIM contact details.
+fn wechat_protocol::openim::decode_contact_record | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::openim::OpenImContactDetail> | Decode a standalone `micromsg.OpenIMContact` record.
+fn wechat_protocol::openim::decode_contact_sync_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::openim::OpenImSyncPage> | Decode a `ReliableSyncResponse` for CGI `15031` `/cgi-bin/micromsg-bin/openimcontactsync`.
+fn wechat_protocol::openim::decode_resource_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::openim::OpenImResourceWording> | Decode a `GetOpenIMResourceResp` (CGI `453`) response payload.
 fn wechat_protocol::openim::decode_response | fn(bytes: &[u8], requested_username: &str) -> anyhow::Result<wechat_protocol::openim::OpenImContact> | Decode an authenticated OpenIM response and require the exact requested contact identity.
+fn wechat_protocol::openim::decode_sync_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::openim::OpenImSyncPage> | Decode an `OpenIMSyncResponse` (CGI `810`).
+fn wechat_protocol::openim::encode_contact_sync_request | fn(state: &wechat_protocol::client::AccountState, cursor: &[u8], message_cursor: &[u8], continuation: bool) -> anyhow::Result<alloc::vec::Vec<u8>> | Build a `ReliableSyncRequest` for CGI `15031` `/cgi-bin/micromsg-bin/openimcontactsync`.
+fn wechat_protocol::openim::encode_resource_request | fn(language: &str, app_id: &str, wording_ids: &[&str]) -> anyhow::Result<alloc::vec::Vec<u8>> | Build a `GetOpenIMResourceReq` (CGI `453`) request payload.
+fn wechat_protocol::openim::encode_sync_request | fn(state: &wechat_protocol::client::AccountState, selector: u32, cursor: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | Build an `OpenIMSyncRequest` (CGI `810` `/cgi-bin/micromsg-bin/openimsync`).
 fn wechat_protocol::openim::request | fn(username: &str, room: core::option::Option<&str>, ticket: core::option::Option<&str>) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode an exact OpenIM lookup with optional ordinary/OpenIM group context and ticket.
 fn wechat_protocol::ordinary_identity | fn(value: &str) -> anyhow::Result<()> | MISSING DOC
 fn wechat_protocol::pat::decode_send_pat_response | fn(reply: &[u8]) -> anyhow::Result<wechat_protocol::pat::SendPatResponse> | Read the result code, the server-filled pat sysmsg XML and the pat's server message ID from a `sendpat` reply. Fields 4 and 6, whose meaning is unknown, are checked for type and otherwise ignored.
@@ -2175,7 +2241,11 @@ impl core::clone::Clone for wechat_protocol::MetadataReply | impl<T: core::clone
 impl core::clone::Clone for wechat_protocol::NativeClient | impl | -
 impl core::clone::Clone for wechat_protocol::NativeOptions | impl | -
 impl core::clone::Clone for wechat_protocol::OpenImContact | impl | -
+impl core::clone::Clone for wechat_protocol::OpenImContactDetail | impl | -
+impl core::clone::Clone for wechat_protocol::OpenImCustomField | impl | -
+impl core::clone::Clone for wechat_protocol::OpenImResourceWording | impl | -
 impl core::clone::Clone for wechat_protocol::OpenImServiceError | impl | -
+impl core::clone::Clone for wechat_protocol::OpenImSyncPage | impl | -
 impl core::clone::Clone for wechat_protocol::RoomMember | impl | -
 impl core::clone::Clone for wechat_protocol::RoomRoster | impl | -
 impl core::clone::Clone for wechat_protocol::SendContactRequest | impl | -
@@ -2315,7 +2385,11 @@ impl core::clone::Clone for wechat_protocol::moments::UserPage | impl | -
 impl core::clone::Clone for wechat_protocol::moments::UserPageRequest | impl | -
 impl core::clone::Clone for wechat_protocol::moments::UserPageStatus | impl | -
 impl core::clone::Clone for wechat_protocol::openim::OpenImContact | impl | -
+impl core::clone::Clone for wechat_protocol::openim::OpenImContactDetail | impl | -
+impl core::clone::Clone for wechat_protocol::openim::OpenImCustomField | impl | -
+impl core::clone::Clone for wechat_protocol::openim::OpenImResourceWording | impl | -
 impl core::clone::Clone for wechat_protocol::openim::OpenImServiceError | impl | -
+impl core::clone::Clone for wechat_protocol::openim::OpenImSyncPage | impl | -
 impl core::clone::Clone for wechat_protocol::pat::SendPatResponse | impl | -
 impl core::clone::Clone for wechat_protocol::payments::TenpayResult | impl | -
 impl core::clone::Clone for wechat_protocol::payments::TransferAction | impl | -
@@ -2379,7 +2453,11 @@ impl core::cmp::Eq for wechat_protocol::LogoutReply | impl | -
 impl core::cmp::Eq for wechat_protocol::MessageRecall | impl | -
 impl core::cmp::Eq for wechat_protocol::MessageRecallReply | impl | -
 impl core::cmp::Eq for wechat_protocol::OpenImContact | impl | -
+impl core::cmp::Eq for wechat_protocol::OpenImContactDetail | impl | -
+impl core::cmp::Eq for wechat_protocol::OpenImCustomField | impl | -
+impl core::cmp::Eq for wechat_protocol::OpenImResourceWording | impl | -
 impl core::cmp::Eq for wechat_protocol::OpenImServiceError | impl | -
+impl core::cmp::Eq for wechat_protocol::OpenImSyncPage | impl | -
 impl core::cmp::Eq for wechat_protocol::Service | impl | -
 impl core::cmp::Eq for wechat_protocol::ServiceRejected | impl | -
 impl core::cmp::Eq for wechat_protocol::SessionReadNotification | impl | -
@@ -2472,7 +2550,11 @@ impl core::cmp::Eq for wechat_protocol::moments::SnsObject | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::SnsPreDownloadInfo | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::UserPageStatus | impl | -
 impl core::cmp::Eq for wechat_protocol::openim::OpenImContact | impl | -
+impl core::cmp::Eq for wechat_protocol::openim::OpenImContactDetail | impl | -
+impl core::cmp::Eq for wechat_protocol::openim::OpenImCustomField | impl | -
+impl core::cmp::Eq for wechat_protocol::openim::OpenImResourceWording | impl | -
 impl core::cmp::Eq for wechat_protocol::openim::OpenImServiceError | impl | -
+impl core::cmp::Eq for wechat_protocol::openim::OpenImSyncPage | impl | -
 impl core::cmp::Eq for wechat_protocol::pat::SendPatResponse | impl | -
 impl core::cmp::Eq for wechat_protocol::payments::TenpayResult | impl | -
 impl core::cmp::Eq for wechat_protocol::payments::TransferAction | impl | -
@@ -2511,7 +2593,11 @@ impl core::cmp::PartialEq for wechat_protocol::LogoutReply | impl | -
 impl core::cmp::PartialEq for wechat_protocol::MessageRecall | impl | -
 impl core::cmp::PartialEq for wechat_protocol::MessageRecallReply | impl | -
 impl core::cmp::PartialEq for wechat_protocol::OpenImContact | impl | -
+impl core::cmp::PartialEq for wechat_protocol::OpenImContactDetail | impl | -
+impl core::cmp::PartialEq for wechat_protocol::OpenImCustomField | impl | -
+impl core::cmp::PartialEq for wechat_protocol::OpenImResourceWording | impl | -
 impl core::cmp::PartialEq for wechat_protocol::OpenImServiceError | impl | -
+impl core::cmp::PartialEq for wechat_protocol::OpenImSyncPage | impl | -
 impl core::cmp::PartialEq for wechat_protocol::Service | impl | -
 impl core::cmp::PartialEq for wechat_protocol::ServiceRejected | impl | -
 impl core::cmp::PartialEq for wechat_protocol::SessionReadNotification | impl | -
@@ -2605,7 +2691,11 @@ impl core::cmp::PartialEq for wechat_protocol::moments::SnsObject | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::SnsPreDownloadInfo | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::UserPageStatus | impl | -
 impl core::cmp::PartialEq for wechat_protocol::openim::OpenImContact | impl | -
+impl core::cmp::PartialEq for wechat_protocol::openim::OpenImContactDetail | impl | -
+impl core::cmp::PartialEq for wechat_protocol::openim::OpenImCustomField | impl | -
+impl core::cmp::PartialEq for wechat_protocol::openim::OpenImResourceWording | impl | -
 impl core::cmp::PartialEq for wechat_protocol::openim::OpenImServiceError | impl | -
+impl core::cmp::PartialEq for wechat_protocol::openim::OpenImSyncPage | impl | -
 impl core::cmp::PartialEq for wechat_protocol::pat::SendPatResponse | impl | -
 impl core::cmp::PartialEq for wechat_protocol::payments::TenpayResult | impl | -
 impl core::cmp::PartialEq for wechat_protocol::payments::TransferAction | impl | -
@@ -2637,6 +2727,8 @@ impl core::convert::TryFrom<alloc::string::String> for wechat_protocol::StickerP
 impl core::default::Default for wechat_protocol::AuthSnapshot | impl | -
 impl core::default::Default for wechat_protocol::ContactPrivacySettings | impl | -
 impl core::default::Default for wechat_protocol::NativeOptions | impl | -
+impl core::default::Default for wechat_protocol::OpenImResourceWording | impl | -
+impl core::default::Default for wechat_protocol::OpenImSyncPage | impl | -
 impl core::default::Default for wechat_protocol::calls::rudp::RudpAckTracker | impl | -
 impl core::default::Default for wechat_protocol::calls::signaling::CloudRequest | impl | -
 impl core::default::Default for wechat_protocol::calls::signaling::CommonRequest | impl | -
@@ -2665,6 +2757,8 @@ impl core::default::Default for wechat_protocol::moments::TimelineRequest | impl
 impl core::default::Default for wechat_protocol::moments::UserPage | impl | -
 impl core::default::Default for wechat_protocol::moments::UserPageRequest | impl | -
 impl core::default::Default for wechat_protocol::moments::UserPageStatus | impl | -
+impl core::default::Default for wechat_protocol::openim::OpenImResourceWording | impl | -
+impl core::default::Default for wechat_protocol::openim::OpenImSyncPage | impl | -
 impl core::default::Default for wechat_protocol::transport::SystemClock | impl | -
 impl core::default::Default for wechat_protocol::transport::TokioStreamTransport | impl | -
 impl core::error::Error for wechat_protocol::AccountInterrupted | impl | -
@@ -2708,7 +2802,11 @@ impl core::fmt::Debug for wechat_protocol::MessageRecallReply | impl | -
 impl core::fmt::Debug for wechat_protocol::NativeOptions | impl | -
 impl core::fmt::Debug for wechat_protocol::NativeRequestNotSubmitted | impl | -
 impl core::fmt::Debug for wechat_protocol::OpenImContact | impl | -
+impl core::fmt::Debug for wechat_protocol::OpenImContactDetail | impl | -
+impl core::fmt::Debug for wechat_protocol::OpenImCustomField | impl | -
+impl core::fmt::Debug for wechat_protocol::OpenImResourceWording | impl | -
 impl core::fmt::Debug for wechat_protocol::OpenImServiceError | impl | -
+impl core::fmt::Debug for wechat_protocol::OpenImSyncPage | impl | -
 impl core::fmt::Debug for wechat_protocol::Service | impl | -
 impl core::fmt::Debug for wechat_protocol::ServiceRejected | impl | -
 impl core::fmt::Debug for wechat_protocol::SessionReadNotification | impl | -
@@ -2814,7 +2912,11 @@ impl core::fmt::Debug for wechat_protocol::moments::SnsEncryption | impl | -
 impl core::fmt::Debug for wechat_protocol::moments::SnsMediaKind | impl | -
 impl core::fmt::Debug for wechat_protocol::moments::UserPageStatus | impl | -
 impl core::fmt::Debug for wechat_protocol::openim::OpenImContact | impl | -
+impl core::fmt::Debug for wechat_protocol::openim::OpenImContactDetail | impl | -
+impl core::fmt::Debug for wechat_protocol::openim::OpenImCustomField | impl | -
+impl core::fmt::Debug for wechat_protocol::openim::OpenImResourceWording | impl | -
 impl core::fmt::Debug for wechat_protocol::openim::OpenImServiceError | impl | -
+impl core::fmt::Debug for wechat_protocol::openim::OpenImSyncPage | impl | -
 impl core::fmt::Debug for wechat_protocol::pat::SendPatResponse | impl | -
 impl core::fmt::Debug for wechat_protocol::payments::TenpayResult | impl | -
 impl core::fmt::Debug for wechat_protocol::payments::TransferAction | impl | -
@@ -2946,7 +3048,11 @@ impl core::marker::StructuralPartialEq for wechat_protocol::LogoutReply | impl |
 impl core::marker::StructuralPartialEq for wechat_protocol::MessageRecall | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::MessageRecallReply | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::OpenImContact | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::OpenImContactDetail | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::OpenImCustomField | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::OpenImResourceWording | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::OpenImServiceError | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::OpenImSyncPage | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::Service | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::ServiceRejected | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::SessionReadNotification | impl | -
@@ -3040,7 +3146,11 @@ impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsObject |
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsPreDownloadInfo | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::UserPageStatus | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::openim::OpenImContact | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::openim::OpenImContactDetail | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::openim::OpenImCustomField | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::openim::OpenImResourceWording | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::openim::OpenImServiceError | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::openim::OpenImSyncPage | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::pat::SendPatResponse | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::payments::TenpayResult | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::payments::TransferAction | impl | -
@@ -3110,6 +3220,8 @@ impl serde_core::de::Deserialize<'de> for wechat_protocol::LoginStatus | impl<'d
 impl serde_core::de::Deserialize<'de> for wechat_protocol::MessageRecall | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::MetadataReply | impl<'de, T> where T: serde_core::de::Deserialize<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::OpenImContact | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::OpenImContactDetail | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::OpenImCustomField | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::RoomMember | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::RoomRoster | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::SendContactRequest | impl<'de> | -
@@ -3168,6 +3280,8 @@ impl serde_core::de::Deserialize<'de> for wechat_protocol::media_send::SendStatu
 impl serde_core::de::Deserialize<'de> for wechat_protocol::mmtls::ShortSession | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::mmtls::Ticket | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::openim::OpenImContact | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::openim::OpenImContactDetail | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::openim::OpenImCustomField | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::payments::TransferAction | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::payments::TransferRef | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::quote_send::QuoteReference | impl<'de> | -
@@ -3224,6 +3338,8 @@ impl serde_core::ser::Serialize for wechat_protocol::LoginStatus | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::MessageRecall | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::MetadataReply | impl<T> where T: serde_core::ser::Serialize | -
 impl serde_core::ser::Serialize for wechat_protocol::OpenImContact | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::OpenImContactDetail | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::OpenImCustomField | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::RoomMember | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::RoomRoster | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::SendContactRequest | impl | -
@@ -3282,6 +3398,8 @@ impl serde_core::ser::Serialize for wechat_protocol::media_send::SendStatus | im
 impl serde_core::ser::Serialize for wechat_protocol::mmtls::ShortSession | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::mmtls::Ticket | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::openim::OpenImContact | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::openim::OpenImContactDetail | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::openim::OpenImCustomField | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::payments::TransferAction | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::payments::TransferRef | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::quote_send::QuoteReference | impl | -
@@ -3347,7 +3465,7 @@ mod wechat_protocol::media | - | Bounded native CDN transport. This uses the obs
 mod wechat_protocol::media_send | - | Final media-message metadata. CDN upload and message submission are separate steps; persist source bytes, generated keys and intent before either step.
 mod wechat_protocol::mmtls | - | Fresh pinned MMTLS handshake and authenticated shortlink exchange.
 mod wechat_protocol::moments | - | Moments reads: the account's feed (CGI 211 `mmsnstimeline`), one person's album (CGI 212 `mmsnsuserpage`) and one post (CGI 210 `mmsnsobjectdetail`), the post protobufs they carry, and downloading a post's photos and videos from the Moments CDN.
-mod wechat_protocol::openim | - | Read one exact OpenIM contact through the supported native contact operation.
+mod wechat_protocol::openim | - | Read OpenIM (`@openim`) contacts, resource wordings, and contact sync streams.
 mod wechat_protocol::pat | - | Pats (拍一拍, "Tickle" in the English desktop client): CGI 849 `sendpat`.
 mod wechat_protocol::payments | - | WeChat Pay transfers: query, accept and refuse a received transfer through CGI 385 `tenpay`.
 mod wechat_protocol::protobuf | - | Bounded numbered protobuf primitives. Unknown fields and full u64 values survive.
@@ -3405,7 +3523,11 @@ struct wechat_protocol::NativeClient | struct { private fields } | Native accoun
 struct wechat_protocol::NativeOptions | struct { public fields } | MISSING DOC
 struct wechat_protocol::NativeRequestNotSubmitted | struct unit | The operation stopped before business bytes were handed to transport. This marker is never attached to a timeout, rejected reply or post-handoff fence.
 struct wechat_protocol::OpenImContact | struct { public fields } | Supplied contact fields for one accepted OpenIM identity.
+struct wechat_protocol::OpenImContactDetail | struct { public fields } | Full decoded `micromsg.OpenIMContact` detail record.
+struct wechat_protocol::OpenImCustomField | struct { public fields } | One custom enterprise profile field decoded from `OpenIMContactCustomInfo`.
+struct wechat_protocol::OpenImResourceWording | struct { public fields } | Resource wordings decoded from `GetOpenIMResourceResp` (CGI `453`).
 struct wechat_protocol::OpenImServiceError | struct { public fields } | A service rejection retaining the signed OpenIM response code.
+struct wechat_protocol::OpenImSyncPage | struct { public fields } | One page of OpenIM contacts and deletions from `OpenIMSync` or `ReliableSync`.
 struct wechat_protocol::PendingLogout | struct { private fields } | One reserved terminal operation. Reservation stops account admission without sending anything. An embedding daemon can commit local logout inhibition before consuming this token to submit its optional remote logout. Dropping the token leaves the account stopped and sends no request.
 struct wechat_protocol::RoomMember | struct { public fields } | MISSING DOC
 struct wechat_protocol::RoomRoster | struct { public fields } | MISSING DOC
@@ -3563,7 +3685,11 @@ struct wechat_protocol::moments::TimelineRequest | struct { public fields } | On
 struct wechat_protocol::moments::UserPage | struct { public fields } | One album reply (`SnsUserPageResponse`).
 struct wechat_protocol::moments::UserPageRequest | struct { public fields } | One album request (`SnsUserPageRequest`, CGI 212).
 struct wechat_protocol::openim::OpenImContact | struct { public fields } | Supplied contact fields for one accepted OpenIM identity.
+struct wechat_protocol::openim::OpenImContactDetail | struct { public fields } | Full decoded `micromsg.OpenIMContact` detail record.
+struct wechat_protocol::openim::OpenImCustomField | struct { public fields } | One custom enterprise profile field decoded from `OpenIMContactCustomInfo`.
+struct wechat_protocol::openim::OpenImResourceWording | struct { public fields } | Resource wordings decoded from `GetOpenIMResourceResp` (CGI `453`).
 struct wechat_protocol::openim::OpenImServiceError | struct { public fields } | A service rejection retaining the signed OpenIM response code.
+struct wechat_protocol::openim::OpenImSyncPage | struct { public fields } | One page of OpenIM contacts and deletions from `OpenIMSync` or `ReliableSync`.
 struct wechat_protocol::pat::SendPatResponse | struct { public fields } | Reply to `sendpat`.
 struct wechat_protocol::payments::TenpayResult | struct { public fields } | What every `tenpay` reply carries.
 struct wechat_protocol::payments::TransferActionReply | struct { public fields } | Reply to an accept or refuse.
