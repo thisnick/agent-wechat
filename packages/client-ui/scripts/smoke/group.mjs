@@ -18,10 +18,13 @@ export async function groupJourney({ client, wait, account, control, state }) {
     },
   };
   const dropped = Object.create(client);
+  // Only the first reply is lost; a resend with the same key gets the
+  // original operation back instead of creating a second group.
   dropped.createGroup = async (...args) => {
     submissions++;
-    await original(...args);
-    throw Error("Lost group admission response");
+    const operation = await original(...args);
+    if (submissions === 1) throw Error("Lost group admission response");
+    return operation;
   };
   const creation = new GroupMutations(dropped, account, storage);
   const finish = async (label, operation) =>
@@ -37,7 +40,7 @@ export async function groupJourney({ client, wait, account, control, state }) {
     assert.ok(creation.snapshot().error);
     await creation.check();
     const operation = await wait("created group receipt", async () => {
-      // Status recovery is read-only even if a transient read stopped watching.
+      // Check resends the receipt's request with its key, then reads status.
       await creation.check();
       const snapshot = creation.snapshot();
       if (snapshot.error) throw Error(snapshot.error);
@@ -46,7 +49,8 @@ export async function groupJourney({ client, wait, account, control, state }) {
       return current?.state === "succeeded" && current;
     });
     assert.equal(operation.kind, "group_mutation");
-    assert.equal(submissions, 1);
+    // The lost create and its one resend; the resend returned the original.
+    assert.equal(submissions, 2);
     room = operation.result.groupId;
     assert.match(room, /^simroom_[a-f0-9]+@chatroom$/);
     assert.equal((await client.createGroup(account, input, key)).id, operation.id);
@@ -57,7 +61,7 @@ export async function groupJourney({ client, wait, account, control, state }) {
     try {
       await reopened.check();
       assert.equal(reopened.snapshot().receipt.operation.id, operation.id);
-      assert.equal(submissions, 1);
+      assert.equal(submissions, 2);
     } finally {
       reopened.close();
     }
