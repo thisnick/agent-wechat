@@ -50,7 +50,7 @@ pub use mention_send::{TextMentionPosition, TextMentions};
 /// What to do with a received transfer, for [`Core::act_on_transfer`].
 pub use wechat_protocol::payments::TransferAction;
 mod transfer_result;
-pub use transfer_result::{TransferActionOutcome, TransferActionResult};
+pub use transfer_result::{TransferActionOutcome, TransferActionResult, TransferRefusal};
 pub mod media_types;
 #[cfg(test)]
 mod native_compat_tests;
@@ -86,6 +86,8 @@ pub use sticker_types::*;
 mod recall_evidence;
 mod recalls;
 mod thread_summaries;
+mod transfer_list;
+pub use transfer_list::TransferDirection;
 mod upload_notices;
 pub use media_types::*;
 mod runtime;

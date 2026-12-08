@@ -173,6 +173,8 @@ request NativeThreadNotificationsRequest | object, rejects unknown fields | Requ
 request NativeThreadNotificationsRequest.muted | boolean, required | True to mute the chat and false to turn its notifications back on.
 request NativeThreadPinRequest | object, rejects unknown fields | Request to pin or unpin a chat.
 request NativeThreadPinRequest.pinned | boolean, required | True to pin the chat and false to unpin it.
+request NativeTransferQuery | object, rejects unknown fields | Pending-transfer filters. Both directions are included when omitted.
+request NativeTransferQuery.direction | string, nullable, values sent|received | Only transfers this account sent, or only those sent to it.
 request OfficialProfileRequest | object, rejects unknown fields | Where to find the stopped official WeChat profile to attach as an account.
 request OfficialProfileRequest.accountId | string, nullable | ID of the account expected to own this profile. The request is refused if the profile is not already attached to that account.
 request OfficialProfileRequest.path | string, nullable | Absolute path on the daemon's host to a home folder containing `xwechat_files`, to that folder, or to one account's folder. When omitted, the daemon searches only its own home folder.
@@ -1608,6 +1610,204 @@ response NativeThreadPage.items[]<NativeTombstone>.id | string, required | ID of
 response NativeThreadPage.items[]<NativeTombstone>.version | string, required | Fingerprint of the saved profile data in which the resource is missing, the same value as `sourceGeneration` on the page.
 response NativeThreadPage.nextCursor | string, required, nullable | Pass it as `cursor` with the same query to get the next page. Null on the last page.
 response NativeThreadPage.sourceGeneration | string, required | Fingerprint of the saved profile data the page was read from. It changes when the profile files change.
+response NativeTransferPage | object | Transfers still waiting for their receiver, newest first, at most 200.
+response NativeTransferPage.items | array of object, required | The pending transfers.
+response NativeTransferPage.items[] | object | One transfer still waiting for its receiver.
+response NativeTransferPage.items[].direction | string, required, values sent|received | Whether this account sent the transfer or received it.
+response NativeTransferPage.items[].expiresAt | string, required, nullable | When the transfer stops being claimable and goes back to the payer. Null when unknown.
+response NativeTransferPage.items[].message | object, required | The transfer's request message, with its amount and memo in the summary. Accept or refuse a received transfer through this message's ID.
+response NativeTransferPage.items[].message.accountId | string, required | ID of the account the message belongs to.
+response NativeTransferPage.items[].message.appMessageType | integer, required, nullable, format int32 | For app messages (type 49), the app subtype, such as 5 link, 6 file, 8 shared sticker, 19 forwarded chat and 57 quote reply. Null for other messages.
+response NativeTransferPage.items[].message.body | string, required, nullable | Readable text of the message, such as the text itself or a summary of a link, location or forwarded chat. Null when there is nothing readable, for example for a photo.
+response NativeTransferPage.items[].message.chatHistory | object, nullable | The forwarded messages, when this is a Combine and Forward chat history (`49/19`, or a `49/40` stub that carries one). Omitted for other messages and when the history cannot be read; `body` then shows its title or an unavailable marker.
+response NativeTransferPage.items[].message.chatHistory.items | array of object, required | The forwarded messages in order. A nested history's messages are inside its item.
+response NativeTransferPage.items[].message.chatHistory.items[] | object | One forwarded message inside a chat history.
+response NativeTransferPage.items[].message.chatHistory.items[].advertisedByteLength | integer, nullable, min 0, format uint64 | Size in bytes the sender advertised for the item's file. Omitted when there is none, which does not mean the file is empty.
+response NativeTransferPage.items[].message.chatHistory.items[].dataType | integer, nullable, min 0, format uint32 | WeChat's numeric item type, such as 1 text, 2 image, 4 video, 8 file and 17 chat history. Omitted when the item has none.
+response NativeTransferPage.items[].message.chatHistory.items[].durationSeconds | integer, nullable, min 0, format uint32 | Length of a video item in seconds. Omitted for other items and when there is none.
+response NativeTransferPage.items[].message.chatHistory.items[].fileExtension | string, nullable | File extension the sender gave, such as `pdf` or `mp4`. Omitted when there is none.
+response NativeTransferPage.items[].message.chatHistory.items[].id | string, required | Item ID within this message: the item's position at each level, counted from 0 and joined with underscores, so `3_0` is the first item of the history nested as item `3`. The official client numbers items the same way. It stays the same for the message. Pass it back unchanged to routes that take an item ID.
+response NativeTransferPage.items[].message.chatHistory.items[].items | array of any, nullable | Items of a nested chat history, in order. Omitted for other items and when the nested history could not be read; `unavailable` then says why.
+response NativeTransferPage.items[].message.chatHistory.items[].kind | string, required, values text|image|voice|video|link|location|music|file|contact_card|chat_history|mini_program|note|channels|channels_live|sticker|other | What the item is, read from `dataType`.
+response NativeTransferPage.items[].message.chatHistory.items[].senderId | string, nullable | ID of the original sender, when the history saved one. Omitted otherwise.
+response NativeTransferPage.items[].message.chatHistory.items[].senderName | string, nullable | Display name of the original sender, as saved in the history. Omitted when there is none.
+response NativeTransferPage.items[].message.chatHistory.items[].sentAt | string, nullable | When the original message was sent, as an RFC 3339 time. Omitted when the history did not save it.
+response NativeTransferPage.items[].message.chatHistory.items[].sentAtText | string, nullable | The send time as the sender's client wrote it, such as `2026-01-01 12:00`, in that client's time zone. Omitted when there is none.
+response NativeTransferPage.items[].message.chatHistory.items[].text | string, nullable | Item text: a text message's content, or a description for other items. Omitted when there is none. Text over 64 KiB is cut.
+response NativeTransferPage.items[].message.chatHistory.items[].title | string, nullable | Item title, such as a file's name or a link's or nested history's title. Omitted when there is none. Text over 64 KiB is cut.
+response NativeTransferPage.items[].message.chatHistory.items[].unavailable | string, nullable, values depth_limit|unreadable | Why a nested history has no `items`. Omitted otherwise.
+response NativeTransferPage.items[].message.chatHistory.items[].url | string, nullable | Address a link item opens, when it is an http or https address. Omitted otherwise.
+response NativeTransferPage.items[].message.chatHistory.title | string, required, nullable | Title the sender's client gave the history, such as `Chat history of Alice and Bob`. Null when it has none.
+response NativeTransferPage.items[].message.chatHistory.truncated | boolean, required | True when limits left items out: at most 500 items are read across all levels, at most 256 KiB of item text, and at most 1 MiB of XML per level and 2 MiB in all.
+response NativeTransferPage.items[].message.createdAt | string, required, nullable | When the message was created, as an RFC 3339 time. Null when the saved time is missing.
+response NativeTransferPage.items[].message.direction | string, required, nullable | `outgoing` when this account sent the message and `incoming` when someone else did. Null for system notices and when it cannot be determined.
+response NativeTransferPage.items[].message.id | string, required | Message ID. Pass it back unchanged to routes that take a message ID.
+response NativeTransferPage.items[].message.link | object, required, nullable | Link card details when the message is a shared link, article, music or video card, or a Channels post. Null otherwise.
+response NativeTransferPage.items[].message.link.description | string, required, nullable | Card description or summary. Null when there is none.
+response NativeTransferPage.items[].message.link.durationSeconds | integer, nullable, min 0, format uint32 | Length of a Channels video in seconds. Omitted for other cards and when the card does not say.
+response NativeTransferPage.items[].message.link.sourceName | string, required, nullable | Name of the site or account that published the card, such as a Channels account. Null when there is none.
+response NativeTransferPage.items[].message.link.title | string, required, nullable | Card title. Null when there is none.
+response NativeTransferPage.items[].message.link.url | string, required, nullable | Address the card opens. Null when the card has none or it is not a valid http or https address.
+response NativeTransferPage.items[].message.location | object, nullable | Pin details when the message is a static location. Omitted for other messages.
+response NativeTransferPage.items[].message.location.address | string, required, nullable | Address text supplied with the pin. Null when there is none.
+response NativeTransferPage.items[].message.location.coordinateSystem | string, required, values unknown | Coordinate system of the numbers. It is always `unknown`, because coordinates are reported as sent.
+response NativeTransferPage.items[].message.location.latitude | number, required, format double | Latitude in degrees, from -90 to 90.
+response NativeTransferPage.items[].message.location.longitude | number, required, format double | Longitude in degrees, from -180 to 180.
+response NativeTransferPage.items[].message.location.mapType | string, required, nullable | Map type text supplied with the pin, as sent. Null when there is none.
+response NativeTransferPage.items[].message.location.name | string, required, nullable | Place name supplied with the pin. Null when there is none.
+response NativeTransferPage.items[].message.location.poiId | string, required, nullable | Place identifier supplied with the pin, as sent. Null when there is none.
+response NativeTransferPage.items[].message.location.scale | integer, required, nullable, format int32 | Map scale value supplied with the pin, as sent. Null when there is none.
+response NativeTransferPage.items[].message.media | array of any, required | Always an empty list today. Use the message's media routes to list its attachments.
+response NativeTransferPage.items[].message.mentions | object, required | Which members the message mentions.
+response NativeTransferPage.items[].message.mentions.all | boolean, required, nullable | True when the message mentions everyone, false when it does not, and null when the mentions are unknown.
+response NativeTransferPage.items[].message.mentions.self | boolean, required, nullable | True when this account is among the mentioned members, false when it is not, and null when the mentions are unknown.
+response NativeTransferPage.items[].message.mentions.source | string, required, nullable | Where the mentions were read from, currently `msgsource.atuserlist`. Null when there is no source, for example when `state` is `unknown`.
+response NativeTransferPage.items[].message.mentions.state | string, required | `known` when the mention list was read, `unknown` when it is missing or cannot be parsed. When unknown, `userIds` is empty and the flags are null.
+response NativeTransferPage.items[].message.mentions.userIds | array of string, required | IDs of the members mentioned by name, not counting the mention-everyone marker (see `all`).
+response NativeTransferPage.items[].message.quote | object, required, nullable | The message this one replies to, when it is a quote reply. Null otherwise.
+response NativeTransferPage.items[].message.quote.appMessageType | integer, required, nullable, format int32 | App subtype of the quoted message when it is an app message (type 49), such as 5 for a link. Null for other messages.
+response NativeTransferPage.items[].message.quote.direction | string, required, nullable | `outgoing` when the quoted message was sent by this account and `incoming` when someone else sent it. Null when that cannot be told.
+response NativeTransferPage.items[].message.quote.embeddedImage | boolean, required, nullable | True when the reply carries the quoted image, so it can be downloaded through the reply's media routes.
+response NativeTransferPage.items[].message.quote.embeddedLink | object, nullable | Link card of the quoted message when it was a shared link, with the same fields as `link` on a message.
+response NativeTransferPage.items[].message.quote.embeddedLink.description | string, required, nullable | Card description or summary. Null when there is none.
+response NativeTransferPage.items[].message.quote.embeddedLink.durationSeconds | integer, nullable, min 0, format uint32 | Length of a Channels video in seconds. Omitted for other cards and when the card does not say.
+response NativeTransferPage.items[].message.quote.embeddedLink.sourceName | string, required, nullable | Name of the site or account that published the card, such as a Channels account. Null when there is none.
+response NativeTransferPage.items[].message.quote.embeddedLink.title | string, required, nullable | Card title. Null when there is none.
+response NativeTransferPage.items[].message.quote.embeddedLink.url | string, required, nullable | Address the card opens. Null when the card has none or it is not a valid http or https address.
+response NativeTransferPage.items[].message.quote.embeddedSticker | boolean, nullable | True when the quoted message is a sticker. Omitted otherwise.
+response NativeTransferPage.items[].message.quote.embeddedSummary | object, nullable | Structured read-only summary of the quoted message when carried inside the reply. Omitted otherwise.
+response NativeTransferPage.items[].message.quote.embeddedSummary.alias | string, nullable, when kind contact_card | Public WeChat alias carried on the card. Omitted when absent.
+response NativeTransferPage.items[].message.quote.embeddedSummary.amountText | string, nullable, when kind transfer | Formatted transfer amount text as stored by WeChat, such as `￥0.01`. Omitted when absent.
+response NativeTransferPage.items[].message.quote.embeddedSummary.appName | string, nullable, when kind mini_program | Mini Program display name when present.
+response NativeTransferPage.items[].message.quote.embeddedSummary.authorId | string, nullable, when kind group_note | Account ID of the member who started the note. Omitted when absent.
+response NativeTransferPage.items[].message.quote.embeddedSummary.avatarAvailable | boolean, nullable, when kind contact_card | True when an avatar image is available through the message card-avatar or contact avatar route.
+response NativeTransferPage.items[].message.quote.embeddedSummary.cardKind | string, required, values personal|official_account|wecom|customer_support|photo_account|channels, when kind contact_card | Category of the shared contact card.
+response NativeTransferPage.items[].message.quote.embeddedSummary.certInfo | string, nullable, when kind contact_card | Certification description carried on an Official Account card. Omitted when absent.
+response NativeTransferPage.items[].message.quote.embeddedSummary.contactId | string, nullable, when kind contact_card | Resolved canonical local contact ID when the card matches a saved contact or the signed-in account.
+response NativeTransferPage.items[].message.quote.embeddedSummary.displayText | string, nullable, when kind call | Server-supplied or locally saved call bubble text. When present, official clients show this verbatim.
+response NativeTransferPage.items[].message.quote.embeddedSummary.durationSeconds | integer, nullable, min 0, format uint32, when kind call | Call duration in whole seconds when recorded and greater than zero.
+response NativeTransferPage.items[].message.quote.embeddedSummary.entries | array of object, required, when kind group_note | Entries in order, at most 200. Empty in a chat's `lastMessage`.
+response NativeTransferPage.items[].message.quote.embeddedSummary.entries[] | object | One entry of a Group Note.
+response NativeTransferPage.items[].message.quote.embeddedSummary.entries[].createdAt | string, nullable | When the entry was added, as an RFC 3339 time. Omitted when absent.
+response NativeTransferPage.items[].message.quote.embeddedSummary.entries[].senderId | string, nullable | Account ID of the member who added the entry. Omitted when absent.
+response NativeTransferPage.items[].message.quote.embeddedSummary.entries[].text | string, required | Entry text.
+response NativeTransferPage.items[].message.quote.embeddedSummary.excerpt | string, nullable, when kind note | Short plain-text excerpt of the note when present.
+response NativeTransferPage.items[].message.quote.embeddedSummary.extra | string, nullable, when kind group_note | Additional text after the entries. Omitted when absent.
+response NativeTransferPage.items[].message.quote.embeddedSummary.filename | string, nullable, when kind file_upload | Supplied filename when present.
+response NativeTransferPage.items[].message.quote.embeddedSummary.format | string, nullable, when kind group_note | Example line for entries, such as `name - note`. Omitted when absent.
+response NativeTransferPage.items[].message.quote.embeddedSummary.fromId | string, required, when kind pat | Account ID of the member who patted.
+response NativeTransferPage.items[].message.quote.embeddedSummary.greeting | string, nullable, when kind red_packet | Greeting or title displayed on the red packet. Omitted when absent.
+response NativeTransferPage.items[].message.quote.embeddedSummary.hostName | string, nullable, when kind channels_live | Host or channel display name when present.
+response NativeTransferPage.items[].message.quote.embeddedSummary.involvement | string, required, values creator|payer|not_involved|unknown, when kind split_bill | Whether this account created or owes payment on the split bill.
+response NativeTransferPage.items[].message.quote.embeddedSummary.isGroup | boolean, required, when kind transfer | True when the transfer belongs to a group chat.
+response NativeTransferPage.items[].message.quote.embeddedSummary.isProfileCard | boolean, required, when kind mini_program | True when subtype 33 carries a Mini Program profile card instead of a page share.
+response NativeTransferPage.items[].message.quote.embeddedSummary.isSelf | boolean, nullable, when kind contact_card | True when the card represents the signed-in account itself. Omitted otherwise.
+response NativeTransferPage.items[].message.quote.embeddedSummary.kind | string, required, values contact_card|call|note|mini_program|channels_live|transfer|red_packet|split_bill|location_sharing|file_upload|group_announcement|group_note|pat | contact_card: Shared contact card (personal, Official Account, WeCom, Customer Support, Photo Account or Channels); call: Stored voice or video call record (type 50); note: Shared WeChat favorite note (type 49, subtype 24); mini_program: Shared Mini Program card or Mini Program profile card (type 49, subtypes 33 and 36); channels_live: Shared WeChat Channels live stream card (type 49, subtype 63); transfer: Read-only WeChat Transfer record (type 49, subtype 2000); red_packet: Read-only WeChat Red Packet record (type 49, subtype 2001 with non-split-bill scene); split_bill: Read-only group split-bill request (type 49, subtype 2001 with scene 1001); location_sharing: Passive live-location sharing notice (type 49, subtype 17); file_upload: Upload notice the sender's client posts while it uploads a file (type 49, subtype 74, or its variant 131). The file that follows replaces it: the same message ID becomes the file; group_announcement: Plain-text group announcement notice (type 49, subtype 87); group_note: Group Note (接龙) with its entries (type 49, subtype 53); pat: Pat line (拍一拍; type 49, subtype 62)
+response NativeTransferPage.items[].message.quote.embeddedSummary.liveStatus | string, nullable, values live|ended|unknown, when kind channels_live | Live status reported on the card when known.
+response NativeTransferPage.items[].message.quote.embeddedSummary.media | string, required, values video|voice|unknown, when kind call | Whether the call record represents a video or voice call.
+response NativeTransferPage.items[].message.quote.embeddedSummary.memo | string, nullable, when kind transfer | Transfer note or memo supplied by the sender. Omitted when empty.
+response NativeTransferPage.items[].message.quote.embeddedSummary.nickname | string, nullable, when kind contact_card | Display name on the contact card. Omitted when absent.
+response NativeTransferPage.items[].message.quote.embeddedSummary.noteId | string, required, when kind group_note | Identity shared by every copy of the same Group Note in this chat.
+response NativeTransferPage.items[].message.quote.embeddedSummary.organization | string, nullable, when kind contact_card | Organization or company description for a WeCom contact card. Omitted when absent.
+response NativeTransferPage.items[].message.quote.embeddedSummary.outcome | string, nullable, values connected|not_connected|canceled|canceled_by_peer|declined|declined_by_peer|busy|busy_peer|not_answered|not_answered_by_peer|answered_elsewhere|declined_elsewhere|ended|unsupported_by_peer|unknown, when kind call | Structured call outcome parsed from local wording metadata, when available.
+response NativeTransferPage.items[].message.quote.embeddedSummary.pattedId | string, required, when kind pat | Account ID of the member who was patted.
+response NativeTransferPage.items[].message.quote.embeddedSummary.payerId | string, nullable, when kind transfer | Payer username when explicitly carried on the transfer payload.
+response NativeTransferPage.items[].message.quote.embeddedSummary.recipientRef | string, nullable, when kind contact_card | Account-bound opaque handle accepted by `POST /contacts/requests` for adding an unsaved personal card. Populated on single-message reads when eligible.
+response NativeTransferPage.items[].message.quote.embeddedSummary.region | string, nullable, when kind contact_card | Region text formatted from city and province when carried on the card. Omitted when absent.
+response NativeTransferPage.items[].message.quote.embeddedSummary.scene | string, required, values ordinary|enterprise|other, when kind red_packet | Scene category of the red packet.
+response NativeTransferPage.items[].message.quote.embeddedSummary.size | integer, nullable, min 0, format uint64, when kind file_upload | Size in bytes of the file being uploaded, from the notice. Omitted when absent.
+response NativeTransferPage.items[].message.quote.embeddedSummary.suffix | string, nullable, when kind pat | The patted member's pat suffix, when the server supplies one.
+response NativeTransferPage.items[].message.quote.embeddedSummary.targetsSelf | boolean, required, when kind pat | True when this account was patted.
+response NativeTransferPage.items[].message.quote.embeddedSummary.template | string, required, when kind pat | The server's sentence with `${id}` placeholders. `body` holds it filled in with current names.
+response NativeTransferPage.items[].message.quote.embeddedSummary.text | string, required, when kind group_announcement | Plain-text announcement body.
+response NativeTransferPage.items[].message.quote.embeddedSummary.username | string, nullable, when kind contact_card | Contact username carried on the card. Opaque `@stranger` tokens are omitted.
+response NativeTransferPage.items[].message.quote.embeddedSummary.verified | boolean, nullable, when kind contact_card | True when Official Account verification flags are set on the card. Omitted otherwise.
+response NativeTransferPage.items[].message.quote.embeddedSummary[channels_live].title | string, nullable, when kind channels_live | Stream title or description when present.
+response NativeTransferPage.items[].message.quote.embeddedSummary[group_note].title | string, nullable, when kind group_note | Title the author gave the note. Omitted when absent.
+response NativeTransferPage.items[].message.quote.embeddedSummary[location_sharing].title | string, nullable, when kind location_sharing | Supplied notice title when present.
+response NativeTransferPage.items[].message.quote.embeddedSummary[mini_program].description | string, nullable, when kind mini_program | Card description when present and distinct from the title.
+response NativeTransferPage.items[].message.quote.embeddedSummary[mini_program].title | string, nullable, when kind mini_program | Card title when present.
+response NativeTransferPage.items[].message.quote.embeddedSummary[note].title | string, nullable, when kind note | Note title when present.
+response NativeTransferPage.items[].message.quote.embeddedSummary[red_packet].description | string, nullable, when kind red_packet | Secondary prompt text carried on the red packet. Omitted when absent.
+response NativeTransferPage.items[].message.quote.embeddedSummary[red_packet].recipientId | string, nullable, when kind red_packet | Exclusive recipient username for targeted group red packets. Omitted when absent.
+response NativeTransferPage.items[].message.quote.embeddedSummary[red_packet].status | string, required, values unopened|opened|all_opened|expired|unknown, when kind red_packet | Known status of the red packet; `unknown` when the stored row does not establish claim state.
+response NativeTransferPage.items[].message.quote.embeddedSummary[split_bill].title | string, nullable, when kind split_bill | Split-bill title or note when present.
+response NativeTransferPage.items[].message.quote.embeddedSummary[transfer].recipientId | string, nullable, when kind transfer | Targeted recipient username when explicitly carried on the transfer payload.
+response NativeTransferPage.items[].message.quote.embeddedSummary[transfer].status | string, required, values pending|pending_delayed|accepted|accepted_delayed|rejected|expired|unknown, when kind transfer | Status recorded on this transfer message row.
+response NativeTransferPage.items[].message.quote.embeddedText | string, required, nullable | Readable text of the quoted message, taken from the reply. Null when there is none.
+response NativeTransferPage.items[].message.quote.senderId | string, required, nullable | ID of the quoted message's sender, when the reply says who it was.
+response NativeTransferPage.items[].message.quote.senderName | string, nullable | Sender's display name carried inside the reply, when supplied by WeChat.
+response NativeTransferPage.items[].message.quote.serverId | string, required | WeChat's ID of the quoted message, as a string.
+response NativeTransferPage.items[].message.quote.state | string, required, nullable | How much of the quote could be shown: `embedded` when the reply carries readable content, `missing` when it carries none, `unsupported` for a kind of message that cannot be shown as a quote, and `recalled` when the original was recalled and its content is hidden.
+response NativeTransferPage.items[].message.quote.type | integer, required, format int32 | WeChat's numeric type of the quoted message, with the same values as `type` on a message.
+response NativeTransferPage.items[].message.recall | object, nullable | Recall details. Present only when the message was recalled, in which case `body` is `[Message recalled]`.
+response NativeTransferPage.items[].message.recall.observedAt | string, required | When the daemon first saw the recall, as an RFC 3339 time.
+response NativeTransferPage.items[].message.recall.recalledAt | string, nullable | When WeChat says the message was recalled, as an RFC 3339 time. Omitted when that time is not known.
+response NativeTransferPage.items[].message.recall.replacementText | string, nullable | The notice text WeChat saved in place of the message. Omitted or null when there is none.
+response NativeTransferPage.items[].message.senderId | string, required, nullable | ID of the sender. Null for system notices and when the sender cannot be determined.
+response NativeTransferPage.items[].message.serverId | string, required, nullable | WeChat's own ID for the message, as a string because it can exceed the largest whole number JavaScript holds exactly. Null when the saved message has none.
+response NativeTransferPage.items[].message.summary | object, nullable | Structured read-only summary for supported rich message types: contact cards (`42`, `49/50`), passive notices (`49/17`, `49/74`, `49/87`) and group notes (`49/53`). Omitted for other messages.
+response NativeTransferPage.items[].message.summary.alias | string, nullable, when kind contact_card | Public WeChat alias carried on the card. Omitted when absent.
+response NativeTransferPage.items[].message.summary.amountText | string, nullable, when kind transfer | Formatted transfer amount text as stored by WeChat, such as `￥0.01`. Omitted when absent.
+response NativeTransferPage.items[].message.summary.appName | string, nullable, when kind mini_program | Mini Program display name when present.
+response NativeTransferPage.items[].message.summary.authorId | string, nullable, when kind group_note | Account ID of the member who started the note. Omitted when absent.
+response NativeTransferPage.items[].message.summary.avatarAvailable | boolean, nullable, when kind contact_card | True when an avatar image is available through the message card-avatar or contact avatar route.
+response NativeTransferPage.items[].message.summary.cardKind | string, required, values personal|official_account|wecom|customer_support|photo_account|channels, when kind contact_card | Category of the shared contact card.
+response NativeTransferPage.items[].message.summary.certInfo | string, nullable, when kind contact_card | Certification description carried on an Official Account card. Omitted when absent.
+response NativeTransferPage.items[].message.summary.contactId | string, nullable, when kind contact_card | Resolved canonical local contact ID when the card matches a saved contact or the signed-in account.
+response NativeTransferPage.items[].message.summary.displayText | string, nullable, when kind call | Server-supplied or locally saved call bubble text. When present, official clients show this verbatim.
+response NativeTransferPage.items[].message.summary.durationSeconds | integer, nullable, min 0, format uint32, when kind call | Call duration in whole seconds when recorded and greater than zero.
+response NativeTransferPage.items[].message.summary.entries | array of object, required, when kind group_note | Entries in order, at most 200. Empty in a chat's `lastMessage`.
+response NativeTransferPage.items[].message.summary.entries[] | object | One entry of a Group Note.
+response NativeTransferPage.items[].message.summary.entries[].createdAt | string, nullable | When the entry was added, as an RFC 3339 time. Omitted when absent.
+response NativeTransferPage.items[].message.summary.entries[].senderId | string, nullable | Account ID of the member who added the entry. Omitted when absent.
+response NativeTransferPage.items[].message.summary.entries[].text | string, required | Entry text.
+response NativeTransferPage.items[].message.summary.excerpt | string, nullable, when kind note | Short plain-text excerpt of the note when present.
+response NativeTransferPage.items[].message.summary.extra | string, nullable, when kind group_note | Additional text after the entries. Omitted when absent.
+response NativeTransferPage.items[].message.summary.filename | string, nullable, when kind file_upload | Supplied filename when present.
+response NativeTransferPage.items[].message.summary.format | string, nullable, when kind group_note | Example line for entries, such as `name - note`. Omitted when absent.
+response NativeTransferPage.items[].message.summary.fromId | string, required, when kind pat | Account ID of the member who patted.
+response NativeTransferPage.items[].message.summary.greeting | string, nullable, when kind red_packet | Greeting or title displayed on the red packet. Omitted when absent.
+response NativeTransferPage.items[].message.summary.hostName | string, nullable, when kind channels_live | Host or channel display name when present.
+response NativeTransferPage.items[].message.summary.involvement | string, required, values creator|payer|not_involved|unknown, when kind split_bill | Whether this account created or owes payment on the split bill.
+response NativeTransferPage.items[].message.summary.isGroup | boolean, required, when kind transfer | True when the transfer belongs to a group chat.
+response NativeTransferPage.items[].message.summary.isProfileCard | boolean, required, when kind mini_program | True when subtype 33 carries a Mini Program profile card instead of a page share.
+response NativeTransferPage.items[].message.summary.isSelf | boolean, nullable, when kind contact_card | True when the card represents the signed-in account itself. Omitted otherwise.
+response NativeTransferPage.items[].message.summary.kind | string, required, values contact_card|call|note|mini_program|channels_live|transfer|red_packet|split_bill|location_sharing|file_upload|group_announcement|group_note|pat | contact_card: Shared contact card (personal, Official Account, WeCom, Customer Support, Photo Account or Channels); call: Stored voice or video call record (type 50); note: Shared WeChat favorite note (type 49, subtype 24); mini_program: Shared Mini Program card or Mini Program profile card (type 49, subtypes 33 and 36); channels_live: Shared WeChat Channels live stream card (type 49, subtype 63); transfer: Read-only WeChat Transfer record (type 49, subtype 2000); red_packet: Read-only WeChat Red Packet record (type 49, subtype 2001 with non-split-bill scene); split_bill: Read-only group split-bill request (type 49, subtype 2001 with scene 1001); location_sharing: Passive live-location sharing notice (type 49, subtype 17); file_upload: Upload notice the sender's client posts while it uploads a file (type 49, subtype 74, or its variant 131). The file that follows replaces it: the same message ID becomes the file; group_announcement: Plain-text group announcement notice (type 49, subtype 87); group_note: Group Note (接龙) with its entries (type 49, subtype 53); pat: Pat line (拍一拍; type 49, subtype 62)
+response NativeTransferPage.items[].message.summary.liveStatus | string, nullable, values live|ended|unknown, when kind channels_live | Live status reported on the card when known.
+response NativeTransferPage.items[].message.summary.media | string, required, values video|voice|unknown, when kind call | Whether the call record represents a video or voice call.
+response NativeTransferPage.items[].message.summary.memo | string, nullable, when kind transfer | Transfer note or memo supplied by the sender. Omitted when empty.
+response NativeTransferPage.items[].message.summary.nickname | string, nullable, when kind contact_card | Display name on the contact card. Omitted when absent.
+response NativeTransferPage.items[].message.summary.noteId | string, required, when kind group_note | Identity shared by every copy of the same Group Note in this chat.
+response NativeTransferPage.items[].message.summary.organization | string, nullable, when kind contact_card | Organization or company description for a WeCom contact card. Omitted when absent.
+response NativeTransferPage.items[].message.summary.outcome | string, nullable, values connected|not_connected|canceled|canceled_by_peer|declined|declined_by_peer|busy|busy_peer|not_answered|not_answered_by_peer|answered_elsewhere|declined_elsewhere|ended|unsupported_by_peer|unknown, when kind call | Structured call outcome parsed from local wording metadata, when available.
+response NativeTransferPage.items[].message.summary.pattedId | string, required, when kind pat | Account ID of the member who was patted.
+response NativeTransferPage.items[].message.summary.payerId | string, nullable, when kind transfer | Payer username when explicitly carried on the transfer payload.
+response NativeTransferPage.items[].message.summary.recipientRef | string, nullable, when kind contact_card | Account-bound opaque handle accepted by `POST /contacts/requests` for adding an unsaved personal card. Populated on single-message reads when eligible.
+response NativeTransferPage.items[].message.summary.region | string, nullable, when kind contact_card | Region text formatted from city and province when carried on the card. Omitted when absent.
+response NativeTransferPage.items[].message.summary.scene | string, required, values ordinary|enterprise|other, when kind red_packet | Scene category of the red packet.
+response NativeTransferPage.items[].message.summary.size | integer, nullable, min 0, format uint64, when kind file_upload | Size in bytes of the file being uploaded, from the notice. Omitted when absent.
+response NativeTransferPage.items[].message.summary.suffix | string, nullable, when kind pat | The patted member's pat suffix, when the server supplies one.
+response NativeTransferPage.items[].message.summary.targetsSelf | boolean, required, when kind pat | True when this account was patted.
+response NativeTransferPage.items[].message.summary.template | string, required, when kind pat | The server's sentence with `${id}` placeholders. `body` holds it filled in with current names.
+response NativeTransferPage.items[].message.summary.text | string, required, when kind group_announcement | Plain-text announcement body.
+response NativeTransferPage.items[].message.summary.username | string, nullable, when kind contact_card | Contact username carried on the card. Opaque `@stranger` tokens are omitted.
+response NativeTransferPage.items[].message.summary.verified | boolean, nullable, when kind contact_card | True when Official Account verification flags are set on the card. Omitted otherwise.
+response NativeTransferPage.items[].message.summary[channels_live].title | string, nullable, when kind channels_live | Stream title or description when present.
+response NativeTransferPage.items[].message.summary[group_note].title | string, nullable, when kind group_note | Title the author gave the note. Omitted when absent.
+response NativeTransferPage.items[].message.summary[location_sharing].title | string, nullable, when kind location_sharing | Supplied notice title when present.
+response NativeTransferPage.items[].message.summary[mini_program].description | string, nullable, when kind mini_program | Card description when present and distinct from the title.
+response NativeTransferPage.items[].message.summary[mini_program].title | string, nullable, when kind mini_program | Card title when present.
+response NativeTransferPage.items[].message.summary[note].title | string, nullable, when kind note | Note title when present.
+response NativeTransferPage.items[].message.summary[red_packet].description | string, nullable, when kind red_packet | Secondary prompt text carried on the red packet. Omitted when absent.
+response NativeTransferPage.items[].message.summary[red_packet].recipientId | string, nullable, when kind red_packet | Exclusive recipient username for targeted group red packets. Omitted when absent.
+response NativeTransferPage.items[].message.summary[red_packet].status | string, required, values unopened|opened|all_opened|expired|unknown, when kind red_packet | Known status of the red packet; `unknown` when the stored row does not establish claim state.
+response NativeTransferPage.items[].message.summary[split_bill].title | string, nullable, when kind split_bill | Split-bill title or note when present.
+response NativeTransferPage.items[].message.summary[transfer].recipientId | string, nullable, when kind transfer | Targeted recipient username when explicitly carried on the transfer payload.
+response NativeTransferPage.items[].message.summary[transfer].status | string, required, values pending|pending_delayed|accepted|accepted_delayed|rejected|expired|unknown, when kind transfer | Status recorded on this transfer message row.
+response NativeTransferPage.items[].message.threadId | string, required | ID of the chat the message is in.
+response NativeTransferPage.items[].message.type | integer, required, format int32 | WeChat's numeric message type, such as 1 text, 3 image, 34 voice, 43 video, 47 sticker, 48 location, 49 app message (links, files, quotes) and 10000 system notice.
+response NativeTransferPage.items[].message.version | string, required | Fingerprint of the saved profile data this message was read from. It changes whenever the profile files change, not only when this message changes.
 response NativeUploadRelease | object | Result of deleting an upload.
 response NativeUploadRelease.released | boolean, required | True when this request deleted the upload; false when it was already gone.
 response OfficialProfileSelection | object | The account an official profile is attached to.
@@ -1935,6 +2135,7 @@ response TransferActionResult | object | The result of accepting or refusing a r
 response TransferActionResult.errorMessage | string, nullable | WeChat's message for a refused action, in the account's language. Omitted when WeChat sent none.
 response TransferActionResult.messageId | string, required | The transfer message the action was for.
 response TransferActionResult.outcome | string, required, values done|refused|settled|unknown | How the action ended.
+response TransferActionResult.refusal | string, nullable, values real_name_required|other | Why WeChat refused, for a `refused` outcome. Omitted otherwise.
 response TransferActionResult.retcode | string, nullable | WeChat's result code for a refused action. Omitted otherwise.
 response TransferActionResult.sent | boolean, required | Whether the accept or refuse request was sent to WeChat.
 response TransferActionResult.serviceCode | integer, nullable, format int32 | WeChat's base result code when it refused the action there, for example a sign-in problem. Omitted otherwise.
@@ -2011,6 +2212,7 @@ route GET /v1/accounts/{a}/storage | scope read, response StorageUsage | Report 
 route GET /v1/accounts/{a}/threads | scope read, query PageQuery, response NativeThreadPage, sdk response NativePage<NativeThread> | List the chats, newest activity first.
 route GET /v1/accounts/{a}/threads/{id} | scope read, response NativeThread, sdk response NativeThread | Show one chat.
 route GET /v1/accounts/{a}/threads/{thread}/messages | scope read, query PageQuery, response NativeMessagePage, sdk response NativePage<NativeMessage> | List the saved messages of one chat, newest first.
+route GET /v1/accounts/{a}/transfers | scope read, query NativeTransferQuery, response NativeTransferPage, sdk response NativeTransferPage | List transfers still waiting for their receiver, sent or received, from the saved profile. Each item carries its request message; accept or refuse through that message.
 route GET /v1/status | scope read, response NativeStatus, sdk response NativeStatus | Show the daemon identity, version, data directory and state.
 route GET /v1/tokens | scope owner token, response untyped | List the API tokens that have been issued, without their secret values.
 route PATCH /v1/accounts/{a} | scope admin, request UpdateAccountRequest, response untyped | Change an account alias or whether it connects automatically when the daemon starts.

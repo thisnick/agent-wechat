@@ -732,6 +732,32 @@ pub struct NativeRecallRequest {
     /// message in the URL.
     pub server_id: String,
 }
+/// Pending-transfer filters. Both directions are included when omitted.
+#[derive(Serialize, Deserialize, TS, schemars::JsonSchema, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NativeTransferQuery {
+    /// Only transfers this account sent, or only those sent to it.
+    pub direction: Option<wechat_core::TransferDirection>,
+}
+/// One transfer still waiting for its receiver.
+#[derive(Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NativeTransfer {
+    /// Whether this account sent the transfer or received it.
+    pub direction: wechat_core::TransferDirection,
+    /// When the transfer stops being claimable and goes back to the payer. Null when unknown.
+    pub expires_at: Option<String>,
+    /// The transfer's request message, with its amount and memo in the summary. Accept or refuse a
+    /// received transfer through this message's ID.
+    pub message: NativeMessage,
+}
+/// Transfers still waiting for their receiver, newest first, at most 200.
+#[derive(Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NativeTransferPage {
+    /// The pending transfers.
+    pub items: Vec<NativeTransfer>,
+}
 /// Request to mark a chat as read.
 #[derive(Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -985,6 +1011,11 @@ pub fn typescript() -> String {
         NativeRecallRequest::decl(),
         wechat_core::TransferActionOutcome::decl(),
         wechat_core::TransferActionResult::decl(),
+        wechat_core::TransferRefusal::decl(),
+        NativeTransferQuery::decl(),
+        NativeTransfer::decl(),
+        NativeTransferPage::decl(),
+        wechat_core::TransferDirection::decl(),
         NativeReadRequest::decl(),
         NativeForgetRequest::decl(),
         NativeMediaWritebackRequest::decl(),

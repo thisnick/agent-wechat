@@ -940,4 +940,7 @@ wx tokens create <NAME> | position 1, required | Label for the new token
 wx tokens list | - | List API tokens without revealing their secret values
 wx tokens revoke | - | Revoke an API token by ID
 wx tokens revoke <ID> | position 1, required | Token ID from wx tokens list
+wx transfers | - | List transfers still waiting for their receiver
+wx transfers list | - | List transfers still waiting for their receiver, newest first, with each transfer's request message
+wx transfers list --direction | takes <DIRECTION>, values sent|received | Only transfers you sent, or only those sent to you
 wx version | - | Show the CLI version, build target and API capabilities
