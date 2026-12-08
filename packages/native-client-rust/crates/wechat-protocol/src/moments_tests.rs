@@ -392,6 +392,11 @@ fn served(body: Vec<u8>, headers: &[(&str, &str)]) -> Recorded {
     }
 }
 
+/// Download and decrypt, as a caller does in two steps.
+async fn plain_media(source: &SnsMediaSource, http: &dyn HttpTransport) -> anyhow::Result<Vec<u8>> {
+    download_sns_media_async(source, http).await?.into_plain()
+}
+
 #[tokio::test]
 async fn whole_file_encryption_is_removed_with_the_selected_key() {
     let plain = hex(PNG);
@@ -405,10 +410,7 @@ async fn whole_file_encryption_is_removed_with_the_selected_key() {
         1,
         "tok",
     );
-    assert_eq!(
-        download_sns_media_async(&image, &http).await.unwrap(),
-        plain
-    );
+    assert_eq!(plain_media(&image, &http).await.unwrap(), plain);
     let sent = http.seen.lock().unwrap().remove(0);
     assert_eq!(
         sent.url.as_str(),
@@ -420,13 +422,12 @@ async fn whole_file_encryption_is_removed_with_the_selected_key() {
         .any(|(k, v)| k == "User-Agent" && v == "MicroMessenger Client"));
     // A plain reply is returned as it is; an encrypted one without a key is refused.
     let http = served(plain.clone(), &[]);
-    assert_eq!(
-        download_sns_media_async(&image, &http).await.unwrap(),
-        plain
-    );
+    assert_eq!(plain_media(&image, &http).await.unwrap(), plain);
     let keyless = source(SnsMediaKind::Image, "http://mmsns.qpic.cn/x/0", 0, 0, "");
     let http = served(plain.clone(), &[("x-Enc", "1")]);
-    assert!(download_sns_media_async(&keyless, &http).await.is_err());
+    // The download itself succeeds; decrypting it is refused.
+    let reply = download_sns_media_async(&keyless, &http).await.unwrap();
+    assert!(reply.into_plain().is_err());
 }
 
 #[tokio::test]
@@ -448,13 +449,10 @@ async fn video_prefix_encryption_and_md5_are_checked() {
         encrypted.clone(),
         &[("X-encflag", "1"), ("X-enclen", "1024")],
     );
-    assert_eq!(
-        download_sns_media_async(&video, &http).await.unwrap(),
-        plain
-    );
+    assert_eq!(plain_media(&video, &http).await.unwrap(), plain);
     video.md5 = Some("00000000000000000000000000000000".into());
     let http = served(encrypted, &[("X-encflag", "1"), ("X-enclen", "1024")]);
-    assert!(download_sns_media_async(&video, &http).await.is_err());
+    assert!(plain_media(&video, &http).await.is_err());
 }
 
 /// One `SnsObject` as album field 4, for the replies below.

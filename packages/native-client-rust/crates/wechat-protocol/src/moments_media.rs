@@ -157,17 +157,44 @@ impl SnsEncryption {
     }
 }
 
-/// Download one photo, thumbnail or video and return its plain bytes.
+/// A downloaded photo, thumbnail or video as the server sent it. Turn it into
+/// the plain file with [`SnsMediaReply::into_plain`].
+pub struct SnsMediaReply {
+    body: Vec<u8>,
+    encryption: SnsEncryption,
+    key: u64,
+    kind: SnsMediaKind,
+    md5: Option<String>,
+}
+
+impl SnsMediaReply {
+    /// Decrypt what the reply's headers say is encrypted, and check the
+    /// advertised MD5 and that the result is an image or an MP4. This is CPU
+    /// work over up to [`MAX_SNS_VIDEO_BYTES`]: run it off async workers.
+    pub fn into_plain(self) -> Result<Vec<u8>> {
+        let Self {
+            mut body,
+            encryption,
+            key,
+            kind,
+            md5,
+        } = self;
+        encryption.decrypt(&mut body, key)?;
+        check_plain(kind, md5.as_deref(), &body)?;
+        Ok(body)
+    }
+}
+
+/// Download one photo, thumbnail or video, as the server sent it.
 ///
 /// Sends one plain-HTTP `GET` with the headers the official client's HTTP
-/// path always sends (`User-Agent: MicroMessenger Client`), decrypts what the
-/// reply's headers say is encrypted, and checks the size, the advertised MD5
-/// and that the result is an image or an MP4. The caller's [`HttpTransport`]
-/// must not follow redirects and is responsible for network boundaries.
+/// path always sends (`User-Agent: MicroMessenger Client`) and checks the
+/// reply's status, encoding and size. The caller's [`HttpTransport`] must not
+/// follow redirects and is responsible for network boundaries.
 pub async fn download_sns_media_async(
     source: &SnsMediaSource,
     http: &dyn HttpTransport,
-) -> Result<Vec<u8>> {
+) -> Result<SnsMediaReply> {
     let (url, key) = source.request()?;
     let max = match source.kind {
         SnsMediaKind::Image => MAX_SNS_IMAGE_BYTES,
@@ -217,22 +244,25 @@ pub async fn download_sns_media_async(
     );
     let encryption =
         SnsEncryption::from_headers(source.kind, |name| response.header(name).map(str::to_owned));
-    let mut bytes = response.body;
-    encryption.decrypt(&mut bytes, key)?;
-    check_plain(source, &bytes)?;
-    Ok(bytes)
+    Ok(SnsMediaReply {
+        body: response.body,
+        encryption,
+        key,
+        kind: source.kind,
+        md5: source.md5.clone(),
+    })
 }
 
 /// The plain file must match its advertised MD5 and be an image or an MP4.
-fn check_plain(source: &SnsMediaSource, bytes: &[u8]) -> Result<()> {
-    if let Some(expected) = source.md5.as_deref().filter(|v| !v.is_empty()) {
+fn check_plain(kind: SnsMediaKind, md5: Option<&str>, bytes: &[u8]) -> Result<()> {
+    if let Some(expected) = md5.filter(|v| !v.is_empty()) {
         let actual = hex::encode(crate::crypto::md5(bytes));
         ensure!(
             actual.eq_ignore_ascii_case(expected),
             "moments_media_integrity_failed"
         );
     }
-    match source.kind {
+    match kind {
         SnsMediaKind::Image => {
             if wechat_media::inspect_image(bytes).is_err() {
                 bail!("moments_media_integrity_failed");

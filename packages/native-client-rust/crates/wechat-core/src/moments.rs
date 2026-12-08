@@ -553,48 +553,51 @@ impl Core {
         anchor: u64,
         detail: Option<u64>,
     ) -> Result<Refreshed> {
-        let guard = self.lock_account(account).await?;
-        let core = self.clone();
-        let account = account.to_owned();
-        let runtime = tokio::runtime::Handle::current();
-        tokio::task::spawn_blocking(move || -> Result<Refreshed> {
-            let mut permit = AccountNetworkPermit {
-                guard: Some(guard),
-                runtime,
-            };
-            let state = core.account_state(&account)?;
-            ensure!(
-                core.upstream.uses_account_owner(),
-                codes::UNSUPPORTED_SIMULATOR_OPERATION
-            );
-            // Refuse a profile this daemon may not write before asking WeChat.
-            core.write_options(&account, INTENT)?;
-            core.ensure_moments_database(&account, &state)?;
-            let fence = core.session_fence(&account)?;
-            let mut state = core.session_state(&account, &fence)?;
-            let own = state.own_username.clone();
-            let fetched = permit.transfer(&core, &account, || match detail {
-                Some(id) => core
-                    .native_request(&account, &mut state, async |r| {
-                        r.moments_object_detail(id).await
-                    })
-                    .map_err(failed("post"))
-                    .map(|object| FetchedPage {
-                        objects: Some(object.into_iter().collect()),
-                        first_page_md5: None,
-                        session: None,
-                        album: None,
-                        skipped: Vec::new(),
-                    }),
-                None => core.fetch_moments_page(&account, &mut state, &timeline, anchor),
-            })?;
-            // Nothing is written for a session that signed out or changed
-            // while the request was out.
-            core.session_state(&account, &fence)?;
-            core.store_moments(&account, &own, &timeline, anchor, detail.is_some(), fetched)
+        // A session the server rejects signs the account out at once and gives
+        // `auth_required`, as other session requests do.
+        self.session_request(account, "moments", |fence| async move {
+            let guard = self.lock_account(account).await?;
+            let core = self.clone();
+            let account = account.to_owned();
+            let runtime = tokio::runtime::Handle::current();
+            tokio::task::spawn_blocking(move || -> Result<Refreshed> {
+                let mut permit = AccountNetworkPermit {
+                    guard: Some(guard),
+                    runtime,
+                };
+                ensure!(
+                    core.upstream.uses_account_owner(),
+                    codes::UNSUPPORTED_SIMULATOR_OPERATION
+                );
+                // Refuse a profile this daemon may not write before asking WeChat.
+                core.write_options(&account, INTENT)?;
+                let mut state = core.session_state(&account, &fence)?;
+                core.ensure_moments_database(&account, &state)?;
+                let own = state.own_username.clone();
+                let fetched = permit.transfer(&core, &account, || match detail {
+                    Some(id) => core
+                        .native_request(&account, &mut state, async |r| {
+                            r.moments_object_detail(id).await
+                        })
+                        .map_err(failed("post"))
+                        .map(|object| FetchedPage {
+                            objects: Some(object.into_iter().collect()),
+                            first_page_md5: None,
+                            session: None,
+                            album: None,
+                            skipped: Vec::new(),
+                        }),
+                    None => core.fetch_moments_page(&account, &mut state, &timeline, anchor),
+                })?;
+                // Nothing is written for a session that signed out or changed
+                // while the request was out.
+                core.session_state(&account, &fence)?;
+                core.store_moments(&account, &own, &timeline, anchor, detail.is_some(), fetched)
+            })
+            .await
+            .context("account worker stopped")?
         })
         .await
-        .context("account worker stopped")?
     }
 
     /// One page of the feed (no author) or an album, newest first.
