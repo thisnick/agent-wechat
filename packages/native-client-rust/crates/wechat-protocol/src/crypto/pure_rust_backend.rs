@@ -242,6 +242,16 @@ pub(crate) fn aes_128_ecb_encrypt_no_pad(key: &[u8], blocks: &[u8]) -> Result<Ze
     Ok(out)
 }
 
+pub(crate) fn tdes_ede2_ecb_encrypt_no_pad(key: &[u8; 16], blocks: &[u8]) -> Result<Vec<u8>> {
+    ensure!(blocks.len().is_multiple_of(8), CryptoBackendError);
+    let cipher = des::TdesEde2::new_from_slice(key).map_err(|_| CryptoBackendError)?;
+    let mut out = blocks.to_vec();
+    for chunk in out.chunks_exact_mut(8) {
+        cipher.encrypt_block(chunk.into());
+    }
+    Ok(out)
+}
+
 pub(crate) struct Aes128EcbDecryptor {
     cipher: aes::Aes128,
     pending: [u8; 16],

@@ -10,6 +10,7 @@ import type {
   NativeContactRequestSend,
   NativeContactRequestAccept,
   NativeContactUpdate,
+  TransferActionResult,
   TextMentions,
 } from "./native.generated.js";
 export type NativeTextSendOptions = { quote?: QuoteSendReference; mentions?: TextMentions };
@@ -323,6 +324,17 @@ export class NativeWeChatClient {
     )
       throw new Error("Native recall operation identity is invalid");
     return operation;
+  }
+  /**
+   * Accept or send back the transfer in a received message. The daemon checks the transfer is still pending,
+   * sends the action once and checks again; the result says how it ended. Calling it again is safe: it checks first.
+   */
+  async actOnTransfer(accountId: string, messageId: string, action: "accept" | "refuse", signal?: AbortSignal): Promise<TransferActionResult> {
+    if (action !== "accept" && action !== "refuse") throw new Error("Invalid transfer action");
+    return this.request<TransferActionResult>(`v1/accounts/${id(accountId)}/messages/${id(messageId)}/transfer/${action}`, {
+      method: "POST",
+      signal,
+    });
   }
   cancelOperation(accountId: string, operationId: string): Promise<NativeOperation> {
     return this.request(`v1/accounts/${id(accountId)}/account-operations/${id(operationId)}`, { method: "DELETE" });

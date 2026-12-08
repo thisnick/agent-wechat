@@ -44,6 +44,7 @@ mod run_startup;
 mod service;
 mod settings;
 mod stickers_cli;
+mod transfer_commands;
 mod wait;
 use messages_send_args::MessageSendArgs;
 use outcome::{failure, set_exit};
@@ -946,6 +947,9 @@ enum MessageCommand {
         #[arg(long, default_value_t = 30, conflicts_with = "detach")]
         wait: u64,
     },
+    /// Accept or send back a transfer you received.
+    #[command(subcommand)]
+    Transfer(transfer_commands::TransferCommand),
     /// Stream message events, optionally saving a resume cursor.
     Watch {
         /// Start after this event cursor, such as the last one you processed. Without it, the watch resumes from --cursor-file or starts from the newest event.

@@ -379,6 +379,8 @@ codes! {
     TEXT_SEND_ADMISSION_REVOKED = "text_send_admission_revoked",
     THREAD_PINNING_UNAVAILABLE = "thread_pinning_unavailable",
     THREAD_SESSION_UNAVAILABLE = "thread_session_unavailable",
+    TRANSFER_STATUS_UNAVAILABLE = "transfer_status_unavailable",
+    TRANSFER_TARGET_UNAVAILABLE = "transfer_target_unavailable",
     TRANSPORT_UNAVAILABLE = "transport_unavailable",
     UNEXPECTED_CONTACT_MESSAGE_COMMAND = "unexpected_contact_message_command",
     UNKNOWN_SYNC_CONTROL_CANNOT_BE_IGNORED = "unknown_sync_control_cannot_be_ignored",

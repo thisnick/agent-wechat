@@ -491,6 +491,10 @@ field wechat_profile::ThreadReadProjection::session_present | bool | MISSING DOC
 field wechat_profile::ThreadReadProjection::unread_count_after | i64 | MISSING DOC
 field wechat_profile::ThreadReadProjection::unread_count_before | i64 | MISSING DOC
 field wechat_profile::ThreadReadProjection::whole_thread | bool | MISSING DOC
+field wechat_profile::TransferQueryUpdate::delay_confirm_flag | i64 | The service's delayed-arrival flag.
+field wechat_profile::TransferQueryUpdate::modified_time | i64 | Time the service says the status last changed, in seconds.
+field wechat_profile::TransferQueryUpdate::status | i64 | Stored `paysubtype` status value for the reported status.
+field wechat_profile::TransferQueryUpdate::updated_time | i64 | Time of the query, in seconds.
 field wechat_profile::TransferRecord::begin_time | i64 | Time the transfer was started, in seconds.
 field wechat_profile::TransferRecord::invalid_time | i64 | Time the transfer stops being claimable, in seconds.
 field wechat_profile::TransferRecord::message_server_id | u64 | Unsigned server ID of the payer's message, or 0 when not known.
@@ -639,6 +643,7 @@ fn wechat_profile::apply_sticker_pack_captions | fn(location: &wechat_profile::s
 fn wechat_profile::apply_sticker_pack_content | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, pack: &str, files: &[wechat_profile::sticker_packs::StickerPackFileRecord], options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<()> | Register already verified, already published original/thumbnail aggregates. Replaces only supplied file rows, then changes only the existing package's download readiness. Other package fields and unspecified files are preserved. Missing membership fails; callers must not fabricate it from cached media. Filesystem publication precedes this SQL transaction and needs its own receipt.
 fn wechat_profile::apply_sticker_pack_membership | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, records: &[wechat_profile::sticker_packs::StickerPackRecord], removed: &[alloc::string::String], options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<()> | Reconcile package membership from a completed authoritative account list. New rows use complete supplied records with OR IGNORE; existing rows remain unchanged, including their readiness, timestamps and ordering. This does not implement the interactive manager's conditional full-record rank replacement. Selected removals delete package/file rows and only orphaned captions, while preserving every Saved/NonStore reference. The SQL changes use one transaction; cache cleanup is separate and remains the caller's durable responsibility. No media acquisition, purchase or account mutation is submitted here.
 fn wechat_profile::apply_transfer_expired | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, transfer_id: &str, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<core::option::Option<wechat_profile::payments::TransferRecord>> | Mark a recorded transfer expired. Returns None when it isn't recorded; no row is created. Only the status column changes.
+fn wechat_profile::apply_transfer_query | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, transfer_id: &str, update: wechat_profile::payments::TransferQueryUpdate, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<core::option::Option<wechat_profile::payments::TransferRecord>> | Save a transfer's queried status as the official client does after opening a transfer, accepting or refusing it: the status, both times and the delayed-arrival flag, and the transfer marked as opened. Returns None when the transfer isn't recorded; no row is created.
 fn wechat_profile::apply_transfer_record | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, input: &wechat_profile::payments::TransferRecord, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<core::option::Option<wechat_profile::payments::TransferRecord>> | Record a transfer message's status, as the official client does when it saves the message: a new transfer is inserted, the other side's message completes the row, and anything else leaves it alone. Returns the row when it holds this message, including on a replay, or None when another message holds its place. The caller decides whether an already invalid pending transfer is recorded.
 fn wechat_profile::apply_voice_message_update | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, peer: &str, server_id: &str, content: &str, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<core::option::Option<wechat_profile::model::SourceMessageId>> | Update an existing type-34 voice message row's `message_content` in place when a streaming voice upload (`endflag="0"`) settles with its finalized `<voicemsg>` XML.
 fn wechat_profile::cache_file_projection | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, source: &wechat_profile::model::SourceMessageId, chat: &str, plaintext: &[u8], options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<wechat_profile::media::AppliedHardlinkCache> | Register an ordinary subtype6 attachment's verified bytes, resource row, filename pair and native hardlink. A new collision-bounded local name is an explicit allocation policy; an existing resource filename is retained.
@@ -803,6 +808,7 @@ impl core::clone::Clone for wechat_profile::Thread | impl | -
 impl core::clone::Clone for wechat_profile::ThreadExitReadOutcome | impl | -
 impl core::clone::Clone for wechat_profile::ThreadExitReadProjection | impl | -
 impl core::clone::Clone for wechat_profile::ThreadReadProjection | impl | -
+impl core::clone::Clone for wechat_profile::TransferQueryUpdate | impl | -
 impl core::clone::Clone for wechat_profile::TransferRecord | impl | -
 impl core::clone::Clone for wechat_profile::VerifiedHardlink | impl | -
 impl core::clone::Clone for wechat_profile::VerifiedImageQuality | impl | -
@@ -842,6 +848,7 @@ impl core::cmp::Eq for wechat_profile::ProfileContactLabel | impl | -
 impl core::cmp::Eq for wechat_profile::RedPacketRecord | impl | -
 impl core::cmp::Eq for wechat_profile::SourceMessageId | impl | -
 impl core::cmp::Eq for wechat_profile::ThreadExitReadOutcome | impl | -
+impl core::cmp::Eq for wechat_profile::TransferQueryUpdate | impl | -
 impl core::cmp::Eq for wechat_profile::TransferRecord | impl | -
 impl core::cmp::Eq for wechat_profile::VerifiedHardlink | impl | -
 impl core::cmp::Eq for wechat_profile::VerifiedImageQuality | impl | -
@@ -882,6 +889,7 @@ impl core::cmp::PartialEq for wechat_profile::RedPacketRecord | impl | -
 impl core::cmp::PartialEq for wechat_profile::SourceMessageId | impl | -
 impl core::cmp::PartialEq for wechat_profile::SqlValue | impl | -
 impl core::cmp::PartialEq for wechat_profile::ThreadExitReadOutcome | impl | -
+impl core::cmp::PartialEq for wechat_profile::TransferQueryUpdate | impl | -
 impl core::cmp::PartialEq for wechat_profile::TransferRecord | impl | -
 impl core::cmp::PartialEq for wechat_profile::VerifiedHardlink | impl | -
 impl core::cmp::PartialEq for wechat_profile::VerifiedImageQuality | impl | -
@@ -1001,6 +1009,7 @@ impl core::fmt::Debug for wechat_profile::Thread | impl | -
 impl core::fmt::Debug for wechat_profile::ThreadExitReadOutcome | impl | -
 impl core::fmt::Debug for wechat_profile::ThreadExitReadProjection | impl | -
 impl core::fmt::Debug for wechat_profile::ThreadReadProjection | impl | -
+impl core::fmt::Debug for wechat_profile::TransferQueryUpdate | impl | -
 impl core::fmt::Debug for wechat_profile::TransferRecord | impl | -
 impl core::fmt::Debug for wechat_profile::VerifiedHardlink | impl | -
 impl core::fmt::Debug for wechat_profile::VerifiedImageQuality | impl | -
@@ -1024,6 +1033,7 @@ impl core::marker::Copy for wechat_profile::NativeFieldPatch | impl<T: core::mar
 impl core::marker::Copy for wechat_profile::RedPacketUpdate | impl | -
 impl core::marker::Copy for wechat_profile::SavedKeyInfoPublication | impl | -
 impl core::marker::Copy for wechat_profile::StickerPackCacheKind | impl | -
+impl core::marker::Copy for wechat_profile::TransferQueryUpdate | impl | -
 impl core::marker::Copy for wechat_profile::VerifiedImageQuality | impl | -
 impl core::marker::Copy for wechat_profile::VideoQuality | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::AppMessageExpansion | impl | -
@@ -1060,6 +1070,7 @@ impl core::marker::StructuralPartialEq for wechat_profile::RedPacketRecord | imp
 impl core::marker::StructuralPartialEq for wechat_profile::SourceMessageId | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::SqlValue | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::ThreadExitReadOutcome | impl | -
+impl core::marker::StructuralPartialEq for wechat_profile::TransferQueryUpdate | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::TransferRecord | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::VerifiedHardlink | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::VerifiedImageQuality | impl | -
@@ -1267,6 +1278,7 @@ struct wechat_profile::TableSchema | struct { public fields } | MISSING DOC
 struct wechat_profile::Thread | struct { public fields } | MISSING DOC
 struct wechat_profile::ThreadExitReadProjection | struct { public fields } | MISSING DOC
 struct wechat_profile::ThreadReadProjection | struct { public fields } | MISSING DOC
+struct wechat_profile::TransferQueryUpdate | struct { public fields } | A transfer's status as the WeChat Pay service reported it to a query.
 struct wechat_profile::TransferRecord | struct { public fields } | A transfer's stored status and the messages it belongs to.
 struct wechat_profile::VerifiedHardlink | struct { public fields } | A file or video hardlink whose content was checked in steps.
 struct wechat_profile::WalConversionReport | struct { public fields } | Outcome of one conversion pass; every database lands in exactly one list.

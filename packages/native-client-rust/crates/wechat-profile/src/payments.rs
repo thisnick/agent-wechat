@@ -283,6 +283,47 @@ pub fn apply_transfer_expired(
     tx.commit()?;
     Ok(row)
 }
+/// A transfer's status as the WeChat Pay service reported it to a query.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TransferQueryUpdate {
+    /// Stored `paysubtype` status value for the reported status.
+    pub status: i64,
+    /// Time the service says the status last changed, in seconds.
+    pub modified_time: i64,
+    /// Time of the query, in seconds.
+    pub updated_time: i64,
+    /// The service's delayed-arrival flag.
+    pub delay_confirm_flag: i64,
+}
+
+/// Save a transfer's queried status as the official client does after
+/// opening a transfer, accepting or refusing it: the status, both times and
+/// the delayed-arrival flag, and the transfer marked as opened. Returns None
+/// when the transfer isn't recorded; no row is created.
+pub fn apply_transfer_query(
+    location: &ProfileLocation,
+    keys: &KeyFile,
+    transfer_id: &str,
+    update: TransferQueryUpdate,
+    options: &WriteOptions,
+) -> Result<Option<TransferRecord>> {
+    private_id(transfer_id)?;
+    let mut db = open(location, keys, options)?;
+    let tx = db.transaction()?;
+    tx.execute(
+        "UPDATE transferTable SET pay_sub_type=?2,last_modified_time=?3,last_update_time=?4,delay_confirm_flag=?5,bubble_clicked_flag=1 WHERE transfer_id=?1",
+        params![
+            transfer_id,
+            update.status,
+            update.modified_time,
+            update.updated_time,
+            update.delay_confirm_flag
+        ],
+    )?;
+    let row = read_transfer(&tx, transfer_id)?;
+    tx.commit()?;
+    Ok(row)
+}
 /// Record a received or sent red packet message with the official initial
 /// status. An existing row is left alone.
 pub fn apply_red_packet_record(
@@ -571,6 +612,21 @@ mod tests {
         let saved = reader().transfer_record("tr1").unwrap().unwrap();
         assert_eq!(saved.status, TRANSFER_EXPIRED);
         assert_eq!(saved.message_server_id, u64::MAX);
+        // A query result replaces the status and times and marks it opened.
+        let update = TransferQueryUpdate {
+            status: 3,
+            modified_time: 10,
+            updated_time: 11,
+            delay_confirm_flag: 0,
+        };
+        let queried = apply_transfer_query(&location, &keys, "tr1", update, &options)
+            .unwrap()
+            .unwrap();
+        assert_eq!((queried.status, queried.modified_time), (3, 10));
+        assert_eq!(
+            apply_transfer_query(&location, &keys, "missing", update, &options).unwrap(),
+            None
+        );
         // Columns the official tables leave nullable can hold NULL.
         raw()
             .execute_batch("INSERT INTO transferTable(transfer_id) VALUES('sparse')")

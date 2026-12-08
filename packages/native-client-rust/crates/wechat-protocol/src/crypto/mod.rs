@@ -217,6 +217,13 @@ pub(crate) fn aes_128_ecb_encrypt_no_pad(key: &[u8], blocks: &[u8]) -> Result<Ze
     active::aes_128_ecb_encrypt_no_pad(key, blocks)
 }
 
+/// Two-key triple DES (encrypt, decrypt, encrypt) over whole 8-byte blocks in
+/// ECB mode, without padding. WeChat Pay uses it to sign `tenpay` requests.
+pub(crate) fn tdes_ede2_ecb_encrypt_no_pad(key: &[u8; 16], blocks: &[u8]) -> Result<Vec<u8>> {
+    ensure!(blocks.len().is_multiple_of(8), "Invalid 3DES input");
+    active::tdes_ede2_ecb_encrypt_no_pad(key, blocks)
+}
+
 pub(crate) struct Aes128EcbDecryptor(active::Aes128EcbDecryptor);
 
 impl Aes128EcbDecryptor {
@@ -341,6 +348,32 @@ impl TestP256Signer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Expected blocks come from OpenSSL (`openssl enc -des-ede -nopad`, legacy
+    // provider), not from this crate. With both halves of the key equal, two-key
+    // EDE is single DES, so the FIPS 81 example ("Now is t" under 0123456789abcdef)
+    // checks the same path against a published value.
+    #[test]
+    fn two_key_triple_des_known_answers() {
+        let key: [u8; 16] = hex::decode("0123456789abcdeffedcba9876543210")
+            .unwrap()
+            .try_into()
+            .unwrap();
+        let plain = hex::decode("0123456789abcdef").unwrap();
+        assert_eq!(
+            hex::encode(tdes_ede2_ecb_encrypt_no_pad(&key, &plain).unwrap()),
+            "1a4d672dca6cb335"
+        );
+        let single: [u8; 16] = hex::decode("0123456789abcdef0123456789abcdef")
+            .unwrap()
+            .try_into()
+            .unwrap();
+        assert_eq!(
+            hex::encode(tdes_ede2_ecb_encrypt_no_pad(&single, b"Now is t").unwrap()),
+            "3fa40e8a984d4815"
+        );
+        assert!(tdes_ede2_ecb_encrypt_no_pad(&key, b"short").is_err());
+    }
 
     #[test]
     fn rfc5869() {

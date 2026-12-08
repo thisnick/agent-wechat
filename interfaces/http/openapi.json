@@ -8101,6 +8101,87 @@
         ],
         "type": "object"
       },
+      "TransferActionOutcome": {
+        "description": "How an accept or refuse ended.",
+        "oneOf": [
+          {
+            "const": "done",
+            "description": "WeChat carried out the action.",
+            "type": "string"
+          },
+          {
+            "const": "refused",
+            "description": "WeChat refused the action; `errorMessage` says why. Nothing changed.",
+            "type": "string"
+          },
+          {
+            "const": "settled",
+            "description": "The transfer was already settled, so nothing was sent; or the reply was\nlost and the transfer turned out settled another way.",
+            "type": "string"
+          },
+          {
+            "const": "unknown",
+            "description": "The action was sent but its reply was lost, and the transfer still\nshows as pending. Check the transfer in WeChat on your phone before\ntrying again.",
+            "type": "string"
+          }
+        ]
+      },
+      "TransferActionResult": {
+        "description": "The result of accepting or refusing a received transfer.",
+        "properties": {
+          "errorMessage": {
+            "description": "WeChat's message for a refused action, in the account's language.\nOmitted when WeChat sent none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "messageId": {
+            "description": "The transfer message the action was for.",
+            "type": "string"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/TransferActionOutcome",
+            "description": "How the action ended."
+          },
+          "retcode": {
+            "description": "WeChat's result code for a refused action. Omitted otherwise.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sent": {
+            "description": "Whether the accept or refuse request was sent to WeChat.",
+            "type": "boolean"
+          },
+          "serviceCode": {
+            "description": "WeChat's base result code when it refused the action there, for example\na sign-in problem. Omitted otherwise.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "transferStatus": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TransferStatus"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The transfer's status from WeChat's last answer. Omitted when no status\nquery was answered."
+          }
+        },
+        "required": [
+          "messageId",
+          "outcome",
+          "sent"
+        ],
+        "type": "object"
+      },
       "TransferStatus": {
         "description": "Status carried inside a WeChat Transfer message row.",
         "oneOf": [
@@ -13927,6 +14008,124 @@
         "x-agent-wechat-sdk-response": [
           {
             "$ref": "#/components/schemas/NativeOperation"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/messages/{id}/transfer/accept": {
+      "post": {
+        "operationId": "acceptTransfer",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Message ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransferActionResult"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Accept the transfer in a message you received. It moves money. The daemon checks the transfer is still pending, sends the action once, then checks again; the result says how it ended.",
+        "tags": [
+          "messages"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/TransferActionResult"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/messages/{id}/transfer/refuse": {
+      "post": {
+        "operationId": "refuseTransfer",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Message ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransferActionResult"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Send back the transfer in a message you received. The daemon checks the transfer is still pending, sends the action once, then checks again; the result says how it ended.",
+        "tags": [
+          "messages"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/TransferActionResult"
           }
         ]
       }
