@@ -32,7 +32,20 @@ impl Notification {
     pub fn is_favorites_notice(&self) -> bool {
         self.command == FAVORITES_NOTIFY_COMMAND
     }
+    /// True for a sync notice (command 24) whose selector asks for message
+    /// work: bit 1, 2 or 4.
+    pub fn requests_message_sync(&self) -> bool {
+        self.command == SYNC_NOTIFY_COMMAND && self.selector & 7 != 0
+    }
+    /// True for a sync notice (command 24) whose selector has the Moments
+    /// sync bit, [`SYNC_SELECTOR`](crate::moments::SYNC_SELECTOR).
+    pub fn requests_moments_sync(&self) -> bool {
+        self.command == SYNC_NOTIFY_COMMAND && self.selector & crate::moments::SYNC_SELECTOR != 0
+    }
 }
+
+/// Push command announcing sync work, with a four-byte big-endian selector.
+pub const SYNC_NOTIFY_COMMAND: u32 = 24;
 
 /// Unknown commands are retained as transport traffic, not interpreted as sync
 /// work. Command 24 has a four-byte big-endian selector, not protobuf data.
@@ -81,15 +94,17 @@ fn notification(packet: &Longlink) -> Result<Option<Notification>> {
             selector,
         }));
     }
-    if packet.command != 24 {
+    if packet.command != SYNC_NOTIFY_COMMAND {
         return Ok(None);
     }
     ensure!(packet.payload.len() == 4, "Invalid native push selector");
     let selector = u32::from_be_bytes(packet.payload.as_slice().try_into()?);
-    // Message work is selectors 1, 2 and 4; other bits announce nothing this
-    // build syncs.
-    Ok((selector & 7 != 0).then_some(Notification {
-        command: 24,
+    // Message work is selectors 1, 2 and 4, and the Moments sync is 0x100, as
+    // in the official client; other bits announce nothing this build syncs.
+    // The caller tells the two apart by the selector it is given.
+    let work = 7 | crate::moments::SYNC_SELECTOR;
+    Ok((selector & work != 0).then_some(Notification {
+        command: SYNC_NOTIFY_COMMAND,
         selector,
     }))
 }
@@ -338,6 +353,32 @@ mod tests {
         assert!(notification(&push(0, &8u32.to_be_bytes()))
             .unwrap()
             .is_none());
+        // The Moments sync bit is kept on its own and beside message bits;
+        // the caller reads which work the selector asks for.
+        for selector in [0x100u32, 0x102, 0x308] {
+            assert_eq!(
+                notification(&push(0, &selector.to_be_bytes())).unwrap(),
+                Some(Notification {
+                    command: 24,
+                    selector
+                })
+            );
+        }
+        assert!(notification(&push(0, &0x200u32.to_be_bytes()))
+            .unwrap()
+            .is_none());
+        let moments = notification(&push(0, &0x100u32.to_be_bytes()))
+            .unwrap()
+            .unwrap();
+        assert!(moments.requests_moments_sync() && !moments.requests_message_sync());
+        let both = notification(&push(0, &0x101u32.to_be_bytes()))
+            .unwrap()
+            .unwrap();
+        assert!(both.requests_moments_sync() && both.requests_message_sync());
+        let messages = notification(&push(0, &6u32.to_be_bytes()))
+            .unwrap()
+            .unwrap();
+        assert!(!messages.requests_moments_sync() && messages.requests_message_sync());
         assert!(notification(&push(12, &6u32.to_be_bytes()))
             .unwrap()
             .is_none());
