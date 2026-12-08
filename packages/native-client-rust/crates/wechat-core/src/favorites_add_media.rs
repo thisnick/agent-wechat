@@ -76,7 +76,10 @@ impl Core {
         let needed = blocking(move || {
             let own = core.account_state(&owned)?.own_username.clone();
             let mut draft = core.favorite_draft(&owned, &id, &own)?;
-            if media_content(&mut draft.item.content).is_none() {
+            let super::AddItem::Chat(item) = &mut draft.item else {
+                return Ok(false);
+            };
+            if media_content(&mut item.content).is_none() {
                 return Ok(false);
             }
             let rows = core
