@@ -158,16 +158,26 @@ async fn execute(core: &Arc<Core>, op: &Operation) -> Result<()> {
     .unwrap()
 }
 
-/// Save `list` as the peer's labels, as contact sync does when WeChat sends
-/// the contact back.
+/// Save `list` as the peer's labels by applying the contact record WeChat
+/// sends back: a friend (mask 0xffffffff, flags 3) with field 61.
 fn sync_peer_labels(core: &Core, list: &str) {
-    let (location, keys) = core.profile_location_keys("one").unwrap();
-    wechat_profile::apply_contact_label_list(
-        &location,
-        &keys,
-        "peer",
-        list,
-        &core.write_options("one", "label-test").unwrap(),
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let payload = p::message(&[
+        p::bytes(1, &p::bytes(1, b"peer")),
+        p::uint(7, u64::from(u32::MAX)),
+        p::uint(8, 3),
+        p::bytes(61, list.as_bytes()),
+    ])
+    .unwrap();
+    let receipt = format!(
+        "label-sync-{}",
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    );
+    core.apply_sync_command(
+        "one",
+        &wechat_protocol::wire::SyncCommand { id: 2, payload },
+        &receipt,
+        "live",
     )
     .unwrap();
 }

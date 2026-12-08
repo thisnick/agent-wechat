@@ -6,10 +6,9 @@
 //! contact's own label IDs live in `contact.extra_buffer` protobuf field 30,
 //! a comma-separated decimal string copied verbatim from ModContact field 61.
 //! Lab observation: the string may carry empty segments such as `",1"`.
-use crate::projection::{apply_row, identity, ownership, proto_chunks, var_out};
+use crate::projection::{ownership, proto_chunks};
 use crate::writer::{find_database, open_write};
 use crate::*;
-use base64::{engine::general_purpose::STANDARD, Engine};
 use rusqlite::params;
 use serde::Serialize;
 
@@ -17,7 +16,6 @@ use serde::Serialize;
 const LABEL_LIST_FIELD: u64 = 30;
 const MAX_LABELS: usize = 4096;
 const MAX_LABEL_NAME_BYTES: usize = 1024;
-const MAX_LABEL_LIST_BYTES: usize = 64 * 1024;
 
 /// One row of the official `contact_label` table.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -153,99 +151,6 @@ fn label_list_in(extra: &[u8]) -> Result<Option<String>> {
         found = Some(text.to_owned());
     }
     Ok(found)
-}
-
-/// Return `extra` with field 30 set to `list`, keeping every other field
-/// byte for byte and placing field 30 before the first higher-numbered field.
-fn with_label_list(extra: &[u8], list: &str) -> Result<Vec<u8>> {
-    let mut field = Vec::new();
-    var_out(LABEL_LIST_FIELD << 3 | 2, &mut field);
-    var_out(list.len() as u64, &mut field);
-    field.extend_from_slice(list.as_bytes());
-    let mut output = Vec::with_capacity(extra.len() + field.len());
-    let mut placed = false;
-    for chunk in proto_chunks(extra)? {
-        if chunk.field == LABEL_LIST_FIELD {
-            if chunk.wire != 2 {
-                return Err(ProfileError::InvalidMetadata);
-            }
-            continue;
-        }
-        if !placed && chunk.field > LABEL_LIST_FIELD {
-            output.extend_from_slice(&field);
-            placed = true;
-        }
-        output.extend_from_slice(chunk.raw);
-    }
-    if !placed {
-        output.extend_from_slice(&field);
-    }
-    if output.len() > 1024 * 1024 {
-        return Err(ProfileError::ResourceLimit);
-    }
-    Ok(output)
-}
-
-/// Save a ModContact's label ID list (field 61) into the existing contact
-/// row's `extra_buffer` field 30, verbatim. Returns `None` when the profile
-/// has no row for `username`; this never creates a contact.
-pub fn apply_contact_label_list(
-    location: &ProfileLocation,
-    keys: &KeyFile,
-    username: &str,
-    list: &str,
-    options: &WriteOptions,
-) -> Result<Option<AppliedContact>> {
-    ownership(location, keys, options)?;
-    identity(username)?;
-    if list.len() > MAX_LABEL_LIST_BYTES || list.chars().any(char::is_control) {
-        return Err(ProfileError::InvalidMetadata);
-    }
-    let database = find_database(location, "contact.db")?;
-    let mut connection = open_write(location, &database, keys, options.allow_plaintext)?;
-    let transaction = connection.transaction()?;
-    crate::known_tables::check_known_table(&transaction, "contact")?;
-    let rows = transaction
-        .prepare("SELECT id,extra_buffer FROM contact WHERE username=?1 LIMIT 2")?
-        .query_map([username], |row| {
-            Ok((row.get::<_, i64>(0)?, row.get::<_, Option<Vec<u8>>>(1)?))
-        })?
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-    let (id, extra) = match rows.as_slice() {
-        [] => return Ok(None),
-        [row] => row.clone(),
-        _ => return Err(ProfileError::InvalidMetadata),
-    };
-    let extra = extra.unwrap_or_default();
-    // No labels, and none saved: nothing to change. This leaves rows without
-    // a field 30 as they are instead of adding an empty one.
-    if list.is_empty() && label_list_in(&extra)?.unwrap_or_default().is_empty() {
-        transaction.commit()?;
-        return Ok(Some(AppliedContact {
-            local_id: id,
-            changed: false,
-        }));
-    }
-    let updated = with_label_list(&extra, list)?;
-    let changed = updated != extra
-        && apply_row(
-            &transaction,
-            "contact",
-            "id",
-            SqlValue::Integer(id.to_string()),
-            &[(
-                "extra_buffer".into(),
-                SqlValue::Blob(STANDARD.encode(&updated)),
-            )]
-            .into_iter()
-            .collect(),
-            true,
-        )?;
-    transaction.commit()?;
-    Ok(Some(AppliedContact {
-        local_id: id,
-        changed,
-    }))
 }
 
 #[cfg(test)]

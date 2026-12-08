@@ -44,15 +44,6 @@ fn insert_contact(db: &Connection, username: &str, extra: Option<&[u8]>) {
     .unwrap();
 }
 
-fn extra(db: &Connection, username: &str) -> Vec<u8> {
-    db.query_row(
-        "SELECT extra_buffer FROM contact WHERE username=?1",
-        [username],
-        |row| row.get(0),
-    )
-    .unwrap()
-}
-
 #[test]
 fn label_table_is_replaced_whole_in_reply_order() {
     let (_directory, location, keys, options) = fixture();
@@ -90,73 +81,25 @@ fn label_table_is_replaced_whole_in_reply_order() {
 }
 
 #[test]
-fn label_list_is_field_thirty_and_other_fields_stay_byte_for_byte() {
-    let (_directory, location, keys, options) = fixture();
+fn label_list_is_read_from_field_thirty_verbatim() {
+    let (_directory, location, keys, _options) = fixture();
     let db = contact_db(&location, &keys);
     insert_contact(&db, "peer", Some(OFFICIAL_SHAPE));
     insert_contact(&db, "bare", None);
-    drop(db);
-    let applied = apply_contact_label_list(&location, &keys, "peer", "1,2", &options)
-        .unwrap()
-        .unwrap();
-    assert!(applied.changed);
-    let db = contact_db(&location, &keys);
-    let mut expected = OFFICIAL_SHAPE.to_vec();
-    expected.splice(7..10, b"\xf2\x01\x031,2".iter().copied());
-    assert_eq!(extra(&db, "peer"), expected);
-    drop(db);
-    // Same value again: nothing to write.
-    assert!(
-        !apply_contact_label_list(&location, &keys, "peer", "1,2", &options)
-            .unwrap()
-            .unwrap()
-            .changed
-    );
     // The leading empty segment the lab saw is kept verbatim.
-    apply_contact_label_list(&location, &keys, "peer", ",1", &options).unwrap();
-    let contact = reader(&location, &keys).contact("peer").unwrap();
-    assert_eq!(contact_label_list(&contact).unwrap().as_deref(), Some(",1"));
-    // No labels for a row with none saved: nothing is written.
-    assert!(
-        !apply_contact_label_list(&location, &keys, "bare", "", &options)
-            .unwrap()
-            .unwrap()
-            .changed
-    );
-    let stored: Option<Vec<u8>> = contact_db(&location, &keys)
-        .query_row(
-            "SELECT extra_buffer FROM contact WHERE username='bare'",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(stored, None);
-    // A row without an extra buffer gets one holding only field 30.
-    apply_contact_label_list(&location, &keys, "bare", "5", &options).unwrap();
-    assert_eq!(
-        extra(&contact_db(&location, &keys), "bare"),
-        b"\xf2\x01\x015"
-    );
-    // Clearing a saved list writes the empty string.
-    apply_contact_label_list(&location, &keys, "bare", "", &options).unwrap();
-    assert_eq!(
-        extra(&contact_db(&location, &keys), "bare"),
-        b"\xf2\x01\x00"
-    );
-    // No row: nothing is created.
-    assert!(
-        apply_contact_label_list(&location, &keys, "absent", "1", &options)
-            .unwrap()
-            .is_none()
-    );
-    assert!(apply_contact_label_list(&location, &keys, "peer", "1\n2", &options).is_err());
+    insert_contact(&db, "lead", Some(b"\x08\x01\xf2\x01\x02,1"));
+    drop(db);
+    let reader = reader(&location, &keys);
+    let list = |name| contact_label_list(&reader.contact(name).unwrap()).unwrap();
+    assert_eq!(list("peer").as_deref(), Some(""));
+    assert_eq!(list("bare"), None);
+    assert_eq!(list("lead").as_deref(), Some(",1"));
 }
 
 #[test]
 fn field_thirty_with_another_wire_type_is_refused() {
     // f30 as a varint.
     assert!(label_list_in(b"\x08\x01\xf0\x01\x05").is_err());
-    assert!(with_label_list(b"\x08\x01\xf0\x01\x05", "1").is_err());
     // Repeated f30.
     assert!(label_list_in(b"\xf2\x01\x011\xf2\x01\x012").is_err());
     assert_eq!(label_list_in(b"\x08\x01").unwrap(), None);
