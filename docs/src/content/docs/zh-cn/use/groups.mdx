@@ -1,7 +1,7 @@
 ---
 title: 管理群聊
 description: 读取和刷新群聊，修改群名称、成员和通知设置，以及 @ 提醒群成员。
-sourceHash: "47eb250f80d8"
+sourceHash: "bdb906383cbd"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -87,6 +87,18 @@ curl -X PATCH -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: group-name-
 
 </TabItem>
 </Tabs>
+
+### 备注和通讯录 \{#remark-and-contacts}
+
+备注是你为群聊设置的私人名称。只有你的账号能看到它，微信会用它代替群聊的共享名称。备注可以设置或修改，但不能清除。将群聊保存到通讯录后，它会显示在微信的**通讯录 → 群聊**中，即使该聊天已从聊天列表移走，也容易找到。无论群聊是否已保存，你都仍是群成员；`wx groups get` 会将此设置显示为 `savedToContacts`。
+
+```bash
+wx groups remark '123456@chatroom' 'Weekend hikes' --idempotency-key group-remark-001
+wx groups save-to-contacts '123456@chatroom' --idempotency-key group-save-001
+wx groups remove-from-contacts '123456@chatroom' --idempotency-key group-unsave-001
+```
+
+通过 HTTP 时，发送 `PATCH /accounts/$ACCOUNT/groups/GROUP_ID`，请求体中只能包含 `{"name": ...}`、`{"remark": ...}` 或 `{"savedToContacts": true}` 三者之一（使用 `false` 可将其移出通讯录）。
 
 ### 消息免打扰 \{#notifications}
 
