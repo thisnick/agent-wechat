@@ -37,7 +37,7 @@ openssl.workspace = true
 quick-xml.workspace = true
 roxmltree = "0.21"
 url = "2"
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp"] }
 qrcodegen = "1.8.0"
 
 libc.workspace = true

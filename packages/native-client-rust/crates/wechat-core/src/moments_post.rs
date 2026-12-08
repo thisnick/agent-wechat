@@ -30,10 +30,11 @@ use crate::moments_post_types::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::sync::atomic::{AtomicBool, Ordering};
-use wechat_profile::{MomentPrivacy, MomentPublished};
+use wechat_profile::{MomentPrivacy, MomentPublished, MomentPublishedMedia};
 use wechat_protocol::moments::{
-    post_client_id, ObjectOp, PostContent, PostObject, PostRequest, PostVisibility,
-    MAX_POST_AUDIENCE, MAX_POST_MENTIONS, MAX_POST_TEXT_BYTES,
+    post_client_id, ObjectOp, PostContent, PostMedia, PostObject, PostRequest, PostVisibility,
+    MAX_POST_AUDIENCE, MAX_POST_MENTIONS, MAX_POST_PHOTOS, MAX_POST_TEXT_BYTES, POST_MEDIA_PHOTO,
+    POST_MEDIA_VIDEO,
 };
 use wechat_store::{
     MomentPostFence, MomentPostJob, MomentPostOutcome, MomentPostPhase, MomentPostResult,
@@ -61,7 +62,26 @@ struct PostPlan {
     own: String,
     /// The post's creation time, also the client ID's time.
     create_time: u32,
+    /// The admission time in Unix milliseconds, used in upload file keys.
+    created_ms: u64,
     client_id: String,
+    /// Each finished upload, in post order.
+    #[serde(default)]
+    uploads: Vec<UploadedItem>,
+}
+
+/// One finished upload of a photo or the video.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UploadedItem {
+    /// The upload's own ID, `<MD5 of the file>_<admission ms>`.
+    client_id: String,
+    url: String,
+    thumb_url: String,
+    md5: String,
+    total_size: u64,
+    width: u32,
+    height: u32,
 }
 
 fn purpose(id: &str) -> String {
@@ -102,6 +122,17 @@ fn validate(request: &MomentPostRequest) -> Result<()> {
     );
     match &request.content {
         MomentContent::Text { text } => ensure!(!text.is_empty(), codes::INVALID_MOMENT_POST),
+        MomentContent::Images { sources, .. } => ensure!(
+            (1..=MAX_POST_PHOTOS).contains(&sources.len()),
+            codes::INVALID_MOMENT_POST
+        ),
+        MomentContent::Video { .. } => {}
+    }
+    for source in request.content.sources() {
+        ensure!(
+            !source.is_empty() && source.len() <= 128 && !source.chars().any(char::is_control),
+            codes::INVALID_MOMENT_POST
+        );
     }
     check_identities(&request.mentions, MAX_POST_MENTIONS)?;
     match &request.visibility {
@@ -125,9 +156,22 @@ fn validate(request: &MomentPostRequest) -> Result<()> {
     Ok(())
 }
 
-fn post_content(request: &MomentPostRequest) -> PostContent {
+/// The post's content with the uploads finished so far.
+fn post_content(request: &MomentPostRequest, uploads: &[UploadedItem]) -> PostContent {
+    let media = |item: &UploadedItem| PostMedia {
+        url: item.url.clone(),
+        thumb_url: item.thumb_url.clone(),
+        md5: item.md5.clone(),
+        width: item.width,
+        height: item.height,
+        total_size: item.total_size,
+    };
     match &request.content {
         MomentContent::Text { .. } => PostContent::Text,
+        MomentContent::Images { .. } => PostContent::Photos(uploads.iter().map(media).collect()),
+        MomentContent::Video { .. } => {
+            PostContent::Video(uploads.first().map(media).unwrap_or_default())
+        }
     }
 }
 
@@ -162,7 +206,7 @@ impl PostPlan {
                 username: self.own.clone(),
                 create_time: self.create_time,
                 text: self.request.content.text().to_owned(),
-                content: post_content(&self.request),
+                content: post_content(&self.request, &self.uploads),
             },
             client_id: self.client_id.clone(),
             visibility: post_visibility(self.request.visibility.as_ref()),
@@ -171,7 +215,11 @@ impl PostPlan {
     }
 
     fn published(&self, tid: u64) -> MomentPublished {
-        let content = post_content(&self.request);
+        let content = post_content(&self.request, &self.uploads);
+        let kind = match content {
+            PostContent::Video(_) => POST_MEDIA_VIDEO,
+            _ => POST_MEDIA_PHOTO,
+        };
         MomentPublished {
             tid,
             content_style: content.content_style(),
@@ -179,7 +227,19 @@ impl PostPlan {
             create_time: self.create_time,
             client_id: self.client_id.clone(),
             text: self.request.content.text().to_owned(),
-            media: vec![],
+            media: self
+                .uploads
+                .iter()
+                .map(|item| MomentPublishedMedia {
+                    kind,
+                    client_id: item.client_id.clone(),
+                    width: item.width,
+                    height: item.height,
+                    md5: item.md5.clone(),
+                    buffer_url: item.url.clone(),
+                    thumb_url: item.thumb_url.clone(),
+                })
+                .collect(),
             privacy: profile_privacy(self.request.visibility.as_ref()),
             mentions: self.request.mentions.clone(),
         }
@@ -212,13 +272,13 @@ fn code_of(error: &anyhow::Error, fallback: wechat_error::ErrorCode) -> String {
         .to_owned()
 }
 
-/// How a job that stopped with `error` ends, from the phase it reached.
-fn ended(
-    error: &anyhow::Error,
-    phase: MomentPostPhase,
-    mut result: MomentPostResult,
-) -> MomentPostResult {
-    if phase == MomentPostPhase::Pending || not_sent(error) {
+/// How a job that stopped with `error` ends: `sent` says whether its last
+/// request was handed over. A refused upload or post fails it, as does one
+/// never sent; any other failure after handing a request over leaves the
+/// outcome unknown.
+fn ended(error: &anyhow::Error, sent: bool, mut result: MomentPostResult) -> MomentPostResult {
+    let upload = result.phase == MomentPostPhase::Uploading;
+    if !sent || not_sent(error) {
         result.phase = MomentPostPhase::Failed;
         result.remote_outcome = MomentPostOutcome::NotAttempted;
         result.code = Some(code_of(error, codes::MOMENTS_REQUEST_FAILED));
@@ -232,13 +292,31 @@ fn ended(
         result.phase = MomentPostPhase::Failed;
         result.remote_outcome = MomentPostOutcome::Rejected;
         result.code = Some(code_of(error, codes::AUTH_REQUIRED));
+    } else if upload && cdn_refusal(error) {
+        result.phase = MomentPostPhase::Failed;
+        result.remote_outcome = MomentPostOutcome::Rejected;
+        result.code = Some(codes::MOMENT_UPLOAD_REJECTED.as_str().to_owned());
     } else {
-        eprintln!("[wechat-moments] post outcome unknown: {error:#}");
+        eprintln!("[wechat-moments] outcome unknown: {error:#}");
         result.phase = MomentPostPhase::NeedsReview;
         result.remote_outcome = MomentPostOutcome::Unknown;
-        result.code = Some(codes::MOMENT_POST_UNCERTAIN.as_str().to_owned());
+        result.code = Some(
+            if upload {
+                codes::MOMENT_UPLOAD_UNCERTAIN
+            } else {
+                codes::MOMENT_POST_UNCERTAIN
+            }
+            .as_str()
+            .to_owned(),
+        );
     }
     result
+}
+
+/// The CDN refused an upload request.
+fn cdn_refusal(error: &anyhow::Error) -> bool {
+    wechat_protocol::ServiceRejected::find(error)
+        .is_some_and(|r| matches!(r.service, wechat_protocol::Service::CdnUpload))
 }
 
 impl Core {
@@ -273,7 +351,7 @@ impl Core {
             tokio::spawn(async move {
                 if let Err(error) = core.run_moment_post(&account, &id).await {
                     eprintln!("[wechat-moments] post job stopped: {error:#}");
-                    let _ = core.settle_moment_post(&account, &id, &error).await;
+                    let _ = core.end_moment_post(&account, &id, &error).await;
                 }
             });
         }
@@ -292,13 +370,18 @@ impl Core {
             return Ok((prior, false));
         }
         let own = self.account_state(account)?.own_username.clone();
-        let create_time = wechat_protocol::wire::unix_time()?;
-        let client_id = post_client_id(create_time, &post_content(&request));
+        self.check_moment_sources(account, &request)?;
+        let created_ms = u64::try_from(chrono::Utc::now().timestamp_millis())?;
+        let create_time = u32::try_from(created_ms / 1000)?;
+        let client_id = post_client_id(create_time, &post_content(&request, &[]));
+        let media = u32::try_from(request.content.sources().len())?;
         let plan = PostPlan {
             request,
             own,
             create_time,
+            created_ms,
             client_id: client_id.clone(),
+            uploads: vec![],
         };
         let id = uuid::Uuid::new_v4().to_string();
         let stamp = chrono::Utc::now().to_rfc3339();
@@ -307,7 +390,10 @@ impl Core {
             account_id: account.to_owned(),
             kind: MOMENT_POST_KIND.into(),
             state: MomentPostPhase::Pending.state().name().into(),
-            result: serde_json::to_value(MomentPostResult::default())?,
+            result: serde_json::to_value(MomentPostResult {
+                media,
+                ..Default::default()
+            })?,
             created_at: stamp.clone(),
             updated_at: stamp,
         };
@@ -329,28 +415,44 @@ impl Core {
     /// Run a pending job to its end. A job that already started is left
     /// alone: nothing is sent twice.
     pub(crate) async fn run_moment_post(self: &Arc<Self>, account: &str, id: &str) -> Result<()> {
+        // One post runs at a time per account; the official client keeps at
+        // most one publish task per composer (`SnsPublishTask` is unique by
+        // `ui_type`).
+        let _turn = self.lock_operation(account, "moment_post").await?;
         let (core, owned, job) = (self.clone(), account.to_owned(), id.to_owned());
-        let (record, plan) = work(move || {
+        let plan = work(move || {
             let record = core.store.moment_post(&owned, &job)?;
-            let plan = core.moment_post_plan(&owned, &record)?;
-            Ok((record, plan))
+            if record.phase != MomentPostPhase::Pending {
+                return Ok(None);
+            }
+            core.moment_post_plan(&owned, &record).map(Some)
         })
         .await?;
-        if record.phase != MomentPostPhase::Pending {
+        let Some(mut plan) = plan else {
             return Ok(());
-        }
-        let sent = self.send_moment_post(account, id, plan.request()).await;
-        let (core, owned, job) = (self.clone(), account.to_owned(), id.to_owned());
-        let record = work(move || core.store.moment_post(&owned, &job)).await?;
+        };
+        let prepared = match self.upload_moment_media(account, id, &mut plan).await {
+            Ok(prepared) => prepared,
+            Err(error) => return self.end_moment_post(account, id, &error).await,
+        };
+        let request = plan.request();
+        let sent = self
+            .moment_job_step(
+                account,
+                id,
+                MomentPostPhase::Posting,
+                move |core, account, state| {
+                    core.moments_read(account, state, MomentsRequest::Post(Box::new(request)))
+                        .and_then(MomentsReply::posted)
+                },
+            )
+            .await;
         let object = match sent {
             Ok(object) => object,
-            Err(error) => {
-                let result = ended(&error, record.phase, record.result);
-                let (core, owned, job) = (self.clone(), account.to_owned(), id.to_owned());
-                work(move || core.store.finish_moment_post(&owned, &job, &result)).await?;
-                return Ok(());
-            }
+            Err(error) => return self.end_moment_post(account, id, &error).await,
         };
+        let (core, owned, job) = (self.clone(), account.to_owned(), id.to_owned());
+        let record = work(move || core.store.moment_post(&owned, &job)).await?;
         let mut result = record.result;
         result.phase = MomentPostPhase::Done;
         result.remote_outcome = MomentPostOutcome::Accepted;
@@ -363,7 +465,10 @@ impl Core {
             result.clone(),
         );
         work(move || core.store.finish_moment_post(&owned, &job, &done)).await?;
-        if let Some(error) = self.after_moment_posted(account, &plan, &object).await {
+        if let Some(error) = self
+            .after_moment_posted(account, &plan, &object, prepared)
+            .await
+        {
             result.profile_error = Some(error);
             let (core, owned, job) = (self.clone(), account.to_owned(), id.to_owned());
             work(move || core.store.finish_moment_post(&owned, &job, &result)).await?;
@@ -371,42 +476,37 @@ impl Core {
         Ok(())
     }
 
-    /// End a job that stopped on an unexpected error, from the phase it
-    /// reached.
-    async fn settle_moment_post(
+    /// End a job that stopped with `error`, from whether its last request
+    /// was handed over (the job is still marked in flight). A job that
+    /// already ended is left as it is.
+    async fn end_moment_post(
         self: &Arc<Self>,
         account: &str,
         id: &str,
         error: &anyhow::Error,
     ) -> Result<()> {
-        let message = anyhow::anyhow!("{error:#}");
         let (core, owned, job) = (self.clone(), account.to_owned(), id.to_owned());
-        work(move || {
-            let record = core.store.moment_post(&owned, &job)?;
-            if record.phase.finished() {
-                return Ok(());
-            }
-            let phase = if record.in_flight || record.phase == MomentPostPhase::Posting {
-                MomentPostPhase::Posting
-            } else {
-                MomentPostPhase::Pending
-            };
-            let result = ended(&message, phase, record.result);
-            core.store.finish_moment_post(&owned, &job, &result)?;
-            Ok(())
-        })
-        .await
+        let record = work(move || core.store.moment_post(&owned, &job)).await?;
+        if record.phase.finished() {
+            return Ok(());
+        }
+        let result = ended(error, record.in_flight, record.result);
+        let (core, owned, job) = (self.clone(), account.to_owned(), id.to_owned());
+        work(move || core.store.finish_moment_post(&owned, &job, &result)).await?;
+        Ok(())
     }
 
-    /// Send the post request once, with the account lock released while it
-    /// is out and the job marked in flight, under the account's authorization,
-    /// right before it is handed over.
-    async fn send_moment_post(
+    /// Run one network step of job `id` once: with the account lock and the
+    /// session fenced, the job moves to `phase` with a request in flight,
+    /// under the account's authorization, right before `request` hands it
+    /// over; the lock is released while it is out.
+    async fn moment_job_step<T: Send + 'static>(
         self: &Arc<Self>,
         account: &str,
         id: &str,
-        request: PostRequest,
-    ) -> Result<SnsObject> {
+        phase: MomentPostPhase,
+        request: impl FnOnce(&Core, &str, &mut AccountState) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
         self.session_request(account, "moments", |fence| {
             let (core, account, id) = (self.clone(), account.to_owned(), id.to_owned());
             async move {
@@ -434,23 +534,12 @@ impl Core {
                         owner: &core.ownership_generation,
                     };
                     ensure!(
-                        core.store.begin_moment_post_step(
-                            &account,
-                            &id,
-                            MomentPostPhase::Posting,
-                            &fenced
-                        )?,
+                        core.store
+                            .begin_moment_post_step(&account, &id, phase, &fenced)?,
                         codes::INVALID_MOMENT_POST_TRANSITION
                     );
-                    let reply = permit.transfer(&core, &account, || {
-                        Ok(core
-                            .moments_read(
-                                &account,
-                                &mut state,
-                                MomentsRequest::Post(Box::new(request)),
-                            )
-                            .and_then(MomentsReply::posted))
-                    })?;
+                    let reply = permit
+                        .transfer(&core, &account, || Ok(request(&core, &account, &mut state)))?;
                     if reply.is_ok() {
                         // The reply is known whatever happens to the saved
                         // credentials; a session that changed meanwhile keeps
@@ -463,7 +552,7 @@ impl Core {
                             desired.as_deref(),
                         ) {
                             eprintln!(
-                                "[wechat-moments] credentials after a post not saved: {error:#}"
+                                "[wechat-moments] credentials after a step not saved: {error:#}"
                             );
                         }
                     }
@@ -475,16 +564,21 @@ impl Core {
         .await
     }
 
-    /// The official client's writes after a post is accepted: the feed's
-    /// first page read again, then the `<publish_data>` row. Returns the
-    /// first failure's code; the post stands either way.
+    /// The official client's writes after a post is accepted: the prepared
+    /// media copied into the Moments cache, the feed's first page read again,
+    /// then the `<publish_data>` row. Returns the first failure's code; the
+    /// post stands either way.
     async fn after_moment_posted(
         self: &Arc<Self>,
         account: &str,
         plan: &PostPlan,
         object: &SnsObject,
+        prepared: Vec<PreparedMedia>,
     ) -> Option<String> {
-        let mut failure = None;
+        let mut failure = self
+            .keep_moment_media(account, object, prepared)
+            .await
+            .err();
         // The official client forgets the feed's first-page hash, so the
         // whole first page comes back with the new post.
         self.remember_first_page(account, &MomentTimeline::Feed, String::new());
@@ -638,6 +732,11 @@ impl Core {
     }
 }
 
+#[path = "moments_post_upload.rs"]
+mod upload;
+use upload::PreparedMedia;
+#[path = "moments_post_media.rs"]
+mod media;
 #[cfg(test)]
 #[path = "moments_post_tests.rs"]
 mod tests;

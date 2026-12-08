@@ -1,6 +1,6 @@
 ---
 title: Send messages
-description: Send text, quoted replies, mentions and link cards, accept or send back a transfer, and recall a message you sent.
+description: Send text, quoted replies, mentions and link cards, accept or send back a transfer, recall a message you sent, and post to Moments.
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -267,7 +267,45 @@ The token needs `send` scope. The request returns `202` with an operation to pol
 </TabItem>
 </Tabs>
 
+## Post to Moments
+
+Post text, up to 9 photos (JPEG, PNG or BMP) or one video of more than 1 and at most 30 seconds (MP4, MOV or 3GP) to your Moments, and choose who sees it. Photos are resized and videos re-encoded as the official client does before they're uploaded.
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx moments post --text "Hello" --only-me
+wx moments post --image a.jpg --image b.png --text "Weekend" --visible-to-label 3
+wx moments post --video clip.mp4 --hidden-from WXID --mention FRIEND_WXID
+wx moments delete POST_ID
+```
+
+The command waits up to 60 seconds and prints the job; its `result.momentId` is the new post's ID.
+
+</TabItem>
+<TabItem label="HTTP API">
+
+Upload each photo or the video with `POST /uploads` first, then:
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -H "Idempotency-Key: moment-001" \
+  -d '{"content": {"kind": "images", "text": "Weekend", "sources": ["UPLOAD_ID"]},
+       "visibility": {"kind": "visible_to", "labelIds": [3]}}' \
+  "$WX/accounts/$ACCOUNT/moments"
+curl -X DELETE -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/moments/POST_ID"
+```
+
+The token needs `send` scope. Posting returns `202` with a `moment_post` job to poll with `GET /account-operations/{id}`. Sending the same request with the same key returns the same job.
+
+</TabItem>
+</Tabs>
+
+Visibility is `everyone` (the default), `only_me`, `visible_to` or `hidden_from`, the last two with WeChat IDs and contact label IDs. A post can mention up to 10 people, but not when only you can see it. You can only delete your own posts.
+
 <Aside title="Good to know">
+- **A post is never sent twice.** If its result is lost or an upload's reply never arrives, the job ends as `needs_review`; check your album before posting again. Deleting a post again is harmless.
 - **A lost response doesn't mean a lost send.** Before sending, `wx` saves a receipt with the idempotency key. If the network drops, look the send up with `wx messages sends lookup --idempotency-key KEY` instead of sending again. Over HTTP, use `GET /sends/by-idempotency-key?key=`. See [Sends and recovery](/how-it-works/sends/).
 - **Quoted replies are experimental.** Server acceptance and how the phone shows them haven't been fully verified. Text is limited to 16 KiB, mention names included. Quoting a media message doesn't guarantee it can be downloaded later.
 </Aside>

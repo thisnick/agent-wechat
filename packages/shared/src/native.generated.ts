@@ -3986,7 +3986,23 @@ export type MomentContent = { "Text": {
 /**
  * The post text; not empty.
  */
-text: string, } };
+text: string, } } | { "Images": {
+/**
+ * The post text; may be empty.
+ */
+text?: string,
+/**
+ * IDs of the photos uploaded with `POST /uploads`, in post order.
+ */
+sources: Array<string>, } } | { "Video": {
+/**
+ * The post text; may be empty.
+ */
+text?: string,
+/**
+ * ID of the video uploaded with `POST /uploads`.
+ */
+source: string, } };
 export type MomentVisibility = "Everyone" | "OnlyMe" | { "VisibleTo": {
 /**
  * WeChat IDs.

@@ -304,6 +304,15 @@ pub trait Upstream: Send + Sync {
     ) -> Result<MomentsReply> {
         bail!(unavailable(self.kind()))
     }
+    /// Upload one Moments photo or video to the Moments CDN at `config`,
+    /// sending each request once.
+    fn moments_upload(
+        &self,
+        _config: &wechat_protocol::media::CdnConfig,
+        _upload: &wechat_protocol::moments::SnsUpload,
+    ) -> Result<wechat_protocol::moments::SnsUploaded> {
+        bail!(unavailable(self.kind()))
+    }
     /// Delete up to 10 Favorites items (CGI 403). Sent once; a lost reply is
     /// an unknown outcome.
     fn favorites_delete(

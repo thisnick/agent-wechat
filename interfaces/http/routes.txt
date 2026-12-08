@@ -99,8 +99,12 @@ request MomentMediaQuery | object, rejects unknown fields | Which file of a post
 request MomentMediaQuery.variant | string, nullable, values thumb|full | `thumb` for the thumbnail (a video's cover), `full` for the photo or video (default).
 request MomentPostRequest | object, rejects unknown fields | A post to publish to Moments.
 request MomentPostRequest.content | object, required | What the post holds.
-request MomentPostRequest.content.kind | string, required, values text | text: Text only
-request MomentPostRequest.content.text | string, required | The post text; not empty.
+request MomentPostRequest.content.kind | string, required, values text|images|video | text: Text only; images: One to nine photos (JPEG, PNG or BMP) and optional text; video: One video of more than 1 and at most 30 seconds (MP4, MOV or 3GP) and optional text
+request MomentPostRequest.content.source | string, required, when kind video | ID of the video uploaded with `POST /uploads`.
+request MomentPostRequest.content.sources | array of string, required, when kind images | IDs of the photos uploaded with `POST /uploads`, in post order.
+request MomentPostRequest.content[images].text | string, default , when kind images | The post text; may be empty.
+request MomentPostRequest.content[text].text | string, required, when kind text | The post text; not empty.
+request MomentPostRequest.content[video].text | string, default , when kind video | The post text; may be empty.
 request MomentPostRequest.mentions | array of string, default [] | WeChat IDs of up to 10 people to mention. Not allowed with `only_me`.
 request MomentPostRequest.visibility | object, nullable, default null | Who may see it; everyone when absent, as the official composer starts.
 request MomentPostRequest.visibility.kind | string, required, values everyone|only_me|visible_to|hidden_from | everyone: Everyone who may see this account's Moments; only_me: Only this account; visible_to: Only these people and the contacts with these labels; hidden_from: Everyone but these people and the contacts with these labels

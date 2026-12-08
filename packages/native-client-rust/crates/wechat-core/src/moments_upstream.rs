@@ -3,6 +3,7 @@
 //! upstream sends them through the account's own client, as the other
 //! account requests are sent; a test upstream can answer them itself.
 use anyhow::{bail, Result};
+use wechat_protocol::media::CdnConfig;
 use wechat_protocol::moments::{
     ObjectOp, PostRequest, SnsObject, TimelinePage, TimelineRequest, UserPage, UserPageRequest,
 };
@@ -22,6 +23,8 @@ pub enum MomentsRequest {
     Post(Box<PostRequest>),
     /// A post operation such as deleting this account's own post (CGI 218).
     ObjectOp(u64, ObjectOp),
+    /// The Moments CDN route of `getcdndns` (CGI 379), a read.
+    CdnConfig,
 }
 
 /// The reply to a [`MomentsRequest`], of the same kind.
@@ -37,6 +40,8 @@ pub enum MomentsReply {
     Posted(Box<SnsObject>),
     /// The post operation was accepted.
     ObjectOpDone,
+    /// The Moments CDN route.
+    CdnConfig(Box<CdnConfig>),
 }
 
 const MISMATCHED: &str = "Moments upstream answered a different request";
@@ -54,6 +59,9 @@ impl MomentsRequest {
             Self::ObjectOp(id, op) => {
                 request.moments_object_op(*id, *op).await?;
                 MomentsReply::ObjectOpDone
+            }
+            Self::CdnConfig => {
+                MomentsReply::CdnConfig(Box::new(request.moments_cdn_config().await?))
             }
         })
     }
@@ -87,6 +95,12 @@ impl MomentsReply {
     pub(crate) fn object_op_done(self) -> Result<()> {
         match self {
             Self::ObjectOpDone => Ok(()),
+            _ => bail!(MISMATCHED),
+        }
+    }
+    pub(crate) fn cdn_config(self) -> Result<CdnConfig> {
+        match self {
+            Self::CdnConfig(config) => Ok(*config),
             _ => bail!(MISMATCHED),
         }
     }

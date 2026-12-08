@@ -4775,23 +4775,79 @@
         "type": "object"
       },
       "MomentContent": {
-        "additionalProperties": false,
         "description": "What a post holds. More kinds may be added; a client must accept them in\nreplies it reads back.",
-        "properties": {
-          "kind": {
-            "const": "text",
-            "type": "string"
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "Text only.",
+            "properties": {
+              "kind": {
+                "const": "text",
+                "type": "string"
+              },
+              "text": {
+                "description": "The post text; not empty.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "text"
+            ],
+            "type": "object"
           },
-          "text": {
-            "description": "The post text; not empty.",
-            "type": "string"
+          {
+            "additionalProperties": false,
+            "description": "One to nine photos (JPEG, PNG or BMP) and optional text.",
+            "properties": {
+              "kind": {
+                "const": "images",
+                "type": "string"
+              },
+              "sources": {
+                "description": "IDs of the photos uploaded with `POST /uploads`, in post order.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "text": {
+                "default": "",
+                "description": "The post text; may be empty.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "sources"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "One video of more than 1 and at most 30 seconds (MP4, MOV or 3GP) and\noptional text.",
+            "properties": {
+              "kind": {
+                "const": "video",
+                "type": "string"
+              },
+              "source": {
+                "description": "ID of the video uploaded with `POST /uploads`.",
+                "type": "string"
+              },
+              "text": {
+                "default": "",
+                "description": "The post text; may be empty.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "source"
+            ],
+            "type": "object"
           }
-        },
-        "required": [
-          "kind",
-          "text"
-        ],
-        "type": "object"
+        ]
       },
       "MomentDeletion": {
         "description": "The outcome of deleting this account's own post.",

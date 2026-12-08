@@ -29,13 +29,41 @@ pub enum MomentContent {
         /// The post text; not empty.
         text: String,
     },
+    /// One to nine photos (JPEG, PNG or BMP) and optional text.
+    Images {
+        /// The post text; may be empty.
+        #[ts(optional, as = "Option<String>")]
+        #[serde(default)]
+        text: String,
+        /// IDs of the photos uploaded with `POST /uploads`, in post order.
+        sources: Vec<String>,
+    },
+    /// One video of more than 1 and at most 30 seconds (MP4, MOV or 3GP) and
+    /// optional text.
+    Video {
+        /// The post text; may be empty.
+        #[ts(optional, as = "Option<String>")]
+        #[serde(default)]
+        text: String,
+        /// ID of the video uploaded with `POST /uploads`.
+        source: String,
+    },
 }
 
 impl MomentContent {
     /// The post text.
     pub fn text(&self) -> &str {
         match self {
-            Self::Text { text } => text,
+            Self::Text { text } | Self::Images { text, .. } | Self::Video { text, .. } => text,
+        }
+    }
+
+    /// The uploads holding the post's photos or video, in post order.
+    pub fn sources(&self) -> &[String] {
+        match self {
+            Self::Text { .. } => &[],
+            Self::Images { sources, .. } => sources,
+            Self::Video { source, .. } => std::slice::from_ref(source),
         }
     }
 }

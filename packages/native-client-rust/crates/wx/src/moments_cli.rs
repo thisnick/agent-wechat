@@ -55,9 +55,15 @@ pub enum MomentsCommand {
 /// What to post and who may see it.
 #[derive(clap::Args)]
 pub struct PostArgs {
-    /// The post text.
+    /// The post text; optional with photos or a video.
     #[arg(long, value_name = "TEXT")]
-    text: String,
+    text: Option<String>,
+    /// Post this photo (JPEG, PNG or BMP); repeat for up to 9 photos, in order.
+    #[arg(long, value_name = "FILE")]
+    image: Vec<PathBuf>,
+    /// Post this video (MP4, MOV or 3GP, more than 1 and at most 30 seconds).
+    #[arg(long, value_name = "FILE", conflicts_with = "image")]
+    video: Option<PathBuf>,
     /// Show the post only to you.
     #[arg(long, conflicts_with_all = ["visible_to", "visible_to_label", "hidden_from", "hidden_from_label", "mention"])]
     only_me: bool,
@@ -93,8 +99,24 @@ pub struct PostArgs {
 }
 
 impl PostArgs {
-    /// The request body: content, visibility and mentions.
-    fn body(&self) -> Value {
+    /// The files to upload, in post order.
+    fn files(&self) -> Vec<PathBuf> {
+        self.video
+            .clone()
+            .map_or_else(|| self.image.clone(), |video| vec![video])
+    }
+
+    /// The request body: content (with `sources`, the uploads' IDs or, for
+    /// the receipt, the files' digests), visibility and mentions.
+    fn body(&self, sources: &[String]) -> Value {
+        let text = self.text.clone().unwrap_or_default();
+        let content = if self.video.is_some() {
+            json!({"kind": "video", "text": text, "source": sources.first()})
+        } else if !self.image.is_empty() {
+            json!({"kind": "images", "text": text, "sources": sources})
+        } else {
+            json!({"kind": "text", "text": text})
+        };
         let visibility = if self.only_me {
             json!({"kind": "only_me"})
         } else if !self.visible_to.is_empty() || !self.visible_to_label.is_empty() {
@@ -105,7 +127,7 @@ impl PostArgs {
             json!({"kind": "everyone"})
         };
         json!({
-            "content": {"kind": "text", "text": self.text},
+            "content": content,
             "visibility": visibility,
             "mentions": self.mention,
         })
@@ -199,8 +221,31 @@ async fn post(r: &Remote, settings: &settings::File, args: PostArgs) -> Result<V
     if args.wait > 900 {
         bail!("wait must be at most 900 seconds");
     }
-    let body = args.body();
-    let hash = format!("{:x}", Sha256::digest(serde_json::to_vec(&body)?));
+    let files = args.files();
+    if files.is_empty() && args.text.as_deref().is_none_or(str::is_empty) {
+        bail!("give --text, --image or --video");
+    }
+    if files.len() > 9 {
+        bail!("a post holds at most 9 photos");
+    }
+    let mut contents = Vec::new();
+    for file in &files {
+        let length = std::fs::metadata(file)?.len();
+        if length == 0 || length > MAX_MEDIA_BYTES as u64 {
+            bail!("{} is empty or too large", file.display());
+        }
+        contents.push(std::fs::read(file)?);
+    }
+    // The receipt names the files by digest: a retry uploads nothing again
+    // and sends the same request.
+    let digests: Vec<String> = contents
+        .iter()
+        .map(|bytes| format!("{:x}", Sha256::digest(bytes)))
+        .collect();
+    let hash = format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(&args.body(&digests))?)
+    );
     let key = args
         .idempotency_key
         .clone()
@@ -212,6 +257,32 @@ async fn post(r: &Remote, settings: &settings::File, args: PostArgs) -> Result<V
         r.get(&r.path(&format!("account-operations/{}", encode(id)))?)
             .await?
     } else {
+        let sources = match saved["sourceIds"].as_array() {
+            Some(ids) => ids
+                .iter()
+                .map(|id| id.as_str().map(str::to_owned).context("invalid receipt"))
+                .collect::<Result<Vec<_>>>()?,
+            None => {
+                let mut ids = Vec::new();
+                for (file, bytes) in files.iter().zip(contents) {
+                    let name = file
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .context("invalid file name")?;
+                    let source = r.upload(bytes, name).await?;
+                    ids.push(
+                        source["id"]
+                            .as_str()
+                            .context("upload identity missing")?
+                            .to_owned(),
+                    );
+                }
+                saved["sourceIds"] = json!(ids);
+                client_actions::write_replace(&path, &saved)?;
+                ids
+            }
+        };
+        let body = args.body(&sources);
         saved["state"] = json!("submitting");
         client_actions::write_replace(&path, &saved)?;
         let job = r
@@ -224,7 +295,7 @@ async fn post(r: &Remote, settings: &settings::File, args: PostArgs) -> Result<V
             .await
             .with_context(|| {
                 format!(
-                    "post response unavailable; retry with the same text and --idempotency-key {key} (receipt {})",
+                    "post response unavailable; retry with the same post and --idempotency-key {key} (receipt {})",
                     path.display()
                 )
             })?;
@@ -274,7 +345,7 @@ mod tests {
 
     #[test]
     fn post_flags_build_the_request_body() {
-        let body = post_args(&["--text", "hi", "--only-me"]).body();
+        let body = post_args(&["--text", "hi", "--only-me"]).body(&[]);
         assert_eq!(body["visibility"], json!({"kind": "only_me"}));
         assert_eq!(body["content"], json!({"kind": "text", "text": "hi"}));
         let body = post_args(&[
@@ -287,22 +358,34 @@ mod tests {
             "--mention",
             "wxid_m",
         ])
-        .body();
+        .body(&[]);
         assert_eq!(
             body["visibility"],
             json!({"kind": "visible_to", "users": ["wxid_a"], "labelIds": [3]})
         );
         assert_eq!(body["mentions"], json!(["wxid_m"]));
-        let body = post_args(&["--text", "hi", "--hidden-from-label", "7"]).body();
+        let body = post_args(&["--text", "hi", "--hidden-from-label", "7"]).body(&[]);
         assert_eq!(
             body["visibility"],
             json!({"kind": "hidden_from", "users": [], "labelIds": [7]})
         );
         assert_eq!(
-            post_args(&["--text", "hi"]).body()["visibility"]["kind"],
+            post_args(&["--text", "hi"]).body(&[])["visibility"]["kind"],
             "everyone"
         );
-        // Only me takes no list or mention, and the two lists exclude each other.
+        let photos = post_args(&["--image", "a.jpg", "--image", "b.png"]);
+        assert_eq!(photos.files().len(), 2);
+        assert_eq!(
+            photos.body(&["s1".into(), "s2".into()])["content"],
+            json!({"kind": "images", "text": "", "sources": ["s1", "s2"]})
+        );
+        let video = post_args(&["--video", "clip.mp4", "--text", "clip"]);
+        assert_eq!(
+            video.body(&["s".into()])["content"],
+            json!({"kind": "video", "text": "clip", "source": "s"})
+        );
+        // Only me takes no list or mention, the two lists exclude each other,
+        // and photos exclude a video.
         for argv in [
             vec![
                 "wx",
@@ -324,6 +407,9 @@ mod tests {
                 "a",
                 "--hidden-from",
                 "b",
+            ],
+            vec![
+                "wx", "moments", "post", "--image", "a.jpg", "--video", "b.mp4",
             ],
         ] {
             assert!(Cli::try_parse_from(argv).is_err());

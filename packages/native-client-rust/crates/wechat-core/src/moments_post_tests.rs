@@ -23,14 +23,44 @@ enum Answer {
 struct Server {
     post: Mutex<Answer>,
     delete: Mutex<Answer>,
+    upload: Mutex<Answer>,
     asked: Mutex<Vec<MomentsRequest>>,
+    uploads: Mutex<Vec<wechat_protocol::moments::SnsUpload>>,
+    /// The post as the server stored it, which the feed then returns.
+    posted: Mutex<Option<SnsObject>>,
 }
 
 fn object(id: u64, author: &str, text: &str) -> SnsObject {
+    object_with(id, author, text, &PostContent::Text)
+}
+
+/// A post object as the server returns it, with media IDs above the post's.
+fn object_with(id: u64, author: &str, text: &str, content: &PostContent) -> SnsObject {
+    let (style, kind, media): (u32, u32, Vec<PostMedia>) = match content {
+        PostContent::Photos(photos) => (1, 2, photos.clone()),
+        PostContent::Video(video) => (15, 6, vec![video.clone()]),
+        _ => (2, 0, vec![]),
+    };
+    let media: String = media
+        .iter()
+        .enumerate()
+        .map(|(index, item)| {
+            format!(
+                "<media><id>{}</id><type>{kind}</type><url type=\"1\">{}</url>\
+                 <thumb type=\"1\">{}</thumb><size width=\"{}\" height=\"{}\" totalSize=\"{}\"/></media>",
+                id + 1 + index as u64,
+                item.url,
+                item.thumb_url,
+                item.width,
+                item.height,
+                item.total_size
+            )
+        })
+        .collect();
     let xml = format!(
         "<TimelineObject><id>{id}</id><username>{author}</username><createTime>1790000000</createTime>\
-         <contentDesc>{text}</contentDesc><ContentObject><contentStyle>2</contentStyle>\
-         <mediaList/></ContentObject></TimelineObject>"
+         <contentDesc>{text}</contentDesc><ContentObject><contentStyle>{style}</contentStyle>\
+         <mediaList>{media}</mediaList></ContentObject></TimelineObject>"
     );
     SnsObject {
         id,
@@ -45,6 +75,19 @@ fn refused() -> anyhow::Error {
     wechat_protocol::ServiceRejected::new(wechat_protocol::Service::Moments, 201).into()
 }
 
+fn cdn() -> wechat_protocol::media::CdnConfig {
+    wechat_protocol::media::CdnConfig {
+        version: 1,
+        uin: 7,
+        client_version: 1,
+        client_os_type: "synthetic".into(),
+        auth_key: b"synthetic-auth".to_vec(),
+        server_ips: vec![std::net::Ipv4Addr::new(1, 1, 1, 1)],
+        front_id: 0,
+        location: None,
+    }
+}
+
 impl crate::upstream::Upstream for Server {
     fn kind(&self) -> crate::upstream::UpstreamKind {
         crate::upstream::UpstreamKind::Native
@@ -53,11 +96,11 @@ impl crate::upstream::Upstream for Server {
         self.asked.lock().unwrap().push(request.clone());
         match request {
             MomentsRequest::Post(post) => match *self.post.lock().unwrap() {
-                Answer::Accept => Ok(MomentsReply::Posted(Box::new(object(
-                    NEW_POST,
-                    SELF,
-                    &post.object.text,
-                )))),
+                Answer::Accept => {
+                    let stored = object_with(NEW_POST, SELF, "posted text", &post.object.content);
+                    *self.posted.lock().unwrap() = Some(stored.clone());
+                    Ok(MomentsReply::Posted(Box::new(stored)))
+                }
                 Answer::Refuse => Err(refused()),
                 Answer::Lose => bail!("reply lost"),
             },
@@ -67,25 +110,12 @@ impl crate::upstream::Upstream for Server {
                 Answer::Lose => bail!("reply lost"),
             },
             // The feed's first page holds the new post once it is accepted.
-            MomentsRequest::Timeline(_) => {
-                let posted = self
-                    .asked
-                    .lock()
-                    .unwrap()
-                    .iter()
-                    .any(|r| matches!(r, MomentsRequest::Post(_)))
-                    && *self.post.lock().unwrap() == Answer::Accept;
-                Ok(MomentsReply::Timeline(
-                    wechat_protocol::moments::TimelinePage {
-                        objects: if posted {
-                            vec![object(NEW_POST, SELF, "posted text")]
-                        } else {
-                            vec![]
-                        },
-                        ..Default::default()
-                    },
-                ))
-            }
+            MomentsRequest::Timeline(_) => Ok(MomentsReply::Timeline(
+                wechat_protocol::moments::TimelinePage {
+                    objects: self.posted.lock().unwrap().clone().into_iter().collect(),
+                    ..Default::default()
+                },
+            )),
             MomentsRequest::UserPage(_) => Ok(MomentsReply::UserPage(
                 wechat_protocol::moments::UserPage::default(),
             )),
@@ -94,6 +124,32 @@ impl crate::upstream::Upstream for Server {
                 Err(refused())
             }
             MomentsRequest::ObjectDetail(_) => Ok(MomentsReply::ObjectDetail(None)),
+            MomentsRequest::CdnConfig => Ok(MomentsReply::CdnConfig(Box::new(cdn()))),
+        }
+    }
+    fn moments_upload(
+        &self,
+        _: &wechat_protocol::media::CdnConfig,
+        upload: &wechat_protocol::moments::SnsUpload,
+    ) -> Result<wechat_protocol::moments::SnsUploaded> {
+        let index = {
+            let mut uploads = self.uploads.lock().unwrap();
+            uploads.push(upload.clone());
+            uploads.len()
+        };
+        match *self.upload.lock().unwrap() {
+            Answer::Accept => Ok(wechat_protocol::moments::SnsUploaded {
+                url: format!("http://mmsns.example.qpic.cn/mmsns/item{index}/0"),
+                thumb_url: format!("http://mmsns.example.qpic.cn/mmsns/item{index}/150"),
+                md5: crate::media::hex_string(&wechat_protocol::crypto::md5(&upload.data)),
+                total_size: upload.data.len() as u64,
+            }),
+            Answer::Refuse => Err(wechat_protocol::ServiceRejected::new(
+                wechat_protocol::Service::CdnUpload,
+                -5_103_059,
+            )
+            .into()),
+            Answer::Lose => bail!("upload reply lost"),
         }
     }
 }
@@ -426,4 +482,199 @@ async fn deleting_an_own_post_removes_it_and_others_are_refused() {
         .moment("one", &(BIG + 3).to_string(), false)
         .await
         .is_ok());
+}
+
+fn png(width: u32, height: u32) -> Vec<u8> {
+    let mut out = std::io::Cursor::new(vec![]);
+    image::DynamicImage::new_rgb8(width, height)
+        .write_to(&mut out, image::ImageFormat::Png)
+        .unwrap();
+    out.into_inner()
+}
+
+fn photos(core: &Core, sizes: &[(u32, u32)]) -> MomentPostRequest {
+    let sources = sizes
+        .iter()
+        .enumerate()
+        .map(|(index, (w, h))| {
+            core.upload_source("one", &format!("{index}.png"), "image/png", &png(*w, *h))
+                .unwrap()
+                .id
+        })
+        .collect();
+    MomentPostRequest {
+        content: MomentContent::Images {
+            text: String::new(),
+            sources,
+        },
+        visibility: Some(MomentVisibility::OnlyMe),
+        mentions: vec![],
+    }
+}
+
+fn uploads(server: &Server) -> Vec<wechat_protocol::moments::SnsUpload> {
+    server.uploads.lock().unwrap().clone()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn photos_are_prepared_uploaded_once_each_posted_and_cached() {
+    let server = Arc::new(Server::default());
+    let (_temporary, core) = fixture(server.clone());
+    let request = photos(&core, &[(1600, 1200), (300, 200)]);
+    let job = post(&core, "photos", request).await;
+    assert_eq!(
+        job.result.phase,
+        MomentPostPhase::Done,
+        "{:?}",
+        job.result.code
+    );
+    assert_eq!((job.result.uploaded, job.result.media), (2, 2));
+    let sent = uploads(&server);
+    assert_eq!(sent.len(), 2);
+    assert!(sent
+        .iter()
+        .all(|u| u.kind == wechat_protocol::moments::SnsUploadKind::Photo && u.cover.is_none()));
+    // Scaled to fit 1440×1080 and written as JPEG.
+    assert_eq!((sent[0].width, sent[0].height), (1440, 1080));
+    assert_eq!(&sent[0].data[..2], b"\xff\xd8");
+    assert!(sent[0].file_key.starts_with("publish_") && sent[0].file_key.ends_with("_0"));
+    assert!(sent[1].file_key.ends_with("_1"));
+    // The post names the uploads in order, with the prepared sizes.
+    let request = posts(&server).remove(0);
+    let PostContent::Photos(media) = &request.object.content else {
+        panic!("a photo post expected");
+    };
+    assert_eq!(media[1].url, "http://mmsns.example.qpic.cn/mmsns/item2/0");
+    assert_eq!(media[0].total_size, sent[0].data.len() as u64);
+    assert_eq!((media[1].width, media[1].height), (300, 200));
+    // The uploaded photos are in the Moments cache: read without a download.
+    let cached = core
+        .moment_media("one", &NEW_POST.to_string(), 0, false)
+        .await
+        .unwrap();
+    assert_eq!(cached.bytes, sent[0].data);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_upload_fails_and_a_lost_one_needs_review_without_posting() {
+    let server = Arc::new(Server::default());
+    let (_temporary, core) = fixture(server.clone());
+    *server.upload.lock().unwrap() = Answer::Refuse;
+    let request = photos(&core, &[(64, 64), (64, 64)]);
+    let refused = post(&core, "refused", request).await;
+    assert_eq!(refused.result.phase, MomentPostPhase::Failed);
+    assert_eq!(refused.result.remote_outcome, MomentPostOutcome::Rejected);
+    assert_eq!(
+        refused.result.code.as_deref(),
+        Some("moment_upload_rejected")
+    );
+    assert_eq!(uploads(&server).len(), 1);
+    *server.upload.lock().unwrap() = Answer::Lose;
+    let request = photos(&core, &[(64, 64)]);
+    let lost = post(&core, "lost", request).await;
+    assert_eq!(lost.result.phase, MomentPostPhase::NeedsReview);
+    assert_eq!(lost.result.code.as_deref(), Some("moment_upload_uncertain"));
+    // Nothing was posted, and nothing is uploaded again.
+    core.run_moment_post("one", &lost.operation.id)
+        .await
+        .unwrap();
+    assert_eq!(uploads(&server).len(), 2);
+    assert!(posts(&server).is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unsupported_photos_fail_before_any_upload() {
+    let server = Arc::new(Server::default());
+    let (_temporary, core) = fixture(server.clone());
+    let source = core
+        .upload_source("one", "notes.txt", "text/plain", b"not a photo")
+        .unwrap();
+    let request = MomentPostRequest {
+        content: MomentContent::Images {
+            text: "x".into(),
+            sources: vec![source.id],
+        },
+        visibility: None,
+        mentions: vec![],
+    };
+    let job = post(&core, "bad", request).await;
+    assert_eq!(job.result.phase, MomentPostPhase::Failed);
+    assert_eq!(job.result.remote_outcome, MomentPostOutcome::NotAttempted);
+    assert_eq!(
+        job.result.code.as_deref(),
+        Some("moment_post_media_unsupported")
+    );
+    assert!(uploads(&server).is_empty());
+    // Ten photos are refused at admission.
+    let ten = MomentPostRequest {
+        content: MomentContent::Images {
+            text: String::new(),
+            sources: vec!["s".into(); 10],
+        },
+        visibility: None,
+        mentions: vec![],
+    };
+    let error = core.post_moment("one", "ten", ten).await.err().unwrap();
+    assert!(codes::INVALID_MOMENT_POST.is(&error));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_video_is_transcoded_uploaded_with_its_cover_and_cached() {
+    let server = Arc::new(Server::default());
+    let (_temporary, core) = fixture(server.clone());
+    let dir = wechat_platform::private_tempdir("wechat-moments-post-video-").unwrap();
+    let path = dir.path().join("clip.mp4");
+    assert!(std::process::Command::new("ffmpeg")
+        .args(["-v", "error", "-nostdin", "-f", "lavfi", "-i"])
+        .arg("testsrc=size=640x360:rate=30:duration=2")
+        .args(["-c:v", "libx264", "-pix_fmt", "yuv420p"])
+        .arg(&path)
+        .status()
+        .unwrap()
+        .success());
+    let source = core
+        .upload_source(
+            "one",
+            "clip.mp4",
+            "video/mp4",
+            &std::fs::read(&path).unwrap(),
+        )
+        .unwrap();
+    let request = MomentPostRequest {
+        content: MomentContent::Video {
+            text: "clip".into(),
+            source: source.id,
+        },
+        visibility: Some(MomentVisibility::OnlyMe),
+        mentions: vec![],
+    };
+    let job = post(&core, "video", request).await;
+    assert_eq!(
+        job.result.phase,
+        MomentPostPhase::Done,
+        "{:?}",
+        job.result.code
+    );
+    let sent = uploads(&server);
+    let [upload] = sent.as_slice() else {
+        panic!("one upload expected");
+    };
+    assert_eq!(upload.kind, wechat_protocol::moments::SnsUploadKind::Video);
+    assert_eq!((upload.width, upload.height), (640, 352));
+    assert_eq!(&upload.data[4..8], b"ftyp");
+    let cover = upload.cover.clone().unwrap();
+    let request = posts(&server).remove(0);
+    let PostContent::Video(media) = &request.object.content else {
+        panic!("a video post expected");
+    };
+    assert_eq!(
+        media.md5,
+        crate::media::hex_string(&wechat_protocol::crypto::md5(&upload.data))
+    );
+    assert_eq!(request.object.text, "clip");
+    let id = NEW_POST.to_string();
+    let video = core.moment_media("one", &id, 0, false).await.unwrap();
+    assert_eq!(video.bytes, upload.data);
+    let thumb = core.moment_media("one", &id, 0, true).await.unwrap();
+    assert_eq!(thumb.bytes, cover);
 }
