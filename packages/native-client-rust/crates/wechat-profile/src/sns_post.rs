@@ -125,8 +125,6 @@ pub struct MomentPost {
     pub location: Option<MomentLocation>,
     /// Shared Channels post.
     pub finder_feed: Option<MomentFinderFeed>,
-    /// Rich share card metadata (`musicInfo`, `tingListenItem`, `finderLive`, `weappInfo`, etc.).
-    pub rich_share: Option<super::MomentRichShare>,
     /// Likes, comments and the other stored details.
     pub extra: MomentLocalExtra,
 }
@@ -142,18 +140,31 @@ fn media_url(u: Src<'_, '_>) -> MomentMediaUrl {
     }
 }
 
+/// Read a stored `<SnsDataItem>` (or a bare `<TimelineObject>`) with `read`,
+/// which is given its `<TimelineObject>` and `<LocalExtraInfo>`.
+pub(super) fn read_item<T>(
+    content: &str,
+    read: impl FnOnce(Src<'_, '_>, Src<'_, '_>) -> T,
+) -> crate::Result<T> {
+    if content.len() > super::MAX_MOMENT_CONTENT_BYTES {
+        return Err(crate::ProfileError::ResourceLimit);
+    }
+    // The official writer stores control characters as `&#NN;`, which an
+    // XML 1.0 parser refuses; read them as U+FFFD instead.
+    let (content, _) = super::sns_xml::parseable(content, false);
+    let doc =
+        roxmltree::Document::parse(&content).map_err(|_| crate::ProfileError::InvalidMetadata)?;
+    let (t, l) = super::split_item(&doc)?;
+    Ok(read(t, l))
+}
+
 impl MomentPost {
     /// Read a stored `<SnsDataItem>` (or a bare `<TimelineObject>`).
     pub fn parse(content: &str) -> crate::Result<Self> {
-        if content.len() > super::MAX_MOMENT_CONTENT_BYTES {
-            return Err(crate::ProfileError::ResourceLimit);
-        }
-        // The official writer stores control characters as `&#NN;`, which an
-        // XML 1.0 parser refuses; read them as U+FFFD instead.
-        let (content, _) = super::sns_xml::parseable(content, false);
-        let doc = roxmltree::Document::parse(&content)
-            .map_err(|_| crate::ProfileError::InvalidMetadata)?;
-        let (t, l) = super::split_item(&doc)?;
+        read_item(content, Self::read)
+    }
+
+    fn read(t: Src<'_, '_>, l: Src<'_, '_>) -> Self {
         let c = t.child("ContentObject");
         let media = c
             .child("mediaList")
@@ -190,14 +201,12 @@ impl MomentPost {
         let source_nickname = Some(t.str("sourceNickName"))
             .filter(|v| !v.is_empty())
             .unwrap_or_else(|| t.str("publicPhotoAccountNickName"));
-        let content_type = as_u32(c.either("contentStyle", "type").text());
-        let rich_share = super::post_cards::parse_rich_share(t, c, content_type);
-        Ok(Self {
+        Self {
             id: as_u64(t.str("id")),
             username: t.str("username").to_owned(),
             create_time: as_u32(t.str("createTime")),
             content_desc: t.str("contentDesc").to_owned(),
-            content_type,
+            content_type: as_u32(c.either("contentStyle", "type").text()),
             content_sub_style: as_u32(c.str("contentSubStyle")),
             title: c.str("title").to_owned(),
             description: c.str("description").to_owned(),
@@ -209,8 +218,7 @@ impl MomentPost {
                 nickname: finder.str("nickname").to_owned(),
                 desc: finder.str("desc").to_owned(),
             }),
-            rich_share,
             extra: MomentLocalExtra::parse(l),
-        })
+        }
     }
 }

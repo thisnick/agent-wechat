@@ -1,381 +1,226 @@
-//! Rich card parsing for stored Moments `<TimelineObject>` payloads.
-use super::post::{MOMENT_CONTENT_PHOTOS, MOMENT_CONTENT_TEXT, MOMENT_CONTENT_VIDEO};
-use super::sns_xml::{as_u32, Src};
+//! Share cards of stored Moments posts other than links, articles and
+//! Channels posts, read from the elements the official Linux 4.1.13.26 client
+//! stores for them (see `sns_timeline_xml.rs`).
+//!
+//! The card kind comes from the `ContentObject` type alone, as the official
+//! client classifies posts: the server sends empty sub-objects such as
+//! `<appInfo>` on ordinary posts, and the store writes `<liteApp>` with its
+//! `appId`, `path` and `query` whenever it is present, so an element being
+//! there says nothing about the post. Within a kind, a card is read only when
+//! its identifying field is non-empty.
+//!
+//! Types the official client shows in other ways are not cards here: 3 (link),
+//! 28 and 36 (Channels posts, both read from `<finderFeed>`), and 1, 2 and 15.
+//! Types it does not support (such as 32, 33 and 35) and types not handled
+//! yet have no card.
+//!
+//! Values are returned as stored. Addresses are not checked here; callers
+//! decide which they accept.
+use super::post::read_item;
+use super::sns_xml::Src;
 
-const CONTENT_MUSIC: u32 = 4;
-const CONTENT_VIDEO_LINK: u32 = 5;
-const CONTENT_NOTE: u32 = 26;
-const CONTENT_MINI_PROGRAM: u32 = 30;
-const CONTENT_CHANNELS_ACCOUNT: u32 = 32;
-const CONTENT_CHANNELS_TOPIC: u32 = 33;
-const CONTENT_CHANNELS_LIVE: u32 = 34;
-const CONTENT_CHANNELS_SHOP: u32 = 35;
-const CONTENT_CHANNELS_MEGA_VIDEO: u32 = 36;
-const CONTENT_LITE_APP: u32 = 41;
-const CONTENT_MUSIC_SHARE: u32 = 42;
-const CONTENT_TING_LISTEN: u32 = 47;
-const CONTENT_TING_CATEGORY: u32 = 48;
-
-/// Kind of rich share card carried by a stored Moments post.
+/// What a stored post's card shares.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MomentRichShareKind {
-    /// Song or music-video card (`contentStyle` 4 or 42).
+#[non_exhaustive]
+pub enum MomentCardKind {
+    /// A song (types 4 and 42; `<musicInfo>`, `<musicShareItem>`).
     Music,
-    /// Ting single listen item (`contentStyle` 47).
+    /// A Ting audio item (type 47; `<tingListenItem>`).
     TingListen,
-    /// Ting category / playlist (`contentStyle` 48).
+    /// A Ting category or playlist (type 48; `<tingCategoryItem>`).
     TingCategory,
-    /// Channels live stream or invite (`contentStyle` 34).
+    /// A Channels live stream (type 34; `<finderLiveInvite>`).
     ChannelsLive,
-    /// Channels mega video (`contentStyle` 36).
-    ChannelsMegaVideo,
-    /// Channels topic, shop, or account card (`contentStyle` 32, 33, 35).
-    ChannelsOther,
-    /// Mini Program card (`contentStyle` 30).
+    /// A Mini Program (type 30; `<weappInfo>`).
     MiniProgram,
-    /// LiteApp card (`contentStyle` 41).
+    /// A LiteApp (type 41; `<liteApp>`).
     LiteApp,
-    /// WeChat Note card (`contentStyle` 26).
+    /// A note saved in Favorites (type 26; `<noteinfo>`).
     Note,
-    /// Shared video link (`contentStyle` 5).
-    VideoLink,
 }
 
-/// Structured metadata extracted from rich Moments cards (`<musicInfo>`,
-/// `<musicShareItem>`, `<tingListenItem>`, `<finderLiveInvite>`, `<weappInfo>`, etc.).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct MomentRichShare {
-    /// Rich card kind.
-    pub kind: Option<MomentRichShareKind>,
-    /// Card title.
+/// `ContentObject` types and the card each one carries.
+const CARD_TYPES: &[(u32, MomentCardKind)] = &[
+    (4, MomentCardKind::Music),
+    (26, MomentCardKind::Note),
+    (30, MomentCardKind::MiniProgram),
+    (34, MomentCardKind::ChannelsLive),
+    (41, MomentCardKind::LiteApp),
+    (42, MomentCardKind::Music),
+    (47, MomentCardKind::TingListen),
+    (48, MomentCardKind::TingCategory),
+];
+
+impl MomentCardKind {
+    /// The card a post of this `ContentObject` type carries, or `None` for a
+    /// type with no card read here.
+    pub fn of_content_type(content_type: u32) -> Option<Self> {
+        CARD_TYPES
+            .iter()
+            .find(|(t, _)| *t == content_type)
+            .map(|(_, kind)| *kind)
+    }
+}
+
+/// A stored post's share card. Text fields are as stored, empty when the
+/// post has none.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct MomentCard {
+    /// What is shared.
+    pub kind: MomentCardKind,
+    /// Title: the shared item's title, or a live stream's text.
     pub title: String,
-    /// Source display name, publisher, or app name.
+    /// Second line: a song's singer, or the shared item's description.
+    pub subtitle: String,
+    /// Who it comes from: the posting app's name, a live stream's Channels
+    /// author or a note's author.
     pub source: String,
-    /// Optional subtitle, singer, or path.
-    pub subtitle: Option<String>,
-    /// Optional album name.
-    pub album: Option<String>,
-    /// Optional validated http/https web URL.
-    pub web_url: Option<String>,
-    /// Optional validated http/https audio or stream URL.
-    pub audio_url: Option<String>,
-    /// Optional validated http/https low-bandwidth audio URL.
-    pub low_audio_url: Option<String>,
-    /// Optional validated http/https cover URL.
-    pub cover_url: Option<String>,
-    /// Optional source app ID.
-    pub app_id: Option<String>,
-    /// Optional duration in milliseconds.
-    pub duration_ms: Option<u32>,
-    /// Optional item identifier (song `mid`, Ting `listenId`/`categoryId`, Channels `liveId`/`objectId`).
-    pub item_id: Option<String>,
+    /// A song's album.
+    pub album: String,
+    /// The page address (`<contentUrl>`), for a song, Mini Program or LiteApp.
+    pub url: String,
+    /// A song's audio address.
+    pub audio_url: String,
+    /// A song's low-bandwidth audio address.
+    pub low_audio_url: String,
+    /// A cover image address given by the card itself (never a post media
+    /// address).
+    pub cover_url: String,
+    /// The app: a song's app ID, a Mini Program's user name or a LiteApp's ID.
+    pub app_id: String,
+    /// The item's ID: a Ting item or category ID, or a Channels live ID.
+    pub item_id: String,
 }
 
-struct ShareContext {
-    app_name: Option<String>,
-    app_id: Option<String>,
-    base_web_url: Option<String>,
-    base_cover: Option<String>,
-}
-
-impl ShareContext {
-    fn make(
-        &self,
-        kind: MomentRichShareKind,
-        title: Option<String>,
-        source: Option<String>,
-    ) -> MomentRichShare {
-        MomentRichShare {
-            kind: Some(kind),
-            title: title.unwrap_or_default(),
-            source: source.or_else(|| self.app_name.clone()).unwrap_or_default(),
-            cover_url: self.base_cover.clone(),
-            app_id: self.app_id.clone(),
-            web_url: self.base_web_url.clone(),
-            ..Default::default()
+impl MomentCard {
+    fn new(kind: MomentCardKind) -> Self {
+        Self {
+            kind,
+            title: String::new(),
+            subtitle: String::new(),
+            source: String::new(),
+            album: String::new(),
+            url: String::new(),
+            audio_url: String::new(),
+            low_audio_url: String::new(),
+            cover_url: String::new(),
+            app_id: String::new(),
+            item_id: String::new(),
         }
     }
-}
 
-fn non_empty(value: &str) -> Option<String> {
-    let trimmed = value.trim();
-    (!trimmed.is_empty()).then(|| trimmed.to_owned())
-}
-
-fn web_url(value: &str) -> Option<String> {
-    let trimmed = value.trim();
-    if trimmed.is_empty()
-        || trimmed.len() > 8192
-        || trimmed.chars().any(|c| c.is_control() || c.is_whitespace())
-    {
-        return None;
+    /// Read the card of a stored `<SnsDataItem>` (or a bare
+    /// `<TimelineObject>`): `None` when its type carries no card read here, or
+    /// the card's identifying field is empty.
+    pub fn parse(content: &str) -> crate::Result<Option<Self>> {
+        read_item(content, |t, _| Self::read(t))
     }
-    let rest = trimmed
-        .strip_prefix("https://")
-        .or_else(|| trimmed.strip_prefix("http://"))?;
-    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
-    (!host.is_empty()).then(|| trimmed.to_owned())
-}
 
-fn first_str(nodes: &[Src<'_, '_>], tags: &[&str]) -> Option<String> {
-    for &node in nodes {
-        if !node.present() {
-            continue;
+    fn read(t: Src<'_, '_>) -> Option<Self> {
+        let c = t.child("ContentObject");
+        let content_type = super::sns_xml::as_u32(c.either("contentStyle", "type").text());
+        let kind = MomentCardKind::of_content_type(content_type)?;
+        let mut card = Self::new(kind);
+        let filled = match kind {
+            MomentCardKind::Music => card.music(t, c),
+            MomentCardKind::TingListen => card.ting(c, "tingListenItem", "listenId"),
+            MomentCardKind::TingCategory => card.ting(c, "tingCategoryItem", "categoryId"),
+            MomentCardKind::ChannelsLive => card.live(c.child("finderLiveInvite")),
+            MomentCardKind::MiniProgram => card.app(c, t.child("weappInfo"), "appUserName"),
+            MomentCardKind::LiteApp => card.app(c, t.child("liteApp"), "appId"),
+            MomentCardKind::Note => card.note(c),
+        };
+        if !matches!(
+            kind,
+            MomentCardKind::TingListen | MomentCardKind::TingCategory
+        ) && card.source.is_empty()
+            && t.child("weappInfo").str("appUserName").is_empty()
+        {
+            // The official client names the posting app, except on Ting
+            // cards, or the Mini Program when one is given (by a name it
+            // looks up, which is not stored).
+            card.source = first(&[t.child("appInfo").str("appName")]);
         }
-        for &tag in tags {
-            if let Some(v) = non_empty(node.str(tag)) {
-                return Some(v);
-            }
+        filled.then_some(card)
+    }
+
+    /// The `ContentObject` title, description and address.
+    fn titled(&mut self, c: Src<'_, '_>) {
+        self.title = first(&[c.str("title")]);
+        self.subtitle = first(&[c.str("description")]);
+        self.url = first(&[c.str("contentUrl")]);
+    }
+
+    fn music(&mut self, t: Src<'_, '_>, c: Src<'_, '_>) -> bool {
+        let info = t.child("musicInfo");
+        let share = c.child("musicShareItem");
+        let media = c.child("mediaList").child("media");
+        // The official card's title is the first media item's, then the
+        // post's; it opens `<contentUrl>`.
+        self.title = first(&[media.str("title"), c.str("title"), info.str("title")]);
+        self.subtitle = first(&[info.str("singer"), share.str("mvSingerName")]);
+        self.album = first(&[share.str("mvAlbumName")]);
+        self.url = first(&[c.str("contentUrl"), info.str("webUrl")]);
+        self.audio_url = first(&[info.str("dataUrl")]);
+        self.low_audio_url = first(&[info.str("lowBandUrl")]);
+        self.cover_url = first(&[
+            info.str("nsCoverImgHD"),
+            info.str("nsCoverImg"),
+            share.str("mvCoverUrl"),
+        ]);
+        self.app_id = first(&[
+            info.str("appId"),
+            share.str("appIdForSourceDisplay"),
+            t.child("appInfo").str("id"),
+        ]);
+        !(self.title.is_empty() && self.url.is_empty())
+    }
+
+    fn ting(&mut self, c: Src<'_, '_>, tag: &str, id: &str) -> bool {
+        self.titled(c);
+        // Ting cards open in the Ting player by ID, not at an address.
+        self.url.clear();
+        self.item_id = first(&[c.child(tag).str(id)]);
+        !self.item_id.is_empty()
+    }
+
+    fn live(&mut self, live: Src<'_, '_>) -> bool {
+        self.title = first(&[live.str("desc")]);
+        self.source = first(&[live.str("nickname")]);
+        // `<coverUrl>` and `<media><coverUrl>` hold the same stored value.
+        self.cover_url = first(&[live.str("coverUrl"), live.child("media").str("coverUrl")]);
+        // The official client follows a live stream by its live ID and logs
+        // an empty one as an error.
+        self.item_id = first(&[live.str("finderLiveID")]);
+        !self.item_id.is_empty()
+    }
+
+    fn app(&mut self, c: Src<'_, '_>, app: Src<'_, '_>, id: &str) -> bool {
+        self.titled(c);
+        self.app_id = first(&[app.str(id)]);
+        !self.app_id.is_empty()
+    }
+
+    fn note(&mut self, c: Src<'_, '_>) -> bool {
+        self.titled(c);
+        // A note opens in the Favorites note viewer, not at an address.
+        self.url.clear();
+        // The official card falls back to the description for its title.
+        if self.title.is_empty() {
+            self.title = self.subtitle.clone();
         }
+        self.source = first(&[c.child("noteinfo").str("noteauthor")]);
+        !self.title.is_empty()
     }
-    None
 }
 
-fn first_url(nodes: &[Src<'_, '_>], tags: &[&str]) -> Option<String> {
-    for &node in nodes {
-        if !node.present() {
-            continue;
-        }
-        for &tag in tags {
-            if let Some(u) = web_url(node.str(tag)) {
-                return Some(u);
-            }
-        }
-    }
-    None
-}
-
-fn parse_channels_or_ting(
-    c: Src<'_, '_>,
-    first_media: Src<'_, '_>,
-    content_type: u32,
-    ctx: &ShareContext,
-) -> Option<MomentRichShare> {
-    let live = if c.child("finderLiveInvite").present() {
-        c.child("finderLiveInvite")
-    } else {
-        c.child("finderLive")
-    };
-    if content_type == CONTENT_CHANNELS_LIVE || live.present() {
-        let mut s = ctx.make(
-            MomentRichShareKind::ChannelsLive,
-            first_str(&[live, c], &["desc", "title"]),
-            first_str(&[live], &["nickname"]),
-        );
-        s.cover_url =
-            first_url(&[live, first_media], &["coverUrl", "headUrl", "thumbUrl"]).or(s.cover_url);
-        s.item_id = first_str(&[live], &["liveId", "objectId"]);
-        return Some(s);
-    }
-    let mega = c.child("finderMegaVideo");
-    if content_type == CONTENT_CHANNELS_MEGA_VIDEO || mega.present() {
-        let mut s = ctx.make(
-            MomentRichShareKind::ChannelsMegaVideo,
-            first_str(&[mega, c], &["desc", "title"]),
-            first_str(&[mega], &["nickname"]),
-        );
-        s.cover_url = first_url(
-            &[mega.child("mediaList").child("media"), mega],
-            &["coverUrl", "thumbUrl", "avatar"],
-        )
-        .or(s.cover_url);
-        s.item_id = first_str(&[mega], &["objectId"]);
-        return Some(s);
-    }
-    let ting_listen = c.child("tingListenItem");
-    if content_type == CONTENT_TING_LISTEN || ting_listen.present() {
-        let ting_music = ting_listen.child("music_info");
-        let mut s = ctx.make(
-            MomentRichShareKind::TingListen,
-            first_str(&[c, first_media, ting_music], &["title", "song_name"]),
-            None,
-        );
-        s.subtitle = first_str(&[c, first_media, ting_music], &["description", "singer"]);
-        s.web_url = first_url(&[ting_music], &["music_weburl", "webUrl"]).or(s.web_url);
-        s.audio_url = first_url(
-            &[ting_music, first_media, c],
-            &["music_data_url", "dataUrl", "dataurl"],
-        );
-        s.cover_url = first_url(
-            &[ting_music, c, first_media],
-            &["album_url", "songalbumurl", "coverUrl", "thumbUrl"],
-        )
-        .or(s.cover_url);
-        s.item_id = first_str(&[ting_listen], &["listenId"]);
-        return Some(s);
-    }
-    let ting_cat = c.child("tingCategoryItem");
-    if content_type == CONTENT_TING_CATEGORY || ting_cat.present() {
-        let mut s = ctx.make(
-            MomentRichShareKind::TingCategory,
-            first_str(&[c], &["title"]),
-            None,
-        );
-        s.subtitle = first_str(&[c], &["description"]);
-        s.item_id = first_str(&[ting_cat], &["categoryId"]);
-        return Some(s);
-    }
-    None
-}
-
-fn parse_music(
-    t: Src<'_, '_>,
-    c: Src<'_, '_>,
-    first_media: Src<'_, '_>,
-    content_type: u32,
-    ctx: &ShareContext,
-) -> Option<MomentRichShare> {
-    let music_info = if t.child("musicInfo").present() {
-        t.child("musicInfo")
-    } else if t.child("music_info").present() {
-        t.child("music_info")
-    } else {
-        c.child("music_info")
-    };
-    let music_share = c.child("musicShareItem");
-    if !matches!(content_type, CONTENT_MUSIC | CONTENT_MUSIC_SHARE)
-        && !music_info.present()
-        && !music_share.present()
-    {
-        return None;
-    }
-    let title = first_str(
-        &[music_info, c, first_media],
-        &["title", "song_title", "song_name"],
-    );
-    let singer = first_str(
-        &[music_share, music_info, c, first_media],
-        &["mvSingerName", "singer", "description"],
-    );
-    let mut s = ctx.make(
-        MomentRichShareKind::Music,
-        title,
-        ctx.app_name.clone().or_else(|| singer.clone()),
-    );
-    s.subtitle = singer;
-    s.album = first_str(&[music_share], &["mvAlbumName"]);
-    s.web_url = first_url(&[music_info], &["webUrl", "music_weburl"]).or(s.web_url);
-    s.audio_url = first_url(
-        &[music_info, first_media, c],
-        &[
-            "dataUrl",
-            "dataurl",
-            "music_data_url",
-            "streamdataurl",
-            "url",
-        ],
-    );
-    s.low_audio_url = first_url(
-        &[music_info, c, first_media],
-        &["lowBandUrl", "lowBandDataUrl", "lowdataurl"],
-    );
-    s.cover_url = first_url(
-        &[music_share, music_info, c, first_media],
-        &[
-            "mvCoverUrl",
-            "songalbumurl",
-            "album_url",
-            "singer_pic",
-            "coverUrl",
-            "thumbUrl",
-        ],
-    )
-    .or(s.cover_url);
-    s.app_id = ctx
-        .app_id
-        .clone()
-        .or_else(|| first_str(&[music_share], &["appIdForSourceDisplay"]))
-        .or_else(|| first_str(&[music_info], &["appId", "music_appid"]));
-    s.duration_ms = first_str(&[music_share, music_info], &["musicDuration", "duration"])
-        .map(|v| as_u32(&v))
-        .filter(|v| *v > 0);
-    s.item_id = first_str(&[music_share, music_info], &["mid", "music_getlink_mid"]);
-    Some(s)
-}
-
-/// Extract structured rich-card metadata from a parsed `<TimelineObject>` (`t`)
-/// and its `<ContentObject>` (`c`). Returns `None` for plain text, photo, or video posts.
-pub(crate) fn parse_rich_share(
-    t: Src<'_, '_>,
-    c: Src<'_, '_>,
-    content_type: u32,
-) -> Option<MomentRichShare> {
-    if matches!(
-        content_type,
-        MOMENT_CONTENT_PHOTOS | MOMENT_CONTENT_TEXT | MOMENT_CONTENT_VIDEO
-    ) {
-        return None;
-    }
-    let app_info = t.child("appInfo");
-    let first_media = c.child("mediaList").child("media");
-    let ctx = ShareContext {
-        app_name: first_str(&[app_info], &["appName"])
-            .or_else(|| non_empty(t.str("sourceNickName"))),
-        app_id: first_str(&[app_info], &["id"]),
-        base_web_url: first_url(&[c], &["contentUrl", "url"]),
-        base_cover: first_url(
-            &[first_media, c],
-            &["coverUrl", "thumbUrl", "thumb", "songalbumurl"],
-        ),
-    };
-    if let Some(card) = parse_channels_or_ting(c, first_media, content_type, &ctx) {
-        return Some(card);
-    }
-    if let Some(card) = parse_music(t, c, first_media, content_type, &ctx) {
-        return Some(card);
-    }
-    let weapp = t.child("weappInfo");
-    if content_type == CONTENT_MINI_PROGRAM || weapp.present() {
-        let mut s = ctx.make(
-            MomentRichShareKind::MiniProgram,
-            first_str(&[c], &["title"]),
-            ctx.app_name
-                .clone()
-                .or_else(|| first_str(&[weapp], &["appUserName"])),
-        );
-        s.subtitle = first_str(&[c, weapp], &["description", "pagePath"]);
-        s.app_id = first_str(&[weapp], &["appUserName"]).or(s.app_id);
-        return Some(s);
-    }
-    let lite = t.child("liteApp");
-    if content_type == CONTENT_LITE_APP || lite.present() {
-        let mut s = ctx.make(
-            MomentRichShareKind::LiteApp,
-            first_str(&[c], &["title"]),
-            None,
-        );
-        s.subtitle = first_str(&[c, lite], &["description", "path"]);
-        s.app_id = first_str(&[lite], &["appId", "liteAppId"]).or(s.app_id);
-        return Some(s);
-    }
-    let note = c.child("noteinfo");
-    if content_type == CONTENT_NOTE || note.present() {
-        let mut s = ctx.make(
-            MomentRichShareKind::Note,
-            first_str(&[c], &["title"]),
-            first_str(&[note], &["noteauthor"]),
-        );
-        s.subtitle = first_str(
-            &[c, note.child("datalist").child("dataitem")],
-            &["description", "datadesc"],
-        );
-        return Some(s);
-    }
-    if matches!(
-        content_type,
-        CONTENT_CHANNELS_ACCOUNT | CONTENT_CHANNELS_TOPIC | CONTENT_CHANNELS_SHOP
-    ) {
-        return Some(ctx.make(
-            MomentRichShareKind::ChannelsOther,
-            first_str(&[c], &["title"]),
-            None,
-        ));
-    }
-    (content_type == CONTENT_VIDEO_LINK).then(|| {
-        ctx.make(
-            MomentRichShareKind::VideoLink,
-            first_str(&[c, first_media], &["title"]),
-            None,
-        )
-    })
+/// The first non-blank value, trimmed.
+fn first(values: &[&str]) -> String {
+    values
+        .iter()
+        .map(|v| v.trim())
+        .find(|v| !v.is_empty())
+        .unwrap_or_default()
+        .to_owned()
 }

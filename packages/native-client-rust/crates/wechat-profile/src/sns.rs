@@ -13,6 +13,9 @@
 //!   key, videos as plain MP4 files (see [`moment_media_path`]).
 use crate::{ProfileError, Result};
 
+#[cfg(test)]
+#[path = "sns_post_cards_tests.rs"]
+mod card_tests;
 #[path = "sns_db.rs"]
 mod db;
 #[path = "sns_media.rs"]
