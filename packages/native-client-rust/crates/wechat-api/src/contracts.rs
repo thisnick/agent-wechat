@@ -1005,6 +1005,7 @@ pub fn typescript() -> String {
         NativeRecallRequest::decl(),
         wechat_core::TransferActionOutcome::decl(),
         wechat_core::TransferActionResult::decl(),
+        wechat_core::TransferRefusal::decl(),
         NativeTransferQuery::decl(),
         NativeTransfer::decl(),
         NativeTransferPage::decl(),

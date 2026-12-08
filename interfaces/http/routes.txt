@@ -2110,6 +2110,7 @@ response TransferActionResult | object | The result of accepting or refusing a r
 response TransferActionResult.errorMessage | string, nullable | WeChat's message for a refused action, in the account's language. Omitted when WeChat sent none.
 response TransferActionResult.messageId | string, required | The transfer message the action was for.
 response TransferActionResult.outcome | string, required, values done|refused|settled|unknown | How the action ended.
+response TransferActionResult.refusal | string, nullable, values real_name_required|other | Why WeChat refused, for a `refused` outcome. Omitted otherwise.
 response TransferActionResult.retcode | string, nullable | WeChat's result code for a refused action. Omitted otherwise.
 response TransferActionResult.sent | boolean, required | Whether the accept or refuse request was sent to WeChat.
 response TransferActionResult.serviceCode | integer, nullable, format int32 | WeChat's base result code when it refused the action there, for example a sign-in problem. Omitted otherwise.

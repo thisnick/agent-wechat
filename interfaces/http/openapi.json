@@ -8206,6 +8206,17 @@
             "$ref": "#/components/schemas/TransferActionOutcome",
             "description": "How the action ended."
           },
+          "refusal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TransferRefusal"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why WeChat refused, for a `refused` outcome. Omitted otherwise."
+          },
           "retcode": {
             "description": "WeChat's result code for a refused action. Omitted otherwise.",
             "type": [
@@ -8255,6 +8266,21 @@
           {
             "const": "received",
             "description": "Someone sent it to this account, which can accept or send it back.",
+            "type": "string"
+          }
+        ]
+      },
+      "TransferRefusal": {
+        "description": "Why WeChat refused an accept or refuse.",
+        "oneOf": [
+          {
+            "const": "real_name_required",
+            "description": "The account hasn't completed real-name verification for WeChat Pay, so\nit can't receive money. Complete it in WeChat on the phone (Me → Pay\nand Services → Wallet → ID Info), then try again.",
+            "type": "string"
+          },
+          {
+            "const": "other",
+            "description": "Another reason; `errorMessage` gives WeChat's text.",
             "type": "string"
           }
         ]

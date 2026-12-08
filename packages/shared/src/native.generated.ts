@@ -3288,6 +3288,10 @@ sent: boolean,
  */
 transferStatus?: TransferStatus,
 /**
+ * Why WeChat refused, for a `refused` outcome. Omitted otherwise.
+ */
+refusal?: TransferRefusal,
+/**
  * WeChat's base result code when it refused the action there, for example
  * a sign-in problem. Omitted otherwise.
  */
@@ -3301,6 +3305,7 @@ retcode?: string,
  * Omitted when WeChat sent none.
  */
 errorMessage?: string, };
+export type TransferRefusal = "real_name_required" | "other";
 export type NativeTransferQuery = {
 /**
  * Only transfers this account sent, or only those sent to it.

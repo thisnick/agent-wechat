@@ -145,14 +145,30 @@ fn a_settled_transfer_sends_nothing() {
 fn a_refusal_by_wechat_reports_its_reason_and_checks_nothing_more() {
     let (_dir, _store, core) = fixture();
     let id = transfer(&core, "peer", ME, 501);
-    let answers = vec![pending(), reply("268447844", "请先完成实名认证")];
+    // The retcode and message WeChat sent in the live run to an account
+    // without real-name verification.
+    let answers = vec![
+        pending(),
+        reply(
+            "268475603",
+            "you need to complete your identity information",
+        ),
+    ];
     let (result, calls) = run(&core, &id, TransferAction::Accept, answers);
     let result = result.unwrap();
     assert_eq!(calls, [Call::Query, Call::Act]);
     assert_eq!(result.outcome, TransferActionOutcome::Refused);
-    assert_eq!(result.retcode.as_deref(), Some("268447844"));
-    assert_eq!(result.error_message.as_deref(), Some("请先完成实名认证"));
+    assert_eq!(result.refusal, Some(TransferRefusal::RealNameRequired));
+    assert_eq!(result.retcode.as_deref(), Some("268475603"));
+    assert!(result
+        .error_message
+        .unwrap()
+        .contains("identity information"));
     assert_eq!(result.service_code, None);
+    // Any other refusal keeps WeChat's text and says only that.
+    let answers = vec![pending(), reply("268447844", "请在手机上操作")];
+    let (result, _) = run(&core, &id, TransferAction::Accept, answers);
+    assert_eq!(result.unwrap().refusal, Some(TransferRefusal::Other));
     // A failure in the base response carries its code.
     let mut base = result_failure();
     base.result.service_code = -13;

@@ -20,6 +20,18 @@ pub enum TransferActionOutcome {
     Unknown,
 }
 
+/// Why WeChat refused an accept or refuse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TransferRefusal {
+    /// The account hasn't completed real-name verification for WeChat Pay, so
+    /// it can't receive money. Complete it in WeChat on the phone (Me → Pay
+    /// and Services → Wallet → ID Info), then try again.
+    RealNameRequired,
+    /// Another reason; `errorMessage` gives WeChat's text.
+    Other,
+}
+
 /// The result of accepting or refusing a received transfer.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -35,6 +47,10 @@ pub struct TransferActionResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub transfer_status: Option<TransferStatus>,
+    /// Why WeChat refused, for a `refused` outcome. Omitted otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub refusal: Option<TransferRefusal>,
     /// WeChat's base result code when it refused the action there, for example
     /// a sign-in problem. Omitted otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
