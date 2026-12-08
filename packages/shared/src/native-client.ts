@@ -540,9 +540,10 @@ export class NativeWeChatClient {
     target: string | null,
     signal?: AbortSignal,
   ): Promise<NativeOperation> {
-    // Settings changes (own display name, mute, pin) set a value, so the
-    // daemon needs no key for them; every other group change does.
-    const repeatable = ["my_name", "mute", "pin"].includes(action);
+    // Settings changes (own display name, mute, pin, clearing the
+    // announcement) set a value, so the daemon needs no key for them; every
+    // other group change does.
+    const repeatable = ["my_name", "mute", "pin", "clear_announcement"].includes(action);
     if (key === undefined ? !repeatable : typeof key !== "string" || !key || key.length > 200 || /[\u0000-\u001f\u007f]/.test(key))
       throw new Error("A stable group idempotency key is required");
     const operation = await this.request<NativeOperation>(`v1/accounts/${id(accountId)}/${path}`, {
@@ -584,7 +585,7 @@ export class NativeWeChatClient {
   setMyGroupName(accountId: string, groupId: string, displayName: string, key?: string, signal?: AbortSignal): Promise<NativeOperation> {
     return this.groupMutation(accountId, `groups/${id(groupId)}/my-name`, "PUT", { displayName }, key, "my_name", groupId, signal);
   }
-  clearGroupAnnouncement(accountId: string, groupId: string, key: string, signal?: AbortSignal): Promise<NativeOperation> {
+  clearGroupAnnouncement(accountId: string, groupId: string, key?: string, signal?: AbortSignal): Promise<NativeOperation> {
     return this.groupMutation(accountId, `groups/${id(groupId)}/announcement`, "DELETE", {}, key, "clear_announcement", groupId, signal);
   }
   setThreadMuted(accountId: string, threadId: string, muted: boolean, key?: string, signal?: AbortSignal): Promise<NativeOperation> {

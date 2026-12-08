@@ -508,7 +508,6 @@ wx groups avatar --wait | takes <WAIT>, default 30 | Seconds to wait for complet
 wx groups avatar <ID> | position 1, required | ID of the contact whose avatar to retrieve
 wx groups clear-announcement | - | Clear a group's announcement when permitted
 wx groups clear-announcement --detach | switch | Return as soon as the work is queued instead of waiting for it
-wx groups clear-announcement --idempotency-key | takes <IDEMPOTENCY_KEY> | Reuse this key when retrying so the daemon applies the request only once
 wx groups clear-announcement --wait | takes <WAIT>, default 30 | Seconds to wait for completion; the work keeps running after the wait ends
 wx groups clear-announcement <ID> | position 1, required | Group ID from wx groups list
 wx groups create | - | Create a group with two to forty initial members

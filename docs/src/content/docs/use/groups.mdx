@@ -46,7 +46,7 @@ Refresh returns `202` with an operation. Poll `GET /accounts/$ACCOUNT/account-op
 
 ## Edit a group
 
-Each change returns an operation. Changes others can see (creating a group, renaming it, adding or removing members, leaving, clearing the announcement) need an `Idempotency-Key`: after a lost response, send the same request with the same key and you get the original operation back instead of a second change. Settings changes (a remark, saving to Contacts, your display name, mute and pin) leave the same result when repeated, so they need no key and any key you send is ignored.
+Each change returns an operation. Changes others can see and that can't be taken back (creating a group, renaming it, adding or removing members, leaving, publishing an announcement) need an `Idempotency-Key`: after a lost response, send the same request with the same key and you get the original operation back instead of a second change. Settings changes (a remark, saving to Contacts, your display name, mute, pin and clearing the announcement) leave the same result when repeated, so they need no key and any key you send is ignored.
 
 <Tabs syncKey="client">
 <TabItem label="App">
@@ -62,7 +62,7 @@ wx groups rename '123456@chatroom' 'Book club' --idempotency-key group-name-001
 wx groups members add '123456@chatroom' wxid_alice --idempotency-key group-add-001
 wx groups members remove '123456@chatroom' wxid_alice --idempotency-key group-remove-001
 wx groups my-name '123456@chatroom' 'Sam'
-wx groups clear-announcement '123456@chatroom' --idempotency-key group-clear-001
+wx groups clear-announcement '123456@chatroom'
 wx groups leave '123456@chatroom' --idempotency-key group-leave-001
 ```
 

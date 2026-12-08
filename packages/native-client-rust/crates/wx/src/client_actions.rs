@@ -240,15 +240,8 @@ pub async fn group(r: &Remote, config: &settings::File, command: GroupCommand) -
             .await
         }
         GroupCommand::ClearAnnouncement { id, options } => {
-            mutation(
-                r,
-                config,
-                reqwest::Method::DELETE,
-                &format!("groups/{}/announcement", encode(&id)),
-                json!({}),
-                options,
-            )
-            .await
+            let path = format!("groups/{}/announcement", encode(&id));
+            setting(r, reqwest::Method::DELETE, &path, json!({}), options).await
         }
     }
 }

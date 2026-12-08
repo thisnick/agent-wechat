@@ -7,10 +7,10 @@ use serde_json::Value;
 use std::sync::Arc;
 use wechat_store::Operation;
 
-/// Whether repeating this group change leaves the same result and shows
-/// nothing to anyone: a remark, save to Contacts, own display name, mute or
-/// pin sets a value. Such a change needs no idempotency key, and a lost reply
-/// can simply be retried.
+/// Whether repeating this group change leaves the same result: a remark, save
+/// to Contacts, own display name, mute, pin or clearing the announcement sets a
+/// value, and a repeat posts nothing new. Such a change needs no idempotency
+/// key, and a lost reply can simply be retried.
 pub fn group_change_is_repeatable(action: &GroupMutation) -> bool {
     matches!(
         action,
@@ -19,6 +19,7 @@ pub fn group_change_is_repeatable(action: &GroupMutation) -> bool {
             | GroupMutation::MyName { .. }
             | GroupMutation::Mute { .. }
             | GroupMutation::Pin { .. }
+            | GroupMutation::ClearAnnouncement { .. }
     )
 }
 

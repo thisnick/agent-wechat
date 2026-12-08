@@ -766,7 +766,7 @@ enum GroupCommand {
         /// Group ID from wx groups list.
         id: String,
         #[command(flatten)]
-        options: MutationOptions,
+        options: SettingOptions,
     },
 }
 #[derive(Subcommand)]

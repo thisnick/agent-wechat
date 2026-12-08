@@ -12380,17 +12380,6 @@
             "schema": {
               "type": "string"
             }
-          },
-          {
-            "description": "Repeating a request with the same key returns the original result instead of repeating the work.",
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 200,
-              "minLength": 1,
-              "type": "string"
-            }
           }
         ],
         "responses": {
@@ -12418,7 +12407,7 @@
             ]
           }
         ],
-        "summary": "Clear the announcement of a group.",
+        "summary": "Clear the announcement of a group. Clearing twice leaves it cleared, so no Idempotency-Key is needed.",
         "tags": [
           "groups"
         ],

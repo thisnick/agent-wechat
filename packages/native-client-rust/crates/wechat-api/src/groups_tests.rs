@@ -335,7 +335,8 @@ async fn group_routes_keep_their_allowed_methods() {
 }
 
 /// Every group change needs the admin scope. Changes others can see also need
-/// an Idempotency-Key; settings changes (own display name, mute, pin) don't.
+/// an Idempotency-Key; settings changes (own display name, mute, pin, clearing
+/// the announcement) don't.
 #[tokio::test]
 async fn every_group_change_requires_admin_and_visible_ones_a_key() {
     let temp = tempfile::tempdir().unwrap();
@@ -393,7 +394,7 @@ async fn every_group_change_requires_admin_and_visible_ones_a_key() {
             "DELETE",
             "groups/room%40chatroom/announcement",
             json!({}),
-            visible,
+            setting,
         ),
         (
             "PUT",
