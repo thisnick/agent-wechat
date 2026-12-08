@@ -11,6 +11,9 @@
 //!   break flag: 1 when older posts below that row have not been read.
 //! - Photos are cached as V2 `.dat` files encrypted with the account's image
 //!   key, videos as plain MP4 files (see [`moment_media_path`]).
+//! - A post this account published keeps its `<publish_data>` in
+//!   `SnsPendingDraftDeletionTable` (see [`apply_moment_published`]), and
+//!   deleting it removes its feed row (see [`apply_moment_deleted`]).
 use crate::{ProfileError, Result};
 
 #[path = "sns_db.rs"]
@@ -21,6 +24,11 @@ mod media;
 mod model;
 #[path = "sns_post.rs"]
 mod post;
+#[path = "sns_publish.rs"]
+mod publish;
+#[cfg(test)]
+#[path = "sns_publish_tests.rs"]
+mod publish_tests;
 #[path = "sns_reader.rs"]
 mod reader;
 #[path = "sns_xml.rs"]
@@ -35,6 +43,7 @@ pub use db::*;
 pub use media::*;
 pub use model::*;
 pub use post::*;
+pub use publish::*;
 pub use reader::*;
 
 use sns_xml::{Src, Xml};
