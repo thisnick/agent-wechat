@@ -105,7 +105,8 @@ pub struct StagedMomentNotice {
     pub ref_buf: Vec<u8>,
     /// `comment_id`.
     pub comment_id: i32,
-    /// `client_id`: duplicates of a stored client ID are not added.
+    /// `client_id`: duplicates of a stored client ID are not added; notices
+    /// with an empty one all are.
     pub client_id: String,
     /// `comment64_id`.
     pub comment64_id: u64,
@@ -544,11 +545,15 @@ fn put_notice(tx: &Transaction<'_>, n: &StagedMomentNotice) -> Result<()> {
     {
         return Err(ProfileError::ResourceLimit);
     }
-    let stored: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM SnsMessage_tmp3 WHERE client_id=?1)",
-        [&n.client_id],
-        |r| r.get(0),
-    )?;
+    // The official client skips a notice whose client ID is already stored.
+    // An empty client ID names no notice, so such notices are all added here
+    // rather than collapsed into the first one.
+    let stored: bool = !n.client_id.is_empty()
+        && tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM SnsMessage_tmp3 WHERE client_id=?1)",
+            [&n.client_id],
+            |r| r.get(0),
+        )?;
     if stored {
         return Ok(());
     }

@@ -140,11 +140,16 @@ fn notices_follow_the_official_column_mapping_and_are_added_once() {
             Some("wxid_other"),
         )),
         MomentSyncWrite::Notice(notice(MOMENT_ACTION_COMMENT, "c1", 0, None)),
+        // Two notices without a client ID are both kept.
+        MomentSyncWrite::Notice(notice(MOMENT_ACTION_LIKE, "", 0, None)),
+        MomentSyncWrite::Notice(notice(MOMENT_ACTION_LIKE, "", 0, None)),
     ];
     apply_moments_sync(&location, &keys, &writes, &options).unwrap();
-    // A replay adds nothing.
-    apply_moments_sync(&location, &keys, &writes, &options).unwrap();
+    // A replay of the notices with client IDs adds nothing.
+    apply_moments_sync(&location, &keys, &writes[..5], &options).unwrap();
     let rows = notice_rows(&location, &keys);
+    assert_eq!(rows.len(), 6);
+    let rows: Vec<_> = rows.into_iter().filter(|r| !r.9.is_empty()).collect();
     assert_eq!(rows.len(), 4);
     let first = &rows[0];
     assert_eq!(
@@ -366,11 +371,13 @@ fn an_unlike_and_a_comment_deletion_rewrite_the_row_as_the_official_client() {
         fixtures::TEXT_POST_WITH_LIKE,
         &MomentEdit::RemoveLike(OWN.into()),
     )
+    .unwrap()
     .unwrap();
     let edited = stage_moment_edit(
         unliked.content.as_deref().unwrap(),
         &MomentEdit::RemoveComment(41),
     )
+    .unwrap()
     .unwrap();
     assert_eq!(edited.content.as_deref(), Some(fixtures::TEXT_POST));
     assert_eq!(
@@ -382,9 +389,17 @@ fn an_unlike_and_a_comment_deletion_rewrite_the_row_as_the_official_client() {
     apply_moment(&location, &keys, &edited, &options).unwrap();
     let stored = reader(&location, &keys).moment_content(edited.tid).unwrap();
     assert_eq!(stored.as_deref(), Some(fixtures::TEXT_POST));
-    // Nothing to remove leaves the row as it was.
-    let same = stage_moment_edit(fixtures::TEXT_POST, &MomentEdit::RemoveComment(77)).unwrap();
-    assert_eq!(same.content.as_deref(), Some(fixtures::TEXT_POST));
+    // Nothing to remove leaves the row alone, and so does a bare
+    // `<TimelineObject>` row, which holds no likes or comments.
+    assert!(
+        stage_moment_edit(fixtures::TEXT_POST, &MomentEdit::RemoveComment(77))
+            .unwrap()
+            .is_none()
+    );
+    let bare = "<TimelineObject><id>14200000000000000101</id><username>wxid_sample_self</username></TimelineObject>";
+    assert!(stage_moment_edit(bare, &MomentEdit::RemoveLike(OWN.into()))
+        .unwrap()
+        .is_none());
     assert!(stage_moment_edit("<other/>", &MomentEdit::RemoveComment(9)).is_err());
 }
 

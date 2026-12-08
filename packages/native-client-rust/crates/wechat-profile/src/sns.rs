@@ -181,16 +181,26 @@ pub enum MomentEdit {
 /// Prepare a stored row again with `edit` applied, as the official client
 /// writes a row it already holds: the stored `<TimelineObject>` and
 /// `<LocalExtraInfo>` are read and written again with the official rules.
-/// Content that is not an `<SnsDataItem>` (or a bare `<TimelineObject>`) is
-/// refused.
-pub fn stage_moment_edit(content: &str, edit: &MomentEdit) -> Result<StagedMoment> {
-    restage(content, |extra| match edit {
-        MomentEdit::RemoveLike(username) => extra.likes.retain(|l| &l.username != username),
-        MomentEdit::RemoveComment(id) => extra.comments.retain(|c| c.comment_id != *id),
+/// `None` when the edit removes nothing, so the row is left as it is; a bare
+/// `<TimelineObject>` row, which the reader reads without likes or comments,
+/// is always left as it is. Content that is neither is refused.
+pub fn stage_moment_edit(content: &str, edit: &MomentEdit) -> Result<Option<StagedMoment>> {
+    restage(content, |extra| {
+        let before = (extra.likes.len(), extra.comments.len());
+        match edit {
+            MomentEdit::RemoveLike(username) => extra.likes.retain(|l| &l.username != username),
+            MomentEdit::RemoveComment(id) => extra.comments.retain(|c| c.comment_id != *id),
+        }
+        before != (extra.likes.len(), extra.comments.len())
     })
 }
 
-fn restage(content: &str, edit: impl FnOnce(&mut MomentLocalExtra)) -> Result<StagedMoment> {
+/// Write a stored row again with `edit` applied to its `<LocalExtraInfo>`;
+/// `None` when `edit` reports no change.
+fn restage(
+    content: &str,
+    edit: impl FnOnce(&mut MomentLocalExtra) -> bool,
+) -> Result<Option<StagedMoment>> {
     if content.len() > MAX_MOMENT_CONTENT_BYTES {
         return Err(ProfileError::ResourceLimit);
     }
@@ -202,13 +212,15 @@ fn restage(content: &str, edit: impl FnOnce(&mut MomentLocalExtra)) -> Result<St
         return Err(ProfileError::InvalidMetadata);
     }
     let mut extra = MomentLocalExtra::parse(local);
-    edit(&mut extra);
+    if !edit(&mut extra) {
+        return Ok(None);
+    }
     let written = write_item(timeline, &overlay, &extra, controls, controls);
     if written.len() > MAX_MOMENT_CONTENT_BYTES {
         return Err(ProfileError::ResourceLimit);
     }
     let user_name = timeline.str("username");
-    Ok(StagedMoment {
+    Ok(Some(StagedMoment {
         tid: overlay.id,
         user_name: if controls {
             sns_xml::with_controls(user_name)
@@ -216,12 +228,14 @@ fn restage(content: &str, edit: impl FnOnce(&mut MomentLocalExtra)) -> Result<St
             user_name.to_owned()
         },
         content: Some(written),
-    })
+    }))
 }
 
 /// Write a stored row again from its own values, as the official client does
 /// when it rewrites a row it already holds.
 #[cfg(test)]
 fn restage_stored(content: &str) -> Result<String> {
-    Ok(restage(content, |_| {})?.content.unwrap_or_default())
+    Ok(restage(content, |_| true)?
+        .and_then(|row| row.content)
+        .unwrap_or_default())
 }
