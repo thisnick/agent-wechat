@@ -1,0 +1,281 @@
+//! Likes, unlikes, comment deletions and comment jobs.
+use super::*;
+use crate::moments_comments::MomentCommentInput;
+use crate::moments_sync::tests::{fixture, post, MomentsLab, OWN};
+use crate::moments_types::MomentCommentResult;
+use wechat_protocol::moments::SnsCommentInfo;
+use wechat_store::MomentCommentPhase;
+
+const BIG: u64 = 1 << 63;
+
+fn own_comment(id: i32, text: &str) -> SnsCommentInfo {
+    SnsCommentInfo {
+        username: OWN.into(),
+        nickname: "Self".into(),
+        kind: 2,
+        content: text.into(),
+        create_time: 1_790_000_200,
+        comment_id: id,
+        ..Default::default()
+    }
+}
+
+fn like(username: &str) -> SnsCommentInfo {
+    SnsCommentInfo {
+        username: username.into(),
+        kind: 1,
+        create_time: 1_790_000_100,
+        ..Default::default()
+    }
+}
+
+/// Store `object` as the profile's copy of the post.
+async fn store(core: &Arc<Core>, object: SnsObject) {
+    let id = object.id;
+    core.store_reaction_post("one", id, Some(object))
+        .await
+        .unwrap();
+}
+
+fn sent(lab: &MomentsLab) -> Vec<MomentsRequest> {
+    lab.asked()
+        .into_iter()
+        .filter(|r| matches!(r, MomentsRequest::Comment(_) | MomentsRequest::ObjectOp(..)))
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_like_sends_the_author_and_stores_the_reply_post() {
+    let lab = Arc::new(MomentsLab::default());
+    let (_temporary, core) = fixture(lab.clone());
+    store(&core, post(BIG + 1, "wxid_author")).await;
+    let mut liked = post(BIG + 1, "wxid_author");
+    liked.like_flag = 1;
+    liked.likes = vec![like(OWN)];
+    *lab.comment.lock().unwrap() = Some(Ok(Some(liked)));
+    let moment = core
+        .like_moment("one", &(BIG + 1).to_string())
+        .await
+        .unwrap();
+    assert!(moment.liked_by_me);
+    let requests = sent(&lab);
+    let [MomentsRequest::Comment(request)] = requests.as_slice() else {
+        panic!("one like expected");
+    };
+    assert_eq!(request.kind, CommentKind::Like);
+    assert_eq!(request.author, "wxid_author");
+    assert!(request.content.is_empty() && request.reply.is_none());
+    assert!(request.client_id.starts_with(&format!(
+        "sns_comment:{}_{}_",
+        BIG + 1,
+        request.create_time
+    )));
+    // Liking again sends nothing.
+    core.like_moment("one", &(BIG + 1).to_string())
+        .await
+        .unwrap();
+    assert_eq!(sent(&lab).len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unlike_and_a_deletion_remove_the_entry_only_after_wechat_accepts() {
+    let lab = Arc::new(MomentsLab::default());
+    let (_temporary, core) = fixture(lab.clone());
+    let mut object = post(BIG + 1, OWN);
+    object.like_flag = 1;
+    object.likes = vec![like(OWN), like("wxid_friend")];
+    let mut friend = own_comment(8, "theirs");
+    friend.username = "wxid_friend".into();
+    object.comments = vec![own_comment(9, "first"), own_comment(41, "second"), friend];
+    store(&core, object).await;
+    let id = (BIG + 1).to_string();
+    // A refused unlike changes nothing.
+    *lab.object_op.lock().unwrap() = Some(-1);
+    let error = core.unlike_moment("one", &id).await.unwrap_err();
+    assert!(codes::MOMENTS_REJECTED.is_in(&error));
+    assert!(core.moment("one", &id, false).await.unwrap().liked_by_me);
+    *lab.object_op.lock().unwrap() = None;
+    let moment = core.unlike_moment("one", &id).await.unwrap();
+    assert!(!moment.liked_by_me);
+    assert_eq!(moment.likes.len(), 1);
+    // Unliking again sends nothing.
+    core.unlike_moment("one", &id).await.unwrap();
+    assert_eq!(sent(&lab).len(), 2);
+    let moment = core.delete_moment_comment("one", &id, "41").await.unwrap();
+    let left: Vec<_> = moment.comments.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(left, ["9", "8"]);
+    let requests = sent(&lab);
+    assert!(matches!(
+        requests.last(),
+        Some(MomentsRequest::ObjectOp(
+            _,
+            ObjectOp::DeleteComment { comment_id: 41 }
+        ))
+    ));
+    // Another account's comment, or one that is not there, is refused first.
+    let error = core
+        .delete_moment_comment("one", &id, "8")
+        .await
+        .unwrap_err();
+    assert!(codes::MOMENT_COMMENT_NOT_OWN.is(&error));
+    let error = core
+        .delete_moment_comment("one", &id, "41")
+        .await
+        .unwrap_err();
+    assert!(codes::MOMENT_COMMENT_NOT_FOUND.is(&error));
+    assert_eq!(sent(&lab).len(), 3);
+}
+
+fn input(text: &str, reply_to: Option<&str>) -> MomentCommentInput {
+    MomentCommentInput {
+        text: text.into(),
+        reply_to: reply_to.map(str::to_owned),
+    }
+}
+
+/// Wait for a comment job to leave queued and running.
+async fn settled(core: &Arc<Core>, id: &str) -> wechat_store::StoredMomentComment {
+    for _ in 0..400 {
+        let record = core.store.moment_comment("one", id).unwrap();
+        if !matches!(
+            record.phase,
+            MomentCommentPhase::Queued | MomentCommentPhase::Submitting
+        ) {
+            return record;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    panic!("the comment job did not settle");
+}
+
+fn result(op: &wechat_store::Operation) -> MomentCommentResult {
+    serde_json::from_value(op.result.clone()).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_comment_job_keeps_its_key_client_id_and_new_comment() {
+    let lab = Arc::new(MomentsLab::default());
+    let (_temporary, core) = fixture(lab.clone());
+    store(&core, post(BIG + 1, "wxid_author")).await;
+    let mut commented = post(BIG + 1, "wxid_author");
+    commented.comments = vec![own_comment(42, "hello")];
+    *lab.comment.lock().unwrap() = Some(Ok(Some(commented)));
+    let id = (BIG + 1).to_string();
+    let op = core
+        .comment_moment("one", &id, input("hello", None), "key-1")
+        .await
+        .unwrap();
+    assert_eq!(op.kind, "moment_comment");
+    let record = settled(&core, &op.id).await;
+    assert_eq!(record.phase, MomentCommentPhase::Succeeded);
+    assert!(record
+        .client_id
+        .starts_with(&format!("sns_comment:{}_", BIG + 1)));
+    // The same key returns the same job, now with the new comment.
+    let again = core
+        .comment_moment("one", &id, input("hello", None), "key-1")
+        .await
+        .unwrap();
+    assert_eq!(again.id, op.id);
+    let done = result(&again);
+    assert_eq!(done.remote_outcome, crate::MomentCommentOutcome::Accepted);
+    assert_eq!(done.comment_id.as_deref(), Some("42"));
+    assert_eq!(done.comment.unwrap().text, "hello");
+    // The comment was sent once, with the job's client ID.
+    let requests = sent(&lab);
+    let [MomentsRequest::Comment(request)] = requests.as_slice() else {
+        panic!("one comment expected");
+    };
+    assert_eq!(request.client_id, record.client_id);
+    assert_eq!(
+        (request.kind, request.content.as_str()),
+        (CommentKind::Comment, "hello")
+    );
+    // Another body under the same key conflicts.
+    let error = core
+        .comment_moment("one", &id, input("other", None), "key-1")
+        .await
+        .unwrap_err();
+    assert!(codes::IDEMPOTENCY_CONFLICT.is(&error));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_uncertain_comment_needs_review_and_is_never_resent() {
+    let lab = Arc::new(MomentsLab::default());
+    let (_temporary, core) = fixture(lab.clone());
+    store(&core, post(BIG + 1, "wxid_author")).await;
+    // The lab drops the connection after the comment was sent.
+    let id = (BIG + 1).to_string();
+    let op = core
+        .comment_moment("one", &id, input("hello", None), "key-2")
+        .await
+        .unwrap();
+    let record = settled(&core, &op.id).await;
+    assert_eq!(record.phase, MomentCommentPhase::NeedsReview);
+    assert_eq!(
+        result(&record.operation).remote_outcome,
+        crate::MomentCommentOutcome::Unknown
+    );
+    // Repeating the key returns the job and sends nothing.
+    core.comment_moment("one", &id, input("hello", None), "key-2")
+        .await
+        .unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert_eq!(sent(&lab).len(), 1);
+    // A refused comment fails.
+    *lab.comment.lock().unwrap() = Some(Err(-1));
+    let op = core
+        .comment_moment("one", &id, input("again", None), "key-3")
+        .await
+        .unwrap();
+    let record = settled(&core, &op.id).await;
+    assert_eq!(record.phase, MomentCommentPhase::Failed);
+    assert_eq!(
+        result(&record.operation).remote_outcome,
+        crate::MomentCommentOutcome::Rejected
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reply_to_a_stranger_is_refused_before_any_request() {
+    let lab = Arc::new(MomentsLab::default());
+    let (_temporary, core) = fixture(lab.clone());
+    let mut object = post(BIG + 1, "wxid_author");
+    let mut stranger = own_comment(7, "hi");
+    stranger.username = "wxid_stranger".into();
+    object.comments = vec![stranger, own_comment(9, "mine")];
+    store(&core, object).await;
+    let id = (BIG + 1).to_string();
+    let error = core
+        .comment_moment("one", &id, input("hello", Some("7")), "key-4")
+        .await
+        .unwrap_err();
+    assert!(codes::MOMENT_REPLY_NOT_ALLOWED.is(&error));
+    let error = core
+        .comment_moment("one", &id, input("hello", Some("99")), "key-5")
+        .await
+        .unwrap_err();
+    assert!(codes::MOMENT_COMMENT_NOT_FOUND.is(&error));
+    assert!(sent(&lab).is_empty());
+    // Replying to one's own comment is sent with the target's details.
+    *lab.comment.lock().unwrap() = Some(Ok(None));
+    let op = core
+        .comment_moment("one", &id, input("reply", Some("9")), "key-6")
+        .await
+        .unwrap();
+    settled(&core, &op.id).await;
+    let requests = sent(&lab);
+    let [MomentsRequest::Comment(request)] = requests.as_slice() else {
+        panic!("one reply expected");
+    };
+    let target = request.reply.as_ref().unwrap();
+    assert_eq!((target.comment_id, target.username.as_str()), (9, OWN));
+    assert!(request.client_id.ends_with('9'));
+    for bad in [input(" ", None), input("x", Some("nine"))] {
+        let error = core
+            .comment_moment("one", &id, bad, "key-7")
+            .await
+            .unwrap_err();
+        assert!(codes::INVALID_MOMENTS_REQUEST.is(&error));
+    }
+}

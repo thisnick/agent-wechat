@@ -1,0 +1,360 @@
+//! Liking, unliking and deleting a comment on a Moments post, as the official
+//! Linux client does: nothing is written before the request; a like's reply
+//! carries the post, which is stored as a single post; an unlike or comment
+//! deletion carries none, so the like or comment is removed from the stored
+//! post. A post that is not stored is read first: its author is needed.
+//!
+//! Each request is sent once. The official client resends a failed like up
+//! to three times; here a failure is returned with its code and the caller
+//! may repeat, which leaves the same state.
+use crate::account_network::AccountNetworkPermit;
+use crate::moments::{coded, failed, parse_id, INTENT};
+use crate::moments_types::Moment;
+use crate::moments_upstream::{MomentsReply, MomentsRequest};
+use crate::{moments_view, Core};
+use anyhow::{bail, Context, Result};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use wechat_error::codes;
+use wechat_profile::{MomentEdit, MomentInteraction, MomentPost, MomentTimeline};
+use wechat_protocol::moments::{CommentKind, CommentRequest, ObjectOp, SnsObject};
+
+/// The sequence in like and comment client IDs. The official client counts
+/// from zero in each process, as this does.
+static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+/// The next client ID sequence number.
+pub(crate) fn next_sequence() -> u64 {
+    SEQUENCE.fetch_add(1, Ordering::Relaxed)
+}
+
+/// The current Unix time in seconds. The official client uses its
+/// server-adjusted clock; this uses the local one.
+pub(crate) fn now() -> u32 {
+    u32::try_from(wechat_store::unix_seconds()).unwrap_or(u32::MAX)
+}
+
+/// The decimal ID the API gives a stored comment: its 64-bit ID when set,
+/// otherwise its 32-bit one.
+pub(crate) fn comment_key(comment: &MomentInteraction) -> String {
+    if comment.comment_64id != 0 {
+        comment.comment_64id.to_string()
+    } else {
+        comment.comment_id.to_string()
+    }
+}
+
+/// Check a comment ID as the API writes it: decimal, signed for a 32-bit ID.
+pub(crate) fn check_comment_id(id: &str) -> Result<()> {
+    let digits = id.strip_prefix('-').unwrap_or(id);
+    anyhow::ensure!(
+        !digits.is_empty() && digits.len() <= 20 && digits.bytes().all(|b| b.is_ascii_digit()),
+        codes::INVALID_MOMENTS_REQUEST
+    );
+    Ok(())
+}
+
+/// The stored comment with the API's decimal ID `id`.
+pub(crate) fn find_comment<'a>(post: &'a MomentPost, id: &str) -> Result<&'a MomentInteraction> {
+    post.extra
+        .comments
+        .iter()
+        .find(|c| !c.deleted && comment_key(c) == id)
+        .context(codes::MOMENT_COMMENT_NOT_FOUND)
+}
+
+/// The Moments service's code when WeChat definitely refused a request.
+pub(crate) fn refusal(error: &anyhow::Error) -> Option<i32> {
+    error
+        .downcast_ref::<wechat_protocol::ServiceRejected>()
+        .filter(|r| matches!(r.service, wechat_protocol::Service::Moments))
+        .map(|r| r.code)
+}
+
+impl Core {
+    /// Record a like or comment that definitely failed in the profile's
+    /// `SnsErrorMessage`, as the official client does, with the stored post as
+    /// its snapshot. The caller holds the account lock. Never called for an
+    /// unknown outcome.
+    pub(crate) fn record_moment_failure(
+        &self,
+        account: &str,
+        id: u64,
+        error_type: u32,
+        reply: Option<(i32, u64)>,
+        text: &str,
+    ) -> Result<()> {
+        let snapshot = self
+            .profile_reader_owned(account)?
+            .moment_content(id)?
+            .unwrap_or_default();
+        let row =
+            wechat_profile::stage_moment_error(error_type, now(), id, &snapshot, reply, text)?;
+        let (location, keys) = self.profile_location_keys(account)?;
+        let options = self.write_options(account, INTENT)?;
+        wechat_profile::apply_moment_error(&location, &keys, &row, &options)?;
+        Ok(())
+    }
+
+    /// [`Self::record_moment_failure`] under the account lock; a failure to
+    /// record is logged, never returned.
+    pub(crate) async fn record_moment_failure_locked(
+        self: &Arc<Self>,
+        account: &str,
+        id: u64,
+        error_type: u32,
+        reply: Option<(i32, u64)>,
+        text: String,
+    ) {
+        let Ok(guard) = self.lock_account(account).await else {
+            return;
+        };
+        let core = self.clone();
+        let account = account.to_owned();
+        let recorded = tokio::task::spawn_blocking(move || {
+            let _guard = guard;
+            core.record_moment_failure(&account, id, error_type, reply, &text)
+        })
+        .await;
+        if !matches!(recorded, Ok(Ok(()))) {
+            eprintln!(
+                "[wechat-moments] a failed like or comment could not be recorded in the profile"
+            );
+        }
+    }
+
+    /// This account's WeChat ID and display name, from its own contact row
+    /// (its WeChat ID when it has none).
+    pub(crate) async fn moments_self(self: &Arc<Self>, account: &str) -> Result<(String, String)> {
+        let a = account.to_owned();
+        self.read(account, move |core| {
+            let own = core.profile_username(&a)?.context(codes::AUTH_REQUIRED)?;
+            let nickname = core
+                .profile_reader_owned(&a)
+                .ok()
+                .and_then(|reader| reader.contact(&own).ok())
+                .and_then(|contact| contact.nickname)
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| own.clone());
+            Ok((own, nickname))
+        })
+        .await
+    }
+
+    /// Send one Moments like, comment, unlike or comment deletion through the
+    /// account's session, once.
+    pub(crate) async fn moments_send(
+        self: &Arc<Self>,
+        account: &str,
+        request: MomentsRequest,
+    ) -> Result<MomentsReply> {
+        self.session_request(account, "moments", |fence| async move {
+            let guard = self.lock_account(account).await?;
+            let core = self.clone();
+            let account = account.to_owned();
+            let runtime = tokio::runtime::Handle::current();
+            tokio::task::spawn_blocking(move || -> Result<MomentsReply> {
+                let mut permit = AccountNetworkPermit {
+                    guard: Some(guard),
+                    runtime,
+                };
+                crate::upstream::require_native(core.upstream.kind())?;
+                core.write_options(&account, INTENT)?;
+                let mut state = core.session_state(&account, &fence)?;
+                let expected = core
+                    .store
+                    .runtime(&account, "account-state")?
+                    .context(codes::AUTH_REQUIRED)?;
+                let desired = core.store.runtime(&account, "desired")?;
+                let reply = permit.transfer(&core, &account, || {
+                    core.moments_read(&account, &mut state, request)
+                        .map_err(failed("reaction"))
+                });
+                // Keep what the request changed in the account state, also
+                // after a failure.
+                core.save_network_state(&account, &state, &expected, &fence, desired.as_deref())?;
+                reply
+            })
+            .await
+            .context("account worker stopped")?
+        })
+        .await
+    }
+
+    /// Store the post a like or comment reply carried, as a single post; when
+    /// it carried none, read the post again.
+    pub(crate) async fn store_reaction_post(
+        self: &Arc<Self>,
+        account: &str,
+        id: u64,
+        object: Option<SnsObject>,
+    ) -> Result<()> {
+        let Some(object) = object else {
+            self.refresh_moments(account, MomentTimeline::Feed, 0, Some(id))
+                .await?;
+            return Ok(());
+        };
+        let guard = self.lock_account(account).await?;
+        let core = self.clone();
+        let account = account.to_owned();
+        tokio::task::spawn_blocking(move || -> Result<()> {
+            let _guard = guard;
+            let own = core.profile_username(&account)?.unwrap_or_default();
+            let page = crate::moments::FetchedPage::post(Some(object));
+            core.store_moments(&account, &own, &MomentTimeline::Feed, 0, true, page)?;
+            Ok(())
+        })
+        .await
+        .context("account worker stopped")?
+    }
+
+    /// Remove a like or comment from the stored post after WeChat accepted
+    /// the change.
+    async fn edit_stored_moment(
+        self: &Arc<Self>,
+        account: &str,
+        id: u64,
+        edit: MomentEdit,
+    ) -> Result<()> {
+        let guard = self.lock_account(account).await?;
+        let core = self.clone();
+        let account = account.to_owned();
+        tokio::task::spawn_blocking(move || -> Result<()> {
+            let _guard = guard;
+            let Some(content) = core.profile_reader_owned(&account)?.moment_content(id)? else {
+                return Ok(());
+            };
+            let row = wechat_profile::stage_moment_edit(&content, &edit)?;
+            if row.tid != id {
+                bail!(codes::MOMENTS_REPLY_INVALID);
+            }
+            let (location, keys) = core.profile_location_keys(&account)?;
+            let options = core.write_options(&account, INTENT)?;
+            wechat_profile::apply_moment(&location, &keys, &row, &options)?;
+            Ok(())
+        })
+        .await
+        .context("account worker stopped")?
+    }
+
+    /// The stored post as the API returns it.
+    async fn stored_moment_payload(self: &Arc<Self>, account: &str, id: u64) -> Result<Moment> {
+        let post = self.moment_post(account, id, false).await?;
+        let a = account.to_owned();
+        self.read(account, move |core| {
+            let own = core.profile_username(&a)?;
+            Ok(moments_view::moment(&post, own.as_deref()))
+        })
+        .await
+    }
+
+    /// Like a post. A post this account already likes is returned as it is,
+    /// without a request.
+    pub async fn like_moment(self: &Arc<Self>, account: &str, id: &str) -> Result<Moment> {
+        let id = parse_id(id)?;
+        self.store.account(account)?;
+        async {
+            let post = self.moment_post(account, id, false).await?;
+            let (own, nickname) = self.moments_self(account).await?;
+            if post.extra.likes.iter().any(|l| l.username == own) {
+                return self.stored_moment_payload(account, id).await;
+            }
+            let create_time = now();
+            let request = CommentRequest {
+                id,
+                author: post.username.clone(),
+                own_nickname: nickname,
+                kind: CommentKind::Like,
+                create_time,
+                content: String::new(),
+                reply: None,
+                client_id: wechat_protocol::moments::comment_client_id(
+                    id,
+                    create_time,
+                    next_sequence(),
+                    None,
+                ),
+            };
+            let object = match self
+                .moments_send(account, MomentsRequest::Comment(request))
+                .await
+                .and_then(MomentsReply::comment)
+            {
+                Ok(object) => object,
+                Err(error) => {
+                    // Only a definite refusal is recorded, as a failed like.
+                    if let Some(code) = refusal(&error) {
+                        let kind = wechat_profile::moment_error_type(false, Some(code));
+                        self.record_moment_failure_locked(account, id, kind, None, String::new())
+                            .await;
+                    }
+                    return Err(error);
+                }
+            };
+            self.store_reaction_post(account, id, object).await?;
+            self.stored_moment_payload(account, id).await
+        }
+        .await
+        .map_err(coded)
+    }
+
+    /// Take this account's like back. A post it does not like is returned as
+    /// it is, without a request. The like flag stays as it is: the official
+    /// client leaves it set.
+    pub async fn unlike_moment(self: &Arc<Self>, account: &str, id: &str) -> Result<Moment> {
+        let id = parse_id(id)?;
+        self.store.account(account)?;
+        async {
+            let post = self.moment_post(account, id, false).await?;
+            let (own, _) = self.moments_self(account).await?;
+            if !post.extra.likes.iter().any(|l| l.username == own) {
+                return self.stored_moment_payload(account, id).await;
+            }
+            self.moments_send(account, MomentsRequest::ObjectOp(id, ObjectOp::Unlike))
+                .await
+                .and_then(MomentsReply::object_op)?;
+            self.edit_stored_moment(account, id, MomentEdit::RemoveLike(own))
+                .await?;
+            self.stored_moment_payload(account, id).await
+        }
+        .await
+        .map_err(coded)
+    }
+
+    /// Delete one of this account's comments, named by the decimal ID the API
+    /// gives it. WeChat is sent its 32-bit ID, as the official client sends.
+    pub async fn delete_moment_comment(
+        self: &Arc<Self>,
+        account: &str,
+        id: &str,
+        comment: &str,
+    ) -> Result<Moment> {
+        let id = parse_id(id)?;
+        check_comment_id(comment)?;
+        self.store.account(account)?;
+        async {
+            let post = self.moment_post(account, id, false).await?;
+            let (own, _) = self.moments_self(account).await?;
+            let target = find_comment(&post, comment)?;
+            if target.username != own {
+                bail!(codes::MOMENT_COMMENT_NOT_OWN);
+            }
+            let comment_id = target.comment_id;
+            self.moments_send(
+                account,
+                MomentsRequest::ObjectOp(id, ObjectOp::DeleteComment { comment_id }),
+            )
+            .await
+            .and_then(MomentsReply::object_op)?;
+            self.edit_stored_moment(account, id, MomentEdit::RemoveComment(comment_id))
+                .await?;
+            self.stored_moment_payload(account, id).await
+        }
+        .await
+        .map_err(coded)
+    }
+}
+
+#[cfg(test)]
+#[path = "moments_reactions_tests.rs"]
+mod tests;

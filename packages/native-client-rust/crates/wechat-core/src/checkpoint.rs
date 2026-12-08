@@ -50,7 +50,18 @@ pub(super) fn read_cursor_file(
     Ok(bytes)
 }
 impl Core {
-    pub(super) fn publish_profile_checkpoint(&self, account: &str) -> Result<()> {
+    /// The account's received sync key, shared by NewSync and the Moments
+    /// sync, or empty when none is stored.
+    pub(crate) fn cursor(&self, account: &str) -> Result<Vec<u8>> {
+        match self.store.runtime(account, "received-cursor")? {
+            Some(v) => Ok(self
+                .vault
+                .open_record(account, "received-cursor", &v)?
+                .to_vec()),
+            None => Ok(vec![]),
+        }
+    }
+    pub(crate) fn publish_profile_checkpoint(&self, account: &str) -> Result<()> {
         if self.store.pending_sync_count(account)? != 0
             || self.store.pending_recall_projections(account)? != 0
             || self.store.pending_message_recalls(account)? != 0

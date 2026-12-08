@@ -490,6 +490,7 @@ impl Core {
             core.store.recover_group_mutations(&account.id)?;
             core.store.recover_contact_mutations(&account.id)?;
             core.store.recover_message_forwards(&account.id)?;
+            core.store.recover_moment_comments(&account.id)?;
             core.recover_logout(&account.id)?;
             core.store.recover_interrupted_operations(&account.id)?;
             core.store.recover_call_sessions(&account.id)?;
@@ -796,15 +797,6 @@ impl Core {
             account,
             &self.vault.seal(account, "received-cursor", cursor)?,
         )
-    }
-    fn cursor(&self, account: &str) -> Result<Vec<u8>> {
-        match self.store.runtime(account, "received-cursor")? {
-            Some(v) => Ok(self
-                .vault
-                .open_record(account, "received-cursor", &v)?
-                .to_vec()),
-            None => Ok(vec![]),
-        }
     }
     pub fn account_status(&self, account: &str) -> Result<Value> {
         let record = self.store.account(account)?;
@@ -2647,6 +2639,9 @@ impl Core {
                     heartbeat_interval: None,
                     retry_delay,
                 });
+            }
+            if heartbeat.selector & crate::moments_sync::SYNC_SELECTOR != 0 {
+                self.request_moments_sync(account, true);
             }
             if !self.push_connected(account)
                 && (heartbeat.selector & 7 != 0

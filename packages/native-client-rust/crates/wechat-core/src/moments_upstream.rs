@@ -1,14 +1,16 @@
-//! Moments reads as one upstream operation,
-//! [`Upstream::moments`](crate::upstream::Upstream::moments). The native
-//! upstream sends them through the account's own client, as the other
-//! account requests are sent; a test upstream can answer them itself.
+//! Moments requests as one upstream operation,
+//! [`Upstream::moments`](crate::upstream::Upstream::moments): the reads, the
+//! Moments sync, and liking, commenting, unliking and deleting a comment.
+//! The native upstream sends them through the account's own client, as the
+//! other account requests are sent; a test upstream can answer them itself.
 use anyhow::{bail, Result};
 use wechat_protocol::moments::{
-    SnsObject, TimelinePage, TimelineRequest, UserPage, UserPageRequest,
+    CommentRequest, ObjectOp, SnsObject, SyncReply, TimelinePage, TimelineRequest, UserPage,
+    UserPageRequest,
 };
 use wechat_protocol::{AccountState, AsyncAccountRequest};
 
-/// One Moments read.
+/// One Moments request.
 #[derive(Clone)]
 pub enum MomentsRequest {
     /// A feed page (CGI 211).
@@ -17,6 +19,12 @@ pub enum MomentsRequest {
     UserPage(UserPageRequest),
     /// One post by its ID (CGI 210).
     ObjectDetail(u64),
+    /// One Moments sync with the account's sync key (CGI 214).
+    Sync(Vec<u8>),
+    /// A like or comment, sent once (CGI 213).
+    Comment(CommentRequest),
+    /// An unlike or comment deletion on the post with this ID, sent once (CGI 218).
+    ObjectOp(u64, ObjectOp),
 }
 
 /// The reply to a [`MomentsRequest`], of the same kind.
@@ -28,6 +36,12 @@ pub enum MomentsReply {
     /// The post, or `None` when the server has none with that ID. Boxed:
     /// a post is much larger than a page reply.
     ObjectDetail(Option<Box<SnsObject>>),
+    /// The sync reply.
+    Sync(SyncReply),
+    /// The post as the server now has it, or `None` when the reply has none.
+    Comment(Option<Box<SnsObject>>),
+    /// The operation was accepted.
+    ObjectOp,
 }
 
 const MISMATCHED: &str = "Moments upstream answered a different request";
@@ -40,6 +54,14 @@ impl MomentsRequest {
             Self::UserPage(read) => MomentsReply::UserPage(request.moments_user_page(read).await?),
             Self::ObjectDetail(id) => {
                 MomentsReply::ObjectDetail(request.moments_object_detail(*id).await?.map(Box::new))
+            }
+            Self::Sync(key) => MomentsReply::Sync(request.moments_sync(key).await?),
+            Self::Comment(comment) => {
+                MomentsReply::Comment(request.moments_comment(comment).await?.map(Box::new))
+            }
+            Self::ObjectOp(id, op) => {
+                request.moments_object_op(*id, *op).await?;
+                MomentsReply::ObjectOp
             }
         })
     }
@@ -64,10 +86,28 @@ impl MomentsReply {
             _ => bail!(MISMATCHED),
         }
     }
+    pub(crate) fn sync(self) -> Result<SyncReply> {
+        match self {
+            Self::Sync(reply) => Ok(reply),
+            _ => bail!(MISMATCHED),
+        }
+    }
+    pub(crate) fn comment(self) -> Result<Option<SnsObject>> {
+        match self {
+            Self::Comment(object) => Ok(object.map(|object| *object)),
+            _ => bail!(MISMATCHED),
+        }
+    }
+    pub(crate) fn object_op(self) -> Result<()> {
+        match self {
+            Self::ObjectOp => Ok(()),
+            _ => bail!(MISMATCHED),
+        }
+    }
 }
 
 impl crate::Core {
-    /// Send one Moments read through the account's upstream.
+    /// Send one Moments request through the account's upstream.
     pub(crate) fn moments_read(
         &self,
         account: &str,

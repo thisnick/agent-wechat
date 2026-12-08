@@ -1,0 +1,487 @@
+//! The Moments sync (CGI 214 `mmsnssync`), as the official Linux client runs
+//! it: one request per trigger (a push notice, a heartbeat or a NewSync reply
+//! whose selector has [`SYNC_SELECTOR`]), never repeated for its continue
+//! flag, with triggers that arrive while one runs folded into one more run.
+//! Nothing starts it at login, start-up or when Moments are read.
+//!
+//! There is one account sync key, shared with NewSync: the sealed received
+//! cursor. The reply's key is merged into the stored key (union by key ID,
+//! the larger value of each) under the sync-replay and account locks NewSync
+//! pages hold, and staged with the raw reply in one sidecar transaction over
+//! the very key the merge read, before anything is applied. The staged reply
+//! is then applied to the official `sns.db` and retired; until then the
+//! profile checkpoint waits, so the profile never holds a key whose Moments
+//! commands it lacks. A restart applies what is staged again: every write is
+//! idempotent and the single-post requests it makes are reads.
+use crate::account_network::AccountNetworkPermit;
+use crate::moments_upstream::{MomentsReply, MomentsRequest};
+use crate::{moments, moments_view, Core};
+use anyhow::{Context, Result};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use wechat_error::{codes, ErrorCode};
+use wechat_profile::{
+    MomentActionGroupInput, MomentActionInput, MomentSyncWrite, MomentTimeline,
+    MOMENT_COMMENT_FLAG_MUTED,
+};
+use wechat_protocol::moments::{
+    SnsActionGroup, SnsActionKind, SnsObject, SyncItem, SyncReply, SYNC_CMD_ACTION_GROUP,
+    SYNC_CMD_OBJECT,
+};
+
+pub use wechat_protocol::moments::SYNC_SELECTOR;
+
+/// The durable intent named for Moments sync profile writes.
+const INTENT: &str = "moments-sync";
+
+/// Whether a Moments sync is running for an account, and what was asked for
+/// while it ran.
+#[derive(Default)]
+pub(crate) struct SyncRun {
+    running: bool,
+    request: bool,
+    apply: bool,
+}
+
+/// Why a command of a sync reply is left unapplied.
+#[derive(Clone, Copy)]
+enum Skipped {
+    /// Not a post or a notice.
+    UnknownCommand,
+    /// A payload that does not decode.
+    Undecodable,
+    /// An advertising notice, which the official advertising handler takes.
+    Advertising,
+    /// A notice type the official client does not handle.
+    UnknownAction,
+}
+
+impl Skipped {
+    fn label(self) -> (&'static str, &'static str) {
+        match self {
+            Self::UnknownCommand => ("moments_unknown_command", "unsupported_moments_command"),
+            Self::Undecodable => ("moments_undecodable_command", "invalid_moments_command"),
+            Self::Advertising => (
+                "moments_advertising_action",
+                "moments_advertising_out_of_scope",
+            ),
+            Self::UnknownAction => ("moments_unknown_action", "unsupported_moments_action"),
+        }
+    }
+}
+
+/// Whether a failed single-post read stops applying a staged reply (the
+/// session or the profile is unavailable; it is applied again later) rather
+/// than leaving one post's notices out, as the official client does when its
+/// read fails.
+fn stops_apply(error: &anyhow::Error) -> bool {
+    !matches!(
+        ErrorCode::of(error),
+        Some(
+            codes::MOMENTS_REJECTED
+                | codes::MOMENTS_REPLY_INVALID
+                | codes::MOMENTS_REQUEST_FAILED
+                | codes::MOMENT_NOT_FOUND
+        )
+    )
+}
+
+impl Core {
+    /// Ask for a Moments sync (`request`) or only for staged replies to be
+    /// applied. A run already going takes the request after it ends; nothing
+    /// runs outside a Tokio runtime.
+    pub(crate) fn request_moments_sync(self: &Arc<Self>, account: &str, request: bool) {
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let start = match self.moments.lock() {
+            Ok(mut memory) => {
+                let run = memory.sync_runs.entry(account.to_owned()).or_default();
+                run.request |= request;
+                run.apply = true;
+                !std::mem::replace(&mut run.running, true)
+            }
+            Err(_) => false,
+        };
+        if start {
+            let core = self.clone();
+            let account = account.to_owned();
+            runtime.spawn(async move { core.moments_sync_loop(&account).await });
+        }
+    }
+
+    async fn moments_sync_loop(self: Arc<Self>, account: &str) {
+        loop {
+            let next = match self.moments.lock() {
+                Ok(mut memory) => {
+                    let run = memory.sync_runs.entry(account.to_owned()).or_default();
+                    let next = (run.apply || run.request).then_some(run.request);
+                    run.request = false;
+                    run.apply = false;
+                    if next.is_none() {
+                        run.running = false;
+                    }
+                    next
+                }
+                Err(_) => None,
+            };
+            let Some(request) = next else {
+                return;
+            };
+            if let Err(error) = self.moments_sync_once(account, request).await {
+                let code = ErrorCode::of(&error).map_or("moments_request_failed", |c| c.as_str());
+                eprintln!("[wechat-moments] Moments sync stopped with {code}: {error:#}");
+            }
+        }
+    }
+
+    /// Apply what is staged, then, with `request`, run one sync and apply its
+    /// reply.
+    pub(crate) async fn moments_sync_once(
+        self: &Arc<Self>,
+        account: &str,
+        request: bool,
+    ) -> Result<()> {
+        self.apply_staged_moments(account).await?;
+        if request && self.moments_sync_request(account).await? {
+            self.apply_staged_moments(account).await?;
+        }
+        Ok(())
+    }
+
+    /// Send one Moments sync and stage its reply with the merged key.
+    /// Returns `false` when this account takes no Moments sync (no native
+    /// session, or no profile this daemon may write).
+    async fn moments_sync_request(self: &Arc<Self>, account: &str) -> Result<bool> {
+        if self.upstream.kind() != crate::upstream::UpstreamKind::Native {
+            return Ok(false);
+        }
+        self.session_request(account, "moments_sync", |fence| async move {
+            let replay = self.lock_sync_replay(account).await?;
+            let guard = self.lock_account(account).await?;
+            let core = self.clone();
+            let account = account.to_owned();
+            let runtime = tokio::runtime::Handle::current();
+            tokio::task::spawn_blocking(move || -> Result<bool> {
+                let _replay = replay;
+                let mut permit = AccountNetworkPermit {
+                    guard: Some(guard),
+                    runtime,
+                };
+                if core.write_options(&account, INTENT).is_err() {
+                    return Ok(false);
+                }
+                let mut state = core.session_state(&account, &fence)?;
+                let expected = core
+                    .store
+                    .runtime(&account, "account-state")?
+                    .context(codes::AUTH_REQUIRED)?;
+                let desired = core.store.runtime(&account, "desired")?;
+                core.ensure_moments_database(&account, &state)?;
+                let key = core.cursor(&account)?;
+                let reply = permit.transfer(&core, &account, || {
+                    core.moments_read(&account, &mut state, MomentsRequest::Sync(key))
+                        .and_then(MomentsReply::sync)
+                        .map_err(moments::failed("sync"))
+                })?;
+                core.save_network_state(&account, &state, &expected, &fence, desired.as_deref())?;
+                core.stage_moments_reply(&account, &reply)?;
+                Ok(true)
+            })
+            .await
+            .context("account worker stopped")?
+        })
+        .await
+    }
+
+    /// Merge the reply's key into the stored key and stage both. The merge
+    /// keeps key IDs the reply leaves out and takes the larger value of each.
+    /// When no key is stored yet, the reply's key is taken as it is: the
+    /// official client's merge fails on an empty stored key and drops the
+    /// reply's key, which is not repeated here.
+    pub(crate) fn stage_moments_reply(&self, account: &str, reply: &SyncReply) -> Result<()> {
+        for _ in 0..3 {
+            let sealed = self.store.runtime(account, "received-cursor")?;
+            let current = match &sealed {
+                Some(sealed) => self
+                    .vault
+                    .open_record(account, "received-cursor", sealed)?
+                    .to_vec(),
+                None => Vec::new(),
+            };
+            let merged = wechat_protocol::wire::apply_cursor(&current, &reply.key, 0)?;
+            if reply.commands.is_empty() && merged == current {
+                return Ok(());
+            }
+            let raw = serde_json::to_vec(reply)?;
+            let id = format!("moments-{:x}", Sha256::digest(&raw));
+            let payload = self.vault.seal(account, &format!("apply:{id}"), &raw)?;
+            let key = match (&sealed, merged == current) {
+                (Some(sealed), true) => sealed.clone(),
+                _ if merged.is_empty() => Vec::new(),
+                _ => self.vault.seal(account, "received-cursor", &merged)?,
+            };
+            match self
+                .store
+                .stage_moments_sync(account, &id, &payload, sealed.as_deref(), &key)
+            {
+                Ok(_) => return Ok(()),
+                Err(error) if codes::MOMENTS_SYNC_KEY_CHANGED.is(&error) => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        anyhow::bail!(codes::MOMENTS_SYNC_KEY_CHANGED)
+    }
+
+    /// Apply every staged reply, oldest first, then publish the profile
+    /// checkpoint when no sync work is left.
+    pub(crate) async fn apply_staged_moments(self: &Arc<Self>, account: &str) -> Result<()> {
+        let _apply = self.lock_operation(account, "moments_apply").await?;
+        let pending = self.store.pending_moments_sync(account)?;
+        if pending.is_empty() {
+            return Ok(());
+        }
+        for (id, sealed) in pending {
+            let raw = self
+                .vault
+                .open_record(account, &format!("apply:{id}"), &sealed)?;
+            let reply: SyncReply = serde_json::from_slice(&raw)?;
+            self.apply_moments_reply(account, &id, reply).await?;
+            self.store.finish_sync(account, &id)?;
+        }
+        let guard = self.lock_account(account).await?;
+        let core = self.clone();
+        let account = account.to_owned();
+        tokio::task::spawn_blocking(move || -> Result<()> {
+            let _guard = guard;
+            if core.store.pending_sync_count(&account)? == 0 {
+                core.publish_profile_checkpoint(&account)?;
+            }
+            Ok(())
+        })
+        .await
+        .context("account worker stopped")?
+    }
+
+    /// Apply one staged reply as the official client does: a friend's newest
+    /// post sets the feed's red-dot row; notices are taken in post creation
+    /// order, a deleted post is removed, and every post with a like, comment,
+    /// mention or comment deletion is read once (a post whose read fails
+    /// keeps its notices out) and stored before its notices are written.
+    async fn apply_moments_reply(
+        self: &Arc<Self>,
+        account: &str,
+        id: &str,
+        reply: SyncReply,
+    ) -> Result<()> {
+        let own = self
+            .profile_username(account)?
+            .context(codes::AUTH_REQUIRED)?;
+        let mut objects = Vec::new();
+        let mut groups = Vec::new();
+        for (index, item) in reply.commands.iter().enumerate() {
+            let skipped = match item.id {
+                SYNC_CMD_OBJECT => match SnsObject::decode(&item.payload) {
+                    Ok(object) => {
+                        objects.push(object);
+                        None
+                    }
+                    Err(_) => Some(Skipped::Undecodable),
+                },
+                SYNC_CMD_ACTION_GROUP => match SnsActionGroup::decode(&item.payload) {
+                    Ok(group) => match group.current.action_kind() {
+                        Some(kind) if kind.is_advertising() => Some(Skipped::Advertising),
+                        Some(_) => {
+                            groups.push(group);
+                            None
+                        }
+                        None => Some(Skipped::UnknownAction),
+                    },
+                    Err(_) => Some(Skipped::Undecodable),
+                },
+                _ => Some(Skipped::UnknownCommand),
+            };
+            if let Some(skipped) = skipped {
+                self.skip_moments_command(account, id, index, item, skipped)?;
+            }
+        }
+        if let Some(top) = newest_friend_post(&objects, &own) {
+            self.write_moments(account, vec![top]).await?;
+        }
+        groups.sort_by_key(|group| group.object_create_time);
+        let mut read: BTreeMap<u64, bool> = BTreeMap::new();
+        let mut later = Vec::new();
+        for group in &groups {
+            let kind = group.current.action_kind();
+            if kind == Some(SnsActionKind::DeletePost) {
+                let delete = MomentSyncWrite::DeletePost { tid: group.id };
+                self.write_moments(account, vec![delete]).await?;
+                continue;
+            }
+            let stored = match read.get(&group.id) {
+                Some(stored) => *stored,
+                None => {
+                    let stored = self.read_post_for_sync(account, group.id).await?;
+                    read.insert(group.id, stored);
+                    stored
+                }
+            };
+            if !stored {
+                continue;
+            }
+            if kind == Some(SnsActionKind::DeleteComment) {
+                later.push(MomentSyncWrite::RetractComment {
+                    feed_id: group.id,
+                    comment_id: group.current.comment_id,
+                    comment64_id: group.current.comment_id2,
+                });
+                continue;
+            }
+            let muted = group.current.comment_flag & MOMENT_COMMENT_FLAG_MUTED != 0;
+            let mute = MomentSyncWrite::Mute {
+                tid: group.id,
+                muted,
+            };
+            self.write_moments(account, vec![mute]).await?;
+            let notice = wechat_profile::stage_moment_notice(&action_input(group), &own);
+            later.push(MomentSyncWrite::Notice(notice));
+        }
+        // Deleted comments first, then new notices, as the official client
+        // writes them after reading every post.
+        later.sort_by_key(|write| !matches!(write, MomentSyncWrite::RetractComment { .. }));
+        if !later.is_empty() {
+            self.write_moments(account, later).await?;
+        }
+        Ok(())
+    }
+
+    /// Read one post with the single-post request and store it. `false` when
+    /// the read failed or found no post; an unavailable session or profile
+    /// stops the apply instead.
+    async fn read_post_for_sync(self: &Arc<Self>, account: &str, id: u64) -> Result<bool> {
+        match self
+            .refresh_moments(account, MomentTimeline::Feed, 0, Some(id))
+            .await
+        {
+            Ok(refreshed) => Ok(refreshed.found),
+            Err(error) if stops_apply(&error) => Err(error),
+            Err(error) => {
+                let code = ErrorCode::of(&error).map_or("moments_request_failed", |c| c.as_str());
+                eprintln!("[wechat-moments] a Moments sync post read failed with {code}; its notices are left out");
+                Ok(false)
+            }
+        }
+    }
+
+    /// Apply Moments sync writes to the profile in one transaction.
+    async fn write_moments(
+        self: &Arc<Self>,
+        account: &str,
+        writes: Vec<MomentSyncWrite>,
+    ) -> Result<()> {
+        let guard = self.lock_account(account).await?;
+        let core = self.clone();
+        let account = account.to_owned();
+        tokio::task::spawn_blocking(move || -> Result<()> {
+            let _guard = guard;
+            let (location, keys) = core.profile_location_keys(&account)?;
+            let options = core.write_options(&account, INTENT)?;
+            wechat_profile::apply_moments_sync(&location, &keys, &writes, &options)?;
+            Ok(())
+        })
+        .await
+        .context("account worker stopped")?
+    }
+
+    /// Keep a command this build does not apply: its raw bytes sealed under
+    /// `sync-control:` and a label of its kind, never its content, under
+    /// `skipped-control:`, both kept for good, as for NewSync commands.
+    fn skip_moments_command(
+        &self,
+        account: &str,
+        batch: &str,
+        index: usize,
+        item: &SyncItem,
+        skipped: Skipped,
+    ) -> Result<()> {
+        let receipt = format!("moments:{batch}:{index}");
+        let key = format!("sync-control:{receipt}");
+        if self.store.runtime(account, &key)?.is_none() {
+            let sealed = self.vault.seal(account, &key, &item.payload)?;
+            self.store.put_runtime(account, &key, &sealed)?;
+        }
+        let (classification, reason) = skipped.label();
+        let label = serde_json::json!({
+            "commandId": item.id,
+            "classification": classification,
+            "reason": reason,
+        });
+        self.store.append_event_once(
+            account,
+            &format!("control-skipped:{receipt}"),
+            "account.control_observed",
+            &serde_json::json!({"control":label,"origin":"moments_sync","projection":"skipped"}),
+        )?;
+        self.store.put_runtime(
+            account,
+            &format!("skipped-control:{receipt}"),
+            &serde_json::to_vec(&label)?,
+        )?;
+        Ok(())
+    }
+}
+
+/// The red-dot row for a reply's posts: the newest by creation time among
+/// those another account wrote (the post XML's author), as the official
+/// client picks it.
+fn newest_friend_post(objects: &[SnsObject], own: &str) -> Option<MomentSyncWrite> {
+    let mut newest: Option<(&SnsObject, String)> = None;
+    for object in objects {
+        let author = wechat_profile::stage_moment(&moments_view::object_input(object), false)
+            .map(|row| row.user_name)
+            .unwrap_or_else(|_| object.username.clone());
+        if author == own {
+            continue;
+        }
+        if newest
+            .as_ref()
+            .is_none_or(|(best, _)| object.create_time > best.create_time)
+        {
+            newest = Some((object, author));
+        }
+    }
+    newest.map(|(object, username)| MomentSyncWrite::TopItem {
+        tid: object.id,
+        username,
+        create_time: object.create_time,
+    })
+}
+
+/// Copy a notice field for field into the profile's input.
+fn action_input(group: &SnsActionGroup) -> MomentActionGroupInput {
+    let a = &group.current;
+    MomentActionGroupInput {
+        id: group.id,
+        client_id: group.client_id.clone(),
+        current: MomentActionInput {
+            from_username: a.from_username.clone(),
+            to_username: a.to_username.clone(),
+            from_nickname: a.from_nickname.clone(),
+            to_nickname: a.to_nickname.clone(),
+            kind: a.kind,
+            create_time: a.create_time,
+            content: a.content.clone(),
+            comment_id: a.comment_id,
+            comment_id2: a.comment_id2,
+            comment_flag: a.comment_flag,
+        },
+        current_raw: group.current_raw.clone(),
+        refer_from_username: group.refer.as_ref().map(|r| r.from_username.clone()),
+        refer_raw: group.refer_raw.clone(),
+    }
+}
+
+#[cfg(test)]
+#[path = "moments_sync_tests.rs"]
+pub(crate) mod tests;

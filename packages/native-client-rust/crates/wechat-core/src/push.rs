@@ -201,6 +201,9 @@ impl Core {
                 .await?;
                 connection = result.0;
                 next_heartbeat = Instant::now() + heartbeat_interval(&result.1);
+                if result.1.selector & crate::moments_sync::SYNC_SELECTOR != 0 {
+                    self.request_moments_sync(account, true);
+                }
                 if result.1.selector & 7 != 0 {
                     connection = self
                         .drain_push_sync(account, connection, &fence, 7, "heartbeat")
@@ -230,9 +233,16 @@ impl Core {
                     // does, whatever stream it names.
                     self.start_favorites_sync(account, FavoriteSyncScene::Notified);
                 } else {
-                    connection = self
-                        .drain_push_sync(account, connection, &fence, 1, "native_push")
-                        .await?;
+                    // A sync notice asks for message work, the Moments sync
+                    // or both; a Moments-only notice syncs no messages.
+                    if notification.requests_moments_sync() {
+                        self.request_moments_sync(account, true);
+                    }
+                    if notification.requests_message_sync() {
+                        connection = self
+                            .drain_push_sync(account, connection, &fence, 1, "native_push")
+                            .await?;
+                    }
                 }
             }
         }
@@ -332,6 +342,9 @@ impl Core {
         }
         let continuation = batch.continuation;
         let command_count = batch.commands.len();
+        // The reply's continue flag can ask for a Moments sync, as in the
+        // official client after every NewSync reply.
+        let moments = batch.requests_moments_sync();
         drop(batch);
         let projection = self.project_pending_with_yield(account, true, yield_writer)?;
         let _ = self.schedule_sticker_reconciliation(account);
@@ -341,8 +354,13 @@ impl Core {
             self.store.put_runtime(account, "history-caught-up", b"1")?;
         }
         self.store.append_event(account,"sync.received",&json!({"batchId":id,"commandCount":command_count,"profileProjection":"pending","continuation":continuation,"transport":transport,"trigger":trigger}))?;
+        let pending = self.store.pending_sync_count(account)?;
+        // A Moments reply staged before a restart is applied on the next sync.
+        if moments || (pending != 0 && !self.store.pending_moments_sync(account)?.is_empty()) {
+            self.request_moments_sync(account, moments);
+        }
         Ok(
-            json!({"batchId":id,"commandCount":command_count,"continuation":continuation,"projection":projection,"profileProjection":if self.store.pending_sync_count(account)?==0{"complete"}else{"pending"},"checkpointProjection":if self.store.pending_cursor_projection(account)?{"pending"}else{"complete"}}),
+            json!({"batchId":id,"commandCount":command_count,"continuation":continuation,"projection":projection,"profileProjection":if pending==0{"complete"}else{"pending"},"checkpointProjection":if self.store.pending_cursor_projection(account)?{"pending"}else{"complete"}}),
         )
     }
 }
