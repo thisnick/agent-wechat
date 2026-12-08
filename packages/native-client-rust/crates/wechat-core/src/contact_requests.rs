@@ -13,9 +13,12 @@ mod finish;
 mod label_edits;
 #[path = "contact_mutation.rs"]
 mod mutation;
+#[path = "contact_wecom.rs"]
+mod wecom;
 pub use mutation::ContactMutation;
 pub use mutation::ContactUpdate;
 use mutation::{Attempt, Receipts};
+pub(crate) use wecom::is_wecom;
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -405,11 +408,17 @@ impl Core {
         self.request_view(account, &row)
     }
     /// Search remote discovery once; return an account/session-bound opaque recipient handle.
+    /// A WeCom (`@openim`) query is looked up in `group`, or with its saved ticket.
     pub(crate) async fn search_contacts(
         self: &Arc<Self>,
         account: &str,
         query: &str,
+        group: Option<&str>,
     ) -> Result<Value> {
+        if is_wecom(query) {
+            return self.search_wecom_contact(account, query, group).await;
+        }
+        ensure!(group.is_none(), codes::WECOM_CONTACT_REQUIRED);
         let query = query.to_owned();
         self.session_request(account,"contact_search",|fence|async move{
             let guard=self.lock_account(account).await?;let core=self.clone();let account=account.to_owned();blocking(move||{
@@ -429,8 +438,8 @@ impl Core {
             }).await
         }).await
     }
-    /// Seal a received personal contact card's server-issued target & ticket into the same
-    /// session-bound `recipientRef` handle accepted by `POST /contacts/requests`.
+    /// Seal a received personal or WeCom card's server-issued target & ticket into the same
+    /// session-bound `recipientRef` handle accepted by `POST /contact-requests`.
     pub(crate) fn seal_contact_card_recipient(
         &self,
         account: &str,

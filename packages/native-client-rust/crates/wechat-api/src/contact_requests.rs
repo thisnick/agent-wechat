@@ -28,7 +28,11 @@ async fn search(
     Json(input): Json<contracts::NativeContactSearchRequest>,
 ) -> ApiResult<Json<Value>> {
     c.require(Some(&a), "read")?;
-    let found = app.core.contact_account(&a).search(&input.query).await?;
+    let found = app
+        .core
+        .contact_account(&a)
+        .search(&input.query, input.group_id.as_deref())
+        .await?;
     checked::<contracts::NativeContactSearch>(found)
 }
 async fn list(

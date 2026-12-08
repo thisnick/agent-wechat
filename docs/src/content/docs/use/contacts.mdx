@@ -69,6 +69,36 @@ The response is an operation. Follow it at `GET /v1/accounts/ACCOUNT_ID/account-
 </TabItem>
 </Tabs>
 
+## Add a WeCom contact
+
+WeCom (企业微信) users have IDs ending in `@openim`. You can add one who is in one of your groups, or one whose WeCom contact card you received.
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx --json contacts search MEMBER_ID@openim --group GROUP_ID@chatroom
+wx --json contacts requests send RECIPIENT_REF \
+  --message "Hello, it's Alice" --idempotency-key add-wecom-1
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```http
+POST /v1/accounts/ACCOUNT_ID/search/contacts
+{ "query": "MEMBER_ID@openim", "groupId": "GROUP_ID@chatroom" }
+```
+
+For a WeCom card, read the card message with `GET /v1/accounts/ACCOUNT_ID/messages/MESSAGE_ID`. Its `summary.recipientRef` works the same way. Send the request with `POST /contact-requests`, as above.
+
+</TabItem>
+</Tabs>
+
+The search result has `"source": "wecom"`. Without a group, the search works only for a WeCom user the account has already looked up, and otherwise fails with `wecom_context_required`.
+
+WeChat either adds the person at once or sends your greeting as a request. The finished operation's `result.wecomOutcome` says which: `added` (they appear in your contacts when WeChat syncs them) or `request_sent`.
+
 ## Accept or remove
 
 <Tabs syncKey="client">
@@ -252,6 +282,8 @@ Idempotency-Key: privacy-alice-1
 - "Sent" means the request was recorded. It doesn't prove the request is still pending on WeChat.
 - Deleting request history doesn't cancel the request or notify the other person.
 - Accepting a friend doesn't give OpenClaw access to their chats. See [OpenClaw access](/openclaw/access/).
+- WeCom requests offer only **Hide Their Posts**. Choosing the other two fails with `wecom_privacy_unsupported`.
+- Accepting a request from a WeCom user hasn't been tested against WeChat yet.
 </Aside>
 
 For every flag, see the [`wx contacts` reference](/reference/cli/contacts/). For every route, see the [contacts HTTP reference](/reference/http/contacts/).
