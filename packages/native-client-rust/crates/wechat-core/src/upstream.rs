@@ -335,6 +335,23 @@ pub trait Upstream: Send + Sync {
     ) -> Result<wechat_protocol::favorites::FavoriteAddReply> {
         bail!(unavailable(self.kind()))
     }
+    /// Ask whether Favorites files are already on the Favorites CDN (CGI 8756).
+    fn favorites_check_fast_upload(
+        &self,
+        _state: &mut AccountState,
+        _checks: &[wechat_protocol::favorites::FavoriteFastUploadCheck],
+    ) -> Result<Vec<wechat_protocol::favorites::FavoriteFastUploadResult>> {
+        bail!(unavailable(self.kind()))
+    }
+    /// Upload one file to the Favorites CDN storage, on the account's CDN.
+    fn favorites_upload(
+        &self,
+        state: &mut AccountState,
+        prepared: &wechat_protocol::favorites::PreparedFavoriteUpload,
+    ) -> Result<wechat_protocol::favorites::FavoriteCdnFile> {
+        self.media_transport_route(state, None)?
+            .upload_favorite(prepared)
+    }
     /// Move a Favorites item's time (CGI 426, update-time index). Sent once.
     fn favorites_touch(
         &self,

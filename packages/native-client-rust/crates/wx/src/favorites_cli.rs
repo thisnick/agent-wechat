@@ -24,7 +24,7 @@ pub enum FavoriteCommand {
         /// Favorite ID from favorites list.
         id: u32,
     },
-    /// Add a chat message (a text, a link or a location) to Favorites on WeChat. Adding it again moves its favorite to the top.
+    /// Add a chat message (a text, link, location, picture or video) to Favorites on WeChat. Adding it again moves its favorite to the top.
     Add {
         /// Message ID from wx messages list --json (the id field).
         message_id: String,

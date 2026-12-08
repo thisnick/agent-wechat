@@ -31,9 +31,9 @@ pub(super) fn routes() -> Router<App> {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct FavoriteAddInput {
-    /// ID of the message, from the message list: a text, a link or a
-    /// location. Adding a message that is already a favorite moves that
-    /// favorite to the top, as WeChat does.
+    /// ID of the message, from the message list: a text, link, location,
+    /// picture or video. Adding a message that is already a favorite moves
+    /// that favorite to the top, as WeChat does.
     message_id: String,
 }
 

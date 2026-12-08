@@ -3,11 +3,13 @@
 //! repeat, a refusal and a lost reply are handled. All data is synthetic.
 use super::*;
 use crate::runtime::sync_projection::encrypted_roundtrip::{add, state};
+use crate::MediaVariant;
 use std::collections::VecDeque;
 use wechat_protocol::{
     favorites::{
-        FavoriteAddReply, FavoriteAddRequest, FavoriteBatch, FavoriteItemChange, FavoriteObject,
-        FavoriteTouchReply, FavoritesInfo,
+        FavoriteAddReply, FavoriteAddRequest, FavoriteBatch, FavoriteCdnFile,
+        FavoriteFastUploadCheck, FavoriteFastUploadResult, FavoriteFileType, FavoriteItemChange,
+        FavoriteObject, FavoriteTouchReply, FavoritesInfo, PreparedFavoriteUpload,
     },
     protobuf as p,
 };
@@ -20,6 +22,10 @@ enum Sent {
     Add(FavoriteAddRequest),
     Touch(u32),
     Details(Vec<u32>),
+    /// The data IDs a fast-upload check named.
+    Check(Vec<String>),
+    /// An upload: file type, file key and plaintext size.
+    Upload(FavoriteFileType, String, u32),
 }
 
 /// How the server answers the next add; with none left, it adds it as 5.
@@ -101,6 +107,51 @@ impl crate::upstream::Upstream for Server {
             update_seq: 51,
             update_time,
             raw: vec![],
+        })
+    }
+    /// Thumbnails (data IDs ending in 1) are found; data files are not.
+    fn favorites_check_fast_upload(
+        &self,
+        _: &mut AccountState,
+        checks: &[FavoriteFastUploadCheck],
+    ) -> Result<Vec<FavoriteFastUploadResult>> {
+        let ids: Vec<String> = checks.iter().map(|check| check.data_id.clone()).collect();
+        self.sent.lock().unwrap().push(Sent::Check(ids));
+        Ok(checks
+            .iter()
+            .map(|check| {
+                let found = check.data_id.ends_with('1');
+                FavoriteFastUploadResult {
+                    data_id: check.data_id.clone(),
+                    file_id: if found {
+                        "found-thumb".into()
+                    } else {
+                        String::new()
+                    },
+                    aes_key: if found {
+                        "found-key".into()
+                    } else {
+                        String::new()
+                    },
+                    status: 0,
+                }
+            })
+            .collect())
+    }
+    fn favorites_upload(
+        &self,
+        _: &mut AccountState,
+        prepared: &PreparedFavoriteUpload,
+    ) -> Result<FavoriteCdnFile> {
+        self.sent.lock().unwrap().push(Sent::Upload(
+            prepared.file_type,
+            prepared.file_key.clone(),
+            prepared.digest.size,
+        ));
+        Ok(FavoriteCdnFile {
+            url: "uploaded-data".into(),
+            key: prepared.key_hex(),
+            digest: prepared.digest.clone(),
         })
     }
     fn favorites_info(&self, _: &mut AccountState) -> Result<FavoritesInfo> {
@@ -419,4 +470,92 @@ async fn a_lost_reply_is_checked_with_one_sync() {
     // Adding once more moves the synced favorite's time.
     core.add_favorite("one", &id).await.unwrap();
     assert_eq!(server.sent().last(), Some(&Sent::Touch(9)));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_picture_is_uploaded_to_favorites_before_it_is_added() {
+    let (_temporary, core, server) = fixture(vec![]);
+    let id = message(
+        &core,
+        3,
+        "peer",
+        OWN,
+        "<msg><img aeskey='09090909090909090909090909090909' cdnmidimgurl='synthetic-standard' \
+         length='4000' cdnthumburl='synthetic-thumb' cdnthumbaeskey='09090909090909090909090909090909' \
+         cdnthumblength='300'/></msg>",
+        710,
+    );
+    let data = vec![7u8; 4000];
+    let thumb = vec![9u8; 300];
+    let assets = core.media_assets("one", &id).unwrap();
+    let thumbnail = assets
+        .iter()
+        .find(|asset| asset.variant == MediaVariant::Thumbnail)
+        .unwrap();
+    let standard = assets
+        .iter()
+        .find(|asset| asset.variant != MediaVariant::Thumbnail)
+        .unwrap();
+    core.cache_asset(
+        "one",
+        &thumbnail.id,
+        &thumb,
+        "image/jpeg",
+        Some(MediaVariant::Thumbnail),
+        None,
+    )
+    .unwrap();
+    core.cache_asset(
+        "one",
+        &standard.id,
+        &data,
+        "image/jpeg",
+        Some(standard.variant),
+        None,
+    )
+    .unwrap();
+
+    let added = core.add_favorite("one", &id).await.unwrap();
+    assert_eq!(added.outcome, FavoriteChangeOutcome::Applied);
+    let request = &server.adds()[0];
+    assert_eq!(request.item_type, 2);
+    let data_id = request.xml.split("dataid=\"").nth(1).unwrap()[..32].to_owned();
+    let data_digest = wechat_protocol::favorites::FavoriteFileDigest::of(&data).unwrap();
+    let thumb_digest = wechat_protocol::favorites::FavoriteFileDigest::of(&thumb).unwrap();
+    let key = wechat_protocol::favorites::favorite_file_key(&data_id, &data_digest.full_md5, false);
+    let sent = server.sent();
+    assert_eq!(
+        sent[..2],
+        [
+            Sent::Check(vec![format!("{data_id}0"), format!("{data_id}1")]),
+            Sent::Upload(FavoriteFileType::Image, key, 4000),
+        ]
+    );
+    let expected =
+        "<thumbfullsize>300</thumbfullsize><cdn_dataurl>uploaded-data</cdn_dataurl><cdn_datakey>";
+    assert!(request.xml.contains(expected), "{}", request.xml);
+    assert!(request.xml.contains(&format!(
+        "<cdn_thumburl>found-thumb</cdn_thumburl><cdn_thumbkey>found-key</cdn_thumbkey>\
+         <head256md5>{}</head256md5><fullmd5>{}</fullmd5><thumbhead256md5>{}</thumbhead256md5>\
+         <thumbfullmd5>{}</thumbfullmd5><fullsize>4000</fullsize></dataitem>",
+        data_digest.head256md5,
+        data_digest.full_md5,
+        thumb_digest.head256md5,
+        thumb_digest.full_md5
+    )));
+
+    // Adding it again only moves its time: nothing is uploaded.
+    core.add_favorite("one", &id).await.unwrap();
+    assert_eq!(server.sent().last(), Some(&Sent::Touch(5)));
+    assert_eq!(server.sent().len(), sent.len() + 1);
+}
+
+#[test]
+fn a_video_length_comes_from_its_playlength() {
+    assert_eq!(
+        media::video_seconds("<msg><videomsg playlength=\"12\" length=\"4000\"/></msg>"),
+        12
+    );
+    assert_eq!(media::video_seconds("<msg><videomsg/></msg>"), 0);
+    assert_eq!(media::video_seconds("not xml"), 0);
 }

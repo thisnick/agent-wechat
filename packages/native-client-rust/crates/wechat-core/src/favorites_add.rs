@@ -21,16 +21,24 @@
 //! request that was sent, a sync starts in the background, as the server's
 //! notice of the change would start it.
 //!
-//! Text, links and locations are supported. Pictures and videos need their
-//! files on the Favorites CDN first; [`Core::attach_favorite_media`] is where
-//! that step goes.
+//! Texts, links, locations, pictures and videos are supported. A picture's
+//! or video's files go to the Favorites CDN first; see
+//! `favorites_add_media.rs`.
 use super::*;
-use crate::downloads::{MSG_TYPE_APP, MSG_TYPE_LOCATION, MSG_TYPE_RECALLED_SYS, MSG_TYPE_TEXT};
+use crate::downloads::{
+    MSG_TYPE_APP, MSG_TYPE_IMAGE, MSG_TYPE_LOCATION, MSG_TYPE_RECALLED_SYS, MSG_TYPE_TEXT,
+    MSG_TYPE_VIDEO,
+};
 use ts_rs::TS;
 use wechat_protocol::favorites::{
     favorite_data_id, FavoriteAddReply, FavoriteAddRequest, FavoriteChatItem, FavoriteLinkContent,
-    FavoriteLocationContent, FavoriteMessageContent, FavoriteMessageSource, FavoriteTouchReply,
+    FavoriteLocationContent, FavoriteMediaContent, FavoriteMessageContent, FavoriteMessageSource,
+    FavoriteTouchReply,
 };
+
+#[path = "favorites_add_media.rs"]
+mod media;
+use media::FavoriteMediaBytes;
 
 /// Durable intent of the profile writes an add makes.
 const ADD_INTENT: &str = "favorites-add";
@@ -117,7 +125,7 @@ fn now_ms() -> u64 {
 
 impl Core {
     /// Add one chat message to Favorites. The message must be in the profile,
-    /// with a server ID, and be a text, a link or a location.
+    /// with a server ID, and be a text, link, location, picture or video.
     pub async fn add_favorite(
         self: &Arc<Self>,
         account: &str,
@@ -126,6 +134,7 @@ impl Core {
         let sent = Arc::new(AtomicBool::new(false));
         let synced = Arc::new(AtomicBool::new(false));
         let (marker, sync_marker) = (sent.clone(), synced.clone());
+        let media = self.favorite_media_bytes(account, message_id).await?;
         let message_id = message_id.to_owned();
         let result = self
             .session_request(account, "favorites", |fence| {
@@ -134,7 +143,7 @@ impl Core {
                 async move {
                     let step = core
                         .favorites_step(&account, &fence, move |core, account, call| {
-                            core.add_favorite_step(account, call, &message_id, &marker)
+                            core.add_favorite_step(account, call, &message_id, media, &marker)
                         })
                         .await?;
                     match step {
@@ -165,6 +174,7 @@ impl Core {
         account: &str,
         call: &mut FavoritesCall,
         message_id: &str,
+        media: Option<FavoriteMediaBytes>,
         sent: &AtomicBool,
     ) -> Result<AddStep> {
         self.ensure_profile_database(
@@ -178,7 +188,7 @@ impl Core {
         let (location, keys) = self.profile_location_keys(account)?;
         let options = self.write_options(account, ADD_INTENT)?;
         let draft = self.favorite_draft(account, message_id, &call.state.own_username)?;
-        let plan = self.plan_favorite_add(account, draft)?;
+        let plan = self.plan_favorite_add(account, call, draft, media)?;
         let (local_id, update_time) = match &plan {
             AddPlan::Wait { id } => {
                 let id = Some(*id).filter(|id| *id != 0);
@@ -287,9 +297,16 @@ impl Core {
 
     /// Decide what to send, as the official client does: move the time of a
     /// favorite that already holds the message, send again the add of a row
-    /// that holds it without a server ID, or store a new row to add. Marks
-    /// the row as uploading before anything is sent.
-    fn plan_favorite_add(&self, account: &str, mut draft: AddDraft) -> Result<AddPlan> {
+    /// that holds it without a server ID, or put a new favorite's files on
+    /// the Favorites CDN and store its row to add. Marks the row as uploading
+    /// before the add is sent.
+    fn plan_favorite_add(
+        &self,
+        account: &str,
+        call: &mut FavoritesCall,
+        mut draft: AddDraft,
+        media: Option<FavoriteMediaBytes>,
+    ) -> Result<AddPlan> {
         let (location, keys) = self.profile_location_keys(account)?;
         let options = self.write_options(account, ADD_INTENT)?;
         let rows = self
@@ -330,7 +347,7 @@ impl Core {
                 },
             });
         }
-        self.attach_favorite_media(account, &mut draft.item)?;
+        self.attach_favorite_media(account, call, &mut draft.item, media)?;
         let xml = draft.item.xml()?;
         let (from_user, real_chat_name) = draft.item.source.chat_names();
         let new = wechat_profile::FavoriteNewItem {
@@ -352,20 +369,6 @@ impl Core {
                 xml,
             },
         })
-    }
-
-    /// Fill in a favorite's attachments before it is stored and sent. Text,
-    /// links and locations have none to upload: the official client sends a
-    /// link without a thumbnail when it has none saved, as here. Pictures and
-    /// videos will upload their files to the Favorites CDN at this point and
-    /// fill in their data items.
-    fn attach_favorite_media(&self, _account: &str, item: &mut FavoriteChatItem) -> Result<()> {
-        match item.content {
-            FavoriteMessageContent::Text(_)
-            | FavoriteMessageContent::Link(_)
-            | FavoriteMessageContent::Location(_) => Ok(()),
-            _ => bail!(codes::UNSUPPORTED_FAVORITE_MESSAGE_TYPE),
-        }
     }
 
     /// After an add whose outcome is unknown, run one Favorites sync and look
@@ -461,6 +464,18 @@ impl Core {
             MSG_TYPE_APP => {
                 FavoriteMessageContent::Link(shared_link(content).ok_or_else(unsupported)?)
             }
+            // The files are named once they are on the Favorites CDN. A
+            // picture's format is left out: when the official client writes
+            // it has not been established.
+            MSG_TYPE_IMAGE => FavoriteMessageContent::Image(FavoriteMediaContent {
+                data_id: favorite_data_id(now_ms(), uuid::Uuid::new_v4().as_u128() as u32),
+                ..FavoriteMediaContent::default()
+            }),
+            MSG_TYPE_VIDEO => FavoriteMessageContent::Video(FavoriteMediaContent {
+                data_id: favorite_data_id(now_ms(), uuid::Uuid::new_v4().as_u128() as u32),
+                duration: media::video_seconds(content),
+                ..FavoriteMediaContent::default()
+            }),
             _ => return Err(unsupported()),
         };
         let item = FavoriteChatItem {

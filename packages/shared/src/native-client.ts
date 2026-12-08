@@ -436,7 +436,7 @@ export class NativeWeChatClient {
   favoriteTags(accountId: string, signal?: AbortSignal): Promise<import("./native.generated.js").FavoriteTags> {
     return this.request(`v1/accounts/${id(accountId)}/favorite-tags`, { signal });
   }
-  /** Add a chat message (a text, a link or a location) to Favorites on WeChat. Adding it again moves its favorite to the top, so a repeat is safe. */
+  /** Add a chat message (a text, link, location, picture or video) to Favorites on WeChat. Adding it again moves its favorite to the top, so a repeat is safe. */
   addFavorite(accountId: string, messageId: string): Promise<import("./native.generated.js").FavoriteAdd> {
     return this.favoriteChange("favorites", accountId, "POST", { messageId });
   }

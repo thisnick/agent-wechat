@@ -262,6 +262,16 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "favorite_change_uncertain",
     ),
     (codes::FAVORITE_DETAILS_FAILED, 500, "operation_failed"),
+    (
+        codes::FAVORITE_MEDIA_UNAVAILABLE,
+        409,
+        "favorite_media_unavailable",
+    ),
+    (
+        codes::FAVORITE_MEDIA_UPLOAD_FAILED,
+        502,
+        "favorite_media_upload_failed",
+    ),
     (codes::FAVORITE_NOT_FOUND, 404, "favorite_not_found"),
     (
         codes::FAVORITE_PROFILE_WRITE_FAILED,

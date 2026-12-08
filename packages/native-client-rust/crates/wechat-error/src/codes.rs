@@ -89,6 +89,8 @@ codes! {
     FAVORITE_CHANGE_REJECTED = "favorite_change_rejected",
     FAVORITE_CHANGE_UNCERTAIN = "favorite_change_uncertain",
     FAVORITE_DETAILS_FAILED = "favorite_details_failed",
+    FAVORITE_MEDIA_UNAVAILABLE = "favorite_media_unavailable",
+    FAVORITE_MEDIA_UPLOAD_FAILED = "favorite_media_upload_failed",
     FAVORITE_NOT_FOUND = "favorite_not_found",
     FAVORITE_PROFILE_WRITE_FAILED = "favorite_profile_write_failed",
     FAVORITE_TAG_NOT_FOUND = "favorite_tag_not_found",

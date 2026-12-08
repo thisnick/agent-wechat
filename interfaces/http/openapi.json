@@ -2073,7 +2073,7 @@
         "description": "A chat message to add to Favorites.",
         "properties": {
           "messageId": {
-            "description": "ID of the message, from the message list: a text, a link or a\nlocation. Adding a message that is already a favorite moves that\nfavorite to the top, as WeChat does.",
+            "description": "ID of the message, from the message list: a text, link, location,\npicture or video. Adding a message that is already a favorite moves\nthat favorite to the top, as WeChat does.",
             "type": "string"
           }
         },
@@ -12527,7 +12527,7 @@
             ]
           }
         ],
-        "summary": "Add a chat message (a text, a link or a location) to Favorites on WeChat. Adding it again moves its favorite to the top.",
+        "summary": "Add a chat message (a text, link, location, picture or video) to Favorites on WeChat. Adding it again moves its favorite to the top.",
         "tags": [
           "favorites"
         ],

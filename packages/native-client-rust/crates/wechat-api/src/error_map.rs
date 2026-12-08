@@ -46,6 +46,10 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     // A Favorites change was sent but its outcome is unknown; it is not sent
     // again, and the next sync shows what the server holds.
     ("favorite_change_uncertain", StatusCode::BAD_GATEWAY),
+    // A picture's or video's file could not be read before an add.
+    ("favorite_media_unavailable", StatusCode::CONFLICT),
+    // A picture's or video's upload failed; nothing was added.
+    ("favorite_media_upload_failed", StatusCode::BAD_GATEWAY),
     ("favorite_not_found", StatusCode::NOT_FOUND),
     ("favorite_tag_not_found", StatusCode::NOT_FOUND),
     ("forbidden", StatusCode::FORBIDDEN),
