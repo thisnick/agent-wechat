@@ -108,6 +108,7 @@ test("Google Live calls take their own key, label unlabeled reply audio and cons
     audioSdk: audio,
   });
   assert.equal(prepared.continuous, false);
+  assert.equal(prepared.callControl, true);
   assert.equal(selection.configuredProviderId, "google");
   assert.deepEqual(selection.providerConfigs, { google: { apiKey: "synthetic-google-secret" } });
   assert.deepEqual(selection.providerConfigOverrides, { model: "gemini-4-live" });
