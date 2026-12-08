@@ -539,6 +539,41 @@ mod tests {
     }
 
     #[test]
+    fn channels_posts_come_from_the_type_alone() {
+        let feed = "<finderFeed><nickname>N</nickname><desc>D</desc></finderFeed>";
+        let m = staged(&format!("<contentStyle>28</contentStyle>{feed}"), "");
+        assert_eq!(m.kind, MomentKind::Channels);
+        let share = m.share.unwrap();
+        assert_eq!(
+            (share.kind, share.title.as_str(), share.source.as_deref()),
+            (MomentShareKind::Channels, "D", Some("N"))
+        );
+        assert!(share.url.is_none());
+        // A Channels post without the element is still one.
+        let m = staged("<contentStyle>28</contentStyle><title>T</title>", "");
+        assert_eq!(
+            (m.kind, m.share.unwrap().title.as_str()),
+            (MomentKind::Channels, "T")
+        );
+        // Other types stay what their type says, whatever elements they hold.
+        for (content_type, kind) in [
+            (1, MomentKind::Images),
+            (2, MomentKind::Text),
+            (3, MomentKind::Link),
+            (15, MomentKind::Video),
+        ] {
+            let m = staged(
+                &format!(
+                    "<contentStyle>{content_type}</contentStyle><title>T</title>\
+                     <contentUrl>https://example.invalid/p</contentUrl>{feed}"
+                ),
+                "",
+            );
+            assert_eq!(m.kind, kind, "{content_type}");
+        }
+    }
+
+    #[test]
     fn live_streams_read_either_stored_form() {
         for tag in ["finderLive", "finderLiveInvite"] {
             let m = staged(

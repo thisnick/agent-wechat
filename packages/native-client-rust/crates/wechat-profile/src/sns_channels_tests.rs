@@ -153,3 +153,86 @@ fn an_invite_replaces_finder_live_in_its_place() {
     );
     assert_eq!(card(&row).item_id, "2");
 }
+
+#[test]
+fn channels_posts_are_stored_and_read_by_type() {
+    let post = concat!(
+        "<contentStyle>28</contentStyle><contentUrl>https://channels.invalid/p</contentUrl><finderFeed>",
+        "<desc>Clip &amp; title</desc><nickname>Publisher</nickname>",
+        "<objectNonceId>12345678901234567890_0_38_12_4</objectNonceId><objectId>14200000000000000888</objectId>",
+        "<feedType>4</feedType><avatar>https://finder.invalid/avatar.jpg</avatar><mediaCount>1</mediaCount>",
+        "<username>v2_publisher@finder</username><bizUsername></bizUsername><authIconType>1</authIconType>",
+        "<authIconUrl>https://finder.invalid/auth.png</authIconUrl><unknownTag>x</unknownTag><mediaList><media>",
+        "<videoPlayDuration>96</videoPlayDuration><coverUrl>https://finder.invalid/cover.jpg</coverUrl>",
+        "<thumbUrl>https://finder.invalid/thumb.jpg</thumbUrl><url>https://finder.invalid/video</url>",
+        "<mediaType>4</mediaType><width>1080</width><height>1920</height></media></mediaList></finderFeed>",
+    );
+    let expected = concat!(
+        "<ContentObject><contentUrl>https://channels.invalid/p</contentUrl><type>28</type>",
+        "<contentSubStyle>0</contentSubStyle><mediaList/><finderFeed><objectId>14200000000000000888</objectId>",
+        "<objectNonceId>12345678901234567890_0_38_12_4</objectNonceId><feedType>4</feedType>",
+        "<nickname>Publisher</nickname><avatar>https://finder.invalid/avatar.jpg</avatar>",
+        "<desc>Clip &amp; title</desc><mediaCount>1</mediaCount><username>v2_publisher@finder</username>",
+        "<authIconType>1</authIconType><authIconUrl>https://finder.invalid/auth.png</authIconUrl>",
+        "<mediaList><media><mediaType>4</mediaType><url>https://finder.invalid/video</url>",
+        "<thumbUrl>https://finder.invalid/thumb.jpg</thumbUrl><width>1080</width><height>1920</height>",
+        "<coverUrl>https://finder.invalid/cover.jpg</coverUrl><videoPlayDuration>96</videoPlayDuration>",
+        "</media></mediaList></finderFeed></ContentObject>",
+    );
+    let row = stored(post);
+    assert_eq!(content_object(&row), expected);
+    let feed = MomentPost::parse(&row).unwrap().finder_feed.unwrap();
+    assert_eq!(
+        (feed.nickname.as_str(), feed.desc.as_str()),
+        ("Publisher", "Clip & title")
+    );
+    assert_eq!(MomentCard::parse(&row).unwrap(), None);
+
+    let long = concat!(
+        "<contentStyle>36</contentStyle><finderMegaVideo><username>v2_publisher@finder</username>",
+        "<objectId>14200000000000000889</objectId><desc>Long</desc><mediaList><media>",
+        "<thumbUrl>https://finder.invalid/t2.jpg</thumbUrl><videoPlayDuration>3600</videoPlayDuration></media>",
+        "</mediaList><finder_info><objectNonceId>m_n</objectNonceId></finder_info></finderMegaVideo>",
+        "<finderFeed><objectId>14200000000000000888</objectId><nickname>Publisher</nickname><desc>Long video</desc>",
+        "<megaVideo><objectNonceId>m_n</objectNonceId><objectId>14200000000000000889</objectId></megaVideo>",
+        "</finderFeed>",
+    );
+    // `<authIconType>` and `<mediaList>` are always written.
+    let expected = concat!(
+        "<ContentObject><type>36</type><contentSubStyle>0</contentSubStyle><mediaList/>",
+        "<finderFeed><objectId>14200000000000000888</objectId><nickname>Publisher</nickname><desc>Long video</desc>",
+        "<authIconType>0</authIconType><mediaList/><megaVideo><objectId>14200000000000000889</objectId>",
+        "<objectNonceId>m_n</objectNonceId></megaVideo></finderFeed><finderMegaVideo>",
+        "<objectId>14200000000000000889</objectId><desc>Long</desc><username>v2_publisher@finder</username>",
+        "<mediaList><media><thumbUrl>https://finder.invalid/t2.jpg</thumbUrl>",
+        "<videoPlayDuration>3600</videoPlayDuration></media></mediaList>",
+        "<finder_info><objectNonceId>m_n</objectNonceId></finder_info></finderMegaVideo></ContentObject>",
+    );
+    let row = stored(long);
+    assert_eq!(content_object(&row), expected);
+    let feed = MomentPost::parse(&row).unwrap().finder_feed.unwrap();
+    assert_eq!(
+        (feed.nickname.as_str(), feed.desc.as_str()),
+        ("Publisher", "Long video")
+    );
+
+    // A Channels post without `<finderFeed>` is still one.
+    let row = stored("<contentStyle>28</contentStyle><title>T</title>");
+    let feed = MomentPost::parse(&row).unwrap().finder_feed;
+    assert!(feed == Some(MomentFinderFeed::default()));
+}
+
+#[test]
+fn a_finder_feed_does_not_make_other_types_channels_posts() {
+    let feed = "<finderFeed><nickname>N</nickname><desc>D</desc></finderFeed>";
+    for content_type in [1, 2, 3, 15, 34] {
+        let row = stored(&format!(
+            "<contentStyle>{content_type}</contentStyle><title>T</title>{feed}"
+        ));
+        // The store keeps the element; the type decides what the post is.
+        assert!(row.contains("<finderFeed><nickname>N</nickname>"), "{row}");
+        let post = MomentPost::parse(&row).unwrap();
+        assert_eq!(post.content_type, content_type);
+        assert!(post.finder_feed.is_none(), "{content_type}");
+    }
+}

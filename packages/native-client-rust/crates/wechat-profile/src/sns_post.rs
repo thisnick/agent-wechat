@@ -31,6 +31,11 @@ pub const MOMENT_CONTENT_TEXT: u32 = 2;
 pub const MOMENT_CONTENT_LINK: u32 = 3;
 /// `ContentObject` type of a video post.
 pub const MOMENT_CONTENT_VIDEO: u32 = 15;
+/// `ContentObject` type of a shared Channels post.
+const MOMENT_CONTENT_CHANNELS: u32 = 28;
+/// `ContentObject` type of a shared long Channels video, shown like a
+/// Channels post.
+const MOMENT_CONTENT_CHANNELS_MEGA_VIDEO: u32 = 36;
 
 /// One photo or video of a stored post (`<media>`).
 #[derive(Clone, Default, PartialEq)]
@@ -87,7 +92,8 @@ pub struct MomentLocation {
     pub longitude: f32,
 }
 
-/// A shared Channels post (`<finderFeed>`).
+/// A shared Channels post: its `<finderFeed>`, with empty fields when the
+/// post has none.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct MomentFinderFeed {
     /// Channels author's name.
@@ -123,7 +129,9 @@ pub struct MomentPost {
     pub media: Vec<MomentMedia>,
     /// Location, when the post has one with a place or city.
     pub location: Option<MomentLocation>,
-    /// Shared Channels post.
+    /// Shared Channels post, for a post of a Channels type (28 or 36) only:
+    /// the official client classifies posts by type, so a `<finderFeed>` in
+    /// a post of any other type is not read.
     pub finder_feed: Option<MomentFinderFeed>,
     /// Likes, comments and the other stored details.
     pub extra: MomentLocalExtra,
@@ -197,7 +205,12 @@ impl MomentPost {
             longitude: as_f32(l_node.attr("longitude")),
         })
         .filter(|l| !l.city.is_empty() || !l.poi_name.is_empty());
+        let content_type = as_u32(c.either("contentStyle", "type").text());
         let finder = c.child("finderFeed");
+        let channels = matches!(
+            content_type,
+            MOMENT_CONTENT_CHANNELS | MOMENT_CONTENT_CHANNELS_MEGA_VIDEO
+        );
         let source_nickname = Some(t.str("sourceNickName"))
             .filter(|v| !v.is_empty())
             .unwrap_or_else(|| t.str("publicPhotoAccountNickName"));
@@ -206,7 +219,7 @@ impl MomentPost {
             username: t.str("username").to_owned(),
             create_time: as_u32(t.str("createTime")),
             content_desc: t.str("contentDesc").to_owned(),
-            content_type: as_u32(c.either("contentStyle", "type").text()),
+            content_type,
             content_sub_style: as_u32(c.str("contentSubStyle")),
             title: c.str("title").to_owned(),
             description: c.str("description").to_owned(),
@@ -214,7 +227,7 @@ impl MomentPost {
             source_nickname: source_nickname.to_owned(),
             media,
             location,
-            finder_feed: finder.present().then(|| MomentFinderFeed {
+            finder_feed: channels.then(|| MomentFinderFeed {
                 nickname: finder.str("nickname").to_owned(),
                 desc: finder.str("desc").to_owned(),
             }),
