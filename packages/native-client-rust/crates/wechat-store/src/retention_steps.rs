@@ -96,6 +96,7 @@ pub(super) fn expire_reviews(
             "encrypted_request=x'',encrypted_receipts=x''",
         ),
         ("outgoing_recalls", "encrypted_request=x''"),
+        ("moment_comments", "encrypted_request=x''"),
     ] {
         let rows = {
             let mut query = tx.prepare(&format!(
@@ -230,6 +231,12 @@ pub(super) fn compact(tx: &Transaction, now: i64, budget: &mut i64) -> Result<us
             "'succeeded','failed'",
             "'pending','awaiting_contact_sync'",
         ),
+        (
+            "moment_comments",
+            "encrypted_request=x''",
+            "'succeeded','failed'",
+            "'pending'",
+        ),
     ] {
         compacted += take(
             budget,
@@ -333,6 +340,22 @@ pub(super) fn retire_receipts(tx: &Transaction, now: i64, budget: &mut i64) -> R
             [&id],
         )?;
         tx.execute("DELETE FROM message_forwards WHERE operation_id=?1", [&id])?;
+        tx.execute("DELETE FROM operations WHERE id=?1", [&id])?;
+        retired += take(budget, 1);
+    }
+    let comments = {
+        let mut query = tx.prepare(
+            "SELECT c.operation_id,c.key_hash FROM moment_comments c JOIN operations o ON o.id=c.operation_id WHERE length(c.encrypted_request)=0 AND o.updated_at<=?1 LIMIT ?2",
+        )?;
+        let rows = query.query_map(params![old_forwards, (*budget).max(0)], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    for (id, key) in comments {
+        retire(tx, MOMENT_COMMENT_KEY, &key, now)?;
+        retire(tx, OPERATION_ID, &id, now)?;
+        tx.execute("DELETE FROM moment_comments WHERE operation_id=?1", [&id])?;
         tx.execute("DELETE FROM operations WHERE id=?1", [&id])?;
         retired += take(budget, 1);
     }
