@@ -66,6 +66,7 @@ test("parseArgs parses presets, passthrough commands, strict numeric flags, and 
     "--locked",
   ]);
   assert.equal(passthrough.name, "aw-build-custom");
+  assert.equal(passthrough.type, "large");
   assert.equal(passthrough.typeExplicit, false);
   assert.deepEqual(passthrough.excludes, ["tmp-data"]);
   assert.deepEqual(passthrough.pulls, [{ remotePath: "packages/native-client-rust/target/release/wx", localPath: "./wx" }]);

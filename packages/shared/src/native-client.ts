@@ -418,6 +418,24 @@ export class NativeWeChatClient {
     for (const [k, v] of Object.entries(options ?? {})) if (v != null) query.set(k, String(v));
     return this.request(`v1/accounts/${id(accountId)}/contact-requests${query.size ? `?${query}` : ""}`, { signal });
   }
+  /** List saved favorites, newest change first. Reading the list also starts reading changes from WeChat in the background. */
+  favorites(
+    accountId: string,
+    options?: { type?: import("./native.generated.js").FavoriteType; tag?: number; limit?: number; cursor?: string },
+    signal?: AbortSignal,
+  ): Promise<import("./native.generated.js").FavoriteList> {
+    const query = new URLSearchParams();
+    for (const [k, v] of Object.entries(options ?? {})) if (v != null) query.set(k, String(v));
+    return this.request(`v1/accounts/${id(accountId)}/favorites${query.size ? `?${query}` : ""}`, { signal });
+  }
+  /** Read one saved favorite with the fields of its type. Attachments are described, not downloaded. */
+  favorite(accountId: string, favoriteId: number, signal?: AbortSignal): Promise<import("./native.generated.js").Favorite> {
+    return this.request(`v1/accounts/${id(accountId)}/favorites/${id(String(favoriteId))}`, { signal });
+  }
+  /** List the saved Favorites tags with how many favorites carry each. */
+  favoriteTags(accountId: string, signal?: AbortSignal): Promise<import("./native.generated.js").FavoriteTags> {
+    return this.request(`v1/accounts/${id(accountId)}/favorite-tags`, { signal });
+  }
   /** Read the current request version before accepting or deleting it. */
   contactRequest(accountId: string, requestId: string, signal?: AbortSignal): Promise<NativeContactRequest> {
     return this.request(`v1/accounts/${id(accountId)}/contact-requests/${id(requestId)}`, { signal });

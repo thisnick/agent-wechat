@@ -32,6 +32,11 @@ request EventQuery | object, rejects unknown fields | Options for reading the ev
 request EventQuery.after | string, nullable, default null | Return events after this cursor, a decimal string. Defaults to 0, which returns `event_cursor_expired` once older events have been dropped; use `newest` to start at the end.
 request EventQuery.limit | integer, nullable, min 0, format uint | Events per JSON page. Defaults to 100. The stream ignores it.
 request EventQuery.newest | boolean, default false | True to start at the end of the log instead of a cursor: a JSON page holds the most recent events, oldest first, and its `nextCursor` is the newest event's cursor; the stream sends only events added after it connects, unless a `Last-Event-ID` header resumes it. Cannot be combined with `after`.
+request FavoriteQuery | object, rejects unknown fields | Filters and paging for the Favorites list.
+request FavoriteQuery.cursor | string, nullable | `nextCursor` from the previous page of the same filters.
+request FavoriteQuery.limit | integer, nullable, min 0, format uint | Page size, from 1 to 200. The default is 50.
+request FavoriteQuery.tag | integer, nullable, min 0, format uint32 | Only favorites with this tag ID, from `GET /favorite-tags`.
+request FavoriteQuery.type | string, nullable, values text|image|voice|video|link|location|music|file|chat_history|sight|note|mini_program|channels|other | Only favorites of this type, such as `link` or `chat_history`. `other` is refused.
 request ForwardKeyQuery | object, rejects unknown fields | Query parameters for looking up a message-forward operation by its idempotency key.
 request ForwardKeyQuery.key | string, required | The `Idempotency-Key` originally supplied when creating the forward operation, up to 200 characters.
 request GroupMutationKeyQuery | object, rejects unknown fields | Options for finding a group change by its idempotency key.
@@ -369,6 +374,76 @@ response CustomStickerList.items[].original.sha256 | string, required, nullable 
 response CustomStickerList.items[].original.state | string, required | `pending` (not downloaded yet, or its download is queued or running), `available` (downloaded and checked), `failed` or `cancelled` (its last download ended without bytes), `expired` (WeChat no longer has it) or `unsupported`.
 response CustomStickerList.items[].original.variant | string, required, values best|thumbnail|standard|original|normal|encoded | Which copy this is, as advertised by the message.
 response CustomStickerList.revision | string, required | Ordered-identity digest, returned as the HTTP entity tag.
+response Favorite | object | One favorite with the fields of its type.
+response Favorite.chatHistory | array of object, required, nullable | The messages, for a saved chat history. Null for other types.
+response Favorite.chatHistory[] | object | One message of a saved chat history.
+response Favorite.chatHistory[].description | string, required, nullable | The message text or description. Null when there is none.
+response Favorite.chatHistory[].senderName | string, required, nullable | The sender's display name as saved. Null when there is none.
+response Favorite.chatHistory[].sentAt | integer, required, nullable, min 0, format uint32 | When the message was sent, in Unix seconds. Null when unknown.
+response Favorite.chatHistory[].time | string, required, nullable | The time text shown with the message, as saved. Null when there is none.
+response Favorite.chatHistory[].type | string, required, values text|image|voice|video|link|location|music|file|sight|chat_history|mini_program|note|channels|other | What the message is.
+response Favorite.createdAt | integer, required, nullable, min 0, format uint32 | When the saved message or item was created, in Unix seconds. Null when unknown.
+response Favorite.dataItems | array of object, required | Attachments and entries, in saved order. Empty when there are none.
+response Favorite.dataItems[] | object | One attachment or entry inside a favorite. Its content is not downloaded.
+response Favorite.dataItems[].description | string, required, nullable | Description or text. Null when there is none.
+response Favorite.dataItems[].format | string, required, nullable | File format, such as `pdf`. Null when there is none.
+response Favorite.dataItems[].size | integer, required, nullable, min 0, format uint64 | Size in bytes. Null when unknown.
+response Favorite.dataItems[].title | string, required, nullable | Title, such as a file name. Null when there is none.
+response Favorite.dataItems[].type | string, required, values text|image|voice|video|link|location|music|file|sight|chat_history|mini_program|note|channels|other | What the entry is.
+response Favorite.dataItems[].typeCode | integer, required, nullable, format int32 | WeChat's number for the entry type. Null when the entry has none.
+response Favorite.description | string, required, nullable | Description or text; a link's page description when the favorite has none of its own. Null when there is none or the favorite is pending.
+response Favorite.id | integer, required, min 0, format uint32 | Favorite ID. Pass it to `GET /favorites/{id}`.
+response Favorite.link | object, required, nullable | The link, for a link favorite. Null otherwise.
+response Favorite.link.description | string, required, nullable | The page description. Null when there is none.
+response Favorite.link.title | string, required, nullable | The page title. Null when there is none.
+response Favorite.link.url | string, required, nullable | The page address. Null when the favorite carries none.
+response Favorite.location | object, required, nullable | The location, for a location favorite. Null otherwise.
+response Favorite.location.label | string, required, nullable | Address text. Null when there is none.
+response Favorite.location.latitude | number, required, nullable, format double | Latitude in degrees, as saved. Null when missing.
+response Favorite.location.longitude | number, required, nullable, format double | Longitude in degrees, as saved. Null when missing.
+response Favorite.location.poiName | string, required, nullable | Place name. Null when there is none.
+response Favorite.source | object, required | Where the favorite was saved from.
+response Favorite.source.chat | string, required, nullable | ID of the group it was saved from. Null when it was not saved from a group.
+response Favorite.source.from | string, required, nullable | ID of the account whose message or post was saved. Null when unknown.
+response Favorite.source.sourceId | string, required, nullable | WeChat's own identifier for the saved message or source. Null when none.
+response Favorite.status | string, required, values pending|complete | Whether the favorite's details are stored yet.
+response Favorite.tags | array of object, required | The favorite's tags, in the order WeChat lists them.
+response Favorite.tags[] | object | A tag on a favorite.
+response Favorite.tags[].id | integer, required, min 0, format uint32 | Tag ID.
+response Favorite.tags[].name | string, required, nullable | Tag name. Null when the tag itself has not been synced yet.
+response Favorite.title | string, required, nullable | Title; a link's page title when the favorite has none of its own. Null when there is none or the favorite is pending.
+response Favorite.type | string, required, values text|image|voice|video|link|location|music|file|chat_history|sight|note|mini_program|channels|other | What the favorite is.
+response Favorite.typeCode | integer, required, format int32 | WeChat's number for the type, also for types this build does not name.
+response Favorite.updatedAt | integer, required, min 0, format uint32 | When the favorite last changed, in Unix seconds.
+response FavoriteList | object | One page of favorites, newest change first.
+response FavoriteList.items | array of object, required | Favorites on this page.
+response FavoriteList.items[] | object | One favorite in a list.
+response FavoriteList.items[].createdAt | integer, required, nullable, min 0, format uint32 | When the saved message or item was created, in Unix seconds. Null when unknown.
+response FavoriteList.items[].description | string, required, nullable | Description or text; a link's page description when the favorite has none of its own. Null when there is none or the favorite is pending.
+response FavoriteList.items[].id | integer, required, min 0, format uint32 | Favorite ID. Pass it to `GET /favorites/{id}`.
+response FavoriteList.items[].source | object, required | Where the favorite was saved from.
+response FavoriteList.items[].source.chat | string, required, nullable | ID of the group it was saved from. Null when it was not saved from a group.
+response FavoriteList.items[].source.from | string, required, nullable | ID of the account whose message or post was saved. Null when unknown.
+response FavoriteList.items[].source.sourceId | string, required, nullable | WeChat's own identifier for the saved message or source. Null when none.
+response FavoriteList.items[].status | string, required, values pending|complete | Whether the favorite's details are stored yet.
+response FavoriteList.items[].tags | array of object, required | The favorite's tags, in the order WeChat lists them.
+response FavoriteList.items[].tags[] | object | A tag on a favorite.
+response FavoriteList.items[].tags[].id | integer, required, min 0, format uint32 | Tag ID.
+response FavoriteList.items[].tags[].name | string, required, nullable | Tag name. Null when the tag itself has not been synced yet.
+response FavoriteList.items[].title | string, required, nullable | Title; a link's page title when the favorite has none of its own. Null when there is none or the favorite is pending.
+response FavoriteList.items[].type | string, required, values text|image|voice|video|link|location|music|file|chat_history|sight|note|mini_program|channels|other | What the favorite is.
+response FavoriteList.items[].typeCode | integer, required, format int32 | WeChat's number for the type, also for types this build does not name.
+response FavoriteList.items[].updatedAt | integer, required, min 0, format uint32 | When the favorite last changed, in Unix seconds.
+response FavoriteList.nextCursor | string, required, nullable | Cursor of the next page. Null on the last page.
+response FavoriteList.usage | object, required, nullable | Storage usage, once WeChat has reported it since the daemon started. Null before that.
+response FavoriteList.usage.totalBytes | integer, required, min 0, format uint64 | Bytes available in total.
+response FavoriteList.usage.usedBytes | integer, required, min 0, format uint64 | Bytes in use.
+response FavoriteTags | object | Every Favorites tag, in WeChat's order.
+response FavoriteTags.tags | array of object, required | The tags.
+response FavoriteTags.tags[] | object | A Favorites tag.
+response FavoriteTags.tags[].id | integer, required, min 0, format uint32 | Tag ID. Pass it as `tag` to list the tag's favorites.
+response FavoriteTags.tags[].itemCount | integer, required, min 0, format uint64 | How many favorites carry the tag.
+response FavoriteTags.tags[].name | string, required | Tag name.
 response MediaAsset | object | One copy of a message's attachment, and whether its bytes have been downloaded and checked.
 response MediaAsset.accountId | string, required | ID of the account the attachment belongs to.
 response MediaAsset.actualVariant | string, required, nullable, values best|thumbnail|standard|original|normal|encoded | Which copy the cached bytes really are, once checked. Null until bytes are cached.
@@ -2073,6 +2148,9 @@ route GET /v1/accounts/{a}/downloads/{id} | scope varies, response MessageDownlo
 route GET /v1/accounts/{a}/downloads/{id}/content | scope varies, response application/octet-stream | Stream a ready download bundle as one raw file (single item) or a ZIP archive (multiple items). Scope: Needs read; bundles containing media attachments also need media.
 route GET /v1/accounts/{a}/events | scope read, query EventQuery, response untyped or sse NativeEvent, sdk response NativeEvent | Read events after a cursor as a JSON page. With Accept: text/event-stream it streams them instead.
 route GET /v1/accounts/{a}/events/stream | scope read, query EventQuery, response sse NativeEvent, sdk response NativeEvent | Stream events as server-sent events, resuming after a cursor or Last-Event-ID.
+route GET /v1/accounts/{a}/favorite-tags | scope read, response FavoriteTags, sdk response FavoriteTags | List the saved Favorites tags with how many favorites carry each.
+route GET /v1/accounts/{a}/favorites | scope read, query FavoriteQuery, response FavoriteList, sdk response FavoriteList | List saved favorites, newest change first. Reading the first page also starts reading changes from WeChat in the background.
+route GET /v1/accounts/{a}/favorites/{id} | scope read, response Favorite, sdk response Favorite | Read one saved favorite with the fields of its type. Attachments are described, not downloaded.
 route GET /v1/accounts/{a}/forwards/by-idempotency-key | scope read and send, query ForwardKeyQuery, response NativeOperation, sdk response NativeOperation | Inspect a message-forward operation using its original idempotency key.
 route GET /v1/accounts/{a}/group-mutations/by-idempotency-key | scope admin, query GroupMutationKeyQuery, response NativeOperation, sdk response NativeOperation | Find a group change by the Idempotency-Key it was submitted with.
 route GET /v1/accounts/{a}/groups | scope read, query PageQuery, response NativeGroupPage, sdk response NativePage<NativeGroup> | List the saved groups.
