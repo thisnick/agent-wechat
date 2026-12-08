@@ -38,19 +38,42 @@ pub struct MomentNoticeRecord {
     pub reply_comment_id: i32,
     /// The action's `ReplyCommentId2` (field 12 of `serialized_comment_buf`).
     pub reply_comment_id2: u64,
-    /// Whether the notice stores an answered comment (`serialized_ref_buf`
-    /// is not empty).
+    /// Whether `serialized_ref_buf` is not empty. WeChat can send an
+    /// answered-comment action that names nothing with a plain comment, so
+    /// this alone does not make a reply; see [`Self::is_reply`].
     pub has_reference: bool,
-    /// The answered comment's author (field 1 of `serialized_ref_buf`).
+    /// The answered comment's author (field 1 of `serialized_ref_buf`), or
+    /// empty.
     pub reference_username: String,
+    /// The answered comment's own 32-bit ID (field 10 of
+    /// `serialized_ref_buf`), or 0.
+    pub reference_comment_id: i32,
+    /// The answered comment's own 64-bit ID (field 13 of
+    /// `serialized_ref_buf`), or 0.
+    pub reference_comment_id2: u64,
 }
 
 impl MomentNoticeRecord {
-    /// Whether the notice is a reply to another comment, as its stored action
-    /// says: a comment with an answered comment or a reply comment ID.
+    /// Whether the notice is a reply to another comment: a comment whose
+    /// stored action names the comment it answers, by a reply comment ID or an
+    /// answered-comment action that names a user or comment. An
+    /// answered-comment action that names nothing does not make a reply, as
+    /// the official client's related-to-me rule reads only its user.
     pub fn is_reply(&self) -> bool {
+        let (id, id2) = self.replied_comment();
         self.kind == super::MOMENT_ACTION_COMMENT
-            && (self.has_reference || self.reply_comment_id != 0 || self.reply_comment_id2 != 0)
+            && (id != 0 || id2 != 0 || !self.reference_username.is_empty())
+    }
+
+    /// The (32-bit, 64-bit) IDs of the comment a reply answers: the action's
+    /// reply comment IDs when set, otherwise the answered-comment action's own
+    /// IDs; (0, 0) when the notice names neither.
+    pub fn replied_comment(&self) -> (i32, u64) {
+        if self.reply_comment_id != 0 || self.reply_comment_id2 != 0 {
+            (self.reply_comment_id, self.reply_comment_id2)
+        } else {
+            (self.reference_comment_id, self.reference_comment_id2)
+        }
     }
 }
 
@@ -128,6 +151,8 @@ fn record(row: NoticeRow) -> MomentNoticeRecord {
         reply_comment_id2: varint(&action, 12),
         has_reference: !refer.is_empty(),
         reference_username: text(&reference, 1),
+        reference_comment_id: varint(&reference, 10) as u32 as i32,
+        reference_comment_id2: varint(&reference, 13),
     }
 }
 

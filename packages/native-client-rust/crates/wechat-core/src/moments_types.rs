@@ -211,8 +211,8 @@ pub struct MomentNotice {
     pub text: String,
     /// The comment's ID, written in decimal, for a comment, reply or mention.
     pub comment_id: Option<String>,
-    /// The comment a reply answers.
-    pub reply_to: Option<MomentReplyTo>,
+    /// The comment a reply answers; null for anything but a reply.
+    pub reply_to: Option<MomentNoticeReplyTo>,
     /// When, in Unix seconds.
     pub at: i64,
     /// Whether it is unread. Notices of a muted post arrive read.
@@ -220,6 +220,17 @@ pub struct MomentNotice {
     /// Whether it concerns this account: a mention, a reply to one of its
     /// comments, or one WeChat flags as concerning it.
     pub related_to_me: bool,
+}
+
+/// The comment a reply notice answers, as far as the notice names it.
+#[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MomentNoticeReplyTo {
+    /// Its comment ID, written in decimal, or null when the notice does not
+    /// name it.
+    pub id: Option<String>,
+    /// Its author, or null when the notice does not name them.
+    pub user: Option<String>,
 }
 
 /// What a Moments notice says happened.
@@ -259,9 +270,11 @@ pub struct MomentCommentResult {
     /// The new comment's ID, written in decimal, once WeChat accepted it and
     /// its reply named it.
     pub comment_id: Option<String>,
-    /// The new comment as the profile now stores it. Only the reply to the
-    /// request that created or repeated the comment carries it; read the post
-    /// for it later.
+    /// The new comment as the profile stores it, only in the response to a
+    /// `POST .../comments` made after the comment succeeded (a repeat with
+    /// the same key). The operation read under `/account-operations` carries
+    /// only `commentId`; read the post with `GET .../moments/{id}` for the
+    /// comment itself.
     pub comment: Option<MomentComment>,
     /// Whether WeChat has the comment.
     pub remote_outcome: MomentCommentOutcome,

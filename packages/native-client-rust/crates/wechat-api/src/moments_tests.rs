@@ -301,6 +301,8 @@ async fn notices_are_served_from_the_profile_newest_first() {
     );
     assert_eq!(page["items"][1]["momentId"], (BIG + 1).to_string());
     assert_eq!(page["items"][1]["commentId"], "12");
+    // A plain comment answers nothing.
+    assert_eq!(page["items"][1]["replyTo"], Value::Null);
     let next = parsed.next.unwrap();
     let (status, page) = get(&app, &format!("one/moment-notices?before={next}")).await;
     assert_eq!(status, 200, "{page}");

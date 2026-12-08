@@ -3,7 +3,7 @@
 //! profile's `SnsMessage_tmp3`, read from there as the official client lists
 //! them, newest first. Unread counts are read, not stored.
 use crate::moments::coded;
-use crate::moments_types::{MomentNotice, MomentNoticeKind, MomentNoticePage, MomentReplyTo};
+use crate::moments_types::{MomentNotice, MomentNoticeKind, MomentNoticePage, MomentNoticeReplyTo};
 use crate::Core;
 use anyhow::{ensure, Result};
 use std::sync::Arc;
@@ -72,9 +72,14 @@ pub(crate) fn notice(record: &MomentNoticeRecord) -> MomentNotice {
         MOMENT_ACTION_MENTION => MomentNoticeKind::Mention,
         _ => MomentNoticeKind::Other,
     };
-    let reply_to = (kind == MomentNoticeKind::Reply).then(|| MomentReplyTo {
-        id: comment_id(record.reply_comment_id, record.reply_comment_id2).unwrap_or_default(),
-        user: record.reference_username.clone(),
+    // A reply names the comment it answers by the action's reply IDs or by
+    // the answered comment's own IDs; what it does not name stays null.
+    let reply_to = (kind == MomentNoticeKind::Reply).then(|| {
+        let (id, id2) = record.replied_comment();
+        MomentNoticeReplyTo {
+            id: comment_id(id, id2),
+            user: non_empty(&record.reference_username),
+        }
     });
     MomentNotice {
         id: record.local_id.to_string(),
@@ -151,6 +156,12 @@ mod tests {
         assert_eq!(comment.kind, MomentNoticeKind::Comment);
         assert_eq!(comment.comment_id.as_deref(), Some("12"));
         assert!(comment.reply_to.is_none());
+        // An answered-comment action that names nothing leaves a comment.
+        let mut empty = record(MOMENT_ACTION_COMMENT);
+        empty.has_reference = true;
+        let empty = notice(&empty);
+        assert_eq!(empty.kind, MomentNoticeKind::Comment);
+        assert!(empty.reply_to.is_none());
         let mut reply = record(MOMENT_ACTION_COMMENT);
         reply.has_reference = true;
         reply.reply_comment_id = 3;
@@ -159,8 +170,24 @@ mod tests {
         assert_eq!(reply.kind, MomentNoticeKind::Reply);
         let target = reply.reply_to.unwrap();
         assert_eq!(
-            (target.id.as_str(), target.user.as_str()),
-            ("3", "wxid_self")
+            (target.id.as_deref(), target.user.as_deref()),
+            (Some("3"), Some("wxid_self"))
+        );
+        // Without reply IDs, the answered comment's own ID names it.
+        let mut by_reference = record(MOMENT_ACTION_COMMENT);
+        by_reference.has_reference = true;
+        by_reference.reference_comment_id = 73;
+        by_reference.reference_username = "wxid_self".into();
+        let target = notice(&by_reference).reply_to.unwrap();
+        assert_eq!(target.id.as_deref(), Some("73"));
+        // A reply naming only its author has no target ID.
+        let mut user_only = record(MOMENT_ACTION_COMMENT);
+        user_only.has_reference = true;
+        user_only.reference_username = "wxid_self".into();
+        let target = notice(&user_only).reply_to.unwrap();
+        assert_eq!(
+            (target.id, target.user.as_deref()),
+            (None, Some("wxid_self"))
         );
         assert_eq!(
             notice(&record(MOMENT_ACTION_MENTION)).kind,

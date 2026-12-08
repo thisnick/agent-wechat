@@ -507,3 +507,47 @@ fn a_failed_comment_is_recorded_as_the_official_client_records_it() {
         (3, 1_790_000_700, (BIG + 1) as i64, "text".into(), expected)
     );
 }
+
+#[test]
+fn only_a_reference_that_names_a_comment_or_user_makes_a_reply() {
+    let (_temp, location, keys, options) = profile();
+    let with = |client: &str, comment_buf: Vec<u8>, ref_buf: Vec<u8>| {
+        let mut n = notice(MOMENT_ACTION_COMMENT, client, 0, None);
+        n.comment_buf = comment_buf;
+        n.ref_buf = ref_buf;
+        MomentSyncWrite::Notice(n)
+    };
+    // SnsAction {1 "wxid_friend", 5 Type 2, 10 CommentId 73}: a comment that
+    // replies to nothing by its own fields.
+    let plain = b"\x0a\x0bwxid_friend\x28\x02\x50\x49".to_vec();
+    let writes = [
+        // Sent with an answered-comment action that names nothing:
+        // SnsAction {5 Type 0, 6 Source 0}.
+        with("plain", plain.clone(), vec![0x28, 0x00, 0x30, 0x00]),
+        // The answered comment named by its own author and ID only:
+        // SnsAction {1 "synthetic_self", 10 CommentId 73}.
+        with(
+            "reply",
+            plain.clone(),
+            [&[0x0a, OWN.len() as u8][..], OWN.as_bytes(), &[0x50, 0x49]].concat(),
+        ),
+        // Named by the action's 64-bit reply comment ID only: 12 ReplyCommentId2 9000.
+        with("reply64", [plain, vec![0x60, 0xa8, 0x46]].concat(), vec![]),
+    ];
+    apply_moments_sync(&location, &keys, &writes, &options).unwrap();
+    let read = reader(&location, &keys)
+        .moment_notices(None, 10, false)
+        .unwrap();
+    let [reply64, reply, plain] = read.as_slice() else {
+        panic!("three notices expected");
+    };
+    assert!(!plain.is_reply() && plain.has_reference);
+    assert_eq!(plain.replied_comment(), (0, 0));
+    assert!(reply.is_reply());
+    assert_eq!(
+        (reply.replied_comment(), reply.reference_username.as_str()),
+        ((73, 0), OWN)
+    );
+    assert!(reply64.is_reply() && reply64.reference_username.is_empty());
+    assert_eq!(reply64.replied_comment(), (0, 9000));
+}
