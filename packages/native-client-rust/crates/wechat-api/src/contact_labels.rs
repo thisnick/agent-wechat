@@ -93,7 +93,7 @@ pub(crate) const ROUTES: &[Route] = &[
         response: Body::Type("NativeOperation"),
         status: 202,
         sdk: &[("response", "NativeOperation")],
-        summary: "Delete a saved contact label, addressed by its ID. WeChat removes it from its contacts. Takes no idempotency key; a label that is already gone returns 404 `contact_label_not_found`.",
+        summary: "Delete a saved contact label, addressed by its ID. It no longer shows on any contact. Takes no idempotency key; a label that is already gone returns 404 `contact_label_not_found`.",
     },
 ];
 

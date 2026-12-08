@@ -240,7 +240,7 @@ impl ContactAccount {
         self.mutate_label(ContactMutation::RenameLabel { label_id, name })
             .await
     }
-    /// Delete a saved contact label; WeChat removes it from its contacts.
+    /// Delete a saved contact label; it no longer shows on any contact.
     pub async fn delete_label(&self, label_id: u32) -> Result<Operation> {
         self.mutate_label(ContactMutation::DeleteLabel { label_id })
             .await

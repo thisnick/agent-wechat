@@ -337,7 +337,7 @@ impl Core {
     /// Add each contact's saved labels as `labels: [{id, name}]`, in the
     /// order the contact's list names them. Like the official client, an ID
     /// the saved label list doesn't have is left out: a label deleted on
-    /// WeChat stays in the contact's stored list (WeChat sends no update),
+    /// WeChat stays in the contact's stored list (WeChat may not send the contact again),
     /// and a label new to this account appears once the queued list fetch
     /// brings it. A contact without a saved list, or with one this build
     /// can't read, gets an empty array.
