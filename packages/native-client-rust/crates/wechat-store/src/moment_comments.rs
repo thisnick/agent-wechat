@@ -342,10 +342,25 @@ impl Store {
                 _ => (MomentCommentPhase::NeedsReview, "unknown"),
             };
             op.result["remoteOutcome"] = serde_json::json!(outcome);
-            op.result["code"] = serde_json::json!("operation_interrupted");
+            op.result["code"] = serde_json::json!(codes::OPERATION_INTERRUPTED.as_str());
             self.finish_moment_comment(&op, phase)?;
         }
         Ok(ids.len())
+    }
+
+    /// Move a comment still marked as handed to WeChat to needs review, with
+    /// the outcome unknown and `code`. Used when its outcome could not be
+    /// recorded; any other phase is left as it is. Returns whether it moved.
+    pub fn interrupt_moment_comment(&self, account: &str, id: &str, code: &str) -> Result<bool> {
+        let record = self.moment_comment(account, id)?;
+        if record.phase != MomentCommentPhase::Submitting {
+            return Ok(false);
+        }
+        let mut op = record.operation;
+        op.result["remoteOutcome"] = serde_json::json!("unknown");
+        op.result["code"] = serde_json::json!(code);
+        self.finish_moment_comment(&op, MomentCommentPhase::NeedsReview)?;
+        Ok(true)
     }
 }
 
@@ -449,5 +464,9 @@ mod tests {
             .unwrap_err();
         assert!(codes::INVALID_MOMENT_COMMENT_TRANSITION.is(&error));
         assert_eq!(store.recover_moment_comments("one").unwrap(), 0);
+        // Only a comment marked as handed over can be interrupted.
+        assert!(!store
+            .interrupt_moment_comment("one", "sent", "submission_outcome_unknown")
+            .unwrap());
     }
 }

@@ -68,12 +68,18 @@ impl Store {
     /// Staged Moments sync replies not yet applied, oldest first: their IDs
     /// and sealed payloads. Retire each with [`Store::finish_sync`].
     pub fn pending_moments_sync(&self, account: &str) -> Result<Vec<(String, Vec<u8>)>> {
+        self.pending_sync_stream(account, STREAM)
+    }
+
+    /// Whether a staged Moments sync reply waits to be applied, without
+    /// reading any payload.
+    pub fn has_pending_moments_sync(&self, account: &str) -> Result<bool> {
         self.control(account, |db| {
-            let mut query = db.prepare(
-                "SELECT id,payload FROM apply_intents WHERE stream=?1 AND state='pending' ORDER BY created_at,id LIMIT 100",
-            )?;
-            let rows = query.query_map([STREAM], |r| Ok((r.get(0)?, r.get(1)?)))?;
-            Ok(rows.collect::<rusqlite::Result<_>>()?)
+            Ok(db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM apply_intents WHERE stream=?1 AND state='pending')",
+                [STREAM],
+                |r| r.get(0),
+            )?)
         })
     }
 }
@@ -109,6 +115,7 @@ mod tests {
             b"key-1"
         );
         assert_eq!(store.pending_moments_sync("one").unwrap().len(), 1);
+        assert!(store.has_pending_moments_sync("one").unwrap());
         // A repeat keeps the staged row and is not fresh.
         assert!(!store
             .stage_moments_sync("one", "m1", b"sealed", Some(b"key-1"), b"key-1")
@@ -116,5 +123,6 @@ mod tests {
         store.finish_sync("one", "m1").unwrap();
         assert_eq!(store.pending_sync_count("one").unwrap(), 0);
         assert!(store.pending_moments_sync("one").unwrap().is_empty());
+        assert!(!store.has_pending_moments_sync("one").unwrap());
     }
 }

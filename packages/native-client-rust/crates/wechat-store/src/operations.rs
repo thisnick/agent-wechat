@@ -875,7 +875,11 @@ impl Store {
             )? as usize)
         })
     }
-    fn pending_sync_stream(&self, account: &str, stream: &str) -> Result<Vec<(String, Vec<u8>)>> {
+    pub(crate) fn pending_sync_stream(
+        &self,
+        account: &str,
+        stream: &str,
+    ) -> Result<Vec<(String, Vec<u8>)>> {
         self.control(account,|db|{
         let mut q=db.prepare("SELECT id,payload FROM apply_intents WHERE stream=?1 AND state='pending' ORDER BY created_at,id LIMIT 100")?;
         let rows=q.query_map([stream],|r|Ok((r.get(0)?,r.get(1)?)))?;Ok(rows.collect::<rusqlite::Result<_>>()?)

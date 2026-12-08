@@ -779,6 +779,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     ),
     (codes::OPERATION_EXPIRED, 410, "operation_expired"),
     (codes::OPERATION_IN_PROGRESS, 409, "operation_in_progress"),
+    (codes::OPERATION_INTERRUPTED, 500, "operation_failed"),
     (codes::OPUS_DECODE_FAILED, 500, "operation_failed"),
     (
         codes::ORDINARY_CONTACT_REQUIRED,
@@ -1109,6 +1110,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     (codes::STICKER_TRIM_INVALID, 400, "sticker_trim_invalid"),
     (codes::STICKER_UPLOAD_REJECTED, 500, "operation_failed"),
     (codes::STICKER_VERSION_UNAVAILABLE, 500, "operation_failed"),
+    (codes::SUBMISSION_OUTCOME_UNKNOWN, 500, "operation_failed"),
     (
         codes::SYNC_CONTROL_RECEIPT_CONFLICT,
         500,
