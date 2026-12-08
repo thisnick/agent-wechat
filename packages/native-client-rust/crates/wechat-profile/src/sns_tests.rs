@@ -742,3 +742,33 @@ fn a_null_break_flag_reads_as_joined() {
         Some(0)
     );
 }
+
+#[test]
+fn delete_moment_removes_post_and_timeline_rows() {
+    let (_temp, location, keys, options) = profile();
+    let feed = MomentTimeline::Feed;
+    let album = MomentTimeline::Album("wxid_a".into());
+    let rows = [post(BIG + 2, "wxid_a"), post(BIG + 1, "wxid_a")];
+    apply_moments_page(&location, &keys, &feed, 0, &rows, &options).unwrap();
+    apply_moments_page(&location, &keys, &album, 0, &rows, &options).unwrap();
+
+    assert!(delete_moment(&location, &keys, BIG + 2, &options).unwrap());
+    assert!(!delete_moment(&location, &keys, BIG + 2, &options).unwrap());
+    let r = reader(&location, &keys);
+    assert!(r.moment(BIG + 2).unwrap().is_none());
+    assert!(r.moment(BIG + 1).unwrap().is_some());
+    assert_eq!(
+        listed(&location, &keys, &feed)
+            .iter()
+            .map(|p| p.0)
+            .collect::<Vec<_>>(),
+        [BIG + 1]
+    );
+    assert_eq!(
+        listed(&location, &keys, &album)
+            .iter()
+            .map(|p| p.0)
+            .collect::<Vec<_>>(),
+        [BIG + 1]
+    );
+}

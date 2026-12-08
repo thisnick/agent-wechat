@@ -151,7 +151,7 @@ pub(crate) fn parse_id(value: &str) -> Result<u64> {
 /// Moments service is `moments_rejected` (its service code is logged with the
 /// request's name, without account data), an error that already has a code
 /// keeps it, and any other is `moments_request_failed`.
-fn failed(request: &'static str) -> impl Fn(anyhow::Error) -> anyhow::Error {
+pub(crate) fn failed(request: &'static str) -> impl Fn(anyhow::Error) -> anyhow::Error {
     move |error| match error.downcast_ref::<wechat_protocol::ServiceRejected>() {
         Some(rejection) if matches!(rejection.service, wechat_protocol::Service::Moments) => {
             eprintln!(
@@ -269,7 +269,11 @@ impl Core {
 
     /// Make sure the profile has `sns/sns.db`, creating it with the official
     /// layout and publishing its key when absent.
-    fn ensure_moments_database(&self, account: &str, state: &AccountState) -> Result<()> {
+    pub(crate) fn ensure_moments_database(
+        &self,
+        account: &str,
+        state: &AccountState,
+    ) -> Result<()> {
         let (location, mut keys) = self.profile_location_keys(account)?;
         let relative = "sns/sns.db";
         let exists = location.root().join("db_storage").join(relative).exists();

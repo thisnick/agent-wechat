@@ -1,4 +1,4 @@
-import type { Moment, MomentMediaQuery, MomentPage, MomentQuery, MomentsQuery, NativeContactLabelList, NativeOperation } from "./native.generated.js";
+import type { Moment, MomentCommentInput, MomentMediaQuery, MomentPage, MomentQuery, MomentsQuery, MomentSyncInput, MomentSyncPage, NativeContactLabelList, NativeOperation } from "./native.generated.js";
 import type { NativeBinaryContent } from "./native-images.ts";
 import { NativeImageMethods } from "./native-images.ts";
 import { id } from "./native-transport.ts";
@@ -54,6 +54,31 @@ export class NativeSocialMethods extends NativeImageMethods {
     if (variant !== undefined && variant !== "thumb" && variant !== "full") throw new Error("Invalid Moments media variant");
     const path = `v1/accounts/${id(accountId)}/moments/${id(postId)}/media/${index}/content${variant ? `?variant=${variant}` : ""}`;
     return this.binaryContent(path, ["image/", "video/"], maxBytes, signal);
+  }
+  /** Like one Moments post and return its updated state. */
+  likeMoment(accountId: string, postId: string): Promise<Moment> {
+    return this.request(`v1/accounts/${id(accountId)}/moments/${id(postId)}/like`, { method: "POST" });
+  }
+  /** Remove the account's like from one Moments post and return its updated state. */
+  unlikeMoment(accountId: string, postId: string): Promise<Moment> {
+    return this.request(`v1/accounts/${id(accountId)}/moments/${id(postId)}/like`, { method: "DELETE" });
+  }
+  /** Post a comment or reply on one Moments post and return its updated state. */
+  commentMoment(accountId: string, postId: string, input: MomentCommentInput): Promise<Moment> {
+    return this.request(`v1/accounts/${id(accountId)}/moments/${id(postId)}/comments`, { method: "POST", body: JSON.stringify(input) });
+  }
+  /** Delete one own comment on a Moments post and return its updated state. */
+  deleteMomentComment(accountId: string, postId: string, commentId: number): Promise<Moment> {
+    if (!Number.isInteger(commentId) || commentId === 0) throw new Error("Invalid Moments comment ID");
+    return this.request(`v1/accounts/${id(accountId)}/moments/${id(postId)}/comments/${commentId}`, { method: "DELETE" });
+  }
+  /** Delete one own Moments post on WeChat and remove it from the profile. */
+  deleteMoment(accountId: string, postId: string): Promise<void> {
+    return this.request(`v1/accounts/${id(accountId)}/moments/${id(postId)}`, { method: "DELETE" });
+  }
+  /** Read one batch of Moments sync notifications and post updates. */
+  syncMoments(accountId: string, input: MomentSyncInput = {}): Promise<MomentSyncPage> {
+    return this.request(`v1/accounts/${id(accountId)}/moments/sync`, { method: "POST", body: JSON.stringify(input) });
   }
 }
 

@@ -190,3 +190,65 @@ pub struct MomentPage {
     /// a limit on what the author shows; null otherwise.
     pub notice: Option<String>,
 }
+
+/// Body for posting a comment or reply on a Moments post.
+#[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MomentCommentInput {
+    /// Plain text content of the comment (1 to 2000 UTF-8 bytes).
+    pub content: String,
+    /// Optional comment ID to reply to on the same post.
+    #[ts(optional)]
+    pub reply_to_comment_id: Option<i32>,
+}
+
+/// Body for requesting one Moments sync batch.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MomentSyncInput {
+    /// Base64-encoded Moments sync key from a previous batch, or omitted for initial sync.
+    #[ts(optional)]
+    pub cursor: Option<String>,
+}
+
+/// One notification event decoded from a Moments sync batch (command 46).
+#[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MomentSyncEvent {
+    /// Target post ID in decimal.
+    pub post_id: String,
+    /// Acting WeChat ID.
+    pub from_user: String,
+    /// Acting user display name.
+    pub from_name: String,
+    /// Target WeChat ID.
+    pub to_user: String,
+    /// Target user display name.
+    pub to_name: String,
+    /// Action kind: `1` like, `2` comment, `5` mention (or server-specific value).
+    pub kind: u32,
+    /// Comment text when `kind` is a comment.
+    pub content: String,
+    /// Server-assigned comment ID, when present.
+    pub comment_id: Option<i32>,
+    /// Parent comment ID when replying to an existing comment.
+    pub reply_comment_id: Option<i32>,
+    /// Unix timestamp in seconds when supplied by the server.
+    pub created_at: Option<u32>,
+}
+
+/// Result of one Moments sync batch (`mmsnssync`).
+#[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MomentSyncPage {
+    /// Merged base64-encoded sync cursor to pass on the next sync request.
+    pub cursor: String,
+    /// Continuation flags returned by the server, if any.
+    pub continuation_flags: Option<u32>,
+    /// Interaction events received in this batch (command 46).
+    pub events: Vec<MomentSyncEvent>,
+    /// Decimal IDs of posts updated in the local profile from this batch (command 45).
+    pub updated_post_ids: Vec<String>,
+    /// Command IDs carried in the batch that this build left unapplied.
+    pub unknown_command_ids: Vec<i32>,
+}

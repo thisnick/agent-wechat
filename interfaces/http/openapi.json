@@ -4774,6 +4774,28 @@
         ],
         "type": "object"
       },
+      "MomentCommentInput": {
+        "additionalProperties": false,
+        "description": "Body for posting a comment or reply on a Moments post.",
+        "properties": {
+          "content": {
+            "description": "Plain text content of the comment (1 to 2000 UTF-8 bytes).",
+            "type": "string"
+          },
+          "replyToCommentId": {
+            "description": "Optional comment ID to reply to on the same post.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "content"
+        ],
+        "type": "object"
+      },
       "MomentKind": {
         "description": "What a Moments post holds.",
         "oneOf": [
@@ -5136,6 +5158,141 @@
           "md5",
           "width",
           "height"
+        ],
+        "type": "object"
+      },
+      "MomentSyncEvent": {
+        "description": "One notification event decoded from a Moments sync batch (command 46).",
+        "properties": {
+          "commentId": {
+            "description": "Server-assigned comment ID, when present.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "content": {
+            "description": "Comment text when `kind` is a comment.",
+            "type": "string"
+          },
+          "createdAt": {
+            "description": "Unix timestamp in seconds when supplied by the server.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "fromName": {
+            "description": "Acting user display name.",
+            "type": "string"
+          },
+          "fromUser": {
+            "description": "Acting WeChat ID.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "Action kind: `1` like, `2` comment, `5` mention (or server-specific value).",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "postId": {
+            "description": "Target post ID in decimal.",
+            "type": "string"
+          },
+          "replyCommentId": {
+            "description": "Parent comment ID when replying to an existing comment.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "toName": {
+            "description": "Target user display name.",
+            "type": "string"
+          },
+          "toUser": {
+            "description": "Target WeChat ID.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "postId",
+          "fromUser",
+          "fromName",
+          "toUser",
+          "toName",
+          "kind",
+          "content",
+          "commentId",
+          "replyCommentId",
+          "createdAt"
+        ],
+        "type": "object"
+      },
+      "MomentSyncInput": {
+        "additionalProperties": false,
+        "description": "Body for requesting one Moments sync batch.",
+        "properties": {
+          "cursor": {
+            "description": "Base64-encoded Moments sync key from a previous batch, or omitted for initial sync.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "MomentSyncPage": {
+        "description": "Result of one Moments sync batch (`mmsnssync`).",
+        "properties": {
+          "continuationFlags": {
+            "description": "Continuation flags returned by the server, if any.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "cursor": {
+            "description": "Merged base64-encoded sync cursor to pass on the next sync request.",
+            "type": "string"
+          },
+          "events": {
+            "description": "Interaction events received in this batch (command 46).",
+            "items": {
+              "$ref": "#/components/schemas/MomentSyncEvent"
+            },
+            "type": "array"
+          },
+          "unknownCommandIds": {
+            "description": "Command IDs carried in the batch that this build left unapplied.",
+            "items": {
+              "format": "int32",
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "updatedPostIds": {
+            "description": "Decimal IDs of posts updated in the local profile from this batch (command 45).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "cursor",
+          "continuationFlags",
+          "events",
+          "updatedPostIds",
+          "unknownCommandIds"
         ],
         "type": "object"
       },
@@ -15550,7 +15707,117 @@
         ]
       }
     },
+    "/v1/accounts/{a}/moments/sync": {
+      "post": {
+        "operationId": "syncMoments",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MomentSyncInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MomentSyncPage"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Read one batch of Moments sync notifications and object updates.",
+        "tags": [
+          "moments"
+        ],
+        "x-agent-wechat-sdk-request": [
+          {
+            "$ref": "#/components/schemas/MomentSyncInput"
+          }
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/MomentSyncPage"
+          }
+        ]
+      }
+    },
     "/v1/accounts/{a}/moments/{id}": {
+      "delete": {
+        "operationId": "deleteMoment",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Moments post ID, an unsigned 64-bit number in decimal.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Delete one own Moments post on WeChat and remove it from the profile.",
+        "tags": [
+          "moments"
+        ]
+      },
       "get": {
         "operationId": "getMoment",
         "parameters": [
@@ -15609,6 +15876,264 @@
           }
         ],
         "summary": "Read one post from the profile, or from WeChat when it is not stored or refresh is set.",
+        "tags": [
+          "moments"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/Moment"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/moments/{id}/comments": {
+      "post": {
+        "operationId": "commentMoment",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Moments post ID, an unsigned 64-bit number in decimal.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MomentCommentInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Moment"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "send"
+            ]
+          }
+        ],
+        "summary": "Post a comment or reply on one Moments post.",
+        "tags": [
+          "moments"
+        ],
+        "x-agent-wechat-sdk-request": [
+          {
+            "$ref": "#/components/schemas/MomentCommentInput"
+          }
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/Moment"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/moments/{id}/comments/{commentId}": {
+      "delete": {
+        "operationId": "deleteMomentComment",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Moments post ID, an unsigned 64-bit number in decimal.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Moments comment ID, a non-zero signed 32-bit integer in decimal.",
+            "in": "path",
+            "name": "commentId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Moment"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "send"
+            ]
+          }
+        ],
+        "summary": "Delete one own comment from a Moments post and refresh its stored state.",
+        "tags": [
+          "moments"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/Moment"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/moments/{id}/like": {
+      "delete": {
+        "operationId": "unlikeMoment",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Moments post ID, an unsigned 64-bit number in decimal.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Moment"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "send"
+            ]
+          }
+        ],
+        "summary": "Remove the account's like from one Moments post and refresh its stored state.",
+        "tags": [
+          "moments"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/Moment"
+          }
+        ]
+      },
+      "post": {
+        "operationId": "likeMoment",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Moments post ID, an unsigned 64-bit number in decimal.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Moment"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "send"
+            ]
+          }
+        ],
+        "summary": "Like one Moments post and refresh its stored state.",
         "tags": [
           "moments"
         ],

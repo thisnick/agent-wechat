@@ -10,19 +10,28 @@
 //!
 //! The account methods are on [`NativeClient`](crate::NativeClient):
 //! `moments_timeline`, `moments_user_page` and `moments_object_detail`.
+#[path = "moments_actions.rs"]
+mod actions;
+#[cfg(test)]
+#[path = "moments_actions_tests.rs"]
+mod actions_tests;
 #[path = "moments_media.rs"]
 mod media;
 #[path = "moments_object.rs"]
 mod object;
 #[path = "moments_pages.rs"]
 mod pages;
+#[path = "moments_sync.rs"]
+mod sync;
 #[cfg(test)]
 #[path = "moments_tests.rs"]
 mod tests;
 
+pub use actions::*;
 pub use media::*;
 pub use object::{
     SnsCommentImageInfo, SnsCommentInfo, SnsEmojiInfo, SnsObject, SnsPreDownloadInfo,
     MAX_INTERACTIONS, MAX_OBJECT_DESC_BYTES,
 };
 pub use pages::*;
+pub use sync::*;

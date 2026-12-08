@@ -41,6 +41,44 @@ pub enum MomentsCommand {
         #[arg(short, long)]
         output: PathBuf,
     },
+    /// Like one Moments post.
+    Like {
+        /// Post ID from wx moments list.
+        id: String,
+    },
+    /// Remove your like from one Moments post.
+    Unlike {
+        /// Post ID from wx moments list.
+        id: String,
+    },
+    /// Post a comment or reply on a Moments post.
+    Comment {
+        /// Post ID from wx moments list.
+        id: String,
+        /// Comment text.
+        content: String,
+        /// Optional comment ID to reply to on the same post.
+        #[arg(long)]
+        reply_to: Option<i32>,
+    },
+    /// Delete one of your own comments on a Moments post.
+    DeleteComment {
+        /// Post ID from wx moments list.
+        id: String,
+        /// Comment ID to delete.
+        comment_id: i32,
+    },
+    /// Delete one of your own Moments posts.
+    Delete {
+        /// Post ID from wx moments list.
+        id: String,
+    },
+    /// Sync Moments interaction notifications and post updates.
+    Sync {
+        /// Base64-encoded Moments sync cursor from a previous sync batch.
+        #[arg(long)]
+        cursor: Option<String>,
+    },
 }
 
 /// Largest Moments file saved: the daemon's video limit.
@@ -106,6 +144,59 @@ pub(super) async fn run(r: &Remote, command: MomentsCommand) -> Result<Value> {
             private_media_output(&output, response, MAX_MEDIA_BYTES, size, digest.as_deref())
                 .await?;
             Ok(json!({"output": output, "byteLength": size, "mediaType": media_type}))
+        }
+        MomentsCommand::Like { id } => {
+            r.request(
+                reqwest::Method::POST,
+                &r.path(&format!("moments/{}/like", encode(&id)))?,
+                None,
+                None,
+            )
+            .await
+        }
+        MomentsCommand::Unlike { id } => {
+            r.request(
+                reqwest::Method::DELETE,
+                &r.path(&format!("moments/{}/like", encode(&id)))?,
+                None,
+                None,
+            )
+            .await
+        }
+        MomentsCommand::Comment {
+            id,
+            content,
+            reply_to,
+        } => {
+            let body = json!({
+                "content": content,
+                "replyToCommentId": reply_to,
+            });
+            r.post(&r.path(&format!("moments/{}/comments", encode(&id)))?, body)
+                .await
+        }
+        MomentsCommand::DeleteComment { id, comment_id } => {
+            r.request(
+                reqwest::Method::DELETE,
+                &r.path(&format!("moments/{}/comments/{comment_id}", encode(&id)))?,
+                None,
+                None,
+            )
+            .await
+        }
+        MomentsCommand::Delete { id } => {
+            r.response(
+                reqwest::Method::DELETE,
+                &r.path(&format!("moments/{}", encode(&id)))?,
+                None,
+                None,
+            )
+            .await?;
+            Ok(json!({"deleted": true, "id": id}))
+        }
+        MomentsCommand::Sync { cursor } => {
+            let body = json!({ "cursor": cursor });
+            r.post(&r.path("moments/sync")?, body).await
         }
     }
 }

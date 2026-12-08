@@ -145,3 +145,32 @@ async fn stored_posts_are_served_from_the_profile() {
     let (status, body) = get(&app, &format!("one/moments/{}/media/0/content", t(2))).await;
     assert_eq!((status, code(&body)), (404, "moment_media_unavailable"));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn interaction_routes_validate_inputs_before_auth() {
+    let (_temp, _core, app) = setup();
+    let req = Request::builder()
+        .method("DELETE")
+        .uri("/v1/accounts/one/moments/123/comments/0")
+        .header("authorization", format!("Bearer {OWNER}"))
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    let status = res.status().as_u16();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!((status, code(&body)), (400, "invalid_moments_request"));
+
+    let req = Request::builder()
+        .method("POST")
+        .uri("/v1/accounts/one/moments/sync")
+        .header("authorization", format!("Bearer {OWNER}"))
+        .header("content-type", "application/json")
+        .body(Body::from(r#"{"cursor":"!!!"}"#))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    let status = res.status().as_u16();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!((status, code(&body)), (400, "invalid_moments_request"));
+}

@@ -1,11 +1,22 @@
 //! Moments reads: the feed or one person's album, one post, and a post's
 //! photo or video content. `lib.rs` registers these routes.
 use super::*;
+use axum::routing::delete;
 
 pub(super) fn routes() -> Router<App> {
     Router::new()
         .api_route("/v1/accounts/{a}/moments", get(list))
-        .api_route("/v1/accounts/{a}/moments/{id}", get(moment))
+        .api_route("/v1/accounts/{a}/moments/sync", post(sync))
+        .api_route("/v1/accounts/{a}/moments/{id}", get(moment).delete(remove))
+        .api_route(
+            "/v1/accounts/{a}/moments/{id}/like",
+            post(like).delete(unlike),
+        )
+        .api_route("/v1/accounts/{a}/moments/{id}/comments", post(comment))
+        .api_route(
+            "/v1/accounts/{a}/moments/{id}/comments/{commentId}",
+            delete(delete_comment),
+        )
         .api_route(
             "/v1/accounts/{a}/moments/{id}/media/{index}/content",
             get(content),
@@ -14,7 +25,7 @@ pub(super) fn routes() -> Router<App> {
 
 /// TypeScript declarations of the Moments payloads, which `contracts::typescript`
 /// appends after its own.
-pub(crate) fn declarations() -> [String; 12] {
+pub(crate) fn declarations() -> [String; 16] {
     use ts_rs::TS;
     [
         wechat_core::Moment::decl(),
@@ -29,6 +40,10 @@ pub(crate) fn declarations() -> [String; 12] {
         wechat_core::MomentReplyTo::decl(),
         wechat_core::MomentSticker::decl(),
         wechat_core::MomentPage::decl(),
+        wechat_core::MomentCommentInput::decl(),
+        wechat_core::MomentSyncInput::decl(),
+        wechat_core::MomentSyncEvent::decl(),
+        wechat_core::MomentSyncPage::decl(),
     ]
 }
 
@@ -152,6 +167,97 @@ async fn content(
         media.bytes,
     )
         .into_response())
+}
+
+async fn like(
+    State(app): State<App>,
+    Extension(c): Extension<Claims>,
+    Path((a, id)): Path<(String, String)>,
+) -> ApiResult<Json<wechat_core::Moment>> {
+    c.require(Some(&a), "send")?;
+    Ok(Json(
+        app.core
+            .like_moment(&a, &id)
+            .await
+            .map_err(logged("like"))?,
+    ))
+}
+
+async fn unlike(
+    State(app): State<App>,
+    Extension(c): Extension<Claims>,
+    Path((a, id)): Path<(String, String)>,
+) -> ApiResult<Json<wechat_core::Moment>> {
+    c.require(Some(&a), "send")?;
+    Ok(Json(
+        app.core
+            .unlike_moment(&a, &id)
+            .await
+            .map_err(logged("unlike"))?,
+    ))
+}
+
+async fn comment(
+    State(app): State<App>,
+    Extension(c): Extension<Claims>,
+    Path((a, id)): Path<(String, String)>,
+    Json(body): Json<wechat_core::MomentCommentInput>,
+) -> ApiResult<Json<wechat_core::Moment>> {
+    c.require(Some(&a), "send")?;
+    Ok(Json(
+        app.core
+            .comment_moment(&a, &id, body)
+            .await
+            .map_err(logged("comment"))?,
+    ))
+}
+
+async fn delete_comment(
+    State(app): State<App>,
+    Extension(c): Extension<Claims>,
+    Path((a, id, comment_id)): Path<(String, String, String)>,
+) -> ApiResult<Json<wechat_core::Moment>> {
+    c.require(Some(&a), "send")?;
+    let comment_id: i32 = comment_id
+        .parse()
+        .ok()
+        .filter(|&cid| cid != 0)
+        .ok_or_else(|| anyhow::Error::from(wechat_error::codes::INVALID_MOMENTS_REQUEST))?;
+    Ok(Json(
+        app.core
+            .delete_moment_comment(&a, &id, comment_id)
+            .await
+            .map_err(logged("delete-comment"))?,
+    ))
+}
+
+async fn remove(
+    State(app): State<App>,
+    Extension(c): Extension<Claims>,
+    Path((a, id)): Path<(String, String)>,
+) -> ApiResult<StatusCode> {
+    c.require(Some(&a), "admin")?;
+    app.core
+        .delete_moment(&a, &id)
+        .await
+        .map_err(logged("delete"))?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn sync(
+    State(app): State<App>,
+    Extension(c): Extension<Claims>,
+    Path(a): Path<String>,
+    body: Option<Json<wechat_core::MomentSyncInput>>,
+) -> ApiResult<Json<wechat_core::MomentSyncPage>> {
+    c.require(Some(&a), "read")?;
+    let cursor = body.and_then(|Json(b)| b.cursor);
+    Ok(Json(
+        app.core
+            .sync_moments(&a, cursor.as_deref())
+            .await
+            .map_err(logged("sync"))?,
+    ))
 }
 
 #[cfg(test)]

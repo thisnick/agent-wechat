@@ -4164,3 +4164,79 @@ next: string | null,
  * a limit on what the author shows; null otherwise.
  */
 notice: string | null, };
+export type MomentCommentInput = {
+/**
+ * Plain text content of the comment (1 to 2000 UTF-8 bytes).
+ */
+content: string,
+/**
+ * Optional comment ID to reply to on the same post.
+ */
+replyToCommentId?: number, };
+export type MomentSyncInput = {
+/**
+ * Base64-encoded Moments sync key from a previous batch, or omitted for initial sync.
+ */
+cursor?: string, };
+export type MomentSyncEvent = {
+/**
+ * Target post ID in decimal.
+ */
+postId: string,
+/**
+ * Acting WeChat ID.
+ */
+fromUser: string,
+/**
+ * Acting user display name.
+ */
+fromName: string,
+/**
+ * Target WeChat ID.
+ */
+toUser: string,
+/**
+ * Target user display name.
+ */
+toName: string,
+/**
+ * Action kind: `1` like, `2` comment, `5` mention (or server-specific value).
+ */
+kind: number,
+/**
+ * Comment text when `kind` is a comment.
+ */
+content: string,
+/**
+ * Server-assigned comment ID, when present.
+ */
+commentId: number | null,
+/**
+ * Parent comment ID when replying to an existing comment.
+ */
+replyCommentId: number | null,
+/**
+ * Unix timestamp in seconds when supplied by the server.
+ */
+createdAt: number | null, };
+export type MomentSyncPage = {
+/**
+ * Merged base64-encoded sync cursor to pass on the next sync request.
+ */
+cursor: string,
+/**
+ * Continuation flags returned by the server, if any.
+ */
+continuationFlags: number | null,
+/**
+ * Interaction events received in this batch (command 46).
+ */
+events: Array<MomentSyncEvent>,
+/**
+ * Decimal IDs of posts updated in the local profile from this batch (command 45).
+ */
+updatedPostIds: Array<string>,
+/**
+ * Command IDs carried in the batch that this build left unapplied.
+ */
+unknownCommandIds: Array<number>, };

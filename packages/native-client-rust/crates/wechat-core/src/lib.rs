@@ -49,6 +49,10 @@ pub use message_summary::{
 };
 mod mention_send;
 mod moments;
+mod moments_actions;
+#[cfg(test)]
+#[path = "moments_actions_tests.rs"]
+mod moments_actions_tests;
 mod moments_album;
 mod moments_media;
 pub use moments::MomentQuery;

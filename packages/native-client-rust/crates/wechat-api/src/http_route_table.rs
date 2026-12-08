@@ -32,7 +32,29 @@ pub(crate) const ROUTES: &[Route] = &[
     Route {method:"GET",path:"/v1/accounts/{a}/contact-mutations/by-idempotency-key",id:"contactMutationByKey",tag:"contacts",scope:Scope::One("admin"),idempotency:Idempotency::No,request:Body::None,query:Body::Type("ContactMutationKeyQuery"),response:Body::Type("NativeOperation"),status:200,sdk:&[("response","NativeOperation")],summary:"Inspect a contact operation using its original idempotency key."},
 
     Route {method:"GET",path:"/v1/accounts/{a}/moments",id:"listMoments",tag:"moments",scope:Scope::One("read"),idempotency:Idempotency::No,request:Body::None,query:Body::Type("MomentsQuery"),response:Body::Type("MomentPage"),status:200,sdk:&[("response","MomentPage")],summary:"List the feed, or one person's album, newest first; the first page is read from WeChat and stored in the profile."},
+    Route {
+        method:"POST",path:"/v1/accounts/{a}/moments/sync",id:"syncMoments",tag:"moments",scope:Scope::One("read"),idempotency:Idempotency::No,
+        request:Body::Type("MomentSyncInput"),query:Body::None,response:Body::Type("MomentSyncPage"),status:200,
+        sdk:&[("request","MomentSyncInput"),("response","MomentSyncPage")],summary:"Read one batch of Moments sync notifications and object updates.",
+    },
     Route {method:"GET",path:"/v1/accounts/{a}/moments/{id}",id:"getMoment",tag:"moments",scope:Scope::One("read"),idempotency:Idempotency::No,request:Body::None,query:Body::Type("MomentQuery"),response:Body::Type("Moment"),status:200,sdk:&[("response","Moment")],summary:"Read one post from the profile, or from WeChat when it is not stored or refresh is set."},
+    Route {method:"DELETE",path:"/v1/accounts/{a}/moments/{id}",id:"deleteMoment",tag:"moments",scope:Scope::One("admin"),idempotency:Idempotency::No,request:Body::None,query:Body::None,response:Body::None,status:204,sdk:&[],summary:"Delete one own Moments post on WeChat and remove it from the profile."},
+    Route {method:"POST",path:"/v1/accounts/{a}/moments/{id}/like",id:"likeMoment",tag:"moments",scope:Scope::One("send"),idempotency:Idempotency::No,request:Body::None,query:Body::None,response:Body::Type("Moment"),status:200,sdk:&[("response","Moment")],summary:"Like one Moments post and refresh its stored state."},
+    Route {
+        method:"DELETE",path:"/v1/accounts/{a}/moments/{id}/like",id:"unlikeMoment",tag:"moments",scope:Scope::One("send"),idempotency:Idempotency::No,
+        request:Body::None,query:Body::None,response:Body::Type("Moment"),status:200,sdk:&[("response","Moment")],
+        summary:"Remove the account's like from one Moments post and refresh its stored state.",
+    },
+    Route {
+        method:"POST",path:"/v1/accounts/{a}/moments/{id}/comments",id:"commentMoment",tag:"moments",scope:Scope::One("send"),idempotency:Idempotency::No,
+        request:Body::Type("MomentCommentInput"),query:Body::None,response:Body::Type("Moment"),status:200,
+        sdk:&[("request","MomentCommentInput"),("response","Moment")],summary:"Post a comment or reply on one Moments post.",
+    },
+    Route {
+        method:"DELETE",path:"/v1/accounts/{a}/moments/{id}/comments/{commentId}",id:"deleteMomentComment",tag:"moments",scope:Scope::One("send"),idempotency:Idempotency::No,
+        request:Body::None,query:Body::None,response:Body::Type("Moment"),status:200,sdk:&[("response","Moment")],
+        summary:"Delete one own comment from a Moments post and refresh its stored state.",
+    },
     Route {method:"GET",path:"/v1/accounts/{a}/moments/{id}/media/{index}/content",id:"getMomentMedia",tag:"moments",scope:Scope::One("media"),idempotency:Idempotency::No,request:Body::None,query:Body::Type("MomentMediaQuery"),response:Body::Bytes("image/* or video/mp4"),status:200,sdk:&[],summary:"Read a post's photo, video or thumbnail, downloading and caching it in the profile when it is not cached."},
 
     Route {method:"PUT",path:"/v1/accounts/{a}/sticker-packs/{id}/membership",id:"addStickerPack",tag:"stickers",scope:Scope::One("send"),idempotency:Idempotency::Required,request:Body::Type("StickerPackMembershipRequest"),query:Body::None,response:Body::Type("MediaJob"),status:202,sdk:&[("response","MediaJob")],summary:"Establish eligible-free pack membership, independently of content acquisition."},

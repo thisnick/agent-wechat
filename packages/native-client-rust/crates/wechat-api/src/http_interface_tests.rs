@@ -67,6 +67,9 @@ payloads! {
     "MomentMediaQuery" => crate::moments::MomentMediaQuery,
     "MomentPage" => wechat_core::MomentPage,
     "Moment" => wechat_core::Moment,
+    "MomentCommentInput" => wechat_core::MomentCommentInput,
+    "MomentSyncInput" => wechat_core::MomentSyncInput,
+    "MomentSyncPage" => wechat_core::MomentSyncPage,
     "CustomSticker" => wechat_core::CustomSticker,
     "CustomStickerList" => wechat_core::CustomStickerList,
     "StickerPreparationRequest" => wechat_core::StickerPreparationRequest,
@@ -370,6 +373,7 @@ fn param_doc(path: &str, name: &str) -> String {
                 other => panic!("describe the {{id}} parameter after /{other}/"),
             }
         }
+        "commentId" => "Moments comment ID, a non-zero signed 32-bit integer in decimal.",
         other => panic!("describe the {{{other}}} path parameter"),
     };
     text.to_owned()

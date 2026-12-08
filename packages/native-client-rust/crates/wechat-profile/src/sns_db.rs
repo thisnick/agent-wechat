@@ -160,6 +160,28 @@ pub fn apply_moment(
     Ok(())
 }
 
+/// Remove one post (`tid`) and any feed/album break-flag or note-voice rows
+/// for it in `sns/sns.db`. Returns whether a `SnsTimeLine` row was removed.
+///
+/// Writes `sns/sns.db` in one transaction and is safe to repeat. Requires
+/// exclusive ownership and a durable intent.
+pub fn delete_moment(
+    location: &ProfileLocation,
+    keys: &KeyFile,
+    tid: u64,
+    options: &WriteOptions,
+) -> Result<bool> {
+    let mut db = open(location, keys, options)?;
+    let tx = db.transaction()?;
+    let (raw_tid, _, _) = tid_parts(tid);
+    let removed = tx.execute("DELETE FROM SnsTimeLine WHERE tid=?1", [raw_tid])?;
+    tx.execute(&format!("DELETE FROM {MAIN} WHERE tid=?1"), [raw_tid])?;
+    tx.execute(&format!("DELETE FROM {USER} WHERE tid=?1"), [raw_tid])?;
+    tx.execute("DELETE FROM SnsNoteVoice WHERE tid=?1", [raw_tid])?;
+    tx.commit()?;
+    Ok(removed > 0)
+}
+
 /// Store one page of the feed or an album as the official client does.
 ///
 /// `anchor` is zero for the first page, or the post ID the page was requested
