@@ -34,7 +34,7 @@ mod qr_image;
 pub use loop_counts::{LoopGuard, LoopKind, LoopSnapshot};
 pub use qr_image::{qr_png, GroupQrImage};
 mod links;
-pub use links::{LinkCard, ShareSendRequest};
+pub use links::{LinkCard, LinkMusic, MusicSendRequest, ShareSendRequest};
 mod locations;
 pub use locations::{LocationCard, LocationCoordinateSystem};
 mod media;

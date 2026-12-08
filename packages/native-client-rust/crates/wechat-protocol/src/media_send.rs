@@ -115,7 +115,7 @@ pub fn share_send_request(
         p::bytes(2, &[]),
         p::uint(3, 0),
         p::bytes(4, destination.as_bytes()),
-        p::uint(5, 5),
+        p::uint(5, u64::from(crate::music_card::content_subtype(content))),
         p::bytes(6, content.as_bytes()),
         p::uint(7, created_at as u64),
         p::bytes(8, client_id.as_bytes()),

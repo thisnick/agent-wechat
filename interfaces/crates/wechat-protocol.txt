@@ -68,6 +68,8 @@ const wechat_protocol::moments::TIMELINE_CGI | u16 | CGI number of the feed requ
 const wechat_protocol::moments::TIMELINE_PATH | &str | Path of the feed request.
 const wechat_protocol::moments::USER_PAGE_CGI | u16 | CGI number of the album request (`mmsnsuserpage`).
 const wechat_protocol::moments::USER_PAGE_PATH | &str | Path of the album request.
+const wechat_protocol::music_card::SUBTYPE_MUSIC | u32 | App message subtype of a song card (`49/3`).
+const wechat_protocol::music_card::SUBTYPE_MUSIC_VIDEO | u32 | App message subtype of a music-video card (`49/76`).
 const wechat_protocol::push::FAVORITES_NOTIFY_COMMAND | u32 | Push command announcing a Favorites change. The official client syncs tags, then items, then details after every one, so every notice is kept whatever its payload holds. A four-byte payload is read as the notice's selector, big-endian; any other payload gives selector 0.
 const wechat_protocol::quote_send::MAX_QUOTE_CONTENT_BYTES | usize | MISSING DOC
 const wechat_protocol::quote_send::MAX_QUOTE_XML_BYTES | usize | MISSING DOC
@@ -1172,6 +1174,42 @@ field wechat_protocol::moments::UserPageRequest::first_page_md5 | alloc::string:
 field wechat_protocol::moments::UserPageRequest::max_id | u64 | Field 4: zero for the first page, otherwise the ID of the oldest post already read.
 field wechat_protocol::moments::UserPageRequest::min_filter_id | u64 | Field 6.
 field wechat_protocol::moments::UserPageRequest::username | alloc::string::String | Field 3: whose album.
+field wechat_protocol::music_card::MusicCard::album | core::option::Option<alloc::string::String> | Album name.
+field wechat_protocol::music_card::MusicCard::app_id | core::option::Option<alloc::string::String> | Source app ID (`appmsg@appid`).
+field wechat_protocol::music_card::MusicCard::app_name | core::option::Option<alloc::string::String> | Source app name (`appinfo/appname` or `sourcedisplayname`).
+field wechat_protocol::music_card::MusicCard::cover_url | core::option::Option<alloc::string::String> | Cover address (`songalbumurl` or `mvCoverUrl`).
+field wechat_protocol::music_card::MusicCard::data_url | core::option::Option<alloc::string::String> | Audio stream address (`dataurl`).
+field wechat_protocol::music_card::MusicCard::duration_ms | core::option::Option<u32> | Song length in milliseconds.
+field wechat_protocol::music_card::MusicCard::low_data_url | core::option::Option<alloc::string::String> | Lower-bitrate stream address (`lowdataurl`).
+field wechat_protocol::music_card::MusicCard::low_url | core::option::Option<alloc::string::String> | Lower-bandwidth page address (`lowurl`).
+field wechat_protocol::music_card::MusicCard::lyric | core::option::Option<alloc::string::String> | Lyrics (`songlyric`).
+field wechat_protocol::music_card::MusicCard::mid | core::option::Option<alloc::string::String> | Song ID in the source app.
+field wechat_protocol::music_card::MusicCard::mv_maker_nickname | core::option::Option<alloc::string::String> | Channels nickname of the music video's maker.
+field wechat_protocol::music_card::MusicCard::mv_nonce_id | core::option::Option<alloc::string::String> | Channels nonce ID of a music video.
+field wechat_protocol::music_card::MusicCard::mv_object_id | core::option::Option<alloc::string::String> | Channels object ID of a music video.
+field wechat_protocol::music_card::MusicCard::mv_operation_url | core::option::Option<alloc::string::String> | Address that operates the music video.
+field wechat_protocol::music_card::MusicCard::singer | core::option::Option<alloc::string::String> | Singer, from `musicShareItem` or else the card's `des`.
+field wechat_protocol::music_card::MusicCard::subtype | u32 | `3` for a song card, `76` for a music-video card.
+field wechat_protocol::music_card::MusicCard::title | core::option::Option<alloc::string::String> | Card title.
+field wechat_protocol::music_card::MusicCard::url | core::option::Option<alloc::string::String> | Page the card opens (`url`).
+field wechat_protocol::music_card::MusicCardDraft::album | core::option::Option<alloc::string::String> | Album name.
+field wechat_protocol::music_card::MusicCardDraft::app_id | core::option::Option<alloc::string::String> | Source app ID (letters, digits, `_` and `-`).
+field wechat_protocol::music_card::MusicCardDraft::app_name | core::option::Option<alloc::string::String> | Source app name shown under the card.
+field wechat_protocol::music_card::MusicCardDraft::cover_url | core::option::Option<alloc::string::String> | Cover address.
+field wechat_protocol::music_card::MusicCardDraft::data_url | core::option::Option<alloc::string::String> | Audio stream the card plays.
+field wechat_protocol::music_card::MusicCardDraft::duration_ms | core::option::Option<u32> | Song length in milliseconds.
+field wechat_protocol::music_card::MusicCardDraft::low_data_url | core::option::Option<alloc::string::String> | Lower-bitrate stream.
+field wechat_protocol::music_card::MusicCardDraft::low_url | core::option::Option<alloc::string::String> | Lower-bandwidth page address.
+field wechat_protocol::music_card::MusicCardDraft::lyric | core::option::Option<alloc::string::String> | Lyrics.
+field wechat_protocol::music_card::MusicCardDraft::mid | core::option::Option<alloc::string::String> | Song ID in the source app.
+field wechat_protocol::music_card::MusicCardDraft::mv_maker_nickname | core::option::Option<alloc::string::String> | Channels nickname of the maker (music video).
+field wechat_protocol::music_card::MusicCardDraft::mv_nonce_id | core::option::Option<alloc::string::String> | Channels nonce ID (music video).
+field wechat_protocol::music_card::MusicCardDraft::mv_object_id | core::option::Option<alloc::string::String> | Channels object ID (music video).
+field wechat_protocol::music_card::MusicCardDraft::mv_operation_url | core::option::Option<alloc::string::String> | Address that operates the music video.
+field wechat_protocol::music_card::MusicCardDraft::singer | core::option::Option<alloc::string::String> | Singer.
+field wechat_protocol::music_card::MusicCardDraft::subtype | u32 | `3` for a song card (default) or `76` for a music-video card.
+field wechat_protocol::music_card::MusicCardDraft::title | alloc::string::String | Card title.
+field wechat_protocol::music_card::MusicCardDraft::url | alloc::string::String | Page the card opens. An http or https address.
 field wechat_protocol::openim::OpenImContact::large_avatar_url | core::option::Option<alloc::string::String> | Server-advertised large-avatar source. Validate it before any download.
 field wechat_protocol::openim::OpenImContact::nickname | core::option::Option<alloc::string::String> | Contact's nickname, preserving absent and present-empty values.
 field wechat_protocol::openim::OpenImContact::remark | core::option::Option<alloc::string::String> | Saved remark supplied by the service, when present.
@@ -2010,6 +2048,9 @@ fn wechat_protocol::moments::media_url | fn(value: &str, kind: wechat_protocol::
 fn wechat_protocol::moments::object_detail_request | fn(state: &wechat_protocol::client::AccountState, id: u64) -> anyhow::Result<alloc::vec::Vec<u8>> | Build a single-post request (`SnsObjectDetailRequest`, CGI 210): field 2 the post ID and field 3 (`GroupDetail`) zero.
 fn wechat_protocol::moments::timeline_request | fn(state: &wechat_protocol::client::AccountState, request: &wechat_protocol::moments::pages::TimelineRequest) -> anyhow::Result<alloc::vec::Vec<u8>> | Build a feed request. Field 20 (advertising data) is never sent.
 fn wechat_protocol::moments::user_page_request | fn(state: &wechat_protocol::client::AccountState, request: &wechat_protocol::moments::pages::UserPageRequest) -> anyhow::Result<alloc::vec::Vec<u8>> | Build an album request.
+fn wechat_protocol::music_card::content_subtype | fn(content: &str) -> u32 | The app message subtype to send for `content`: the card's own `3` or `76`, else `5` (a link).
+fn wechat_protocol::music_card::music_card_xml | fn(sender: &str, draft: &wechat_protocol::music_card::MusicCardDraft) -> anyhow::Result<alloc::string::String> | Build the `<appmsg>` XML of a song or music-video card, ready for `share_send_request`.
+fn wechat_protocol::music_card::parse_music_card | fn(content: &str) -> core::option::Option<wechat_protocol::music_card::MusicCard> | Read a received `49/3` or `49/76` card from the full message XML (without a group sender prefix). Returns `None` for any other subtype or a card with no title, singer, address or cover.
 fn wechat_protocol::observed_created_group | fn(raw: &[u8]) -> core::option::Option<alloc::string::String> | Recover a valid create identity even when another success field is malformed. This is evidence for review, never permission to repeat the creation.
 fn wechat_protocol::openim::decode_response | fn(bytes: &[u8], requested_username: &str) -> anyhow::Result<wechat_protocol::openim::OpenImContact> | Decode an authenticated OpenIM response and require the exact requested contact identity.
 fn wechat_protocol::openim::request | fn(username: &str, room: core::option::Option<&str>, ticket: core::option::Option<&str>) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode an exact OpenIM lookup with optional ordinary/OpenIM group context and ticket.
@@ -2314,6 +2355,8 @@ impl core::clone::Clone for wechat_protocol::moments::TimelineRequest | impl | -
 impl core::clone::Clone for wechat_protocol::moments::UserPage | impl | -
 impl core::clone::Clone for wechat_protocol::moments::UserPageRequest | impl | -
 impl core::clone::Clone for wechat_protocol::moments::UserPageStatus | impl | -
+impl core::clone::Clone for wechat_protocol::music_card::MusicCard | impl | -
+impl core::clone::Clone for wechat_protocol::music_card::MusicCardDraft | impl | -
 impl core::clone::Clone for wechat_protocol::openim::OpenImContact | impl | -
 impl core::clone::Clone for wechat_protocol::openim::OpenImServiceError | impl | -
 impl core::clone::Clone for wechat_protocol::pat::SendPatResponse | impl | -
@@ -2471,6 +2514,8 @@ impl core::cmp::Eq for wechat_protocol::moments::SnsMediaKind | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::SnsObject | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::SnsPreDownloadInfo | impl | -
 impl core::cmp::Eq for wechat_protocol::moments::UserPageStatus | impl | -
+impl core::cmp::Eq for wechat_protocol::music_card::MusicCard | impl | -
+impl core::cmp::Eq for wechat_protocol::music_card::MusicCardDraft | impl | -
 impl core::cmp::Eq for wechat_protocol::openim::OpenImContact | impl | -
 impl core::cmp::Eq for wechat_protocol::openim::OpenImServiceError | impl | -
 impl core::cmp::Eq for wechat_protocol::pat::SendPatResponse | impl | -
@@ -2604,6 +2649,8 @@ impl core::cmp::PartialEq for wechat_protocol::moments::SnsMediaKind | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::SnsObject | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::SnsPreDownloadInfo | impl | -
 impl core::cmp::PartialEq for wechat_protocol::moments::UserPageStatus | impl | -
+impl core::cmp::PartialEq for wechat_protocol::music_card::MusicCard | impl | -
+impl core::cmp::PartialEq for wechat_protocol::music_card::MusicCardDraft | impl | -
 impl core::cmp::PartialEq for wechat_protocol::openim::OpenImContact | impl | -
 impl core::cmp::PartialEq for wechat_protocol::openim::OpenImServiceError | impl | -
 impl core::cmp::PartialEq for wechat_protocol::pat::SendPatResponse | impl | -
@@ -2665,6 +2712,8 @@ impl core::default::Default for wechat_protocol::moments::TimelineRequest | impl
 impl core::default::Default for wechat_protocol::moments::UserPage | impl | -
 impl core::default::Default for wechat_protocol::moments::UserPageRequest | impl | -
 impl core::default::Default for wechat_protocol::moments::UserPageStatus | impl | -
+impl core::default::Default for wechat_protocol::music_card::MusicCard | impl | -
+impl core::default::Default for wechat_protocol::music_card::MusicCardDraft | impl | -
 impl core::default::Default for wechat_protocol::transport::SystemClock | impl | -
 impl core::default::Default for wechat_protocol::transport::TokioStreamTransport | impl | -
 impl core::error::Error for wechat_protocol::AccountInterrupted | impl | -
@@ -2813,6 +2862,8 @@ impl core::fmt::Debug for wechat_protocol::moments::SkippedObject | impl | -
 impl core::fmt::Debug for wechat_protocol::moments::SnsEncryption | impl | -
 impl core::fmt::Debug for wechat_protocol::moments::SnsMediaKind | impl | -
 impl core::fmt::Debug for wechat_protocol::moments::UserPageStatus | impl | -
+impl core::fmt::Debug for wechat_protocol::music_card::MusicCard | impl | -
+impl core::fmt::Debug for wechat_protocol::music_card::MusicCardDraft | impl | -
 impl core::fmt::Debug for wechat_protocol::openim::OpenImContact | impl | -
 impl core::fmt::Debug for wechat_protocol::openim::OpenImServiceError | impl | -
 impl core::fmt::Debug for wechat_protocol::pat::SendPatResponse | impl | -
@@ -3039,6 +3090,8 @@ impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsMediaKin
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsObject | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::SnsPreDownloadInfo | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::moments::UserPageStatus | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::music_card::MusicCard | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::music_card::MusicCardDraft | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::openim::OpenImContact | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::openim::OpenImServiceError | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::pat::SendPatResponse | impl | -
@@ -3347,6 +3400,7 @@ mod wechat_protocol::media | - | Bounded native CDN transport. This uses the obs
 mod wechat_protocol::media_send | - | Final media-message metadata. CDN upload and message submission are separate steps; persist source bytes, generated keys and intent before either step.
 mod wechat_protocol::mmtls | - | Fresh pinned MMTLS handshake and authenticated shortlink exchange.
 mod wechat_protocol::moments | - | Moments reads: the account's feed (CGI 211 `mmsnstimeline`), one person's album (CGI 212 `mmsnsuserpage`) and one post (CGI 210 `mmsnsobjectdetail`), the post protobufs they carry, and downloading a post's photos and videos from the Moments CDN.
+mod wechat_protocol::music_card | - | Music cards in chat: the app message subtype `3` song card and subtype `76` music-video card.
 mod wechat_protocol::openim | - | Read one exact OpenIM contact through the supported native contact operation.
 mod wechat_protocol::pat | - | Pats (拍一拍, "Tickle" in the English desktop client): CGI 849 `sendpat`.
 mod wechat_protocol::payments | - | WeChat Pay transfers: query, accept and refuse a received transfer through CGI 385 `tenpay`.
@@ -3562,6 +3616,8 @@ struct wechat_protocol::moments::TimelinePage | struct { public fields } | One f
 struct wechat_protocol::moments::TimelineRequest | struct { public fields } | One feed request (`SnsTimeLineRequest`, CGI 211).
 struct wechat_protocol::moments::UserPage | struct { public fields } | One album reply (`SnsUserPageResponse`).
 struct wechat_protocol::moments::UserPageRequest | struct { public fields } | One album request (`SnsUserPageRequest`, CGI 212).
+struct wechat_protocol::music_card::MusicCard | struct { public fields } | A received music card's song details. Every field is absent when the sender left it out or it failed validation; addresses are kept only when they are http or https.
+struct wechat_protocol::music_card::MusicCardDraft | struct { public fields } | A music card to send. Only `title` and `url` are required.
 struct wechat_protocol::openim::OpenImContact | struct { public fields } | Supplied contact fields for one accepted OpenIM identity.
 struct wechat_protocol::openim::OpenImServiceError | struct { public fields } | A service rejection retaining the signed OpenIM response code.
 struct wechat_protocol::pat::SendPatResponse | struct { public fields } | Reply to `sendpat`.
