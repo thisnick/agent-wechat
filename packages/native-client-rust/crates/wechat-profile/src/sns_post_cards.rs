@@ -1,5 +1,20 @@
 //! Rich card parsing for stored Moments `<TimelineObject>` payloads.
+use super::post::{MOMENT_CONTENT_PHOTOS, MOMENT_CONTENT_TEXT, MOMENT_CONTENT_VIDEO};
 use super::sns_xml::{as_u32, Src};
+
+const CONTENT_MUSIC: u32 = 4;
+const CONTENT_VIDEO_LINK: u32 = 5;
+const CONTENT_NOTE: u32 = 26;
+const CONTENT_MINI_PROGRAM: u32 = 30;
+const CONTENT_CHANNELS_ACCOUNT: u32 = 32;
+const CONTENT_CHANNELS_TOPIC: u32 = 33;
+const CONTENT_CHANNELS_LIVE: u32 = 34;
+const CONTENT_CHANNELS_SHOP: u32 = 35;
+const CONTENT_CHANNELS_MEGA_VIDEO: u32 = 36;
+const CONTENT_LITE_APP: u32 = 41;
+const CONTENT_MUSIC_SHARE: u32 = 42;
+const CONTENT_TING_LISTEN: u32 = 47;
+const CONTENT_TING_CATEGORY: u32 = 48;
 
 /// Kind of rich share card carried by a stored Moments post.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -141,7 +156,7 @@ fn parse_channels_or_ting(
     } else {
         c.child("finderLive")
     };
-    if content_type == 34 || live.present() {
+    if content_type == CONTENT_CHANNELS_LIVE || live.present() {
         let mut s = ctx.make(
             MomentRichShareKind::ChannelsLive,
             first_str(&[live, c], &["desc", "title"]),
@@ -153,7 +168,7 @@ fn parse_channels_or_ting(
         return Some(s);
     }
     let mega = c.child("finderMegaVideo");
-    if content_type == 36 || mega.present() {
+    if content_type == CONTENT_CHANNELS_MEGA_VIDEO || mega.present() {
         let mut s = ctx.make(
             MomentRichShareKind::ChannelsMegaVideo,
             first_str(&[mega, c], &["desc", "title"]),
@@ -168,7 +183,7 @@ fn parse_channels_or_ting(
         return Some(s);
     }
     let ting_listen = c.child("tingListenItem");
-    if content_type == 47 || ting_listen.present() {
+    if content_type == CONTENT_TING_LISTEN || ting_listen.present() {
         let ting_music = ting_listen.child("music_info");
         let mut s = ctx.make(
             MomentRichShareKind::TingListen,
@@ -190,7 +205,7 @@ fn parse_channels_or_ting(
         return Some(s);
     }
     let ting_cat = c.child("tingCategoryItem");
-    if content_type == 48 || ting_cat.present() {
+    if content_type == CONTENT_TING_CATEGORY || ting_cat.present() {
         let mut s = ctx.make(
             MomentRichShareKind::TingCategory,
             first_str(&[c], &["title"]),
@@ -218,7 +233,10 @@ fn parse_music(
         c.child("music_info")
     };
     let music_share = c.child("musicShareItem");
-    if !matches!(content_type, 4 | 42) && !music_info.present() && !music_share.present() {
+    if !matches!(content_type, CONTENT_MUSIC | CONTENT_MUSIC_SHARE)
+        && !music_info.present()
+        && !music_share.present()
+    {
         return None;
     }
     let title = first_str(
@@ -282,7 +300,10 @@ pub(crate) fn parse_rich_share(
     c: Src<'_, '_>,
     content_type: u32,
 ) -> Option<MomentRichShare> {
-    if matches!(content_type, 1 | 2 | 15) {
+    if matches!(
+        content_type,
+        MOMENT_CONTENT_PHOTOS | MOMENT_CONTENT_TEXT | MOMENT_CONTENT_VIDEO
+    ) {
         return None;
     }
     let app_info = t.child("appInfo");
@@ -304,7 +325,7 @@ pub(crate) fn parse_rich_share(
         return Some(card);
     }
     let weapp = t.child("weappInfo");
-    if content_type == 30 || weapp.present() {
+    if content_type == CONTENT_MINI_PROGRAM || weapp.present() {
         let mut s = ctx.make(
             MomentRichShareKind::MiniProgram,
             first_str(&[c], &["title"]),
@@ -317,7 +338,7 @@ pub(crate) fn parse_rich_share(
         return Some(s);
     }
     let lite = t.child("liteApp");
-    if content_type == 41 || lite.present() {
+    if content_type == CONTENT_LITE_APP || lite.present() {
         let mut s = ctx.make(
             MomentRichShareKind::LiteApp,
             first_str(&[c], &["title"]),
@@ -328,7 +349,7 @@ pub(crate) fn parse_rich_share(
         return Some(s);
     }
     let note = c.child("noteinfo");
-    if content_type == 26 || note.present() {
+    if content_type == CONTENT_NOTE || note.present() {
         let mut s = ctx.make(
             MomentRichShareKind::Note,
             first_str(&[c], &["title"]),
@@ -340,14 +361,17 @@ pub(crate) fn parse_rich_share(
         );
         return Some(s);
     }
-    if matches!(content_type, 32 | 33 | 35) {
+    if matches!(
+        content_type,
+        CONTENT_CHANNELS_ACCOUNT | CONTENT_CHANNELS_TOPIC | CONTENT_CHANNELS_SHOP
+    ) {
         return Some(ctx.make(
             MomentRichShareKind::ChannelsOther,
             first_str(&[c], &["title"]),
             None,
         ));
     }
-    (content_type == 5).then(|| {
+    (content_type == CONTENT_VIDEO_LINK).then(|| {
         ctx.make(
             MomentRichShareKind::VideoLink,
             first_str(&[c, first_media], &["title"]),
