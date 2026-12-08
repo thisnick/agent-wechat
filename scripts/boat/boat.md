@@ -54,7 +54,13 @@ node scripts/boat/run.mjs --committed --preset rust-test
 node scripts/boat/run.mjs --pull packages/native-client-rust/target/release/wx:./wx -- \
   cargo +1.93.1 build --release --locked --package wx-native --manifest-path packages/native-client-rust/Cargo.toml
 
-# Use a larger machine size (paid Boat plans)
+# Machine size. The default is large (8 vCPU, 16 GB). Use xlarge (16 vCPU, 32 GB) where the
+# Boat plan includes it, or default (4 vCPU, 8 GB) where the plan has no large machines.
+node scripts/boat/run.mjs --type xlarge --preset rust-test
+node scripts/boat/run.mjs --type default --preset rust-test
+
+# A stopped sandbox keeps its size, and so does the aw-build-base seed. Pass --type once to
+# resize it on resume.
 node scripts/boat/run.mjs --type large --preset rust-test
 
 # Stop or permanently delete this branch's sandbox

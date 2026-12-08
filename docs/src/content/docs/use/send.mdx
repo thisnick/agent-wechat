@@ -1,6 +1,6 @@
 ---
 title: Send messages
-description: Send text, quoted replies, mentions and link cards, and recall a message you sent.
+description: Send text, quoted replies, mentions and link cards, accept or send back a transfer, and recall a message you sent.
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -205,6 +205,42 @@ The token needs `read` and `send` scope (plus `media` scope when forwarding medi
 </Tabs>
 
 Text, photos, videos, files, stickers, locations, links, quoted replies, forwarded chats, Channels cards and contact cards can be forwarded one by one. Voice notes, call records, payments, system notices, WeCom cards and recalled messages cannot be forwarded. Contact cards can be forwarded one by one, not combined.
+
+## Accept or send back a transfer
+
+Accept a WeChat Pay transfer someone sent you, or send it back to them. This moves real money. You need the transfer message's full `id` from `wx messages list CHAT_ID --json`.
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx messages transfer accept MESSAGE_ID
+wx messages transfer refuse MESSAGE_ID
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" \
+  "$WX/accounts/$ACCOUNT/messages/MESSAGE_ID/transfer/accept"
+```
+
+Use `transfer/refuse` to send it back. The token needs `admin` scope.
+
+</TabItem>
+</Tabs>
+
+The result's `outcome` says how it ended:
+
+| `outcome` | Meaning |
+| --- | --- |
+| `done` | WeChat carried out the action. `transferStatus` shows the new status. |
+| `refused` | WeChat refused, for example because the account hasn't verified its real name for WeChat Pay. `errorMessage` says why. Fix it and try again. |
+| `settled` | The transfer was already accepted, sent back or expired, so nothing was sent. |
+| `unknown` | The reply was lost and the transfer still shows as pending. Check it in WeChat on your phone. Running the command again is safe: it checks the transfer first. |
+
+`wx` exits with 8 when the outcome is `unknown` and 9 when WeChat refused.
 
 ## Recall a message
 

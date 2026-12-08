@@ -7,71 +7,7 @@
 //! response against one with `checked`), and untyped when it uses `Json<Value>`.
 //! `sdk` lists the type the TypeScript SDK declares for the same endpoint.
 
-/// The token scope a route needs.
-pub(crate) enum Scope {
-    /// No token at all.
-    None,
-    /// Only the owner token; scoped tokens are refused.
-    Owner,
-    /// A token with this scope (the `admin` scope passes every check).
-    One(&'static str),
-    /// A token with every one of these scopes.
-    All(&'static [&'static str]),
-    /// The scope depends on the request.
-    Depends {
-        /// Scopes that are always needed.
-        roles: &'static [&'static str],
-        note: &'static str,
-    },
-}
-
-/// A request, query or response payload.
-pub(crate) enum Body {
-    /// Nothing is read or sent.
-    None,
-    /// JSON the handler reads or builds as a `Value`.
-    Untyped,
-    /// JSON of this Rust type.
-    Type(&'static str),
-    /// An optional JSON body of this Rust type.
-    Optional(&'static str),
-    Multipart,
-    /// Raw bytes with this content type.
-    Bytes(&'static str),
-    /// A server-sent event stream of this type.
-    Sse(&'static str),
-    /// A JSON page, or a server-sent event stream of this type when the
-    /// request accepts `text/event-stream`.
-    JsonOrSse(&'static str),
-    /// A WebSocket upgrade for the named call socket.
-    Upgrade(&'static str),
-}
-
-pub(crate) enum Idempotency {
-    No,
-    Required,
-    Optional,
-}
-
-pub(crate) struct Route {
-    pub(crate) method: &'static str,
-    /// Path exactly as registered with the router.
-    pub(crate) path: &'static str,
-    /// Unique operation name, used as the OpenAPI operationId.
-    pub(crate) id: &'static str,
-    pub(crate) tag: &'static str,
-    pub(crate) scope: Scope,
-    pub(crate) idempotency: Idempotency,
-    pub(crate) request: Body,
-    pub(crate) query: Body,
-    pub(crate) response: Body,
-    /// Status of a successful response.
-    pub(crate) status: u16,
-    /// Types the TypeScript SDK declares for this endpoint, as (role, type)
-    /// pairs where role is `request` or `response`.
-    pub(crate) sdk: &'static [(&'static str, &'static str)],
-    pub(crate) summary: &'static str,
-}
+pub(crate) use crate::http_route_types::{Body, Idempotency, Route, Scope};
 
 /// Every route: this table, then the tables kept beside their handlers.
 pub(crate) fn all_routes() -> impl Iterator<Item = &'static Route> {
@@ -1209,6 +1145,34 @@ pub(crate) const ROUTES: &[Route] = &[
         status: 202,
         sdk: &[("response", "NativeOperation")],
         summary: "Recall a message you sent, identified by its exact server ID. Poll the returned operation.",
+    },
+    Route {
+        method: "POST",
+        path: "/v1/accounts/{a}/messages/{id}/transfer/accept",
+        id: "acceptTransfer",
+        tag: "messages",
+        scope: Scope::One("admin"),
+        idempotency: Idempotency::No,
+        request: Body::None,
+        query: Body::None,
+        response: Body::Type("TransferActionResult"),
+        status: 200,
+        sdk: &[("response", "TransferActionResult")],
+        summary: "Accept the transfer in a message you received. It moves money. The daemon checks the transfer is still pending, sends the action once, then checks again; the result says how it ended.",
+    },
+    Route {
+        method: "POST",
+        path: "/v1/accounts/{a}/messages/{id}/transfer/refuse",
+        id: "refuseTransfer",
+        tag: "messages",
+        scope: Scope::One("admin"),
+        idempotency: Idempotency::No,
+        request: Body::None,
+        query: Body::None,
+        response: Body::Type("TransferActionResult"),
+        status: 200,
+        sdk: &[("response", "TransferActionResult")],
+        summary: "Send back the transfer in a message you received. The daemon checks the transfer is still pending, sends the action once, then checks again; the result says how it ended.",
     },
     Route {
         method: "GET",

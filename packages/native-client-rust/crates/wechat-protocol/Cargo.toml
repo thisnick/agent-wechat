@@ -40,6 +40,7 @@ aes = { version = "0.8", features = ["zeroize"] }
 aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc", "zeroize"] }
 cbc = { version = "0.1", default-features = false, features = ["alloc", "block-padding", "zeroize"] }
 chacha20 = { version = "0.9", default-features = false, features = ["zeroize"] }
+des = "0.8"
 digest = "0.10"
 getrandom = "0.4"
 hmac = "0.12"

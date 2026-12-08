@@ -26,7 +26,7 @@ WeChat has many kinds of message. The daemon handles each one in one of three wa
 | Group Note (接龙) | The note's whole text, plus its title, example line and each entry with who added it | The note's text |
 | Mini Program | App name, title and description | A passive summary |
 | Channels live | Host and stream title | A passive summary |
-| Transfer | Status, amount and memo | Read-only text. Doesn't start a turn, and can't accept or reject |
+| Transfer | Status, amount and memo | Read-only text. Doesn't start a turn. You can accept or send it back from the CLI or API |
 | Red packet or split bill | Greeting or title, and status or your involvement | Read-only text. Doesn't start a turn, and can't open it |
 | Pat (拍一拍) | The sentence ("Mei patted me"), filled in with current names, and who patted whom; send via CLI, HTTP API or desktop app | In history only. Doesn't start a turn |
 | System notice | The notice text, with no author | Not a new agent turn |
@@ -41,7 +41,9 @@ When WeChat reports that a transfer or red packet expired, or a transfer's recei
 
 WeChat also sends system notices about a transfer. The payer gets one when it expires. The receiver gets a single notice that changes over time: a reminder to accept, a reminder two hours before it expires, then that it expired. The chat keeps one entry and replaces its text. The official Linux app keeps the first text instead.
 
-The daemon never asks WeChat for a status and never marks a payment expired from the clock. Until an update arrives, a transfer stays `pending` and a red packet stays `unknown`. WeChat may not send red packet updates at all.
+The daemon never marks a payment expired from the clock. It asks WeChat for a transfer's status only when you accept or send it back, before and after the action. Until an update arrives, a transfer stays `pending` and a red packet stays `unknown`. WeChat may not send red packet updates at all.
+
+Accepting or sending back a transfer moves real money. The daemon does what the official app does: it asks WeChat whether the transfer is still pending, sends the action once if it is, then asks again and saves the status in the profile. The action is never repeated automatically, and nothing about it is kept outside the profile. WeChat settles a transfer only once, so a second request can't move money twice. If the reply to the action is lost and the transfer still shows as pending, the result is `unknown`: only WeChat knows whether the money moved. Trying again is safe, because the first check sees an earlier action that took effect. See [Accept or send back a transfer](/use/send/#accept-or-send-back-a-transfer). Opening red packets isn't supported.
 
 ## Text and emoji
 

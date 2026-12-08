@@ -418,6 +418,15 @@ impl AsyncAccountRequest {
         /// Send one pat. A lost reply is an uncertain outcome; never retry it.
         send_pat(chat: &str, patted: &str, client_id: &str) -> crate::pat::SendPatResponse);
     scoped!(
+        /// Ask for a received transfer's status. It moves no money.
+        query_transfer(transfer: &crate::payments::TransferRef) -> crate::payments::TransferQuery);
+    scoped!(
+        /// Accept or refuse a received transfer. Never resend it after an error.
+        act_on_transfer(
+            transfer: &crate::payments::TransferRef,
+            action: crate::payments::TransferAction
+        ) -> crate::payments::TransferActionReply);
+    scoped!(
         /// Tell the server a conversation was read.
         notify_read_session(request: &crate::SessionReadNotification) -> crate::SessionReadReply);
     scoped!(

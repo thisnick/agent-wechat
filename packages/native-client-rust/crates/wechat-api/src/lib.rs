@@ -16,6 +16,8 @@ mod groups;
 mod http_interface_tests;
 #[cfg(test)]
 mod http_route_table;
+#[cfg(test)]
+mod http_route_types;
 mod media;
 mod moments;
 mod read_state;
@@ -25,6 +27,7 @@ mod schema_listing;
 mod stickers;
 #[cfg(test)]
 mod test_accounts;
+mod transfers;
 use anyhow::{bail, Context, Result};
 use axum::{
     extract::{DefaultBodyLimit, Extension, Path, Query, Request, State},
@@ -952,6 +955,7 @@ pub fn router(core: Arc<Core>, token: &str) -> Router {
         .merge(stickers::routes())
         .merge(favorites::routes())
         .merge(actions::routes())
+        .merge(transfers::routes())
         .merge(forwards::routes())
         .merge(groups::routes())
         .merge(contact_requests::routes())

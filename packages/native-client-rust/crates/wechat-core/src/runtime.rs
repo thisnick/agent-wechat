@@ -38,6 +38,8 @@ mod logout;
 pub(crate) mod metadata;
 #[path = "outgoing_recall.rs"]
 mod outgoing_recall;
+#[path = "transfer_actions.rs"]
+mod transfer_actions;
 pub use wechat_protocol::GroupMutation;
 #[path = "sync_projection.rs"]
 mod sync_projection;
