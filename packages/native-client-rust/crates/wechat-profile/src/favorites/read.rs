@@ -1,5 +1,8 @@
 //! Typed reads of `favorite.db` through a [`ProfileReader`].
-use super::{FavoriteSyncKey, FavoriteSyncStatus, FavoriteUploadStatus, FAVORITE_DATABASE, TABLES};
+use super::{
+    FavoriteSyncKey, FavoriteSyncStatus, FavoriteTransferStatus, FavoriteUploadStatus,
+    FAVORITE_DATABASE, TABLES,
+};
 use crate::{snapshot::ReadConnection, DatabaseState, ProfileError, ProfileReader, Result};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use rusqlite::{params, Connection, OptionalExtension, Row};
@@ -75,9 +78,11 @@ pub struct FavoriteSourceRow {
     pub content: String,
     /// Stored upload status, or None for a value the official client does not write.
     pub upload_status: Option<FavoriteUploadStatus>,
-    /// Stored `trans_res_status`: 1 while the official client is still
-    /// copying the item's media, 3 when that failed.
-    pub trans_res_status: i64,
+    /// Whether the official client is still copying the item's media, or
+    /// failed to; None for a value it does not write.
+    pub trans_res_status: Option<FavoriteTransferStatus>,
+    /// The result of the last refused upload, or 0.
+    pub upload_error_code: i64,
 }
 
 /// One stored tag.
@@ -341,7 +346,8 @@ impl ProfileReader {
             return Ok(Vec::new());
         };
         let mut statement = db.prepare(
-            "SELECT local_id,server_id,type,update_time,content,upload_status,trans_res_status \
+            "SELECT local_id,server_id,type,update_time,content,upload_status,trans_res_status,\
+             upload_error_code \
              FROM fav_db_item WHERE source_id=?1 \
              ORDER BY COALESCE(server_id,0)=0, local_id LIMIT ?2",
         )?;
@@ -359,7 +365,10 @@ impl ProfileReader {
                     upload_status: row
                         .get::<_, Option<i64>>(5)?
                         .and_then(FavoriteUploadStatus::from_stored),
-                    trans_res_status: number(6)?,
+                    trans_res_status: row
+                        .get::<_, Option<i64>>(6)?
+                        .and_then(FavoriteTransferStatus::from_stored),
+                    upload_error_code: number(7)?,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;

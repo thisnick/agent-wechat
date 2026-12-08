@@ -18,10 +18,11 @@
 //! (CGI 14477 and 17409); that path is not used here.
 use super::*;
 use std::io::Read;
+use wechat_profile::FavoriteSourceRow;
 use wechat_protocol::favorites::{
-    favorite_file_key, FavoriteCdnFile, FavoriteFastUploadCheck, FavoriteFastUploadResult,
-    FavoriteFileDigest, FavoriteFileType, FavoriteMediaContent, FavoriteMessageContent,
-    PreparedFavoriteUpload, FAVORITE_UPLOAD_LIMIT,
+    favorite_file_key, stored_favorite_media, FavoriteCdnFile, FavoriteFastUploadCheck,
+    FavoriteFastUploadResult, FavoriteFileDigest, FavoriteFileType, FavoriteMediaContent,
+    FavoriteStoredMedia, PreparedFavoriteUpload, FAVORITE_UPLOAD_LIMIT,
 };
 
 /// The bytes of a picture's or video's files.
@@ -63,9 +64,8 @@ pub(super) fn video_seconds(content: &str) -> u32 {
 
 impl Core {
     /// The files of the picture or video message `message_id`, when adding
-    /// it will make a new favorite. None for other messages, and for one a
-    /// favorite already holds or an earlier add is still sending, which need
-    /// no upload.
+    /// it will upload them: for a new favorite, or a pending one whose files
+    /// the server did not find. None otherwise.
     pub(super) async fn favorite_media_bytes(
         self: &Arc<Self>,
         account: &str,
@@ -82,7 +82,10 @@ impl Core {
             let rows = core
                 .profile_reader(&owned)?
                 .favorite_source_rows(&draft.source_id)?;
-            Ok(rows.is_empty())
+            Ok(match rows.first() {
+                None => true,
+                Some(row) => stored_for_upload(row).is_some(),
+            })
         })
         .await?;
         if !needed {
@@ -142,17 +145,24 @@ impl Core {
         let Some((media, file_type)) = media_content(&mut item.content) else {
             return Ok(());
         };
-        let bytes = bytes.context(codes::FAVORITE_MEDIA_UNAVAILABLE)?;
-        let thumb = bytes
-            .thumb
-            .as_deref()
-            .and_then(|thumb| Some((thumb, FavoriteFileDigest::of(thumb).ok()?)));
-        let mut files = vec![(
-            "0",
-            bytes.data.as_slice(),
-            FavoriteFileDigest::of(&bytes.data)?,
-        )];
-        files.extend(thumb.map(|(thumb, digest)| ("1", thumb, digest)));
+        // Files already on the CDN are kept; the main file is required.
+        let mut files = vec![];
+        if media.data.is_none() {
+            let data = bytes
+                .as_ref()
+                .map(|bytes| bytes.data.as_slice())
+                .context(codes::FAVORITE_MEDIA_UNAVAILABLE)?;
+            files.push(("0", data, FavoriteFileDigest::of(data)?));
+        }
+        let thumb = bytes.as_ref().and_then(|bytes| bytes.thumb.as_deref());
+        if let Some(thumb) = thumb.filter(|_| media.thumb.is_none()) {
+            if let Ok(digest) = FavoriteFileDigest::of(thumb) {
+                files.push(("1", thumb, digest));
+            }
+        }
+        if files.is_empty() {
+            return Ok(());
+        }
         let checks: Vec<_> = files
             .iter()
             .map(|(suffix, _, digest)| FavoriteFastUploadCheck {
@@ -193,6 +203,88 @@ impl Core {
         }
         Ok(())
     }
+}
+
+/// A pending row's picture or video whose files must go up again before the
+/// add is repeated: its main file is missing, or the server refused the add
+/// for files it did not find. None for every other row.
+pub(super) fn stored_for_upload(row: &FavoriteSourceRow) -> Option<FavoriteStoredMedia> {
+    if row.id != 0 {
+        return None;
+    }
+    let stored = stored_favorite_media(&row.content)?;
+    let (FavoriteMessageContent::Image(media) | FavoriteMessageContent::Video(media)) =
+        &stored.content
+    else {
+        return None;
+    };
+    let refused = row.upload_error_code == i64::from(ADD_MISSING_FILES);
+    (media.data.is_none() || (refused && media.thumb.is_none())).then_some(stored)
+}
+
+impl Core {
+    /// After an add refused for CDN files the server did not find, forget
+    /// those files in the row's XML (all of them when the reply named none),
+    /// as the official client does, so the next add uploads them again and
+    /// repeats the add with the same client ID.
+    pub(super) fn forget_missing_files(
+        &self,
+        account: &str,
+        local_id: i64,
+        source: FavoriteMessageSource,
+        request: &FavoriteAddRequest,
+        reply: &FavoriteAddReply,
+    ) -> Result<()> {
+        let Some(mut stored) = stored_favorite_media(&request.xml) else {
+            return Ok(());
+        };
+        if let FavoriteMessageContent::Image(media) | FavoriteMessageContent::Video(media) =
+            &mut stored.content
+        {
+            media.clear_files(&reply.failed_file_ids);
+        }
+        let item = FavoriteChatItem {
+            source,
+            content: stored.content,
+            created_at: stored.created_at,
+        };
+        // A picture without its main file has no XML to send; the row keeps
+        // it out of its content until the files are uploaded again.
+        let xml = match item.xml() {
+            Ok(xml) => xml,
+            Err(_) => without_files(&item)?,
+        };
+        let (location, keys) = self.profile_location_keys(account)?;
+        wechat_profile::apply_favorite_pending_content(
+            &location,
+            &keys,
+            local_id,
+            &xml,
+            &self.write_options(account, ADD_INTENT)?,
+        )?;
+        Ok(())
+    }
+}
+
+/// The XML of a picture or video whose main file is not on the CDN, kept
+/// only in the pending row: the item with a placeholder main file that names
+/// no CDN file, read back as missing.
+fn without_files(item: &FavoriteChatItem) -> Result<String> {
+    let mut item = item.clone();
+    if let FavoriteMessageContent::Image(media) | FavoriteMessageContent::Video(media) =
+        &mut item.content
+    {
+        media.data = Some(FavoriteCdnFile {
+            url: String::new(),
+            key: String::new(),
+            digest: FavoriteFileDigest {
+                head256md5: String::new(),
+                full_md5: String::new(),
+                size: 0,
+            },
+        });
+    }
+    item.xml()
 }
 
 /// The CDN file the fast-upload check found for `check`, if any.

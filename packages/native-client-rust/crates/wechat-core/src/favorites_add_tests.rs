@@ -475,46 +475,9 @@ async fn a_lost_reply_is_checked_with_one_sync() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_picture_is_uploaded_to_favorites_before_it_is_added() {
     let (_temporary, core, server) = fixture(vec![]);
-    let id = message(
-        &core,
-        3,
-        "peer",
-        OWN,
-        "<msg><img aeskey='09090909090909090909090909090909' cdnmidimgurl='synthetic-standard' \
-         length='4000' cdnthumburl='synthetic-thumb' cdnthumbaeskey='09090909090909090909090909090909' \
-         cdnthumblength='300'/></msg>",
-        710,
-    );
+    let id = cached_picture(&core, 710);
     let data = vec![7u8; 4000];
     let thumb = vec![9u8; 300];
-    let assets = core.media_assets("one", &id).unwrap();
-    let thumbnail = assets
-        .iter()
-        .find(|asset| asset.variant == MediaVariant::Thumbnail)
-        .unwrap();
-    let standard = assets
-        .iter()
-        .find(|asset| asset.variant != MediaVariant::Thumbnail)
-        .unwrap();
-    core.cache_asset(
-        "one",
-        &thumbnail.id,
-        &thumb,
-        "image/jpeg",
-        Some(MediaVariant::Thumbnail),
-        None,
-    )
-    .unwrap();
-    core.cache_asset(
-        "one",
-        &standard.id,
-        &data,
-        "image/jpeg",
-        Some(standard.variant),
-        None,
-    )
-    .unwrap();
-
     let added = core.add_favorite("one", &id).await.unwrap();
     assert_eq!(added.outcome, FavoriteChangeOutcome::Applied);
     let request = &server.adds()[0];
@@ -558,4 +521,82 @@ fn a_video_length_comes_from_its_playlength() {
     );
     assert_eq!(media::video_seconds("<msg><videomsg/></msg>"), 0);
     assert_eq!(media::video_seconds("not xml"), 0);
+}
+
+/// A cached picture message with its data and thumbnail stored.
+fn cached_picture(core: &Core, server_id: u64) -> String {
+    let id = message(
+        core,
+        3,
+        "peer",
+        OWN,
+        "<msg><img aeskey='09090909090909090909090909090909' cdnmidimgurl='synthetic-standard' \
+         length='4000' cdnthumburl='synthetic-thumb' cdnthumbaeskey='09090909090909090909090909090909' \
+         cdnthumblength='300'/></msg>",
+        server_id,
+    );
+    for asset in core.media_assets("one", &id).unwrap() {
+        let (bytes, variant) = if asset.variant == MediaVariant::Thumbnail {
+            (vec![9u8; 300], MediaVariant::Thumbnail)
+        } else {
+            (vec![7u8; 4000], asset.variant)
+        };
+        let _ = core.cache_asset("one", &asset.id, &bytes, "image/jpeg", Some(variant), None);
+    }
+    id
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn files_the_server_did_not_find_are_uploaded_again_for_the_same_client_id() {
+    let (_temporary, core, server) = fixture(vec![Answer::Refused(
+        wechat_protocol::favorites::ADD_MISSING_FILES,
+        0,
+    )]);
+    let id = cached_picture(&core, 711);
+    let refused = core.add_favorite("one", &id).await.unwrap();
+    assert_eq!(
+        refused.service_code,
+        Some(wechat_protocol::favorites::ADD_MISSING_FILES)
+    );
+    let uploads = |sent: &[Sent]| {
+        sent.iter()
+            .filter(|sent| matches!(sent, Sent::Upload(..)))
+            .count()
+    };
+    assert_eq!(uploads(&server.sent()), 1);
+    // The reply named no files, so every file is looked up and uploaded
+    // again before the same add is repeated.
+    let added = core.add_favorite("one", &id).await.unwrap();
+    assert_eq!(added.outcome, FavoriteChangeOutcome::Applied);
+    let sent = server.sent();
+    assert_eq!(uploads(&sent), 2);
+    let checks = sent
+        .iter()
+        .filter(|sent| matches!(sent, Sent::Check(_)))
+        .count();
+    assert_eq!(checks, 2);
+    let adds = server.adds();
+    assert_eq!(adds.len(), 2);
+    assert_eq!(adds[0].client_id, adds[1].client_id);
+    // The first upload's key is not reused: each upload has a new key.
+    assert_ne!(adds[0].xml, adds[1].xml);
+    assert!(adds[1]
+        .xml
+        .contains("<cdn_dataurl>uploaded-data</cdn_dataurl>"));
+    assert!(adds[1]
+        .xml
+        .contains("<cdn_thumburl>found-thumb</cdn_thumburl>"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn concurrent_adds_of_one_message_make_one_favorite() {
+    let (_temporary, core, server) = fixture(vec![]);
+    let id = message(&core, 1, "peer", OWN, "hello", 700);
+    let (first, second) =
+        tokio::join!(core.add_favorite("one", &id), core.add_favorite("one", &id));
+    assert_eq!(first.unwrap().id, Some(5));
+    assert_eq!(second.unwrap().id, Some(5));
+    assert_eq!(server.adds().len(), 1);
+    assert!(server.sent().contains(&Sent::Touch(5)));
+    assert_eq!(source_rows(&core, "700").len(), 1);
 }

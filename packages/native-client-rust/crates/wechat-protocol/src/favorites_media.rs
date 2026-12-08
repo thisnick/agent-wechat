@@ -328,6 +328,116 @@ impl fmt::Debug for FavoriteCdnFile {
     }
 }
 
+/// A picture or video favorite read back from the XML stored for it, to send
+/// it again: its content and the time it was made.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FavoriteStoredMedia {
+    /// [`super::FavoriteMessageContent::Image`] or `Video`.
+    pub content: super::FavoriteMessageContent,
+    /// `<source><createtime>`, or 0.
+    pub created_at: u32,
+}
+
+const MAX_STORED_XML: usize = 4 * 1024 * 1024;
+
+/// Read a picture or video favorite back from its `<favitem>` XML, as
+/// [`super::FavoriteChatItem::xml`] writes it. None for other XML.
+pub fn stored_favorite_media(xml: &str) -> Option<FavoriteStoredMedia> {
+    if xml.len() > MAX_STORED_XML {
+        return None;
+    }
+    let doc = roxmltree::Document::parse_with_options(
+        xml,
+        roxmltree::ParsingOptions {
+            allow_dtd: false,
+            nodes_limit: 8192,
+            ..Default::default()
+        },
+    )
+    .ok()?;
+    let root = doc.root_element();
+    if !root.has_tag_name("favitem") {
+        return None;
+    }
+    fn child(node: roxmltree::Node<'_, '_>, name: &str) -> String {
+        node.children()
+            .find(|child| child.is_element() && child.has_tag_name(name))
+            .and_then(|child| child.text())
+            .unwrap_or_default()
+            .to_owned()
+    }
+    fn number(node: roxmltree::Node<'_, '_>, name: &str) -> u32 {
+        child(node, name).trim().parse().unwrap_or(0)
+    }
+    let item = root
+        .children()
+        .find(|node| node.has_tag_name("datalist"))?
+        .children()
+        .find(|node| node.has_tag_name("dataitem"))?;
+    let file = |url: &str, key: &str, head: &str, full: &str, size: &str| {
+        let url = child(item, url);
+        (!url.is_empty()).then(|| FavoriteCdnFile {
+            url,
+            key: child(item, key),
+            digest: FavoriteFileDigest {
+                head256md5: child(item, head),
+                full_md5: child(item, full),
+                size: number(item, size),
+            },
+        })
+    };
+    let media = super::FavoriteMediaContent {
+        data_id: item.attribute("dataid").unwrap_or_default().to_owned(),
+        format: child(item, "datafmt"),
+        duration: number(item, "duration"),
+        data: file(
+            "cdn_dataurl",
+            "cdn_datakey",
+            "head256md5",
+            "fullmd5",
+            "fullsize",
+        ),
+        thumb: file(
+            "cdn_thumburl",
+            "cdn_thumbkey",
+            "thumbhead256md5",
+            "thumbfullmd5",
+            "thumbfullsize",
+        ),
+    };
+    let content = match root.attribute("type")? {
+        "2" => super::FavoriteMessageContent::Image(media),
+        "4" => super::FavoriteMessageContent::Video(media),
+        _ => return None,
+    };
+    let created_at = root
+        .children()
+        .find(|node| node.has_tag_name("source"))
+        .map_or(0, |source| number(source, "createtime"));
+    Some(FavoriteStoredMedia {
+        content,
+        created_at,
+    })
+}
+
+impl super::FavoriteMediaContent {
+    /// Forget the CDN files an add was refused for, as the official client
+    /// does after [`super::ADD_MISSING_FILES`]: those whose file ID is in
+    /// `failed`, or all of them when `failed` is empty. They are uploaded
+    /// again before the add is repeated.
+    pub fn clear_files(&mut self, failed: &[String]) {
+        let gone = |file: &Option<FavoriteCdnFile>| {
+            failed.is_empty() || file.as_ref().is_some_and(|file| failed.contains(&file.url))
+        };
+        if gone(&self.data) {
+            self.data = None;
+        }
+        if gone(&self.thumb) {
+            self.thumb = None;
+        }
+    }
+}
+
 #[cfg(test)]
 #[path = "favorites_media_tests.rs"]
 mod tests;

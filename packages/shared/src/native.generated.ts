@@ -631,8 +631,9 @@ id: number | null,
  * favorite that already holds it, as adding a message again in WeChat
  * does. `refused` when WeChat refused; `serviceCode` gives its result.
  * `unconfirmed` when WeChat's answer was lost and the sync that followed
- * did not show the favorite: adding the message again repeats the same
- * request, and WeChat recognises a repeat.
+ * did not show the favorite: adding the message again sends the same
+ * request with the same client ID, unless the favorite has arrived by
+ * then.
  */
 outcome: FavoriteChangeOutcome,
 /**

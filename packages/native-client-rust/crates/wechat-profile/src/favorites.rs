@@ -183,6 +183,48 @@ impl FavoriteUploadStatus {
     }
 }
 
+/// `fav_db_item.trans_res_status`: whether the official client is copying a
+/// favorite's media on the server before it adds the favorite.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FavoriteTransferStatus {
+    /// 0: nothing to copy.
+    None,
+    /// 1: copying.
+    Transferring,
+    /// 2: copied.
+    Succeeded,
+    /// 3: the copy failed.
+    Failed,
+}
+impl FavoriteTransferStatus {
+    /// The value the official client stores for this status.
+    pub fn stored(self) -> i64 {
+        match self {
+            Self::None => 0,
+            Self::Transferring => 1,
+            Self::Succeeded => 2,
+            Self::Failed => 3,
+        }
+    }
+    /// The status a stored value means, or None for a value the official
+    /// client does not write.
+    pub fn from_stored(value: i64) -> Option<Self> {
+        [
+            Self::None,
+            Self::Transferring,
+            Self::Succeeded,
+            Self::Failed,
+        ]
+        .into_iter()
+        .find(|status| status.stored() == value)
+    }
+    /// True while the official client's copy is going or after it failed;
+    /// it neither adds the favorite again nor changes it then.
+    pub fn blocks_add(self) -> bool {
+        matches!(self, Self::Transferring | Self::Failed)
+    }
+}
+
 /// What [`apply_favorite_tag_page`] changed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FavoriteTagPageApplied {
@@ -401,6 +443,33 @@ fn item_rows(db: &Connection, id: u32) -> Result<Vec<(i64, i64)>> {
     Ok(rows)
 }
 
+/// Remove rows and their tag links in an open transaction.
+fn remove_rows(db: &Connection, local_ids: &[i64]) -> Result<()> {
+    for local in local_ids {
+        db.execute(
+            "DELETE FROM fav_bind_tag_db_item WHERE fav_local_id=?1",
+            [local],
+        )?;
+        db.execute("DELETE FROM fav_db_item WHERE local_id=?1", [local])?;
+    }
+    Ok(())
+}
+
+/// Rows with `source_id` that are not on the server: earlier adds of the
+/// same message whose answer was lost or refused.
+fn pending_rows(db: &Connection, source_id: &str) -> Result<Vec<i64>> {
+    if source_id.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut query = db.prepare_cached(
+        "SELECT local_id FROM fav_db_item WHERE source_id=?1 AND COALESCE(server_id,0)=0",
+    )?;
+    let rows = query
+        .query_map([source_id], |row| row.get(0))?
+        .collect::<rusqlite::Result<Vec<i64>>>()?;
+    Ok(rows)
+}
+
 /// Store one item sync page (selector 1) and its next cursor in one
 /// transaction of `favorite.db`, as the official client does: a new item gets
 /// a row waiting for its details (sync status 1), an existing item gets the new
@@ -506,7 +575,9 @@ fn name_id(db: &Connection, name: &str) -> Result<i64> {
 /// without a row are not added, and items marked deleted are skipped. Items
 /// whose earlier content was replaced are listed in
 /// [`FavoriteDetailsApplied::replaced`]: refresh the search index for them
-/// with [`apply_favorite_search_reindex`].
+/// with [`apply_favorite_search_reindex`]. Rows of the same source ID that
+/// are not on the server (an add of the same message whose answer was lost)
+/// are removed, so the favorite keeps one row.
 pub fn apply_favorite_details(
     location: &ProfileLocation,
     keys: &KeyFile,
@@ -583,6 +654,10 @@ pub fn apply_favorite_details(
                 ],
             )?;
         }
+        // An add of the same message still waiting for its answer is this
+        // item: the official client drops such an add once the item has
+        // synced, so the favorite keeps one row.
+        remove_rows(&tx, &pending_rows(&tx, &parsed.source_id)?)?;
         if unknown_tags.is_empty() {
             applied.applied.push(detail.id);
         }

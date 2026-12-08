@@ -2041,7 +2041,7 @@
           },
           "outcome": {
             "$ref": "#/components/schemas/FavoriteChangeOutcome",
-            "description": "`applied` when WeChat added the message, or moved the time of the\nfavorite that already holds it, as adding a message again in WeChat\ndoes. `refused` when WeChat refused; `serviceCode` gives its result.\n`unconfirmed` when WeChat's answer was lost and the sync that followed\ndid not show the favorite: adding the message again repeats the same\nrequest, and WeChat recognises a repeat."
+            "description": "`applied` when WeChat added the message, or moved the time of the\nfavorite that already holds it, as adding a message again in WeChat\ndoes. `refused` when WeChat refused; `serviceCode` gives its result.\n`unconfirmed` when WeChat's answer was lost and the sync that followed\ndid not show the favorite: adding the message again sends the same\nrequest with the same client ID, unless the favorite has arrived by\nthen."
           },
           "profileError": {
             "description": "Why the profile could not be updated after WeChat answered; null when\nit was. The next sync updates it.",

@@ -2,9 +2,15 @@
 //! client stores them: a row before the add request is sent, then the
 //! server's answer on that row. The item stream and item details that follow
 //! a successful add then update the row like any other.
-use super::{name_id, open, stored_item_id, FavoriteSyncStatus, FavoriteUploadStatus, MAX_XML};
+use super::{
+    item_rows, name_id, open, remove_rows, stored_item_id, FavoriteSyncStatus,
+    FavoriteUploadStatus, MAX_XML,
+};
 use crate::{KeyFile, ProfileError, ProfileLocation, Result, WriteOptions};
-use rusqlite::{params, TransactionBehavior};
+use rusqlite::{params, OptionalExtension, TransactionBehavior};
+
+/// Most rows one source ID repair reads.
+const MAX_REPAIR: usize = 10_000;
 
 /// A favorite about to be sent to the server, from
 /// [`apply_favorite_new_item`].
@@ -134,40 +140,71 @@ pub fn apply_favorite_upload_started(
 /// new time and upload status 2; a refused one gets upload status 3 and the
 /// result as `upload_error_code`, and the server ID when the server returned
 /// one. The XML is left as it is: the item details that follow replace it
-/// with the server's copy. Returns false when the row no longer exists.
+/// with the server's copy.
+///
+/// When the server ID is already on another row, because the item arrived by
+/// sync while the request was in flight, that row is the favorite: the row
+/// `local_id` is removed instead, so one favorite keeps one row. Returns the
+/// row that now holds the favorite, or None when `local_id` no longer exists.
 pub fn apply_favorite_upload_result(
     location: &ProfileLocation,
     keys: &KeyFile,
     local_id: i64,
     result: &FavoriteUploadResult,
     options: &WriteOptions,
-) -> Result<bool> {
-    let db = open(location, keys, options)?;
-    let changed = match *result {
+) -> Result<Option<i64>> {
+    if matches!(result, FavoriteUploadResult::Added { id: 0, .. }) {
+        return Err(ProfileError::InvalidMetadata);
+    }
+    let mut db = open(location, keys, options)?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let exists = tx
+        .query_row(
+            "SELECT 1 FROM fav_db_item WHERE local_id=?1",
+            [local_id],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some();
+    if !exists {
+        return Ok(None);
+    }
+    let server_id = match *result {
+        FavoriteUploadResult::Added { id, .. } => Some(id),
+        FavoriteUploadResult::Refused { id, .. } => id.filter(|id| *id != 0),
+        FavoriteUploadResult::Touched { .. } => None,
+    };
+    if let Some(id) = server_id {
+        let synced = item_rows(&tx, id)?
+            .into_iter()
+            .map(|(local, _)| local)
+            .find(|local| *local != local_id);
+        if let Some(synced) = synced {
+            remove_rows(&tx, &[local_id])?;
+            tx.commit()?;
+            return Ok(Some(synced));
+        }
+    }
+    match *result {
         FavoriteUploadResult::Added {
             id,
             update_seq,
             version,
             update_time,
-        } => {
-            if id == 0 {
-                return Err(ProfileError::InvalidMetadata);
-            }
-            db.execute(
-                "UPDATE fav_db_item SET server_id=?2,update_seq=?3,version=?4,update_time=?5,\
-                 sync_status=?6,upload_status=?7,upload_error_code=0 WHERE local_id=?1",
-                params![
-                    local_id,
-                    stored_item_id(id),
-                    i64::from(update_seq),
-                    i64::from(version),
-                    i64::from(update_time),
-                    FavoriteSyncStatus::Complete.stored(),
-                    FavoriteUploadStatus::Uploaded.stored(),
-                ],
-            )?
-        }
-        FavoriteUploadResult::Touched { update_time } => db.execute(
+        } => tx.execute(
+            "UPDATE fav_db_item SET server_id=?2,update_seq=?3,version=?4,update_time=?5,\
+             sync_status=?6,upload_status=?7,upload_error_code=0 WHERE local_id=?1",
+            params![
+                local_id,
+                stored_item_id(id),
+                i64::from(update_seq),
+                i64::from(version),
+                i64::from(update_time),
+                FavoriteSyncStatus::Complete.stored(),
+                FavoriteUploadStatus::Uploaded.stored(),
+            ],
+        )?,
+        FavoriteUploadResult::Touched { update_time } => tx.execute(
             "UPDATE fav_db_item SET update_time=?2,sync_status=?3,upload_status=?4,\
              upload_error_code=0 WHERE local_id=?1",
             params![
@@ -177,16 +214,82 @@ pub fn apply_favorite_upload_result(
                 FavoriteUploadStatus::Uploaded.stored(),
             ],
         )?,
-        FavoriteUploadResult::Refused { code, id } => db.execute(
+        FavoriteUploadResult::Refused { code, .. } => tx.execute(
             "UPDATE fav_db_item SET upload_status=?2,upload_error_code=?3,\
              server_id=COALESCE(?4,server_id) WHERE local_id=?1",
             params![
                 local_id,
                 FavoriteUploadStatus::Failed.stored(),
                 i64::from(code),
-                id.filter(|id| *id != 0).map(stored_item_id),
+                server_id.map(stored_item_id),
             ],
         )?,
     };
+    tx.commit()?;
+    Ok(Some(local_id))
+}
+
+/// Replace the XML of a row not on the server yet, before it is sent again:
+/// after a refusal named files the server did not find, and once they are
+/// uploaded again. Returns false when no such row exists.
+pub fn apply_favorite_pending_content(
+    location: &ProfileLocation,
+    keys: &KeyFile,
+    local_id: i64,
+    xml: &str,
+    options: &WriteOptions,
+) -> Result<bool> {
+    if xml.is_empty() {
+        return Err(ProfileError::InvalidMetadata);
+    }
+    if xml.len() > MAX_XML {
+        return Err(ProfileError::ResourceLimit);
+    }
+    let db = open(location, keys, options)?;
+    let changed = db.execute(
+        "UPDATE fav_db_item SET content=?2 WHERE local_id=?1 AND COALESCE(server_id,0)=0",
+        params![local_id, xml],
+    )?;
     Ok(changed != 0)
+}
+
+/// Fill in the source ID of favorites stored without one, from their own
+/// XML. Earlier builds of this crate read the source ID from a
+/// `<source><sourceid>` element, while the official client writes it as an
+/// attribute of `<source>`, so items they synced have an empty source ID and
+/// a message already in Favorites was not found by it. Only rows with a
+/// server ID, content and no source ID are read; rows whose XML has none stay
+/// as they are. Returns how many rows were repaired.
+pub fn apply_favorite_source_repair(
+    location: &ProfileLocation,
+    keys: &KeyFile,
+    options: &WriteOptions,
+) -> Result<usize> {
+    let mut db = open(location, keys, options)?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let rows: Vec<(i64, String)> = tx
+        .prepare(
+            "SELECT local_id,content FROM fav_db_item WHERE COALESCE(source_id,'')='' \
+             AND COALESCE(server_id,0)!=0 AND COALESCE(content,'')!='' LIMIT ?1",
+        )?
+        .query_map([MAX_REPAIR as i64], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut repaired = 0;
+    for (local, content) in rows {
+        let Some(source_id) = (content.len() <= MAX_XML)
+            .then(|| super::xml::parse(&content).ok())
+            .flatten()
+            .map(|fields| fields.source_id)
+            .filter(|id| !id.is_empty())
+        else {
+            continue;
+        };
+        tx.execute(
+            "UPDATE fav_db_item SET source_id=?2 WHERE local_id=?1",
+            params![local, source_id],
+        )?;
+        repaired += 1;
+    }
+    tx.commit()?;
+    Ok(repaired)
 }

@@ -7,9 +7,9 @@
 //!
 //! Send them through [`crate::NativeClient::favorites_add`] and
 //! [`crate::NativeClient::favorites_touch`]. Each is sent once. The official
-//! client repeats a lost add with the same [`FavoriteAddRequest::client_id`],
-//! which the server uses to recognise the repeat; a caller that repeats one
-//! should do the same.
+//! client repeats a lost add with the same [`FavoriteAddRequest::client_id`];
+//! that the server uses it to find a repeat is inferred from the client, not
+//! verified. A caller that repeats an add should keep the client ID too.
 use super::int32_bits;
 use crate::{protobuf as p, wire, AccountState};
 use anyhow::{bail, ensure, Context, Result};
@@ -68,8 +68,9 @@ impl FavoriteSourceType {
     }
 }
 
-/// True for a group chat ID, as the official client tells them apart.
-fn is_group(username: &str) -> bool {
+/// True for a group chat ID, as the official client tells them apart: IDs
+/// ending in `@chatroom`, `@im.chatroom` or `@qy_g`.
+pub fn is_group(username: &str) -> bool {
     username.ends_with("@chatroom")
         || username.ends_with("@im.chatroom")
         || username.ends_with("@qy_g")

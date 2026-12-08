@@ -108,3 +108,52 @@ fn uploads_are_aes_ecb_with_padding() {
         PreparedFavoriteUpload::with_key(b"abc", FavoriteFileType::Image, "short", &key).is_err()
     );
 }
+
+#[test]
+fn a_stored_picture_reads_back_and_drops_refused_files() {
+    use crate::favorites::{
+        FavoriteChatItem, FavoriteMediaContent, FavoriteMessageContent, FavoriteMessageSource,
+    };
+    let digest = |name: &str, size| FavoriteFileDigest {
+        head256md5: format!("{name}-head"),
+        full_md5: format!("{name}-full"),
+        size,
+    };
+    let media = FavoriteMediaContent {
+        data_id: "d".into(),
+        format: String::new(),
+        duration: 0,
+        data: Some(FavoriteCdnFile {
+            url: "data-id".into(),
+            key: "k1".into(),
+            digest: digest("data", 3000),
+        }),
+        thumb: Some(FavoriteCdnFile {
+            url: "thumb-id".into(),
+            key: "k2".into(),
+            digest: digest("thumb", 200),
+        }),
+    };
+    let item = FavoriteChatItem {
+        source: FavoriteMessageSource {
+            from_user: "wxid_peer".into(),
+            to_user: "wxid_self".into(),
+            real_sender: String::new(),
+            server_id: 1,
+            own_username: "wxid_self".into(),
+        },
+        content: FavoriteMessageContent::Image(media.clone()),
+        created_at: 1_800_000_000,
+    };
+    let stored = stored_favorite_media(&item.xml().unwrap()).unwrap();
+    assert_eq!(stored.created_at, 1_800_000_000);
+    assert_eq!(stored.content, FavoriteMessageContent::Image(media.clone()));
+    assert!(stored_favorite_media("<favitem type=\"1\"><desc>x</desc></favitem>").is_none());
+
+    let mut only_thumb = media.clone();
+    only_thumb.clear_files(&["thumb-id".into()]);
+    assert!(only_thumb.data.is_some() && only_thumb.thumb.is_none());
+    let mut all = media;
+    all.clear_files(&[]);
+    assert!(all.data.is_none() && all.thumb.is_none());
+}

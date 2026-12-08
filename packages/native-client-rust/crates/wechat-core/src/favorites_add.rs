@@ -6,10 +6,16 @@
 //! by its source ID: when a favorite with a server ID already has it, only
 //! that favorite's time moves (CGI 426), so adding again is harmless. When a
 //! row without a server ID has it, an earlier add's outcome is unknown, and
-//! the add is sent again with that row's client ID (its row ID and time),
-//! which the server uses to recognise the repeat. Otherwise a new row is
+//! the add is sent again with that row's client ID (its row ID and time).
+//! The official client's own retries keep the client ID too, and the server
+//! appears to use it to find a repeat (inferred, not verified). When the user
+//! adds such a message again, the official client first sets the row's time
+//! to now, which gives a new client ID; this daemon keeps the stored one, so
+//! every repeat of a pending add is the same request. Otherwise a new row is
 //! stored, as the official client stores it, before the add (CGI 401) is
-//! sent. That is why adding needs no idempotency key.
+//! sent. Adds of one account run one at a time, as the official client keeps
+//! the messages it is adding in a set, so two concurrent adds of a message
+//! never make two favorites. That is why adding needs no idempotency key.
 //!
 //! The request is made like every Favorites change: with the account lock,
 //! the push session's credentials and its session fence, checked after the
@@ -17,7 +23,9 @@
 //! is unknown, one Favorites sync runs in the same request: if the favorite
 //! arrived, the add is reported applied; otherwise it is reported
 //! unconfirmed and the row stays pending, so a later add sends it again with
-//! the same client ID, as the official client's retry does. After every other
+//! the same client ID, as the official client's retry does. A favorite that
+//! arrives by sync replaces the pending row of its message, so it is never
+//! listed twice. After every other
 //! request that was sent, a sync starts in the background, as the server's
 //! notice of the change would start it.
 //!
@@ -33,7 +41,7 @@ use ts_rs::TS;
 use wechat_protocol::favorites::{
     favorite_data_id, FavoriteAddReply, FavoriteAddRequest, FavoriteChatItem, FavoriteLinkContent,
     FavoriteLocationContent, FavoriteMediaContent, FavoriteMessageContent, FavoriteMessageSource,
-    FavoriteTouchReply,
+    FavoriteTouchReply, ADD_MISSING_FILES,
 };
 
 #[path = "favorites_add_media.rs"]
@@ -55,8 +63,9 @@ pub struct FavoriteAdd {
     /// favorite that already holds it, as adding a message again in WeChat
     /// does. `refused` when WeChat refused; `serviceCode` gives its result.
     /// `unconfirmed` when WeChat's answer was lost and the sync that followed
-    /// did not show the favorite: adding the message again repeats the same
-    /// request, and WeChat recognises a repeat.
+    /// did not show the favorite: adding the message again sends the same
+    /// request with the same client ID, unless the favorite has arrived by
+    /// then.
     pub outcome: FavoriteChangeOutcome,
     /// WeChat's result code when it refused; null otherwise.
     pub service_code: Option<i32>,
@@ -131,6 +140,9 @@ impl Core {
         account: &str,
         message_id: &str,
     ) -> Result<FavoriteAdd> {
+        // One add at a time per account, held across the uploads and the
+        // request, so a message is never added twice at once.
+        let _adding = self.lock_operation(account, "favorite_add").await?;
         let sent = Arc::new(AtomicBool::new(false));
         let synced = Arc::new(AtomicBool::new(false));
         let (marker, sync_marker) = (sent.clone(), synced.clone());
@@ -188,6 +200,7 @@ impl Core {
         let (location, keys) = self.profile_location_keys(account)?;
         let options = self.write_options(account, ADD_INTENT)?;
         let draft = self.favorite_draft(account, message_id, &call.state.own_username)?;
+        let source = draft.item.source.clone();
         let plan = self.plan_favorite_add(account, call, draft, media)?;
         let (local_id, update_time) = match &plan {
             AddPlan::Wait { id } => {
@@ -256,7 +269,10 @@ impl Core {
             (AddReply::Added(reply), _) if reply.ret == 0 => {
                 return Ok(AddStep::Unknown { source_id })
             }
-            (AddReply::Added(reply), _) => {
+            (AddReply::Added(reply), AddPlan::Add { request, .. }) => {
+                if reply.ret == ADD_MISSING_FILES {
+                    self.forget_missing_files(account, local_id, source, request, &reply)?;
+                }
                 let id = Some(reply.id).filter(|id| *id != 0);
                 let mut add = done(id, FavoriteChangeOutcome::Refused);
                 add.service_code = Some(reply.ret);
@@ -283,7 +299,9 @@ impl Core {
                     add,
                 )
             }
-            (AddReply::Touched(_), _) => bail!("Favorites touch reply without a touch"),
+            (AddReply::Added(_), _) | (AddReply::Touched(_), _) => {
+                bail!("Favorites reply does not match its request")
+            }
         };
         add.profile_error = profile_error(
             wechat_profile::apply_favorite_upload_result(
@@ -309,13 +327,18 @@ impl Core {
     ) -> Result<AddPlan> {
         let (location, keys) = self.profile_location_keys(account)?;
         let options = self.write_options(account, ADD_INTENT)?;
+        // Favorites earlier builds synced without their source ID are found
+        // by it once it is filled in from their XML.
+        wechat_profile::apply_favorite_source_repair(&location, &keys, &options)?;
         let rows = self
             .profile_reader(account)?
             .favorite_source_rows(&draft.source_id)?;
         let source_type = draft.item.source.source_type().code();
         if let Some(row) = rows.first() {
-            // Media still being copied (1) or whose copy failed (3).
-            if matches!(row.trans_res_status, 1 | 3) {
+            if row
+                .trans_res_status
+                .is_some_and(|status| status.blocks_add())
+            {
                 return Ok(AddPlan::Wait { id: row.id });
             }
             wechat_profile::apply_favorite_upload_started(
@@ -331,10 +354,24 @@ impl Core {
                     update_time: wechat_protocol::wire::unix_time()?,
                 });
             }
-            let xml = if row.content.is_empty() {
-                draft.item.xml()?
-            } else {
-                row.content.clone()
+            let xml = match media::stored_for_upload(row) {
+                // Files the server did not find go up again first.
+                Some(stored) => {
+                    draft.item.content = stored.content;
+                    draft.item.created_at = stored.created_at;
+                    self.attach_favorite_media(account, call, &mut draft.item, media)?;
+                    let xml = draft.item.xml()?;
+                    wechat_profile::apply_favorite_pending_content(
+                        &location,
+                        &keys,
+                        row.local_id,
+                        &xml,
+                        &options,
+                    )?;
+                    xml
+                }
+                None if row.content.is_empty() => draft.item.xml()?,
+                None => row.content.clone(),
             };
             return Ok(AddPlan::Add {
                 local_id: row.local_id,
@@ -404,11 +441,14 @@ impl Core {
     /// The favorite a profile message makes.
     fn favorite_draft(&self, account: &str, message_id: &str, own: &str) -> Result<AddDraft> {
         let id = crate::source_message_id(message_id).context(codes::MESSAGE_NOT_FOUND)?;
-        let msg = self
-            .profile_reader(account)?
-            .message(&id, Some(own))
-            .ok()
-            .context(codes::MESSAGE_NOT_FOUND)?;
+        let msg = match self.profile_reader(account)?.message(&id, Some(own)) {
+            Ok(msg) => msg,
+            Err(
+                wechat_profile::ProfileError::NotCached
+                | wechat_profile::ProfileError::InvalidQuery,
+            ) => bail!(codes::MESSAGE_NOT_FOUND),
+            Err(error) => return Err(error.into()),
+        };
         let peer = msg
             .peer
             .clone()
@@ -433,7 +473,7 @@ impl Core {
             .filter(|id| *id != 0)
             .ok_or_else(unsupported)?;
         let outgoing = msg.outgoing.ok_or_else(unsupported)?;
-        let group = peer.ends_with("@chatroom") || peer.ends_with("@im.chatroom");
+        let group = wechat_protocol::favorites::is_group(&peer);
         let (from_user, to_user) = if outgoing {
             (own.to_owned(), peer.clone())
         } else {

@@ -147,9 +147,9 @@ impl NativeClient {
 
     /// Add one Favorites item. A non-zero result comes back in
     /// [`fav::FavoriteAddReply::ret`], with the item ID when the server still
-    /// returned one. A rejected session is reported by the transport. Sent once: repeat a
-    /// lost add with the same [`fav::FavoriteAddRequest::client_id`], as the
-    /// official client does, so the server can recognise it.
+    /// returned one. A rejected session is reported by the transport. Sent
+    /// once: repeat a lost add with the same
+    /// [`fav::FavoriteAddRequest::client_id`], as the official client does.
     pub async fn favorites_add(
         &self,
         request: &fav::FavoriteAddRequest,

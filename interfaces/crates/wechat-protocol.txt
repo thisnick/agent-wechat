@@ -898,6 +898,8 @@ field wechat_protocol::favorites::FavoriteSkippedCommand::reason | wechat_protoc
 field wechat_protocol::favorites::FavoriteSkippedObject::id | core::option::Option<u32> | Item id, when the record carried a readable one.
 field wechat_protocol::favorites::FavoriteSkippedObject::reason | wechat_protocol::favorites::FavoriteSkipReason | Why it was skipped.
 field wechat_protocol::favorites::FavoriteSkippedObject::record | alloc::vec::Vec<u8> | The record's bytes.
+field wechat_protocol::favorites::FavoriteStoredMedia::content | wechat_protocol::favorites::add::FavoriteMessageContent | [`super::FavoriteMessageContent::Image`] or `Video`.
+field wechat_protocol::favorites::FavoriteStoredMedia::created_at | u32 | `<source><createtime>`, or 0.
 field wechat_protocol::favorites::FavoriteSyncPage::items | alloc::vec::Vec<wechat_protocol::favorites::FavoriteItemChange> | Item changes in server order; empty on the tag stream.
 field wechat_protocol::favorites::FavoriteSyncPage::more | bool | The server's continue flag.
 field wechat_protocol::favorites::FavoriteSyncPage::next_key | alloc::vec::Vec<u8> | The stream's next key. Store it only when [`Self::stores_key`] is true.
@@ -1548,7 +1550,7 @@ fn wechat_protocol::NativeClient::download_app_attach_chunk | async fn(&self, re
 fn wechat_protocol::NativeClient::download_avatars | async fn(&self, usernames: &[alloc::string::String]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::wire::AvatarBytes>> | MISSING DOC
 fn wechat_protocol::NativeClient::download_voice_chunk | async fn(&self, server_message_id: u64, total_length: u32, offset: u32) -> anyhow::Result<wechat_protocol::wire::VoiceChunk> | MISSING DOC
 fn wechat_protocol::NativeClient::export_account_state | fn(&self) -> anyhow::Result<wechat_protocol::client::AccountState> | Export secret state for persistence. This snapshot does not transfer ownership or authorize another writer; use quiesce_and_export for handoff.
-fn wechat_protocol::NativeClient::favorites_add | async fn(&self, request: &wechat_protocol::favorites::add::FavoriteAddRequest) -> anyhow::Result<wechat_protocol::favorites::add::FavoriteAddReply> | Add one Favorites item. A non-zero result comes back in [`fav::FavoriteAddReply::ret`], with the item ID when the server still returned one. A rejected session is reported by the transport. Sent once: repeat a lost add with the same [`fav::FavoriteAddRequest::client_id`], as the official client does, so the server can recognise it.
+fn wechat_protocol::NativeClient::favorites_add | async fn(&self, request: &wechat_protocol::favorites::add::FavoriteAddRequest) -> anyhow::Result<wechat_protocol::favorites::add::FavoriteAddReply> | Add one Favorites item. A non-zero result comes back in [`fav::FavoriteAddReply::ret`], with the item ID when the server still returned one. A rejected session is reported by the transport. Sent once: repeat a lost add with the same [`fav::FavoriteAddRequest::client_id`], as the official client does.
 fn wechat_protocol::NativeClient::favorites_batch_get | async fn(&self, ids: &[u32]) -> anyhow::Result<wechat_protocol::favorites::FavoriteBatch> | Read the detail of up to [`fav::BATCH_GET_LIMIT`] distinct, non-zero item ids. A per-item non-zero status is reported in the result, not as an error; ids the server did not return are listed in [`fav::FavoriteBatch::missing`].
 fn wechat_protocol::NativeClient::favorites_bind_tags | async fn(&self, bindings: &[wechat_protocol::favorites::writes::FavoriteTagBinding]) -> anyhow::Result<wechat_protocol::favorites::writes::FavoriteChangeReply> | Add tags to items and remove them, all in one request. An entry with tag id 0 creates a tag; the tags created come back in [`fav::FavoriteChangeReply::tags`]. The reply has no per-entry result: the items' tag lists change on the item stream afterwards.
 fn wechat_protocol::NativeClient::favorites_check_fast_upload | async fn(&self, checks: &[wechat_protocol::favorites::media_files::FavoriteFastUploadCheck]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::favorites::media_files::FavoriteFastUploadResult>> | Ask whether up to [`fav::CHECK_LIMIT`] files are already on the Favorites CDN (CGI 8756), as the official client does before it uploads a picture's or video's files. A found file comes back with its CDN file ID and key and need not be uploaded. A refused request is a [`crate::ServiceRejected`] with [`crate::Service::Favorites`].
@@ -1941,6 +1943,7 @@ fn wechat_protocol::favorites::FavoriteChatItem::xml | fn(&self) -> anyhow::Resu
 fn wechat_protocol::favorites::FavoriteFastUploadResult::found | fn(&self) -> bool | True when the file is already on the CDN and need not be uploaded.
 fn wechat_protocol::favorites::FavoriteFileDigest::of | fn(bytes: &[u8]) -> anyhow::Result<Self> | The digests of `bytes`, which must not be empty or over [`FAVORITE_UPLOAD_LIMIT`].
 fn wechat_protocol::favorites::FavoriteFileType::code | fn(self) -> u32 | The number the official client sends as `filetype`.
+fn wechat_protocol::favorites::FavoriteMediaContent::clear_files | fn(&mut self, failed: &[alloc::string::String]) | Forget the CDN files an add was refused for, as the official client does after [`super::ADD_MISSING_FILES`]: those whose file ID is in `failed`, or all of them when `failed` is empty. They are uploaded again before the add is repeated.
 fn wechat_protocol::favorites::FavoriteMessageSource::chat_names | fn(&self) -> (&str, &str) | The `<fromusr>` and `<realchatname>` of the favorite, which the official client also stores in its row: in a group, the group and the member; in a one-to-one chat, the other person and the sender.
 fn wechat_protocol::favorites::FavoriteMessageSource::source_id | fn(&self) -> alloc::string::String | The source ID the official client gives the favorite, which it also uses to find a message already in Favorites: the bare server ID, or `{to_user}#{server ID}` when the recipient is another person (a message the account sent in a one-to-one chat).
 fn wechat_protocol::favorites::FavoriteMessageSource::source_type | fn(&self) -> wechat_protocol::favorites::add::FavoriteSourceType | The source type: group when the chat is a group, official account when the sender or the chat is one, a one-to-one chat otherwise.
@@ -1955,6 +1958,8 @@ fn wechat_protocol::favorites::PreparedFavoriteUpload::prepare | fn(raw: &[u8], 
 fn wechat_protocol::favorites::PreparedFavoriteUpload::with_key | fn(raw: &[u8], file_type: wechat_protocol::favorites::media_files::FavoriteFileType, file_key: &str, key: &[u8]) -> anyhow::Result<Self> | Encrypt `raw` with `key`.
 fn wechat_protocol::favorites::favorite_data_id | fn(now_ms: u64, random: u32) -> alloc::string::String | A data item's ID as the official client makes one: the lowercase hex MD5 of the time in milliseconds followed by a random number below 2^31, both in decimal.
 fn wechat_protocol::favorites::favorite_file_key | fn(data_id: &str, full_md5: &str, thumbnail: bool) -> alloc::string::String | The `filekey` of a Favorites upload, as the official client forms it: the lowercase hex MD5 of the data item ID, the file's full MD5 and `_data`, or `_thumb` for a thumbnail.
+fn wechat_protocol::favorites::is_group | fn(username: &str) -> bool | True for a group chat ID, as the official client tells them apart: IDs ending in `@chatroom`, `@im.chatroom` or `@qy_g`.
+fn wechat_protocol::favorites::stored_favorite_media | fn(xml: &str) -> core::option::Option<wechat_protocol::favorites::media_files::FavoriteStoredMedia> | Read a picture or video favorite back from its `<favitem>` XML, as [`super::FavoriteChatItem::xml`] writes it. None for other XML.
 fn wechat_protocol::file_upload::FileUploadReservation::validate | fn(&self) -> anyhow::Result<()> | MISSING DOC
 fn wechat_protocol::file_upload::decode_file_upload_reservation | fn(input: &[u8]) -> anyhow::Result<wechat_protocol::file_upload::FileUploadReservation> | Decode the receipt from one authenticated CGI6691 response. This response has no client-ID echo; the caller must retain its association with the intent.
 fn wechat_protocol::file_upload::file_upload_request | fn(state: &wechat_protocol::client::AccountState, destination: &str, progress_client_id: &str, file_name: &str, plaintext_bytes: usize, md5: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
@@ -2350,6 +2355,7 @@ impl core::clone::Clone for wechat_protocol::favorites::FavoriteSkipReason | imp
 impl core::clone::Clone for wechat_protocol::favorites::FavoriteSkippedCommand | impl | -
 impl core::clone::Clone for wechat_protocol::favorites::FavoriteSkippedObject | impl | -
 impl core::clone::Clone for wechat_protocol::favorites::FavoriteSourceType | impl | -
+impl core::clone::Clone for wechat_protocol::favorites::FavoriteStoredMedia | impl | -
 impl core::clone::Clone for wechat_protocol::favorites::FavoriteSyncPage | impl | -
 impl core::clone::Clone for wechat_protocol::favorites::FavoriteSyncScene | impl | -
 impl core::clone::Clone for wechat_protocol::favorites::FavoriteSyncSelector | impl | -
@@ -2696,6 +2702,7 @@ impl core::cmp::PartialEq for wechat_protocol::favorites::FavoriteMessageSource 
 impl core::cmp::PartialEq for wechat_protocol::favorites::FavoriteSkipReason | impl | -
 impl core::cmp::PartialEq for wechat_protocol::favorites::FavoriteSkippedCommand | impl | -
 impl core::cmp::PartialEq for wechat_protocol::favorites::FavoriteSourceType | impl | -
+impl core::cmp::PartialEq for wechat_protocol::favorites::FavoriteStoredMedia | impl | -
 impl core::cmp::PartialEq for wechat_protocol::favorites::FavoriteSyncScene | impl | -
 impl core::cmp::PartialEq for wechat_protocol::favorites::FavoriteSyncSelector | impl | -
 impl core::cmp::PartialEq for wechat_protocol::favorites::FavoriteTagBinding | impl | -
@@ -2913,6 +2920,7 @@ impl core::fmt::Debug for wechat_protocol::favorites::FavoriteMessageSource | im
 impl core::fmt::Debug for wechat_protocol::favorites::FavoriteSkipReason | impl | -
 impl core::fmt::Debug for wechat_protocol::favorites::FavoriteSkippedCommand | impl | -
 impl core::fmt::Debug for wechat_protocol::favorites::FavoriteSourceType | impl | -
+impl core::fmt::Debug for wechat_protocol::favorites::FavoriteStoredMedia | impl | -
 impl core::fmt::Debug for wechat_protocol::favorites::FavoriteSyncScene | impl | -
 impl core::fmt::Debug for wechat_protocol::favorites::FavoriteSyncSelector | impl | -
 impl core::fmt::Debug for wechat_protocol::favorites::FavoriteTagBinding | impl | -
@@ -3167,6 +3175,7 @@ impl core::marker::StructuralPartialEq for wechat_protocol::favorites::FavoriteM
 impl core::marker::StructuralPartialEq for wechat_protocol::favorites::FavoriteSkipReason | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::favorites::FavoriteSkippedCommand | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::favorites::FavoriteSourceType | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::favorites::FavoriteStoredMedia | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::favorites::FavoriteSyncScene | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::favorites::FavoriteSyncSelector | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::favorites::FavoriteTagBinding | impl | -
@@ -3708,6 +3717,7 @@ struct wechat_protocol::favorites::FavoriteMessageSource | struct { public field
 struct wechat_protocol::favorites::FavoriteObject | struct { public fields } | One item detail returned by CGI 402.
 struct wechat_protocol::favorites::FavoriteSkippedCommand | struct { public fields } | A sync command that was not applied. The page and its key still apply.
 struct wechat_protocol::favorites::FavoriteSkippedObject | struct { public fields } | A detail record that was not used.
+struct wechat_protocol::favorites::FavoriteStoredMedia | struct { public fields } | A picture or video favorite read back from the XML stored for it, to send it again: its content and the time it was made.
 struct wechat_protocol::favorites::FavoriteSyncPage | struct { public fields } | One sync page (CGI 400).
 struct wechat_protocol::favorites::FavoriteTagBinding | struct { public fields } | One tag added to or removed from one item.
 struct wechat_protocol::favorites::FavoriteTagChange | struct { public fields } | One tag change from the tag stream.

@@ -135,7 +135,10 @@ fn an_added_favorite_is_stored_in_the_official_stages() {
         version: 1,
         update_time: 1_800_000_005,
     };
-    assert!(apply_favorite_upload_result(&location, &keys, local, &added, &o).unwrap());
+    assert_eq!(
+        apply_favorite_upload_result(&location, &keys, local, &added, &o).unwrap(),
+        Some(local)
+    );
     assert_eq!(
         row(&db, local),
         (i64::from(BIG_ID as i32), 200_059, 1, 1_800_000_005, 3, 2, 0)
@@ -187,7 +190,11 @@ fn refused_and_repeated_adds_are_recorded_on_the_row() {
     let db = raw(&location);
 
     let refused = FavoriteUploadResult::Refused { code: -1, id: None };
-    assert!(apply_favorite_upload_result(&location, &keys, local, &refused, &o).unwrap());
+    assert!(
+        apply_favorite_upload_result(&location, &keys, local, &refused, &o)
+            .unwrap()
+            .is_some()
+    );
     assert_eq!(row(&db, local), (0, 0, 0, 1_800_000_000, 3, 3, -1));
 
     // Sending again marks it uploading and clears the code; the time, and so
@@ -212,14 +219,18 @@ fn refused_and_repeated_adds_are_recorded_on_the_row() {
 
     // A row that is gone reports false.
     assert!(!apply_favorite_upload_started(&location, &keys, 99, &o).unwrap());
-    assert!(!apply_favorite_upload_result(&location, &keys, 99, &touched, &o).unwrap());
+    assert!(
+        apply_favorite_upload_result(&location, &keys, 99, &touched, &o)
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]
-fn synced_items_are_found_by_their_source_id_attribute_first() {
+fn a_synced_item_replaces_the_pending_add_of_its_message() {
     let (_d, location, keys) = fixture();
     let o = options();
-    let pending = apply_favorite_new_item(&location, &keys, &new_item(), &o).unwrap();
+    apply_favorite_new_item(&location, &keys, &new_item(), &o).unwrap();
     // An earlier add whose reply was lost arrives by sync.
     let change = FavoriteItemChange {
         id: 7,
@@ -241,13 +252,92 @@ fn synced_items_are_found_by_their_source_id_attribute_first() {
     let rows = reader(&location, &keys)
         .favorite_source_rows(SOURCE)
         .unwrap();
-    assert_eq!(rows.len(), 2);
-    assert_eq!((rows[0].id, rows[1].id), (7, 0));
-    assert_eq!(rows[1].local_id, pending);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, 7);
     assert!(reader(&location, &keys)
         .favorite_source_rows("other")
         .unwrap()
         .is_empty());
+}
+
+#[test]
+fn an_add_answered_after_its_item_synced_keeps_one_row() {
+    let (_d, location, keys) = fixture();
+    let o = options();
+    let pending = apply_favorite_new_item(&location, &keys, &new_item(), &o).unwrap();
+    // The item arrives by sync, without details yet, while the add is in flight.
+    let change = FavoriteItemChange {
+        id: 7,
+        item_type: 1,
+        flag: 0,
+        update_time: 1_800_000_001,
+        update_seq: 5,
+    };
+    apply_favorite_item_page(&location, &keys, &[change], b"i1", &o).unwrap();
+    let added = FavoriteUploadResult::Added {
+        id: 7,
+        update_seq: 5,
+        version: 1,
+        update_time: 1_800_000_002,
+    };
+    let kept = apply_favorite_upload_result(&location, &keys, pending, &added, &o)
+        .unwrap()
+        .unwrap();
+    assert_ne!(kept, pending);
+    let db = raw(&location);
+    assert_eq!(int(&db, "SELECT COUNT(*) FROM fav_db_item"), 1);
+    assert_eq!(int(&db, "SELECT server_id FROM fav_db_item"), 7);
+    assert_eq!(
+        reader(&location, &keys)
+            .favorite_items(&FavoriteQuery {
+                include_without_details: true,
+                ..FavoriteQuery::default()
+            })
+            .unwrap()
+            .items
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn pending_content_and_source_ids_can_be_repaired() {
+    let (_d, location, keys) = fixture();
+    let o = options();
+    let pending = apply_favorite_new_item(&location, &keys, &new_item(), &o).unwrap();
+    let cleared = xml(SOURCE).replace("synthetic", "cleared");
+    assert!(apply_favorite_pending_content(&location, &keys, pending, &cleared, &o).unwrap());
+    let db = raw(&location);
+    let content: String = db
+        .query_row("SELECT content FROM fav_db_item", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(content, cleared);
+    // A row on the server is not pending.
+    db.execute("UPDATE fav_db_item SET server_id=3", [])
+        .unwrap();
+    assert!(!apply_favorite_pending_content(&location, &keys, pending, "<favitem/>", &o).unwrap());
+
+    // A row an earlier build stored without its source ID gets it back from
+    // its XML; a row whose XML has none stays empty.
+    db.execute("UPDATE fav_db_item SET source_id=''", [])
+        .unwrap();
+    db.execute(
+        "INSERT INTO fav_db_item(server_id,type,content,source_id) VALUES(4,1,'<favitem/>','')",
+        [],
+    )
+    .unwrap();
+    assert_eq!(
+        apply_favorite_source_repair(&location, &keys, &o).unwrap(),
+        1
+    );
+    let rows = reader(&location, &keys)
+        .favorite_source_rows(SOURCE)
+        .unwrap();
+    assert_eq!((rows.len(), rows[0].id), (1, 3));
+    assert_eq!(
+        apply_favorite_source_repair(&location, &keys, &o).unwrap(),
+        0
+    );
 }
 
 #[test]
