@@ -1,7 +1,9 @@
-//! Favorites reads: storage usage (CGI 438), the item and tag sync streams
-//! (CGI 400) and item details (CGI 402). Nothing here writes to the server.
+//! Favorites: storage usage (CGI 438), the item and tag sync streams
+//! (CGI 400) and item details (CGI 402), plus the changes this crate can make:
+//! deleting items and adding, removing, renaming and deleting tags (see
+//! [`FavoriteChangeReply`]).
 //!
-//! Call them through [`crate::NativeClient::favorites_info`],
+//! Read through [`crate::NativeClient::favorites_info`],
 //! [`crate::NativeClient::favorites_sync_page`] and
 //! [`crate::NativeClient::favorites_batch_get`].
 //!
@@ -49,6 +51,10 @@ const MAX_SYNC_COMMANDS: usize = 4096;
 const MAX_BATCH_RECORDS: usize = 1024;
 const MAX_ITEM_XML: usize = 4 * 1024 * 1024;
 const MAX_TAG_NAME: usize = 4096;
+
+#[path = "favorites_writes.rs"]
+mod writes;
+pub use writes::*;
 
 /// Which Favorites stream a sync page reads. Each stream has its own cursor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

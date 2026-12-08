@@ -1,6 +1,6 @@
 ---
 title: Read and follow chats
-description: List and search chats and messages, pin chats, follow new messages as they arrive, mark chats read, read your Favorites, and read Moments.
+description: List and search chats and messages, pin chats, follow new messages as they arrive, mark chats read, read and organize your Favorites, and read Moments.
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -212,7 +212,39 @@ curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorite-tags"
 </TabItem>
 </Tabs>
 
-Favorites are read from WeChat after the account connects, whenever WeChat reports a change, and in the background each time you list the first page, so a list can be a moment behind your phone. A favorite shows `status: "pending"` until its details arrive. Attachments are described (name, format, size) but can't be downloaded yet, and Favorites can't be changed from here.
+Favorites are read from WeChat after the account connects, whenever WeChat reports a change, and in the background each time you list the first page, so a list can be a moment behind your phone. A favorite shows `status: "pending"` until its details arrive. Attachments are described (name, format, size) but can't be downloaded yet.
+
+### Remove favorites and change tags
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx favorites remove FAVORITE_ID
+wx favorites set FAVORITE_ID --add-tag Recipes --remove-tag Work
+wx favorites tags rename TAG_ID Office
+wx favorites tags remove TAG_ID
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -X DELETE -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorites/FAVORITE_ID"
+curl -X PATCH -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"addTags":["Recipes"],"removeTags":["Work"]}' \
+  "$WX/accounts/$ACCOUNT/favorites/FAVORITE_ID"
+```
+
+</TabItem>
+</Tabs>
+
+The token needs `admin` scope. Each result says whether WeChat `applied` the change, `refused` it (with WeChat's code), or left it `unconfirmed` because the reply didn't mention that favorite or tag; the daemon reads Favorites again right after a change, and that sync shows whether it happened. Tagging a favorite with a name no tag has creates the tag (at most 28 characters), and removing a tag from its last favorite deletes it. A favorite's tag list updates a moment later, when the daemon reads the change back from WeChat.
+
+<Aside title="Good to know">
+- A change is sent once and never retried on its own. If the reply is lost, the result is `favorite_change_uncertain`, and the next sync shows what WeChat holds. Sending the same change again is safe: a removed favorite is then not found, adding or removing an existing tag again changes nothing, and before creating a tag the daemon checks WeChat's tag list, so a tag an earlier lost request created is reused rather than created twice.
+- Only favorites and tags already read from WeChat can be changed. Favorites can't be added or edited from here.
+</Aside>
 
 ## Read Moments
 

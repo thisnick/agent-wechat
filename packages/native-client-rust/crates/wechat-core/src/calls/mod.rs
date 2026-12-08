@@ -4,7 +4,6 @@
 //! Workers start only for current authorized call commands or incoming offers.
 //! Video is unavailable. Conference handling is under isolated validation.
 
-pub mod incoming;
 pub mod notifications;
 
 pub mod ownership;

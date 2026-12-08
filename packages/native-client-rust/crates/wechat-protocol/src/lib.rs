@@ -14,7 +14,7 @@
 //! | Receive a sync page | [`NativeClient::sync`], [`wire::decode_add_message`] |
 //! | Send text | [`NativeClient::send_text`], [`TextSendResult`] |
 //! | Contacts and rooms | [`NativeClient::lookup_contacts`], [`NativeClient::lookup_room`] |
-//! | Favorites | [`NativeClient::favorites_sync_page`], [`NativeClient::favorites_batch_get`], [`favorites`] |
+//! | Favorites | [`NativeClient::favorites_sync_page`], [`NativeClient::favorites_batch_get`], [`NativeClient::favorites_delete`], [`favorites`] |
 //! | Attachments | [`media`], [`media_send`], [`NativeClient::send_file`] |
 //! | Logout and shutdown | [`NativeClient::logout`], [`NativeClient::shutdown`] |
 //! | Classify a failure | [`ServiceRejected`], [`is_session_rejected`], [`AccountInterrupted`], [`NativeRequestNotSubmitted`] |
@@ -79,6 +79,8 @@
 pub mod business;
 
 pub mod calls;
+pub mod channels_card;
+pub mod chat_history;
 mod client;
 mod errors;
 pub use errors::{is_session_rejected, AccountInterrupted, Service, ServiceRejected};
@@ -91,6 +93,7 @@ pub mod crypto;
 pub mod favorites;
 pub mod file_upload;
 pub mod forward;
+pub mod location;
 pub mod media;
 pub mod media_send;
 pub mod mmtls;
@@ -108,6 +111,7 @@ pub mod silk;
 pub mod transport;
 pub mod wire;
 pub(crate) mod xml;
+pub(crate) mod xml_read;
 pub use client::*;
 
 pub const MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;

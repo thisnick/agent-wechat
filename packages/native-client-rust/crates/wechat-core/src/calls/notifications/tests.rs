@@ -659,7 +659,7 @@ fn cancellation_note(
         own_username: "synthetic_self".into(),
         caller_username: String::new(),
         original_message: Arc::from(raw.commands[0].payload.clone()),
-        control: crate::calls::incoming::decode_system_control(&message)
+        control: wechat_protocol::calls::system_message::decode_system_control(&message)
             .unwrap()
             .unwrap(),
         core: Arc::downgrade(&f.core),

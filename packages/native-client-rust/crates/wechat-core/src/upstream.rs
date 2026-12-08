@@ -293,6 +293,39 @@ pub trait Upstream: Send + Sync {
     ) -> Result<MomentsReply> {
         bail!(unavailable(self.kind()))
     }
+    /// Delete up to 10 Favorites items (CGI 403). Sent once; a lost reply is
+    /// an unknown outcome.
+    fn favorites_delete(
+        &self,
+        _state: &mut AccountState,
+        _ids: &[u32],
+    ) -> Result<wechat_protocol::favorites::FavoriteChangeReply> {
+        bail!(unavailable(self.kind()))
+    }
+    /// Add tags to Favorites items and remove them (CGI 6983). Sent once.
+    fn favorites_bind_tags(
+        &self,
+        _state: &mut AccountState,
+        _bindings: &[wechat_protocol::favorites::FavoriteTagBinding],
+    ) -> Result<wechat_protocol::favorites::FavoriteChangeReply> {
+        bail!(unavailable(self.kind()))
+    }
+    /// Rename Favorites tags (CGI 6926). Sent once.
+    fn favorites_rename_tags(
+        &self,
+        _state: &mut AccountState,
+        _renames: &[wechat_protocol::favorites::FavoriteTagRename],
+    ) -> Result<wechat_protocol::favorites::FavoriteChangeReply> {
+        bail!(unavailable(self.kind()))
+    }
+    /// Delete Favorites tags (CGI 6919). Sent once.
+    fn favorites_delete_tags(
+        &self,
+        _state: &mut AccountState,
+        _ids: &[u32],
+    ) -> Result<wechat_protocol::favorites::FavoriteChangeReply> {
+        bail!(unavailable(self.kind()))
+    }
     fn logout(&self, _state: &mut AccountState) -> Result<(bool, i32)> {
         bail!(unavailable(self.kind()))
     }

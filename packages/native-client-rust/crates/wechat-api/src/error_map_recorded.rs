@@ -216,8 +216,24 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     (codes::EMPTY_CDN_VOICE, 500, "operation_failed"),
     (codes::EMPTY_VOICE_PAYLOAD, 500, "operation_failed"),
     (codes::EVENT_CURSOR_EXPIRED, 410, "event_cursor_expired"),
+    (
+        codes::FAVORITE_CHANGE_REJECTED,
+        502,
+        "favorite_change_rejected",
+    ),
+    (
+        codes::FAVORITE_CHANGE_UNCERTAIN,
+        502,
+        "favorite_change_uncertain",
+    ),
     (codes::FAVORITE_DETAILS_FAILED, 500, "operation_failed"),
     (codes::FAVORITE_NOT_FOUND, 404, "favorite_not_found"),
+    (
+        codes::FAVORITE_PROFILE_WRITE_FAILED,
+        500,
+        "operation_failed",
+    ),
+    (codes::FAVORITE_TAG_NOT_FOUND, 404, "favorite_tag_not_found"),
     (
         codes::FAVORITES_SECURITY_CHECK_REQUIRED,
         500,
@@ -374,6 +390,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         400,
         "invalid_request",
     ),
+    (codes::INVALID_FAVORITE_TAG, 400, "invalid_favorite_tag"),
     (codes::INVALID_FAVORITE_TYPE, 400, "invalid_favorite_type"),
     (codes::INVALID_FORWARD_OPERATION, 400, "invalid_request"),
     (
