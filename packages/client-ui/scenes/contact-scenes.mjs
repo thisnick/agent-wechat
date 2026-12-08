@@ -450,6 +450,8 @@ export const contactScenes = [
       await expect(unknown.getByRole("button", { name: "Message", exact: true })).toHaveCount(0);
       await expect(nonContact.getByRole("button", { name: "Message", exact: true })).toHaveCount(0);
       expect(new Set(reads.map((url) => url.searchParams.get("relation")))).toEqual(new Set(["friend", "non_contact", "unknown"]));
+      // The WeChat lookup can still add a section; clicking before it does leaves the list elsewhere.
+      await expect(search.locator("[cmdk-list]")).not.toHaveAttribute("aria-busy", "true");
       await unknown.getByRole("button", { name: "Details for Mei Chen", exact: true }).click();
       const cachedCard = page.getByRole("dialog", { name: "Contact details" });
       await expect(cachedCard.getByRole("button", { name: "Add contact", exact: true })).toBeVisible();

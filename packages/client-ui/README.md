@@ -508,7 +508,9 @@ what the screen needs by role and text, never by sleeping, and mask what is rand
 QR code, the hub address). The tests fail when a route has no scene.
 
 The page settles before a scene's actions and again before the screenshot: warmed
-avatars, photos and stickers shown, no hub request in flight, two frames painted. A click or
+avatars, photos and stickers shown, no hub request in flight, two frames painted. A photo
+or sticker placeholder in view means "not yet", so a scene shows only photos and stickers
+that load. A click or
 hover scrolls its target into view only when it isn't visible yet, so acting on a page
 that is still loading leaves it in a different place from run to run. Something the UI
 waits for without a request in flight, such as a debounced lookup, marks itself

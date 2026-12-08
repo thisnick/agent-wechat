@@ -23,11 +23,31 @@ export function trackRequests(page) {
 }
 
 /**
+ * Whether warmed avatars, group pictures and photos on screen are shown. Runs in the page.
+ * An avatar shows initials until its image arrives, a group's own picture an icon, and a
+ * photo a spinner or placeholder.
+ */
+function picturesShown(initials) {
+  const onScreen = (element) => {
+    const box = element.getBoundingClientRect();
+    return box.width > 0 && box.height > 0 && box.bottom > 0 && box.right > 0 && box.top < innerHeight && box.left < innerWidth;
+  };
+  const avatarPending = [...document.querySelectorAll(".avatar")].some(
+    (avatar) => initials.includes(avatar.textContent.trim()) && !avatar.querySelector("img") && onScreen(avatar),
+  );
+  // A group's own picture shows an icon, not initials, until it arrives.
+  const roomPending = [...document.querySelectorAll(".group-avatar:not(.has-members)")].some((avatar) => !avatar.querySelector("img") && onScreen(avatar));
+  const photoPending = [...document.querySelectorAll(".media-spinner, .media-placeholder")].some(onScreen);
+  return !avatarPending && !roomPending && !photoPending;
+}
+
+/**
  * How many sticker placeholders are in view. A sticker (`StickerImage`) shows a
  * placeholder until its image arrives, and asks the hub for it only once an
  * IntersectionObserver reports it in view, a frame or more after it appears. This
  * uses an IntersectionObserver too, so a sticker clipped by its scrolled grid, which
- * never loads, isn't counted.
+ * never loads, isn't counted. Its first callback reports every placeholder still in
+ * the page.
  */
 function stickerPlaceholdersInView(page) {
   return page.evaluate(
@@ -35,54 +55,43 @@ function stickerPlaceholdersInView(page) {
       new Promise((resolve) => {
         const placeholders = [...document.querySelectorAll(".sticker-unloaded")];
         if (!placeholders.length) return resolve(0);
-        const inView = new Map();
         const observer = new IntersectionObserver((entries) => {
-          for (const entry of entries) inView.set(entry.target, entry.isIntersecting);
-          if (inView.size < placeholders.length) return;
           observer.disconnect();
-          resolve([...inView.values()].filter(Boolean).length);
+          resolve(entries.filter((entry) => entry.isIntersecting).length);
         });
         for (const placeholder of placeholders) observer.observe(placeholder);
       }),
   );
 }
 
+/** Passes through settleOnce before a page that keeps showing new placeholders fails. */
+const SETTLE_PASSES = 5;
+
 /**
  * The page has stopped changing: warmed avatars, photos and stickers shown, fonts
  * loaded, images decoded, no hub requests pending, two frames painted.
  *
- * An avatar shows initials until its image arrives, a group's own picture an icon,
- * a photo a spinner or placeholder and a sticker a placeholder, so initials of a
- * contact whose avatar the hub has cached, a group picture without an image, or any
- * spinner or placeholder (every photo and sticker the scenes show is available too)
- * mean "not yet". The UI only fetches what is on screen (an IntersectionObserver), so
- * what a collapsed pane hides, or what scrolled out of view, is not waited for.
+ * Initials of a contact whose avatar the hub has cached, a group picture without an
+ * image, or any photo or sticker placeholder mean "not yet": every photo and sticker
+ * the scenes show is available. The UI only fetches what is on screen (an
+ * IntersectionObserver), so what a collapsed pane hides, or what scrolled out of view,
+ * is not waited for.
  *
- * A sticker's placeholder can first appear during the final frames, when a response
- * that was in flight (a sticker pack list) is shown, and its own request starts a frame
- * or more later. So the checks run again until those frames show no placeholder.
+ * A placeholder can first appear during the final frames, when a response that was in
+ * flight (a sticker pack list) is shown, and its own request starts a frame or more
+ * later. So the checks run again until those frames show no placeholder.
  */
 export async function settle(page, requests, avatarInitials) {
-  do {
+  for (let pass = 1; ; pass++) {
     await settleOnce(page, requests, avatarInitials);
-  } while (await stickerPlaceholdersInView(page));
+    if ((await page.evaluate(picturesShown, avatarInitials)) && !(await stickerPlaceholdersInView(page))) return;
+    if (pass === SETTLE_PASSES) throw new Error(`The page still showed new placeholders after settling ${SETTLE_PASSES} times`);
+  }
 }
 
 async function settleOnce(page, requests, avatarInitials) {
-  await page.waitForFunction((initials) => {
-    const onScreen = (element) => {
-      const box = element.getBoundingClientRect();
-      return box.width > 0 && box.height > 0 && box.bottom > 0 && box.right > 0 && box.top < innerHeight && box.left < innerWidth;
-    };
-    const avatarPending = [...document.querySelectorAll(".avatar")].some(
-      (avatar) => initials.includes(avatar.textContent.trim()) && !avatar.querySelector("img") && onScreen(avatar),
-    );
-    // A group's own picture shows an icon, not initials, until it arrives.
-    const roomPending = [...document.querySelectorAll(".group-avatar:not(.has-members)")].some((avatar) => !avatar.querySelector("img") && onScreen(avatar));
-    const photoPending = [...document.querySelectorAll(".media-spinner, .media-placeholder")].some(onScreen);
-    return !avatarPending && !roomPending && !photoPending;
-  }, avatarInitials);
-  await expect.poll(() => stickerPlaceholdersInView(page), { message: "stickers still loading" }).toBe(0);
+  await page.waitForFunction(picturesShown, avatarInitials);
+  await expect.poll(() => stickerPlaceholdersInView(page), { message: "stickers in view still loading; a scene shows only stickers that load" }).toBe(0);
   await page.evaluate(() => document.fonts.ready);
   await page.evaluate(() => Promise.all([...document.images].map((image) => image.decode().catch(() => {}))));
   await requests.idle();
