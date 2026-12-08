@@ -518,7 +518,6 @@ impl Core {
                         guard: Some(guard),
                         runtime,
                     };
-                    crate::upstream::require_native(core.upstream.kind())?;
                     // Refuse a profile this daemon may not write before posting.
                     core.write_options(&account, POST_INTENT)?;
                     let mut state = core.session_state(&account, &fence)?;
@@ -679,7 +678,6 @@ impl Core {
                             guard: Some(guard),
                             runtime,
                         };
-                        crate::upstream::require_native(core.upstream.kind())?;
                         core.write_options(&account, POST_INTENT)?;
                         let mut state = core.session_state(&account, &fence)?;
                         let expected = core

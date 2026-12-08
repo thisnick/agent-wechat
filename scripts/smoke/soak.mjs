@@ -1,6 +1,7 @@
 // Repeats ordinary activity against the local upstream simulator and checks that
 // the hub's own storage stops growing. All accounts, data and the upstream are
-// synthetic; nothing reaches WeChat.
+// synthetic; nothing reaches WeChat. Besides messages, group changes and pins,
+// rounds post a text Moment only the account sees and delete it again.
 //
 // At each checkpoint the hub is stopped and `wx-dev audit` reads its data folder:
 // - every runtime note has a registered kind and a bounded key;
@@ -88,7 +89,7 @@ const LIMITS = {
 };
 const processes = new Set();
 const checkpoints = [];
-const totals = { operations: 0, groupChanges: 0, races: 0, crashes: 0, restarts: 0, starts: 0, pins: 0, media: 0 };
+const totals = { operations: 0, groupChanges: 0, races: 0, crashes: 0, restarts: 0, starts: 0, pins: 0, media: 0, moments: 0 };
 let remote;
 let hub;
 let hubToken;
@@ -289,6 +290,21 @@ async function racedGroupChange(index) {
   totals.races += 1;
   return last;
 }
+// Posts a text Moment only this account sees, then deletes it: two
+// operations. The post runs as a job; a deleted post then reads as not found
+// without asking the simulator.
+async function postAndDeleteMoment(index) {
+  const content = { kind: "text", text: `Soak moment ${seed}.${index}` };
+  const job = await a.postMoment(account, { content, visibility: { kind: "only_me" } }, `soak-moment-${seed}-${index}`);
+  const posted = await finishOperation("Moments post", job);
+  const momentId = posted.result.momentId;
+  assert.ok(momentId, `Moments post without an ID: ${JSON.stringify(posted.result)}`);
+  const deleted = await a.deleteMoment(account, momentId);
+  assert.equal(deleted.profileError, null, `Moments delete: ${JSON.stringify(deleted)}`);
+  await assert.rejects(a.moment(account, momentId), (error) => error.code === "moment_not_found");
+  totals.moments += 1;
+  totals.operations += 1;
+}
 async function round(index) {
   // The first two rounds run every kind of operation in a fixed order, so the
   // first checkpoint has seen them all. Later rounds vary counts and order.
@@ -314,6 +330,7 @@ async function round(index) {
       totals.pins += 1;
       return finishOperation("pin", await a.setThreadPinned(account, peers[0], index % 2 === 0, `soak-pin-${seed}-${index}`));
     });
+  if (fixed || random() < 0.5) steps.push(() => postAndDeleteMoment(index));
   if (!fixed)
     for (let i = steps.length - 1; i > 0; i--) {
       const j = Math.floor(random() * (i + 1));

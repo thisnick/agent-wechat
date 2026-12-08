@@ -136,6 +136,11 @@ pub enum Request {
         session: Session,
         room: String,
     },
+    /// A Moments request: see [`MomentsRpc`].
+    Moments {
+        session: Session,
+        request: MomentsRpc,
+    },
 }
 impl Request {
     /// The request's `op` tag, for counting what the hub asked for.
@@ -165,6 +170,7 @@ impl Request {
             Self::GroupDetail { .. } => "group_detail",
             Self::GroupQrCode { .. } => "group_qr_code",
             Self::Room { .. } => "room",
+            Self::Moments { .. } => "moments",
         }
     }
 }
@@ -223,6 +229,41 @@ pub struct PatReply {
     pub server_id: Option<String>,
     /// The `<sysmsg type="pat">` the service fills in for the sender.
     pub sysmsg: String,
+}
+
+/// The Moments requests the synthetic service answers: this account's own
+/// posts, enough to post (CGI 209), delete (CGI 218) and read the feed, album
+/// and single post the hub reads around them.
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum MomentsRpc {
+    /// Publish the post XML (`ObjectDesc`) the hub built, created at
+    /// `create_time`. Answered with the stored post; a repeated client ID
+    /// returns the post it published.
+    Post {
+        client_id: String,
+        create_time: u32,
+        xml: String,
+    },
+    /// Delete this account's own post. Answered with `null`; deleting a post
+    /// that is gone is harmless, as on WeChat.
+    Delete { id: u64 },
+    /// A feed page: posts older than `max_id`, or the newest when it is 0.
+    Feed { max_id: u64 },
+    /// An album page, in the same way.
+    Album { username: String, max_id: u64 },
+    /// One post, or `null`.
+    Detail { id: u64 },
+}
+
+/// A stored Moments post, as [`MomentsRpc`] answers it.
+#[derive(Serialize, Deserialize)]
+pub struct SimMoment {
+    pub id: u64,
+    pub username: String,
+    pub create_time: u32,
+    /// The post XML with the ID the service assigned.
+    pub xml: String,
 }
 
 #[derive(Serialize, Deserialize)]

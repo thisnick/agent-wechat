@@ -16,6 +16,8 @@ use wechat_protocol::{
 
 #[path = "media_adapter.rs"]
 mod media;
+#[path = "moments_adapter.rs"]
+mod moments;
 
 #[derive(Clone)]
 pub struct SimulatorUpstream {
@@ -234,6 +236,13 @@ impl Upstream for SimulatorUpstream {
         offset: u32,
     ) -> Result<wechat_protocol::wire::VoiceChunk> {
         media::voice(self, self.session(state)?, server_id, length, offset)
+    }
+    fn moments(
+        &self,
+        state: &mut AccountState,
+        request: &wechat_core::moments_upstream::MomentsRequest,
+    ) -> Result<wechat_core::moments_upstream::MomentsReply> {
+        moments::request(self, state, request)
     }
     fn kind(&self) -> UpstreamKind {
         UpstreamKind::Simulator

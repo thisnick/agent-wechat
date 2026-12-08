@@ -20,6 +20,8 @@ mod contacts;
 mod groups;
 #[path = "media_engine.rs"]
 mod media;
+#[path = "moments_engine.rs"]
+mod moments;
 #[path = "pat_engine.rs"]
 mod pats;
 
@@ -281,6 +283,7 @@ impl Engine {
                 Ok(serde_json::to_value(bytes.into_inner())?)
             }
             Request::Media { session, request } => media::request(&mut db, &session, request),
+            Request::Moments { session, request } => moments::request(&mut db, &session, request),
             Request::StartLogin {
                 account,
                 device,

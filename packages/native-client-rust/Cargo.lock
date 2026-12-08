@@ -3504,6 +3504,7 @@ dependencies = [
  "uuid",
  "wechat-api",
  "wechat-core",
+ "wechat-error",
  "wechat-platform",
  "wechat-profile",
  "wechat-protocol",
