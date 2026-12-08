@@ -28,6 +28,19 @@ struct Server {
     uploads: Mutex<Vec<wechat_protocol::moments::SnsUpload>>,
     /// The post as the server stored it, which the feed then returns.
     posted: Mutex<Option<SnsObject>>,
+    /// Set: the account signs out (a new logout epoch) while WeChat accepts
+    /// the next post or deletion.
+    sign_out_on_accept: Mutex<Option<Arc<Store>>>,
+}
+
+impl Server {
+    fn accepted(&self) {
+        if let Some(store) = self.sign_out_on_accept.lock().unwrap().take() {
+            store
+                .put_runtime("one", "logout-epoch", b"signed out")
+                .unwrap();
+        }
+    }
 }
 
 fn object(id: u64, author: &str, text: &str) -> SnsObject {
@@ -97,6 +110,7 @@ impl crate::upstream::Upstream for Server {
         match request {
             MomentsRequest::Post(post) => match *self.post.lock().unwrap() {
                 Answer::Accept => {
+                    self.accepted();
                     let stored = object_with(NEW_POST, SELF, "posted text", &post.object.content);
                     *self.posted.lock().unwrap() = Some(stored.clone());
                     Ok(MomentsReply::Posted(Box::new(stored)))
@@ -105,7 +119,10 @@ impl crate::upstream::Upstream for Server {
                 Answer::Lose => bail!("reply lost"),
             },
             MomentsRequest::ObjectOp(..) => match *self.delete.lock().unwrap() {
-                Answer::Accept => Ok(MomentsReply::ObjectOpDone),
+                Answer::Accept => {
+                    self.accepted();
+                    Ok(MomentsReply::ObjectOpDone)
+                }
                 Answer::Refuse => Err(refused()),
                 Answer::Lose => bail!("reply lost"),
             },
@@ -677,4 +694,87 @@ async fn a_video_is_transcoded_uploaded_with_its_cover_and_cached() {
     assert_eq!(video.bytes, upload.data);
     let thumb = core.moment_media("one", &id, 0, true).await.unwrap();
     assert_eq!(thumb.bytes, cover);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_post_job_cannot_be_cancelled() {
+    let server = Arc::new(Server::default());
+    let (_temporary, core) = fixture(server.clone());
+    let (job, _) = core.admit_moment_post("one", "key", text("hi")).unwrap();
+    let error = core
+        .cancel_operation("one", &job.operation.id)
+        .err()
+        .unwrap();
+    assert!(codes::OPERATION_CANNOT_CANCEL.is(&error), "{error:#}");
+    let still = core.store.moment_post("one", &job.operation.id).unwrap();
+    assert_eq!(
+        still.job().unwrap().state,
+        wechat_store::MomentPostState::Queued
+    );
+    // It still runs to its end.
+    core.run_moment_post("one", &job.operation.id)
+        .await
+        .unwrap();
+    let done = core.store.moment_post("one", &job.operation.id).unwrap();
+    assert_eq!(done.result.phase, MomentPostPhase::Done);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn writes_after_acceptance_stop_when_the_account_signed_out_meanwhile() {
+    let server = Arc::new(Server::default());
+    let (_temporary, core) = fixture(server.clone());
+    // Creates sns.db as a read would.
+    core.moments_page("one", MomentQuery::new(None, None, None).unwrap())
+        .await
+        .unwrap();
+    *server.sign_out_on_accept.lock().unwrap() = Some(core.store.clone());
+    let job = post(&core, "post", photos(&core, &[(64, 64)])).await;
+    // WeChat accepted the post; nothing is written for the old session.
+    assert_eq!(job.result.phase, MomentPostPhase::Done);
+    assert_eq!(job.result.remote_outcome, MomentPostOutcome::Accepted);
+    assert!(job.result.profile_error.is_some());
+    // No cache copy was written for the old session.
+    let (location, _) = core.profile_location_keys("one").unwrap();
+    let mut pending = vec![location.root().join("cache")];
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            assert!(
+                path.is_dir() || !path.to_string_lossy().contains("/Sns/"),
+                "{}",
+                path.display()
+            );
+            if path.is_dir() {
+                pending.push(path);
+            }
+        }
+    }
+    // A deletion WeChat accepts is reported as done even when the session
+    // changed before its credentials were saved; its local writes are
+    // refused for the old session.
+    core.store.clear_runtime("one", "logout-epoch").unwrap();
+    store_own_post(&core, BIG + 1, SELF);
+    *server.sign_out_on_accept.lock().unwrap() = Some(core.store.clone());
+    let deleted = core
+        .delete_moment("one", &(BIG + 1).to_string())
+        .await
+        .unwrap();
+    assert!(deleted.profile_error.is_some());
+    let key = format!("moment-deleted:{}", BIG + 1);
+    assert!(core.store.runtime("one", &key).unwrap().is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn photos_post_without_an_image_key_and_skip_their_cache_copies() {
+    let server = Arc::new(Server::default());
+    let (_temporary, core) = fixture(server.clone());
+    let path = core.store.keys_file("one").unwrap().unwrap();
+    let mut keys = wechat_profile::KeyFile::load(&path).unwrap();
+    keys.image_dat = None;
+    let without = path.with_file_name("profile-keys-without-image-key.json");
+    keys.write_new(&without).unwrap();
+    core.store.set_keys_file("one", &without).unwrap();
+    let job = post(&core, "photos", photos(&core, &[(64, 64), (32, 32)])).await;
+    assert_eq!(job.result.phase, MomentPostPhase::Done);
+    assert_eq!(job.result.profile_error, None);
 }

@@ -23,10 +23,10 @@
 //! repeat leaves the post deleted. It removes the post's feed row and stored
 //! post, then reads the account's album again from its first page.
 use super::*;
-use crate::authentication_required;
 use crate::moments_post_types::{
     MomentContent, MomentDeletion, MomentPostRequest, MomentVisibility,
 };
+use crate::{authentication_required, SessionFence};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -447,8 +447,8 @@ impl Core {
                 },
             )
             .await;
-        let object = match sent {
-            Ok(object) => object,
+        let (object, fence) = match sent {
+            Ok(sent) => sent,
             Err(error) => return self.end_moment_post(account, id, &error).await,
         };
         let (core, owned, job) = (self.clone(), account.to_owned(), id.to_owned());
@@ -466,7 +466,7 @@ impl Core {
         );
         work(move || core.store.finish_moment_post(&owned, &job, &done)).await?;
         if let Some(error) = self
-            .after_moment_posted(account, &plan, &object, prepared)
+            .after_moment_posted(account, &fence, &plan, &object, prepared)
             .await
         {
             result.profile_error = Some(error);
@@ -499,14 +499,15 @@ impl Core {
     /// Run one network step of job `id` once: with the account lock and the
     /// session fenced, the job moves to `phase` with a request in flight,
     /// under the account's authorization, right before `request` hands it
-    /// over; the lock is released while it is out.
+    /// over; the lock is released while it is out. Returns the reply and the
+    /// session fence it was sent under, for the writes that follow.
     async fn moment_job_step<T: Send + 'static>(
         self: &Arc<Self>,
         account: &str,
         id: &str,
         phase: MomentPostPhase,
         request: impl FnOnce(&Core, &str, &mut AccountState) -> Result<T> + Send + 'static,
-    ) -> Result<T> {
+    ) -> Result<(T, SessionFence)> {
         self.session_request(account, "moments", |fence| {
             let (core, account, id) = (self.clone(), account.to_owned(), id.to_owned());
             async move {
@@ -556,10 +557,29 @@ impl Core {
                             );
                         }
                     }
-                    reply
+                    reply.map(|value| (value, fence.clone()))
                 })
                 .await
             }
+        })
+        .await
+    }
+
+    /// Write after an accepted request: with the account lock, and only while
+    /// the session is still the one the request was sent under (`fence`); a
+    /// sign-out or a new login since then refuses the write.
+    async fn moment_fenced_write<T: Send + 'static>(
+        self: &Arc<Self>,
+        account: &str,
+        fence: &SessionFence,
+        write: impl FnOnce(&Core, &str) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let guard = self.lock_account(account).await?;
+        let (core, owned, fence) = (self.clone(), account.to_owned(), fence.clone());
+        work(move || {
+            let _guard = guard;
+            core.session_state(&owned, &fence)?;
+            write(&core, &owned)
         })
         .await
     }
@@ -571,12 +591,13 @@ impl Core {
     async fn after_moment_posted(
         self: &Arc<Self>,
         account: &str,
+        fence: &SessionFence,
         plan: &PostPlan,
         object: &SnsObject,
         prepared: Vec<PreparedMedia>,
     ) -> Option<String> {
         let mut failure = self
-            .keep_moment_media(account, object, prepared)
+            .keep_moment_media(account, fence, object, prepared)
             .await
             .err();
         // The official client forgets the feed's first-page hash, so the
@@ -589,15 +610,15 @@ impl Core {
             eprintln!("[wechat-moments] feed not read after a post: {error:#}");
             failure.get_or_insert(code_of(&error, codes::MOMENTS_REQUEST_FAILED));
         }
-        let (core, owned, published) =
-            (self.clone(), account.to_owned(), plan.published(object.id));
-        let kept = work(move || {
-            let (location, keys) = core.profile_location_keys(&owned)?;
-            let options = core.write_options(&owned, POST_INTENT)?;
-            wechat_profile::apply_moment_published(&location, &keys, &published, &options)?;
-            Ok(())
-        })
-        .await;
+        let published = plan.published(object.id);
+        let kept = self
+            .moment_fenced_write(account, fence, move |core, account| {
+                let (location, keys) = core.profile_location_keys(account)?;
+                let options = core.write_options(account, POST_INTENT)?;
+                wechat_profile::apply_moment_published(&location, &keys, &published, &options)?;
+                Ok(())
+            })
+            .await;
         if let Err(error) = kept {
             eprintln!("[wechat-moments] publish record not kept: {error:#}");
             failure.get_or_insert(code_of(&error, codes::MOMENTS_REQUEST_FAILED));
@@ -676,48 +697,58 @@ impl Core {
                             .and_then(MomentsReply::object_op_done)
                         });
                         if reply.is_ok() {
-                            core.save_network_state(
+                            // WeChat deleted the post whatever happens to the
+                            // saved credentials; a session that changed
+                            // meanwhile keeps its own.
+                            if let Err(error) = core.save_network_state(
                                 &account,
                                 &state,
                                 &expected,
                                 &fence,
                                 desired.as_deref(),
-                            )?;
+                            ) {
+                                eprintln!(
+                                    "[wechat-moments] credentials after a deletion not saved: {error:#}"
+                                );
+                            }
                         }
-                        reply
+                        reply.map(|()| fence.clone())
                     })
                     .await
                 }
             })
             .await;
-        if let Err(error) = result {
-            if !sent.load(Ordering::Acquire) || not_sent(&error) || session_refused(&error) {
-                return Err(error);
+        let fence = match result {
+            Ok(fence) => fence,
+            Err(error) => {
+                if !sent.load(Ordering::Acquire) || not_sent(&error) || session_refused(&error) {
+                    return Err(error);
+                }
+                if let Some(service) = moments_refusal(&error) {
+                    eprintln!("[wechat-moments] deletion refused with service code {service}");
+                    return Err(error.context(codes::MOMENTS_REJECTED));
+                }
+                return Err(error.context(codes::MOMENT_DELETE_UNCERTAIN));
             }
-            if let Some(service) = moments_refusal(&error) {
-                eprintln!("[wechat-moments] deletion refused with service code {service}");
-                return Err(error.context(codes::MOMENTS_REJECTED));
-            }
-            return Err(error.context(codes::MOMENT_DELETE_UNCERTAIN));
-        }
-        let (core, owned) = (self.clone(), account.to_owned());
-        let profile_error = work(move || {
-            // The receipt first: the profile write below may fail.
-            let stamp = chrono::Utc::now().timestamp().to_string();
-            let kept = core
-                .store
-                .put_runtime(&owned, &deleted_key(tid), stamp.as_bytes());
-            let written = (|| {
-                let (location, keys) = core.profile_location_keys(&owned)?;
-                let options = core.write_options(&owned, POST_INTENT)?;
-                wechat_profile::apply_moment_deleted(&location, &keys, tid, &options)
-                    .map_err(anyhow::Error::from)
-            })();
-            kept.and(written)
-        })
-        .await
-        .err()
-        .map(|error| code_of(&error, codes::MOMENTS_REQUEST_FAILED));
+        };
+        let profile_error = self
+            .moment_fenced_write(account, &fence, move |core, account| {
+                // The receipt first: the profile write below may fail.
+                let stamp = chrono::Utc::now().timestamp().to_string();
+                let kept = core
+                    .store
+                    .put_runtime(account, &deleted_key(tid), stamp.as_bytes());
+                let written = (|| {
+                    let (location, keys) = core.profile_location_keys(account)?;
+                    let options = core.write_options(account, POST_INTENT)?;
+                    wechat_profile::apply_moment_deleted(&location, &keys, tid, &options)
+                        .map_err(anyhow::Error::from)
+                })();
+                kept.and(written)
+            })
+            .await
+            .err()
+            .map(|error| code_of(&error, codes::MOMENTS_REQUEST_FAILED));
         // As the official client, read the own album's first page again.
         if let Err(error) = self
             .refresh_moments(account, MomentTimeline::Album(own), 0, None)

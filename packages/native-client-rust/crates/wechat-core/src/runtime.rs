@@ -856,7 +856,9 @@ impl Core {
     }
     pub fn cancel_operation(&self, account: &str, id: &str) -> Result<Operation> {
         let mut op = self.store.operation(account, id)?;
-        if op.kind == "message_recall" {
+        // A post job is never cancelled: its upload or post may already be out,
+        // and a cancelled state it would later leave could lead to a second post.
+        if op.kind == "message_recall" || op.kind == wechat_store::MOMENT_POST_KIND {
             bail!(codes::OPERATION_CANNOT_CANCEL);
         }
         if op.kind == "contact_mutation" {

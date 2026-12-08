@@ -14,7 +14,7 @@ use wechat_protocol::moments::{SnsMediaKind, SnsMediaSource};
 /// photo or thumbnail only with the account's image key, which its official
 /// `.dat` format needs. Only a file that is cached needs profile writes; one
 /// that is not is served as downloaded.
-fn cached_after_download(variant: MomentMediaVariant, image_key: bool) -> bool {
+pub(crate) fn cached_after_download(variant: MomentMediaVariant, image_key: bool) -> bool {
     variant == MomentMediaVariant::Video || image_key
 }
 

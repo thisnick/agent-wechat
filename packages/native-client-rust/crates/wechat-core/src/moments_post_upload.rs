@@ -120,7 +120,7 @@ impl Core {
             let (upload, client_id) = item.upload(index, plan.created_ms);
             let (width, height) = (upload.width, upload.height);
             let config = config.clone();
-            let uploaded = self
+            let (uploaded, _) = self
                 .moment_job_step(
                     account,
                     id,
@@ -195,18 +195,23 @@ impl Core {
     /// Copy the prepared media into the Moments cache under the accepted
     /// post's ID, media IDs and creation month: each photo as its full image
     /// (kind 2, a V2 `.dat`), a video as its MP4 (kind 3) and its cover
-    /// (kind 1, a V2 `.dat`). Returns the failure's code.
+    /// (kind 1, a V2 `.dat`). The `.dat` files need the account's image key
+    /// and are left out without it, as downloads are not cached without it.
+    /// Written with the account lock under the post's session fence; one
+    /// file that fails does not stop the others. Returns the first failure's
+    /// code.
     pub(super) async fn keep_moment_media(
         self: &Arc<Self>,
         account: &str,
+        fence: &SessionFence,
         object: &SnsObject,
         prepared: Vec<PreparedMedia>,
     ) -> std::result::Result<(), String> {
         if prepared.is_empty() {
             return Ok(());
         }
-        let (core, owned, object) = (self.clone(), account.to_owned(), object.clone());
-        work(move || {
+        let object = object.clone();
+        self.moment_fenced_write(account, fence, move |core, account| {
             let staged = wechat_profile::stage_moment(&moments_view::object_input(&object), true)?;
             let post = MomentPost::parse(
                 staged
@@ -214,25 +219,33 @@ impl Core {
                     .as_deref()
                     .context(codes::MOMENTS_REPLY_INVALID)?,
             )?;
-            let (location, keys) = core.profile_location_keys(&owned)?;
-            let options = core.write_options(&owned, POST_INTENT)?;
-            let keep = |index: usize, variant: MomentMediaVariant, bytes: &[u8]| {
-                wechat_profile::apply_moment_media(
+            let (location, keys) = core.profile_location_keys(account)?;
+            let options = core.write_options(account, POST_INTENT)?;
+            let dat = keys.image_dat.is_some();
+            let mut first = None;
+            let mut keep = |index: usize, variant: MomentMediaVariant, bytes: &[u8]| {
+                if !crate::moments_media::cached_after_download(variant, dat) {
+                    return;
+                }
+                let kept = wechat_profile::apply_moment_media(
                     &location, &keys, &post, index, variant, bytes, &options,
-                )
+                );
+                if let Err(error) = kept {
+                    first.get_or_insert(anyhow::Error::from(error));
+                }
             };
             for (index, item) in prepared.iter().enumerate().take(post.media.len()) {
                 match item {
                     PreparedMedia::Photo(photo) => {
-                        keep(index, MomentMediaVariant::Full, &photo.jpeg)?;
+                        keep(index, MomentMediaVariant::Full, &photo.jpeg)
                     }
                     PreparedMedia::Video(video) => {
-                        keep(index, MomentMediaVariant::Video, &video.mp4)?;
-                        keep(index, MomentMediaVariant::Thumb, &video.cover)?;
+                        keep(index, MomentMediaVariant::Video, &video.mp4);
+                        keep(index, MomentMediaVariant::Thumb, &video.cover);
                     }
                 }
             }
-            Ok(())
+            first.map_or(Ok(()), Err)
         })
         .await
         .map_err(|error| {
