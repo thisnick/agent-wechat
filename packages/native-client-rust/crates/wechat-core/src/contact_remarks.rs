@@ -91,11 +91,11 @@ impl Core {
             let source = job.source.clone();
             sent += 1;
             match self.refresh_contact_snapshot(account, std::slice::from_ref(&job.contact)) {
-                Ok(true) => {
+                Ok(answered) if !answered.is_empty() => {
                     self.clear_remark_refresh(account, &key, &source)?;
                     settled += 1;
                 }
-                Ok(false) | Err(_) => {
+                Ok(_) | Err(_) => {
                     job.attempts = job.attempts.saturating_add(1);
                     if job.attempts >= MAX_ATTEMPTS {
                         self.clear_remark_refresh(account, &key, &source)?;

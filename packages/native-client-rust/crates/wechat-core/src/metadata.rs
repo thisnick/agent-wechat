@@ -737,18 +737,17 @@ impl Core {
         self.record_contact_hydration(account, &hydration)?;
         Ok(hydration)
     }
-    /// Exact lookup of known contacts for a queued refresh. Returns whether
-    /// the service gave a settled answer (applied or rejected) for each.
+    /// Exact lookup of known contacts for a queued refresh. Returns the ones
+    /// the service gave a settled answer for (applied or rejected).
     pub(super) fn refresh_contact_snapshot(
         &self,
         account: &str,
         usernames: &[String],
-    ) -> Result<bool> {
+    ) -> Result<Vec<String>> {
         for username in usernames {
             valid_name(username)?;
         }
-        let outcome = self.metadata_contact_lookup(account, usernames)?;
-        Ok(outcome.unresolved == 0)
+        Ok(self.metadata_contact_lookup(account, usernames)?.settled)
     }
     fn run_metadata(
         &self,

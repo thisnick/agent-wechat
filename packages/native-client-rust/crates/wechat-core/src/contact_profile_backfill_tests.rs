@@ -14,11 +14,13 @@ fn record(username: &str) -> Vec<u8> {
 }
 
 /// Answers contact lookups with each requested friend's record and keeps
-/// the requests; fails them all while `fail` is set.
+/// the requests; fails them all while `fail` is set, and answers `unsettled`
+/// with result code 5 and no record.
 #[derive(Default)]
 struct Lookups {
     requests: Mutex<Vec<Vec<String>>>,
     fail: bool,
+    unsettled: Option<&'static str>,
 }
 impl crate::upstream::Upstream for Lookups {
     fn kind(&self) -> crate::upstream::UpstreamKind {
@@ -29,9 +31,25 @@ impl crate::upstream::Upstream for Lookups {
         if self.fail {
             bail!("lookup unavailable");
         }
-        let mut fields = vec![p::bytes(1, &p::int32(1, 0)), p::uint(2, ids.len() as u64)];
-        fields.extend(ids.iter().map(|id| p::bytes(3, &record(id))));
-        fields.extend(ids.iter().map(|_| p::uint(4, 0)));
+        let answered: Vec<&String> = ids
+            .iter()
+            .filter(|id| Some(id.as_str()) != self.unsettled)
+            .collect();
+        let mut fields = vec![
+            p::bytes(1, &p::int32(1, 0)),
+            p::uint(2, answered.len() as u64),
+        ];
+        fields.extend(answered.iter().map(|id| p::bytes(3, &record(id))));
+        fields.extend(ids.iter().map(|id| {
+            p::uint(
+                4,
+                if Some(id.as_str()) == self.unsettled {
+                    5
+                } else {
+                    0
+                },
+            )
+        }));
         p::message(&fields)
     }
 }
@@ -110,4 +128,25 @@ fn a_failed_lookup_keeps_the_queue_for_a_later_pass() {
     // The retry waits: an immediate pass sends nothing.
     core.backfill_contact_profiles("one").unwrap();
     assert_eq!(lookups.requests.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn friends_a_reply_settles_leave_the_queue_and_the_rest_wait() {
+    let (_temp, mut core) = super::super::groups::tests::fixture();
+    let lookups = Arc::new(Lookups {
+        unsettled: Some("peer"),
+        ..Default::default()
+    });
+    use_upstream(&mut core, lookups.clone());
+    core.queue_contact_profile_backfill("one").unwrap();
+    assert!(core.backfill_contact_profiles("one").unwrap().is_some());
+    assert!(rebuilt(&core, "other"));
+    assert!(!rebuilt(&core, "peer"));
+    let sealed = core.store.runtime("one", QUEUE_KEY).unwrap().unwrap();
+    let job: Backfill =
+        serde_json::from_slice(&core.vault.open_record("one", QUEUE_KEY, &sealed).unwrap())
+            .unwrap();
+    assert_eq!(job.pending, ["peer"]);
+    assert_eq!(job.attempts, 1);
+    assert_eq!(job.last_error.as_deref(), Some("unsettled:1"));
 }

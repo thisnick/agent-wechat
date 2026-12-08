@@ -36,6 +36,10 @@ struct Backfill {
     attempts: u8,
     /// Unix seconds before which the next pass waits.
     not_before: i64,
+    /// Why the last lookup didn't settle every friend it asked for, kept
+    /// for diagnosis.
+    #[serde(default)]
+    last_error: Option<String>,
 }
 
 impl Core {
@@ -79,19 +83,39 @@ impl Core {
                 pending: self.friends_without_profiles(account)?,
                 attempts: 0,
                 not_before: 0,
+                last_error: None,
             },
         };
         let now = chrono::Utc::now().timestamp();
         if job.not_before <= now && !job.pending.is_empty() {
             let batch: Vec<String> = job.pending.iter().take(LOOKUPS_PER_PASS).cloned().collect();
-            let settled = matches!(self.refresh_contact_snapshot(account, &batch), Ok(true));
-            if settled || job.attempts + 1 >= MAX_ATTEMPTS {
-                job.pending.drain(..batch.len());
-                job.attempts = 0;
-                job.not_before = now + PASS_INTERVAL as i64;
-            } else {
-                job.attempts += 1;
-                job.not_before = now + (30i64 << (job.attempts - 1)).min(3600);
+            // Friends the reply settled (saved, or refused by WeChat) leave
+            // the queue; the rest are asked again after a delay.
+            let failure = match self.refresh_contact_snapshot(account, &batch) {
+                Ok(settled) => {
+                    job.pending.retain(|name| !settled.contains(name));
+                    (settled.len() < batch.len())
+                        .then(|| format!("unsettled:{}", batch.len() - settled.len()))
+                }
+                Err(error) => Some(format!("{error:#}").chars().take(500).collect()),
+            };
+            match failure {
+                None => {
+                    job.attempts = 0;
+                    job.not_before = now + PASS_INTERVAL as i64;
+                }
+                Some(_) if job.attempts + 1 >= MAX_ATTEMPTS => {
+                    job.pending.retain(|name| !batch.contains(name));
+                    job.attempts = 0;
+                    job.not_before = now + PASS_INTERVAL as i64;
+                }
+                Some(_) => {
+                    job.attempts += 1;
+                    job.not_before = now + (30i64 << (job.attempts - 1)).min(3600);
+                }
+            }
+            if failure.is_some() {
+                job.last_error = failure;
             }
         }
         if job.pending.is_empty() {

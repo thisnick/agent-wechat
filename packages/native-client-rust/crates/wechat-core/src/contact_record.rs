@@ -60,7 +60,7 @@ const TEXT_FIELDS: [(u32, u32); 17] = [
 ];
 /// `ContactExtData` fields copied only when the record has the field:
 /// (extra field, ModContact field).
-const PRESENT_FIELDS: [(u32, u32); 2] = [(14, 62), (33, 50)];
+const PRESENT_FIELDS: [(u32, u32); 1] = [(14, 62)];
 
 /// Columns from nested `SKBuiltinString` fields (field 1 holds the text).
 const NAME_COLUMNS: [(u32, &str); 6] = [
@@ -211,6 +211,20 @@ fn record_extra(fields: &[p::Field]) -> Result<Vec<ContactExtField>> {
         if let Some(value) = data(fields, source) {
             out.push(ContactExtField::bytes(number, value.to_vec()));
         }
+    }
+    // Additional contacts (33) keep only the list's entries (field 1): the
+    // official client saved a received {1: "", 2: 0, 3: 0} as {1: ""}.
+    if let Some(list) = data(fields, 50) {
+        let list = p::decode(list).context(codes::INVALID_CONTACT_RECORD)?;
+        let entries = list
+            .iter()
+            .filter_map(|field| match &field.value {
+                p::Value::Bytes(entry) if field.number == 1 => Some(p::bytes(1, entry)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .concat();
+        out.push(ContactExtField::bytes(33, entries));
     }
     // Moments details (37) only when present and not empty.
     if let Some(value) = data(fields, 37).filter(|value| !value.is_empty()) {

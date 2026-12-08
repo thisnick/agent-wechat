@@ -176,12 +176,13 @@ fn a_wecom_record_replaces_the_columns_and_keeps_its_extra_buffer() {
 #[test]
 fn fields_with_another_wire_type_read_as_absent_like_the_official_parser() {
     let (_temp, core) = super::super::groups::tests::fixture();
-    // {1: {1: "peer"}, 84: {1: 0}, 89: {1: 0}}: field 84's text field 1 came
-    // as a varint, and the official client stored f36 as empty text; an empty
-    // field 89 list it stored as f43 = 08 00.
+    // {1: {1: "peer"}, 50: {1: "", 2: 0, 3: 0}, 84: {1: 0}, 89: {1: 0}}, in
+    // the shapes WeChat sent in lookups. Field 84's text field 1 came as a
+    // varint, and the official client stored f36 as empty text; field 50 it
+    // stored as f33 = {1: ""}; an empty field 89 list as f43 = 08 00.
     core.apply_sync_command(
         "one",
-        &command(2, "0a060a0470656572a205020800ca05020800"),
+        &command(2, "0a060a04706565729203060a0010001800a205020800ca05020800"),
         "wire",
         "live",
     )
@@ -191,6 +192,7 @@ fn fields_with_another_wire_type_read_as_absent_like_the_official_parser() {
         .map(|byte| format!("{byte:02x}"))
         .collect();
     assert!(encoded.contains("a20200"), "{encoded}");
+    assert!(encoded.contains("8a02020a00"), "{encoded}");
     assert!(encoded.ends_with("da02020800"), "{encoded}");
 }
 

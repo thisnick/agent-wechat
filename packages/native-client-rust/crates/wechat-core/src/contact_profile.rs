@@ -95,14 +95,13 @@ pub(crate) fn add_profile_fields(item: &mut Value, contact: Option<&wechat_profi
         2 => Some(ContactGender::Female),
         _ => None,
     };
-    let region = (profile.country.is_some()
-        || profile.province.is_some()
-        || profile.city.is_some())
-    .then_some(ContactRegion {
-        country: profile.country,
-        province: profile.province,
-        city: profile.city,
-    });
+    let region =
+        (profile.country.is_some() || profile.province.is_some() || profile.city.is_some())
+            .then_some(ContactRegion {
+                country: profile.country,
+                province: profile.province,
+                city: profile.city,
+            });
     let source = (profile.source != 0).then(|| ContactSource {
         code: profile.source,
         kind: ContactSourceKind::from_code(profile.source),
