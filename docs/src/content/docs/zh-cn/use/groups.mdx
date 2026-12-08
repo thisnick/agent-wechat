@@ -1,7 +1,7 @@
 ---
 title: 管理群聊
 description: 读取和刷新群聊，修改群名称、成员和通知设置，以及 @ 提醒群成员。
-sourceHash: "bdb906383cbd"
+sourceHash: "0fd7c1a415d1"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -47,7 +47,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
 
 ## 修改群聊 \{#edit-a-group}
 
-每次修改都会返回一个操作。请为每次修改附带 `Idempotency-Key`，这样在响应丢失后重试时，修改不会被应用两次。
+每次修改都会返回一个操作。会被其他人看到且无法撤销的修改（创建群聊、修改群名称、添加或移除成员、退出群聊、发布群公告）需要 `Idempotency-Key`：响应丢失后，使用相同的键发送同一请求，会返回原来的操作，而不会再次修改。设置类修改（备注、保存到通讯录、你在群内的昵称、消息免打扰、置顶以及清空群公告）重复执行结果不变，因此无需键；即使发送了键，也会被忽略。
 
 <Tabs syncKey="client">
 <TabItem label="App">
@@ -62,8 +62,8 @@ wx groups create wxid_alice wxid_bob --name '读书俱乐部' --idempotency-key 
 wx groups rename '123456@chatroom' '读书俱乐部' --idempotency-key group-name-001
 wx groups members add '123456@chatroom' wxid_alice --idempotency-key group-add-001
 wx groups members remove '123456@chatroom' wxid_alice --idempotency-key group-remove-001
-wx groups my-name '123456@chatroom' 'Sam' --idempotency-key group-my-name-001
-wx groups clear-announcement '123456@chatroom' --idempotency-key group-clear-001
+wx groups my-name '123456@chatroom' 'Sam'
+wx groups clear-announcement '123456@chatroom'
 wx groups leave '123456@chatroom' --idempotency-key group-leave-001
 ```
 
@@ -83,7 +83,7 @@ curl -X PATCH -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: group-name-
   "$WX/accounts/$ACCOUNT/groups/123456@chatroom"
 ```
 
-可使用 `GET /accounts/$ACCOUNT/group-mutations/by-idempotency-key?key=...` 按键查找某次修改。成员、我在本群的昵称、群公告和退出群聊的路由列在[群聊参考](/reference/http/groups/)中。
+成员、我在本群的昵称、群公告和退出群聊的路由列在[群聊参考](/reference/http/groups/)中。
 
 </TabItem>
 </Tabs>
@@ -93,16 +93,16 @@ curl -X PATCH -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: group-name-
 备注是你为群聊设置的私人名称。只有你的账号能看到它，微信会用它代替共享的群名称显示。备注可以设置或修改，但不能清除。把群聊保存到通讯录后，它会列在微信的**通讯录 → 群聊**中，即使群聊已不在聊天列表里，也便于找到。无论群聊是否保存，你都仍是群成员；`wx groups get` 会以 `savedToContacts` 显示该设置。
 
 ```bash
-wx groups remark '123456@chatroom' 'Weekend hikes' --idempotency-key group-remark-001
-wx groups save-to-contacts '123456@chatroom' --idempotency-key group-save-001
-wx groups remove-from-contacts '123456@chatroom' --idempotency-key group-unsave-001
+wx groups remark '123456@chatroom' 'Weekend hikes'
+wx groups save-to-contacts '123456@chatroom'
+wx groups remove-from-contacts '123456@chatroom'
 ```
 
 通过 HTTP 时，发送 `PATCH /accounts/$ACCOUNT/groups/GROUP_ID`，请求体中只能包含 `{"name": ...}`、`{"remark": ...}` 或 `{"savedToContacts": true}` 之一（设为 `false` 则从通讯录中移除）。
 
 ### 消息免打扰 \{#notifications}
 
-使用 `wx chats mute` 和 `wx chats unmute` 设置或取消群聊的消息免打扰，选项同样为 `--idempotency-key`。通过 HTTP 时，发送 `PUT /accounts/$ACCOUNT/threads/GROUP_ID/notifications`，请求体为 `{"muted": true}` 或 `{"muted": false}`。
+使用 `wx chats mute` 和 `wx chats unmute` 设置或取消群聊的消息免打扰。这两个命令设置的是固定的值，因此不需要幂等键；如需重试，请再次运行该命令。通过 HTTP 时，发送 `PUT /accounts/$ACCOUNT/threads/GROUP_ID/notifications`，请求体为 `{"muted": true}` 或 `{"muted": false}`。
 
 ## 提醒群成员 \{#mention-group-members}
 

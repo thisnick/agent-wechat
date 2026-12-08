@@ -1,7 +1,7 @@
 ---
 title: 发送消息
 description: 发送文本、引用回复、@ 提醒和链接卡片，收款或退还转账，并撤回你发出的消息。
-sourceHash: "59f9dd988658"
+sourceHash: "40ca802203e3"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -209,7 +209,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 
 ## 收款或退还转账 \{#accept-or-send-back-a-transfer}
 
-收取对方发来的微信支付转账，或将其退还给对方。这会涉及真实资金。你需要从 `wx messages list CHAT_ID --json` 中获取该转账消息完整的 `id`。
+收取对方发来的微信支付转账，或将其退还给对方。这会涉及真实资金。你需要该转账消息完整的 `id`。`wx transfers list --direction received`（`GET /transfers?direction=received`）会列出等待你处理的转账及其消息；`--direction sent` 会列出你发出的、尚未被收取的转账。你也可以使用 `wx messages list CHAT_ID --json` 查找该消息。
 
 <Tabs syncKey="client">
 <TabItem label="CLI">
@@ -237,7 +237,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
 | `outcome` | 含义 |
 | --- | --- |
 | `done` | 微信已完成该操作。`transferStatus` 显示新状态。 |
-| `refused` | 微信拒绝了该操作，例如账号尚未完成微信支付实名认证。`errorMessage` 说明原因。修正后再试一次。 |
+| `refused` | 微信拒绝了该操作。`refusal` 为 `real_name_required` 时，表示账号尚未完成微信支付实名认证（请在手机上依次进入「我」→「服务」→「钱包」→「身份信息」完成认证，然后重试）；否则为 `other`。`errorMessage` 为微信返回的提示文字。 |
 | `settled` | 转账已被收款、退还或过期，因此没有发出任何操作。 |
 | `unknown` | 回复丢失，且转账仍显示为待处理。请在手机上的微信中查看。再次运行命令是安全的：它会先检查转账状态。 |
 

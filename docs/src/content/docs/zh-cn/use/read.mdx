@@ -1,7 +1,7 @@
 ---
 title: 阅读与关注聊天
 description: 列出和搜索聊天与消息，置顶聊天，关注新消息的到达，将聊天标记为已读，以及阅读和整理收藏。
-sourceHash: "b4056d196c7c"
+sourceHash: "5e2dea9cd633"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -95,11 +95,11 @@ curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/messages?query=inv
 <TabItem label="CLI">
 
 ```bash
-wx chats pin CHAT_ID --idempotency-key pin-001
-wx chats unpin CHAT_ID --idempotency-key unpin-001
+wx chats pin CHAT_ID
+wx chats unpin CHAT_ID
 ```
 
-如果响应丢失，请使用相同的密钥再次运行同一命令。
+置顶操作设置的是固定的值，因此不需要幂等键。如果响应丢失，请再次运行该命令。
 
 </TabItem>
 <TabItem label="HTTP API">
@@ -110,7 +110,7 @@ curl -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json
   "$WX/accounts/$ACCOUNT/threads/CHAT_ID/pin"
 ```
 
-令牌需要 `admin` 权限范围。响应是一个操作。重新获取的聊天列表中，置顶的聊天排在最前面。
+令牌需要 `admin` 权限范围。响应是一个操作。在新的聊天列表中，置顶的聊天排在最前面。
 
 </TabItem>
 </Tabs>
