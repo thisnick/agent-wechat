@@ -210,3 +210,52 @@ fn very_deep_nesting_is_read_as_text() {
     );
     assert_eq!(convert(&html).unwrap().markdown, "deep text");
 }
+
+#[test]
+fn later_lines_and_rules_stay_text() {
+    let page = convert(
+        "<div id=\"js_content\"><p>Summary<br>- point one<br># tag<br>2. two</p>\
+         <p>Notes<br>---</p><p>a\u{1b}[2Jb\u{7}</p></div>",
+    )
+    .unwrap();
+    assert_eq!(
+        page.markdown,
+        "Summary\n\\- point one\n\\# tag\n2\\. two\n\nNotes\n\\---\n\na\\[2Jb"
+    );
+}
+
+#[test]
+fn asterisks_in_code_and_addresses_are_kept() {
+    let page = convert(
+        "<div id=\"js_content\"><p>Mask <code>sk-****</code> at \
+         <a href=\"https://example.invalid/a****b\">x</a> <b>one</b><b>two</b></p></div>",
+    )
+    .unwrap();
+    assert_eq!(
+        page.markdown,
+        "Mask `sk-****` at [x](https://example.invalid/a****b) **onetwo**"
+    );
+}
+
+#[test]
+fn a_code_block_with_line_breaks_keeps_its_lines() {
+    let page = convert(
+        "<div id=\"js_content\"><pre><code>def&nbsp;f():<br>&nbsp;&nbsp;return&nbsp;1<br>\
+         print(f())</code></pre></div>",
+    )
+    .unwrap();
+    assert_eq!(page.markdown, "```\ndef f():\n  return 1\nprint(f())\n```");
+}
+
+#[test]
+fn content_placed_straight_inside_a_list_is_kept() {
+    let page = convert(
+        "<div id=\"js_content\"><ul><li>Parent</li><ul><li>Child one</li><li>Child two</li></ul>\
+         <p>Loose text</p><li>Next</li></ul><ol><p>Lead</p><li>First</li></ol></div>",
+    )
+    .unwrap();
+    assert_eq!(
+        page.markdown,
+        "- Parent\n  - Child one\n  - Child two\n  Loose text\n- Next\n\n1. Lead\n2. First"
+    );
+}

@@ -7,8 +7,8 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 use wechat_protocol::protobuf as p;
 use wechat_protocol::transport::{HttpResponse, HttpTransport, TransportFuture};
-use wechat_protocol::webview_a8key::{A8KeyRoute, WebHttpHeader};
-use wechat_protocol::AccountState;
+use wechat_protocol::webview_a8key::{decode_get_a8key_response, A8KeyRoute, WebHttpHeader};
+use wechat_protocol::{AccountState, Service, ServiceRejected};
 use wechat_store::Store;
 
 const LINK: &str = "http://mp.weixin.qq.com/s?__biz=synthetic&mid=1&idx=1&sn=abc";
@@ -17,12 +17,23 @@ const PAGE: &str = "<html><body><h1 id=\"activity-name\">Synthetic title</h1>\
     <div id=\"js_content\"><p>Synthetic body.</p></div>\
     <script>var ct = \"1767225600\";</script></body></html>";
 
+/// How the stand-in fails an authorization.
+#[derive(Clone, Copy)]
+enum Failure {
+    /// WeChat refuses this page.
+    Refused,
+    /// Another part of the exchange reports a rejection.
+    OtherService,
+    /// The reply cannot be read.
+    Unreadable,
+}
+
 /// Answers `geta8key` by adding a key to the address, and serves queued pages.
 #[derive(Default)]
 struct Web {
     /// Reply with this address instead of the requested one plus a key.
     full_url: Option<String>,
-    rejected: bool,
+    failure: Option<Failure>,
     authorized: Mutex<Vec<String>>,
     pages: Mutex<VecDeque<HttpResponse>>,
     fetched: Mutex<Vec<HttpRequest>>,
@@ -54,13 +65,20 @@ impl Upstream for Account {
     ) -> Result<WebA8KeyResponse> {
         assert_eq!((request.scene, request.op_code), (1, 2));
         self.0.authorized.lock().unwrap().push(request.url.clone());
-        if self.0.rejected {
-            // A reply whose base response carries a refusal.
-            let refused = p::message(&[p::bytes(1, &p::int32(1, -3))])?;
-            return wechat_protocol::webview_a8key::decode_get_a8key_response(
-                &refused,
-                A8KeyRoute::Mp,
-            );
+        match self.0.failure {
+            Some(Failure::Refused) => {
+                // A reply whose base response carries a refusal.
+                let refused = p::message(&[p::bytes(1, &p::int32(1, -3))])?;
+                return decode_get_a8key_response(&refused, A8KeyRoute::Mp);
+            }
+            Some(Failure::OtherService) => {
+                return Err(anyhow::Error::new(ServiceRejected {
+                    service: Service::Moments,
+                    code: -5,
+                }));
+            }
+            Some(Failure::Unreadable) => return decode_get_a8key_response(&[0xff], A8KeyRoute::Mp),
+            None => {}
         }
         let header = |name: &str, value: &str| WebHttpHeader {
             name: name.into(),
@@ -238,15 +256,24 @@ async fn a_message_without_an_article_link_asks_nothing() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_refused_authorization_has_its_own_code() {
-    let web = Web {
-        rejected: true,
-        ..Web::default()
+async fn only_a_refusal_of_the_page_is_reported_as_one() {
+    let read = async |failure| {
+        let web = Web {
+            failure: Some(failure),
+            ..Web::default()
+        };
+        let (_temporary, core, web, id) = fixture(49, &link_message(LINK), web);
+        let error = core.message_article("one", &id).await.unwrap_err();
+        assert!(web.fetched.lock().unwrap().is_empty());
+        error
     };
-    let (_temporary, core, web, id) = fixture(49, &link_message(LINK), web);
-    let error = core.message_article("one", &id).await.unwrap_err();
-    assert!(codes::ARTICLE_UPSTREAM_REJECTED.is(&error));
-    assert!(web.fetched.lock().unwrap().is_empty());
+    assert!(codes::ARTICLE_UPSTREAM_REJECTED.is(&read(Failure::Refused).await));
+    assert!(codes::ARTICLE_UNAVAILABLE.is(&read(Failure::Unreadable).await));
+    // A rejection from elsewhere, such as the session, keeps its own meaning.
+    let other = read(Failure::OtherService).await;
+    assert!(!codes::ARTICLE_UPSTREAM_REJECTED.is_in(&other));
+    assert!(!codes::ARTICLE_UNAVAILABLE.is_in(&other));
+    assert!(ServiceRejected::find(&other).is_some());
 }
 
 #[test]

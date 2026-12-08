@@ -14,7 +14,9 @@ use ts_rs::TS;
 use url::Url;
 use wechat_error::codes;
 use wechat_protocol::transport::{HttpMethod, HttpRequest};
-use wechat_protocol::webview_a8key::{webview_user_agent, WebA8KeyRequest, WebA8KeyResponse};
+use wechat_protocol::webview_a8key::{
+    webview_user_agent, WebA8KeyRequest, WebA8KeyResponse, WebReplyInvalid,
+};
 
 /// The only host articles are read from.
 const ARTICLE_HOST: &str = "mp.weixin.qq.com";
@@ -23,6 +25,8 @@ const MAX_HOPS: usize = 4;
 /// Article pages carry several megabytes of inline script around a small body.
 const MAX_PAGE_BYTES: usize = 16 * 1024 * 1024;
 const PAGE_TIMEOUT: Duration = Duration::from_secs(30);
+/// The longest address an authorization request carries.
+const MAX_ADDRESS_BYTES: usize = 8192;
 /// Headers the page request sets itself; a reply cannot replace them.
 const OWN_HEADERS: [&str; 5] = [
     "host",
@@ -79,7 +83,10 @@ fn article_address(link: &str) -> Result<Url> {
             .ok()
             .context(codes::ARTICLE_LINK_REQUIRED)?;
     }
-    ensure!(on_article_host(&url), codes::ARTICLE_LINK_REQUIRED);
+    ensure!(
+        on_article_host(&url) && url.as_str().len() <= MAX_ADDRESS_BYTES,
+        codes::ARTICLE_LINK_REQUIRED
+    );
     Ok(url)
 }
 
@@ -88,7 +95,10 @@ fn redirect_target(from: &Url, location: Option<&str>) -> Result<Url> {
     let target = location
         .and_then(|location| from.join(location).ok())
         .context(codes::ARTICLE_UNAVAILABLE)?;
-    ensure!(on_article_host(&target), codes::ARTICLE_UNAVAILABLE);
+    ensure!(
+        on_article_host(&target) && target.as_str().len() <= MAX_ADDRESS_BYTES,
+        codes::ARTICLE_UNAVAILABLE
+    );
     Ok(target)
 }
 
@@ -201,9 +211,15 @@ impl Core {
                 .context("account worker stopped")?
             })
             .await;
+        // Only WeChat's answer about this page is an article error. A session that is no
+        // longer accepted keeps its own code, so the caller is told to sign in again.
         granted.map_err(|error| {
-            if wechat_protocol::ServiceRejected::find(&error).is_some() {
+            let refused = wechat_protocol::ServiceRejected::find(&error)
+                .is_some_and(|rejected| rejected.service == wechat_protocol::Service::WebView);
+            if refused {
                 error.context(codes::ARTICLE_UPSTREAM_REJECTED)
+            } else if error.chain().any(|cause| cause.is::<WebReplyInvalid>()) {
+                error.context(codes::ARTICLE_UNAVAILABLE)
             } else {
                 error
             }

@@ -70,13 +70,15 @@ fn publish_time(document: &Html) -> Option<i64> {
 }
 
 /// Runs of white space become one space; a run at either end is kept as one space, so
-/// neighbouring pieces of a sentence stay apart.
+/// neighbouring pieces of a sentence stay apart. Other control characters are removed.
 fn collapse(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut gap = false;
     for c in text.chars() {
         if c.is_whitespace() || matches!(c, '\u{200b}' | '\u{feff}') {
             gap = true;
+        } else if c.is_control() {
+            // Never text: a page cannot put terminal or other control codes in the output.
         } else {
             if gap {
                 out.push(' ');
@@ -190,23 +192,45 @@ fn paragraph(run: &str) -> Option<String> {
     if lines.is_empty() {
         return None;
     }
-    // Neighbouring bold runs, which the editor writes as separate elements, read as one.
-    let mut text = lines.join("\n").replace("****", "");
-    let marker = text.starts_with(['#', '>'])
-        || text.starts_with("- ")
-        || text.starts_with("+ ")
-        || text == "---";
-    let numbered = {
-        let digits = text.bytes().take_while(u8::is_ascii_digit).count();
-        digits > 0 && text[digits..].starts_with(". ")
-    };
+    Some(
+        lines
+            .iter()
+            .map(|line| literal_line(line))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
+}
+
+/// A line of text that starts like a heading, quote, list item or rule gets a backslash, so
+/// it stays text.
+fn literal_line(line: &str) -> String {
+    let rule = line.len() >= 3
+        && ["-", "=", "_"]
+            .iter()
+            .any(|mark| line.replace(' ', "").replace(mark, "").is_empty());
+    let marker =
+        line.starts_with(['#', '>']) || line.starts_with("- ") || line.starts_with("+ ") || rule;
+    let digits = line.bytes().take_while(u8::is_ascii_digit).count();
+    let numbered = digits > 0 && line[digits..].starts_with(". ");
     if marker {
-        text.insert(0, '\\');
+        format!("\\{line}")
     } else if numbered {
-        let dot = text.find('.').unwrap_or(0);
-        text.insert(dot, '\\');
+        format!("{}\\{}", &line[..digits], &line[digits..])
+    } else {
+        line.to_owned()
     }
-    Some(text)
+}
+
+/// Add a piece of inline Markdown to a run. A bold run that directly follows another, as
+/// the editor writes when it splits one bold phrase into several elements, joins it.
+fn push_inline(run: &mut String, piece: &str) {
+    match piece.strip_prefix("**") {
+        Some(rest) if run.ends_with("**") && !rest.starts_with('*') => {
+            run.truncate(run.len() - 2);
+            run.push_str(rest);
+        }
+        _ => run.push_str(piece),
+    }
 }
 
 /// The Markdown blocks of an element's children: runs of inline content become paragraphs,
@@ -225,7 +249,7 @@ fn blocks(element: ElementRef<'_>, depth: usize) -> Vec<String> {
                     continue;
                 }
                 if !is_block(value.name()) {
-                    run.push_str(&inline(child, depth + 1));
+                    push_inline(&mut run, &inline(child, depth + 1));
                     continue;
                 }
                 out.extend(paragraph(&run));
@@ -282,13 +306,36 @@ fn block(element: ElementRef<'_>, depth: usize) -> Vec<String> {
 }
 
 fn list(element: ElementRef<'_>, ordered: bool, depth: usize) -> Vec<String> {
-    // The line numbers beside a code block are an empty list.
-    let mut items = Vec::new();
-    for child in element.children().filter_map(ElementRef::wrap) {
-        if child.value().name() != "li" || dropped(child) {
-            continue;
-        }
-        let inner = blocks(child, depth + 1).join("\n\n");
+    let mut items: Vec<String> = Vec::new();
+    for child in element.children() {
+        // Text or an element placed straight inside the list, such as a nested list
+        // outside any item, belongs to the item before it.
+        let (inner, item) = match child.value() {
+            Node::Text(text) => (
+                paragraph(&escape(&collapse(text))).unwrap_or_default(),
+                false,
+            ),
+            Node::Element(value) => {
+                let Some(child) = ElementRef::wrap(child) else {
+                    continue;
+                };
+                if dropped(child) {
+                    continue;
+                }
+                if value.name() == "li" {
+                    (blocks(child, depth + 1).join("\n\n"), true)
+                } else if is_block(value.name()) {
+                    (block(child, depth + 1).join("\n\n"), false)
+                } else {
+                    (
+                        paragraph(&inline(child, depth + 1)).unwrap_or_default(),
+                        false,
+                    )
+                }
+            }
+            _ => continue,
+        };
+        // The line numbers beside a code block are a list of empty items.
         if inner.is_empty() {
             continue;
         }
@@ -298,19 +345,26 @@ fn list(element: ElementRef<'_>, ordered: bool, depth: usize) -> Vec<String> {
             "- ".to_owned()
         };
         let indent = " ".repeat(marker.len());
-        let mut item = String::new();
+        let continues = !item && !items.is_empty();
+        let mut text = String::new();
         for (index, line) in inner.lines().enumerate() {
             if index > 0 {
-                item.push('\n');
+                text.push('\n');
             }
-            if index == 0 {
-                item.push_str(&marker);
+            if index == 0 && !continues {
+                text.push_str(&marker);
             } else if !line.is_empty() {
-                item.push_str(&indent);
+                text.push_str(&indent);
             }
-            item.push_str(line);
+            text.push_str(line);
         }
-        items.push(item);
+        match items.last_mut() {
+            Some(last) if continues => {
+                last.push('\n');
+                last.push_str(&text);
+            }
+            _ => items.push(text),
+        }
     }
     if items.is_empty() {
         Vec::new()
@@ -319,18 +373,34 @@ fn list(element: ElementRef<'_>, ordered: bool, depth: usize) -> Vec<String> {
     }
 }
 
-/// A code block. The editor writes each line as its own `code` element.
+/// The text of code, with a new line for each `br`.
+fn code_text(element: ElementRef<'_>) -> String {
+    let mut text = String::new();
+    for node in element.descendants() {
+        match node.value() {
+            Node::Text(piece) => text.push_str(piece),
+            Node::Element(value) if value.name() == "br" => text.push('\n'),
+            _ => {}
+        }
+    }
+    text.chars()
+        .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+        .collect()
+}
+
+/// A code block. The editor writes each line as its own `code` element; other tools write
+/// one element with a `br` between lines.
 fn code_block(element: ElementRef<'_>) -> Option<String> {
     let lines: Vec<String> = element
         .children()
         .filter_map(ElementRef::wrap)
         .filter(|child| child.value().name() == "code")
-        .map(|line| line.text().collect::<String>())
+        .map(code_text)
         .collect();
     let code = if lines.len() > 1 {
         lines.join("\n")
     } else {
-        element.text().collect::<String>()
+        code_text(element)
     };
     let code = code.replace('\u{a0}', " ");
     let code = code.trim_matches('\n');
@@ -500,7 +570,7 @@ fn inline(element: ElementRef<'_>, depth: usize) -> String {
                 if block && !inner.is_empty() && !inner.ends_with('\n') {
                     inner.push('\n');
                 }
-                inner.push_str(&inline(child, depth + 1));
+                push_inline(&mut inner, &inline(child, depth + 1));
                 if block && !inner.ends_with('\n') {
                     inner.push('\n');
                 }

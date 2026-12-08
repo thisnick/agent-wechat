@@ -159,6 +159,16 @@ fn http_wechat_pages_are_upgraded_to_https() {
         upgrade_wechat_scheme("http://example.com/a".into()),
         "http://example.com/a"
     );
+    // An address with text outside ASCII near the compared prefix is left alone.
+    for other in [
+        "https://example.com/\u{4e2d}\u{6587}",
+        "https://mp.weixin.qq.com/\u{4e2d}",
+        "http://mp.weixin.qq.co\u{4e2d}",
+    ] {
+        let reply = reply(&[p::bytes(2, other.as_bytes())]);
+        let out = decode_get_a8key_response(&reply, A8KeyRoute::ThirdParty).unwrap();
+        assert_eq!(out.full_url.as_deref(), Some(other));
+    }
 }
 
 #[test]
@@ -189,8 +199,11 @@ fn rejection_and_bad_replies_fail() {
         header(b"x y", b"a"),
         header(b"x:", b"a"),
     ] {
-        assert!(decode_get_a8key_response(&bad, A8KeyRoute::WeChat).is_err());
+        let error = decode_get_a8key_response(&bad, A8KeyRoute::WeChat).unwrap_err();
+        assert!(error.is::<WebReplyInvalid>());
     }
+    let error = decode_get_a8key_response(&[0xff], A8KeyRoute::WeChat).unwrap_err();
+    assert!(error.is::<WebReplyInvalid>());
 }
 
 /// The expected string is the Linux 4.1.13.26 web view's own, for its client version.

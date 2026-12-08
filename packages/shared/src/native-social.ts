@@ -12,6 +12,9 @@ import type { NativeBinaryContent } from "./native-images.ts";
 import { NativeImageMethods } from "./native-images.ts";
 import { id } from "./native-transport.ts";
 
+/** How long an article read may take: up to four page loads, each authorized by WeChat first. */
+const ARTICLE_TIMEOUT_MS = 180_000;
+
 /** Contact labels (tags), Moments and Official Account articles. */
 export class NativeSocialMethods extends NativeImageMethods {
   /** List the account's contact labels as saved in the profile, without asking WeChat. */
@@ -69,8 +72,11 @@ export class NativeSocialMethods extends NativeImageMethods {
    * with the account's web session and stores nothing. A message without an `mp.weixin.qq.com` link fails
    * with `article_link_required`; a page that cannot be read fails with `article_unavailable`.
    */
-  messageArticle(accountId: string, messageId: string, signal?: AbortSignal): Promise<MessageArticle> {
-    return this.request(`v1/accounts/${id(accountId)}/messages/${id(messageId)}/article`, { signal });
+  async messageArticle(accountId: string, messageId: string, signal?: AbortSignal): Promise<MessageArticle> {
+    // The daemon asks WeChat and fetches the page once per redirect, so this can outlast an ordinary request.
+    const path = `v1/accounts/${id(accountId)}/messages/${id(messageId)}/article`;
+    const response = await this.response(path, { signal }, false, Math.max(this.timeoutMs, ARTICLE_TIMEOUT_MS));
+    return JSON.parse(new TextDecoder().decode(await this.readBounded(response))) as MessageArticle;
   }
 }
 

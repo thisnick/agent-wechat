@@ -200,7 +200,12 @@ impl fmt::Debug for WebA8KeyResponse {
 fn upgrade_wechat_scheme(url: String) -> String {
     for host in MP_HOSTS {
         let plain = format!("http://{host}/");
-        if url.len() >= plain.len() && url[..plain.len()].eq_ignore_ascii_case(&plain) {
+        let matches = url
+            .as_bytes()
+            .get(..plain.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(plain.as_bytes()));
+        if matches {
+            // The matched prefix is ASCII, so byte 7 is a character boundary.
             return format!("https://{}", &url[7..]);
         }
     }
@@ -306,9 +311,32 @@ fn headers(fields: &[p::Field]) -> Result<Vec<WebHttpHeader>> {
     Ok(found)
 }
 
+/// A `geta8key` reply this client could not read: not the expected message, or an address
+/// or header it will not use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WebReplyInvalid;
+
+impl fmt::Display for WebReplyInvalid {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("web_reply_invalid")
+    }
+}
+
+impl std::error::Error for WebReplyInvalid {}
+
 /// Decode a reply from the CGI `route`. A rejection is a [`ServiceRejected`] for
-/// [`Service::WebView`].
+/// [`Service::WebView`]; any other failure is a [`WebReplyInvalid`].
 pub fn decode_get_a8key_response(input: &[u8], route: A8KeyRoute) -> Result<WebA8KeyResponse> {
+    decode_reply(input, route).map_err(|error| {
+        if ServiceRejected::find(&error).is_some() {
+            error
+        } else {
+            anyhow::Error::new(WebReplyInvalid)
+        }
+    })
+}
+
+fn decode_reply(input: &[u8], route: A8KeyRoute) -> Result<WebA8KeyResponse> {
     ensure!(input.len() <= MAX_MESSAGE_BYTES, "web_reply_invalid");
     let fields = p::decode(input)?;
     ServiceRejected::check(Service::WebView, p::base_code(&fields)?)?;
