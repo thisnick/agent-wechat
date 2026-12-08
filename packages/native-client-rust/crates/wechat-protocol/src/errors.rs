@@ -58,6 +58,8 @@ pub enum Service {
     ChannelsDetail,
     /// Moments timeline, detail and single-object actions.
     Moments,
+    /// Favorites and notes synchronization/mutation service.
+    Favorites,
 }
 
 impl Service {
@@ -90,6 +92,7 @@ impl Service {
             Self::Channels => "Channels service",
             Self::ChannelsDetail => "Channels detail",
             Self::Moments => "Moments service",
+            Self::Favorites => "Favorites service",
         }
     }
 }

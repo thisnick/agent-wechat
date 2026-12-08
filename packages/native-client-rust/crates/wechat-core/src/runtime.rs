@@ -14,6 +14,13 @@ mod contact_labels;
 mod contact_remarks;
 #[path = "contact_sync.rs"]
 mod contact_sync;
+#[path = "favorites.rs"]
+mod favorites;
+pub use favorites::{
+    Favorite, FavoriteChatMessage, FavoriteDataItem, FavoriteDataType, FavoriteFilter,
+    FavoriteLink, FavoriteList, FavoriteLocation, FavoriteSource, FavoriteStatus, FavoriteSummary,
+    FavoriteTag, FavoriteTagRef, FavoriteTags, FavoriteType, FavoriteUsage,
+};
 #[path = "forwards.rs"]
 pub(crate) mod forwards;
 pub use forwards::{
@@ -196,6 +203,8 @@ pub struct CoreShared {
     pub(crate) upload_notices: Mutex<crate::upload_notices::UploadNoticeMemory>,
     /// Moments page hashes and session, in memory as the official client keeps the hashes.
     pub(crate) moments: Mutex<crate::moments::MomentsMemory>,
+    /// Favorites sync runs and the latest usage, in memory only.
+    pub(crate) favorite_runs: Mutex<favorites::FavoritesMemory>,
 }
 pub(crate) struct DownloadPermit {
     _account: tokio::sync::OwnedSemaphorePermit,
@@ -461,6 +470,7 @@ impl Core {
                 message_downloads: Mutex::new(Default::default()),
                 upload_notices: Mutex::new(Default::default()),
                 moments: Mutex::new(Default::default()),
+                favorite_runs: Mutex::new(Default::default()),
             }),
         });
         for account in core.store.accounts()? {

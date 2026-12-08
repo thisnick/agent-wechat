@@ -40,6 +40,10 @@ pub(crate) const LAYOUTS: &[(&str, &str)] = &[
         include_str!("layout/head_image.db.sql"),
     ),
     ("sns/sns.db", crate::sns::SNS_LAYOUT),
+    (
+        "favorite/favorite.db",
+        include_str!("layout/favorite.db.sql"),
+    ),
 ];
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -159,6 +163,89 @@ pub fn initialize_profile(
             ],
         },
     ))
+}
+
+/// Create one missing database of an existing profile at `relative`
+/// (`directory/file.db` under `db_storage`) with `sql`, keyed with the account
+/// database password, and return its key. The password must already open every
+/// database of the profile. An existing file is never replaced: publication
+/// fails instead. The caller publishes the returned key in its protected key
+/// manifest; a crash after the file is published leaves a readable file that
+/// must be admitted with a key derived from the password, not recreated.
+pub(crate) fn create_missing_database(
+    location: &ProfileLocation,
+    keys: &KeyFile,
+    password: &[u8],
+    options: &crate::WriteOptions,
+    relative: &str,
+    sql: &str,
+) -> Result<DatabaseKey> {
+    crate::projection::ownership(location, keys, options)?;
+    if password.len() != 32 {
+        return Err(ProfileError::InvalidKeysFile);
+    }
+    crate::verify_profile_password(location, keys, password)?;
+    let (folder, file) = relative.split_once('/').ok_or(ProfileError::InvalidQuery)?;
+    let directory = location.storage.join(folder);
+    if !directory.exists() {
+        fs::create_dir(&directory)?;
+    }
+    if fs::canonicalize(&directory)? != directory || !fs::metadata(&directory)?.is_dir() {
+        return Err(ProfileError::UnsupportedFile);
+    }
+    let target = directory.join(file);
+    if target.exists() || target.symlink_metadata().is_ok() {
+        return Err(ProfileError::UnsupportedFile);
+    }
+    let stem = file.strip_suffix(".db").unwrap_or(file);
+    let (staged, key) =
+        stage_keyed_database(&directory, &format!(".{stem}-"), relative, sql, password)?;
+    staged
+        .persist_noclobber(&target)
+        .map_err(|_| ProfileError::UnsupportedFile)?;
+    wechat_platform::sync_dir(&directory)?;
+    Ok(key)
+}
+
+fn stage_keyed_database(
+    directory: &Path,
+    prefix: &str,
+    relative: &str,
+    sql: &str,
+    password: &[u8],
+) -> Result<(tempfile::NamedTempFile, DatabaseKey)> {
+    let staged = wechat_platform::private_tempfile_in(directory, prefix)?;
+    let db = Connection::open(staged.path())?;
+    let rc = unsafe {
+        rusqlite::ffi::sqlite3_key(db.handle(), password.as_ptr().cast(), password.len() as i32)
+    };
+    if rc != rusqlite::ffi::SQLITE_OK {
+        return Err(ProfileError::Database);
+    }
+    db.execute_batch("PRAGMA cipher_compatibility=4;PRAGMA cipher_page_size=4096;PRAGMA kdf_iter=256000;PRAGMA synchronous=FULL;")?;
+    enable_wal(&db)?;
+    db.execute_batch(sql)?;
+    let integrity: String = db.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
+    if integrity != "ok" {
+        return Err(ProfileError::Database);
+    }
+    // Same WAL layout as initialize_profile; the staged file is renamed alone.
+    finish_wal_database(db, staged.path())?;
+    staged.as_file().sync_all()?;
+    let mut page = [0u8; 4096];
+    fs::File::open(staged.path())?.read_exact(&mut page)?;
+    let mut salt = [0u8; 16];
+    salt.copy_from_slice(&page[..16]);
+    let raw = derive_key(password, &salt);
+    if !verify_first_page(&page, raw.expose(), &salt) {
+        return Err(ProfileError::KeyMismatch(relative.into()));
+    }
+    let raw: [u8; 32] = raw
+        .expose()
+        .try_into()
+        .map_err(|_| ProfileError::InvalidKeysFile)?;
+    let key = DatabaseKey::new(relative.into(), salt, raw)?;
+    Ok((staged, key))
 }
 
 /// Switch a freshly keyed, still-empty database to WAL.

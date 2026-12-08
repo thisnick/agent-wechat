@@ -15,10 +15,23 @@ const NOOP_SEQUENCE: u32 = u32::MAX;
 const KEEPALIVE_INTERVAL_MS: u64 = 30_000;
 const KEEPALIVE_TIMEOUT_MS: u64 = 15_000;
 
+/// Push command announcing a Favorites change. The official client syncs
+/// tags, then items, then details after every one, so every notice is kept
+/// whatever its payload holds. A four-byte payload is read as the notice's
+/// selector, big-endian; any other payload gives selector 0.
+pub const FAVORITES_NOTIFY_COMMAND: u32 = 192;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Notification {
     pub command: u32,
     pub selector: u32,
+}
+
+impl Notification {
+    /// True for a [`FAVORITES_NOTIFY_COMMAND`] notification.
+    pub fn is_favorites_notice(&self) -> bool {
+        self.command == FAVORITES_NOTIFY_COMMAND
+    }
 }
 
 /// Unknown commands are retained as transport traffic, not interpreted as sync
@@ -61,11 +74,20 @@ fn notification(packet: &Longlink) -> Result<Option<Notification>> {
             selector,
         }));
     }
+    if packet.command == FAVORITES_NOTIFY_COMMAND {
+        let selector = <[u8; 4]>::try_from(packet.payload.as_slice()).map_or(0, u32::from_be_bytes);
+        return Ok(Some(Notification {
+            command: FAVORITES_NOTIFY_COMMAND,
+            selector,
+        }));
+    }
     if packet.command != 24 {
         return Ok(None);
     }
     ensure!(packet.payload.len() == 4, "Invalid native push selector");
     let selector = u32::from_be_bytes(packet.payload.as_slice().try_into()?);
+    // Message work is selectors 1, 2 and 4; other bits announce nothing this
+    // build syncs.
     Ok((selector & 7 != 0).then_some(Notification {
         command: 24,
         selector,
@@ -322,6 +344,42 @@ mod tests {
         for invalid in [&[][..], &[6][..], &[0, 0, 6][..], &[0; 5][..]] {
             assert!(notification(&push(0, invalid)).is_err());
         }
+    }
+    /// Hand-built from the official client's layout: command 192 carries the
+    /// favsync selector as four big-endian bytes, 1 for items and 4 for tags.
+    /// Any other payload is kept as a notice too, and never fails the inbox.
+    #[test]
+    fn favorites_notices_are_kept_whatever_their_payload_and_coalesce_apart() {
+        let favorites = |payload: &[u8]| Longlink {
+            command: FAVORITES_NOTIFY_COMMAND,
+            sequence: 0,
+            payload: payload.to_vec(),
+        };
+        for selector in [1u32, 4, 2] {
+            let notice = notification(&favorites(&selector.to_be_bytes()))
+                .unwrap()
+                .unwrap();
+            assert!(notice.is_favorites_notice());
+            assert_eq!(notice.selector, selector);
+        }
+        for payload in [&[][..], &[0, 0, 0, 0], &[0, 0, 1], &[0, 0, 0, 0, 4]] {
+            let notice = notification(&favorites(payload)).unwrap().unwrap();
+            assert!(notice.is_favorites_notice());
+            assert_eq!(notice.selector, 0);
+            let mut inbox = Inbox::default();
+            inbox.observe(&favorites(payload)).unwrap();
+            assert_eq!(inbox.pending.pop_front(), Some(notice));
+        }
+        let mut inbox = Inbox::default();
+        inbox.observe(&favorites(&[0, 0, 0, 1])).unwrap();
+        inbox.observe(&push(0, &2u32.to_be_bytes())).unwrap();
+        inbox.observe(&favorites(&[0, 0, 0, 4])).unwrap();
+        let both = inbox.pending.pop_front().unwrap();
+        assert!(both.is_favorites_notice());
+        assert_eq!(both.selector, 5);
+        let messages = inbox.pending.pop_front().unwrap();
+        assert_eq!((messages.command, messages.selector), (24, 2));
+        assert!(!messages.is_favorites_notice());
     }
     #[test]
     fn unmapped_contact_notices_without_selectors_leave_the_inbox_intact() {

@@ -524,60 +524,11 @@ impl Core {
         Ok(true)
     }
     pub(super) fn ensure_sticker_database(&self, account: &str, intent: &str) -> Result<()> {
-        let (location, mut keys) = self.profile_location_keys(account)?;
-        let relative = "emoticon/emoticon.db";
-        if location.root().join("db_storage").join(relative).exists() {
-            if !keys.databases.contains_key(relative) {
-                // Recover a database published before its protected key manifest.
-                // Verify the accepted password against every existing database;
-                // never replace a present file or infer a new password.
-                self.write_options(account, intent)?;
-                let state = self.account_state(account)?;
-                let mut derived = wechat_profile::keys_from_password(
-                    location,
-                    &state.database_password,
-                    wechat_profile::ReadOptions {
-                        stopped_or_consistent_snapshot: true,
-                        ..Default::default()
-                    },
-                )?;
-                derived.image_dat = keys.image_dat;
-                let target = self
-                    .store
-                    .root
-                    .join("accounts")
-                    .join(account)
-                    .join("agent")
-                    .join(format!(
-                        "profile-keys-derived-{}.json",
-                        uuid::Uuid::new_v4()
-                    ));
-                derived.write_new(&target)?;
-                self.store.set_keys_file(account, &target)?;
-            }
-            return Ok(());
-        }
-        let options = self.write_options(account, intent)?;
-        let state = self.account_state(account)?;
-        let key = wechat_profile::apply_initialize_emoticon(
-            &location,
-            &keys,
-            &state.database_password,
-            &options,
-        )?;
-        keys.databases.insert(relative.into(), key);
-        let target = self
-            .store
-            .root
-            .join("accounts")
-            .join(account)
-            .join("agent")
-            .join(format!(
-                "profile-keys-derived-{}.json",
-                uuid::Uuid::new_v4()
-            ));
-        keys.write_new(&target)?;
-        self.store.set_keys_file(account, &target)?;
-        Ok(())
+        self.ensure_profile_database(
+            account,
+            intent,
+            "emoticon/emoticon.db",
+            wechat_profile::apply_initialize_emoticon,
+        )
     }
 }

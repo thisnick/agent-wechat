@@ -425,7 +425,7 @@ pub fn apply_initialize_moments(
     password: &[u8],
     options: &WriteOptions,
 ) -> Result<crate::DatabaseKey> {
-    crate::database_create::apply_initialize_database(
+    crate::initialize::create_missing_database(
         location,
         keys,
         password,

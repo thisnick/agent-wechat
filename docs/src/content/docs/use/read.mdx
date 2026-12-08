@@ -1,6 +1,6 @@
 ---
 title: Read and follow chats
-description: List and search chats and messages, pin chats, follow new messages as they arrive, mark chats read, and read Moments.
+description: List and search chats and messages, pin chats, follow new messages as they arrive, mark chats read, read your Favorites, and read Moments.
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -187,6 +187,32 @@ Add `--json` for one JSON event per line. The first run starts from the newest e
 </Tabs>
 
 This marks the whole chat read on your other devices too. If the chat changed since you read it, the request is refused. Read the chat again and retry.
+
+## Read your Favorites
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx favorites list
+wx favorites list --type link --tag Work
+wx favorites get FAVORITE_ID
+wx favorites tags list
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorites?type=link"
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorites/FAVORITE_ID"
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorite-tags"
+```
+
+</TabItem>
+</Tabs>
+
+Favorites are read from WeChat after the account connects, whenever WeChat reports a change, and in the background each time you list the first page, so a list can be a moment behind your phone. A favorite shows `status: "pending"` until its details arrive. Attachments are described (name, format, size) but can't be downloaded yet, and Favorites can't be changed from here.
 
 ## Read Moments
 

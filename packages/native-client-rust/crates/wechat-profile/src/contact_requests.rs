@@ -554,7 +554,7 @@ pub fn apply_initialize_contact_requests(
     password: &[u8],
     options: &crate::WriteOptions,
 ) -> Result<crate::DatabaseKey> {
-    crate::database_create::apply_initialize_database(
+    crate::initialize::create_missing_database(
         location,
         keys,
         password,

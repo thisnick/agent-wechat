@@ -323,201 +323,249 @@ export type StickerSyncRequest = {
  */
 scope: StickerSyncScope, };
 export type StickerSyncScope = "saved" | "added" | "all";
-export type Moment = {
+export type FavoriteType = "text" | "image" | "voice" | "video" | "link" | "location" | "music" | "file" | "chat_history" | "sight" | "note" | "mini_program" | "channels" | "other";
+export type FavoriteDataType = "text" | "image" | "voice" | "video" | "link" | "location" | "music" | "file" | "sight" | "chat_history" | "mini_program" | "note" | "channels" | "other";
+export type FavoriteStatus = "pending" | "complete";
+export type FavoriteTagRef = {
 /**
- * Post ID, an unsigned 64-bit number written in decimal.
+ * Tag ID.
  */
-id: string,
+id: number,
 /**
- * Author's WeChat ID.
+ * Tag name. Null when the tag itself has not been synced yet.
  */
-author: string,
+name: string | null, };
+export type FavoriteSource = {
 /**
- * Author's display name as stored with the post, when known.
+ * ID of the account whose message or post was saved. Null when unknown.
  */
-authorName: string | null,
+from: string | null,
 /**
- * Creation time in Unix seconds.
+ * ID of the group it was saved from. Null when it was not saved from a group.
  */
-createdAt: bigint,
+chat: string | null,
 /**
- * Post text; empty when the post has none.
+ * WeChat's own identifier for the saved message or source. Null when none.
  */
-text: string,
+sourceId: string | null, };
+export type FavoriteSummary = {
 /**
- * What the post holds.
+ * Favorite ID. Pass it to `GET /favorites/{id}`.
  */
-kind: MomentKind,
+id: number,
 /**
- * Photos or the video, in post order. Their content is at
- * `/moments/{id}/media/{index}/content`.
+ * What the favorite is.
  */
-media: Array<MomentMediaItem>,
+type: FavoriteType,
 /**
- * The shared link, article or Channels post, for a post that shares one.
+ * WeChat's number for the type, also for types this build does not name.
  */
-share: MomentShare | null,
+typeCode: number,
 /**
- * Where the post was made, when it names a place or city.
+ * Title; a link's page title when the favorite has none of its own.
+ * Null when there is none or the favorite is pending.
  */
-location: MomentLocation | null,
+title: string | null,
 /**
- * Likes, oldest first.
+ * Description or text; a link's page description when the favorite has
+ * none of its own. Null when there is none or the favorite is pending.
  */
-likes: Array<MomentLike>,
+description: string | null,
 /**
- * Comments, oldest first; deleted comments are left out.
+ * The favorite's tags, in the order WeChat lists them.
  */
-comments: Array<MomentComment>,
+tags: Array<FavoriteTagRef>,
 /**
- * Whether this account likes the post, read from the like list.
+ * Where the favorite was saved from.
  */
-likedByMe: boolean, };
-export type MomentKind = "text" | "images" | "video" | "link" | "article" | "channels" | "other";
-export type MomentMediaItem = {
+source: FavoriteSource,
 /**
- * Position in the post, used in the content route.
+ * When the saved message or item was created, in Unix seconds. Null when unknown.
  */
-index: number,
+createdAt: number | null,
 /**
- * Photo or video.
+ * When the favorite last changed, in Unix seconds.
  */
-kind: MomentMediaKind,
+updatedAt: number,
 /**
- * Width in pixels, when advertised.
+ * Whether the favorite's details are stored yet.
  */
-width: number | null,
+status: FavoriteStatus, };
+export type FavoriteUsage = {
 /**
- * Height in pixels, when advertised.
+ * Bytes in use.
  */
-height: number | null,
+usedBytes: number,
 /**
- * Video length in seconds, when advertised.
+ * Bytes available in total.
  */
-durationSeconds: number | null, };
-export type MomentMediaKind = "image" | "video";
-export type MomentShare = {
+totalBytes: number, };
+export type FavoriteList = {
 /**
- * What is shared.
+ * Favorites on this page.
  */
-kind: MomentShareKind,
+items: Array<FavoriteSummary>,
 /**
- * Title, or the Channels post's text.
+ * Cursor of the next page. Null on the last page.
  */
-title: string,
+nextCursor: string | null,
 /**
- * The account or Channels author it comes from, when given.
+ * Storage usage, once WeChat has reported it since the daemon started. Null before that.
  */
-source: string | null,
+usage: FavoriteUsage | null, };
+export type FavoriteLink = {
 /**
- * The page address; article addresses keep only their public parameters.
- * Absent for Channels posts.
+ * The page address. Null when the favorite carries none.
  */
-url: string | null, };
-export type MomentShareKind = "link" | "article" | "channels";
-export type MomentLocation = {
+url: string | null,
 /**
- * Place name.
+ * The page title. Null when there is none.
  */
-name: string | null,
+title: string | null,
 /**
- * Place address.
+ * The page description. Null when there is none.
  */
-address: string | null,
+description: string | null, };
+export type FavoriteLocation = {
 /**
- * City.
+ * Address text. Null when there is none.
  */
-city: string | null,
+label: string | null,
 /**
- * Latitude, when given.
+ * Place name. Null when there is none.
+ */
+poiName: string | null,
+/**
+ * Latitude in degrees, as saved. Null when missing.
  */
 latitude: number | null,
 /**
- * Longitude, when given.
+ * Longitude in degrees, as saved. Null when missing.
  */
 longitude: number | null, };
-export type MomentLike = {
+export type FavoriteDataItem = {
 /**
- * Who liked the post.
+ * What the entry is.
  */
-user: string,
+type: FavoriteDataType,
 /**
- * Their display name, when given.
+ * WeChat's number for the entry type. Null when the entry has none.
  */
-name: string | null,
+typeCode: number | null,
 /**
- * When, in Unix seconds.
+ * Title, such as a file name. Null when there is none.
  */
-at: bigint, };
-export type MomentComment = {
+title: string | null,
 /**
- * Comment ID, written in decimal.
+ * Description or text. Null when there is none.
  */
-id: string,
+description: string | null,
 /**
- * Who commented.
+ * File format, such as `pdf`. Null when there is none.
  */
-user: string,
+format: string | null,
 /**
- * Their display name, when given.
+ * Size in bytes. Null when unknown.
  */
-name: string | null,
+size: number | null, };
+export type FavoriteChatMessage = {
 /**
- * Comment text.
+ * What the message is.
  */
-text: string,
+type: FavoriteDataType,
 /**
- * The comment this one replies to.
+ * The sender's display name as saved. Null when there is none.
  */
-replyTo: MomentReplyTo | null,
+senderName: string | null,
 /**
- * When, in Unix seconds.
+ * The time text shown with the message, as saved. Null when there is none.
  */
-at: bigint,
+time: string | null,
 /**
- * Number of photos in the comment.
+ * When the message was sent, in Unix seconds. Null when unknown.
  */
-imageCount: number,
+sentAt: number | null,
 /**
- * Stickers in the comment.
+ * The message text or description. Null when there is none.
  */
-stickers: Array<MomentSticker>, };
-export type MomentReplyTo = {
+description: string | null, };
+export type Favorite = {
 /**
- * Its comment ID, written in decimal.
+ * The link, for a link favorite. Null otherwise.
  */
-id: string,
+link: FavoriteLink | null,
 /**
- * Its author.
+ * The location, for a location favorite. Null otherwise.
  */
-user: string, };
-export type MomentSticker = {
+location: FavoriteLocation | null,
 /**
- * Sticker MD5.
+ * Attachments and entries, in saved order. Empty when there are none.
  */
-md5: string,
+dataItems: Array<FavoriteDataItem>,
 /**
- * Width, when given.
+ * The messages, for a saved chat history. Null for other types.
  */
-width: number | null,
+chatHistory: Array<FavoriteChatMessage> | null,
 /**
- * Height, when given.
+ * Favorite ID. Pass it to `GET /favorites/{id}`.
  */
-height: number | null, };
-export type MomentPage = {
+id: number,
 /**
- * Posts, newest first.
+ * What the favorite is.
  */
-items: Array<Moment>,
+type: FavoriteType,
 /**
- * The `before` value for the next page, or null at the end.
+ * WeChat's number for the type, also for types this build does not name.
  */
-next: string | null,
+typeCode: number,
 /**
- * The server's footer text for an album that ends on this page, such as
- * a limit on what the author shows; null otherwise.
+ * Title; a link's page title when the favorite has none of its own.
+ * Null when there is none or the favorite is pending.
  */
-notice: string | null, };
+title: string | null,
+/**
+ * Description or text; a link's page description when the favorite has
+ * none of its own. Null when there is none or the favorite is pending.
+ */
+description: string | null,
+/**
+ * The favorite's tags, in the order WeChat lists them.
+ */
+tags: Array<FavoriteTagRef>,
+/**
+ * Where the favorite was saved from.
+ */
+source: FavoriteSource,
+/**
+ * When the saved message or item was created, in Unix seconds. Null when unknown.
+ */
+createdAt: number | null,
+/**
+ * When the favorite last changed, in Unix seconds.
+ */
+updatedAt: number,
+/**
+ * Whether the favorite's details are stored yet.
+ */
+status: FavoriteStatus, };
+export type FavoriteTag = {
+/**
+ * Tag ID. Pass it as `tag` to list the tag's favorites.
+ */
+id: number,
+/**
+ * Tag name.
+ */
+name: string,
+/**
+ * How many favorites carry the tag.
+ */
+itemCount: number, };
+export type FavoriteTags = {
+/**
+ * The tags.
+ */
+tags: Array<FavoriteTag>, };
 export type CallClientHello = { "type": "call.hello",
 /**
  * One to eight distinct positive version numbers. The daemon picks the

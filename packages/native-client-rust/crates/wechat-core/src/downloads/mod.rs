@@ -200,5 +200,6 @@ impl Core {
         if let Ok(mut reg) = self.message_downloads.lock() {
             reg.clear_account(account);
         }
+        self.forget_favorites(account);
     }
 }

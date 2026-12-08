@@ -9,6 +9,7 @@ mod contacts;
 pub mod contracts;
 mod downloads;
 mod error_map;
+mod favorites;
 mod forwards;
 mod groups;
 #[cfg(test)]
@@ -949,6 +950,7 @@ pub fn router(core: Arc<Core>, token: &str) -> Router {
         .layer(DefaultBodyLimit::max(128 * 1024))
         .merge(media::routes())
         .merge(stickers::routes())
+        .merge(favorites::routes())
         .merge(actions::routes())
         .merge(forwards::routes())
         .merge(groups::routes())
