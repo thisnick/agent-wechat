@@ -304,11 +304,11 @@ pub trait Upstream: Send + Sync {
     ) -> Result<MomentsReply> {
         bail!(unavailable(self.kind()))
     }
-    /// Upload one Moments photo or video to the Moments CDN at `config`,
+    /// Upload one Moments photo or video to the Moments CDN on `routes`,
     /// sending each request once.
     fn moments_upload(
         &self,
-        _config: &wechat_protocol::media::CdnConfig,
+        _routes: &wechat_protocol::moments::SnsCdnRoutes,
         _upload: &wechat_protocol::moments::SnsUpload,
     ) -> Result<wechat_protocol::moments::SnsUploaded> {
         bail!(unavailable(self.kind()))

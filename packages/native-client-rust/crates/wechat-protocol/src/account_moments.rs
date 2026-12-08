@@ -76,9 +76,9 @@ impl NativeClient {
         .await
     }
 
-    /// Read the Moments CDN route: the `SnsDnsInfo` group (field 3) of a
-    /// `getcdndns` reply (CGI 379), which photo and video uploads use.
-    pub async fn moments_cdn_config(&self) -> Result<crate::media::CdnConfig> {
+    /// Read the Moments upload routes of a `getcdndns` reply (CGI 379), see
+    /// [`moments::decode_sns_cdn_routes`].
+    pub async fn moments_cdn_routes(&self) -> Result<moments::SnsCdnRoutes> {
         self.account_single_rpc(
             |state| {
                 Ok((
@@ -90,7 +90,7 @@ impl NativeClient {
                     ),
                 ))
             },
-            |state, reply| moments::decode_sns_cdn_config(&reply, state),
+            |state, reply| moments::decode_sns_cdn_routes(&reply, state),
         )
         .await
     }

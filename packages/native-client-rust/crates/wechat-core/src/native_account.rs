@@ -357,15 +357,16 @@ impl crate::upstream::Upstream for BoundUpstream {
     }
     fn moments_upload(
         &self,
-        config: &wechat_protocol::media::CdnConfig,
+        routes: &wechat_protocol::moments::SnsCdnRoutes,
         upload: &wechat_protocol::moments::SnsUpload,
     ) -> Result<wechat_protocol::moments::SnsUploaded> {
-        // Each request may take up to 120 seconds, the most this CDN client allows.
-        let cdn = wechat_protocol::media::CdnClient::new(
-            config.clone(),
+        // Each read or write may wait up to 120 seconds, as for chat uploads.
+        block_on(wechat_protocol::moments::upload_sns(
+            routes,
+            upload,
+            &*self.transport.streams,
             std::time::Duration::from_secs(120),
-        )?;
-        block_on(cdn.upload_sns_async(upload, &*self.transport.http, &*self.transport.clock))
+        ))
     }
     forward!(favorites_delete(ids: &[u32]) -> wechat_protocol::favorites::FavoriteChangeReply => favorites_delete);
     forward!(favorites_bind_tags(bindings: &[wechat_protocol::favorites::FavoriteTagBinding]) -> wechat_protocol::favorites::FavoriteChangeReply => favorites_bind_tags);

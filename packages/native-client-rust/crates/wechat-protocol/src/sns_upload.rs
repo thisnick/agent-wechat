@@ -1,24 +1,39 @@
-//! Uploading a Moments photo or video to the Moments CDN, as the official
-//! Linux 4.1.13.26 client prepares the upload: business type 3, the plain file
-//! (business type 3 is never AES-encrypted, so the declared and raw sizes are
-//! the same), no recipient, app type 101 and file type 20201 for a photo, 102
-//! and 20202 for a video. The route is the Moments CDN group of `getcdndns`
-//! (field 3, `SnsDnsInfo`), see [`decode_sns_cdn_config`].
+//! Uploading a Moments photo or video to the Moments CDN as the official
+//! Linux 4.1.13.26 client does: business type 3, the plain file (business
+//! type 3 is never AES-encrypted, so the declared and raw sizes are the
+//! same), no recipient, app type 101 and file type 20201 for a photo, 102 and
+//! 20202 for a video. The route is chosen as the official client chooses it,
+//! see [`decode_sns_cdn_routes`].
 //!
-//! A photo is one single-phase `snsuploadbig` request; a video always takes the
-//! three-step multiphase upload (`apply` with its cover inline, 1 MiB
-//! `uploadblock`s, `fin`). The official client's uploader packs the same key and
-//! value fields as its chat uploads; this module sends them on the same HTTP
-//! carrier as this crate's chat uploads. Which fields each request carries
-//! follows the official packers where the field names are known and this
-//! crate's chat carrier otherwise. Every request is sent once: the session
-//! makes no retry, as the official client makes none at this level, and an
-//! upload whose reply is lost has an unknown outcome.
+//! - A photo is one request in a binary stream frame (command 10002) on a
+//!   TCP connection to the route, with its fields in the official packers'
+//!   order and the file's bytes last; see `sns_wire.rs`. The client does not
+//!   use HTTP for it.
+//! - A video always takes the three-step multiphase upload over HTTP/1.1:
+//!   `POST /sns/apply` with its cover inline, one `POST /sns/uploadblock` per
+//!   1 MiB block and `POST /sns/fin` with the blocks' etags.
 //!
-//! Not sent: `mp4identify`, which the official client adds for a video. Its
-//! digest is not implemented here.
+//! Every request is sent once, as the official client sends it once at this
+//! level: a connection that fails before any byte is written moves on to the
+//! next address, and anything after that leaves the outcome unknown.
+//!
+//! Each photo request carries `rsaver` 1 and `rsavalue`, a fresh 16-byte key
+//! encrypted with the client's built-in RSA key, as the official client sends
+//! them even though business type 3 encrypts nothing. `safeproto` is 0, so
+//! the normal routing table applies.
 use super::*;
 use anyhow::Context;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+#[path = "sns_link.rs"]
+mod link;
+#[path = "sns_route.rs"]
+mod route;
+#[path = "sns_wire.rs"]
+mod wire;
+pub use route::{decode_sns_cdn_routes, SnsCdnRoutes};
+use route::{SnsCdnRoute, SNS_BIZ, UPLOAD_OP};
+use wire::Fields;
 
 /// App type of a Moments photo upload.
 pub const SNS_PHOTO_APP_TYPE: u32 = 101;
@@ -28,8 +43,6 @@ pub const SNS_VIDEO_APP_TYPE: u32 = 102;
 pub const SNS_PHOTO_FILE_TYPE: u32 = 20201;
 /// File type of a Moments video upload.
 pub const SNS_VIDEO_FILE_TYPE: u32 = 20202;
-/// Path of the single-phase photo upload (`snsuploadbig`).
-pub const SNS_PHOTO_UPLOAD_PATH: &str = "/snsuploadbig";
 /// Largest photo uploaded: the official client's limit for a long image.
 pub const MAX_SNS_PHOTO_UPLOAD_BYTES: usize = 20 * 1024 * 1024;
 /// Largest video uploaded.
@@ -38,41 +51,39 @@ pub const MAX_SNS_VIDEO_UPLOAD_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_SNS_COVER_BYTES: usize = 2 * 1024 * 1024;
 /// Block size of a video upload, as the official multiphase uploader uses.
 pub const SNS_VIDEO_BLOCK_BYTES: usize = 1024 * 1024;
-/// The single-phase request carries the whole photo.
-pub(super) const MAX_SNS_REQUEST_BODY: usize = MAX_SNS_PHOTO_UPLOAD_BYTES + 64 * 1024;
 const MAX_SNS_URL_BYTES: usize = 4096;
 const MAX_UPINFO_BYTES: usize = 65536;
-/// `thumbfiletype` of a JPEG cover, as this crate's chat carrier sends it.
-const COVER_FILE_TYPE: u64 = 3;
-/// `largesvideo` of a Moments video, as the official uploader sets it.
-const LARGE_VIDEO: u64 = 30;
+const MAX_ETAG_BYTES: usize = 8192;
+/// `from` of a multiphase request: the official default when the caller
+/// names no source.
+const UPLOAD_FROM: u32 = 8;
+/// The modulus (big-endian hex) of the client's built-in 1024-bit RSA key
+/// for `rsavalue`; the exponent is 65537. `rsaver` names it as version 1.
+const RSA_MODULUS_HEX: &str = concat!(
+    "BFEDFFB5EA28509F9C89ED83FA7FDDA8881435D444E984D53A98AD8E9410F114",
+    "5EDD537890E10456190B22E6E5006455EFC6C12E41FDA985F38FBBC7213ECB81",
+    "0E3053D4B8D74FFBC70B4600ABD728202322AFCE1406046631261BD5EE3D4472",
+    "1082FEAB74340D73645DC0D02A293B962B9D47E4A64100BD7524DE00D9D3B5C1",
+);
+const RSA_EXPONENT: u32 = 65537;
 
-/// Decode the Moments CDN group (`SnsDnsInfo`, field 3) of an authenticated
-/// `getcdndns` reply. It has the layout of the chat group (field 2) that
-/// [`decode_cdn_config`] reads.
-pub fn decode_sns_cdn_config(input: &[u8], account: &AccountState) -> Result<CdnConfig> {
-    decode_cdn_group(input, account, 3)
-}
+/// The official client's request sequence: one counter for all uploads,
+/// starting at 1 and skipping 0 when it wraps.
+static SEQUENCE: AtomicU32 = AtomicU32::new(1);
 
-/// The paths of a video's multiphase upload: `/sns/<uin>/<seq>/<file type>/<step>`,
-/// the layout of this crate's chat multiphase paths with the `sns` prefix the
-/// official uploader's step names carry.
-pub(super) fn sns_multiphase_path(path: &str, uin: u64, sequence: u32) -> bool {
-    let parts: Vec<_> = path.split('/').collect();
-    parts.len() == 6
-        && parts[0].is_empty()
-        && parts[1] == "sns"
-        && parts[2] == uin.to_string()
-        && sequence > 0
-        && parts[3] == sequence.to_string()
-        && parts[4] == SNS_VIDEO_FILE_TYPE.to_string()
-        && matches!(parts[5], "apply" | "uploadblock" | "fin")
+fn next_sequence() -> u32 {
+    loop {
+        let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        if sequence != 0 {
+            return sequence;
+        }
+    }
 }
 
 /// Whether an upload is a photo or a video.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SnsUploadKind {
-    /// A photo: one single-phase request.
+    /// A photo: one stream request.
     Photo,
     /// A video with its cover: a multiphase upload.
     Video,
@@ -109,9 +120,9 @@ impl std::fmt::Debug for SnsUpload {
 /// What an accepted upload returned: the addresses the post XML names.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SnsUploaded {
-    /// The file's address (`fileurl`, `file_url` for a video).
+    /// The file's address (`fileurl`).
     pub url: String,
-    /// The thumbnail's address (`thumburl`, `thumb_url` for a video).
+    /// The thumbnail's address (`thumburl`).
     pub thumb_url: String,
     /// Lowercase hex MD5 of the uploaded file.
     pub md5: String,
@@ -158,32 +169,197 @@ fn check_upload(upload: &SnsUpload) -> Result<()> {
     Ok(())
 }
 
-/// The fields every Moments upload request starts with.
-fn base_fields(conf: &CdnConfig, sequence: u32, upload: &SnsUpload, md5: &str) -> CdnFields {
-    let (file_type, app_type, safe) = match upload.kind {
-        SnsUploadKind::Photo => (SNS_PHOTO_FILE_TYPE, SNS_PHOTO_APP_TYPE, 1),
-        // The multiphase uploader always turns the safe protocol off.
-        SnsUploadKind::Video => (SNS_VIDEO_FILE_TYPE, SNS_VIDEO_APP_TYPE, 0),
-    };
-    let total = upload.data.len() as u64;
-    let mut f = shared(conf, sequence, file_type);
-    for (k, v) in [
-        ("safeproto", safe),
-        ("apptype", u64::from(app_type)),
-        ("compresstype", 0),
-        // The single-phase photo task turns the hit check off.
-        ("enablehit", 0),
-        ("existancecheck", 0),
-        ("totalsize", total),
-        ("rawtotalsize", total),
-        ("filecrc", u64::from(adler32_zero(&upload.data))),
-    ] {
-        put(&mut f, k, v);
+fn text(value: impl ToString) -> Vec<u8> {
+    value.to_string().into_bytes()
+}
+
+fn fields(pairs: Vec<(&str, Vec<u8>)>) -> Fields {
+    pairs.into_iter().map(|(k, v)| (k.to_owned(), v)).collect()
+}
+
+/// A photo request's fields in the official packers' order (before
+/// `filedata`, which goes last).
+fn photo_fields(
+    route: &SnsCdnRoute,
+    sequence: u32,
+    task: u64,
+    rsa_value: Vec<u8>,
+    upload: &SnsUpload,
+    md5: &str,
+) -> Fields {
+    let c = &route.config;
+    let (province, city, isp) = route.location();
+    let total = upload.data.len();
+    fields(vec![
+        ("ver", text(c.version)),
+        ("weixinnum", text(c.uin)),
+        ("province", text(province)),
+        ("city", text(city)),
+        ("isp", text(isp)),
+        ("seq", text(sequence)),
+        ("clientversion", text(c.client_version)),
+        ("clientostype", c.client_os_type.clone().into_bytes()),
+        ("authkey", c.auth_key.clone()),
+        ("nettype", text(1)),
+        ("acceptdupack", text(1)),
+        ("rsaver", text(1)),
+        ("rsavalue", rsa_value),
+        ("filetype", text(SNS_PHOTO_FILE_TYPE)),
+        ("wxchattype", text(0)),
+        ("taskid", text(task)),
+        ("totalsize", text(total)),
+        ("rawtotalsize", text(total)),
+        ("lastretcode", text(0)),
+        ("cli-quic-flag", text(0)),
+        ("hasthumb", text(0)),
+        ("touser", vec![]),
+        ("compresstype", text(0)),
+        ("enablehit", text(0)),
+        ("existancecheck", text(0)),
+        ("apptype", text(SNS_PHOTO_APP_TYPE)),
+        ("filekey", upload.file_key.clone().into_bytes()),
+        ("offset", text(0)),
+        ("thumbtotalsize", text(0)),
+        ("rawthumbsize", text(0)),
+        ("rawthumbmd5", vec![]),
+        ("thumbcrc", text(0)),
+        ("largesvideo", text(0)),
+        ("sourceflag", text(0)),
+        ("advideoflag", text(0)),
+        ("filemd5", md5.as_bytes().to_vec()),
+        ("rawfilemd5", md5.as_bytes().to_vec()),
+        ("filecrc", text(adler32_zero(&upload.data))),
+        ("file_format", text(0)),
+        ("mid_format", text(0)),
+        ("setofpicformat", vec![]),
+    ])
+}
+
+/// The fields every multiphase request starts with, in the official schema's
+/// order. The first attempt has no previous IP, so `lastip` is empty and
+/// left out with the other empty fields.
+fn multiphase_common(
+    route: &SnsCdnRoute,
+    sequence: u32,
+    task: u64,
+    file_key: &str,
+    ip_index: usize,
+) -> Vec<(&'static str, Vec<u8>)> {
+    let c = &route.config;
+    let (province, city, isp) = route.location();
+    vec![
+        ("ver", text(c.version)),
+        ("seq", text(sequence)),
+        ("weixinnum", text(c.uin)),
+        ("authkey", c.auth_key.clone()),
+        ("nettype", text(1)),
+        ("clientversion", text(c.client_version)),
+        ("clientostype", c.client_os_type.clone().into_bytes()),
+        ("taskid", text(task)),
+        ("filekey", file_key.as_bytes().to_vec()),
+        ("from", text(UPLOAD_FROM)),
+        ("bizid", text(route.rule.biz)),
+        ("appid", text(route.rule.app)),
+        ("filetype", text(SNS_VIDEO_FILE_TYPE)),
+        ("optype", text(route.rule.op)),
+        ("expectbizid", text(SNS_BIZ)),
+        ("expectappid", text(SNS_VIDEO_APP_TYPE)),
+        ("expectfiletype", text(SNS_VIDEO_FILE_TYPE)),
+        ("expectoptype", text(UPLOAD_OP)),
+        ("frontid", text(c.front_id)),
+        ("waitsec", text(0)),
+        ("retrycnt", text(0)),
+        ("lastretcode", text(0)),
+        ("ipseq", text(ip_index)),
+        ("cli-quic-flag", text(0)),
+        ("province", text(province)),
+        ("city", text(city)),
+        ("isp", text(isp)),
+    ]
+}
+
+/// The step-specific fields after the common ones.
+enum Step<'a> {
+    /// `sns/apply`: sizes, the cover inline, the file's key again and MD5.
+    Apply {
+        total: usize,
+        cover: &'a [u8],
+        md5: &'a str,
+    },
+    /// `sns/uploadblock`: one block at `offset`.
+    Block {
+        upinfo: &'a [u8],
+        offset: usize,
+        block: &'a [u8],
+    },
+    /// `sns/fin`: the blocks' etags in order.
+    Fin {
+        upinfo: &'a [u8],
+        etags: &'a [Vec<u8>],
+    },
+}
+
+impl Step<'_> {
+    fn path(&self) -> &'static str {
+        match self {
+            Self::Apply { .. } => "/sns/apply",
+            Self::Block { .. } => "/sns/uploadblock",
+            Self::Fin { .. } => "/sns/fin",
+        }
     }
-    f.insert("filekey".into(), upload.file_key.as_bytes().to_vec());
-    f.insert("filemd5".into(), md5.as_bytes().to_vec());
-    f.insert("rawfilemd5".into(), md5.as_bytes().to_vec());
-    f
+}
+
+/// A multiphase request's fields, empty ones included (the body leaves them
+/// out). `filekey` repeats in `apply` and `weixinnum` in `uploadblock`, as
+/// the official schemas list them twice.
+fn multiphase_fields(
+    route: &SnsCdnRoute,
+    sequence: u32,
+    task: u64,
+    file_key: &str,
+    ip_index: usize,
+    step: &Step<'_>,
+) -> Fields {
+    let mut pairs = multiphase_common(route, sequence, task, file_key, ip_index);
+    let app = text(SNS_VIDEO_APP_TYPE);
+    match step {
+        Step::Apply { total, cover, md5 } => pairs.extend([
+            ("apptype", app),
+            ("blocksize", text(SNS_VIDEO_BLOCK_BYTES)),
+            ("rawsize", text(total)),
+            ("rawthumbsize", text(cover.len())),
+            ("hasthumb", text(1)),
+            ("thumbdata", cover.to_vec()),
+            ("filekey", file_key.as_bytes().to_vec()),
+            ("filemd5", md5.as_bytes().to_vec()),
+        ]),
+        Step::Block {
+            upinfo,
+            offset,
+            block,
+        } => pairs.extend([
+            ("upinfo", upinfo.to_vec()),
+            (
+                "blockmd5",
+                hex::encode(crate::crypto::md5(block)).into_bytes(),
+            ),
+            ("apptype", app),
+            ("weixinnum", text(route.config.uin)),
+            ("type", text(SNS_VIDEO_FILE_TYPE)),
+            ("rangestart", text(offset)),
+            ("blockdata", block.to_vec()),
+        ]),
+        Step::Fin { upinfo, .. } => {
+            pairs.extend([("upinfo", upinfo.to_vec()), ("apptype", app)]);
+        }
+    }
+    let mut out = fields(pairs);
+    if let Step::Fin { etags, .. } = step {
+        for (index, etag) in etags.iter().enumerate() {
+            out.push((format!("etag_{index}"), etag.clone()));
+        }
+    }
+    out
 }
 
 /// An address the CDN returned: HTTP or HTTPS on a WeChat media host.
@@ -200,154 +376,126 @@ fn returned_url(reply: &CdnFields, key: &str) -> Result<String> {
     Ok(value.to_owned())
 }
 
-fn check_reply(reply: &CdnFields, sequence: u32) -> Result<()> {
-    let code = integer(reply, "retcode")?;
-    ServiceRejected::check_wide(Service::CdnUpload, code)?;
-    if reply.contains_key("seq") {
-        ensure!(
-            u64::try_from(integer(reply, "seq")?)? == u64::from(sequence),
-            "Moments upload correlation mismatch"
-        );
-    }
-    Ok(())
+/// A non-empty reply value of at most `limit` bytes.
+fn returned_value(reply: &CdnFields, key: &str, limit: usize) -> Result<Vec<u8>> {
+    reply
+        .get(key)
+        .filter(|v| !v.is_empty() && v.len() <= limit)
+        .cloned()
+        .with_context(|| format!("Moments upload reply without {key}"))
 }
 
-impl CdnClient {
-    /// Upload one Moments photo or video, sending each request once. A
-    /// rejection is a [`ServiceRejected`] error of the CDN upload service; a
-    /// transport failure after a request was handed over leaves the outcome
-    /// unknown.
-    pub async fn upload_sns_async(
-        &self,
-        upload: &SnsUpload,
-        http: &dyn HttpTransport,
-        clock: &dyn Clock,
-    ) -> Result<SnsUploaded> {
-        check_upload(upload)?;
-        let md5 = hex::encode(md5(&upload.data));
-        let mut session = self.async_session_once(http, clock);
-        match upload.kind {
-            SnsUploadKind::Photo => self.upload_sns_photo(&mut session, upload, md5).await,
-            SnsUploadKind::Video => self.upload_sns_video(&mut session, upload, md5).await,
-        }
+/// Upload one Moments photo or video on `routes`, over `streams`, waiting at
+/// most `timeout` for each read or write. Each request is sent once. A
+/// refusal is a [`ServiceRejected`] error of the CDN upload service, or a
+/// [`crate::CdnHttpStatus`] for a video step; a failure before any byte was
+/// written carries [`crate::NativeRequestNotSubmitted`]; any other failure
+/// leaves the outcome unknown.
+pub async fn upload_sns(
+    routes: &SnsCdnRoutes,
+    upload: &SnsUpload,
+    streams: &dyn crate::transport::StreamTransport,
+    timeout: Duration,
+) -> Result<SnsUploaded> {
+    check_upload(upload).map_err(|error| error.context(crate::NativeRequestNotSubmitted))?;
+    let route = routes.route(upload.kind);
+    let md5 = hex::encode(crate::crypto::md5(&upload.data));
+    let task = u64::from_le_bytes(crate::crypto::random::<8>()?);
+    let mut link = link::Link::new(streams, route, timeout);
+    match upload.kind {
+        SnsUploadKind::Photo => upload_photo(&mut link, route, upload, task, md5).await,
+        SnsUploadKind::Video => upload_video(&mut link, route, upload, task, md5).await,
     }
+}
 
-    async fn upload_sns_photo(
-        &self,
-        session: &mut AsyncCdnSession<'_>,
-        upload: &SnsUpload,
-        md5: String,
-    ) -> Result<SnsUploaded> {
-        let total = upload.data.len() as u64;
-        let mut f = base_fields(&self.config, 1, upload, &md5);
-        for (k, v) in [
-            ("hasthumb", 0),
-            ("imgwidth", u64::from(upload.width)),
-            ("imgheight", u64::from(upload.height)),
-            ("rangestart", 0),
-            ("rangeend", total - 1),
-        ] {
-            put(&mut f, k, v);
-        }
-        f.insert("touser".into(), vec![]);
-        f.insert("filedata".into(), upload.data.clone());
-        let reply = session.post(SNS_PHOTO_UPLOAD_PATH, &f, || Ok(())).await?;
-        check_reply(&reply, 1)?;
-        if reply.contains_key("recvlen") {
-            ensure!(
-                u64::try_from(integer(&reply, "recvlen")?)? == total,
-                "Moments upload incomplete"
-            );
-        }
-        Ok(SnsUploaded {
-            url: returned_url(&reply, "fileurl")?,
-            thumb_url: returned_url(&reply, "thumburl")?,
-            md5,
-            total_size: total,
-        })
-    }
-
-    async fn upload_sns_video(
-        &self,
-        session: &mut AsyncCdnSession<'_>,
-        upload: &SnsUpload,
-        md5: String,
-    ) -> Result<SnsUploaded> {
-        let uin = self.config.uin;
-        let path = |sequence: u32, step: &str| {
-            format!("/sns/{uin}/{sequence}/{SNS_VIDEO_FILE_TYPE}/{step}")
-        };
-        let cover = upload
-            .cover
-            .as_deref()
-            .context("Moments video cover missing")?;
-        let mut sequence = 1;
-        let mut apply = base_fields(&self.config, sequence, upload, &md5);
-        for (k, v) in [
-            ("type", u64::from(SNS_VIDEO_FILE_TYPE)),
-            ("largesvideo", LARGE_VIDEO),
-            ("hasthumb", 1),
-            ("thumbfiletype", COVER_FILE_TYPE),
-            ("thumbtotalsize", cover.len() as u64),
-            ("rawthumbsize", cover.len() as u64),
-            ("thumbcrc", u64::from(adler32_zero(cover))),
-        ] {
-            put(&mut apply, k, v);
-        }
-        apply.insert(
-            "rawthumbmd5".into(),
-            hex::encode(crate::crypto::md5(cover)).into_bytes(),
+async fn upload_photo(
+    link: &mut link::Link<'_>,
+    route: &SnsCdnRoute,
+    upload: &SnsUpload,
+    task: u64,
+    md5: String,
+) -> Result<SnsUploaded> {
+    let modulus = hex::decode(RSA_MODULUS_HEX)?;
+    let rsa_value = crate::crypto::rsa_pkcs1v15_encrypt(
+        &modulus,
+        RSA_EXPONENT,
+        &crate::crypto::random::<16>()?,
+    )?;
+    let sequence = next_sequence();
+    let fields = photo_fields(route, sequence, task, rsa_value, upload, &md5);
+    let total = u32::try_from(upload.data.len())?;
+    let head = wire::photo_frame_head(&fields, total, route.config.uin as u32)?;
+    let reply = link.photo(&head, &upload.data, sequence).await?;
+    if reply.contains_key("recvlen") {
+        ensure!(
+            u64::try_from(integer(&reply, "recvlen")?)? == u64::from(total),
+            "Moments upload incomplete"
         );
-        apply.insert("thumbdata".into(), cover.to_vec());
-        let reply = session
-            .post(&path(sequence, "apply"), &apply, || Ok(()))
-            .await?;
-        check_reply(&reply, sequence)?;
-        let thumb_url = returned_url(&reply, "thumb_url")?;
-        let upinfo = reply
-            .get("upinfo")
-            .filter(|v| !v.is_empty() && v.len() <= MAX_UPINFO_BYTES)
-            .context("Moments upload reply without upinfo")?
-            .clone();
-        let mut etags = Vec::new();
-        for (index, block) in upload.data.chunks(SNS_VIDEO_BLOCK_BYTES).enumerate() {
-            sequence += 1;
-            let mut f = base_fields(&self.config, sequence, upload, &md5);
-            put(&mut f, "offset", (index * SNS_VIDEO_BLOCK_BYTES) as u64);
-            f.insert("upinfo".into(), upinfo.clone());
-            f.insert(
-                "blockmd5".into(),
-                hex::encode(crate::crypto::md5(block)).into_bytes(),
-            );
-            f.insert("blockdata".into(), block.to_vec());
-            let reply = session
-                .post(&path(sequence, "uploadblock"), &f, || Ok(()))
-                .await?;
-            check_reply(&reply, sequence)?;
-            let etag = reply
-                .get("etag")
-                .filter(|v| !v.is_empty() && v.len() <= 8192)
-                .context("Moments upload block without etag")?;
-            etags.push(etag.clone());
-        }
-        sequence += 1;
-        let mut fin = base_fields(&self.config, sequence, upload, &md5);
-        fin.insert("upinfo".into(), upinfo);
-        put(&mut fin, "blocksum", etags.len());
-        for (index, etag) in etags.into_iter().enumerate() {
-            fin.insert(format!("etag_{index}"), etag);
-        }
-        let reply = session
-            .post(&path(sequence, "fin"), &fin, || Ok(()))
-            .await?;
-        check_reply(&reply, sequence)?;
-        Ok(SnsUploaded {
-            url: returned_url(&reply, "file_url")?,
-            thumb_url,
-            md5,
-            total_size: upload.data.len() as u64,
-        })
     }
+    Ok(SnsUploaded {
+        url: returned_url(&reply, "fileurl")?,
+        thumb_url: returned_url(&reply, "thumburl")?,
+        md5,
+        total_size: u64::from(total),
+    })
+}
+
+async fn upload_video(
+    link: &mut link::Link<'_>,
+    route: &SnsCdnRoute,
+    upload: &SnsUpload,
+    task: u64,
+    md5: String,
+) -> Result<SnsUploaded> {
+    let cover = upload
+        .cover
+        .as_deref()
+        .context("Moments video cover missing")?;
+    let key = upload.file_key.as_str();
+    let apply = Step::Apply {
+        total: upload.data.len(),
+        cover,
+        md5: &md5,
+    };
+    let apply = send_step(link, route, task, key, apply).await?;
+    let thumb_url = returned_url(&apply, "thumburl")?;
+    let upinfo = returned_value(&apply, "upinfo", MAX_UPINFO_BYTES)?;
+    let mut etags = Vec::new();
+    for (index, block) in upload.data.chunks(SNS_VIDEO_BLOCK_BYTES).enumerate() {
+        let step = Step::Block {
+            upinfo: &upinfo,
+            offset: index * SNS_VIDEO_BLOCK_BYTES,
+            block,
+        };
+        let reply = send_step(link, route, task, key, step).await?;
+        etags.push(returned_value(&reply, "etag", MAX_ETAG_BYTES)?);
+    }
+    let step = Step::Fin {
+        upinfo: &upinfo,
+        etags: &etags,
+    };
+    let fin = send_step(link, route, task, key, step).await?;
+    Ok(SnsUploaded {
+        url: returned_url(&fin, "fileurl")?,
+        thumb_url,
+        md5,
+        total_size: upload.data.len() as u64,
+    })
+}
+
+/// Send one multiphase step with a new sequence.
+async fn send_step(
+    link: &mut link::Link<'_>,
+    route: &SnsCdnRoute,
+    task: u64,
+    key: &str,
+    step: Step<'_>,
+) -> Result<CdnFields> {
+    let sequence = next_sequence();
+    link.step(step.path(), sequence, |ip| {
+        wire::multiphase_body(&multiphase_fields(route, sequence, task, key, ip, &step))
+    })
+    .await
 }
 
 #[cfg(test)]

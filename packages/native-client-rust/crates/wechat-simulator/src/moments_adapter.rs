@@ -74,6 +74,6 @@ pub(super) fn request(
             let found: Option<SimMoment> = upstream.rpc(&call(MomentsRpc::Detail { id: *id }))?;
             MomentsReply::ObjectDetail(found.map(|m| Box::new(object(m))))
         }
-        MomentsRequest::CdnConfig => bail!(wechat_error::codes::UNSUPPORTED_SIMULATOR_OPERATION),
+        MomentsRequest::CdnRoutes => bail!(wechat_error::codes::UNSUPPORTED_SIMULATOR_OPERATION),
     })
 }

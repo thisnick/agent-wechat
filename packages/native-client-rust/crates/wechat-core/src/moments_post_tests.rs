@@ -105,17 +105,24 @@ fn refused() -> anyhow::Error {
     wechat_protocol::ServiceRejected::new(wechat_protocol::Service::Moments, 201).into()
 }
 
-fn cdn() -> wechat_protocol::media::CdnConfig {
-    wechat_protocol::media::CdnConfig {
-        version: 1,
-        uin: 7,
-        client_version: 1,
-        client_os_type: "synthetic".into(),
-        auth_key: b"synthetic-auth".to_vec(),
-        server_ips: vec![std::net::Ipv4Addr::new(1, 1, 1, 1)],
-        front_id: 0,
-        location: None,
-    }
+/// Moments upload routes read from a synthetic `getcdndns` reply with the
+/// chat and Moments groups.
+fn cdn() -> wechat_protocol::moments::SnsCdnRoutes {
+    use wechat_protocol::protobuf as p;
+    let group = [
+        p::uint(1, 1),
+        p::uint(2, 7),
+        p::bytes(6, &p::bytes(1, b"1.1.1.1")),
+        p::bytes(8, &p::buffer(b"synthetic-auth")),
+    ]
+    .concat();
+    let reply = [
+        p::bytes(1, &p::uint(1, 0)),
+        p::bytes(2, &group),
+        p::bytes(3, &group),
+    ]
+    .concat();
+    wechat_protocol::moments::decode_sns_cdn_routes(&reply, &login_state()).unwrap()
 }
 
 impl crate::upstream::Upstream for Server {
@@ -169,12 +176,12 @@ impl crate::upstream::Upstream for Server {
                     Ok(MomentsReply::ObjectDetail(Some(Box::new(stored))))
                 }
             },
-            MomentsRequest::CdnConfig => Ok(MomentsReply::CdnConfig(Box::new(cdn()))),
+            MomentsRequest::CdnRoutes => Ok(MomentsReply::CdnRoutes(Box::new(cdn()))),
         }
     }
     fn moments_upload(
         &self,
-        _: &wechat_protocol::media::CdnConfig,
+        _: &wechat_protocol::moments::SnsCdnRoutes,
         upload: &wechat_protocol::moments::SnsUpload,
     ) -> Result<wechat_protocol::moments::SnsUploaded> {
         let index = {

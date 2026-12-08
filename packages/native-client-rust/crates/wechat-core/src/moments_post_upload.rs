@@ -8,7 +8,7 @@
 use super::media::{prepare_photo, prepare_video, PreparedPhoto, PreparedVideo};
 use super::*;
 use wechat_profile::{MomentMediaVariant, MomentPost};
-use wechat_protocol::media::CdnConfig;
+use wechat_protocol::moments::SnsCdnRoutes;
 use wechat_protocol::moments::{sns_photo_file_key, SnsUpload, SnsUploadKind};
 
 /// Largest photo source read. The official client sets no limit on the
@@ -115,11 +115,11 @@ impl Core {
         }
         let (core, owned, request) = (self.clone(), account.to_owned(), plan.request.clone());
         let prepared = work(move || core.prepare_moment_media(&owned, &request)).await?;
-        let config = self.moments_cdn_config(account).await?;
+        let routes = self.moments_cdn_routes(account).await?;
         for (index, item) in prepared.iter().enumerate() {
             let (upload, client_id) = item.upload(index, plan.created_ms);
             let (width, height) = (upload.width, upload.height);
-            let config = config.clone();
+            let routes = routes.clone();
             let (uploaded, _) = self
                 .moment_job_step(
                     account,
@@ -127,7 +127,7 @@ impl Core {
                     MomentPostPhase::Uploading,
                     move |core, account, _| {
                         core.account_upstream(account)?
-                            .moments_upload(&config, &upload)
+                            .moments_upload(&routes, &upload)
                     },
                 )
                 .await?;
@@ -154,8 +154,8 @@ impl Core {
         Ok(prepared)
     }
 
-    /// The Moments CDN route, read from WeChat (`getcdndns`) for this job.
-    async fn moments_cdn_config(self: &Arc<Self>, account: &str) -> Result<CdnConfig> {
+    /// The Moments upload routes, read from WeChat (`getcdndns`) for this job.
+    async fn moments_cdn_routes(self: &Arc<Self>, account: &str) -> Result<SnsCdnRoutes> {
         self.session_request(account, "moments", |fence| {
             let (core, account) = (self.clone(), account.to_owned());
             async move {
@@ -173,9 +173,9 @@ impl Core {
                         .runtime(&account, "account-state")?
                         .context(codes::AUTH_REQUIRED)?;
                     let desired = core.store.runtime(&account, "desired")?;
-                    let config = permit.transfer(&core, &account, || {
-                        core.moments_read(&account, &mut state, MomentsRequest::CdnConfig)
-                            .and_then(MomentsReply::cdn_config)
+                    let routes = permit.transfer(&core, &account, || {
+                        core.moments_read(&account, &mut state, MomentsRequest::CdnRoutes)
+                            .and_then(MomentsReply::cdn_routes)
                     })?;
                     core.save_network_state(
                         &account,
@@ -184,7 +184,7 @@ impl Core {
                         &fence,
                         desired.as_deref(),
                     )?;
-                    Ok(config)
+                    Ok(routes)
                 })
                 .await
             }
