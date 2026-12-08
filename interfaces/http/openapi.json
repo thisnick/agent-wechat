@@ -1366,16 +1366,16 @@
         "type": "object"
       },
       "ContactGender": {
-        "description": "A contact's gender, as their profile shows it.",
+        "description": "A contact's gender, as their saved details give it.",
         "oneOf": [
           {
             "const": "male",
-            "description": "The profile shows the male icon.",
+            "description": "Saved as 1.",
             "type": "string"
           },
           {
             "const": "female",
-            "description": "The profile shows the female icon.",
+            "description": "Saved as 2.",
             "type": "string"
           }
         ]
@@ -4353,7 +4353,7 @@
                 ]
               },
               "recipientRef": {
-                "description": "Account-bound opaque handle accepted by `POST /contacts/requests` for adding an unsaved personal card. Populated on single-message reads when eligible.",
+                "description": "Account-bound opaque handle accepted by `POST /contact-requests` for adding the\nperson on an unsaved personal or WeCom (`@openim`) card. Populated on single-message\nreads when the card carries a friend-request ticket.",
                 "type": [
                   "string",
                   "null"
@@ -4891,7 +4891,7 @@
                 "type": "null"
               }
             ],
-            "description": "The shared link, article or Channels post, for a post that shares one."
+            "description": "What the post shares, for a post that shares something: a link, an\narticle, a Channels post or live stream, a song, a Ting item, a Mini\nProgram, a LiteApp or a note."
           },
           "text": {
             "description": "Post text; empty when the post has none.",
@@ -5009,6 +5009,41 @@
           {
             "const": "channels",
             "description": "A shared Channels post.",
+            "type": "string"
+          },
+          {
+            "const": "music",
+            "description": "A shared song.",
+            "type": "string"
+          },
+          {
+            "const": "ting_listen",
+            "description": "A shared Ting audio item.",
+            "type": "string"
+          },
+          {
+            "const": "ting_category",
+            "description": "A shared Ting category or playlist.",
+            "type": "string"
+          },
+          {
+            "const": "channels_live",
+            "description": "A shared Channels live stream.",
+            "type": "string"
+          },
+          {
+            "const": "mini_program",
+            "description": "A shared Mini Program card.",
+            "type": "string"
+          },
+          {
+            "const": "lite_app",
+            "description": "A shared LiteApp card.",
+            "type": "string"
+          },
+          {
+            "const": "note",
+            "description": "A shared note from Favorites.",
             "type": "string"
           },
           {
@@ -5257,11 +5292,53 @@
         "type": "object"
       },
       "MomentShare": {
-        "description": "A shared link, article or Channels post.",
+        "description": "What a post shares: a link, an article, a Channels post or another card.",
         "properties": {
+          "album": {
+            "description": "A song's album.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "appId": {
+            "description": "The app: a song's app ID, a Mini Program's user name or a LiteApp's ID.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "audioUrl": {
+            "description": "A song's audio address, http or https.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "coverUrl": {
+            "description": "A cover image address given by the card itself, http or https. Photos\nstored with the post are served by the media route instead.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "itemId": {
+            "description": "The shared item's ID: a Ting item or category ID, or a Channels live\nstream ID.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "kind": {
             "$ref": "#/components/schemas/MomentShareKind",
             "description": "What is shared."
+          },
+          "lowAudioUrl": {
+            "description": "A song's low-bandwidth audio address, http or https.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "source": {
             "description": "The account or Channels author it comes from, when given.",
@@ -5270,12 +5347,19 @@
               "null"
             ]
           },
+          "subtitle": {
+            "description": "A second line: a song's singer, or the shared item's description.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "title": {
-            "description": "Title, or the Channels post's text.",
+            "description": "Title, or the Channels post's or live stream's text.",
             "type": "string"
           },
           "url": {
-            "description": "The page address; article addresses keep only their public parameters.\nAbsent for Channels posts.",
+            "description": "The page address, http or https; article addresses keep only their\npublic parameters. Absent for Channels posts and live streams, Ting\nitems and notes, which open in WeChat rather than at an address.",
             "type": [
               "string",
               "null"
@@ -5306,6 +5390,41 @@
           {
             "const": "channels",
             "description": "A Channels post.",
+            "type": "string"
+          },
+          {
+            "const": "music",
+            "description": "A song.",
+            "type": "string"
+          },
+          {
+            "const": "ting_listen",
+            "description": "A Ting audio item.",
+            "type": "string"
+          },
+          {
+            "const": "ting_category",
+            "description": "A Ting category or playlist.",
+            "type": "string"
+          },
+          {
+            "const": "channels_live",
+            "description": "A Channels live stream.",
+            "type": "string"
+          },
+          {
+            "const": "mini_program",
+            "description": "A Mini Program card.",
+            "type": "string"
+          },
+          {
+            "const": "lite_app",
+            "description": "A LiteApp card.",
+            "type": "string"
+          },
+          {
+            "const": "note",
+            "description": "A note from Favorites.",
             "type": "string"
           }
         ]
@@ -5476,7 +5595,7 @@
               }
             ],
             "default": null,
-            "description": "The contact's gender, as their profile shows it. Null when they don't show one."
+            "description": "The contact's gender, as their profile shows it: from the saved profile details, or the\nsaved WeCom details for a WeCom (`@openim`) contact. Null when nothing is saved or the\nvalue is neither male nor female."
           },
           "id": {
             "description": "Contact ID. It is the same as `username`.",
@@ -5591,9 +5710,9 @@
           "nickname",
           "remark",
           "alias",
+          "gender",
           "relation",
           "labels",
-          "gender",
           "region",
           "signature",
           "source",
@@ -6045,7 +6164,7 @@
             "description": "Existing request conversation for the resolved identity, when retained locally."
           },
           "source": {
-            "description": "Always `wechat` for this endpoint.",
+            "description": "`wecom` for a WeCom (`@openim`) person, `wechat` for anyone else.",
             "type": "string"
           }
         },
@@ -6063,8 +6182,15 @@
         "additionalProperties": false,
         "description": "Live WeChat contact discovery input. Email and broad nickname search are not supported.",
         "properties": {
+          "groupId": {
+            "description": "The `@chatroom` group a WeCom person is a member of, to find them there as the official\nclient does when their member card opens. Only for an `@openim` query: without it, an\n`@openim` query uses the ticket saved for that person, and fails with\n`wecom_context_required` when none is saved.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "query": {
-            "description": "Exact WeChat ID query. Phone lookup has not been verified.",
+            "description": "Exact WeChat ID query, or the exact ID of a WeCom person (ending in `@openim`). Phone lookup\nhas not been verified.",
             "type": "string"
           }
         },
@@ -8131,6 +8257,20 @@
             },
             "type": "array"
           },
+          "channelsUsername": {
+            "description": "The peer's Channels username. Null when none is saved.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "customInfo": {
+            "description": "The custom lines the peer's company shows on their profile, in order. Empty when none are\nsaved.",
+            "items": {
+              "$ref": "#/components/schemas/PeerOpenImCustomInfo"
+            },
+            "type": "array"
+          },
           "wordingId": {
             "description": "ID of the set of labels in `wordings`. Null when none is saved.",
             "type": [
@@ -8150,7 +8290,111 @@
           "appId",
           "wordingId",
           "wordings",
-          "applications"
+          "applications",
+          "customInfo",
+          "channelsUsername"
+        ],
+        "type": "object"
+      },
+      "PeerOpenImAction": {
+        "description": "What tapping a WeCom custom profile line does.",
+        "properties": {
+          "mailTo": {
+            "description": "Email address to write to. Null when none is saved.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "Name of the Mini Program or account to open. Null when none is saved.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pagePath": {
+            "description": "Page to open in that Mini Program. Null when none is saved.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tel": {
+            "description": "Phone number to call. Null when none is saved.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "type": {
+            "description": "The action number WeCom gives the line. Null when only its details are saved.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "url": {
+            "description": "Web address to open. Null when none is saved.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "type",
+          "url",
+          "tel",
+          "mailTo",
+          "name",
+          "pagePath"
+        ],
+        "type": "object"
+      },
+      "PeerOpenImCustomInfo": {
+        "description": "One custom line a WeCom contact's company shows on their profile, such as a job title or a\nphone number.",
+        "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PeerOpenImAction"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What tapping the line does. Absent when the line has no action."
+          },
+          "iconUrl": {
+            "description": "The line's icon. Null when none is saved.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "imageUrls": {
+            "description": "Images shown with the line.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "text": {
+            "description": "The line's text. A company wording the profile has saved replaces its ID.",
+            "type": "string"
+          },
+          "title": {
+            "description": "The line's title.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "text",
+          "iconUrl",
+          "imageUrls"
         ],
         "type": "object"
       },

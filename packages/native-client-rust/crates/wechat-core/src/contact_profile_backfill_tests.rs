@@ -107,7 +107,7 @@ fn friends_saved_before_whole_records_are_looked_up_once_after_catch_up() {
     // The lookup queue is separate from the remark lookups'.
     assert!(core
         .store
-        .contact_remark_refreshes("one")
+        .contact_remark_refresh_keys("one")
         .unwrap()
         .is_empty());
 }

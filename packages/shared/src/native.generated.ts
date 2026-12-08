@@ -2305,7 +2305,6 @@ id: string,
  * Name to show for the member.
  */
 displayName: string, };
-export type ContactGender = "male" | "female";
 export type ContactRegion = {
 /**
  * Country or region code, such as `US` or `CN`. Null when not set.
@@ -2355,8 +2354,9 @@ remark: string | null,
  */
 alias: string | null,
 /**
- * The contact's gender from their saved details. Null when nothing is saved or the value
- * is neither male nor female. Filled for WeCom (`@openim`) contacts.
+ * The contact's gender, as their profile shows it: from the saved profile details, or the
+ * saved WeCom details for a WeCom (`@openim`) contact. Null when nothing is saved or the
+ * value is neither male nor female.
  */
 gender: ContactGender | null,
 /**
@@ -2396,10 +2396,6 @@ privacyUnavailable?: string,
  * (deleted, or not fetched yet) is left out, as the official client does.
  */
 labels: Array<NativeContactLabelRef>,
-/**
- * The contact's gender, as their profile shows it. Null when they don't show one.
- */
-gender: ContactGender | null,
 /**
  * Where the contact says they are, as WeChat sent it. Null when not set.
  */
