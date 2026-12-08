@@ -1,6 +1,6 @@
 //! Favorites: the list, one favorite and the tags, read from the account's
-//! official profile, and adding chat messages or text, deleting favorites
-//! and changing tags on WeChat.
+//! official profile, and adding chat messages, text or notes, deleting
+//! favorites and changing tags on WeChat.
 //! Reading the list's first page also starts reading changes from WeChat in
 //! the background, as opening the Favorites view does. A change is sent once
 //! and never retried; see `wechat_core`'s `favorites_writes.rs` and
@@ -27,8 +27,8 @@ pub(super) fn routes() -> Router<App> {
         )
 }
 
-/// What to add to Favorites: a chat message, or a piece of text on its own.
-/// Give exactly one of the two.
+/// What to add to Favorites: a chat message, a piece of text on its own, or a
+/// note. Give exactly one of the three.
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct FavoriteAddInput {
@@ -42,6 +42,19 @@ pub(crate) struct FavoriteAddInput {
     /// again moves its favorite to the top.
     #[serde(default)]
     text: Option<String>,
+    /// A note to make, as WeChat's note editor makes one. Each add makes a new
+    /// note, even with the same text.
+    #[serde(default)]
+    note: Option<FavoriteNoteInput>,
+}
+
+/// A note to make in Favorites.
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct FavoriteNoteInput {
+    /// The note's text. Each line becomes a paragraph; empty lines are kept.
+    /// At most 100,000 characters, and 10,000 in one line.
+    text: String,
 }
 
 /// Tags to add to a favorite and to remove from it, sent to WeChat together.
@@ -119,9 +132,10 @@ async fn add(
     Json(input): Json<FavoriteAddInput>,
 ) -> ApiResult<Json<FavoriteAdd>> {
     c.require(Some(&a), "admin")?;
-    let add = match (input.message_id, input.text) {
-        (Some(message_id), None) => app.core.add_favorite(&a, &message_id).await?,
-        (None, Some(text)) => app.core.add_favorite_text(&a, &text).await?,
+    let add = match (input.message_id, input.text, input.note) {
+        (Some(message_id), None, None) => app.core.add_favorite(&a, &message_id).await?,
+        (None, Some(text), None) => app.core.add_favorite_text(&a, &text).await?,
+        (None, None, Some(note)) => app.core.add_favorite_note(&a, &note.text).await?,
         _ => return Err(anyhow::Error::from(codes::INVALID_REQUEST).into()),
     };
     Ok(Json(add))

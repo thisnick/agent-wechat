@@ -291,7 +291,7 @@ fn without_files(item: &FavoriteChatItem) -> Result<String> {
 }
 
 /// The CDN file the fast-upload check found for `check`, if any.
-fn found_file(
+pub(super) fn found_file(
     found: &[FavoriteFastUploadResult],
     check: &FavoriteFastUploadCheck,
 ) -> Option<FavoriteCdnFile> {

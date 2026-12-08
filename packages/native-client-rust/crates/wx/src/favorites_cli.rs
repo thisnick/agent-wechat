@@ -1,5 +1,5 @@
-//! Read saved Favorites and their tags; add chat messages or text, remove favorites
-//! and change tags.
+//! Read saved Favorites and their tags; add chat messages, text or notes, remove
+//! favorites and change tags.
 use super::*;
 
 #[derive(Subcommand)]
@@ -24,14 +24,17 @@ pub enum FavoriteCommand {
         /// Favorite ID from favorites list.
         id: u32,
     },
-    /// Add a chat message (a text, link, location, picture or video), or a piece of text with --text, to Favorites on WeChat. Adding the same again moves its favorite to the top.
+    /// Add a chat message (a text, link, location, picture or video) or a piece of text with --text to Favorites on WeChat, or make a note with --note. Adding the same message or text again moves its favorite to the top; each note is new.
     Add {
-        /// Message ID from wx messages list --json (the id field). Leave out when giving --text.
-        #[arg(required_unless_present = "text", conflicts_with = "text")]
+        /// Message ID from wx messages list --json (the id field). Leave out when giving --text or --note.
+        #[arg(required_unless_present_any = ["text", "note"], conflicts_with_all = ["text", "note"])]
         message_id: Option<String>,
         /// Save this text as a favorite of its own, from no chat.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "note")]
         text: Option<String>,
+        /// Make a note of this text, as WeChat's note editor does: each line is a paragraph. Each add makes a new note.
+        #[arg(long)]
+        note: Option<String>,
     },
     /// Add tags to a favorite and remove tags from it on WeChat, in one request.
     Set {
@@ -100,11 +103,16 @@ pub async fn run(remote: &Remote, command: FavoriteCommand) -> Result<Value> {
                 .await
         }
         FavoriteCommand::Get { id } => remote.get(&remote.path(&format!("favorites/{id}"))?).await,
-        FavoriteCommand::Add { message_id, text } => {
-            let body = match (message_id, text) {
-                (Some(message_id), None) => json!({ "messageId": message_id }),
-                (None, Some(text)) => json!({ "text": text }),
-                _ => bail!("invalid input: give a message ID or --text"),
+        FavoriteCommand::Add {
+            message_id,
+            text,
+            note,
+        } => {
+            let body = match (message_id, text, note) {
+                (Some(message_id), None, None) => json!({ "messageId": message_id }),
+                (None, Some(text), None) => json!({ "text": text }),
+                (None, None, Some(note)) => json!({ "note": { "text": note } }),
+                _ => bail!("invalid input: give a message ID, --text or --note"),
             };
             let value = change(remote, reqwest::Method::POST, "favorites", Some(body)).await?;
             if let Some(exit) = add_exit(&value)? {

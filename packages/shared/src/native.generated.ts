@@ -633,7 +633,8 @@ id: number | null,
  * `unconfirmed` when WeChat's answer was lost and the sync that followed
  * did not show the favorite: adding the message again sends the same
  * request with the same client ID, unless the favorite has arrived by
- * then.
+ * then. A note is different: adding the same text again makes another
+ * note.
  */
 outcome: FavoriteChangeOutcome,
 /**

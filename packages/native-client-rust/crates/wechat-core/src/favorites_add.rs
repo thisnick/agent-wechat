@@ -38,6 +38,10 @@
 //! of source type 6 whose source ID is the MD5 of the text. Adding the same
 //! text again finds that favorite by its source ID and moves its time, the
 //! same way as a message.
+//!
+//! A note of plain text is added like the official note editor creates one:
+//! a note favorite (type 18) whose body file goes to the Favorites CDN
+//! first; see `favorites_add_note.rs`.
 use super::*;
 use crate::downloads::{
     MSG_TYPE_APP, MSG_TYPE_IMAGE, MSG_TYPE_LOCATION, MSG_TYPE_RECALLED_SYS, MSG_TYPE_TEXT,
@@ -53,6 +57,9 @@ use wechat_protocol::favorites::{
 #[path = "favorites_add_media.rs"]
 mod media;
 use media::FavoriteMediaBytes;
+
+#[path = "favorites_add_note.rs"]
+mod note;
 
 /// Durable intent of the profile writes an add makes.
 const ADD_INTENT: &str = "favorites-add";
@@ -75,7 +82,8 @@ pub struct FavoriteAdd {
     /// `unconfirmed` when WeChat's answer was lost and the sync that followed
     /// did not show the favorite: adding the message again sends the same
     /// request with the same client ID, unless the favorite has arrived by
-    /// then.
+    /// then. A note is different: adding the same text again makes another
+    /// note.
     pub outcome: FavoriteChangeOutcome,
     /// WeChat's result code when it refused; null otherwise.
     pub service_code: Option<i32>,
@@ -125,12 +133,15 @@ enum AddSource {
     Message(String),
     /// A piece of text added on its own.
     Text(String),
+    /// A note of plain text.
+    Note(String),
 }
 
 /// The favorite one add builds.
 enum AddItem {
     Chat(Box<FavoriteChatItem>),
     Text(FavoriteTextItem),
+    Note(Box<wechat_protocol::favorites::FavoriteNoteItem>),
 }
 
 impl AddItem {
@@ -138,6 +149,7 @@ impl AddItem {
         match self {
             Self::Chat(item) => item.xml(),
             Self::Text(item) => item.xml(),
+            Self::Note(item) => item.xml(),
         }
     }
 
@@ -145,6 +157,7 @@ impl AddItem {
         match self {
             Self::Chat(item) => item.item_type(),
             Self::Text(item) => item.item_type(),
+            Self::Note(item) => item.item_type(),
         }
     }
 
@@ -152,6 +165,7 @@ impl AddItem {
         match self {
             Self::Chat(item) => item.source.source_type().code(),
             Self::Text(item) => item.source_type().code(),
+            Self::Note(item) => item.source_type().code(),
         }
     }
 
@@ -160,6 +174,7 @@ impl AddItem {
         match self {
             Self::Chat(item) => item.source.chat_names(),
             Self::Text(item) => (&item.own_username, ""),
+            Self::Note(item) => (&item.own_username, ""),
         }
     }
 
@@ -167,6 +182,7 @@ impl AddItem {
         match self {
             Self::Chat(item) => item.created_at,
             Self::Text(item) => item.created_at,
+            Self::Note(item) => item.created_at,
         }
     }
 
@@ -174,7 +190,7 @@ impl AddItem {
     fn message_source(&self) -> Option<FavoriteMessageSource> {
         match self {
             Self::Chat(item) => Some(item.source.clone()),
-            Self::Text(_) => None,
+            Self::Text(_) | Self::Note(_) => None,
         }
     }
 }
@@ -285,7 +301,7 @@ impl Core {
         let (marker, sync_marker) = (sent.clone(), synced.clone());
         let media = match &source {
             AddSource::Message(id) => self.favorite_media_bytes(account, id).await?,
-            AddSource::Text(_) => None,
+            AddSource::Text(_) | AddSource::Note(_) => None,
         };
         let source = Arc::new(source);
         let result = self
@@ -353,6 +369,7 @@ impl Core {
                     item: AddItem::Text(item),
                 }
             }
+            AddSource::Note(text) => note::note_draft(text, &call.state)?,
         };
         let source = draft.item.message_source();
         let plan = self.plan_favorite_add(account, call, draft, media)?;
@@ -513,7 +530,7 @@ impl Core {
             }
             let stored = match &draft.item {
                 AddItem::Chat(_) => media::stored_for_upload(row),
-                AddItem::Text(_) => None,
+                AddItem::Text(_) | AddItem::Note(_) => None,
             };
             let xml = match (stored, &mut draft.item) {
                 // Files the server did not find go up again first.
@@ -545,8 +562,10 @@ impl Core {
                 },
             });
         }
-        if let AddItem::Chat(item) = &mut draft.item {
-            self.attach_favorite_media(account, call, item, media)?;
+        match &mut draft.item {
+            AddItem::Chat(item) => self.attach_favorite_media(account, call, item, media)?,
+            AddItem::Note(item) => self.attach_favorite_note_body(account, call, item)?,
+            AddItem::Text(_) => {}
         }
         let xml = draft.item.xml()?;
         let (from_user, real_chat_name) = draft.item.chat_names();
