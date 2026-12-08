@@ -574,6 +574,11 @@ impl Core {
                 // Refuse a profile this daemon may not write before asking WeChat.
                 core.write_options(&account, INTENT)?;
                 let mut state = core.session_state(&account, &fence)?;
+                let expected = core
+                    .store
+                    .runtime(&account, "account-state")?
+                    .context(codes::AUTH_REQUIRED)?;
+                let desired = core.store.runtime(&account, "desired")?;
                 core.ensure_moments_database(&account, &state)?;
                 let own = state.own_username.clone();
                 let fetched = permit.transfer(&core, &account, || match detail {
@@ -591,9 +596,11 @@ impl Core {
                         }),
                     None => core.fetch_moments_page(&account, &mut state, &timeline, anchor),
                 })?;
-                // Nothing is written for a session that signed out or changed
-                // while the request was out.
-                core.session_state(&account, &fence)?;
+                // Keep what the request changed in the account state (such as
+                // its cookie), as other requests do. This fails, and nothing
+                // is written, for a session that signed out or changed while
+                // the request was out.
+                core.save_network_state(&account, &state, &expected, &fence, desired.as_deref())?;
                 core.store_moments(&account, &own, &timeline, anchor, detail.is_some(), fetched)
             })
             .await
