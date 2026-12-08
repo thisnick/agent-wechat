@@ -433,6 +433,18 @@ impl AsyncAccountRequest {
         /// Read the detail of up to [`crate::favorites::BATCH_GET_LIMIT`] Favorites items.
         favorites_batch_get(ids: &[u32]) -> crate::favorites::FavoriteBatch);
     scoped!(
+        /// Delete up to [`crate::favorites::DELETE_LIMIT`] Favorites items. Sent once.
+        favorites_delete(ids: &[u32]) -> crate::favorites::FavoriteChangeReply);
+    scoped!(
+        /// Add tags to Favorites items and remove them, in one request. Sent once.
+        favorites_bind_tags(bindings: &[crate::favorites::FavoriteTagBinding]) -> crate::favorites::FavoriteChangeReply);
+    scoped!(
+        /// Rename Favorites tags. Sent once.
+        favorites_rename_tags(renames: &[crate::favorites::FavoriteTagRename]) -> crate::favorites::FavoriteChangeReply);
+    scoped!(
+        /// Delete Favorites tags. Sent once.
+        favorites_delete_tags(ids: &[u32]) -> crate::favorites::FavoriteChangeReply);
+    scoped!(
         /// Send one shared app message.
         send_share(destination: &str, client_id: &str, created_at: u32, content: &str) -> crate::media_send::MediaSendResult);
     scoped!(

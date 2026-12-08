@@ -14,7 +14,7 @@
 //! | Receive a sync page | [`NativeClient::sync`], [`wire::decode_add_message`] |
 //! | Send text | [`NativeClient::send_text`], [`TextSendResult`] |
 //! | Contacts and rooms | [`NativeClient::lookup_contacts`], [`NativeClient::lookup_room`] |
-//! | Favorites | [`NativeClient::favorites_sync_page`], [`NativeClient::favorites_batch_get`], [`favorites`] |
+//! | Favorites | [`NativeClient::favorites_sync_page`], [`NativeClient::favorites_batch_get`], [`NativeClient::favorites_delete`], [`favorites`] |
 //! | Attachments | [`media`], [`media_send`], [`NativeClient::send_file`] |
 //! | Logout and shutdown | [`NativeClient::logout`], [`NativeClient::shutdown`] |
 //! | Classify a failure | [`ServiceRejected`], [`is_session_rejected`], [`AccountInterrupted`], [`NativeRequestNotSubmitted`] |

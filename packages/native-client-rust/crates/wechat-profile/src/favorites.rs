@@ -11,9 +11,11 @@ use crate::{
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use std::collections::BTreeSet;
 
+mod changes;
 mod read;
 mod search;
 mod xml;
+pub use changes::*;
 pub use read::*;
 pub use search::*;
 
@@ -337,6 +339,18 @@ pub fn apply_favorite_tag_page(
     }
     let mut db = open(location, keys, options)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let applied = store_tag_changes(&tx, changes)?;
+    write_sync_key(&tx, FavoriteSyncKey::Tags, next_key)?;
+    tx.commit()?;
+    Ok(applied)
+}
+
+/// Add, update or delete tags by server ID in an open transaction: a deleted
+/// tag loses its row and its item links.
+fn store_tag_changes(
+    tx: &Connection,
+    changes: &[FavoriteTagChange],
+) -> Result<FavoriteTagPageApplied> {
     let mut applied = FavoriteTagPageApplied::default();
     for change in changes {
         if change.id == 0 || change.name.len() > MAX_TAG_NAME {
@@ -366,8 +380,6 @@ pub fn apply_favorite_tag_page(
         }
         applied.saved.push(change.id);
     }
-    write_sync_key(&tx, FavoriteSyncKey::Tags, next_key)?;
-    tx.commit()?;
     Ok(applied)
 }
 

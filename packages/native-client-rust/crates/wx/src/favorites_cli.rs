@@ -1,4 +1,4 @@
-//! Read saved Favorites and their tags.
+//! Read saved Favorites and their tags; remove favorites and change tags.
 use super::*;
 
 #[derive(Subcommand)]
@@ -23,7 +23,24 @@ pub enum FavoriteCommand {
         /// Favorite ID from favorites list.
         id: u32,
     },
-    /// Read Favorites tags.
+    /// Add tags to a favorite and remove tags from it on WeChat, in one request.
+    Set {
+        /// Favorite ID from favorites list.
+        id: u32,
+        /// Add this tag, by name or ID; a name no tag has creates the tag (at most 28 characters). Repeat for more.
+        #[arg(long = "add-tag", value_name = "NAME_OR_ID")]
+        add_tags: Vec<String>,
+        /// Remove this tag, by name or ID; removing a tag from its last favorite deletes it. Repeat for more.
+        #[arg(long = "remove-tag", value_name = "NAME_OR_ID")]
+        remove_tags: Vec<String>,
+    },
+    /// Remove favorites on WeChat, one request each, stopping at the first that fails.
+    Remove {
+        /// Favorite IDs from favorites list.
+        #[arg(required = true)]
+        ids: Vec<u32>,
+    },
+    /// Read, rename and remove Favorites tags.
     Tags {
         #[command(subcommand)]
         command: FavoriteTagCommand,
@@ -34,6 +51,18 @@ pub enum FavoriteCommand {
 pub enum FavoriteTagCommand {
     /// List Favorites tags with how many favorites carry each.
     List,
+    /// Rename a Favorites tag on WeChat.
+    Rename {
+        /// Tag ID from favorites tags list.
+        id: u32,
+        /// The new name, at most 28 characters.
+        name: String,
+    },
+    /// Remove a Favorites tag on WeChat, which removes it from every favorite.
+    Remove {
+        /// Tag ID from favorites tags list.
+        id: u32,
+    },
 }
 
 pub async fn run(remote: &Remote, command: FavoriteCommand) -> Result<Value> {
@@ -61,10 +90,175 @@ pub async fn run(remote: &Remote, command: FavoriteCommand) -> Result<Value> {
                 .await
         }
         FavoriteCommand::Get { id } => remote.get(&remote.path(&format!("favorites/{id}"))?).await,
-        FavoriteCommand::Tags {
-            command: FavoriteTagCommand::List,
-        } => remote.get(&remote.path("favorite-tags")?).await,
+        FavoriteCommand::Set {
+            id,
+            add_tags,
+            remove_tags,
+        } => {
+            if add_tags.is_empty() && remove_tags.is_empty() {
+                bail!("invalid input: give --add-tag or --remove-tag");
+            }
+            let body = json!({
+                "addTags": tag_names(remote, &add_tags).await?,
+                "removeTags": tag_names(remote, &remove_tags).await?,
+            });
+            let value = change(
+                remote,
+                reqwest::Method::PATCH,
+                &format!("favorites/{id}"),
+                Some(body),
+            )
+            .await?;
+            if let Some(exit) = tags_exit(&value)? {
+                outcome::set_exit(exit);
+            }
+            Ok(value)
+        }
+        FavoriteCommand::Remove { ids } => remove(remote, &ids).await,
+        FavoriteCommand::Tags { command } => run_tags(remote, command).await,
     }
+}
+
+async fn run_tags(remote: &Remote, command: FavoriteTagCommand) -> Result<Value> {
+    match command {
+        FavoriteTagCommand::List => remote.get(&remote.path("favorite-tags")?).await,
+        FavoriteTagCommand::Rename { id, name } => {
+            let body = json!({ "name": name });
+            single(
+                remote,
+                reqwest::Method::PATCH,
+                &format!("favorite-tags/{id}"),
+                Some(body),
+            )
+            .await
+        }
+        FavoriteTagCommand::Remove { id } => {
+            single(
+                remote,
+                reqwest::Method::DELETE,
+                &format!("favorite-tags/{id}"),
+                None,
+            )
+            .await
+        }
+    }
+}
+
+/// Send one change to one favorite or tag and exit as `removal_exit` says
+/// when WeChat did not apply it.
+async fn single(
+    remote: &Remote,
+    method: reqwest::Method,
+    suffix: &str,
+    body: Option<Value>,
+) -> Result<Value> {
+    let value = change(remote, method, suffix, body).await?;
+    if let Some(exit) = removal_exit(&value)? {
+        outcome::set_exit(exit);
+    }
+    Ok(value)
+}
+
+/// Send one change. It is sent once; after an unknown outcome, check the
+/// favorite or tag before sending it again.
+async fn change(
+    remote: &Remote,
+    method: reqwest::Method,
+    suffix: &str,
+    body: Option<Value>,
+) -> Result<Value> {
+    remote
+        .request(method, &remote.path(suffix)?, body, None)
+        .await
+}
+
+/// Remove each favorite in turn, stopping at the first request that fails
+/// or whose favorite WeChat did not remove.
+async fn remove(remote: &Remote, ids: &[u32]) -> Result<Value> {
+    let mut results = vec![];
+    for id in ids {
+        let result = change(
+            remote,
+            reqwest::Method::DELETE,
+            &format!("favorites/{id}"),
+            None,
+        )
+        .await;
+        let value = result.map_err(|error| after_earlier(error, *id, &results))?;
+        let stop = removal_exit(&value)?;
+        results.push(value);
+        if let Some(exit) = stop {
+            outcome::set_exit(exit);
+            break;
+        }
+    }
+    Ok(if ids.len() > 1 {
+        Value::Array(results)
+    } else {
+        results.pop().unwrap_or_default()
+    })
+}
+
+/// The exit status to stop with when WeChat did not remove the favorite: 9
+/// when it refused, 8 when it did not say, as for failed and unknown results.
+fn removal_exit(value: &Value) -> Result<Option<i32>> {
+    let change: wechat_core::FavoriteChange = serde_json::from_value(value.clone())?;
+    Ok(outcome_exit(change.outcome))
+}
+
+/// The exit status for a tag change: the most serious outcome among its
+/// tags, refused before unconfirmed; none when every tag was applied.
+fn tags_exit(value: &Value) -> Result<Option<i32>> {
+    let change: wechat_core::FavoriteTagsChange = serde_json::from_value(value.clone())?;
+    Ok(change
+        .tags
+        .iter()
+        .filter_map(|tag| outcome_exit(tag.outcome))
+        .max())
+}
+
+/// 9 when WeChat refused, 8 when it did not say, as for failed and unknown
+/// results; none when it applied the change.
+fn outcome_exit(outcome: wechat_core::FavoriteChangeOutcome) -> Option<i32> {
+    match outcome {
+        wechat_core::FavoriteChangeOutcome::Applied => None,
+        wechat_core::FavoriteChangeOutcome::Refused => Some(9),
+        wechat_core::FavoriteChangeOutcome::Unconfirmed => Some(8),
+    }
+}
+
+/// A failed removal's error, naming the favorites handled before it when
+/// there were any.
+fn after_earlier(error: anyhow::Error, id: u32, earlier: &[Value]) -> anyhow::Error {
+    if earlier.is_empty() {
+        return error;
+    }
+    let handled = Value::Array(earlier.to_vec());
+    error.context(format!("favorites before {id} were handled: {handled}"))
+}
+
+/// Each argument as the API takes it: a stored tag's name as that name, else
+/// a stored tag's ID as that ID, else a name.
+async fn tag_names(remote: &Remote, tags: &[String]) -> Result<Vec<wechat_core::FavoriteTagName>> {
+    if tags.is_empty() {
+        return Ok(vec![]);
+    }
+    let stored: wechat_core::FavoriteTags =
+        serde_json::from_value(remote.get(&remote.path("favorite-tags")?).await?)?;
+    Ok(tags
+        .iter()
+        .map(|tag| {
+            if stored.tags.iter().any(|candidate| candidate.name == *tag) {
+                return wechat_core::FavoriteTagName::Name(tag.clone());
+            }
+            match tag.parse::<u32>() {
+                Ok(id) if stored.tags.iter().any(|candidate| candidate.id == id) => {
+                    wechat_core::FavoriteTagName::Id(id)
+                }
+                _ => wechat_core::FavoriteTagName::Name(tag.clone()),
+            }
+        })
+        .collect())
 }
 
 /// The ID of the tag named `tag`, or `tag` itself when it is an ID.
@@ -76,4 +270,56 @@ async fn tag_id(remote: &Remote, tag: &str) -> Result<u32> {
     }
     tag.parse()
         .with_context(|| format!("No Favorites tag is named {tag}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn result(outcome: &str) -> Value {
+        json!({"id": 5, "outcome": outcome, "serviceCode": null, "profileError": null})
+    }
+
+    #[test]
+    fn removal_stops_at_a_favorite_wechat_did_not_remove() {
+        assert_eq!(removal_exit(&result("applied")).unwrap(), None);
+        assert_eq!(removal_exit(&result("refused")).unwrap(), Some(9));
+        assert_eq!(removal_exit(&result("unconfirmed")).unwrap(), Some(8));
+        assert!(removal_exit(&json!({"id": 5})).is_err());
+    }
+
+    #[test]
+    fn a_tag_change_exits_with_its_most_serious_tag_outcome() {
+        let tags = |outcomes: &[&str]| {
+            json!({
+                "id": 7,
+                "profileError": null,
+                "tags": outcomes.iter().map(|outcome| json!({
+                    "id": 3, "name": "Work", "action": "add", "outcome": outcome,
+                })).collect::<Vec<_>>(),
+            })
+        };
+        assert_eq!(tags_exit(&tags(&["applied", "applied"])).unwrap(), None);
+        assert_eq!(
+            tags_exit(&tags(&["applied", "unconfirmed"])).unwrap(),
+            Some(8)
+        );
+        assert_eq!(
+            tags_exit(&tags(&["unconfirmed", "refused"])).unwrap(),
+            Some(9)
+        );
+        assert!(tags_exit(&json!({"id": 7})).is_err());
+    }
+
+    #[test]
+    fn a_failed_removal_names_earlier_favorites_only_when_there_are_some() {
+        let first = after_earlier(anyhow::anyhow!("daemon request failed"), 5, &[]);
+        assert_eq!(format!("{first:#}"), "daemon request failed");
+        let later = after_earlier(
+            anyhow::anyhow!("daemon request failed"),
+            6,
+            &[result("applied")],
+        );
+        assert!(format!("{later:#}").starts_with("favorites before 6 were handled: [{"));
+    }
 }
