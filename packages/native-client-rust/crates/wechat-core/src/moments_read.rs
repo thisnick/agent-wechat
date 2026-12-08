@@ -129,8 +129,14 @@ impl Core {
                 deleted: true,
             });
         }
-        let stored = self.stored_with_listing(account, id).await?;
-        if let Some(stored) = stored.as_ref().filter(|s| !refresh && (s.listed || !s.own)) {
+        // A refresh asks WeChat first; the profile is read only if WeChat
+        // refuses the post as deleted.
+        let stored = if refresh {
+            None
+        } else {
+            self.stored_with_listing(account, id).await?
+        };
+        if let Some(stored) = stored.as_ref().filter(|s| s.listed || !s.own) {
             return Ok(ReadMoment {
                 post: stored.post.clone(),
                 deleted: false,
@@ -148,20 +154,28 @@ impl Core {
                 deleted: refreshed.deleted,
             }),
             Ok(_) => bail!(codes::MOMENT_NOT_FOUND),
-            Err(error) => match stored {
-                // Only for this account's own post that no list holds.
-                Some(stored) if stored.own && !stored.listed && refused_as_deleted(&error) => {
-                    eprintln!(
-                        "[wechat-moments] own unlisted post read refused with service code \
-                         {DELETED_OWN_POST_CODE}: deleted"
-                    );
-                    Ok(ReadMoment {
-                        post: stored.post,
-                        deleted: true,
-                    })
+            Err(error) if refused_as_deleted(&error) => {
+                let stored = match stored {
+                    Some(stored) => Some(stored),
+                    // The refusal is the answer if the profile can't be read.
+                    None => self.stored_with_listing(account, id).await.ok().flatten(),
+                };
+                match stored {
+                    // Only for this account's own post that no list holds.
+                    Some(stored) if stored.own && !stored.listed => {
+                        eprintln!(
+                            "[wechat-moments] own unlisted post read refused with service code \
+                             {DELETED_OWN_POST_CODE}: deleted"
+                        );
+                        Ok(ReadMoment {
+                            post: stored.post,
+                            deleted: true,
+                        })
+                    }
+                    _ => Err(error),
                 }
-                _ => Err(error),
-            },
+            }
+            Err(error) => Err(error),
         }
     }
 
