@@ -1,7 +1,7 @@
 ---
 title: 阅读与关注聊天
-description: 列出和搜索聊天与消息，置顶聊天，关注新消息的到达，并将聊天标记为已读。
-sourceHash: "1a6b77b49099"
+description: 列出和搜索聊天与消息，置顶聊天，关注新消息的到达，将聊天标记为已读，并阅读你的收藏。
+sourceHash: "71c3e0fab2d0"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -188,3 +188,29 @@ wx events watch --cursor-file ~/.cache/wx-events.cursor
 </Tabs>
 
 这会同时将你其他设备上的整个聊天标记为已读。如果自你读取之后聊天有变化，请求会被拒绝。请重新读取聊天后再重试。
+
+## 阅读收藏 \{#read-your-favorites}
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx favorites list
+wx favorites list --type link --tag Work
+wx favorites get FAVORITE_ID
+wx favorites tags list
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorites?type=link"
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorites/FAVORITE_ID"
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorite-tags"
+```
+
+</TabItem>
+</Tabs>
+
+收藏会在账号连接后从微信读取，每当微信报告变化时读取，并且每次列出第一页时都会在后台读取，因此列表可能比你的手机慢一步。收藏在详情到达之前会显示 `status: "pending"`。附件只会显示说明（名称、格式、大小），暂时无法下载；收藏也无法在这里修改。
