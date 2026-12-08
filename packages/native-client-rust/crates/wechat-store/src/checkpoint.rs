@@ -13,9 +13,16 @@ impl Store {
             // One statement for the message cursor and both reliable streams
             // (contact drain and WeCom), so an idle pass reads no more.
             let (pending, contact, openim): (bool, Stream, Stream) = db.query_row(
-                "SELECT EXISTS(SELECT 1 FROM runtime WHERE key IN ('cursor-projection-needed','cursor-publication','contact-cursor-publication','openim-cursor-publication')), \
-                 (SELECT value FROM runtime WHERE key='contact-received-cursor'), (SELECT value FROM runtime WHERE key='contact-projected-received-generation'), EXISTS(SELECT 1 FROM runtime WHERE key='contact-projected-cursor' AND length(value)>0), \
-                 (SELECT value FROM runtime WHERE key='openim-received-cursor'), (SELECT value FROM runtime WHERE key='openim-projected-received-generation'), EXISTS(SELECT 1 FROM runtime WHERE key='openim-projected-cursor' AND length(value)>0)",
+                concat!(
+                    "SELECT EXISTS(SELECT 1 FROM runtime WHERE key IN ('cursor-projection-needed',",
+                    "'cursor-publication','contact-cursor-publication','openim-cursor-publication')), ",
+                    "(SELECT value FROM runtime WHERE key='contact-received-cursor'), ",
+                    "(SELECT value FROM runtime WHERE key='contact-projected-received-generation'), ",
+                    "EXISTS(SELECT 1 FROM runtime WHERE key='contact-projected-cursor' AND length(value)>0), ",
+                    "(SELECT value FROM runtime WHERE key='openim-received-cursor'), ",
+                    "(SELECT value FROM runtime WHERE key='openim-projected-received-generation'), ",
+                    "EXISTS(SELECT 1 FROM runtime WHERE key='openim-projected-cursor' AND length(value)>0)",
+                ),
                 [],
                 |row| Ok((row.get(0)?, (row.get(1)?, row.get(2)?, row.get(3)?), (row.get(4)?, row.get(5)?, row.get(6)?))),
             )?;

@@ -252,7 +252,7 @@ pub fn decode_contact_sync(raw: &[u8]) -> Result<OpenImContactSyncReply> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OpenImCommand {
     /// Command 400: replace the contact row with this record.
-    ModContact(OpenImContactRecord),
+    ModContact(Box<OpenImContactRecord>),
     /// Command 402: delete this contact.
     DelContact(String),
     /// Command 403: save this WeCom group.
@@ -275,7 +275,9 @@ pub(super) fn username_only(payload: &[u8]) -> Result<String> {
 /// them, 401 included) return `None`; a malformed payload is an error.
 pub fn decode_command(command: &wire::SyncCommand) -> Result<Option<OpenImCommand>> {
     Ok(Some(match command.id {
-        MOD_CONTACT_COMMAND => OpenImCommand::ModContact(decode_contact_record(&command.payload)?),
+        MOD_CONTACT_COMMAND => {
+            OpenImCommand::ModContact(Box::new(decode_contact_record(&command.payload)?))
+        }
         DEL_CONTACT_COMMAND => {
             let username = username_only(&command.payload)?;
             ensure!(openim_username(&username), "Invalid OpenIM identity");

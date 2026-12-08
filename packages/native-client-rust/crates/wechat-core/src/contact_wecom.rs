@@ -90,7 +90,7 @@ pub(super) enum WecomOutcome {
 /// What one step's reply means for the request.
 enum WecomReply {
     /// Send the next step. A lookup carries the record to save.
-    Next(Option<OpenImContactRecord>),
+    Next(Option<Box<OpenImContactRecord>>),
     /// The request is finished.
     Done(WecomOutcome),
     /// WeChat refused the step with this code.
@@ -119,9 +119,8 @@ fn refused_code(error: &anyhow::Error) -> Option<i32> {
 
 fn wecom_reply(step: WecomStep, raw: &[u8], username: &str) -> Result<WecomReply> {
     let reply = match step {
-        WecomStep::Lookup => {
-            openim::decode_contact_reply(raw, username).map(|record| WecomReply::Next(Some(record)))
-        }
+        WecomStep::Lookup => openim::decode_contact_reply(raw, username)
+            .map(|record| WecomReply::Next(Some(Box::new(record)))),
         WecomStep::Add => openim::decode_add(raw).map(|outcome| match outcome {
             OpenImAddOutcome::Added => WecomReply::Done(WecomOutcome::Added),
             OpenImAddOutcome::VerificationRequired => WecomReply::Next(None),
@@ -176,7 +175,6 @@ fn card_ticket(xml: &str) -> Option<String> {
         .then(|| ticket.to_owned())
 }
 
-#[cfg(not(test))]
 fn apply_openim_row(
     location: &wechat_profile::ProfileLocation,
     keys: &wechat_profile::KeyFile,
@@ -186,18 +184,12 @@ fn apply_openim_row(
     wechat_profile::apply_openim_contact(location, keys, row, options).map(drop)
 }
 
-#[cfg(not(test))]
 fn openim_details(
     reader: &wechat_profile::ProfileReader,
     username: &str,
 ) -> wechat_profile::Result<Option<OpenImContactDetails>> {
     reader.openim_details(username)
 }
-
-// The tests stand in for the profile's WeCom writer and reader, keeping the
-// rows they write, so they don't depend on the official row layout.
-#[cfg(test)]
-use tests::{apply_openim_row, openim_details};
 
 impl Core {
     /// Save the row one 881 reply describes, as Linux does when a member's

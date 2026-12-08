@@ -17,13 +17,13 @@ pub(crate) fn migrate(db: &mut Connection) -> Result<()> {
 /// The account `control.sqlite` schema version after every migration.
 pub const ACCOUNT_SCHEMA_VERSION: i64 = 16;
 /// One sync batch to stage, and where it came from.
-struct SyncStage<'a> {
-    id: &'a str,
-    payload: &'a [u8],
-    received_cursor: &'a [u8],
-    stream: &'a str,
+pub(crate) struct SyncStage<'a> {
+    pub(crate) id: &'a str,
+    pub(crate) payload: &'a [u8],
+    pub(crate) received_cursor: &'a [u8],
+    pub(crate) stream: &'a str,
     /// Live or catchup, for a message batch fresh in this call.
-    origin: Option<&'a str>,
+    pub(crate) origin: Option<&'a str>,
 }
 pub fn unix_seconds() -> i64 {
     SystemTime::now()
@@ -770,23 +770,7 @@ impl Store {
         };
         self.stage_sync_stream(account, staged)
     }
-    pub fn stage_contact_sync(
-        &self,
-        account: &str,
-        id: &str,
-        payload: &[u8],
-        received_cursor: &[u8],
-    ) -> Result<()> {
-        let staged = SyncStage {
-            id,
-            payload,
-            received_cursor,
-            stream: "contact",
-            origin: None,
-        };
-        self.stage_sync_stream(account, staged).map(|_| ())
-    }
-    fn stage_sync_stream(&self, account: &str, staged: SyncStage<'_>) -> Result<bool> {
+    pub(crate) fn stage_sync_stream(&self, account: &str, staged: SyncStage<'_>) -> Result<bool> {
         let SyncStage {
             id,
             payload,
@@ -878,51 +862,6 @@ impl Store {
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 )
                 .optional()?)
-        })
-    }
-    /// Pending pages of the contact drain and the WeCom reliable sync, as
-    /// (stream, id, sealed payload), oldest first.
-    pub fn pending_reliable_sync(&self, account: &str) -> Result<Vec<(String, String, Vec<u8>)>> {
-        self.control(account, |db| {
-            let mut q = db.prepare("SELECT stream,id,payload FROM apply_intents WHERE stream IN ('contact','openim') AND state='pending' ORDER BY created_at,id LIMIT 100")?;
-            let rows = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
-            Ok(rows.collect::<rusqlite::Result<_>>()?)
-        })
-    }
-    /// Stage one WeCom reliable-sync reply (CGI 15031) with its received
-    /// `sync_12` buffer, the same way [`Self::stage_contact_sync`] does.
-    pub fn stage_openim_sync(
-        &self,
-        account: &str,
-        id: &str,
-        payload: &[u8],
-        received_cursor: &[u8],
-    ) -> Result<()> {
-        let staged = SyncStage {
-            id,
-            payload,
-            received_cursor,
-            stream: "openim",
-            origin: None,
-        };
-        self.stage_sync_stream(account, staged).map(|_| ())
-    }
-    pub fn pending_openim_sync_count(&self, account: &str) -> Result<usize> {
-        self.control(account, |db| {
-            Ok(db.query_row(
-                "SELECT count(*) FROM apply_intents WHERE stream='openim' AND state!='projected'",
-                [],
-                |row| row.get::<_, i64>(0),
-            )? as usize)
-        })
-    }
-    pub fn pending_contact_sync_count(&self, account: &str) -> Result<usize> {
-        self.control(account, |db| {
-            Ok(db.query_row(
-                "SELECT count(*) FROM apply_intents WHERE stream='contact' AND state!='projected'",
-                [],
-                |row| row.get::<_, i64>(0),
-            )? as usize)
         })
     }
     fn pending_sync_stream(&self, account: &str, stream: &str) -> Result<Vec<(String, Vec<u8>)>> {

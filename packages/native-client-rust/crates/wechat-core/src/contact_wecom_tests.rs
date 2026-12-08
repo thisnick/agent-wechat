@@ -1,56 +1,15 @@
 use super::*;
 use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex};
+use std::sync::Mutex;
 use wechat_profile::{ContactProjection, SqlValue};
 use wechat_protocol::protobuf as p;
 
-// Rows the stand-in writer saved, by username. Usernames are unique per test.
-static ROWS: LazyLock<Mutex<HashMap<String, OpenImContactRow>>> = LazyLock::new(Default::default);
-
-/// Stands in for `wechat_profile::apply_openim_contact`: keeps the row and
-/// writes the columns contact reads use.
-pub(super) fn apply_openim_row(
-    location: &wechat_profile::ProfileLocation,
-    keys: &wechat_profile::KeyFile,
-    row: &OpenImContactRow,
-    options: &wechat_profile::WriteOptions,
-) -> wechat_profile::Result<()> {
-    ROWS.lock()
+/// The WeCom details the profile saved for one person.
+fn saved(core: &Core, username: &str) -> Option<OpenImContactDetails> {
+    core.profile_reader_owned("one")
         .unwrap()
-        .insert(row.username.clone(), row.clone());
-    let fields = [
-        ("local_type", SqlValue::Integer(row.local_type.to_string())),
-        ("flag", SqlValue::Integer(row.flag.to_string())),
-        ("nick_name", SqlValue::Text(row.nick_name.clone())),
-        ("remark", SqlValue::Text(row.remark.clone())),
-    ];
-    wechat_profile::apply_contact_patch(
-        location,
-        keys,
-        &ContactProjection {
-            username: row.username.clone(),
-            fields: fields.into_iter().map(|(k, v)| (k.into(), v)).collect(),
-        },
-        options,
-    )?;
-    Ok(())
-}
-
-/// Stands in for `ProfileReader::openim_details`, from the rows saved above.
-pub(super) fn openim_details(
-    _reader: &wechat_profile::ProfileReader,
-    username: &str,
-) -> wechat_profile::Result<Option<OpenImContactDetails>> {
-    Ok(ROWS
-        .lock()
+        .openim_details(username)
         .unwrap()
-        .get(username)
-        .map(|row| OpenImContactDetails {
-            sex: row.ext.sex,
-            channels_username: row.ext.finder_username.clone(),
-            antispam_ticket: row.ext.antispam_ticket.clone(),
-            custom_lines: Vec::new(),
-        }))
 }
 
 fn base(code: i32) -> Vec<u8> {
@@ -241,8 +200,8 @@ async fn group_search_finds_a_wecom_member_saves_the_row_and_returns_a_reference
     assert_eq!(found["source"], "wecom");
     assert_eq!(found["displayName"], "Ann");
     assert!(found["contactId"].is_null());
-    let saved = ROWS.lock().unwrap()["member-a@openim"].clone();
-    assert_eq!((saved.local_type, saved.ext.sex), (6, 2));
+    let details = saved(&core, "member-a@openim").unwrap();
+    assert_eq!((details.local_type, details.sex), (6, 2));
     let state = core.account_state("one").unwrap();
     let recipient = core
         .recipient("one", found["recipientRef"].as_str().unwrap(), &state)
@@ -312,7 +271,7 @@ async fn a_refused_lookup_is_a_discovery_rejection() {
         .unwrap_err();
     assert!(codes::CONTACT_DISCOVERY_REJECTED.is_in(&error));
     assert_eq!(calls(&server).len(), 1);
-    assert!(!ROWS.lock().unwrap().contains_key("member-c@openim"));
+    assert!(saved(&core, "member-c@openim").is_none());
 }
 
 #[test]
@@ -404,7 +363,7 @@ async fn a_card_request_looks_up_then_sends_243_only_after_667_asks_for_verifica
         calls(&server),
         ["881 card-b@openim room=- ticket=card-ticket", "667", "243"]
     );
-    assert!(ROWS.lock().unwrap().contains_key("card-b@openim"));
+    assert!(saved(&core, "card-b@openim").is_some());
     assert_eq!(text(&body(&server, 667), 2), "card-ticket");
     let verify = body(&server, 243);
     assert_eq!(text(&verify, 2), "Hello from the lab");

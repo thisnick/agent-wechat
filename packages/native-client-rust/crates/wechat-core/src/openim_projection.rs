@@ -21,6 +21,8 @@ use wechat_protocol::wire::SyncCommand;
 /// Labels are fetched in Simplified Chinese (maintainer decision, 2026-12-08):
 /// the daemon has no display language to send.
 const LABEL_LANGUAGE: &str = "zh_CN";
+/// Age at which Linux refreshes a saved company label when it shows one.
+const LABEL_REFRESH_SECONDS: i64 = 1800;
 const MAX_ATTEMPTS: u8 = 8;
 const JOBS_PER_PASS: usize = 10;
 const LOOKUP_PREFIX: &str = "openim-refresh:";
@@ -132,10 +134,16 @@ impl Core {
                 let row = openim_contacts::contact_row(&record);
                 wechat_profile::apply_openim_contact(&location, &keys, &row, &options)?;
                 self.queue_openim_labels(account, &record.app_id, &record.desc_wording_id)?;
+                if record.is_friend() {
+                    // Settles a pending add or accept and clears the request's
+                    // attention, as an ordinary contact's membership does.
+                    self.settle_contact_relationship(account, &record.username, true, receipt)?;
+                }
                 ("saved", record.username)
             }
             OpenImCommand::DelContact(username) => {
                 wechat_profile::delete_openim_contact(&location, &keys, &username, &options)?;
+                self.settle_contact_relationship(account, &username, false, receipt)?;
                 ("removed", username)
             }
             OpenImCommand::ModChatroom(record) => {
@@ -218,6 +226,36 @@ impl Core {
             wording_ids,
         };
         self.put_openim_job(account, &key, work)
+    }
+
+    /// Queue a company-label fetch when a WeCom contact's label is read and
+    /// isn't saved or is at least 30 minutes old, as Linux's
+    /// `GetSingleResource` does when it shows one.
+    pub(crate) fn refresh_stale_openim_label(
+        &self,
+        account: &str,
+        reader: &wechat_profile::ProfileReader,
+        openim: &wechat_profile::PeerOpenImMetadata,
+    ) -> Result<()> {
+        let (Some(app_id), Some(wording_id)) =
+            (openim.app_id.as_deref(), openim.wording_id.as_deref())
+        else {
+            return Ok(());
+        };
+        let lang_id = openim::language_id(LABEL_LANGUAGE);
+        let updated = reader.openim_wording_update_time(app_id, lang_id, wording_id)?;
+        let now = chrono::Utc::now().timestamp();
+        if updated.is_some_and(|time| now - time < LABEL_REFRESH_SECONDS) {
+            return Ok(());
+        }
+        if self
+            .store
+            .runtime(account, &job_key(LABEL_PREFIX, app_id))?
+            .is_some()
+        {
+            return Ok(());
+        }
+        self.queue_openim_labels(account, app_id, wording_id)
     }
 
     fn put_openim_job(&self, account: &str, key: &str, work: OpenImWork) -> Result<()> {

@@ -222,7 +222,7 @@ impl Core {
         let reader = self.profile_reader_owned(account)?;
         let page = reader.contacts(q)?;
         let mut items:Vec<_>=page.items.into_iter().filter(|c|!c.is_group).map(|c|json!({"id":c.username,"username":c.username,"displayName":c.label,"nickname":c.nickname,"remark":c.remark,"alias":c.alias,"relation":"unknown"})).collect();
-        self.classify_peers(&mut items, &reader)?;
+        self.classify_peers(account, &mut items, &reader)?;
         Ok(
             json!({"items":items,"nextCursor":page.next_cursor,"sourceGeneration":page.source_generation,"coverage":page.coverage}),
         )
@@ -232,7 +232,7 @@ impl Core {
         let reader = self.profile_reader_owned(account)?;
         let page = reader.groups(q)?;
         let mut items:Vec<_>=page.items.into_iter().map(|g|json!({"id":g.username,"roomId":g.username,"displayName":g.label,"ownerId":g.owner,"announcement":g.announcement})).collect();
-        self.classify_peers(&mut items, &reader)?;
+        self.classify_peers(account, &mut items, &reader)?;
         Ok(
             json!({"items":items,"nextCursor":page.next_cursor,"sourceGeneration":page.source_generation,"coverage":page.coverage}),
         )
@@ -242,7 +242,7 @@ impl Core {
         let reader = self.profile_reader_owned(account)?;
         let page = reader.group_members(room, q)?;
         let mut items:Vec<_>=page.items.into_iter().map(|m|json!({"id":m.username,"username":m.username,"displayName":m.label,"roomDisplayName":m.room_display_name,"nickname":m.contact.nickname,"alias":m.contact.alias,"mentionName":crate::mention_send::mention_name(&m)})).collect();
-        self.classify_peers(&mut items, &reader)?;
+        self.classify_peers(account, &mut items, &reader)?;
         Ok(
             json!({"items":items,"nextCursor":page.next_cursor,"sourceGeneration":page.source_generation,"coverage":page.coverage}),
         )

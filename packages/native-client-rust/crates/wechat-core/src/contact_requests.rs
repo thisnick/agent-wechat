@@ -617,6 +617,10 @@ impl Core {
         let Some(friend) = wechat_protocol::decode_friend_message(message, &own)? else {
             return Ok(false);
         };
+        // Linux looks up an incoming WeCom requester it doesn't have yet
+        // (CGI 881 with the request's ticket) to save their non-friend row.
+        let wecom_lookup = (!friend.sender && friend.target.username.ends_with("@openim"))
+            .then(|| (friend.target.username.clone(), friend.target.ticket.clone()));
         self.ensure_request_database(account, receipt)?;
         let purpose = format!("friend-message-stage:{receipt}");
         let stage: StagedContactRequest = if let Some(raw) =
@@ -679,6 +683,16 @@ impl Core {
             "friend_request.updated",
             &json!({"requestId":request_id(&stage.row.username),"source":"remote_sync"}),
         )?;
+        if let Some((username, ticket)) = wecom_lookup {
+            if self
+                .profile_reader_owned(account)?
+                .contact(&username)
+                .is_err()
+            {
+                let ticket = (!ticket.is_empty()).then_some(ticket.as_str());
+                self.queue_openim_lookup(account, &username, ticket)?;
+            }
+        }
         self.store.put_runtime(account, receipt, b"1")?;
         Ok(true)
     }

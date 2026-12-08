@@ -386,7 +386,12 @@ pub(crate) fn saved_gender(reader: &ProfileReader, id: &str) -> Option<ContactGe
 }
 
 impl Core {
-    pub(crate) fn classify_peers(&self, rows: &mut [Value], reader: &ProfileReader) -> Result<()> {
+    pub(crate) fn classify_peers(
+        &self,
+        account: &str,
+        rows: &mut [Value],
+        reader: &ProfileReader,
+    ) -> Result<()> {
         let ids: Vec<_> = rows
             .iter()
             .filter(|row| row["deleted"] != true)
@@ -404,6 +409,10 @@ impl Core {
                 // Details this build can't read leave them out; the read goes on.
                 if let Some(details) = reader.openim_details(id).ok().flatten() {
                     add_openim_details(&mut classification, &details);
+                }
+                if let Some(openim) = metadata.get(id).and_then(|item| item.openim.as_ref()) {
+                    // A queue failure never fails the read.
+                    let _ = self.refresh_stale_openim_label(account, reader, openim);
                 }
             }
             row["classification"] = json!(classification);
@@ -513,6 +522,7 @@ mod tests {
     #[test]
     fn wecom_details_add_custom_lines_and_channels_but_never_the_ticket() {
         let details = OpenImContactDetails {
+            local_type: 5,
             sex: 1,
             channels_username: "finder-example".into(),
             antispam_ticket: "secret-ticket".into(),
