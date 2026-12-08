@@ -136,16 +136,20 @@ impl Core {
             let page = self.fetch_page(account, &page_url, grant).await?;
             match page.status {
                 200 => {
+                    // Parsing needs no account resource, so it runs outside `read`, which can
+                    // hold the account guard and the read permits for its whole closure.
+                    let article = tokio::task::spawn_blocking(move || {
+                        let html = String::from_utf8_lossy(&page.body);
+                        crate::article_markdown::convert(&html).context(codes::ARTICLE_UNAVAILABLE)
+                    })
+                    .await
+                    .context("article conversion stopped")??;
                     let (reading, id) = (account.to_owned(), message_id.to_owned());
-                    return self
-                        .read(account, move |core| {
-                            let html = String::from_utf8_lossy(&page.body);
-                            let article = crate::article_markdown::convert(&html)
-                                .context(codes::ARTICLE_UNAVAILABLE)?;
-                            core.ensure_message_not_recalled(&reading, &id)?;
-                            Ok(message_article(link, article))
-                        })
-                        .await;
+                    self.read(account, move |core| {
+                        core.ensure_message_not_recalled(&reading, &id)
+                    })
+                    .await?;
+                    return Ok(message_article(link, article));
                 }
                 301 | 302 | 303 | 307 | 308 => {
                     target = redirect_target(&page_url, page.location.as_deref())?;
