@@ -688,7 +688,7 @@ mod tests {
             ])
             .unwrap();
             let message = wire::decode_add_message(&original, &own).unwrap();
-            let control = crate::calls::incoming::decode_system_control(&message)
+            let control = wechat_protocol::calls::system_message::decode_system_control(&message)
                 .unwrap()
                 .unwrap();
             Arc::new(IncomingNotification {

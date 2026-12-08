@@ -429,6 +429,29 @@ export class NativeWeChatClient {
   favoriteTags(accountId: string, signal?: AbortSignal): Promise<import("./native.generated.js").FavoriteTags> {
     return this.request(`v1/accounts/${id(accountId)}/favorite-tags`, { signal });
   }
+  /** Delete a favorite on WeChat. The change is sent once; after an uncertain result, read the favorite before sending it again. */
+  deleteFavorite(accountId: string, favoriteId: number): Promise<import("./native.generated.js").FavoriteChange> {
+    return this.favoriteChange(`favorites/${id(String(favoriteId))}`, accountId, "DELETE", undefined);
+  }
+  /** Add tags to a favorite and remove tags from it on WeChat, in one request. Names no tag has create tags. */
+  updateFavoriteTags(
+    accountId: string,
+    favoriteId: number,
+    change: { addTags?: import("./native.generated.js").FavoriteTagName[]; removeTags?: import("./native.generated.js").FavoriteTagName[] },
+  ): Promise<import("./native.generated.js").FavoriteTagsChange> {
+    return this.favoriteChange(`favorites/${id(String(favoriteId))}`, accountId, "PATCH", change);
+  }
+  /** Rename a Favorites tag on WeChat. */
+  renameFavoriteTag(accountId: string, tagId: number, name: string): Promise<import("./native.generated.js").FavoriteChange> {
+    return this.favoriteChange(`favorite-tags/${id(String(tagId))}`, accountId, "PATCH", { name });
+  }
+  /** Delete a Favorites tag on WeChat, which removes it from every favorite. */
+  deleteFavoriteTag(accountId: string, tagId: number): Promise<import("./native.generated.js").FavoriteChange> {
+    return this.favoriteChange(`favorite-tags/${id(String(tagId))}`, accountId, "DELETE", undefined);
+  }
+  private favoriteChange<T>(path: string, accountId: string, method: string, body: unknown): Promise<T> {
+    return this.request(`v1/accounts/${id(accountId)}/${path}`, { method, body: body === undefined ? undefined : JSON.stringify(body) });
+  }
   /** Read the current request version before accepting or deleting it. */
   contactRequest(accountId: string, requestId: string, signal?: AbortSignal): Promise<NativeContactRequest> {
     return this.request(`v1/accounts/${id(accountId)}/contact-requests/${id(requestId)}`, { signal });

@@ -32,7 +32,13 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("contact_request_not_actionable", StatusCode::CONFLICT),
     ("contact_snapshot_incomplete", StatusCode::CONFLICT),
     ("custom_sticker_not_found", StatusCode::NOT_FOUND),
+    // The server refused the whole Favorites change; nothing changed.
+    ("favorite_change_rejected", StatusCode::BAD_GATEWAY),
+    // A Favorites change was sent but its outcome is unknown; it is not sent
+    // again, and the next sync shows what the server holds.
+    ("favorite_change_uncertain", StatusCode::BAD_GATEWAY),
     ("favorite_not_found", StatusCode::NOT_FOUND),
+    ("favorite_tag_not_found", StatusCode::NOT_FOUND),
     ("forbidden", StatusCode::FORBIDDEN),
     ("forward_disabled", StatusCode::FORBIDDEN),
     ("forward_media_unavailable", StatusCode::CONFLICT),
@@ -46,6 +52,7 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("invalid_contact_input", StatusCode::BAD_REQUEST),
     ("invalid_contact_request_id", StatusCode::BAD_REQUEST),
     ("invalid_contact_snapshot", StatusCode::CONFLICT),
+    ("invalid_favorite_tag", StatusCode::BAD_REQUEST),
     ("invalid_favorite_type", StatusCode::BAD_REQUEST),
     ("invalid_forward_request", StatusCode::BAD_REQUEST),
     ("invalid_group_note_request", StatusCode::BAD_REQUEST),

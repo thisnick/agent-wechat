@@ -17,9 +17,10 @@ mod contact_sync;
 #[path = "favorites.rs"]
 mod favorites;
 pub use favorites::{
-    Favorite, FavoriteChatMessage, FavoriteDataItem, FavoriteDataType, FavoriteFilter,
-    FavoriteLink, FavoriteList, FavoriteLocation, FavoriteSource, FavoriteStatus, FavoriteSummary,
-    FavoriteTag, FavoriteTagRef, FavoriteTags, FavoriteType, FavoriteUsage,
+    Favorite, FavoriteChange, FavoriteChangeOutcome, FavoriteChatMessage, FavoriteDataItem,
+    FavoriteDataType, FavoriteFilter, FavoriteLink, FavoriteList, FavoriteLocation, FavoriteSource,
+    FavoriteStatus, FavoriteSummary, FavoriteTag, FavoriteTagAction, FavoriteTagEdit,
+    FavoriteTagName, FavoriteTagRef, FavoriteTags, FavoriteTagsChange, FavoriteType, FavoriteUsage,
 };
 #[path = "forwards.rs"]
 pub(crate) mod forwards;

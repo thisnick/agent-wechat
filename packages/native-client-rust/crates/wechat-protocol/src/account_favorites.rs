@@ -1,5 +1,8 @@
-//! Account-owned Favorites reads (CGI 438 `getfavinfo`, 400 `favsync` and 402
-//! `batchgetfavitem`). None of them changes anything on the server.
+//! Account-owned Favorites requests: the reads (CGI 438 `getfavinfo`, 400
+//! `favsync` and 402 `batchgetfavitem`) and the changes (CGI 403
+//! `batchdelfavitem`, 6983 `batchbindtags`, 6926 `batchrenametags` and 6919
+//! `batchdeltags`). A change is sent once; when its reply is lost the outcome
+//! is unknown, so never repeat it on that account's behalf: sync instead.
 use super::*;
 use crate::favorites as fav;
 
@@ -55,6 +58,89 @@ impl NativeClient {
                 ))
             },
             move |_, raw| fav::decode_batch(&raw, &requested),
+        )
+        .await
+    }
+
+    /// Delete up to [`fav::DELETE_LIMIT`] distinct, non-zero items. The reply
+    /// has one result per id in request order; only ids with
+    /// [`fav::FavoriteChangeResult::applied`] were deleted. A refused request
+    /// is a [`crate::ServiceRejected`] with [`crate::Service::Favorites`].
+    pub async fn favorites_delete(&self, ids: &[u32]) -> Result<fav::FavoriteChangeReply> {
+        let ids = ids.to_vec();
+        let requested = ids.clone();
+        self.account_single_rpc(
+            move |state| {
+                Ok((
+                    fav::DELETE_CGI,
+                    Cow::Borrowed(fav::DELETE_PATH),
+                    fav::delete_request(state, &ids)?,
+                ))
+            },
+            move |_, raw| fav::decode_delete(&raw, &requested),
+        )
+        .await
+    }
+
+    /// Add tags to items and remove them, all in one request. An entry with
+    /// tag id 0 creates a tag; the tags created come back in
+    /// [`fav::FavoriteChangeReply::tags`]. The reply has no per-entry result:
+    /// the items' tag lists change on the item stream afterwards.
+    pub async fn favorites_bind_tags(
+        &self,
+        bindings: &[fav::FavoriteTagBinding],
+    ) -> Result<fav::FavoriteChangeReply> {
+        let bindings = bindings.to_vec();
+        self.account_single_rpc(
+            move |state| {
+                Ok((
+                    fav::BIND_TAGS_CGI,
+                    Cow::Borrowed(fav::BIND_TAGS_PATH),
+                    fav::bind_tags_request(state, &bindings)?,
+                ))
+            },
+            |_, raw| fav::decode_bind_tags(&raw),
+        )
+        .await
+    }
+
+    /// Rename tags, distinct and non-zero ids. The reply has one result per
+    /// tag in request order, and the renamed tags in
+    /// [`fav::FavoriteChangeReply::tags`].
+    pub async fn favorites_rename_tags(
+        &self,
+        renames: &[fav::FavoriteTagRename],
+    ) -> Result<fav::FavoriteChangeReply> {
+        let renames = renames.to_vec();
+        let ids: Vec<u32> = renames.iter().map(|rename| rename.id).collect();
+        self.account_single_rpc(
+            move |state| {
+                Ok((
+                    fav::RENAME_TAGS_CGI,
+                    Cow::Borrowed(fav::RENAME_TAGS_PATH),
+                    fav::rename_tags_request(state, &renames)?,
+                ))
+            },
+            move |_, raw| fav::decode_rename_tags(&raw, &ids),
+        )
+        .await
+    }
+
+    /// Delete tags, distinct and non-zero ids. The reply has one result per
+    /// tag in request order; the server removes a deleted tag from every item,
+    /// and those items then change on the item stream.
+    pub async fn favorites_delete_tags(&self, ids: &[u32]) -> Result<fav::FavoriteChangeReply> {
+        let ids = ids.to_vec();
+        let requested = ids.clone();
+        self.account_single_rpc(
+            move |state| {
+                Ok((
+                    fav::DELETE_TAGS_CGI,
+                    Cow::Borrowed(fav::DELETE_TAGS_PATH),
+                    fav::delete_tags_request(state, &ids)?,
+                ))
+            },
+            move |_, raw| fav::decode_delete_tags(&raw, &requested),
         )
         .await
     }

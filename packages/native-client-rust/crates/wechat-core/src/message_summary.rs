@@ -503,6 +503,7 @@ pub(crate) fn is_supported_extended_quoted_app_subtype(subtype: i32) -> bool {
 
 /// Extension point for additional app-message subtypes (`24`, `33`, `36`, `50`, `53`, `63`, `2000`, `2001`).
 pub(crate) fn parse_extended_app_summary(
+    content: &str,
     app: roxmltree::Node<'_, '_>,
     subtype: i32,
     title: Option<&str>,
@@ -511,7 +512,7 @@ pub(crate) fn parse_extended_app_summary(
     is_group: bool,
 ) -> Option<MessageSummary> {
     crate::readonly_summaries::parse_extended_app_message(
-        app, subtype, title, own, outgoing, is_group,
+        content, app, subtype, title, own, outgoing, is_group,
     )
 }
 

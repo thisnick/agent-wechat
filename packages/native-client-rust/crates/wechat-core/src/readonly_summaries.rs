@@ -534,7 +534,10 @@ pub(crate) fn is_supported_quoted_subtype(subtype: i32) -> bool {
         || subtype == crate::group_notes::SUBTYPE
 }
 
+/// `content` is the message XML that `app` was parsed from; the Channels card reader in
+/// `wechat-protocol` reads it again rather than taking a `roxmltree` node.
 pub(crate) fn parse_extended_app_message(
+    content: &str,
     app: roxmltree::Node<'_, '_>,
     subtype: i32,
     title: Option<&str>,
@@ -546,7 +549,7 @@ pub(crate) fn parse_extended_app_message(
         24 => parse_note_summary(app, title),
         33 | 36 => parse_mini_program_summary(app, subtype, title),
         crate::contact_cards::CHANNELS_CARD_SUBTYPE => {
-            crate::contact_cards::parse_channels_card(app).map(|card| card.summary)
+            crate::contact_cards::parse_channels_card(content).map(|card| card.summary)
         }
         crate::group_notes::SUBTYPE => crate::group_notes::parse(app, title),
         63 => parse_channels_live_summary(app),

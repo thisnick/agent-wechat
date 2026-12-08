@@ -1,7 +1,6 @@
 //! Owned, fresh incoming controls. These never discharge profile projection.
 use super::{
     authority::CallAuthorityLease,
-    incoming::DecodedCallControl,
     ownership::{AccountAuthority, CallIdentity},
 };
 use crate::{
@@ -12,7 +11,10 @@ use std::{collections::BTreeMap, sync::Weak, time::Duration};
 use std::{sync::Arc, time::Instant};
 use tokio::sync::watch;
 use wechat_protocol::{
-    calls::incoming::NotificationPayload,
+    calls::{
+        incoming::NotificationPayload,
+        system_message::{decode_system_control, DecodedCallControl},
+    },
     wire::{decode_add_message, SyncBatch},
 };
 
@@ -374,7 +376,7 @@ pub(crate) fn after_sync_staged(
         if !fresh_invitation(source, received / 1000) {
             continue;
         }
-        let Ok(Some(control)) = super::incoming::decode_system_control(&message) else {
+        let Ok(Some(control)) = decode_system_control(&message) else {
             continue;
         };
         let conference = message.from.ends_with("@chatroom");

@@ -6,30 +6,39 @@
 //! not complete an official profile projection or advance its cursor. Retain
 //! the original message for unknown effects, whether this returns None or Err.
 
-use anyhow::{ensure, Context, Result};
-use base64::{engine::general_purpose::STANDARD, Engine};
-use wechat_protocol::{
+use crate::{
     calls::{
         incoming::{CarrierKind, ConferenceNotification, NotificationCarrier, NotificationPayload},
         signaling::MAX_SIGNALING_BYTES,
     },
     wire::AddMessage,
 };
+use anyhow::{ensure, Context, Result};
+use base64::{engine::general_purpose::STANDARD, Engine};
 
+/// Top-level call system message family.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum NotificationFamily {
+    /// `<sysmsg type="ilinkvoip">` notification.
     ILinkVoip,
+    /// `<sysmsg type="voipmt">` notification.
     VoipMt,
 }
 
 /// All three protobuf layers remain available; unknown fields are not discarded.
 /// No audio/video interpretation or account/call authority is inferred here.
+#[non_exhaustive]
 pub struct DecodedCallControl {
     /// Group transport prefix, without granting caller or membership authority.
     pub source_sender: Option<String>,
+    /// Matched system-message family (`ilinkvoip` or `voipmt`).
     pub family: NotificationFamily,
+    /// Outer notification carrier layer.
     pub carrier: NotificationCarrier,
+    /// Conference notification routing layer.
     pub conference: ConferenceNotification,
+    /// Inner signaling payload layer.
     pub payload: NotificationPayload,
 }
 
@@ -159,7 +168,7 @@ fn decode_base64(text: &str) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wechat_protocol::protobuf as p;
+    use crate::protobuf as p;
 
     fn message(kind: i32, xml: &str) -> AddMessage {
         AddMessage {
@@ -208,6 +217,27 @@ mod tests {
             "<sysmsg type='{family}'><voipmt><{child}>{}</{child}></voipmt></sysmsg>",
             STANDARD.encode(raw)
         )
+    }
+
+    /// Invite carrier written by hand from the protobuf wire rules, not by `p::message`:
+    /// field 6 (bytes) holding {1: 2, 2: {1: 42, 2: 43, 3: 7, 4: 2, 99: 1}, 90: "future"},
+    /// then field 88 = 9.
+    const HAND_ENCODED_INVITE: &[u8] = &[
+        0x32, 0x18, 0x08, 0x02, 0x12, 0x0b, 0x08, 0x2a, 0x10, 0x2b, 0x18, 0x07, 0x20, 0x02, 0x98,
+        0x06, 0x01, 0xd2, 0x05, 0x06, b'f', b'u', b't', b'u', b'r', b'e', 0xc0, 0x05, 0x09,
+    ];
+
+    #[test]
+    fn hand_encoded_invite_decodes_like_the_built_one() {
+        assert_eq!(HAND_ENCODED_INVITE, carrier(true).as_slice());
+        let input = message(10002, &xml("voipmt", "invite", HAND_ENCODED_INVITE));
+        let control = decode_system_control(&input).unwrap().unwrap();
+        assert_eq!(control.family, NotificationFamily::VoipMt);
+        assert_eq!(p::scalar(control.carrier.fields(), 88).unwrap(), 9);
+        assert_eq!(
+            p::data(&control.conference.unknown_fields, 90).unwrap(),
+            b"future"
+        );
     }
 
     #[test]
