@@ -36,8 +36,9 @@ fn a_link_with_empty_card_elements_has_no_card() {
     let content = "<contentStyle>3</contentStyle><title>T</title>\
                    <contentUrl>https://example.invalid/p</contentUrl>";
     let row = stored(content, EMPTY_PARTS);
-    // The store keeps the empty elements, with liteApp's three fields.
-    assert!(row.contains("<musicInfo></musicInfo>") || row.contains("<musicInfo/>"));
+    // The store keeps the empty elements, with liteApp's three fields;
+    // `<musicInfo>`, whose children are all optional, has none.
+    assert!(row.contains("<musicInfo/>"), "{row}");
     assert!(row.contains("<liteApp><appId></appId><path></path><query></query></liteApp>"));
     assert!(row.contains("<weappInfo>"));
     assert_eq!(MomentCard::parse(&row).unwrap(), None);
@@ -72,6 +73,31 @@ fn a_link_sent_as_url_is_stored_as_content_url() {
     );
     let (written, url) = link("<url>https://example.invalid/u</url><contentUrl/>");
     assert_eq!((written.as_str(), url.as_str()), ("<ContentObject>", ""));
+}
+
+#[test]
+fn a_chat_history_with_no_child_is_written_self_closing() {
+    // Every `<chatbothistory>` child is optional (texts when not empty,
+    // numbers when not zero), and pugixml writes an element without children
+    // as `<tag/>`.
+    for history in [
+        "<chatbothistory/>",
+        "<chatbothistory><filetype>0</filetype><md5></md5></chatbothistory>",
+    ] {
+        let row = stored(&format!("<contentStyle>60</contentStyle>{history}"), "");
+        assert!(
+            row.contains("<mediaList/><chatbothistory/></ContentObject>"),
+            "{row}"
+        );
+    }
+    let row = stored(
+        "<contentStyle>60</contentStyle><chatbothistory><apptype>2</apptype></chatbothistory>",
+        "",
+    );
+    assert!(
+        row.contains("<chatbothistory><apptype>2</apptype></chatbothistory>"),
+        "{row}"
+    );
 }
 
 #[test]

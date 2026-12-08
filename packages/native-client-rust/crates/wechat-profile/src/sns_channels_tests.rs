@@ -121,16 +121,19 @@ fn a_media_cover_replaces_the_direct_cover_whenever_it_is_there() {
         "{row}"
     );
     assert_eq!(card(&row).cover_url, "https://finder.invalid/media.jpg");
-    // An empty `<media><coverUrl/>` still replaces it, leaving no cover.
-    let row = live("<media><coverUrl/></media>");
-    assert!(
-        row.contains(
-            "<finderLive><finderLiveID>1</finderLiveID>\
-             <media><width>0</width><height>0</height></media></finderLive>"
-        ),
-        "{row}"
-    );
-    assert_eq!(card(&row).cover_url, "");
+    // An empty `<media><coverUrl>`, in either spelling, still replaces it,
+    // leaving no cover.
+    for empty in ["<coverUrl/>", "<coverUrl></coverUrl>"] {
+        let row = live(&format!("<media>{empty}</media>"));
+        assert!(
+            row.contains(
+                "<finderLive><finderLiveID>1</finderLiveID>\
+                 <media><width>0</width><height>0</height></media></finderLive>"
+            ),
+            "{row}"
+        );
+        assert_eq!(card(&row).cover_url, "");
+    }
     // `<media>` without a cover leaves the direct one.
     let row = live("<media><width>720</width></media>");
     assert!(
@@ -178,6 +181,23 @@ fn a_live_stream_sent_as_an_invite_keeps_that_form() {
         )
     );
     assert_eq!(card.cover_url, "https://finder.invalid/cover.jpg");
+}
+
+#[test]
+fn an_invite_with_no_child_is_written_self_closing() {
+    // Every invite child is optional, and pugixml writes an element without
+    // children as `<tag/>`; `<finderLive>` always has its `<media>`.
+    for invite in [
+        "<finderLiveInvite/>",
+        "<finderLiveInvite><liveStatus>1</liveStatus><media><width>1</width></media></finderLiveInvite>",
+    ] {
+        let row = stored(&format!("<contentStyle>34</contentStyle>{invite}"));
+        assert!(
+            row.contains("<mediaList/><finderLiveInvite/></ContentObject>"),
+            "{row}"
+        );
+        assert_eq!(MomentCard::parse(&row).unwrap(), None);
+    }
 }
 
 #[test]

@@ -106,20 +106,22 @@ pub(crate) fn write_timeline(x: &mut Xml, t: Src<'_, '_>, overlay: &TimelineOver
     }
     if t.child("musicInfo").present() {
         let music = t.child("musicInfo");
-        x.open("musicInfo");
-        for tag in [
-            "title",
-            "singer",
-            "webUrl",
-            "dataUrl",
-            "lowBandUrl",
-            "appId",
-            "nsCoverImg",
-            "nsCoverImgHD",
-        ] {
-            x.text_if(tag, music.str(tag));
-        }
-        x.close("musicInfo");
+        x.parent("musicInfo", |x| {
+            texts_if(
+                x,
+                music,
+                &[
+                    "title",
+                    "singer",
+                    "webUrl",
+                    "dataUrl",
+                    "lowBandUrl",
+                    "appId",
+                    "nsCoverImg",
+                    "nsCoverImgHD",
+                ],
+            );
+        });
     }
     if t.child("weappInfo").present() {
         write_weapp(x, t.child("weappInfo"));
@@ -411,33 +413,14 @@ fn write_finder_media_list(x: &mut Xml, f: Src<'_, '_>, tags: &[&str]) {
     }
     x.open("mediaList");
     for item in items {
-        let before = x.out.len();
-        x.open("media");
-        let opened = x.out.len();
-        texts_if(x, item, tags);
-        if x.out.len() == opened {
-            x.out.truncate(before);
-            x.empty("media");
-        } else {
-            x.close("media");
-        }
+        x.parent("media", |x| texts_if(x, item, tags));
     }
     x.close("mediaList");
 }
 
 fn write_object_ref(x: &mut Xml, tag: &str, r: Src<'_, '_>) {
-    if !r.present() {
-        return;
-    }
-    let before = x.out.len();
-    x.open(tag);
-    let opened = x.out.len();
-    texts_if(x, r, &["objectId", "objectNonceId"]);
-    if x.out.len() == opened {
-        x.out.truncate(before);
-        x.empty(tag);
-    } else {
-        x.close(tag);
+    if r.present() {
+        x.parent(tag, |x| texts_if(x, r, &["objectId", "objectNonceId"]));
     }
 }
 
@@ -539,32 +522,33 @@ fn write_finder_live(x: &mut Xml, c: Src<'_, '_>) {
     } else {
         f.str("coverUrl")
     };
-    x.open(tag);
-    texts_if(
-        x,
-        f,
-        &[
-            "finderLiveID",
-            "finderUsername",
-            "finderObjectID",
-            "finderNonceID",
-        ],
-    );
-    x.text_if("coverUrl", cover);
-    texts_if(x, f, &["nickname", "headUrl", "desc"]);
-    if invite {
-        texts_if(x, f, &["liveMicId", "liveMicSdkUserId"]);
-    } else {
-        texts_if(x, f, &["liveStatus", "authIconUrl", "authIconTypeStr"]);
-        // Always written, with the two sizes, which are read as signed and
-        // written as unsigned numbers.
-        x.open("media");
+    // An invite with no child is written `<finderLiveInvite/>`.
+    x.parent(tag, |x| {
+        texts_if(
+            x,
+            f,
+            &[
+                "finderLiveID",
+                "finderUsername",
+                "finderObjectID",
+                "finderNonceID",
+            ],
+        );
         x.text_if("coverUrl", cover);
-        x.number("width", as_i32(media.str("width")) as u32);
-        x.number("height", as_i32(media.str("height")) as u32);
-        x.close("media");
-    }
-    x.close(tag);
+        texts_if(x, f, &["nickname", "headUrl", "desc"]);
+        if invite {
+            texts_if(x, f, &["liveMicId", "liveMicSdkUserId"]);
+        } else {
+            texts_if(x, f, &["liveStatus", "authIconUrl", "authIconTypeStr"]);
+            // Always written, with the two sizes, which are read as signed
+            // and written as unsigned numbers.
+            x.open("media");
+            x.text_if("coverUrl", cover);
+            x.number("width", as_i32(media.str("width")) as u32);
+            x.number("height", as_i32(media.str("height")) as u32);
+            x.close("media");
+        }
+    });
 }
 
 fn write_ting_listen(x: &mut Xml, t: Src<'_, '_>) {
@@ -659,14 +643,15 @@ fn write_note(x: &mut Xml, n: Src<'_, '_>) {
 }
 
 fn write_chatbot_history(x: &mut Xml, c: Src<'_, '_>) {
-    x.open("chatbothistory");
-    texts_if(x, c, &["format", "version", "fileid", "aeskey"]);
-    for tag in ["filetype", "apptype"] {
-        let value = as_u32(c.str(tag));
-        if value != 0 {
-            x.number(tag, value);
+    // Every child is optional; with none it is `<chatbothistory/>`.
+    x.parent("chatbothistory", |x| {
+        texts_if(x, c, &["format", "version", "fileid", "aeskey"]);
+        for tag in ["filetype", "apptype"] {
+            let value = as_u32(c.str(tag));
+            if value != 0 {
+                x.number(tag, value);
+            }
         }
-    }
-    texts_if(x, c, &["md5", "summary"]);
-    x.close("chatbothistory");
+        texts_if(x, c, &["md5", "summary"]);
+    });
 }
