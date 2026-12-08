@@ -122,7 +122,8 @@ fn integer(value: impl ToString) -> SqlValue {
 /// The flag column a record sets: mask & value, with bit 1 added for the
 /// account itself (`MergeAccountInfoToSelfContact`).
 fn flag(fields: &[p::Field], own: bool) -> u32 {
-    let flag = (varint(fields, FLAG_MASK).unwrap_or(0) & varint(fields, FLAG_VALUE).unwrap_or(0)) as u32;
+    let flag =
+        (varint(fields, FLAG_MASK).unwrap_or(0) & varint(fields, FLAG_VALUE).unwrap_or(0)) as u32;
     if own {
         flag | 1
     } else {
@@ -179,7 +180,10 @@ fn record_columns(record: &ContactRecord, fields: &[p::Field], own: bool) -> Res
         );
     }
     for (number, column) in UINT_COLUMNS {
-        out.insert(column.into(), integer(varint(fields, number).unwrap_or(0) as u32));
+        out.insert(
+            column.into(),
+            integer(varint(fields, number).unwrap_or(0) as u32),
+        );
     }
     let flag = flag(fields, own);
     out.insert("flag".into(), integer(flag));

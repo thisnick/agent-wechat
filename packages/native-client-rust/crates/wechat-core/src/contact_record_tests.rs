@@ -162,7 +162,10 @@ fn a_wecom_record_replaces_the_columns_and_keeps_its_extra_buffer() {
     // {1: {1: "w@openim"}, 2: {1: "WeCom"}, 7: 0xffffffff, 8: 1}
     core.apply_sync_command(
         "one",
-        &command(2, "0a0a0a0877406f70656e696d12070a055765436f6d38ffffffff0f4001"),
+        &command(
+            2,
+            "0a0a0a0877406f70656e696d12070a055765436f6d38ffffffff0f4001",
+        ),
         "wecom",
         "live",
     )
