@@ -27,6 +27,8 @@ use std::{
 };
 use unicode_width::UnicodeWidthStr;
 use wechat_store::{DatabaseInspection, WalInspection};
+#[path = "doctor_storage.rs"]
+mod storage;
 
 const TROUBLESHOOTING_DAEMON_URL: &str =
     "https://thisnick.github.io/agent-wechat/reference/troubleshooting/#starting-the-daemon";
@@ -34,7 +36,6 @@ const DOCKER_HINT: &str =
     "For daemons running in Docker, run `docker exec <container> wx daemon doctor`.";
 const WARN_FREE_BYTES: u64 = 256 * 1024 * 1024;
 const FAIL_FREE_BYTES: u64 = 32 * 1024 * 1024;
-const WARN_CONTROL_BYTES: i64 = 512 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -2577,7 +2578,7 @@ async fn check_running_daemon(
         let storage_path = format!("v1/accounts/{}/storage", crate::encode(id));
         match tokio::time::timeout(Duration::from_secs(3), remote.get(&storage_path)).await {
             Ok(Ok(usage)) => {
-                evaluate_live_storage(id, &usage, checks);
+                storage::evaluate_live_storage(id, &usage, checks);
             }
             Ok(Err(err)) => {
                 let err_text = err.to_string();
@@ -2615,66 +2616,6 @@ async fn check_running_daemon(
                 ));
             }
         }
-    }
-}
-
-fn evaluate_live_storage(account_id: &str, usage: &Value, checks: &mut Vec<Check>) {
-    let file_bytes = usage["fileBytes"].as_i64().unwrap_or(0);
-    let free_bytes = usage["freeBytes"].as_i64().unwrap_or(0);
-    let unresolved = &usage["unresolved"];
-    let blocked = unresolved["syncBatchesBlocked"].as_i64().unwrap_or(0);
-    let sends_review = unresolved["sendsNeedReview"].as_i64().unwrap_or(0);
-    let media_review = unresolved["mediaJobsNeedReview"].as_i64().unwrap_or(0);
-    let group_review = unresolved["groupMutationsNeedReview"].as_i64().unwrap_or(0);
-    let contact_review = unresolved["contactMutationsNeedReview"]
-        .as_i64()
-        .unwrap_or(0);
-    let recall_review = unresolved["recallsNeedReview"].as_i64().unwrap_or(0);
-    let total_review = sends_review + media_review + group_review + contact_review + recall_review;
-
-    let mut warnings = Vec::new();
-    let mut next = Vec::new();
-    if file_bytes >= WARN_CONTROL_BYTES {
-        warnings.push(format!(
-            "control.sqlite is large ({}, {} reclaimable free pages)",
-            format_bytes(file_bytes.max(0) as u64),
-            format_bytes(free_bytes.max(0) as u64)
-        ));
-        next.push(format!(
-            "Inspect table sizes with `wx --account {account_id} store usage` while stopped."
-        ));
-    }
-    if blocked > 0 {
-        warnings.push(format!("{blocked} blocked sync batch(es)"));
-        next.push(format!(
-            "Inspect blocked controls with `wx --account {account_id} store usage` or upgrade wx."
-        ));
-    }
-    if total_review > 0 {
-        warnings.push(format!(
-            "{total_review} item(s) in needs_review (sends: {sends_review}, media jobs: {media_review}, groups: {group_review}, contacts: {contact_review}, recalls: {recall_review})"
-        ));
-        next.push("Check the chat on your phone before retrying any needs_review send.".into());
-    }
-
-    if !warnings.is_empty() {
-        checks.push(Check::warn(
-            format!("account.{account_id}.storage"),
-            format!(
-                "Account {account_id} control.sqlite ({}): {}",
-                format_bytes(file_bytes.max(0) as u64),
-                warnings.join("; ")
-            ),
-            Some(next.join(" ")),
-        ));
-    } else {
-        checks.push(Check::ok(
-            format!("account.{account_id}.storage"),
-            format!(
-                "Account {account_id} control.sqlite {}, 0 blocked sync batches, 0 needs_review items",
-                format_bytes(file_bytes.max(0) as u64)
-            ),
-        ));
     }
 }
 
