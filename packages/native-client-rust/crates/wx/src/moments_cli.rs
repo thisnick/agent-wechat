@@ -1,5 +1,6 @@
-//! `wx moments`: list the feed or one person's album, read one post and save a
-//! post's photo or video.
+//! `wx moments`: list the feed or one person's album, read one post, save a
+//! post's photo or video, list notices, and like, unlike, comment on and
+//! delete a comment of a post.
 use super::*;
 
 #[derive(Subcommand)]
@@ -40,6 +41,49 @@ pub enum MomentsCommand {
         /// File to create; an existing file is never replaced.
         #[arg(short, long)]
         output: PathBuf,
+    },
+    /// List the likes, comments, replies and mentions on your posts and
+    /// comments that the Moments sync stored, newest first.
+    Notices {
+        /// Only unread notices.
+        #[arg(long)]
+        unread: bool,
+        /// Continue below this notice ID: the previous page's `next`.
+        #[arg(long)]
+        before: Option<String>,
+        /// Return at most this many notices (1-100, default 20).
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..=100))]
+        limit: Option<u32>,
+    },
+    /// Like a post. Liking a post you already like changes nothing.
+    Like {
+        /// Post ID from wx moments list.
+        id: String,
+    },
+    /// Take your like of a post back.
+    Unlike {
+        /// Post ID from wx moments list.
+        id: String,
+    },
+    /// Comment on a post, or reply to one of its comments. It is sent once:
+    /// retry with the printed idempotency key, never without it.
+    Comment {
+        /// Post ID from wx moments list.
+        id: String,
+        /// Comment text.
+        text: String,
+        /// Reply to this comment ID, from the post's comments.
+        #[arg(long)]
+        reply_to: Option<String>,
+        #[command(flatten)]
+        options: MutationOptions,
+    },
+    /// Delete one of your comments on a post.
+    Uncomment {
+        /// Post ID from wx moments list.
+        id: String,
+        /// Comment ID, from the post's comments.
+        comment: String,
     },
 }
 
@@ -106,6 +150,57 @@ pub(super) async fn run(r: &Remote, command: MomentsCommand) -> Result<Value> {
             private_media_output(&output, response, MAX_MEDIA_BYTES, size, digest.as_deref())
                 .await?;
             Ok(json!({"output": output, "byteLength": size, "mediaType": media_type}))
+        }
+        MomentsCommand::Notices {
+            unread,
+            before,
+            limit,
+        } => {
+            r.get(&query(
+                r.path("moment-notices")?,
+                &[
+                    ("unread", unread.then(|| "true".to_owned())),
+                    ("before", before),
+                    ("limit", limit.map(|n| n.to_string())),
+                ],
+            ))
+            .await
+        }
+        MomentsCommand::Like { id } => {
+            let path = r.path(&format!("moments/{}/like", encode(&id)))?;
+            r.request(reqwest::Method::PUT, &path, None, None).await
+        }
+        MomentsCommand::Unlike { id } => {
+            let path = r.path(&format!("moments/{}/like", encode(&id)))?;
+            r.request(reqwest::Method::DELETE, &path, None, None).await
+        }
+        MomentsCommand::Comment {
+            id,
+            text,
+            reply_to,
+            options,
+        } => {
+            let key = options
+                .idempotency_key
+                .clone()
+                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+            let path = r.path(&format!("moments/{}/comments", encode(&id)))?;
+            let body = json!({"text": text, "replyTo": reply_to});
+            let op = r
+                .request(reqwest::Method::POST, &path, Some(body), Some(&key))
+                .await?;
+            let wait = if options.detach { 0 } else { options.wait };
+            let mut op = wait_operation(r, op, wait).await?;
+            op["idempotencyKey"] = key.into();
+            Ok(op)
+        }
+        MomentsCommand::Uncomment { id, comment } => {
+            let path = r.path(&format!(
+                "moments/{}/comments/{}",
+                encode(&id),
+                encode(&comment)
+            ))?;
+            r.request(reqwest::Method::DELETE, &path, None, None).await
         }
     }
 }

@@ -1,4 +1,16 @@
-import type { Moment, MomentMediaQuery, MomentPage, MomentQuery, MomentsQuery, NativeContactLabelList, NativeOperation } from "./native.generated.js";
+import type {
+  Moment,
+  MomentCommentBody,
+  MomentCommentOperation,
+  MomentMediaQuery,
+  MomentNoticePage,
+  MomentNoticesQuery,
+  MomentPage,
+  MomentQuery,
+  MomentsQuery,
+  NativeContactLabelList,
+  NativeOperation,
+} from "./native.generated.js";
 import type { NativeBinaryContent } from "./native-images.ts";
 import { NativeImageMethods } from "./native-images.ts";
 import { id } from "./native-transport.ts";
@@ -54,6 +66,41 @@ export class NativeSocialMethods extends NativeImageMethods {
     if (variant !== undefined && variant !== "thumb" && variant !== "full") throw new Error("Invalid Moments media variant");
     const path = `v1/accounts/${id(accountId)}/moments/${id(postId)}/media/${index}/content${variant ? `?variant=${variant}` : ""}`;
     return this.binaryContent(path, ["image/", "video/"], maxBytes, signal);
+  }
+  /**
+   * List the likes, comments, replies and mentions on this account's posts and comments that the Moments sync
+   * stored in the profile, newest first. Pass the previous page's `next` as `before` for the next page.
+   */
+  momentNotices(accountId: string, query: MomentNoticesQuery = {}, signal?: AbortSignal): Promise<MomentNoticePage> {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) if (value !== undefined) params.set(key, String(value));
+    return this.request(`v1/accounts/${id(accountId)}/moment-notices${params.size ? `?${params}` : ""}`, { signal });
+  }
+  /** Like a post and return it. A post already liked is returned without a request; repeating it is safe. */
+  likeMoment(accountId: string, postId: string): Promise<Moment> {
+    return this.request(`v1/accounts/${id(accountId)}/moments/${id(postId)}/like`, { method: "PUT" });
+  }
+  /** Take this account's like of a post back and return the post. Repeating it is safe. */
+  unlikeMoment(accountId: string, postId: string): Promise<Moment> {
+    return this.request(`v1/accounts/${id(accountId)}/moments/${id(postId)}/like`, { method: "DELETE" });
+  }
+  /**
+   * Comment on a post, or reply to one of its comments with `replyTo`. The comment is sent once; poll the returned
+   * operation. Retry only with the same `idempotencyKey`, which returns the same operation: when WeChat may have the
+   * comment but the outcome is unknown it stops at `needs_review` and is never sent again.
+   */
+  commentMoment(accountId: string, postId: string, body: MomentCommentBody, idempotencyKey: string): Promise<MomentCommentOperation> {
+    if (typeof idempotencyKey !== "string" || !idempotencyKey || idempotencyKey.length > 200 || /[\r\n]/.test(idempotencyKey))
+      throw new Error("Invalid comment idempotency key");
+    return this.request(`v1/accounts/${id(accountId)}/moments/${id(postId)}/comments`, {
+      method: "POST",
+      body: JSON.stringify(body),
+      headers: { "Idempotency-Key": idempotencyKey },
+    });
+  }
+  /** Delete one of this account's comments on a post and return the post. Repeating it is safe. */
+  deleteMomentComment(accountId: string, postId: string, commentId: string): Promise<Moment> {
+    return this.request(`v1/accounts/${id(accountId)}/moments/${id(postId)}/comments/${id(commentId)}`, { method: "DELETE" });
   }
 }
 
