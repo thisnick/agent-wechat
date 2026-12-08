@@ -281,6 +281,7 @@ codes! {
     MISSING_PARSED_MESSAGE = "missing_parsed_message",
     MISSING_UPLOADED_FILE = "missing_uploaded_file",
     MISSING_VERIFIED_MESSAGE_SEQUENCE = "missing_verified_message_sequence",
+    MOMENT_COMMENT_NOT_DELETABLE = "moment_comment_not_deletable",
     MOMENT_COMMENT_NOT_FOUND = "moment_comment_not_found",
     MOMENT_COMMENT_NOT_OWN = "moment_comment_not_own",
     MOMENT_MEDIA_UNAVAILABLE = "moment_media_unavailable",

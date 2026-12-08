@@ -70,11 +70,15 @@ async fn a_like_sends_the_author_and_stores_the_reply_post() {
         BIG + 1,
         request.create_time
     )));
-    // Liking again sends nothing.
+    // Liking again sends the like again, as the official client does: the
+    // stored post may be out of date.
+    let mut liked = post(BIG + 1, "wxid_author");
+    liked.likes = vec![like(OWN)];
+    *lab.comment.lock().unwrap() = Some(Ok(Some(liked)));
     core.like_moment("one", &(BIG + 1).to_string())
         .await
         .unwrap();
-    assert_eq!(sent(&lab).len(), 1);
+    assert_eq!(sent(&lab).len(), 2);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -86,7 +90,19 @@ async fn an_unlike_and_a_deletion_remove_the_entry_only_after_wechat_accepts() {
     object.likes = vec![like(OWN), like("wxid_friend")];
     let mut friend = own_comment(8, "theirs");
     friend.username = "wxid_friend".into();
-    object.comments = vec![own_comment(9, "first"), own_comment(41, "second"), friend];
+    // Comment 9 shares its 32-bit ID with comment 500, which has a 64-bit ID;
+    // comment 77 has only a 64-bit ID.
+    let mut shared = own_comment(9, "shared");
+    shared.comment_id2 = 500;
+    let mut wide = own_comment(0, "wide");
+    wide.comment_id2 = 77;
+    object.comments = vec![
+        own_comment(9, "first"),
+        own_comment(41, "second"),
+        friend,
+        shared,
+        wide,
+    ];
     store(&core, object).await;
     let id = (BIG + 1).to_string();
     // A refused unlike changes nothing.
@@ -98,12 +114,12 @@ async fn an_unlike_and_a_deletion_remove_the_entry_only_after_wechat_accepts() {
     let moment = core.unlike_moment("one", &id).await.unwrap();
     assert!(!moment.liked_by_me);
     assert_eq!(moment.likes.len(), 1);
-    // Unliking again sends nothing.
+    // Unliking again sends the unlike again.
     core.unlike_moment("one", &id).await.unwrap();
-    assert_eq!(sent(&lab).len(), 2);
+    assert_eq!(sent(&lab).len(), 3);
     let moment = core.delete_moment_comment("one", &id, "41").await.unwrap();
     let left: Vec<_> = moment.comments.iter().map(|c| c.id.as_str()).collect();
-    assert_eq!(left, ["9", "8"]);
+    assert_eq!(left, ["9", "8", "500", "77"]);
     let requests = sent(&lab);
     assert!(matches!(
         requests.last(),
@@ -112,6 +128,16 @@ async fn an_unlike_and_a_deletion_remove_the_entry_only_after_wechat_accepts() {
             ObjectOp::DeleteComment { comment_id: 41 }
         ))
     ));
+    // Deleting comment 9 leaves comment 500, which shares its 32-bit ID.
+    let moment = core.delete_moment_comment("one", &id, "9").await.unwrap();
+    let left: Vec<_> = moment.comments.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(left, ["8", "500", "77"]);
+    // A comment without a 32-bit ID can't be named in the request.
+    let error = core
+        .delete_moment_comment("one", &id, "77")
+        .await
+        .unwrap_err();
+    assert!(codes::MOMENT_COMMENT_NOT_DELETABLE.is(&error));
     // Another account's comment, or one that is not there, is refused first.
     let error = core
         .delete_moment_comment("one", &id, "8")
@@ -123,7 +149,7 @@ async fn an_unlike_and_a_deletion_remove_the_entry_only_after_wechat_accepts() {
         .await
         .unwrap_err();
     assert!(codes::MOMENT_COMMENT_NOT_FOUND.is(&error));
-    assert_eq!(sent(&lab).len(), 3);
+    assert_eq!(sent(&lab).len(), 5);
 }
 
 fn input(text: &str, reply_to: Option<&str>) -> MomentCommentInput {

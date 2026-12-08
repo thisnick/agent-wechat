@@ -406,7 +406,10 @@ fn an_unlike_and_a_comment_deletion_rewrite_the_row_as_the_official_client() {
     .unwrap();
     let edited = stage_moment_edit(
         unliked.content.as_deref().unwrap(),
-        &MomentEdit::RemoveComment(41),
+        &MomentEdit::RemoveComment {
+            comment_id: 41,
+            comment_64id: 0,
+        },
     )
     .unwrap()
     .unwrap();
@@ -423,15 +426,55 @@ fn an_unlike_and_a_comment_deletion_rewrite_the_row_as_the_official_client() {
     // Nothing to remove leaves the row alone, and so does a bare
     // `<TimelineObject>` row, which holds no likes or comments.
     assert!(
-        stage_moment_edit(fixtures::TEXT_POST, &MomentEdit::RemoveComment(77))
+        stage_moment_edit(fixtures::TEXT_POST, &remove_comment(77, 0))
             .unwrap()
             .is_none()
     );
+    // Comment 9 has no 64-bit ID: a 64-bit ID, or no ID at all, names
+    // nothing, even with 9 as the 32-bit ID.
+    for (id, id64) in [(9, 5), (0, 0)] {
+        assert!(
+            stage_moment_edit(fixtures::TEXT_POST, &remove_comment(id, id64))
+                .unwrap()
+                .is_none()
+        );
+    }
     let bare = "<TimelineObject><id>14200000000000000101</id><username>wxid_sample_self</username></TimelineObject>";
     assert!(stage_moment_edit(bare, &MomentEdit::RemoveLike(OWN.into()))
         .unwrap()
         .is_none());
-    assert!(stage_moment_edit("<other/>", &MomentEdit::RemoveComment(9)).is_err());
+    assert!(stage_moment_edit("<other/>", &remove_comment(9, 0)).is_err());
+}
+
+fn remove_comment(comment_id: i32, comment_64id: u64) -> MomentEdit {
+    MomentEdit::RemoveComment {
+        comment_id,
+        comment_64id,
+    }
+}
+
+#[test]
+fn a_comment_deletion_removes_only_the_comment_with_the_named_ids() {
+    // Two comments share 32-bit ID 9; one has a 64-bit ID.
+    let second = fixtures::TEXT_POST.replace(
+        "</comment_user_list>",
+        "<user_comment><comment_id>9</comment_id><comment_64id>700</comment_64id>\
+         <username>wxid_sample_friend</username><content>other</content><type>2</type>\
+         </user_comment></comment_user_list>",
+    );
+    let left = |edit: MomentEdit| {
+        let row = stage_moment_edit(&second, &edit).unwrap().unwrap();
+        let content = row.content.unwrap();
+        let doc = roxmltree::Document::parse(&content).unwrap();
+        doc.descendants()
+            .filter(|n| n.has_tag_name("comment_64id"))
+            .map(|n| n.text().unwrap_or_default().to_owned())
+            .collect::<Vec<_>>()
+    };
+    // By its 64-bit ID: only that comment goes.
+    assert_eq!(left(remove_comment(9, 700)), ["0"]);
+    // By the 32-bit ID: only the comment without a 64-bit ID goes.
+    assert_eq!(left(remove_comment(9, 0)), ["700"]);
 }
 
 #[test]

@@ -76,7 +76,7 @@ export class NativeSocialMethods extends NativeImageMethods {
     for (const [key, value] of Object.entries(query)) if (value !== undefined) params.set(key, String(value));
     return this.request(`v1/accounts/${id(accountId)}/moment-notices${params.size ? `?${params}` : ""}`, { signal });
   }
-  /** Like a post and return it. A post already liked is returned without a request; repeating it is safe. */
+  /** Like a post and return it. Repeating it is safe. */
   likeMoment(accountId: string, postId: string): Promise<Moment> {
     return this.request(`v1/accounts/${id(accountId)}/moments/${id(postId)}/like`, { method: "PUT" });
   }

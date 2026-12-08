@@ -397,7 +397,8 @@ field wechat_profile::MomentCommentImage::thumb_url_token | alloc::string::Strin
 field wechat_profile::MomentCommentImage::token | alloc::string::String | Photo token.
 field wechat_profile::MomentCommentImage::url | alloc::string::String | Photo address.
 field wechat_profile::MomentCommentImage::width | u32 | Width.
-field wechat_profile::MomentEdit::RemoveComment::0 | i32 | -
+field wechat_profile::MomentEdit::RemoveComment::comment_64id | u64 | 64-bit comment ID, or 0.
+field wechat_profile::MomentEdit::RemoveComment::comment_id | i32 | 32-bit comment ID.
 field wechat_profile::MomentEdit::RemoveLike::0 | alloc::string::String | -
 field wechat_profile::MomentEmojiData::aes_key | alloc::string::String | AES key of the encrypted sticker.
 field wechat_profile::MomentEmojiData::designer_id | alloc::string::String | Designer ID.
@@ -1796,7 +1797,7 @@ variant wechat_profile::KeyInfoSource::LatestDatabaseRow | - | MISSING DOC
 variant wechat_profile::KeyInfoSource::LegacyFallback | - | MISSING DOC
 variant wechat_profile::MediaPayload::Bytes | (&'a [u8]) | Bytes held in memory.
 variant wechat_profile::MediaPayload::File | { public fields } | A private file the caller owns and has already checked. `length` is the file's expected size; any other size is refused.
-variant wechat_profile::MomentEdit::RemoveComment | (i32) | Remove every comment with this 32-bit comment ID. Nothing marks it deleted: the entry is gone.
+variant wechat_profile::MomentEdit::RemoveComment | { public fields } | Remove the comment with these IDs, matched as a deleted comment's notices are: by the 64-bit ID when it is nonzero, otherwise by the 32-bit ID among comments without a 64-bit one. With neither, nothing is removed. Nothing marks it deleted: the entry is gone.
 variant wechat_profile::MomentEdit::RemoveLike | (alloc::string::String) | Remove every like by this WeChat ID.
 variant wechat_profile::MomentMediaVariant::Full | - | The full photo (cache kind 2).
 variant wechat_profile::MomentMediaVariant::Thumb | - | The first thumbnail (cache kind 1).

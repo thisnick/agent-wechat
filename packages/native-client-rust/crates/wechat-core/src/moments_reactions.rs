@@ -251,17 +251,16 @@ impl Core {
         .await
     }
 
-    /// Like a post. A post this account already likes is returned as it is,
-    /// without a request.
+    /// Like a post. The like is sent whatever the stored post holds, as the
+    /// official client sends it when tapped: the Moments sync does not bring
+    /// this account's likes on other posts up to date, and a repeated like
+    /// leaves the same state.
     pub async fn like_moment(self: &Arc<Self>, account: &str, id: &str) -> Result<Moment> {
         let id = parse_id(id)?;
         self.store.account(account)?;
         async {
             let post = self.moment_post(account, id, false).await?;
-            let (own, nickname) = self.moments_self(account).await?;
-            if post.extra.likes.iter().any(|l| l.username == own) {
-                return self.stored_moment_payload(account, id).await;
-            }
+            let (_, nickname) = self.moments_self(account).await?;
             let create_time = now();
             let request = CommentRequest {
                 id,
@@ -301,18 +300,15 @@ impl Core {
         .map_err(coded)
     }
 
-    /// Take this account's like back. A post it does not like is returned as
-    /// it is, without a request. The like flag stays as it is: the official
-    /// client leaves it set.
+    /// Take this account's like back. It is sent whatever the stored post
+    /// holds, as a like is. The like flag stays as it is: the official client
+    /// leaves it set.
     pub async fn unlike_moment(self: &Arc<Self>, account: &str, id: &str) -> Result<Moment> {
         let id = parse_id(id)?;
         self.store.account(account)?;
         async {
-            let post = self.moment_post(account, id, false).await?;
+            self.moment_post(account, id, false).await?;
             let (own, _) = self.moments_self(account).await?;
-            if !post.extra.likes.iter().any(|l| l.username == own) {
-                return self.stored_moment_payload(account, id).await;
-            }
             self.moments_send(account, MomentsRequest::ObjectOp(id, ObjectOp::Unlike))
                 .await
                 .and_then(MomentsReply::object_op)?;
@@ -342,15 +338,22 @@ impl Core {
             if target.username != own {
                 bail!(codes::MOMENT_COMMENT_NOT_OWN);
             }
-            let comment_id = target.comment_id;
+            // The request names a comment by its 32-bit ID only.
+            if target.comment_id == 0 {
+                bail!(codes::MOMENT_COMMENT_NOT_DELETABLE);
+            }
+            let (comment_id, comment_64id) = (target.comment_id, target.comment_64id);
             self.moments_send(
                 account,
                 MomentsRequest::ObjectOp(id, ObjectOp::DeleteComment { comment_id }),
             )
             .await
             .and_then(MomentsReply::object_op)?;
-            self.edit_stored_moment(account, id, MomentEdit::RemoveComment(comment_id))
-                .await?;
+            let edit = MomentEdit::RemoveComment {
+                comment_id,
+                comment_64id,
+            };
+            self.edit_stored_moment(account, id, edit).await?;
             self.stored_moment_payload(account, id).await
         }
         .await

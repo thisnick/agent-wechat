@@ -683,6 +683,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "operation_failed",
     ),
     (
+        codes::MOMENT_COMMENT_NOT_DELETABLE,
+        409,
+        "moment_comment_not_deletable",
+    ),
+    (
         codes::MOMENT_COMMENT_NOT_FOUND,
         404,
         "moment_comment_not_found",

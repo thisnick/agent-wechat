@@ -173,9 +173,16 @@ pub fn stage_moment(object: &MomentObject, is_bidirectional_fan: bool) -> Result
 pub enum MomentEdit {
     /// Remove every like by this WeChat ID.
     RemoveLike(String),
-    /// Remove every comment with this 32-bit comment ID. Nothing marks it
-    /// deleted: the entry is gone.
-    RemoveComment(i32),
+    /// Remove the comment with these IDs, matched as a deleted comment's
+    /// notices are: by the 64-bit ID when it is nonzero, otherwise by the
+    /// 32-bit ID among comments without a 64-bit one. With neither, nothing is
+    /// removed. Nothing marks it deleted: the entry is gone.
+    RemoveComment {
+        /// 32-bit comment ID.
+        comment_id: i32,
+        /// 64-bit comment ID, or 0.
+        comment_64id: u64,
+    },
 }
 
 /// Prepare a stored row again with `edit` applied, as the official client
@@ -189,7 +196,17 @@ pub fn stage_moment_edit(content: &str, edit: &MomentEdit) -> Result<Option<Stag
         let before = (extra.likes.len(), extra.comments.len());
         match edit {
             MomentEdit::RemoveLike(username) => extra.likes.retain(|l| &l.username != username),
-            MomentEdit::RemoveComment(id) => extra.comments.retain(|c| c.comment_id != *id),
+            MomentEdit::RemoveComment {
+                comment_id,
+                comment_64id,
+            } => extra.comments.retain(|c| {
+                let named = if *comment_64id != 0 {
+                    c.comment_64id == *comment_64id
+                } else {
+                    *comment_id != 0 && c.comment_64id == 0 && c.comment_id == *comment_id
+                };
+                !named
+            }),
         }
         before != (extra.likes.len(), extra.comments.len())
     })

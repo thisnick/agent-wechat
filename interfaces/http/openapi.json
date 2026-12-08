@@ -16398,7 +16398,7 @@
             ]
           }
         ],
-        "summary": "Like a post and return it; a post already liked is returned without a request. Takes no idempotency key: repeating it leaves the same state.",
+        "summary": "Like a post and return it. Takes no idempotency key: repeating it leaves the same state.",
         "tags": [
           "moments"
         ],

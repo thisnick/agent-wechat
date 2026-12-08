@@ -81,6 +81,7 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("invalid_sticker_placement", StatusCode::BAD_REQUEST),
     ("invalid_sticker_source", StatusCode::BAD_REQUEST),
     ("message_not_found", StatusCode::NOT_FOUND),
+    ("moment_comment_not_deletable", StatusCode::CONFLICT),
     ("moment_comment_not_found", StatusCode::NOT_FOUND),
     ("moment_comment_not_own", StatusCode::CONFLICT),
     ("moment_media_unavailable", StatusCode::NOT_FOUND),
