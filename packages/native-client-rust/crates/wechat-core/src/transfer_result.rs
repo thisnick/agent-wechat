@@ -35,6 +35,11 @@ pub struct TransferActionResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub transfer_status: Option<TransferStatus>,
+    /// WeChat's base result code when it refused the action there, for example
+    /// a sign-in problem. Omitted otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub service_code: Option<i32>,
     /// WeChat's result code for a refused action. Omitted otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

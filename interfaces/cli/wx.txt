@@ -689,11 +689,9 @@ wx messages sends lookup --idempotency-key | required, takes <IDEMPOTENCY_KEY> |
 wx messages sync | - | Fetch new messages for the selected account
 wx messages transfer | - | Accept or send back a transfer you received
 wx messages transfer accept | - | Accept the transfer in a message you received. It moves money: the daemon checks the transfer is still pending, sends the action once, then checks again
-wx messages transfer accept --server-id | required, takes <SERVER_ID> | Exact server ID of the message, from wx messages list --json (serverId)
-wx messages transfer accept <ID> | position 1, required | Message ID of the transfer, from wx messages list --json (the id field)
+wx messages transfer accept <ID> | position 1, required | Message ID of the transfer, from wx messages list --json or wx transfers list (the id field)
 wx messages transfer refuse | - | Send back the transfer in a message you received. The daemon checks the transfer is still pending, sends the action once, then checks again
-wx messages transfer refuse --server-id | required, takes <SERVER_ID> | Exact server ID of the message, from wx messages list --json (serverId)
-wx messages transfer refuse <ID> | position 1, required | Message ID of the transfer, from wx messages list --json (the id field)
+wx messages transfer refuse <ID> | position 1, required | Message ID of the transfer, from wx messages list --json or wx transfers list (the id field)
 wx messages voice | - | Inspect, cancel or retry outgoing voice jobs
 wx messages voice cancel | - | Ask a media job to stop
 wx messages voice cancel <ID> | position 1, required | Job ID, starting with job_, printed by a file, image, video or voice send, a download or a sticker command

@@ -41,7 +41,7 @@ When WeChat reports that a transfer or red packet expired, or a transfer's recei
 
 WeChat also sends system notices about a transfer. The payer gets one when it expires. The receiver gets a single notice that changes over time: a reminder to accept, a reminder two hours before it expires, then that it expired. The chat keeps one entry and replaces its text. The official Linux app keeps the first text instead.
 
-The daemon never marks a payment expired from the clock. It asks WeChat for a transfer's status only after you accept or send it back. Until an update arrives, a transfer stays `pending` and a red packet stays `unknown`. WeChat may not send red packet updates at all.
+The daemon never marks a payment expired from the clock. It asks WeChat for a transfer's status only when you accept or send it back, before and after the action. Until an update arrives, a transfer stays `pending` and a red packet stays `unknown`. WeChat may not send red packet updates at all.
 
 Accepting or sending back a transfer moves real money. The daemon does what the official app does: it asks WeChat whether the transfer is still pending, sends the action once if it is, then asks again and saves the status in the profile. The action is never repeated automatically, and nothing about it is kept outside the profile. WeChat settles a transfer only once, so a second request can't move money twice. If the reply to the action is lost and the transfer still shows as pending, the result is `unknown`: only WeChat knows whether the money moved. Trying again is safe, because the first check sees an earlier action that took effect. See [Accept or send back a transfer](/use/send/#accept-or-send-back-a-transfer). Opening red packets isn't supported.
 

@@ -732,14 +732,6 @@ pub struct NativeRecallRequest {
     /// message in the URL.
     pub server_id: String,
 }
-/// Request to accept or refuse the transfer in a message this account received.
-#[derive(Serialize, Deserialize, TS, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct NativeTransferActionRequest {
-    /// The message's `serverId`, copied as a string. The action is refused if it does not match the
-    /// message in the URL.
-    pub server_id: String,
-}
 /// Request to mark a chat as read.
 #[derive(Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -970,7 +962,6 @@ pub fn typescript() -> String {
         wechat_core::MessageDownloadPreview::decl(),
         wechat_core::MessageDownload::decl(),
         NativeRecallRequest::decl(),
-        NativeTransferActionRequest::decl(),
         wechat_core::TransferActionOutcome::decl(),
         wechat_core::TransferActionResult::decl(),
         NativeReadRequest::decl(),

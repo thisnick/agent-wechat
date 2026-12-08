@@ -34,11 +34,6 @@ enum Remote {
     Action(TransferActionReply),
 }
 
-fn exact_server(value: &str) -> bool {
-    value
-        .parse::<u64>()
-        .is_ok_and(|n| n > 0 && n.to_string() == value)
-}
 /// Whether a queried status shows the action took effect.
 fn carried_out(action: TransferAction, state: TransferState) -> bool {
     match action {
@@ -67,6 +62,18 @@ fn answered(remote: Result<Remote>) -> Option<TransferQuery> {
         _ => None,
     }
 }
+/// The first check's status. A local error keeps its code; a refused check or
+/// one naming no status known to us means nothing can be sent.
+fn first_status(remote: Result<Remote>) -> Result<TransferQuery> {
+    let query = match remote? {
+        Remote::Query(query) => query,
+        Remote::Action(_) => bail!(codes::TRANSFER_STATUS_UNAVAILABLE),
+    };
+    if !query.succeeded() || query.state == TransferState::Unknown {
+        bail!(codes::TRANSFER_STATUS_UNAVAILABLE);
+    }
+    Ok(query)
+}
 
 impl Core {
     /// Accept or refuse the transfer in a message this account received. The
@@ -76,25 +83,24 @@ impl Core {
         self: &Arc<Self>,
         account: &str,
         message: &str,
-        expected_server_id: &str,
         action: TransferAction,
     ) -> Result<TransferActionResult> {
         if self.stopping.load(Ordering::Acquire) {
             bail!(codes::SERVICE_STOPPING);
         }
-        if !exact_server(expected_server_id) {
-            bail!(codes::INVALID_TRANSFER_ACTION_REQUEST);
-        }
         crate::source_message_id(message)?;
         if self.account_status(account)?["authenticated"] != true {
             bail!(codes::AUTH_REQUIRED);
         }
-        let _turn = self.lock_operation(account, "transfer_action").await?;
+        let turn = self.lock_operation(account, "transfer_action").await?;
         let guard = self.lock_account(account).await?;
         let (core, account) = (self.clone(), account.to_owned());
-        let (message, server) = (message.to_owned(), expected_server_id.to_owned());
+        let message = message.to_owned();
+        // The turn moves into the blocking work, so a caller that goes away
+        // can't start another action while this one is still on the network.
         blocking(move || {
-            let target = core.resolve_transfer(&account, &message, &server)?;
+            let _turn = turn;
+            let target = core.resolve_transfer(&account, &message)?;
             let mut permit = crate::account_network::AccountNetworkPermit {
                 guard: Some(guard),
                 runtime: tokio::runtime::Handle::current(),
@@ -119,14 +125,11 @@ impl Core {
 
     /// Check the message is a pending transfer this account received, and
     /// build what WeChat needs from its `<wcpayinfo>`.
-    fn resolve_transfer(&self, account: &str, message: &str, server: &str) -> Result<Target> {
+    fn resolve_transfer(&self, account: &str, message: &str) -> Result<Target> {
         let own = self.account_state(account)?.own_username.clone();
         let target = self
             .profile_reader(account)?
             .message(&crate::source_message_id(message)?, Some(&own))?;
-        if target.server_message_id.as_deref() != Some(server) {
-            bail!(codes::TRANSFER_TARGET_CHANGED);
-        }
         let thread = target
             .peer
             .clone()
@@ -200,10 +203,11 @@ impl Core {
             outcome: TransferActionOutcome::Unknown,
             sent: false,
             transfer_status: None,
+            service_code: None,
             retcode: None,
             error_message: None,
         };
-        let before = answered(remote(Call::Query)).context(codes::TRANSFER_STATUS_UNAVAILABLE)?;
+        let before = first_status(remote(Call::Query))?;
         if before.state != TransferState::Pending {
             self.save_transfer_status(account, target, &before);
             result.outcome = TransferActionOutcome::Settled;
@@ -214,6 +218,7 @@ impl Core {
         let replied = match remote(Call::Act) {
             Ok(Remote::Action(reply)) if !reply.result.succeeded() => {
                 result.outcome = TransferActionOutcome::Refused;
+                result.service_code = Some(reply.result.service_code).filter(|code| *code != 0);
                 result.retcode = Some(reply.result.retcode);
                 result.error_message =
                     Some(reply.result.error_message).filter(|text| !text.is_empty());

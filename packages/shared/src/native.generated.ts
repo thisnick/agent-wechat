@@ -3025,12 +3025,6 @@ export type NativeRecallRequest = {
  * message in the URL.
  */
 serverId: string, };
-export type NativeTransferActionRequest = {
-/**
- * The message's `serverId`, copied as a string. The action is refused if it does not match the
- * message in the URL.
- */
-serverId: string, };
 export type TransferActionOutcome = "done" | "refused" | "settled" | "unknown";
 export type TransferActionResult = {
 /**
@@ -3050,6 +3044,11 @@ sent: boolean,
  * query was answered.
  */
 transferStatus?: TransferStatus,
+/**
+ * WeChat's base result code when it refused the action there, for example
+ * a sign-in problem. Omitted otherwise.
+ */
+serviceCode?: number,
 /**
  * WeChat's result code for a refused action. Omitted otherwise.
  */

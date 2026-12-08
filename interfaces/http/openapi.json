@@ -5924,20 +5924,6 @@
         ],
         "type": "object"
       },
-      "NativeTransferActionRequest": {
-        "additionalProperties": false,
-        "description": "Request to accept or refuse the transfer in a message this account received.",
-        "properties": {
-          "serverId": {
-            "description": "The message's `serverId`, copied as a string. The action is refused if it does not match the\nmessage in the URL.",
-            "type": "string"
-          }
-        },
-        "required": [
-          "serverId"
-        ],
-        "type": "object"
-      },
       "NativeUploadRelease": {
         "description": "Result of deleting an upload.",
         "properties": {
@@ -7430,6 +7416,14 @@
           "sent": {
             "description": "Whether the accept or refuse request was sent to WeChat.",
             "type": "boolean"
+          },
+          "serviceCode": {
+            "description": "WeChat's base result code when it refused the action there, for example\na sign-in problem. Omitted otherwise.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "transferStatus": {
             "anyOf": [
@@ -13134,16 +13128,6 @@
             }
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/NativeTransferActionRequest"
-              }
-            }
-          },
-          "required": true
-        },
         "responses": {
           "200": {
             "content": {
@@ -13203,16 +13187,6 @@
             }
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/NativeTransferActionRequest"
-              }
-            }
-          },
-          "required": true
-        },
         "responses": {
           "200": {
             "content": {

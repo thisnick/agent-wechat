@@ -332,16 +332,12 @@ export class NativeWeChatClient {
   async actOnTransfer(
     accountId: string,
     messageId: string,
-    serverId: string,
     action: "accept" | "refuse",
     signal?: AbortSignal,
   ): Promise<TransferActionResult> {
-    if (typeof serverId !== "string" || !/^[1-9]\d{0,19}$/.test(serverId) || BigInt(serverId) > 18446744073709551615n)
-      throw new Error("Invalid exact transfer server ID");
     if (action !== "accept" && action !== "refuse") throw new Error("Invalid transfer action");
     return this.request<TransferActionResult>(`v1/accounts/${id(accountId)}/messages/${id(messageId)}/transfer/${action}`, {
       method: "POST",
-      body: JSON.stringify({ serverId }),
       signal,
     });
   }

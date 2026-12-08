@@ -208,22 +208,21 @@ Text, photos, videos, files, stickers, locations, links, quoted replies, forward
 
 ## Accept or send back a transfer
 
-Accept a WeChat Pay transfer someone sent you, or send it back to them. This moves real money. You need the transfer message's full `id` and `serverId` from `wx messages list CHAT_ID --json`.
+Accept a WeChat Pay transfer someone sent you, or send it back to them. This moves real money. You need the transfer message's full `id` from `wx messages list CHAT_ID --json`.
 
 <Tabs syncKey="client">
 <TabItem label="CLI">
 
 ```bash
-wx messages transfer accept MESSAGE_ID --server-id SERVER_ID
-wx messages transfer refuse MESSAGE_ID --server-id SERVER_ID
+wx messages transfer accept MESSAGE_ID
+wx messages transfer refuse MESSAGE_ID
 ```
 
 </TabItem>
 <TabItem label="HTTP API">
 
 ```bash
-curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"serverId": "SERVER_ID"}' \
+curl -X POST -H "Authorization: Bearer $TOKEN" \
   "$WX/accounts/$ACCOUNT/messages/MESSAGE_ID/transfer/accept"
 ```
 
@@ -240,6 +239,8 @@ The result's `outcome` says how it ended:
 | `refused` | WeChat refused, for example because the account hasn't verified its real name for WeChat Pay. `errorMessage` says why. Fix it and try again. |
 | `settled` | The transfer was already accepted, sent back or expired, so nothing was sent. |
 | `unknown` | The reply was lost and the transfer still shows as pending. Check it in WeChat on your phone. Running the command again is safe: it checks the transfer first. |
+
+`wx` exits with 8 when the outcome is `unknown` and 9 when WeChat refused.
 
 ## Recall a message
 

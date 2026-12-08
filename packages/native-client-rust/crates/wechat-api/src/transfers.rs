@@ -18,30 +18,27 @@ async fn accept(
     State(app): State<App>,
     Extension(c): Extension<Claims>,
     Path((a, id)): Path<(String, String)>,
-    Json(input): Json<contracts::NativeTransferActionRequest>,
 ) -> ApiResult<Json<wechat_core::TransferActionResult>> {
-    act(app, c, a, id, input, TransferAction::Accept).await
+    act(app, c, a, id, TransferAction::Accept).await
 }
 async fn refuse(
     State(app): State<App>,
     Extension(c): Extension<Claims>,
     Path((a, id)): Path<(String, String)>,
-    Json(input): Json<contracts::NativeTransferActionRequest>,
 ) -> ApiResult<Json<wechat_core::TransferActionResult>> {
-    act(app, c, a, id, input, TransferAction::Refuse).await
+    act(app, c, a, id, TransferAction::Refuse).await
 }
 async fn act(
     app: App,
     c: Claims,
     a: String,
     id: String,
-    input: contracts::NativeTransferActionRequest,
     action: TransferAction,
 ) -> ApiResult<Json<wechat_core::TransferActionResult>> {
     c.require(Some(&a), "admin")?;
     let result = app
         .core
-        .act_on_transfer(&a, &id, &input.server_id, action)
+        .act_on_transfer(&a, &id, action)
         .await?;
     Ok(Json(result))
 }
