@@ -595,10 +595,13 @@ impl Core {
         step: usize,
         code: &str,
     ) -> Result<Operation> {
-        // A settings change can simply be sent again, so its unknown outcome
-        // ends as a retryable failure instead of waiting for review. The
-        // attempt itself is still never sent twice.
-        let repeatable = crate::group_change_is_repeatable(&attempt.action);
+        // A settings change whose reply never arrived can simply be sent
+        // again, so it ends as a retryable failure instead of waiting for
+        // review; the attempt itself is still never sent twice. A reply that
+        // arrived but couldn't be verified stays for review, so repair can
+        // still confirm it from the kept bytes.
+        let repeatable =
+            crate::group_change_is_repeatable(&attempt.action) && receipts.replies.len() <= step;
         op.state = if repeatable { "failed" } else { "needs_review" }.into();
         op.result["retryable"] = json!(repeatable);
         op.updated_at = now();

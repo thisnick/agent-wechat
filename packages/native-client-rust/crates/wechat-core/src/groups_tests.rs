@@ -413,6 +413,23 @@ fn direct_mute_and_unmute_preserve_other_flags_and_share_one_attempt_receipts() 
         panic!("uncertain mutations must not resubmit")
     })
     .unwrap();
+    // A reply that arrived but can't be verified is kept for review, so
+    // repair can still confirm it; only a reply that never came is retryable.
+    let (operation, _) = core
+        .admit_group(
+            "one",
+            GroupMutation::Mute {
+                thread_id: "peer".into(),
+                muted: true,
+            },
+            "unverified-mute",
+        )
+        .unwrap();
+    let done = core
+        .execute_group("one", &operation.id, |_, _| Ok(vec![0xff]))
+        .unwrap();
+    assert_eq!(done.state, "needs_review");
+    assert_eq!(done.result["retryable"], false);
 }
 #[test]
 fn ordinary_request_shapes_keep_linux_wrappers_and_separate_commands() {

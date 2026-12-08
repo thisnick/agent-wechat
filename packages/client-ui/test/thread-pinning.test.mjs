@@ -397,3 +397,23 @@ test("resending a lost admission does not create an optimistic pin", async (t) =
   assert.equal(f.pin.snapshot().uncertain, true);
   assert.equal(f.saved().key, "retained-key");
 });
+
+test("a pin whose reply was lost can simply be set again", async (t) => {
+  const lost = op({
+    state: "failed",
+    result: { ...op().result, remoteOutcome: "unknown", profileProjection: "pending", retryable: true },
+  });
+  let attempts = 0;
+  const f = setup(t, {
+    submit: () => {
+      attempts++;
+      return attempts === 1 ? lost : op();
+    },
+  });
+  await f.pin.toggle();
+  assert.equal(f.pin.snapshot().uncertain, false);
+  assert.equal(f.pin.snapshot().disabled, false);
+  assert.match(f.pin.snapshot().error, /confirm the pin change/);
+  await f.pin.toggle();
+  assert.equal(f.posts(), 2);
+});
