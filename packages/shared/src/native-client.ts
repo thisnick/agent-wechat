@@ -440,10 +440,7 @@ export class NativeWeChatClient {
    * Add a chat message (a text, link, location, picture or video), or a piece of text on its own, to Favorites on WeChat.
    * Adding the same message or text again moves its favorite to the top, so a repeat is safe.
    */
-  addFavorite(
-    accountId: string,
-    input: { messageId: string } | { text: string },
-  ): Promise<import("./native.generated.js").FavoriteAdd> {
+  addFavorite(accountId: string, input: { messageId: string } | { text: string }): Promise<import("./native.generated.js").FavoriteAdd> {
     return this.favoriteChange("favorites", accountId, "POST", input);
   }
   /** Delete a favorite on WeChat. The change is sent once; after an uncertain result, read the favorite before sending it again. */
