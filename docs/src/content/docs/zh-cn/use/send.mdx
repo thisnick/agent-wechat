@@ -1,7 +1,7 @@
 ---
 title: 发送消息
-description: 发送文本、引用回复、@ 提醒和链接卡片，并撤回你发出的消息。
-sourceHash: "2181ea446f6b"
+description: 发送文本、引用回复、@ 提醒和链接卡片，收款或退还转账，并撤回你发出的消息。
+sourceHash: "59f9dd988658"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -206,6 +206,42 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 </Tabs>
 
 文本、图片、视频、文件、表情、位置、链接、引用回复、聊天记录、视频号卡片和联系人名片都可以逐条转发。语音留言、通话记录、付款、系统通知、企业微信名片和已撤回的消息无法转发。联系人名片只能逐条转发，不能合并转发。
+
+## 收款或退还转账 \{#accept-or-send-back-a-transfer}
+
+收取对方发来的微信支付转账，或将其退还给对方。这会涉及真实资金。你需要从 `wx messages list CHAT_ID --json` 中获取该转账消息完整的 `id`。
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx messages transfer accept MESSAGE_ID
+wx messages transfer refuse MESSAGE_ID
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" \
+  "$WX/accounts/$ACCOUNT/messages/MESSAGE_ID/transfer/accept"
+```
+
+使用 `transfer/refuse` 可将转账退还。令牌需要 `admin` 权限范围。
+
+</TabItem>
+</Tabs>
+
+结果中的 `outcome` 说明了最终状态：
+
+| `outcome` | 含义 |
+| --- | --- |
+| `done` | 微信已完成该操作。`transferStatus` 显示新状态。 |
+| `refused` | 微信拒绝了该操作，例如账号尚未完成微信支付实名认证。`errorMessage` 说明原因。修正后再试一次。 |
+| `settled` | 转账已被收款、退还或过期，因此没有发出任何操作。 |
+| `unknown` | 回复丢失，且转账仍显示为待处理。请在手机上的微信中查看。再次运行命令是安全的：它会先检查转账状态。 |
+
+当 `outcome` 为 `unknown` 时，`wx` 以退出码 8 退出；微信拒绝时以退出码 9 退出。
 
 ## 撤回消息 \{#recall-a-message}
 
