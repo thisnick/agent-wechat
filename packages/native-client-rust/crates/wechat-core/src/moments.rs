@@ -732,6 +732,10 @@ impl Core {
         id: u64,
         refresh: bool,
     ) -> Result<MomentPost> {
+        // A post this account deleted is gone, also on WeChat.
+        if self.moment_deleted(account, id).await? {
+            bail!(codes::MOMENT_NOT_FOUND);
+        }
         if !refresh {
             if let Some(post) = self.stored_moment(account, id).await? {
                 return Ok(post);

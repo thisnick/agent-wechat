@@ -89,6 +89,10 @@ impl crate::upstream::Upstream for Server {
             MomentsRequest::UserPage(_) => Ok(MomentsReply::UserPage(
                 wechat_protocol::moments::UserPage::default(),
             )),
+            // WeChat refuses a lookup of a deleted post.
+            MomentsRequest::ObjectDetail(_) if *self.delete.lock().unwrap() == Answer::Accept => {
+                Err(refused())
+            }
             MomentsRequest::ObjectDetail(_) => Ok(MomentsReply::ObjectDetail(None)),
         }
     }
@@ -374,13 +378,31 @@ async fn deleting_an_own_post_removes_it_and_others_are_refused() {
     assert!(asked
         .iter()
         .any(|r| matches!(r, MomentsRequest::UserPage(p) if p.username == SELF && p.max_id == 0)));
-    // The post is no longer served; WeChat has no such post either.
+    // The post reads as not found, with or without refresh, without asking
+    // WeChat (which refuses a lookup of a deleted post), and so do its media.
+    let before = server.asked.lock().unwrap().len();
+    for refresh in [false, true] {
+        let error = core
+            .moment("one", &(BIG + 1).to_string(), refresh)
+            .await
+            .err()
+            .unwrap();
+        assert!(codes::MOMENT_NOT_FOUND.is(&error), "{error:#}");
+    }
     let error = core
-        .moment("one", &(BIG + 1).to_string(), false)
+        .moment_media("one", &(BIG + 1).to_string(), 0, false)
         .await
         .err()
         .unwrap();
     assert!(codes::MOMENT_NOT_FOUND.is(&error), "{error:#}");
+    // Deleting it again succeeds without a request.
+    core.delete_moment("one", &(BIG + 1).to_string())
+        .await
+        .unwrap();
+    assert_eq!(server.asked.lock().unwrap().len(), before);
+    // The receipt is a runtime note of a listed kind.
+    let key = format!("moment-deleted:{}", BIG + 1);
+    assert!(core.store.runtime("one", &key).unwrap().is_some());
     // Someone else's post is refused without a request.
     store_own_post(&core, BIG + 2, "wxid_friend");
     let before = server.asked.lock().unwrap().len();

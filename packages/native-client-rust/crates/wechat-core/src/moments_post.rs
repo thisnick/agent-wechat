@@ -44,6 +44,14 @@ use wechat_store::{
 /// deletion.
 const POST_INTENT: &str = "moments-post";
 
+/// The receipt kept once WeChat accepts the deletion of this account's own
+/// post: WeChat refuses a later lookup of the post, and the official profile
+/// keeps no row a lookup by ID finds, so reads answer `moment_not_found` from
+/// it without asking.
+fn deleted_key(id: u64) -> String {
+    format!("moment-deleted:{id}")
+}
+
 /// What a post job runs from, sealed in the sidecar.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -517,12 +525,28 @@ impl Core {
         self.delete_moment_uncoded(account, id).await.map_err(coded)
     }
 
+    /// Whether WeChat accepted this account's deletion of the post.
+    pub(crate) async fn moment_deleted(self: &Arc<Self>, account: &str, id: u64) -> Result<bool> {
+        let owned = account.to_owned();
+        self.read(account, move |core| {
+            Ok(core.store.runtime(&owned, &deleted_key(id))?.is_some())
+        })
+        .await
+    }
+
     async fn delete_moment_uncoded(
         self: &Arc<Self>,
         account: &str,
         id: &str,
     ) -> Result<MomentDeletion> {
         let tid = parse_id(id)?;
+        // Deleting it again leaves it deleted; nothing is sent.
+        if self.moment_deleted(account, tid).await? {
+            return Ok(MomentDeletion {
+                id: tid.to_string(),
+                profile_error: None,
+            });
+        }
         let post = self.moment_post(account, tid, false).await?;
         let (core, owned) = (self.clone(), account.to_owned());
         let own = work(move || Ok(core.account_state(&owned)?.own_username.clone())).await?;
@@ -584,10 +608,18 @@ impl Core {
         }
         let (core, owned) = (self.clone(), account.to_owned());
         let profile_error = work(move || {
-            let (location, keys) = core.profile_location_keys(&owned)?;
-            let options = core.write_options(&owned, POST_INTENT)?;
-            wechat_profile::apply_moment_deleted(&location, &keys, tid, &options)?;
-            Ok(())
+            // The receipt first: the profile write below may fail.
+            let stamp = chrono::Utc::now().timestamp().to_string();
+            let kept = core
+                .store
+                .put_runtime(&owned, &deleted_key(tid), stamp.as_bytes());
+            let written = (|| {
+                let (location, keys) = core.profile_location_keys(&owned)?;
+                let options = core.write_options(&owned, POST_INTENT)?;
+                wechat_profile::apply_moment_deleted(&location, &keys, tid, &options)
+                    .map_err(anyhow::Error::from)
+            })();
+            kept.and(written)
         })
         .await
         .err()
