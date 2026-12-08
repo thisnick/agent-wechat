@@ -106,6 +106,16 @@ pub trait Upstream: Send + Sync {
             }
         )
     }
+    fn group_qr_code_raw(&self, _state: &mut AccountState, _room: &str) -> Result<Vec<u8>> {
+        bail!(
+            "{}",
+            if self.kind() == UpstreamKind::Simulator {
+                "unsupported_simulator_operation"
+            } else {
+                "account_runtime_required"
+            }
+        )
+    }
     fn group_detail_raw(&self, _state: &mut AccountState, _room: &str) -> Result<Vec<u8>> {
         bail!(
             "{}",

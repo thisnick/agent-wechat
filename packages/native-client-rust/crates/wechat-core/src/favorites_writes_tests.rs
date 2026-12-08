@@ -464,7 +464,8 @@ async fn invalid_tag_changes_are_refused_before_anything_is_sent() {
         .await
         .unwrap_err();
     assert!(codes::INVALID_FAVORITE_TAG.is(&taken));
-    assert!(server.sent().is_empty());
+    // Only the rename read the tag stream; nothing was changed.
+    assert_eq!(server.sent(), [Sent::TagPage]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -530,6 +531,52 @@ async fn only_a_request_that_was_sent_starts_a_sync() {
     assert_eq!(queued_sync(&core), Some(FavoriteSyncScene::Notified));
 }
 
+/// WeChat deletes a tag renamed to the name it already has (seen live), so a
+/// repeated rename must not reach it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn renaming_a_tag_to_its_current_name_sends_nothing() {
+    let (_temporary, core, server) = fixture(vec![]);
+    let before = stored_tags(&core);
+    let change = core
+        .rename_favorite_tag("one", 7, "work".into())
+        .await
+        .unwrap();
+    assert_eq!(change, applied(7));
+    assert_eq!(server.sent(), [Sent::TagPage]);
+    assert_eq!(queued_sync(&core), None);
+    assert_eq!(stored_tags(&core), before);
+}
+
+/// A tag renamed elsewhere is compared by its name on the server: the stored
+/// name is stale until the tag stream is read.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rename_compares_the_name_on_the_tag_stream() {
+    let (_temporary, core, server) = fixture(vec![]);
+    server
+        .tag_pages
+        .lock()
+        .unwrap()
+        .push_back(FavoriteSyncPage {
+            items: vec![],
+            tags: vec![FavoriteTagChange {
+                id: 7,
+                name: "play".into(),
+                deleted: false,
+                seq: 50,
+            }],
+            skipped: vec![],
+            next_key: b"renamed".to_vec(),
+            more: false,
+            raw: vec![],
+        });
+    let change = core
+        .rename_favorite_tag("one", 7, "play".into())
+        .await
+        .unwrap();
+    assert_eq!(change, applied(7));
+    assert_eq!(server.sent(), [Sent::TagPage]);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn renaming_and_deleting_tags_store_what_the_server_confirms() {
     let renamed = FavoriteTagChange {
@@ -557,6 +604,7 @@ async fn renaming_and_deleting_tags_store_what_the_server_confirms() {
     assert_eq!(
         server.sent(),
         [
+            Sent::TagPage,
             Sent::Rename(vec![FavoriteTagRename {
                 id: 7,
                 name: "office".into()

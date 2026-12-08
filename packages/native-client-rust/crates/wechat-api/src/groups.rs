@@ -11,6 +11,7 @@ pub(super) fn routes() -> Router<App> {
         .api_route("/v1/accounts/{a}/groups", get(list).post(create))
         .api_route("/v1/accounts/{a}/groups/{id}", get(group).patch(update))
         .api_route("/v1/accounts/{a}/groups/{id}/refresh", post(refresh))
+        .api_route("/v1/accounts/{a}/groups/{id}/qr-code", get(qr_code))
         .api_route("/v1/accounts/{a}/groups/{id}/leave", post(leave))
         .api_route("/v1/accounts/{a}/groups/{room}/lookup", get(lookup))
         .api_route(
@@ -31,7 +32,7 @@ pub(super) fn routes() -> Router<App> {
         )
         .api_route(
             "/v1/accounts/{a}/groups/{id}/announcement",
-            axum::routing::delete(clear_announcement),
+            axum::routing::delete(clear_announcement).put(set_announcement),
         )
         .api_route(
             "/v1/accounts/{a}/threads/{id}/notifications",
@@ -106,6 +107,30 @@ async fn refresh(
     c.require(Some(&a), "read")?;
     started(app.core.groups(&a).refresh(&id)?)
 }
+/// The header that carries the code's text when WeChat sent it.
+const QR_CODE_URL_HEADER: &str = "x-qr-code-url";
+async fn qr_code(
+    State(app): State<App>,
+    Extension(c): Extension<Claims>,
+    Path((a, id)): Path<(String, String)>,
+) -> ApiResult<Response> {
+    // The code lets anyone who scans it join, so it needs the scope that
+    // changes membership.
+    c.require(Some(&a), "admin")?;
+    let image = app.core.groups(&a).qr_code(&id).await?;
+    let mut response = (
+        [
+            ("content-type", image.media_type),
+            ("cache-control", "private, no-store"),
+        ],
+        image.bytes,
+    )
+        .into_response();
+    if let Some(url) = image.url.and_then(|url| url.parse().ok()) {
+        response.headers_mut().insert(QR_CODE_URL_HEADER, url);
+    }
+    Ok(response)
+}
 async fn refresh_members(
     State(app): State<App>,
     Extension(c): Extension<Claims>,
@@ -176,10 +201,13 @@ async fn update(
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let action = match (input.name, input.remark, input.saved_to_contacts) {
         (Some(name), None, None) => GroupMutation::Rename { group_id: id, name },
-        (None, Some(remark), None) => GroupMutation::Remark {
-            group_id: id,
-            remark: remark.trim().to_owned(),
-        },
+        // An empty string clears the remark; one of only spaces is a mistake.
+        (None, Some(remark), None) if remark.is_empty() || !remark.trim().is_empty() => {
+            GroupMutation::Remark {
+                group_id: id,
+                remark: remark.trim().to_owned(),
+            }
+        }
         (None, None, Some(saved)) => GroupMutation::SaveToContacts {
             group_id: id,
             saved,
@@ -252,6 +280,21 @@ async fn my_name(
         },
     )
     .await
+}
+async fn set_announcement(
+    State(app): State<App>,
+    Extension(c): Extension<Claims>,
+    Path((a, id)): Path<(String, String)>,
+    headers: HeaderMap,
+    Json(input): Json<contracts::NativeGroupAnnouncementRequest>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let text = input
+        .text
+        .replace("\r\n", "\n")
+        .trim_matches([' ', '\n', '\r'])
+        .to_owned();
+    let action = GroupMutation::SetAnnouncement { group_id: id, text };
+    submit(app, c, a, headers, action).await
 }
 async fn clear_announcement(
     State(app): State<App>,

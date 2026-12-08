@@ -1,7 +1,7 @@
 ---
 title: 阅读与关注聊天
-description: 列出和搜索聊天与消息，置顶聊天，关注新消息的到达，将聊天标记为已读，以及阅读和整理收藏。
-sourceHash: "5e2dea9cd633"
+description: 列出和搜索聊天与消息，置顶聊天，关注新消息的到达，将聊天标记为已读，阅读和整理收藏，以及阅读朋友圈。
+sourceHash: "4d880364fd1e"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -246,3 +246,40 @@ curl -X PATCH -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/js
 - 修改只发送一次，不会自动重试。如果回复丢失，结果为 `favorite_change_uncertain`，下一次同步会显示微信中的实际状态。再次发送相同的修改是安全的：已删除的收藏会被判为不存在；重复添加或移除已有标签不会产生任何变化；创建标签前，守护进程会先检查微信的标签列表，因此先前丢失回复的请求所创建的标签会被复用，而不会重复创建。
 - 只能修改已从微信读取到的收藏和标签。无法在此添加或编辑收藏。
 </Aside>
+
+## 阅读朋友圈 \{#read-moments}
+
+列出朋友圈动态信息流，或某人的相册，按从新到旧排列。每条动态会显示其文字、照片或视频、分享的链接、点赞和评论。
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+1. 列出动态信息流；使用 `--author` 则列出某人的相册：
+
+   ```bash
+   wx moments list --limit 10
+   wx moments list --author WXID
+   ```
+
+2. 将页面中的 `next` 值作为 `--before` 传入，即可阅读更早的动态。使用动态 ID 和位置保存照片或视频：
+
+   ```bash
+   wx moments media POST_ID 0 -o photo.jpg
+   ```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/moments?limit=10"
+curl -H "Authorization: Bearer $TOKEN" -o photo.jpg \
+  "$WX/accounts/$ACCOUNT/moments/POST_ID/media/0/content"
+```
+
+若要查看相册，请添加 `author=WXID`；若要查看更早的动态，请添加 `before=NEXT`。
+
+</TabItem>
+</Tabs>
+
+第一页来自微信；更早的页面则来自 Profile，直到其中保存的动态用完为止。若要重新从微信获取较早的页面（例如查看新的点赞和评论），请添加 `--refresh`（HTTP API 中为 `refresh=true`）。动态、照片和视频以官方客户端的格式保存在 Profile 中。点赞、评论和发布动态暂不支持。
+

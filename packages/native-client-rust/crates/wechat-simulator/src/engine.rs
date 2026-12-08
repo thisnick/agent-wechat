@@ -196,6 +196,11 @@ impl Engine {
                 take_metadata_fault(&db, &session.account, MetadataKind::GroupDetail)?;
                 Ok(serde_json::to_value(groups::detail(&db, &session, &room)?)?)
             }
+            Request::GroupQrCode { session, room } => {
+                check_session(&db, &session)?;
+                validate_destination(&db, &session.account, &room)?;
+                Ok(serde_json::to_value(groups::qr_code(&room)?)?)
+            }
             Request::Room { session, room } => {
                 check_session(&db, &session)?;
                 validate_destination(&db, &session.account, &room)?;
@@ -1227,22 +1232,7 @@ fn read_challenge(db: &Connection, id: &str) -> Result<Challenge> {
 }
 fn qr_png(id: &str) -> Result<Vec<u8>> {
     // A valid QR with a non-network synthetic payload, never a WeChat login URL.
-    let payload = format!("agentwechat-simulator:login:{id}");
-    let qr = qrcodegen::QrCode::encode_text(&payload, qrcodegen::QrCodeEcc::Medium)
-        .map_err(|_| anyhow::anyhow!("synthetic_qr_encoding_failed"))?;
-    let scale = 6;
-    let border = 4;
-    let size = (qr.size() + border * 2) as u32 * scale;
-    let image = image::RgbImage::from_fn(size, size, |x, y| {
-        let dark = qr.get_module(
-            x as i32 / scale as i32 - border,
-            y as i32 / scale as i32 - border,
-        );
-        image::Rgb(if dark { [0, 0, 0] } else { [255, 255, 255] })
-    });
-    let mut bytes = Cursor::new(vec![]);
-    image.write_to(&mut bytes, image::ImageFormat::Png)?;
-    Ok(bytes.into_inner())
+    wechat_core::qr_png(&format!("agentwechat-simulator:login:{id}"))
 }
 fn authorization(account: &str, generation: u64, device: DeviceProfile) -> Result<AccountState> {
     let digest = Sha256::digest(account.as_bytes());

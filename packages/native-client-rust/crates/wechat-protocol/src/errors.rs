@@ -60,6 +60,8 @@ pub enum Service {
     Moments,
     /// Favorites and notes synchronization/mutation service.
     Favorites,
+    /// A group's invite QR code.
+    GroupQrCode,
 }
 
 impl Service {
@@ -93,6 +95,7 @@ impl Service {
             Self::ChannelsDetail => "Channels detail",
             Self::Moments => "Moments service",
             Self::Favorites => "Favorites service",
+            Self::GroupQrCode => "Group QR code",
         }
     }
 }

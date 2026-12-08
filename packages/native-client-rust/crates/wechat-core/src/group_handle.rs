@@ -91,6 +91,10 @@ impl GroupAccount {
     pub async fn lookup(&self, id: &str, version: u32) -> Result<Value> {
         self.core.lookup_room(&self.account, id, version).await
     }
+    /// Fetch a joined group's invite QR code live from WeChat. Nothing is saved.
+    pub async fn qr_code(&self, id: &str) -> Result<crate::GroupQrImage> {
+        self.core.group_qr_code(&self.account, id).await
+    }
     /// Start an operation that asks WeChat for one group's latest details.
     pub fn refresh(&self, id: &str) -> Result<Operation> {
         self.core.start_metadata(

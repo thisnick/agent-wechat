@@ -6108,6 +6108,20 @@
         ],
         "type": "object"
       },
+      "NativeGroupAnnouncementRequest": {
+        "additionalProperties": false,
+        "description": "Request to publish a text-only group announcement.",
+        "properties": {
+          "text": {
+            "description": "Announcement text, at most 2000 characters. Outer spaces and line breaks are removed; line\nbreaks inside are kept.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object"
+      },
       "NativeGroupCreateRequest": {
         "additionalProperties": false,
         "description": "Request to create a group chat.",
@@ -6369,7 +6383,7 @@
             ]
           },
           "remark": {
-            "description": "Your private name for the group, which only this account sees, up to\n256 bytes with no outer whitespace. A remark can be set or changed but\nnot cleared.",
+            "description": "Your private name for the group, which only this account sees, up to\n256 bytes with no outer whitespace. An empty string clears it.",
             "type": [
               "string",
               "null"
@@ -13317,6 +13331,84 @@
             "$ref": "#/components/schemas/NativeOperation"
           }
         ]
+      },
+      "put": {
+        "operationId": "setGroupAnnouncement",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Group ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Repeating a request with the same key returns the original result instead of repeating the work.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NativeGroupAnnouncementRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeOperation"
+                }
+              }
+            },
+            "description": "Accepted. The work continues in the background."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Publish a text-only announcement in a group. WeChat lets only the owner and administrators publish.",
+        "tags": [
+          "groups"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/NativeOperation"
+          }
+        ]
       }
     },
     "/v1/accounts/{a}/groups/{id}/leave": {
@@ -13581,6 +13673,61 @@
           {
             "$ref": "#/components/schemas/NativeOperation"
           }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/groups/{id}/qr-code": {
+      "get": {
+        "operationId": "getGroupQrCode",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Group ID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/*": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Fetch a joined group's invite QR code live from WeChat, as an image (PNG unless WeChat sends another format). It is valid for about 7 days and is not saved. When WeChat sends the code's text, the `X-QR-Code-Url` header carries it.",
+        "tags": [
+          "groups"
         ]
       }
     },
@@ -15528,6 +15675,11 @@
         "summary": "List the feed, or one person's album, newest first; the first page is read from WeChat and stored in the profile.",
         "tags": [
           "moments"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/MomentPage"
+          }
         ]
       }
     },
@@ -15592,6 +15744,11 @@
         "summary": "Read one post from the profile, or from WeChat when it is not stored or refresh is set.",
         "tags": [
           "moments"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/Moment"
+          }
         ]
       }
     },
@@ -17185,6 +17342,11 @@
         "summary": "Report the size of the account's control database and counts of pending, blocked or needs-review work.",
         "tags": [
           "accounts"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/StorageUsage"
+          }
         ]
       }
     },
@@ -17483,7 +17645,7 @@
             ]
           }
         ],
-        "summary": "Pin or unpin a chat. Repeating it sets the same state, so no Idempotency-Key is needed.",
+        "summary": "Pin or unpin a chat.",
         "tags": [
           "threads"
         ],
@@ -18020,6 +18182,11 @@
         "summary": "Create an API token limited to chosen accounts and scopes. The secret token value is returned only in this response.",
         "tags": [
           "tokens"
+        ],
+        "x-agent-wechat-sdk-request": [
+          {
+            "$ref": "#/components/schemas/TokenRequest"
+          }
         ]
       }
     },

@@ -37,6 +37,15 @@ pub enum GroupMutation {
     ClearAnnouncement {
         group_id: String,
     },
+    /// Publish a text-only announcement, as the Linux editor's publisher sends
+    /// it without attachments. Built with [`group_announcement_request`].
+    SetAnnouncement {
+        /// The joined group, ending in `@chatroom`.
+        group_id: String,
+        /// Announcement text, at most 2000 characters, with no outer spaces or
+        /// line breaks.
+        text: String,
+    },
     Mute {
         thread_id: String,
         muted: bool,
@@ -45,13 +54,13 @@ pub enum GroupMutation {
         thread_id: String,
         pinned: bool,
     },
-    /// Set this account's private name for a joined group. Only this account
-    /// sees it. Clearing a remark is not supported: Linux sending one was
-    /// never observed.
+    /// Set or clear this account's private name for a joined group. Only this
+    /// account sees it.
     Remark {
         /// The joined group, ending in `@chatroom`.
         group_id: String,
-        /// New remark, up to 256 bytes with no outer whitespace.
+        /// New remark, up to 256 bytes with no outer whitespace. Empty clears
+        /// it, as clearing on the phone does.
         remark: String,
     },
     /// Show or hide a joined group under Contacts → Groups. Membership is
@@ -131,14 +140,27 @@ fn title(value: &str, empty: bool) -> Result<()> {
     );
     Ok(())
 }
-/// A group remark is set, never cleared, and has no outer whitespace: Linux
-/// trims it before sending.
+/// A group remark has no outer whitespace (Linux trims it before sending);
+/// an empty one clears it.
 fn remark_text(value: &str) -> Result<()> {
     ensure!(
-        !value.is_empty()
-            && value.trim() == value
+        value.trim() == value
             && value.len() <= MAX_CONTACT_REMARK_BYTES
             && !value.chars().any(char::is_control),
+        "invalid_group_text"
+    );
+    Ok(())
+}
+/// Longest announcement the Linux editor saves, in characters.
+pub const MAX_GROUP_ANNOUNCEMENT_CHARS: usize = 2000;
+/// Linux trims outer ASCII spaces and line breaks and refuses 2001 or more
+/// characters. Line breaks inside the text are kept.
+fn announcement_text(value: &str) -> Result<()> {
+    ensure!(
+        !value.is_empty()
+            && value.trim_matches([' ', '\n', '\r']) == value
+            && value.chars().count() <= MAX_GROUP_ANNOUNCEMENT_CHARS
+            && !value.chars().any(|c| c.is_control() && c != '\n'),
         "invalid_group_text"
     );
     Ok(())
@@ -154,6 +176,7 @@ impl GroupMutation {
             | Self::RemoveMembers { group_id, .. }
             | Self::MyName { group_id, .. }
             | Self::ClearAnnouncement { group_id }
+            | Self::SetAnnouncement { group_id, .. }
             | Self::Remark { group_id, .. }
             | Self::SaveToContacts { group_id, .. } => Some(group_id),
         }
@@ -182,6 +205,7 @@ impl GroupMutation {
             Self::Rename { name, .. } => title(name, false)?,
             Self::MyName { display_name, .. } => title(display_name, true)?,
             Self::Remark { remark, .. } => remark_text(remark)?,
+            Self::SetAnnouncement { text, .. } => announcement_text(text)?,
             _ => {}
         }
         Ok(())
@@ -390,6 +414,64 @@ pub fn group_contact_request(record: &ContactRecord, action: &GroupMutation) -> 
     oplog(2, payload)
 }
 
+/// The `<sourceid>` Linux writes into an announcement: the MD5, in lowercase
+/// hex, of the group ID, this account's ID and the realtime clock in
+/// microseconds as decimal text, concatenated.
+pub fn group_announcement_source_id(group: &str, own: &str, micros: u64) -> String {
+    hex::encode(crate::crypto::md5(
+        format!("{group}{own}{micros}").as_bytes(),
+    ))
+}
+
+/// Build the Linux text-only announcement publish: CGI 993 with the group in
+/// field 2, the text in field 3, a one-item `<group_notice_item>` XML in
+/// field 5, no attachments (field 6 = 0, field 7 absent) and field 8 = 1,
+/// which Linux sets when every item is text. Field 4 is never sent.
+/// `source_id` and `data_id` are 32 lowercase hex characters; see
+/// [`group_announcement_source_id`].
+pub fn group_announcement_request(
+    state: &AccountState,
+    action: &GroupMutation,
+    edit_time: u32,
+    source_id: &str,
+    data_id: &str,
+) -> Result<GroupRpc> {
+    state.validate()?;
+    action.validate(&state.own_username)?;
+    let GroupMutation::SetAnnouncement { group_id, text } = action else {
+        bail!("invalid_group_operation");
+    };
+    let hex32 =
+        |id: &str| id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    ensure!(
+        hex32(source_id) && hex32(data_id),
+        "invalid_group_operation"
+    );
+    let escape = |value: &str| quick_xml::escape::escape(value).into_owned();
+    let xml = format!(
+        "<group_notice_item><edittime>{edit_time}</edittime><source><tousr>{}</tousr>\
+         <fromusr>{}</fromusr><sourceid>{source_id}</sourceid></source><datalist count=\"1\">\
+         <dataitem datatype=\"1\" dataid=\"{data_id}\" htmlid=\"-1\"><datadesc>{}</datadesc>\
+         </dataitem></datalist></group_notice_item>",
+        escape(group_id),
+        escape(&state.own_username),
+        escape(text),
+    );
+    Ok(GroupRpc {
+        cgi: 993,
+        path: "/cgi-bin/micromsg-bin/setchatroomannouncement".into(),
+        opcode: None,
+        body: p::message(&[
+            p::bytes(1, &wire::base_request(&state.device, state.uin, 0)?),
+            p::bytes(2, group_id.as_bytes()),
+            p::bytes(3, text.as_bytes()),
+            p::bytes(5, xml.as_bytes()),
+            p::uint(6, 0),
+            p::uint(8, 1),
+        ])?,
+    })
+}
+
 /// Steps are separate requests. An uncertain step must stop the entire flow.
 /// A known cleanup rejection can be retained while a later quit is attempted.
 pub fn group_mutation_requests(
@@ -411,6 +493,8 @@ pub fn group_mutation_requests(
         GroupMutation::Pin { .. }
         | GroupMutation::Remark { .. }
         | GroupMutation::SaveToContacts { .. } => bail!("contact_snapshot_required"),
+        // Needs the clock and fresh IDs: use group_announcement_request.
+        GroupMutation::SetAnnouncement { .. } => bail!("invalid_group_operation"),
         GroupMutation::Create { members, name } => {
             let mut fields = vec![
                 p::bytes(1, &base()?),
@@ -1023,6 +1107,16 @@ mod tests {
             mod_contact(&rpc),
             expected_group_write(&[0x82, 0x10], &fields)
         );
+        // Clearing sends the remark and its phonetic fields present but empty.
+        let clear = GroupMutation::Remark {
+            group_id: "r@chatroom".into(),
+            remark: String::new(),
+        };
+        let rpc = group_contact_request(&record, &clear).unwrap();
+        assert_eq!(
+            mod_contact(&rpc),
+            expected_group_write(&[0x82, 0x10], &empty_remark)
+        );
     }
     #[test]
     fn group_contact_writes_reject_unsafe_input() {
@@ -1031,7 +1125,7 @@ mod tests {
             group_id: group.into(),
             remark: text.into(),
         };
-        for text in ["", " Team", "Team ", "a\nb", &"x".repeat(257)] {
+        for text in [" Team", "Team ", "a\nb", &"x".repeat(257)] {
             assert!(group_contact_request(&record, &remark("r@chatroom", text)).is_err());
             assert!(remark("r@chatroom", text).validate("wxid_self").is_err());
         }
@@ -1052,5 +1146,75 @@ mod tests {
         partial.drain(61..63);
         let partial = wire::decode_contact_record(&partial).unwrap();
         assert!(group_contact_request(&partial, &remark("r@chatroom", "Team")).is_err());
+    }
+
+    #[test]
+    fn a_text_announcement_follows_the_linux_publisher() {
+        let state = AccountState {
+            schema: 1,
+            device: crate::DeviceProfile {
+                device_id: vec![b'A'; 16],
+                device_type: "UnifiedPCLinux x86_64".into(),
+                client_version: -227271398,
+            },
+            uin: 7,
+            own_username: "wxid_self".into(),
+            cookie: vec![1; 15],
+            session_key: vec![1; 16],
+            request_key: vec![2; 24],
+            response_key: vec![3; 24],
+            auto_auth_key: p::message(&[
+                p::bytes(1, &p::buffer(b"a")),
+                p::bytes(2, &p::buffer(b"b")),
+            ])
+            .unwrap(),
+            key_info: vec![4; 180],
+            database_password: vec![42; 32],
+            auth_snapshot: Default::default(),
+            long_host: "long.weixin.qq.com".into(),
+            short_host: "short.weixin.qq.com".into(),
+        };
+        // MD5 computed outside this code.
+        let source = group_announcement_source_id("r@chatroom", "wxid_self", 1_700_000_000_123_456);
+        assert_eq!(source, "f8d1c4e8adf2a29b9488e8e1801a6da2");
+        let action = GroupMutation::SetAnnouncement {
+            group_id: "r@chatroom".into(),
+            text: "Hike <Sat>\nBring water & snacks".into(),
+        };
+        let data = "0123456789abcdef0123456789abcdef";
+        let rpc =
+            group_announcement_request(&state, &action, 1_700_000_000, &source, data).unwrap();
+        assert_eq!((rpc.cgi, rpc.opcode), (993, None));
+        validate_group_rpc(&rpc).unwrap();
+        let fields = p::decode(&rpc.body).unwrap();
+        let numbers: Vec<u32> = fields.iter().map(|f| f.number).collect();
+        assert_eq!(numbers, [1, 2, 3, 5, 6, 8]);
+        assert_eq!(p::data(&fields, 2).unwrap(), b"r@chatroom");
+        assert_eq!(
+            p::data(&fields, 3).unwrap(),
+            b"Hike <Sat>\nBring water & snacks"
+        );
+        // Typed out by hand from the Linux single-item text shape.
+        let xml = "<group_notice_item><edittime>1700000000</edittime><source>\
+            <tousr>r@chatroom</tousr><fromusr>wxid_self</fromusr>\
+            <sourceid>f8d1c4e8adf2a29b9488e8e1801a6da2</sourceid></source>\
+            <datalist count=\"1\"><dataitem datatype=\"1\" dataid=\"0123456789abcdef0123456789abcdef\" \
+            htmlid=\"-1\"><datadesc>Hike &lt;Sat&gt;\nBring water &amp; snacks</datadesc></dataitem>\
+            </datalist></group_notice_item>";
+        assert_eq!(
+            std::str::from_utf8(p::data(&fields, 5).unwrap()).unwrap(),
+            xml
+        );
+        assert_eq!(p::scalar(&fields, 6).unwrap(), 0);
+        assert_eq!(p::scalar(&fields, 8).unwrap(), 1);
+        for text in ["", " Hike", "Hike\n", "a\tb", &"x".repeat(2001)] {
+            let bad = GroupMutation::SetAnnouncement {
+                group_id: "r@chatroom".into(),
+                text: text.into(),
+            };
+            assert!(group_announcement_request(&state, &bad, 1, &source, data).is_err());
+        }
+        assert!(group_announcement_request(&state, &action, 1, "short", data).is_err());
+        assert!(group_mutation_requests(&state, &action, false).is_err());
     }
 }

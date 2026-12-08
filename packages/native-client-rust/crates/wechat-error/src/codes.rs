@@ -117,6 +117,7 @@ codes! {
     GROUP_NOTE_UNAVAILABLE = "group_note_unavailable",
     GROUP_OPERATION_IDENTITY_CONFLICT = "group_operation_identity_conflict",
     GROUP_PROJECTION_SUPERSEDED = "group_projection_superseded",
+    GROUP_QR_CODE_UNAVAILABLE = "group_qr_code_unavailable",
     GROUP_REFRESH_PENDING = "group_refresh_pending",
     GROUP_REFRESH_SUPERSEDED = "group_refresh_superseded",
     GROUP_REFRESH_UNAVAILABLE = "group_refresh_unavailable",
