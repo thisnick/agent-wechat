@@ -1,4 +1,5 @@
-//! Adding a chat message to Favorites, as the official client does: the
+//! Adding a chat message (a text, link, location, picture or video) to
+//! Favorites, as the official client does: the
 //! `<favitem>` XML it builds for a message (see [`FavoriteChatItem`]), the
 //! add request (CGI 401 `addfavitem`) and, for a message that is already a
 //! favorite, the request that only moves the favorite's time (CGI 426
@@ -34,9 +35,12 @@ const MAX_FAILED_FILES: usize = 1024;
 
 /// `MM_FAV_ITEM_TYPE` numbers this module builds.
 const TEXT_TYPE: u32 = 1;
+const IMAGE_TYPE: u32 = 2;
+const VIDEO_TYPE: u32 = 4;
 const LINK_TYPE: u32 = 5;
 const LOCATION_TYPE: u32 = 6;
-/// `MM_FAV_DATA_TYPE` of a link's data item.
+/// `MM_FAV_DATA_TYPE` of a link's data item. A picture's and a video's
+/// data items have the same numbers as their item types.
 const LINK_DATA_TYPE: u32 = 5;
 
 /// Where a favorite came from: the `sourcetype` of its `<source>` and the
@@ -206,6 +210,24 @@ pub struct FavoriteLocationContent {
     pub poi_id: String,
 }
 
+/// A picture or video as its favorite stores it, once its files are on the
+/// Favorites CDN.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FavoriteMediaContent {
+    /// The data item's ID, from [`favorite_data_id`].
+    pub data_id: String,
+    /// A picture's file format (`datafmt`, an extension without the dot), or
+    /// empty to leave it out. Never written for a video.
+    pub format: String,
+    /// A video's length in whole seconds, or 0 to leave it out.
+    pub duration: u32,
+    /// The main file. Required to build the XML.
+    pub data: Option<super::FavoriteCdnFile>,
+    /// The thumbnail. The official client sends the item without one when it
+    /// has none.
+    pub thumb: Option<super::FavoriteCdnFile>,
+}
+
 /// What a favorite made from a chat message holds.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -218,6 +240,10 @@ pub enum FavoriteMessageContent {
     Link(FavoriteLinkContent),
     /// A location pin (favorite type 6).
     Location(FavoriteLocationContent),
+    /// A picture (favorite type 2).
+    Image(FavoriteMediaContent),
+    /// A video (favorite type 4).
+    Video(FavoriteMediaContent),
 }
 
 /// A favorite made from one chat message.
@@ -238,6 +264,8 @@ impl FavoriteChatItem {
             FavoriteMessageContent::Text(_) => TEXT_TYPE,
             FavoriteMessageContent::Link(_) => LINK_TYPE,
             FavoriteMessageContent::Location(_) => LOCATION_TYPE,
+            FavoriteMessageContent::Image(_) => IMAGE_TYPE,
+            FavoriteMessageContent::Video(_) => VIDEO_TYPE,
         }
     }
 
@@ -284,6 +312,12 @@ impl FavoriteChatItem {
             FavoriteMessageContent::Text(_) => {}
             FavoriteMessageContent::Link(link) => link_xml(&mut xml, link, &source_id)?,
             FavoriteMessageContent::Location(place) => location_xml(&mut xml, place)?,
+            FavoriteMessageContent::Image(media) => {
+                media_xml(&mut xml, media, IMAGE_TYPE, &source_id)?;
+            }
+            FavoriteMessageContent::Video(media) => {
+                media_xml(&mut xml, media, VIDEO_TYPE, &source_id)?;
+            }
         }
         xml.close("favitem");
         ensure!(xml.0.len() <= MAX_XML, "Favorite XML exceeds limit");
@@ -314,6 +348,64 @@ fn link_xml(xml: &mut Writer, link: &FavoriteLinkContent, source_id: &str) -> Re
     share.optional("srcdisplayname", &link.source_display_name)?;
     xml.wrap("appmsgshareitem", &share.0)?;
     xml.close("weburlitem");
+    Ok(())
+}
+
+/// A picture's or video's data item, its children in the official order.
+fn media_xml(
+    xml: &mut Writer,
+    media: &FavoriteMediaContent,
+    data_type: u32,
+    source_id: &str,
+) -> Result<()> {
+    let data = media
+        .data
+        .as_ref()
+        .context("Favorite picture or video has no uploaded file")?;
+    let thumb = media.thumb.as_ref();
+    let number = |value: u32| {
+        if value == 0 {
+            String::new()
+        } else {
+            value.to_string()
+        }
+    };
+    let text = |value: Option<&str>| value.unwrap_or_default().to_owned();
+    let mut item = Writer::default();
+    if data_type == IMAGE_TYPE {
+        item.optional("datafmt", &media.format)?;
+    }
+    item.optional("thumbfullsize", &number(thumb.map_or(0, |t| t.digest.size)))?;
+    item.optional("cdn_dataurl", &data.url)?;
+    item.optional("cdn_datakey", &data.key)?;
+    item.optional("cdn_thumburl", &text(thumb.map(|t| t.url.as_str())))?;
+    item.optional("cdn_thumbkey", &text(thumb.map(|t| t.key.as_str())))?;
+    item.optional("head256md5", &data.digest.head256md5)?;
+    item.optional("fullmd5", &data.digest.full_md5)?;
+    item.optional(
+        "thumbhead256md5",
+        &text(thumb.map(|t| t.digest.head256md5.as_str())),
+    )?;
+    item.optional(
+        "thumbfullmd5",
+        &text(thumb.map(|t| t.digest.full_md5.as_str())),
+    )?;
+    item.optional("fullsize", &number(data.digest.size))?;
+    if data_type == VIDEO_TYPE {
+        item.optional("duration", &number(media.duration))?;
+    }
+    xml.open("datalist", &[])?;
+    let attributes = [
+        ("datatype", data_type.to_string()),
+        ("dataid", media.data_id.clone()),
+        ("datasourceid", source_id.to_owned()),
+    ];
+    let attributes: Vec<(&str, &str)> = attributes.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    xml.start("dataitem", &attributes)?;
+    xml.0.push('>');
+    xml.0.push_str(&item.0);
+    xml.close("dataitem");
+    xml.close("datalist");
     Ok(())
 }
 

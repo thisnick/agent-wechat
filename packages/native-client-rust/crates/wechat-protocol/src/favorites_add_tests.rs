@@ -1,4 +1,5 @@
 use super::*;
+use crate::favorites::{FavoriteCdnFile, FavoriteFileDigest};
 
 /// Hex with spaces for readability.
 fn hex(text: &str) -> Vec<u8> {
@@ -367,4 +368,60 @@ fn data_id_is_md5_of_time_and_random_number() {
         favorite_data_id(1_700_000_000_000, u32::MAX),
         "b72fc5ac96ffd3e0f69751fceb62b0a5"
     );
+}
+
+fn cdn(url: &str, key: &str, size: u32) -> FavoriteCdnFile {
+    FavoriteCdnFile {
+        url: url.into(),
+        key: key.into(),
+        digest: FavoriteFileDigest {
+            head256md5: format!("{url}-head"),
+            full_md5: format!("{url}-full"),
+            size,
+        },
+    }
+}
+
+#[test]
+fn pictures_and_videos_name_their_cdn_files_in_the_official_order() {
+    let media = FavoriteMediaContent {
+        data_id: "d".into(),
+        format: "jpg".into(),
+        duration: 12,
+        data: Some(cdn("data", "k1", 3000)),
+        thumb: Some(cdn("thumb", "k2", 200)),
+    };
+    let item = |content| FavoriteChatItem {
+        source: source("wxid_peer", "wxid_self", ""),
+        content,
+        created_at: 1_800_000_000,
+    };
+    let image = item(FavoriteMessageContent::Image(media.clone()));
+    assert_eq!(image.item_type(), 2);
+    assert!(image.xml().unwrap().ends_with(
+        "<createtime>1800000000</createtime></source><datalist><dataitem datatype=\"2\" dataid=\"d\" \
+         datasourceid=\"4000000000000000001\"><datafmt>jpg</datafmt><thumbfullsize>200</thumbfullsize>\
+         <cdn_dataurl>data</cdn_dataurl><cdn_datakey>k1</cdn_datakey><cdn_thumburl>thumb</cdn_thumburl>\
+         <cdn_thumbkey>k2</cdn_thumbkey><head256md5>data-head</head256md5><fullmd5>data-full</fullmd5>\
+         <thumbhead256md5>thumb-head</thumbhead256md5><thumbfullmd5>thumb-full</thumbfullmd5>\
+         <fullsize>3000</fullsize></dataitem></datalist></favitem>"
+    ));
+    // A video never writes a format, adds its duration, and without a
+    // thumbnail leaves the thumbnail fields out.
+    let video = item(FavoriteMessageContent::Video(FavoriteMediaContent {
+        thumb: None,
+        ..media.clone()
+    }));
+    assert_eq!(video.item_type(), 4);
+    assert!(video.xml().unwrap().ends_with(
+        "<datalist><dataitem datatype=\"4\" dataid=\"d\" datasourceid=\"4000000000000000001\">\
+         <cdn_dataurl>data</cdn_dataurl><cdn_datakey>k1</cdn_datakey><head256md5>data-head</head256md5>\
+         <fullmd5>data-full</fullmd5><fullsize>3000</fullsize><duration>12</duration></dataitem>\
+         </datalist></favitem>"
+    ));
+    let not_uploaded = item(FavoriteMessageContent::Image(FavoriteMediaContent {
+        data: None,
+        ..media
+    }));
+    assert!(not_uploaded.xml().is_err());
 }

@@ -189,4 +189,27 @@ impl NativeClient {
         )
         .await
     }
+
+    /// Ask whether up to [`fav::CHECK_LIMIT`] files are already on the
+    /// Favorites CDN (CGI 8756), as the official client does before it
+    /// uploads a picture's or video's files. A found file comes back with its
+    /// CDN file ID and key and need not be uploaded. A refused request is a
+    /// [`crate::ServiceRejected`] with [`crate::Service::Favorites`].
+    pub async fn favorites_check_fast_upload(
+        &self,
+        checks: &[fav::FavoriteFastUploadCheck],
+    ) -> Result<Vec<fav::FavoriteFastUploadResult>> {
+        let checks = checks.to_vec();
+        self.account_single_rpc(
+            move |state| {
+                Ok((
+                    fav::CHECK_CGI,
+                    Cow::Borrowed(fav::CHECK_PATH),
+                    fav::check_request(state, &checks)?,
+                ))
+            },
+            |_, raw| fav::decode_check(&raw),
+        )
+        .await
+    }
 }

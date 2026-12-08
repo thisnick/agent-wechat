@@ -460,6 +460,9 @@ impl AsyncAccountRequest {
         /// Move a Favorites item's time to `update_time`, as adding it again does. Sent once.
         favorites_touch(id: u32, update_time: u32) -> crate::favorites::FavoriteTouchReply);
     scoped!(
+        /// Ask whether Favorites files are already on the Favorites CDN.
+        favorites_check_fast_upload(checks: &[crate::favorites::FavoriteFastUploadCheck]) -> Vec<crate::favorites::FavoriteFastUploadResult>);
+    scoped!(
         /// Send one shared app message.
         send_share(destination: &str, client_id: &str, created_at: u32, content: &str) -> crate::media_send::MediaSendResult);
     scoped!(
