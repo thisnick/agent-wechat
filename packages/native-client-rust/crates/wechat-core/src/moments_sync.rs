@@ -204,10 +204,10 @@ impl Core {
     }
 
     /// Send one Moments sync and stage its reply with the merged key.
-    /// Returns `false` when this account takes no Moments sync (no native
-    /// session, or no profile this daemon may write).
+    /// Returns `false` when this account takes no Moments sync (an upstream
+    /// that does not answer Moments, or no profile this daemon may write).
     async fn moments_sync_request(self: &Arc<Self>, account: &str) -> Result<bool> {
-        if self.upstream.kind() != crate::upstream::UpstreamKind::Native {
+        if !self.upstream.answers_moments() {
             return Ok(false);
         }
         self.session_request(account, "moments_sync", |fence| async move {

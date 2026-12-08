@@ -597,7 +597,7 @@ impl Core {
                     guard: Some(guard),
                     runtime,
                 };
-                crate::upstream::require_native(core.upstream.kind())?;
+                crate::upstream::require_moments(&*core.upstream)?;
                 // Refuse a profile this daemon may not write before asking WeChat.
                 core.write_options(&account, INTENT)?;
                 let mut state = core.session_state(&account, &fence)?;
