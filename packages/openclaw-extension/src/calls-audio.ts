@@ -191,12 +191,14 @@ export class CallPcmOutput {
     // Continuous stream labels change with each clear, so the epoch check
     // already rejects audio from before it.
     if (!this.continuous) {
+      // Every item this clear revokes stays revoked, even past the limit.
+      const limit = Math.max(MAX_TRACKED_ITEMS, this.items.size);
       for (const item of this.items) {
         this.revokedItems.delete(item);
         this.revokedItems.add(item);
       }
       for (const item of this.revokedItems) {
-        if (this.revokedItems.size <= MAX_TRACKED_ITEMS) break;
+        if (this.revokedItems.size <= limit) break;
         this.revokedItems.delete(item);
       }
     }
@@ -214,7 +216,9 @@ export class CallPcmOutput {
   }
   /** Records a chunk's reply item, newest last. Past the limit, the item whose
    * audio arrived longest ago gives way unless it is still queued or playing,
-   * so the current reply keeps its playback accounting and stays revocable. */
+   * so the current reply keeps its playback accounting and stays revocable.
+   * Providers send one reply after another, so the item that gives way has
+   * finished; its played time is forgotten with it. */
   private trackItem(item: string): void {
     this.items.delete(item);
     this.items.add(item);
